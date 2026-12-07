@@ -9,7 +9,8 @@ import { releaseBuild } from '../entrypoints/release-fixture.js';
 
 // The steps of the @release features: the Factory of the run's release build, extracted into a root of the scenario's own and run as a
 // process. A step observes the Factory only through the text the commands print and the files of the installation and of the process's
-// HOME. The process reaches neither `aws`, `ssh` nor `websocat`: no network, credential or VM is used.
+// HOME. The process reaches neither `aws`, `ssh` nor `websocat`, and its Daytona API is a closed local port: no network, credential or VM
+// is used.
 
 setDefaultTimeout(remainingMs());
 
@@ -51,7 +52,14 @@ Given('uma release da Factory sem assets de guest, extraída numa raiz de instal
   assert.ok(dirname, 'dirname on the PATH');
   await symlink(dirname, join(bin, 'dirname'));
   await symlink(process.execPath, join(bin, 'node'));
-  this.env = { PATH: bin, HOME: join(work, 'home'), XDG_CONFIG_HOME: join(work, 'xdg-config'), LANG: 'C.UTF-8' };
+  this.env = {
+    PATH: bin,
+    HOME: join(work, 'home'),
+    XDG_CONFIG_HOME: join(work, 'xdg-config'),
+    LANG: 'C.UTF-8',
+    // The Daytona SDK's API endpoint: a port nothing listens on, so a Daytona entry's diagnosis never leaves the host.
+    DAYTONA_V2_API_URL: 'http://127.0.0.1:9',
+  };
   for (const directory of [this.env.HOME!, this.env.XDG_CONFIG_HOME!]) await mkdir(directory);
 });
 
@@ -60,6 +68,19 @@ const claudeCode = '{ provider: anthropic, model: claude-sonnet-5-5, harness: cl
 
 Given(/^uma instalação configurada com o adapter de Sandbox `(gondolin|lambda)`$/, function (this: ReleaseWorld, adapter: string) {
   return configured(this, adapter);
+});
+
+const daytonaEntry = (concurrency: number) =>
+  `  - adapter: daytona\n    concurrency: ${concurrency}\n    schemaVersion: 1\n    installation: acme\n    apiKeyFile: credentials/daytona-api-key\n`;
+
+Given('uma instalação configurada com o adapter de Sandbox `daytona`, sem o arquivo da API key', function (this: ReleaseWorld) {
+  return configured(this, 'daytona');
+});
+
+Given('uma instalação configurada com 1 Slot no adapter de Sandbox `lambda` e 2 Slots no `daytona`', async function (this: ReleaseWorld) {
+  await configured(this, 'lambda+daytona');
+  // Synthetic: the diagnosis sends it only to the closed local port of the scenario.
+  await writeFile(join(this.root, 'credentials', 'daytona-api-key'), ['dtn', 'synthetic'].join('_'), { mode: 0o600 });
 });
 
 // The roles a scenario configured on the Harness Claude Code.
@@ -78,10 +99,15 @@ async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles:
   const setup = world.factory(['setup']);
   assert.equal(setup.status, 0, setup.output);
   const path = join(world.root, 'config.yaml');
-  const sandbox =
-    adapter === 'lambda'
-      ? 'sandboxes:\n  - adapter: lambda\n    concurrency: 1\n    schemaVersion: 1\n    awsProfile: factory\n    installation: acme\n'
-      : 'sandboxes:\n  - adapter: gondolin\n    concurrency: 1\n    schemaVersion: 1\n    profile: gondolin-qemu-alpine-dev-v1\n';
+  const lambda = '  - adapter: lambda\n    concurrency: 1\n    schemaVersion: 1\n    awsProfile: factory\n    installation: acme\n';
+  const sandbox = `sandboxes:\n${
+    {
+      lambda,
+      daytona: daytonaEntry(1),
+      'lambda+daytona': lambda + daytonaEntry(2),
+      gondolin: '  - adapter: gondolin\n    concurrency: 1\n    schemaVersion: 1\n    profile: gondolin-qemu-alpine-dev-v1\n',
+    }[adapter]
+  }`;
   let configuration = await readFile(path, 'utf8');
   for (const role of claudeCodeRoles) configuration = configuration.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
   configuration = configuration
@@ -133,6 +159,23 @@ Then('o doctor recusa o adapter de Sandbox da configuração', function (this: R
   assert.notEqual(this.last!.status, 0, this.last!.output);
   assert.match(this.last!.output, /^SANDBOX_CONFIGURATION_INVALID: sandboxes\.0\.adapter$/m);
   assert.doesNotMatch(this.last!.output, /^release:assets-required:/m);
+});
+
+Then('o doctor bloqueia o adapter `daytona` pela falta do arquivo da API key, com o próximo passo', function (this: ReleaseWorld) {
+  const output = this.last!.output;
+  assert.equal(this.last!.status, 3, output);
+  assert.match(output, /^PREREQUISITES_MISSING /m, output);
+  assert.match(output, /^daytona-api-key-file: blocked — .* Next: Operator writes the Daytona API key, alone, to credentials\/daytona-api-key /m, output);
+});
+
+Then('o doctor aceita a configuração com 1 Slot no `lambda` e 2 Slots no `daytona`', function (this: ReleaseWorld) {
+  const output = this.last!.output;
+  assert.doesNotMatch(output, /^INVALID_CONFIGURATION |^SANDBOX_CONFIGURATION_INVALID:/m, output);
+  assert.match(output, /^Sandboxes: lambda 1 Slot, daytona 2 Slots$/m, output);
+  // Each adapter is diagnosed by its own checks; the Daytona key reached only the closed local port.
+  assert.match(output, /^daytona-api-key-file: ok — /m, output);
+  assert.match(output, /^daytona-api: blocked — The Daytona API did not answer/m, output);
+  assert.match(output, /^lambda-/m, output);
 });
 
 Then('o doctor dá o Builder no Harness Claude Code como provado', function (this: ReleaseWorld) {

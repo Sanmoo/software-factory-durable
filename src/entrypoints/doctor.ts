@@ -4,7 +4,7 @@ import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
-import type { HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
+import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
 
 // A subscription token from `claude setup-token` lasts one year; the doctor warns a month before.
 const subscriptionWarningDays = 335;
@@ -59,10 +59,16 @@ async function effectiveDiagnostics(root: string, released: boolean, configurati
   ];
 }
 /** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
- * `lambdaHostTool`: composition input for its host tool diagnosis (`ssh`, `websocat`; the real PATH by default). */
+ * `lambdaHostTool`: composition input for its host tool diagnosis (`ssh`, `websocat`; the real PATH by default).
+ * `daytonaService`: composition input for a Daytona entry's organization diagnosis (the Daytona SDK by default). */
 export async function doctor(
   root: string,
-  options: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
+  options: {
+    lambdaService?: LambdaServiceFactory;
+    lambdaHostTool?: HostToolProbe;
+    daytonaService?: DaytonaServiceFactory;
+    triageHost?: InvestigationHostProbe;
+  } = {},
 ) {
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
   // Release first: only a recognized release contributes its production worker profile.

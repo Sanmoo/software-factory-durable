@@ -292,3 +292,15 @@ test('v2 ticket 06: the Lambda adapter is composed with its boot duration and it
     assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] }, JSON.stringify(sandboxes));
   }
 });
+
+test('an installation that lists the Daytona adapter refuses the start: the adapter runs no Work yet', async () => {
+  const daytona = {
+    adapter: 'daytona',
+    concurrency: 1,
+    configuration: { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key' },
+  };
+  for (const sandboxes of [[daytona], [lambda, daytona]]) {
+    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, github });
+    assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE', roles: [] }, JSON.stringify(sandboxes));
+  }
+});

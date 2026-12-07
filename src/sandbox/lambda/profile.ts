@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { bootFields, installationName, marginIssue, marginLeavesABoot } from '../profile-fields.js';
 
 /**
  * v2 ticket 02 (V2-29, V2-12, V2-31): the Lambda adapter's OWN profile. Region, architecture, size, boot duration, rotation margin and
- * observation interval live here, inside the adapter; Control receives only the boot duration (`lambdaBootDuration`).
+ * observation interval live here, inside the adapter; Control receives only the boot duration (`bootDuration`).
  * `awsProfile` is the NAME of an AWS CLI profile the Operator configured outside the Factory: the Factory never stores or accepts
  * credentials, so the schema is strict (no credential key exists) and a value shaped like an access key id is refused.
  * Defaults are the acceptance profile: us-east-1, ARM64, baseline 1 GB / 0.5 vCPU with a 4 GB / 2 vCPU peak, every additional OS
@@ -17,7 +18,7 @@ export const lambdaProfileSchema = z
       .regex(/^[A-Za-z0-9_][A-Za-z0-9_.@+-]{0,63}$/)
       .refine(value => !/^A[KS]IA[A-Z0-9]{12,}$/.test(value), 'An access key id is not a profile name'),
     /** Names the installation's account resources (roles, bucket, image prefix) and is the value of the installation tag (V2-33). */
-    installation: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/),
+    installation: installationName,
     region: z
       .string()
       .regex(/^[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}$/)
@@ -26,26 +27,14 @@ export const lambdaProfileSchema = z
     /** Baseline memory of one MicroVM (a property of the MicroVM image). The guest sees the peak: see `lambdaBootSize`. */
     baselineMemoryMiB: z.number().int().positive().safe().default(1024),
     additionalOsCapabilities: z.array(z.string().regex(/^[A-Z_]{1,64}$/)).default(['ALL']),
-    /** V2-12: maximum duration of one boot. The service accepts 1..28800; only values up to 3600 are proven (`validate` says so). */
-    maxBootSeconds: z.number().int().min(1).max(28800).default(28200),
-    rotationMarginSeconds: z.number().int().positive().safe().default(1800),
-    observationIntervalSeconds: z.number().int().positive().max(3600).default(30),
+    /** V2-12: the service accepts 1..28800; only values up to 3600 are proven (`validate` says so). */
+    ...bootFields,
   })
-  .refine(profile => profile.maxBootSeconds < 1 || profile.rotationMarginSeconds < profile.maxBootSeconds, {
-    path: ['rotationMarginSeconds'],
-    message: 'The margin must leave a boot',
-  });
+  .refine(marginLeavesABoot, marginIssue);
 export type LambdaProfile = z.infer<typeof lambdaProfileSchema>;
 
-/** The boot duration up to which the profile is proven (proof L2); above it the profile is accepted and reported as not proven (V2-12). */
-export const provenMaxBootSeconds = 3600;
 /** The acceptance profile (V2-29): the only region/architecture/size the proofs exercised. */
 export const acceptanceProfile = Object.freeze({ region: 'us-east-1', architecture: 'arm64', baselineMemoryMiB: 1024 });
-
-/** The boot duration of the profile, the only part of it that reaches Control. */
-export function lambdaBootDuration(profile: LambdaProfile): { maxSeconds: number; rotationMarginSeconds: number } {
-  return Object.freeze({ maxSeconds: profile.maxBootSeconds, rotationMarginSeconds: profile.rotationMarginSeconds });
-}
 
 /**
  * Size of one boot (V2-29, V2-30). The service takes the BASELINE memory; the guest sees, and the account quota counts, the PEAK, four

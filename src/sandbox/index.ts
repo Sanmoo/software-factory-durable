@@ -3,6 +3,22 @@ import type { SandboxAdapter } from './configuration.js';
 import type { EnvironmentRef, PrepareResult } from './prepare.js';
 import type { RemoveResult, ResourceRemoval } from './remove.js';
 import { cleanupLambdaImages, createLambdaSandbox, liveLambdaEnvironments, reconcileLambdaRuntime, type LambdaSandboxOptions } from './lambda/adapter.js';
+import { createDaytonaSandbox, type DaytonaSandboxOptions } from './daytona/adapter.js';
+// The Daytona adapter's profile and the narrow port to the Daytona organization (the SDK in production; tests compose the in-memory
+// account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
+export { daytonaNotRunnable } from './daytona/adapter.js';
+export type { DaytonaProfile } from './daytona/profile.js';
+export type {
+  DaytonaCpuCatalog,
+  DaytonaImage,
+  DaytonaImageRequest,
+  DaytonaSandbox,
+  DaytonaSandboxRequest,
+  DaytonaService,
+  DaytonaServiceFactory,
+  DaytonaServiceFailure,
+  DaytonaServiceResult,
+} from './daytona/service.js';
 // The Lambda adapter's own image cleanup and controller-start reconciliation; the module's are `cleanupImages` and `reconcileRuntime`.
 export { cleanupLambdaImages, reconcileLambdaRuntime } from './lambda/adapter.js';
 // The installation's single adapter selection and its boot duration (pure; composition and diagnostics).
@@ -132,6 +148,13 @@ const sandboxAdapterImplementations = {
     reconcileRuntime: reconcileLambdaRuntime,
     cleanupImages: cleanupLambdaImages,
   },
+  // No Work runs on Daytona yet: no boot of it can be live, and it has no runtime or images of the installation.
+  daytona: {
+    sandbox: createDaytonaSandbox,
+    liveEnvironments: async (_root: string): Promise<EnvironmentRef[]> => [],
+    reconcileRuntime: async (_input: { root: string; configuration: unknown }) => ({ status: 'not-applicable' as const }),
+    cleanupImages: async (_input: { root: string; configuration: unknown; image?: string | undefined; confirm: boolean }) => null,
+  },
 } satisfies Record<SandboxAdapter, unknown>;
 
 /**
@@ -170,11 +193,12 @@ export function createSandbox({
   adapter = 'lambda',
   toolEndpoint,
   ...options
-}: LambdaSandboxOptions & {
-  /** The adapter whose environments this port serves. */
-  adapter?: SandboxAdapter;
-  toolEndpoint?: string;
-}) {
+}: LambdaSandboxOptions &
+  DaytonaSandboxOptions & {
+    /** The adapter whose environments this port serves. */
+    adapter?: SandboxAdapter;
+    toolEndpoint?: string;
+  }) {
   const projections = new Map<string, Promise<Awaited<ReturnType<typeof connectReadTools>>>>();
   const bindings = new Map<string, string>();
   return {

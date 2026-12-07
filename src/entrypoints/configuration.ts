@@ -5,6 +5,7 @@ import {
   createSandbox,
   sandboxAdapters,
   selectSandboxAdapters,
+  type DaytonaServiceFactory,
   type HostToolProbe,
   type InvestigationHostProbe,
   type InvestigationPrerequisite,
@@ -96,14 +97,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
- * `lambdaHostTool`: whether a host tool of the Lambda channel can be run; the real PATH by default, a double in tests. */
+ * `lambdaHostTool`: whether a host tool of the Lambda channel can be run; the real PATH by default, a double in tests.
+ * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests. */
 export async function readConfiguration(
   root: string,
   {
     lambdaService,
     lambdaHostTool,
+    daytonaService,
     triageHost,
-  }: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
+  }: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; daytonaService?: DaytonaServiceFactory; triageHost?: InvestigationHostProbe } = {},
 ) {
   const composeSandbox = (adapter: SandboxAdapter) =>
     createSandbox({
@@ -111,6 +114,7 @@ export async function readConfiguration(
       adapter,
       ...(lambdaService ? { lambdaService } : {}),
       ...(lambdaHostTool ? { lambdaHostTool } : {}),
+      ...(daytonaService ? { daytonaService } : {}),
     });
   let input: unknown;
   try {
