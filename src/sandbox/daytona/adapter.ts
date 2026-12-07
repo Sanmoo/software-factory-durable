@@ -1,11 +1,9 @@
-import type { BootUsageReport, Diagnostic, EnvironmentBuildReport, RepositoryFetchCredentials } from '../../contracts/index.js';
-import type { ArtifactSeed } from '../artifact-seeds.js';
+import type { BootUsageReport, Diagnostic, EnvironmentBuildReport } from '../../contracts/index.js';
 import { selectAdapterProfile } from '../configuration.js';
-import { createBootSandbox } from '../boot/sandbox.js';
-import { defaultBootClock, type BootClock, type BootDependencies, type ObservationTimer } from '../boot/life.js';
+import { createBootSandbox, type BootSandboxOptions } from '../boot/sandbox.js';
+import { defaultBootClock, type BootClock, type BootDependencies } from '../boot/life.js';
 import type { GuestAgentSource } from '../lambda/guest-image.js';
-import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
-import type { BootWorkerLauncher } from '../boot/owner.js';
+import { createHostToolProbe } from '../host-tools.js';
 import { createSshTransport } from '../lambda/ssh-transport.js';
 import type { GuestTransport } from '../lambda/transport.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
@@ -63,26 +61,14 @@ export async function reconcileDaytonaRuntime({
 }
 
 /**
- * What the Daytona adapter is composed with; `daytonaService`: how it reaches the organization of the key, the Daytona SDK by default;
- * `daytonaAgent`: the Factory agent copied into new images (the release's by default); `daytonaImageWait`: how Prepare waits on Daytona.
- * The rest is what every boot of the SSH channel takes, as for Lambda: the transport to the guest (the host's `ssh` and `websocat` to the
- * preview URL by default), the clock of the boot waits, the wait between observations, whether THIS process hosts the boot owners and
- * how it launches their workers.
+ * What the Daytona adapter is composed with besides what every boot of the SSH channel takes (`BootSandboxOptions`); `daytonaService`:
+ * how it reaches the organization of the key, the Daytona SDK by default; `daytonaAgent`: the Factory agent copied into new images (the
+ * release's by default); `daytonaImageWait`: how Prepare waits on Daytona.
  */
-export type DaytonaSandboxOptions = {
-  root: string;
-  repositoryFetch?: RepositoryFetchCredentials;
-  remoteUrl?: (scope: { repository: string }) => string;
-  artifactSeeds?: readonly ArtifactSeed[];
+export type DaytonaSandboxOptions = BootSandboxOptions<'daytona'> & {
   daytonaService?: DaytonaServiceFactory;
-  /** Whether a host tool of the channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */ hostTool?: HostToolProbe;
   daytonaAgent?: GuestAgentSource;
   daytonaImageWait?: DaytonaImageWait;
-  daytonaTransport?: GuestTransport;
-  daytonaBootClock?: BootClock;
-  daytonaObservationTimer?: ObservationTimer;
-  daytonaBootOwner?: boolean;
-  daytonaWorkerLauncher?: BootWorkerLauncher;
 };
 
 /** The operations of a Sandbox port on the Daytona adapter's environments: each boot a new Sandbox, reached over the SSH channel. */

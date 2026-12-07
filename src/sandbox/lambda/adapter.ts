@@ -1,48 +1,31 @@
-import type { BootUsageReport, Diagnostic, EnvironmentBuildReport, RepositoryFetchCredentials } from '../../contracts/index.js';
-import type { ArtifactSeed } from '../artifact-seeds.js';
+import type { BootUsageReport, Diagnostic, EnvironmentBuildReport } from '../../contracts/index.js';
 import { selectAdapterProfile } from '../configuration.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
-import { defaultBootClock, type BootClock, type BootDependencies, type ObservationTimer } from '../boot/life.js';
+import { defaultBootClock, type BootClock, type BootDependencies } from '../boot/life.js';
 import { createLambdaCliService } from './cli-service.js';
 import type { GuestAgentSource } from './guest-image.js';
-import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
+import { createHostToolProbe } from '../host-tools.js';
 import { cleanupInstallationImages, type ImageCleanupResult } from './image-cleanup.js';
 import { prepareLambdaImage, type LambdaImageWait } from './image.js';
 import { lambdaLaunch, lambdaMachine } from './machine.js';
-import { type BootWorkerLauncher } from '../boot/owner.js';
 import { reconcileLambdaInstallation, type LambdaRuntimeReconciliation } from './reconciliation.js';
 import type { LambdaServiceFactory } from './service.js';
 import { createSshTransport, lambdaIngress } from './ssh-transport.js';
 import type { GuestTransport } from './transport.js';
 import { lambdaEnvironmentUsage, lambdaImageBuilds } from './usage.js';
 import { validateLambdaInstallation } from './validate.js';
-import { createBootSandbox } from '../boot/sandbox.js';
+import { createBootSandbox, type BootSandboxOptions } from '../boot/sandbox.js';
 import { adapterToolBoundaries, type QualifiedProfileOrigin } from '../tool-binding.js';
 
 /** The qualification of the tools over a Lambda boot, as `tools.bind` states it. */
 export const lambdaToolOrigin: QualifiedProfileOrigin = adapterToolBoundaries.lambda.profileOrigin;
 
 /** What the Lambda adapter is composed with; `lambdaService`: how it reaches the AWS account, the `aws` CLI with the configured profile name by default. */
-export type LambdaSandboxOptions = {
-  root: string;
-  repositoryFetch?: RepositoryFetchCredentials;
-  remoteUrl?: (scope: { repository: string }) => string;
-  artifactSeeds?: readonly ArtifactSeed[];
+export type LambdaSandboxOptions = BootSandboxOptions<'lambda'> & {
   lambdaService?: LambdaServiceFactory;
-  /** Whether a host tool of the channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */ hostTool?: HostToolProbe;
   /** How Prepare waits for a MicroVM image build (tests inject a fake clock). */ lambdaImageWait?: LambdaImageWait;
   /** The Factory agent a new MicroVM image is built with: the running release's by default; tests give stand-in bytes. */
   lambdaAgent?: GuestAgentSource;
-  /** The transport to the guest (SSH over WebSocket with the host's `ssh` and `websocat` by default) and the clock of the boot waits. */
-  lambdaTransport?: GuestTransport;
-  lambdaBootClock?: BootClock;
-  /** How the watch of a Lambda boot's environment waits between observations (tests move it by hand). */
-  lambdaObservationTimer?: ObservationTimer;
-  /** THIS process is the one that launches the workers of the boots it starts (the controller owner): each started Lambda boot
-   * gets its boot owner here (owner endpoint, tool bindings, worker processes), closed by `stop`. Absent: boots are started without one. */
-  lambdaBootOwner?: boolean;
-  /** How a worker process is launched under a Lambda boot owner (the fixed worker executable by default; tests script it). */
-  lambdaWorkerLauncher?: BootWorkerLauncher;
 };
 
 /**
