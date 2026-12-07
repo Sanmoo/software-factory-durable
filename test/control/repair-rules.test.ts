@@ -8,6 +8,7 @@ import {
   observationDriven,
   queueOrder,
   repairDecision,
+  repairHumanTip,
   repairSection,
   repairTriggers,
   repeatedImpediment,
@@ -952,4 +953,16 @@ test('a correction closed without anything publishable lists its bounded reasons
   assert.ok(step(['A', 'B']).startsWith('Correction c1 ended without anything publishable (A, B) and the pull request'));
   const long = Array.from({ length: 40 }, (_, index) => `REASON_${index}`);
   assert.ok(step(long).startsWith(`Correction c1 ended without anything publishable (${long.join(', ').slice(0, 200)}) and the pull request`));
+});
+
+test('a repair records the latest commit someone else pushed as its human tip, and none when nobody else pushed', () => {
+  const first = '7'.repeat(40),
+    second = '5'.repeat(40),
+    latest = '6'.repeat(40);
+  const divergence = (current: string) => ({ current, state: 'superseded' }) as unknown as NonNullable<PublicationView['divergences']>[number];
+  assert.deepEqual(repairHumanTip({ divergences: [divergence(first), divergence(second), divergence(latest)] } as unknown as PublicationView), {
+    humanTip: latest,
+  });
+  assert.deepEqual(repairHumanTip({ divergences: [] } as unknown as PublicationView), {});
+  assert.deepEqual(repairHumanTip(null), {});
 });
