@@ -458,7 +458,18 @@ test('AC1/AC5: a justified non-adoption without content change needs no new roun
   );
   const verification = h.work.execution!.review!.verification!;
   assert.deepEqual([verification.status, verification.reasons], ['verified', []]);
-  assert.deepEqual(verification.treatments, [{ round: 1, role: 'standards', findingId: 'H1', outcome: 'not-adopted' }]);
+  assert.deepEqual(verification.treatments, [
+    {
+      round: 1,
+      role: 'standards',
+      findingId: 'H1',
+      outcome: 'not-adopted',
+      basis: 'heuristic',
+      summary: 's',
+      justification: 'A heuristic; the Ticket fixes the file name.',
+      divergences: [],
+    },
+  ]);
 });
 
 test('AC4/AC6/AC7: content changed after review without a handoff forces a round at the closing capture; gates of other content do not verify', async t => {

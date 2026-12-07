@@ -614,7 +614,21 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   const implementation = executions[1]!;
   assert.deepEqual(
     [implementation.review!.verification!.status, implementation.review!.verification!.treatments],
-    ['verified', [{ round: 2, role: 'spec', findingId: 'S1', outcome: 'not-adopted' }]],
+    [
+      'verified',
+      [
+        {
+          round: 2,
+          role: 'spec',
+          findingId: 'S1',
+          outcome: 'not-adopted',
+          basis: 'requirement',
+          summary: 'Missing Rollback section?',
+          justification: 'The operator answered that the Ticket does not require it.',
+          divergences: [],
+        },
+      ],
+    ],
   );
   assert.equal(implementation.credentialIssuance?.metadata?.purpose, 'builder-publish');
   // Ticket 18 real run q18-v3: the publish-only activation never relies on the guest-writable checkout's `origin` (it had none there):
