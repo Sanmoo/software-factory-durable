@@ -82,3 +82,53 @@ func initProcess(stderr io.Writer) int {
 		}
 	}
 }
+
+// bootPayloadVariable names the environment variable that carries the boot role's payload: public material only, set when the sandbox is
+// created.
+const bootPayloadVariable = "FACTORY_BOOT_PAYLOAD"
+
+// BootMain runs the boot role, the guest's init where the platform has no lifecycle hooks (Daytona): the boot the run hook triggers, started
+// by the process itself from the payload in its environment, with the SSH bridge on its fixed port. A payload that is absent or not one
+// session key and one boot identity is refused before anything is brought up.
+func BootMain(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("boot", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	root := flags.String("root", "/", "the guest's root filesystem")
+	sshAddress := flags.String("ssh-listen", "0.0.0.0:8022", "address of the WebSocket that carries SSH")
+	if flags.Parse(args) != nil || flags.NArg() != 0 {
+		return 2
+	}
+	var request payload
+	if json.Unmarshal([]byte(os.Getenv(bootPayloadVariable)), &request) != nil || sessionKey(request.Builder) == "" || !bootIdentity(request.Boot) {
+		json.NewEncoder(stderr).Encode(map[string]string{"boot": "refused", "reason": bootPayloadVariable + " is absent or invalid"})
+		return 1
+	}
+	if os.Getenv("FACTORY_AGENT_SERVER") != "1" {
+		return initProcess(stderr)
+	}
+	sshListener, err := net.Listen("tcp", *sshAddress)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	agent := &Agent{Root: *root, Log: stdout}
+	agent.print(map[string]any{"listening": map[string]string{"ssh": sshListener.Addr().String()}})
+	entry := map[string]any{"boot": request.Boot}
+	agent.start(request.Builder, entry)
+	agent.print(entry)
+	fmt.Fprintln(stderr, agent.serveIngress(sshListener, "127.0.0.1:22"))
+	return 1
+}
+
+// bootIdentity accepts the boot's identity as one short token of letters, digits, '.', '_' and '-'.
+func bootIdentity(boot string) bool {
+	if boot == "" || len(boot) > 128 {
+		return false
+	}
+	for _, r := range boot {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}

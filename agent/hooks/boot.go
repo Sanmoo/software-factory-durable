@@ -68,15 +68,19 @@ func (a *Agent) boot(accounts map[string]account) {
 	}
 	step("sshd", a.command(c, env, log, "sshd", "-f", sshdConfigPath, "-E", "/var/log/factory-sshd.log").Run())
 	step("cgroup", a.nestCgroups())
-	dockerd := a.command(c, env, nil, "dockerd")
-	if dockerLog, err := os.OpenFile(a.path("/var/log/factory-dockerd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
-		dockerd.Stdout, dockerd.Stderr = dockerLog, dockerLog
-	}
-	if err := dockerd.Start(); err != nil {
-		step("dockerd", err)
+	if a.dockerdRunning() {
+		fmt.Fprintln(log, "dockerd: already running")
 	} else {
-		step("dockerd", nil)
-		go dockerd.Wait()
+		dockerd := a.command(c, env, nil, "dockerd")
+		if dockerLog, err := os.OpenFile(a.path("/var/log/factory-dockerd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+			dockerd.Stdout, dockerd.Stderr = dockerLog, dockerLog
+		}
+		if err := dockerd.Start(); err != nil {
+			step("dockerd", err)
+		} else {
+			step("dockerd", nil)
+			go dockerd.Wait()
+		}
 	}
 	info := 1
 	for attempt := 0; attempt < 60; attempt++ {
@@ -88,6 +92,18 @@ func (a *Agent) boot(accounts map[string]account) {
 	}
 	fmt.Fprintf(log, "docker-info rc=%d\n", info)
 	step("done", os.WriteFile(a.path(bootDone), []byte("boot-done\n"), 0o644))
+}
+
+// dockerdRunning reports a dockerd already in the guest's process table: one the platform's init started (Daytona may run
+// /usr/sbin/dockerd itself), which the boot uses instead of starting a second.
+func (a *Agent) dockerdRunning() bool {
+	comms, _ := filepath.Glob(a.path("/proc/[0-9]*/comm"))
+	for _, comm := range comms {
+		if name, err := os.ReadFile(comm); err == nil && strings.TrimSpace(string(name)) == "dockerd" {
+			return true
+		}
+	}
+	return false
 }
 
 // command runs name from the contract's search path of the guest with the given environment.
