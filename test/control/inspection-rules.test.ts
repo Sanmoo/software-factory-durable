@@ -1488,6 +1488,7 @@ test('a listed Work that outgrew its page is compacted, or, when even that does 
     stack: { base: 'b', ticket: '#2', basePullRequest: 2, stack: null, at },
     bootDeferral: { code: 'BOOT_CAPACITY_WAIT', executionId: 'e-1', requestedAt: at, notBefore: at, waitSeconds: 5, attempt: 1 },
     notices: [{ body: 'n' }] as never,
+    unpublishedClaim: { code: 'CLAIM_FAILED', owner: 'operator', failures: 2, nextStep: 'retry' },
   });
   const offered: unknown[] = [];
   assert.deepEqual(
@@ -1522,6 +1523,7 @@ test('a listed Work that outgrew its page is compacted, or, when even that does 
       readiness: { internal: 'ready', flag: { observed: 'draft' } },
       stack: { ticket: '#2' },
       bootDeferral: { code: 'BOOT_CAPACITY_WAIT' },
+      unpublishedClaim: { code: 'CLAIM_FAILED', owner: 'operator', failures: 2, nextStep: 'retry' },
     },
   );
   const bare = listed({
