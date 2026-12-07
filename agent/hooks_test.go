@@ -41,7 +41,7 @@ func newGuest(t *testing.T) *guest {
 	// sshd daemonizes: it returns at once and leaves a process behind, which outlives it as an orphan for a moment.
 	g.write(t, "usr/sbin/sshd", "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\n( sleep 2 ) &\necho $! > \"$0.orphan\"\nexit 0\n", 0o755)
 	g.write(t, "usr/bin/dockerd", "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nexec sleep 300\n", 0o755)
-	g.write(t, "usr/bin/docker", "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\ncase \"$1 $2\" in info*) exit 0;; *fail*) echo refused; exit 1;; esac\necho pulled \"$2\"\n", 0o755)
+	g.write(t, "usr/bin/docker", "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\n", 0o755)
 	for _, directory := range []string{"var/log", "run", "opt/factory"} {
 		os.MkdirAll(g.path(directory), 0o755)
 	}

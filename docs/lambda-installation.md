@@ -190,8 +190,7 @@ sobrevive ao fim do boot.
 - **Iniciar** é sempre uma MicroVM nova da imagem do Trabalho, com `INTERNET_EGRESS`, sem execution
   role e sem suspensão por ociosidade, com as tags `software-factory-installation` e
   `software-factory-work`. Só há sucesso com o canal estabelecido e o commit de partida clonado do
-  `origin` dentro do guest. Cada boot começa vazio: sem caches, sem dados do Docker; as imagens
-  Docker declaradas são baixadas por digest de novo.
+  `origin` dentro do guest. Cada boot começa vazio: sem caches e sem dados do Docker.
 - **Rede do guest:** qualquer destino público IPv4 por TCP, sem mediação nem filtro; sem UDP e sem
   IPv6 de saída; sem acesso à rede privada do Operador (sem VPC).
 - **Revisores:** no adapter `lambda`, os Revisores de Standards e de Spec têm `read` e `bash`. O `bash`

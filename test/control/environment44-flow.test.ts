@@ -196,7 +196,7 @@ test('a repository without .factory/ never starts its Work: the impediment and t
   assert.equal(work.environment?.state, 'not-declared');
   assert.match(work.impediments.find(item => item.code === 'ENVIRONMENT_NOT_DECLARED')!.nextStep, /has no \.factory\/Dockerfile;/);
   assert.match(notice()!.body, /has no `\.factory\/Dockerfile` on `main`\./);
-  assert.match(notice()!.body, /Commit `\.factory\/Dockerfile`, a Dockerfile of the development environment the Work runs in/);
+  assert.match(notice()!.body, /Commit `\.factory\/Dockerfile` to `main`: a Dockerfile of the development environment the Work runs in/);
   assert.equal(h.doubles.calls('prepare').length, 0, 'no preparation without a declaration');
 });
 

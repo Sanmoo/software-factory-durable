@@ -40,7 +40,7 @@ export function pinnedFactoryDirectory(files: Record<string, string> = { Dockerf
 }
 
 /**
- * v2 Lambda tickets (04 onwards): the in-process guest and channel behind the `GuestTransport` seam, bound to the MicroVMs of the fake
+ * The in-process guest and channel behind the `GuestTransport` seam, bound to the MicroVMs of the fake
  * account (`lambda-service-fake.ts`). No `ssh`, no `websocat`, no socket, no port: a connection is a function call that is admitted or
  * refused the way the real layers do it (service token of the port, pinned host key, session key), and a program is a handler.
  *
@@ -48,7 +48,7 @@ export function pinnedFactoryDirectory(files: Record<string, string> = { Dockerf
  * run hook payload and an EMPTY disk (no repository, no caches, no Docker data). Tests change the world (`origins`, `sshReadySeconds`, a
  * guest's `hostKey`/`files`) and add programs with `programs`.
  *
- * Ticket 11: a tool program that registers itself (`echo $$ > <marker>`) is a PROCESS of the guest (`processes`). It outlives its connection:
+ * A tool program that registers itself (`echo $$ > <marker>`) is a PROCESS of the guest (`processes`). It outlives its connection:
  * `drop()` cuts open connections the way a network failure does (the client gets no exit status, the program keeps running), `end-call`
  * kills the process group a marker names, and `world.channelDown` refuses new connections while the MicroVM stays alive.
  *
