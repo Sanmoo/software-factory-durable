@@ -141,28 +141,39 @@ permissão. As demais ações continuam bloqueando quando a simulação as nega.
 
 ## 5. Imagens de MicroVM (Preparar)
 
-Cada repositório declara o ambiente em `.factory/environment.yaml`. No
-Preparar, o adapter garante uma imagem de MicroVM por **chave de ambiente**: repositório, hash do
-arquivo e pin da release (o perfil da imagem, arquitetura e memória baseline, entra junto).
+Cada repositório configurado descreve o ambiente dos seus Trabalhos em `.factory/Dockerfile`, na branch base. O
+Developer escreve esse arquivo a partir do [guia do ambiente do repositório](environment-contract.md), que traz o
+Contrato de ambiente com as versões mínimas, os três Dockerfiles de exemplo (Debian, Alpine e Fedora, em
+[environment-examples/](environment-examples)) e o uso local do doctor. O que a imagem precisa ter, em resumo: `git`,
+`gh` e `docker` em `/usr/bin`, `dockerd`, `sshd`, `/usr/bin/python3`, `/bin/bash`, um `sh` POSIX, os utilitários de shell
+e o bundle de CAs, cada um na versão mínima da [tabela do contrato](environment-contract.md#o-contrato), com o `dockerd`
+subindo. Sem `.factory/Dockerfile`, o Trabalho não começa (`ENVIRONMENT_NOT_DECLARED`, com Aviso no Ticket); não existe
+guest genérico.
 
-- O `Dockerfile` é montado pela Factory a partir dos valores validados: parte de Alpine por digest,
-  instala os pacotes do molde nas versões do pin da release e os pacotes declarados nas versões
-  exatas. Nenhum texto do repositório entra nele. As imagens Docker declaradas não são embutidas:
-  são baixadas por digest a cada boot.
+No Preparar, o adapter garante uma imagem de MicroVM por **chave de ambiente**: repositório, hash do manifesto de
+`.factory/` (cada arquivo conta) e pin da release (o perfil da imagem, arquitetura e memória baseline, entra junto).
+
+- O contexto do build é o conteúdo de `.factory/` fixado no Trabalho, byte a byte, mais o agente estático da fábrica
+  (`factory-agent`) no diretório reservado `.factory-agent/`. O `Dockerfile` enviado é o do repositório seguido do
+  trecho fixo da fábrica, sem `RUN`: copia o agente para `/opt/factory` e o faz o comando da imagem, como root. O build
+  roda no serviço, com rede aberta e sem nenhum segredo; o host não executa nada do repositório.
+- Uma imagem nova é verificada uma vez antes de qualquer Trabalho usá-la: uma MicroVM curta dela roda o doctor do agente
+  sobre o Contrato de ambiente e é encerrada. O relatório fica no host (`lambda/images/<chave>/verification.json`), e
+  os Trabalhos seguintes da mesma chave recebem o mesmo resultado, sem outra verificação.
+- A identidade do ambiente é o hash da declaração, o digest da imagem resultante, as bases que o build resolveu e as
+  versões que o doctor encontrou; ela fica na Execução.
 - A imagem se chama `factory-<instalação>-<32 hex da chave>`; o artefato de build vai para o bucket
   como `<nome da imagem>.zip`. Os dois levam as tags `software-factory-installation` e
   `software-factory-work` (o Trabalho cujo Preparar criou a imagem; outros Trabalhos com a mesma
   chave reutilizam a imagem sem novo build). O log group do build
   (`/aws/lambda-microvms/<nome da imagem>`) é criado pelo serviço, sem tags.
-- Mudar o arquivo de ambiente ou atualizar a release gera chave e imagem novas. Um Trabalho em
+- Mudar qualquer arquivo de `.factory/` ou atualizar a release gera chave e imagem novas. Um Trabalho em
   andamento continua na imagem com que começou.
-- Falha de build vira impedimento do Trabalho com a causa lida do log de build (por exemplo o
-  pacote e a versão que o `apk` recusou). Não há outra versão, outra imagem nem nova tentativa
-  automática: corrija a declaração (chave nova) ou peça o retry do ambiente, que apaga a imagem
-  falha e constrói a mesma chave de novo.
-- O mirror do Alpine guarda só o build atual de cada pacote: uma versão fixada (do molde ou da
-  declaração) deixa de construir quando o Alpine publica outra revisão. A causa aparece no
-  impedimento; para o molde, o remédio é uma release com pin novo.
+- Build que falha vira o Bloqueio `ENVIRONMENT_BUILD_FAILED`, com o passo que falhou e a saída dele, lidos do log de
+  build. Imagem que não atende ao contrato vira `ENVIRONMENT_CONTRACT_UNMET`, com todos os itens que faltam ou estão
+  abaixo do mínimo, para todos os Trabalhos da chave. Não há outra imagem nem nova tentativa automática: corrija o
+  `.factory/` (chave nova) ou peça o retry do ambiente (`factory resume <trabalho> --retry-blocked-start <código>`), que
+  apaga a imagem recusada e constrói a mesma chave de novo.
 - Imagens não são apagadas pelo Preparar nem pela remoção do ambiente de um Trabalho; saem só pelo
   cleanup explícito (seção 8).
 
@@ -449,3 +460,18 @@ para o hook ainda empurrar o marcador.
 - **Remover** (limpeza do Trabalho entregue, ou `factory cleanup <trabalho> --select environment` de
   um cancelado) apaga as refs `refs/factory/lost/<trabalho>/*` por exclusão condicional atômica e
   registra o resultado no recurso `lost-markers`; não toca a branch nem o PR.
+
+## 11. Atualizar para a release com `.factory/Dockerfile`
+
+A partir desta release o ambiente de cada repositório é `.factory/Dockerfile`, e `.factory/environment.yaml` deixa de
+ser lido, numa troca direta, sem período de convivência. Antes de atualizar:
+
+1. Conclua ou entregue os Trabalhos em andamento. Um Trabalho fixado em `.factory/environment.yaml` não prepara nem
+   inicia mais o seu ambiente nesta release, e um repositório só com `.factory/environment.yaml` bloqueia os Trabalhos
+   novos com `ENVIRONMENT_NOT_DECLARED`.
+2. Em cada repositório configurado, faça o merge de um `.factory/Dockerfile` na branch base, equivalente ao
+   `.factory/environment.yaml` de hoje: parta de um dos [exemplos](environment-examples), acrescente os pacotes que a
+   declaração antiga listava, confira com o doctor localmente ([uso local](environment-contract.md#uso-local-pelo-developer))
+   e apague o `environment.yaml`.
+3. Só então rode `factory upgrade`. O primeiro Preparar de cada repositório depois disso constrói e verifica a imagem
+   nova; imagens antigas saem pelo cleanup explícito (seção 8) quando nenhum Trabalho as usa.

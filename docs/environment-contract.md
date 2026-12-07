@@ -1,4 +1,46 @@
-# Contrato de ambiente e doctor
+# Ambiente do repositório: `.factory/Dockerfile`, Contrato de ambiente e doctor
+
+Cada repositório configurado descreve o ambiente de desenvolvimento dos seus Trabalhos em **`.factory/Dockerfile`**, na
+branch base. O diretório `.factory/` inteiro é a Declaração de ambiente. É o ambiente de desenvolvimento da fábrica, e não
+um Dockerfile de produção. Sem `.factory/Dockerfile`, o Trabalho não começa: a fábrica avisa no Ticket o que criar, e não
+existe volta a um guest genérico.
+
+## O que o `.factory/` pode ter
+
+- O `Dockerfile` é livre: qualquer imagem base (Debian, Ubuntu, Alpine, Fedora, uma imagem de linguagem...), `RUN` livre,
+  multi-stage e `COPY --from` de imagens públicas. O digest no `FROM` é opcional: com tag, a base se atualiza sozinha; com
+  digest, fica congelada. A identidade do ambiente registra o digest resolvido de qualquer jeito.
+- O contexto do build é só o `.factory/`: um `COPY` alcança os arquivos versionados ali (um script de preparo, uma
+  configuração), e nada mais do repositório entra no build.
+- Só arquivos regulares, no máximo 64 arquivos e 256 KiB no total. Symlinks, submódulos e o nome `.factory-agent`
+  (reservado para a fábrica) são recusados com o caminho e a causa.
+- O build tem a rede HTTP(S) aberta e nenhum segredo: nem token do GitHub, nem segredo da instalação, nem o checkout do
+  repositório. O host da fábrica nunca executa o Dockerfile.
+- Ao fim do Dockerfile do repositório, a fábrica acrescenta só a cópia do seu agente estático (`factory-agent`) e
+  `USER root`, `ENTRYPOINT []` e `CMD`, sem nenhum `RUN`. O `USER`, `ENTRYPOINT`, `CMD`, `WORKDIR` ou `SHELL` do
+  repositório não quebram o Sandbox. Os usuários `builder` e `reviewer` e a configuração do `sshd` são escritos pela
+  fábrica no boot: o Dockerfile não precisa criá-los.
+- Uma mudança em qualquer arquivo de `.factory/` dá um ambiente novo, que vale para os Trabalhos seguintes. Trabalhos com
+  a mesma declaração reutilizam a mesma imagem.
+
+Um build que falha bloqueia o Trabalho com `ENVIRONMENT_BUILD_FAILED`, com o passo que falhou e a saída dele; uma imagem
+que não atende ao contrato o bloqueia com `ENVIRONMENT_CONTRACT_UNMET`, com todos os itens que faltam de uma vez. A
+fábrica não tenta de novo sozinha: corrija o `.factory/` na base, ou, se a causa foi passageira, peça o retry com
+`factory resume <trabalho> --retry-blocked-start <código>` (o código do Bloqueio, como
+`PREPARE_ENVIRONMENT_BUILD_FAILED`).
+
+## Exemplos
+
+Três Dockerfiles que atendem ao contrato e passam no doctor, um ponto de partida para cada base:
+
+- Debian: [environment-examples/debian/Dockerfile](environment-examples/debian/Dockerfile)
+- Alpine: [environment-examples/alpine/Dockerfile](environment-examples/alpine/Dockerfile)
+- Fedora: [environment-examples/fedora/Dockerfile](environment-examples/fedora/Dockerfile)
+
+Copie o da base escolhida para `.factory/Dockerfile` e acrescente as ferramentas do projeto (runtime, build, linters).
+O guest do `lambda` é `arm64`: use bases e binários que existam para essa arquitetura.
+
+## O contrato
 
 O **Contrato de ambiente** é o que a imagem de um repositório precisa prover para servir de Sandbox. A fonte única
 da lista e das versões mínimas é [agent/contract/environment-contract.json](../agent/contract/environment-contract.json):

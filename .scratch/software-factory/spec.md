@@ -768,31 +768,33 @@ Assets prontos de release com Alpine, ferramentas básicas, Git/gh, certificados
 Instalação/Trabalho não constroem imagem nem exigem Docker/Podman host só para produzi-la.
 Sem troca silenciosa de stack/versão/testes/imagem; glibc/musl e dependências nativas precisam compatibilidade demonstrada.
 
-**Ambiente por repositório** (decisão do operador, 2026-11-19, ticket MVP 44; substitui "runtimes instalados pelo Builder"):
-- Todo repositório configurado declara o ambiente em `.factory/environment.yaml`, esquema fechado (`schemaVersion: 1`; `apk`: lista de
-  `{ name, version }` com a versão Alpine exata e `-rN`; `images` opcional: `{ reference: <registry>/<path>@sha256:<digest> }`, registry
-  explícito, sem tag). Sem scripts, comandos livres, faixas de versão ou registry implícito. A Factory confia no arquivo (sem aprovação do operador).
-- O host só lê e valida: o controlador lê o arquivo no commit da ponta da base (grant `environment-read`, Contents R) na rodada de polling
-  que cria o Trabalho e o fixa no Trabalho por commit + sha256 dos bytes; um Trabalho fixado nunca relê (mudança do arquivo vale para
-  Trabalhos seguintes, inclusive um novo ciclo). Sem arquivo: `ENVIRONMENT_NOT_DECLARED`; inválido: `ENVIRONMENT_DECLARATION_INVALID` com os
-  caminhos do erro; leitura indisponível: `ENVIRONMENT_NOT_EVALUATED`. Os três impedem o início e são relidos a cada rodada até fixar; nunca
-  há fallback para o guest genérico. Trabalhos admitidos antes do ticket 44 (sem registro de ambiente) seguem no guest genérico.
-- Antes do primeiro boot do ambiente do Trabalho o controlador prepara **um disco base por (repositório, hash do arquivo)** — chave que inclui
-  também o pin dos assets da release, o perfil e `diskGiB`, porque é outro disco — sobre os assets da release, numa **VM de preparo** (unit
-  transitória própria, como um boot) cuja saída HTTP(S) é só o mirror Alpine da release (`alpine.mirror`/`alpine.branch` do perfil do guest)
-  e os registries das imagens declaradas (mais os hosts de token/blob conhecidos desses registries). O host monta UM script fixo dos valores
-  validados: `apk add` com `name=version` exatos só dos repositórios da release e `docker pull` por digest; versão ausente no mirror recusa o
-  preparo (sem trocar de versão); o manifesto resolvido (pacotes instalados com versões e digests) só é aceito com exatamente o declarado;
-  o disco passa pela checagem `e2fsck`/geometria antes de virar base. Trabalhos seguintes com a mesma chave reutilizam o disco base; o disco
-  do ambiente é uma cópia qcow2 independente (sem backing) da base, e `replace-disk` (ticket 47) copia a mesma base.
-- Identidade do ambiente = hash do arquivo + manifesto resolvido (sha256), registrada no `owner.json` do ambiente e na Execução. Hash novo
-  gera base nova usada só por ambientes novos; um ambiente já preparado continua com a base de que foi criado (não é mismatch, ticket 50).
-- Falha de preparo é impedimento visível com causa (`PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED|INCOMPLETE`), registrada na base, sem retry
-  implícito nem fallback de imagem/versão; outros Trabalhos com a mesma chave recebem a mesma recusa. A retomada é
-  `factory resume <work> --retry-blocked-start <code>` (ticket 50), que põe de lado a tentativa falha (`base-….failed-<stamp>`, nunca apagada)
-  e prepara de novo; uma VM de preparo sem cessação confirmada nunca é disputada.
-- O Builder encontra o ambiente declarado pronto (pacote de skills v10): não reinstala nem troca pacote/versão/runtime/imagem declarados; pode
-  instalar extras que o Ticket exija, com `apk`, e os registra; o gate do Ticket fica só o comando do projeto.
+**Ambiente por repositório** (spec #452 e [ADR 0015](../../docs/adr/0015-repository-environment-is-a-free-dockerfile-verified-by-contract.md);
+substitui o esquema fechado de `.factory/environment.yaml` do ticket MVP 44, que deixou de existir numa troca direta):
+- Todo repositório configurado descreve o ambiente em `.factory/Dockerfile`; o diretório `.factory/` inteiro é a Declaração de ambiente.
+  O Dockerfile é livre (qualquer base, `RUN` livre, multi-stage, `COPY --from` de imagens públicas, `COPY` de arquivos de `.factory/`) e o
+  host nunca o interpreta nem executa: o digest no `FROM` é opcional. A validação no host é mínima: o `Dockerfile` existe e é arquivo
+  regular, só arquivos regulares, sem symlink nem o nome reservado da fábrica (`.factory-agent`), no máximo 64 arquivos e 256 KiB.
+- O controlador lê `.factory/` no commit da ponta da base (grant `environment-read`, Contents R) e o fixa no Trabalho por commit + sha256
+  do manifesto canônico (caminhos ordenados, com o sha256 de cada arquivo), com o conteúdo, para o Sandbox remontar o contexto de build
+  sem acesso ao repositório; a declaração é relida na base de cada Execução (ADR 0017), e uma mudança vale para o que começa depois. Sem
+  `.factory/Dockerfile`: `ENVIRONMENT_NOT_DECLARED`, com Aviso no Ticket dizendo o que criar; inválido: `ENVIRONMENT_DECLARATION_INVALID`
+  com os caminhos; leitura indisponível: `ENVIRONMENT_NOT_EVALUATED`. Os três impedem o início e são relidos a cada rodada; nunca há
+  fallback para um guest genérico.
+- O Sandbox constrói a imagem isolado (no `lambda`, pelo build do serviço): o contexto é o `.factory/` fixado mais o agente estático da
+  fábrica no diretório reservado; a fábrica acrescenta ao Dockerfile só a cópia do agente, `USER root`, `ENTRYPOINT []` e `CMD`, sem `RUN`.
+  O build tem rede HTTP(S) aberta e nenhum segredo, token ou checkout. Os usuários `builder` e `reviewer` e a configuração do `sshd` são
+  escritos pelo agente no boot, nunca pelo Dockerfile.
+- A imagem precisa atender ao **Contrato de ambiente** (git, gh, docker CLI e daemon, sshd, python3, bash, `sh` POSIX, utilitários de shell e
+  ca-certificates, em versões mínimas, com o `dockerd` subindo; fonte única em `agent/contract/environment-contract.json`). Uma imagem nova
+  é verificada uma vez pelo doctor da fábrica (binário que não confia em nada da imagem) antes de qualquer Trabalho usá-la; o mesmo doctor
+  roda no laptop do Developer.
+- Chave de ambiente = (repositório, hash da declaração, pin da release, perfil da imagem); Trabalhos com a mesma chave reutilizam a imagem.
+  Identidade do ambiente = hash da declaração + digest da imagem resultante + bases resolvidas + versões que o doctor encontrou, registrada
+  na Execução. Um ambiente já preparado continua com a imagem de que foi criado.
+- Build que falha: `ENVIRONMENT_BUILD_FAILED`, com o passo e a saída, limitados; contrato não atendido: `ENVIRONMENT_CONTRACT_UNMET`, com todos
+  os itens de uma vez. Sem retry implícito; a retomada é `factory resume <work> --retry-blocked-start <code>`, que reconstrói a mesma chave.
+- O Builder encontra o ambiente declarado pronto: não troca stack nem versões declaradas; pode instalar extras que o Ticket exija com o
+  gerenciador de pacotes da base e os registra; o gate do Ticket fica só o comando do projeto.
 
 Disco próprio persistente, `rootDiskPath`/formato explícitos e `rootDiskDeleteOnClose: false`, não overlay temporário padrão.
 Manter base/assets enquanto houver discos dependentes. `tmpfs: {}` preserva `/root`, `/tmp`, `/var/tmp`, `/var/cache`, `/var/log` no disco;
