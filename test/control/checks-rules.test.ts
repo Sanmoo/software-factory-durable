@@ -496,6 +496,43 @@ test('review LOW: an unparsed item makes only its requirement indeterminate; a n
   );
 });
 
+test("the base rules waived by the Operator's decision are not a source of required checks: only the classic protection requires, and the empty set is not a complete read", () => {
+  const waived = { baseRulesWaived: true };
+  const denied = unknown('GITHUB_ACCESS_DENIED');
+  const unread = evaluate(observation({ rules: denied, final: { baseTip: complete(tip), classic: observationAt({}, {}).classic, rules: denied } }), waived);
+  assert.deepEqual([unread.outcome, unread.requiredSet, codes(unread), unread.completeness.rules], ['satisfied', 'empty-without-base-rules', [], 'waived']);
+  assert.ok(unread.notes.includes('BASE_RULES_NOT_READ_BY_OPERATOR_DECISION'));
+  assert.ok(!unread.notes.includes('REQUIRED_SET_EMPTY_FROM_COMPLETE_AUTHORIZED_READS'), 'the empty set does not come from complete reads');
+  const lost = evaluate(observation({ final: { baseTip: complete(tip), classic: observationAt({}, {}).classic, rules: denied } }), waived);
+  assert.deepEqual([lost.outcome, codes(lost)], ['satisfied', []], 'rules lost at the end are not a recheck failure');
+  const changed = evaluate(observation({ rules: complete([ruleset(11, false, [{ context: 'lint', integrationId: null }])]) }), waived);
+  assert.deepEqual([changed.outcome, changed.requirements, codes(changed)], ['satisfied', [], []], 'readable rules are not read as requirements either');
+  const required = classic(false, [{ context: 'build', integrationId: null }]);
+  const held = evaluate(observation({ classic: required, rules: denied, checkRuns: complete([run(1, 'build', { conclusion: 'failure' })]) }), waived);
+  assert.deepEqual(
+    [held.outcome, held.requiredSet, held.requirements.map(item => [item.context, item.sources, item.state]), codes(held)],
+    ['failing', 'non-empty', [['build', ['classic'], 'failed']], ['repair:REQUIRED_CHECK_FAILED:build']],
+    'a classic required check still holds',
+  );
+  const classicUnknown = evaluate(observation({ classic: unknown('GITHUB_ACCESS_DENIED'), rules: denied }), waived);
+  assert.deepEqual(
+    [classicUnknown.outcome, classicUnknown.requiredSet, codes(classicUnknown)],
+    ['indeterminate', 'unknown', ['indeterminate:REQUIREMENTS_UNKNOWN:classic']],
+  );
+  const optional = evaluate(observation({ rules: denied, checkRuns: complete([run(1, 'ci', { conclusion: 'failure' })]) }), waived);
+  assert.deepEqual(
+    [optional.outcome, optional.notes.includes('OPTIONAL_NOT_SATISFIED:ci')],
+    ['satisfied', true],
+    'a check GitHub does not require never holds',
+  );
+  const kept = evaluate(observation({ rules: denied }), { baseRulesWaived: false });
+  assert.deepEqual(
+    [kept.outcome, kept.requiredSet, codes(kept)],
+    ['indeterminate', 'unknown', ['indeterminate:REQUIREMENTS_UNKNOWN:rules']],
+    'required: unknown, never a waiver',
+  );
+});
+
 test('spec §9.2 step 6: a requirement or (strict) base-tip change between the start and the end of the collection invalidates the evaluation', () => {
   const required = classic(false, [{ context: 'build', integrationId: null }]);
   const runs = complete([run(1, 'build')]);

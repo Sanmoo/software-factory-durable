@@ -1,8 +1,8 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { GitHubScope } from '../../contracts/index.js';
-import type { AccessDependencies, ChecksEvaluation, ChecksView } from '../types.js';
+import type { AccessDependencies, ChecksEvaluation, ChecksView, ConfiguredRepository } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
+import { requiresBaseProtection } from '../rules/publication.js';
 import { readWork, ticketIndex, works, type WorkRecord } from './admission.js';
 import { observeBaseMerge } from './base-merge.js';
 import type { Session } from './store.js';
@@ -14,8 +14,15 @@ import type { Session } from './store.js';
 /** `requirementsBase`: the trunk, whose rules GitHub applies to the pull request, also when it targets its Base's branch in a stack. */
 export type ChecksTarget = { number: number; nodeId: string; expect: ChecksExpectation; requirementsBase: string };
 
-/** The linked own PR of an open Work whose ticket 14 publication is `published`, or null: nothing else is ever evaluated or adopted here. */
-export function checksTarget(work: WorkRecord): ChecksTarget | null {
+/** The Operator's `requireBaseProtection: false` waives the base rules as a source of required checks; absent or true, they are required. */
+const rulesWaiver = (configured: Pick<ConfiguredRepository, 'requireBaseProtection'> | undefined) =>
+  requiresBaseProtection(configured?.requireBaseProtection) ? {} : { baseRulesWaived: true };
+
+/**
+ * The linked own PR of an open Work whose publication is `published`, or null: nothing else is ever evaluated or adopted here.
+ * `configured`, the Work's repository configuration, carries the Operator's decision on the base rules; absent, they are required.
+ */
+export function checksTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
   const publication = work.result === 'open' && work.publication?.state === 'published' ? work.publication : null;
   const pull = publication?.pullRequest;
   if (!publication || !pull) return null;
@@ -35,6 +42,7 @@ export function checksTarget(work: WorkRecord): ChecksTarget | null {
       repositoryId: work.repository.repositoryId,
       linkedHeads: [...new Set([pull.headSha, ...(publication.linkedHeads ?? [])])].slice(0, 20),
       localRequiredChecks: [...(publication.verified?.requiredChecks ?? [])].slice(0, 32),
+      ...rulesWaiver(configured),
     },
   };
 }
@@ -144,7 +152,7 @@ export type ChecksTrackerOptions = {
 async function explain(input: {
   session: Session;
   repository: AccessDependencies['repository'];
-  configured: GitHubScope | undefined;
+  configured: ConfiguredRepository | undefined;
   work: WorkRecord;
   works: readonly WorkRecord[];
   target: ChecksTarget;
@@ -156,7 +164,7 @@ async function explain(input: {
   if (!configured || observation.kind !== 'observed') return { target: input.target, evaluation };
   const adopted = await observeBaseMerge({ ...input, repo: configured, pull: evaluation.pullRequest });
   const fresh = adopted?.outcome === 'adopted' ? await readWork(input.session, input.work.work_id) : undefined;
-  const target = fresh ? checksTarget(fresh) : null;
+  const target = fresh ? checksTarget(fresh, configured) : null;
   return target
     ? { target, evaluation: evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation }) }
     : { target: input.target, evaluation };
@@ -170,6 +178,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
   const window = deps.window ?? { ms: 10 * 60000, reads: 20 };
   const schedule = new Map<string, { dueAt: number; fullDueAt: number; failures: number }>();
   const full: number[] = [];
+  const configuredOf = (work: WorkRecord) => deps.access.repositories.find(item => item.repository.toLowerCase() === work.repository.repository.toLowerCase());
   const fullDueAt = (observation: ChecksObservation | { kind: 'unchanged' }, evaluation: ChecksEvaluation | null, previous: number, now: number) => {
     if (observation.kind === 'unchanged') return previous;
     if (observation.kind !== 'observed') return 0;
@@ -183,7 +192,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
       const listing = await deps.readWorks();
       const due = listing
         .flatMap(work => {
-          const target = checksTarget(work);
+          const target = checksTarget(work, configuredOf(work));
           const active = work.execution?.state === 'reserved' || work.execution?.state === 'started';
           const at = schedule.get(work.work_id)?.dueAt ?? Number.NEGATIVE_INFINITY;
           return target && !active && !deps.busy(work.work_id) && at <= now ? [{ work, target, at }] : [];
@@ -198,7 +207,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
           latest !== null && stable.has(latest.outcome) && latest.pullRequest.headSha !== null && latest.pullRequest.baseRef !== null && now < state.fullDueAt;
         if (!light && full.length >= window.reads) continue;
         reads++;
-        const configured = deps.access.repositories.find(item => item.repository.toLowerCase() === work.repository.repository.toLowerCase());
+        const configured = configuredOf(work);
         const unavailable = (code: string): ChecksObservation => ({
           kind: 'unavailable',
           source: 'github-rest',

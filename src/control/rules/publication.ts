@@ -533,14 +533,15 @@ export const requiresBaseProtection = (requireBaseProtection: boolean | undefine
 
 /**
  * What a Work of a repository whose configuration in force does not require base protection says of its base branch: publication neither
- * reads nor requires that protection, by the Operator's decision. Null while the protection is required (absent or true).
+ * reads nor requires that protection, and readiness takes no required check from its rules, by the Operator's decision. Null while the
+ * protection is required (absent or true).
  */
 export function unverifiedBaseBranchOf(branch: string, requireBaseProtection: boolean | undefined): UnverifiedBaseBranchView | null {
   if (requiresBaseProtection(requireBaseProtection)) return null;
   return {
     code: 'BASE_PROTECTION_NOT_REQUIRED',
     branch,
-    message: `The repository's base branch \`${branch}\` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it.`,
+    message: `The repository's base branch \`${branch}\` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it; readiness does not read its rules for required checks either, so only its classic protection can require a check and a check GitHub does not require never holds the pull request in draft.`,
   };
 }
 

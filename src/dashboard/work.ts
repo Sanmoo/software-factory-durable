@@ -88,11 +88,11 @@ function questions(show: WorkShow): Html | null {
     </ul>`;
 }
 
-/** The risk the Operator accepted for the Work's repository: its base branch is not verified before publication. */
+/** The risk the Operator accepted for the Work's repository: its base branch is not verified before publication, nor read for required checks. */
 const unverifiedBaseBranch = (base: NonNullable<WorkShow['work']['unverifiedBaseBranch']>): Html =>
   html`<p class="note warn">
     A branch base do repositório, <code>${base.branch}</code>, não foi verificada por decisão do Operador: o token de publicação do App e o Builder podem
-    escrever nela. <b>${base.code}</b> <small>${base.message}</small>
+    escrever nela, e os checks obrigatórios das regras dela não são lidos na prontidão. <b>${base.code}</b> <small>${base.message}</small>
   </p>`;
 
 const executionPath = 'chain.executions.*.';

@@ -322,6 +322,6 @@ test('a Work held by a denied base protection read publishes after a restart tha
     code: 'BASE_PROTECTION_NOT_REQUIRED',
     branch: 'main',
     message:
-      "The repository's base branch `main` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it.",
+      "The repository's base branch `main` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it; readiness does not read its rules for required checks either, so only its classic protection can require a check and a check GitHub does not require never holds the pull request in draft.",
   });
 });

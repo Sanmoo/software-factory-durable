@@ -1828,7 +1828,9 @@ export type ChecksEvaluation = {
   /** GitHub mergeability: confirmed conflict, none, or unknown (still computing / unreadable). Not a checks reason by itself. */
   conflict: 'none' | 'conflict' | 'unknown';
   strict: { required: boolean; sources: string[]; state: 'not-required' | 'up-to-date' | 'behind' | 'unknown'; behindBy: number | null };
-  requiredSet: 'empty-complete' | 'non-empty' | 'unknown';
+  /** `empty-without-base-rules`: only the classic protection was read for requirements and has none; the base rules were not read by the
+   * Operator's decision (`requireBaseProtection: false`), so the empty set does not come from complete reads. */
+  requiredSet: 'empty-complete' | 'empty-without-base-rules' | 'non-empty' | 'unknown';
   requirements: CheckRequirementView[];
   /** Current results no requirement names: visible only, never a repair by themselves (bounded). */
   optional: CheckResultView[];

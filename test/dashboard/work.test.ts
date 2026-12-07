@@ -189,6 +189,7 @@ test("a Work of a repository that does not require base protection says its base
   const unverifiedBaseBranch = { code: 'BASE_PROTECTION_NOT_REQUIRED' as const, branch: 'main', message: 'The base branch is not verified.' };
   const { text } = await rendered('/works/w-1', { show: { ...work, work: { ...work.work, unverifiedBaseBranch } } });
   assert.ok(text.includes('A branch base do repositório, <code>main</code>, não foi verificada por decisão do Operador'), text);
+  assert.ok(text.includes('e os checks obrigatórios das regras dela não são lidos na prontidão'), text);
   assert.ok(text.includes('BASE_PROTECTION_NOT_REQUIRED') && text.includes('The base branch is not verified.'));
   assert.ok(!(await rendered('/works/w-1', { show })).text.includes('não foi verificada'));
 });

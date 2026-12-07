@@ -110,6 +110,9 @@ export type ChecksExpectation = {
   repositoryId: number;
   linkedHeads: string[];
   localRequiredChecks: string[];
+  /** The Operator's `requireBaseProtection: false` for the Work's repository: the base rules are not a source of required checks, so an
+   * unreadable rules read is skipped by that decision instead of indeterminate. The classic protection is still read and still required. */
+  baseRulesWaived?: boolean;
 };
 
 const limitations = [
@@ -284,8 +287,23 @@ export function mergeStep(reasons: Pick<CheckReason, 'category' | 'code' | 'subj
     : null;
 }
 
+/** What the evaluation reads of the base rules: none, by the Operator's decision, when they are waived (the read itself is still made). */
+function withoutWaivedRules(expect: ChecksExpectation, observation: ChecksObservation): ChecksObservation {
+  if (!expect.baseRulesWaived || observation.kind !== 'observed') return observation;
+  const none: Known<Rule[]> = { state: 'complete', value: [] };
+  return { ...observation, rules: none, final: { ...observation.final, rules: none } };
+}
+const rulesCompleteness = (expect: ChecksExpectation, rules: Known<Rule[]>) => (expect.baseRulesWaived ? 'waived' : completeness(rules));
+const emptyRequiredSet = (expect: ChecksExpectation) => (expect.baseRulesWaived ? 'empty-without-base-rules' : 'empty-complete');
+/** Why the required set is what it is; a set without the base rules never comes from complete reads, empty or not. */
+const requiredSetNotes = (expect: ChecksExpectation, requiredSet: ChecksEvaluation['requiredSet']) => [
+  ...(requiredSet === 'empty-complete' ? ['REQUIRED_SET_EMPTY_FROM_COMPLETE_AUTHORIZED_READS'] : []),
+  ...(expect.baseRulesWaived ? ['BASE_RULES_NOT_READ_BY_OPERATOR_DECISION'] : []),
+];
+
 export function evaluateChecks(input: { at: string; expect: ChecksExpectation; observation: ChecksObservation }): ChecksEvaluation {
-  const { expect, observation } = input;
+  const { expect } = input;
+  const observation = withoutWaivedRules(expect, input.observation);
   const reasons: CheckReason[] = [];
   const notes: string[] = [];
   const reason = (category: CheckReason['category'], code: string, subject?: string) =>
@@ -367,7 +385,7 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
     pullRequest: 'complete',
     baseTip: completeness(observation.baseTip),
     classic: completeness(observation.classic),
-    rules: completeness(observation.rules),
+    rules: rulesCompleteness(expect, observation.rules),
     checkRuns: completeness(observation.checkRuns),
     statuses: completeness(observation.statuses),
     comparison: completeness(observation.comparison),
@@ -430,8 +448,8 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
       ? 'unknown'
       : requirements.size
         ? 'non-empty'
-        : 'empty-complete';
-  if (requiredSet === 'empty-complete') notes.push('REQUIRED_SET_EMPTY_FROM_COMPLETE_AUTHORIZED_READS');
+        : emptyRequiredSet(expect);
+  notes.push(...requiredSetNotes(expect, requiredSet));
   // 3. Results of the current head: the latest attempt per check suite (name + App + suite), the latest status per context.
   const head = pull.headSha;
   // Pages may overlap (an item shifted between pages): an identical duplicate counts once; a duplicate that changed is inconsistent.
