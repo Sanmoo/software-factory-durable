@@ -114,6 +114,42 @@ test('review MED 3: the Factory App bot identity is pinned from GET /app (slug) 
   assert.deepEqual(await renamed.appIdentity(project), { login: 'renamed[bot]', id: 41898282 }, 'the slug of THIS App is used');
 });
 
+test('the activity of a busy trunk is its newest page, read whole despite the cursor GitHub pages it by: the merges since the snapshot are all in it', async t => {
+  const tip = (n: number) => n.toString(16).padStart(40, '0');
+  // Newest first: 101 operator merges, the trunk now at the newest one.
+  const merges = Array.from({ length: 101 }, (_, index) => ({
+    before: tip(index + 1),
+    after: tip(index),
+    activity_type: 'pr_merge',
+    timestamp: 'x',
+    actor: { login: 'operator-one', id: 77 },
+  }));
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [], refs: { main: tip(0), [branch]: head }, activity: { 'refs/heads/main': merges } });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const repository = createCodeRepository({ github });
+  const since = { 'refs/heads/main': tip(3), [`refs/heads/${branch}`]: head };
+  const read = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true, refsSince: since });
+  const activity = read.kind === 'observed' ? read.refActivity?.['refs/heads/main'] : undefined;
+  assert.ok(activity?.state === 'complete', 'a cursor to a next page is not a failed read');
+  assert.deepEqual(
+    [activity.truncated, activity.entries.length, activity.entries.slice(0, 3).map(entry => [entry.type, entry.actor?.login, entry.before, entry.after])],
+    [
+      true,
+      100,
+      [
+        ['pr_merge', 'operator-one', tip(1), tip(0)],
+        ['pr_merge', 'operator-one', tip(2), tip(1)],
+        ['pr_merge', 'operator-one', tip(3), tip(2)],
+      ],
+    ],
+  );
+  assert.deepEqual(
+    (await world.trace()).map(entry => entry.endpoint).filter(endpoint => endpoint.includes('/activity')),
+    ['/repos/acme/project/activity?ref=refs%2Fheads%2Fmain&per_page=100&page=1'],
+    'the next page is never read',
+  );
+});
+
 test('review MED 4: discovery lists every branch and tag tip and reports whether the base requires PRs without App bypass', async t => {
   const world = await githubWorld(t, {
     issues: [issue(3)],
@@ -168,38 +204,6 @@ test('review MED 4: discovery lists every branch and tag tip and reports whether
       .filter(endpoint => endpoint.includes('/activity')),
     ['/repos/acme/project/activity?ref=refs%2Fheads%2Fgone&per_page=100&page=1', '/repos/acme/project/activity?ref=refs%2Ftags%2Fv1&per_page=100&page=1'],
     'only the changed refs, never the unchanged base nor the own branch',
-  );
-  // A busy trunk has more activity than one page, which GitHub pages by cursor: only the newest page is read, marked truncated.
-  const merges = Array.from({ length: 101 }, (_, index) => ({
-    before: (index + 1).toString(16).padStart(40, '0'),
-    after: index.toString(16).padStart(40, '0'),
-    activity_type: 'pr_merge',
-    timestamp: 'x',
-    actor: { login: 'operator-one', id: 77 },
-  }));
-  await world.update(value => {
-    value.activity = { 'refs/heads/main': merges };
-  });
-  const busy = (await world.trace()).length;
-  const trunk = await repository.findPublication({
-    repo: worldScope,
-    issueNumbers: [3],
-    knownBranches: [branch],
-    refs: true,
-    refsSince: { ...since, 'refs/heads/main': 'c'.repeat(40) },
-  });
-  assert.ok(trunk.kind === 'observed');
-  const main = trunk.kind === 'observed' ? trunk.refActivity?.['refs/heads/main'] : undefined;
-  assert.equal(main?.state, 'complete', 'a cursor to a next page is not a failed read');
-  if (main?.state !== 'complete') return;
-  assert.deepEqual([main.truncated, main.entries.length, main.entries[0]?.type, main.entries.at(-1)?.after], [true, 100, 'pr_merge', '63'.padStart(40, '0')]);
-  assert.deepEqual(
-    (await world.trace())
-      .slice(busy)
-      .map(entry => entry.endpoint)
-      .filter(endpoint => endpoint.includes('refs%2Fheads%2Fmain')),
-    ['/repos/acme/project/activity?ref=refs%2Fheads%2Fmain&per_page=100&page=1'],
-    'the next page is never read',
   );
   const unsnapped = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true });
   assert.equal(unsnapped.kind === 'observed' ? unsnapped.refActivity : 'unavailable', undefined, 'without a snapshot, no activity is read');

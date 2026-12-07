@@ -660,7 +660,7 @@ exit "\${response%%"
   if (listed === null) { status = 404; body = { message: 'Not Found' }; }
   else body = listed.filter(item => member === null || item.pull_requests.some(pull => pull.number === Number(member))).slice(0, Number(url.searchParams.get('per_page') ?? '30'));
   } else if (rest === '/activity' && repo.id === 3) {
-  // Ticket 21 review: push activity of a branch (none recorded by this fixture unless given).
+  // Push activity of a branch (none recorded by this fixture unless given).
   body = page((world.activity ?? {})[url.searchParams.get('ref') ?? ''] ?? [], true);
   } else if (rest === '/pulls' && repo.id === 3) {
   const state = url.searchParams.get('state');
