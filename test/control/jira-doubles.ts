@@ -15,6 +15,7 @@ import {
   type TriageWriteResult,
 } from '../../src/issue-tracker/index.js';
 import type { JiraOriginTracker, TicketSource } from '../../src/control/types.js';
+import { isClaimComment } from '../../src/control/rules/jira-notices.js';
 
 export const site = { siteId: 'site-A', url: 'https://equipe.atlassian.net' };
 export const blocksType: JiraLinkType = { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' };
@@ -152,6 +153,11 @@ export function jiraDoubles(remote: JiraRemote) {
   // Ticket 05's impediment notices: comments the Factory account posts on a Card (the only write the doubles model).
   const comments: Record<string, JiraVisibleComment[]> = {};
   let commentSequence = 10040;
+  /**
+   * The Claims the Factory posted, per Card: kept apart from `comments`, always published whatever the site's state, and out of `calls`,
+   * so a test of another comment or of the reads is unaffected by the Claim every admitted Work owes.
+   */
+  const claims: Record<string, string[]> = {};
   // Jira ticket 08: the remote links of each Card by globalId, as Jira keeps them (an upsert by globalId never makes a second one).
   const links: Record<string, Record<string, { url: string; title: string; id: string }>> = {};
   let linkSequence = 20000;
@@ -224,6 +230,19 @@ export function jiraDoubles(remote: JiraRemote) {
       };
     },
     publishComment: async (ticket, comment) => {
+      if (isClaimComment(comment.lines[0] ?? '')) {
+        const commentId = String((commentSequence += 1)),
+          at = observedAt();
+        (claims[ticket.issueId] ??= []).push(comment.lines.join('\n'));
+        return {
+          kind: 'published',
+          observedAt: at,
+          commentId,
+          createdAt: at,
+          authorAccountId: 'acc-factory',
+          url: `${ticket.url}?focusedCommentId=${commentId}`,
+        };
+      }
       calls.push({ method: 'publishComment', args: { issueId: ticket.issueId, lines: comment.lines } });
       const outcome = remote.down ? 'down' : (remote.commentOutcomes?.shift() ?? 'published');
       if (outcome === 'down') return { kind: 'unknown', observedAt: observedAt(), code: 'JIRA_UNAVAILABLE', nextStep: 'synthetic' };
@@ -382,5 +401,5 @@ export function jiraDoubles(remote: JiraRemote) {
     });
     return commentId;
   };
-  return { tracker, calls, comments, write, links, methods: () => calls.map(call => call.method) };
+  return { tracker, calls, comments, claims, write, links, methods: () => calls.map(call => call.method) };
 }

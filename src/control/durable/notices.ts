@@ -71,8 +71,8 @@ export async function prepareJiraNotices(session: Session, readWorks: () => Prom
   }
 }
 
-/** The Jira comment's state as the Work's Notice shows it. */
-const mirrored: Record<JiraCommentState, WorkNotice['publication']['state']> = {
+/** The Jira comment's state as the Work's Notice (or Claim) shows it. */
+export const mirrored: Record<JiraCommentState, WorkNotice['publication']['state']> = {
   intended: 'intended',
   attempting: 'attempting',
   unknown: 'ambiguous',

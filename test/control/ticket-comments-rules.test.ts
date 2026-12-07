@@ -65,6 +65,19 @@ test('rule: the Claim the Factory published on the issue is not delivered: the F
   );
 });
 
+test('rule: the Claim the Factory published on the Card is not delivered: its reserved header marks it, whoever the account', () => {
+  const claim = '[Software Factory · Reivindicação R-3]\nThe Software Factory took this Ticket and works on it.';
+  const selected = jiraTicketComments([
+    { commentId: '11', authorAccountId: 'acc-factory', text: claim, createdAt: 't1', restricted: false },
+    { commentId: '12', authorAccountId: 'acc-a', text: `Quoting: ${claim}`, createdAt: 't2', restricted: false },
+    { commentId: '13', authorAccountId: 'acc-factory', text: '[Software Factory · Aviso A-1]\nWhat happened.', createdAt: 't3', restricted: false },
+  ]);
+  assert.deepEqual(
+    selected.map(item => item.id),
+    ['12', '13'],
+  );
+});
+
 test('rule: OWNER, MEMBER and COLLABORATOR are developer associations; every other association GitHub sends, or a lower-case one, is not', () => {
   const associations = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', 'NONE', 'owner', ''];
   assert.deepEqual(associations.filter(isDeveloperAssociation), ['OWNER', 'MEMBER', 'COLLABORATOR']);

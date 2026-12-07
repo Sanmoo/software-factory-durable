@@ -442,9 +442,12 @@ test('Jira, the Triager on Claude Code: a needs-triage Card is investigated, its
   assert.deepEqual(w.bodies, [], 'no request of the Pi');
   // Any other comment is the Factory's own Question about the publication, which these doubles leave undecided.
   const asked = jira.comments['81042']!.filter(item => /The Software Factory needs an answer/.test(item.text)).length;
+  // The one Work's Claim on the Card (#444).
+  const claimed = jira.comments['81042']!.filter(item => item.text.startsWith('[Software Factory · Reivindicação ')).length;
+  assert.equal(claimed, 1, 'the Work claims the Card once');
   assert.deepEqual(
     writes().filter(item => !/\/remotelink$/.test(item)),
-    ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042', ...Array<string>(asked).fill('POST /rest/api/3/issue/81042/comment')],
+    ['POST /rest/api/3/issue/81042/comment', 'PUT /rest/api/3/issue/81042', ...Array<string>(asked + claimed).fill('POST /rest/api/3/issue/81042/comment')],
     'the Card is never edited again, and no second Triage comment is written',
   );
   assert.deepEqual(jira.unexpected, []);

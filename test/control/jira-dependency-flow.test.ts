@@ -149,6 +149,14 @@ test('a Card with a pending or inconclusive Dependency is admitted pending, with
   assert.deepEqual(latest(works['PAG-2']!), ['inconclusive', ['JIRA_LINK_TYPE_CUSTOM']]);
   assert.equal(works['PAG-1']!.execution, null);
   assert.deepEqual(h.doubles.comments, {}, 'no notice on any Card for a Dependency');
+  // Each Card admitted is claimed even with its Dependency pending, each Claim under its own reference.
+  assert.deepEqual(
+    Object.entries(h.doubles.claims).map(([issueId, texts]) => [issueId, texts.map(text => text.split('\n')[0])]),
+    [
+      ['70001', ['[Software Factory · Reivindicação R-1]']],
+      ['70002', ['[Software Factory · Reivindicação R-2]']],
+    ],
+  );
   ops9.statusCategory = 'done';
   await h.until(works => Boolean(works['PAG-1']?.execution), 'Done releases PAG-1 and it starts');
   assert.deepEqual(latest((await h.byKey())['PAG-1']!), ['satisfied', []]);

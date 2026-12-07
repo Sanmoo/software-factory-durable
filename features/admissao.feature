@@ -148,3 +148,49 @@ Funcionalidade: Admissão de Ticket (GitHub e Jira)
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: O desenvolvedor autoriza o card, e a fábrica o reivindica no card
+    Dado um repositório cuja Ticket source é um projeto do Jira
+    E um card nesse projeto
+    Quando o desenvolvedor marca o card como pronto para agente
+    Então o card recebe um comentário com a Reivindicação
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o card continua com uma Reivindicação para cada Trabalho
+
+  Cenário: O card que espera a Dependência também é reivindicado
+    Dado um repositório cuja Ticket source é um projeto do Jira
+    E um card nesse projeto, bloqueado por outro card ainda não concluído
+    Quando o desenvolvedor marca o card como pronto para agente
+    Então a CLI mostra o Trabalho do card esperando a Dependência
+    E o card recebe um comentário com a Reivindicação
+
+  Cenário: O card readmitido recebe uma Reivindicação nova
+    Dado um repositório cuja Ticket source é um projeto do Jira
+    E um card nesse projeto
+    Quando o desenvolvedor marca o card como pronto para agente
+    Então o card recebe uma Reivindicação para cada Trabalho
+    Quando o desenvolvedor tira a label do card
+    Então a CLI mostra o Trabalho como Cancelado
+    E o card continua com uma Reivindicação para cada Trabalho
+    Quando o desenvolvedor marca o card como pronto para agente
+    Então a CLI mostra dois Trabalhos para o card, o novo em execução
+    E o card recebe uma Reivindicação para cada Trabalho
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o novo Trabalho como Pronto para revisão humana
+    E o card continua com uma Reivindicação para cada Trabalho
+
+  Cenário: A label tirada do card antes da publicação não deixa Reivindicação
+    Dado um repositório cuja Ticket source é um projeto do Jira
+    E um card nesse projeto
+    E o Jira recusa os comentários da fábrica
+    Quando o desenvolvedor marca o card como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o card
+    Quando o desenvolvedor tira a label do card
+    Então a CLI mostra o Trabalho como Cancelado
+    Quando o Jira volta a aceitar os comentários da fábrica
+    Então o card continua sem Reivindicação

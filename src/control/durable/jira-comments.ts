@@ -23,7 +23,9 @@ export type JiraCommentPurpose =
   /** Jira ticket 09: the delivery notice of a Work whose own PR was merged (told once; delivery never depends on it). */
   | { kind: 'delivery'; workId: string }
   /** The Notice of a Jira Work that waits for a native act or for the operator (one per Notice the Work recorded). */
-  | { kind: 'notice'; workId: string; noticeId: string };
+  | { kind: 'notice'; workId: string; noticeId: string }
+  /** The Claim of a Jira Work, published on its origin Card (one per Work). */
+  | { kind: 'claim'; workId: string };
 /** An unsettled effect is never abandoned (spec §4/§5): it stays pending and visible, retried with bounded backoff, never blindly. */
 export type JiraCommentState = 'intended' | 'attempting' | 'unknown' | 'pending' | 'failed' | 'published' | 'withdrawn';
 export type JiraCommentEffect = {
@@ -181,7 +183,9 @@ export async function intendJiraComment(
   const effectId = randomUUID();
   let logicalRef = input.logicalRef ?? `${input.refPrefix}-${effectId.slice(0, 8)}`;
   if (input.sequenced && input.logicalRef === undefined) {
-    const sequences = (document.sequences ??= {});
+    // Read back through the document: a fresh object assigned to it is recorded as it was then, so mutating it would be lost.
+    document.sequences ??= {};
+    const sequences = document.sequences;
     sequences[input.refPrefix] = (sequences[input.refPrefix] ?? 0) + 1;
     logicalRef = `${input.refPrefix}-${sequences[input.refPrefix]}`;
   }

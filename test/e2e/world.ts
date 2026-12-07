@@ -53,6 +53,8 @@ const triager = { capacity: 1, investigationMinutes: 15, attempts: 2, environmen
 const githubSource = { tracker: 'github' as const, repository: 'acme/project', discover: true, triage: triageLabels };
 /** The Card of a scenario whose Ticket is in Jira: its project routes its component to the configured repository. */
 const card: HttpCard = { id: '81042', key: 'PAG-42', projectId: '10010', labels: [], components: ['10022'], summary: 'Factory smoke', description: body };
+/** A Card of the same project, not done, that blocks the scenario's Card when the scenario says so; it never gets the admission label. */
+const blockerCard: HttpCard = { id: '81043', key: 'PAG-43', projectId: card.projectId, labels: [], components: [], summary: 'Blocker' };
 const jiraSource = {
   tracker: 'jira' as const,
   siteId: 'site-A',
@@ -117,6 +119,8 @@ export class FactoryWorld {
   private slots = 2;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
   private cardWithoutComponent = false;
+  /** The scenario's Card is blocked by another Card of the project, not done. */
+  private cardBlocked = false;
   /** The installation's Builder runs on the Claude Code Harness instead of the Pi. */
   private claudeCodeBuilder = false;
   /** The installation's Reviewers run on the Claude Code Harness instead of the Pi. */
@@ -166,6 +170,17 @@ export class FactoryWorld {
   cardHasNoComponent() {
     if (this.started) throw new Error('o card muda antes de a fábrica começar');
     this.cardWithoutComponent = true;
+  }
+
+  /** The scenario's Card is blocked by another Card of the project, not done, before the factory starts. */
+  cardIsBlocked() {
+    if (this.started) throw new Error('o card muda antes de a fábrica começar');
+    this.cardBlocked = true;
+  }
+
+  /** The scenario's Ticket is a Card of the Jira site. */
+  get inJira() {
+    return this.tracker === 'jira';
   }
 
   /** The installation's Builder runs on the Claude Code Harness, with the credential file `factory login` writes, before the factory starts. */
@@ -246,7 +261,8 @@ export class FactoryWorld {
     };
     const jiraCard = structuredClone(card);
     if (this.cardWithoutComponent) jiraCard.components = [];
-    const jira = jiraHttpWorld([jiraCard]);
+    if (this.cardBlocked) jiraCard.blockedBy = [blockerCard.id];
+    const jira = jiraHttpWorld([jiraCard, structuredClone(blockerCard)]);
     const inJira = this.tracker === 'jira';
     const agents = narratedAgents({
       root: lambda.world.root,
@@ -647,8 +663,12 @@ export class FactoryWorld {
     });
   }
 
-  /** The developer removes the admission label from the Ticket. */
-  developerRemovesLabel() {
+  /** The developer removes the admission label from the Ticket (or from the Card). */
+  async developerRemovesLabel() {
+    if (this.tracker === 'jira') {
+      const { jira, jiraCard } = await this.factory();
+      return jira.edit(jiraCard, { labels: [{ remove: jiraSource.label }] }, { accountId: jiraDeveloper });
+    }
     return this.onTicket(undefined, { event: 'unlabeled', label: { name: readyForAgent.name } }, ticket => {
       ticket.labels = ticket.labels.filter(label => label.name !== readyForAgent.name);
     });
@@ -661,6 +681,13 @@ export class FactoryWorld {
       if (refused) state.postFault = { status: 403, created: false };
       else delete state.postFault;
     });
+  }
+
+  /** Jira refuses every comment the factory posts (a known failure: nothing is created), until it accepts them again. */
+  async jiraRefusesComments(refused = true) {
+    const { jira } = await this.factory();
+    if (refused) jira.commentFault.status = 403;
+    else delete jira.commentFault.status;
   }
 
   /** The developer asks for the Triage of the Ticket `name` (or of the Card): the Ticket source's triage label goes on it. */

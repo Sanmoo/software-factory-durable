@@ -1,4 +1,5 @@
 import { claimMarkerPrefix } from '../../contracts/index.js';
+import { isClaimComment } from './jira-notices.js';
 
 // The comments of a Ticket as the Builder receives them. Pure selection, bound and presentation; the Control
 // reads the facts through the tracker adapters and persists the result with the Work's first Execution (version v1 of the Ticket).
@@ -50,21 +51,23 @@ const jiraWithheld = (comment: JiraCommentFact): SelectedComment['withheld'] | u
   return comment.text === null ? 'unreadable' : undefined;
 };
 /**
- * Jira: every comment of the Card, in the order of the listing (the adapter asks Jira for ascending creation). A visibility-restricted
- * text is never projected: the comment is delivered without it.
+ * Jira: every comment of the Card but the Factory's Claim, in the order of the listing (the adapter asks Jira for ascending creation). A
+ * visibility-restricted text is never projected: the comment is delivered without it.
  */
 export function jiraTicketComments(comments: readonly JiraCommentFact[]): SelectedComment[] {
-  return comments.map(comment => {
-    const withheld = jiraWithheld(comment);
-    return {
-      id: comment.commentId,
-      author: comment.authorAccountId ? `account ${comment.authorAccountId}` : 'unknown account',
-      association: 'JIRA',
-      createdAt: comment.createdAt,
-      body: withheld ? '' : (comment.text ?? ''),
-      ...(withheld ? { withheld } : {}),
-    };
-  });
+  return comments
+    .filter(comment => !isClaimComment(comment.text ?? ''))
+    .map(comment => {
+      const withheld = jiraWithheld(comment);
+      return {
+        id: comment.commentId,
+        author: comment.authorAccountId ? `account ${comment.authorAccountId}` : 'unknown account',
+        association: 'JIRA',
+        createdAt: comment.createdAt,
+        body: withheld ? '' : (comment.text ?? ''),
+        ...(withheld ? { withheld } : {}),
+      };
+    });
 }
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;

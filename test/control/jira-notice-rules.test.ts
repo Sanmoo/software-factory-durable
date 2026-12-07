@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commentReconciliation, deliveryComment, impedimentComment, impedimentNotice, workNoticeComment } from '../../src/control/rules/jira-notices.js';
+import {
+  claimComment,
+  commentReconciliation,
+  deliveryComment,
+  impedimentComment,
+  impedimentNotice,
+  workNoticeComment,
+} from '../../src/control/rules/jira-notices.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
 
 // Jira ticket 05 (spec §3 step 4, §4 last paragraph): when a refused Card is told why, and how an uncertain comment POST is reconciled.
@@ -73,6 +80,13 @@ test("a Work's notice on the Card is its reserved header followed by each line o
   assert.deepEqual(workNoticeComment({ ref: 'N-9', body: 'What happened.\n\nWhat to do.' }), {
     header: '[Software Factory · Aviso N-9]',
     lines: ['[Software Factory · Aviso N-9]', 'What happened.', '', 'What to do.'],
+  });
+});
+
+test("a Work's Claim on the Card is its reserved header followed by the Claim's text", () => {
+  assert.deepEqual(claimComment({ ref: 'R-3', body: 'The Software Factory took this Ticket.' }), {
+    header: '[Software Factory · Reivindicação R-3]',
+    lines: ['[Software Factory · Reivindicação R-3]', 'The Software Factory took this Ticket.'],
   });
 });
 
