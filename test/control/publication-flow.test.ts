@@ -303,7 +303,7 @@ test('a Work held by a denied base protection read publishes after a restart tha
     ['awaiting-discovery', ['BASE_PROTECTION_UNKNOWN:GITHUB_ACCESS_DENIED'], null],
   );
   const shown = async () => ((await h.control().inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>).work;
-  assert.equal((await shown()).unverifiedBase, undefined, 'the protection is required: nothing to say');
+  assert.equal((await shown()).unverifiedBaseBranch, undefined, 'the protection is required: nothing to say');
   await h.stop();
   // The Operator accepts the risk for this repository; the configuration in force applies from the restart on.
   options.repository = { ...scope, requireBaseProtection: false };
@@ -318,7 +318,7 @@ test('a Work held by a denied base protection read publishes after a restart tha
     reads.every(call => (call.args as { base?: string }).base === undefined),
     'the protection of the base branch is not read',
   );
-  assert.deepEqual((await shown()).unverifiedBase, {
+  assert.deepEqual((await shown()).unverifiedBaseBranch, {
     code: 'BASE_PROTECTION_NOT_REQUIRED',
     branch: 'main',
     message:

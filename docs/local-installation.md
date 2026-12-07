@@ -139,7 +139,7 @@ conferência depois de cada ativação (`REFS_UNKNOWN`, `UNEXPECTED_REF_CHANGE`,
 bloqueando o Trabalho quando uma ref muda, a branch `base` inclusive, sem que nada da fábrica explique; ela vê o push,
 mas não o desfaz. O `doctor` avisa, sem mudar o código de saída, cada repositório com `false`
 (`base-protection:<repositório>`), e o `show` e o Painel do Trabalho dizem que a branch `base` não foi verificada por
-decisão do Operador (`unverifiedBase`). O valor é lido da configuração em vigor a cada decisão de publicação: vale a
+decisão do Operador (`unverifiedBaseBranch`). O valor é lido da configuração em vigor a cada decisão de publicação: vale a
 partir do primeiro ciclo depois de reiniciar o controlador, inclusive para um Trabalho que já esperava a leitura da
 proteção em `awaiting-discovery`, e voltar a `true` (ou remover o campo) e reiniciar volta a exigir a proteção.
 

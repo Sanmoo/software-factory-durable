@@ -7,7 +7,7 @@ import type {
   FactoryAppIdentity,
   PublicationDiscovery,
   PublicationView,
-  UnverifiedBaseView,
+  UnverifiedBaseBranchView,
 } from '../types.js';
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
@@ -501,8 +501,11 @@ export function reevaluationGuidance(reasons: readonly string[], work: { workId:
  * What a Work of a repository whose configuration in force does not require base protection says of its base branch: publication neither
  * reads nor requires that protection, by the Operator's decision. Null while the protection is required (absent or true).
  */
-export function unverifiedBaseOf(branch: string, requireBaseProtection: boolean | undefined): UnverifiedBaseView | null {
-  if (requireBaseProtection !== false) return null;
+/** Whether a repository's `requireBaseProtection` requires base protection for publication: only an explicit false turns it off. */
+export const requiresBaseProtection = (requireBaseProtection: boolean | undefined) => requireBaseProtection !== false;
+
+export function unverifiedBaseBranchOf(branch: string, requireBaseProtection: boolean | undefined): UnverifiedBaseBranchView | null {
+  if (requiresBaseProtection(requireBaseProtection)) return null;
   return {
     code: 'BASE_PROTECTION_NOT_REQUIRED',
     branch,
@@ -610,7 +613,7 @@ export function decideDiscovery(input: {
   const request = (expectedRemote: BranchObservation, update: CandidateFacts | null): DiscoveryDecision => {
     if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
     const protection = observation.baseProtection;
-    if (input.requireBaseProtection !== false) {
+    if (requiresBaseProtection(input.requireBaseProtection)) {
       if (protection.state === 'unknown') return { outcome: 'incomplete', reasons: [`BASE_PROTECTION_UNKNOWN:${protection.code}`], candidates };
       if (protection.state !== 'pull-request-required') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.reason}`], update);
     }

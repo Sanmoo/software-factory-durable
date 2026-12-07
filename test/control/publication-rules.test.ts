@@ -12,7 +12,7 @@ import {
   publicationResumes,
   publicationStep,
   publishableContent,
-  unverifiedBaseOf,
+  unverifiedBaseBranchOf,
   type CandidateFacts,
 } from '../../src/control/rules/publication.js';
 import type { ExecutionView, PublicationView } from '../../src/control/types.js';
@@ -1143,9 +1143,9 @@ test('a repository that does not require base protection publishes whatever its 
 });
 
 test('a Work says its base branch was not verified only where the Operator turned the requirement off', () => {
-  assert.equal(unverifiedBaseOf('main', undefined), null);
-  assert.equal(unverifiedBaseOf('main', true), null);
-  assert.deepEqual(unverifiedBaseOf('release/2', false), {
+  assert.equal(unverifiedBaseBranchOf('main', undefined), null);
+  assert.equal(unverifiedBaseBranchOf('main', true), null);
+  assert.deepEqual(unverifiedBaseBranchOf('release/2', false), {
     code: 'BASE_PROTECTION_NOT_REQUIRED',
     branch: 'release/2',
     message:
