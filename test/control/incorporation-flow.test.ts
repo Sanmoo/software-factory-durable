@@ -18,7 +18,12 @@ const reconciled = 'f'.repeat(40);
 const human = '1'.repeat(40);
 const skew = { ms: 0 };
 
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[]) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  scripts: Script[],
+  repository: typeof scope & { correctionLimit?: number } = scope,
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-incorporation-'));
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts);
@@ -32,7 +37,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     access: {
       tracker: github.tracker,
       repository: github.repository,
-      repositories: [scope],
+      repositories: [repository],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
       factoryApp: async () => app,
     },
@@ -206,4 +211,170 @@ test('the reconciliation takes precedence over a scope update accepted after the
   const reconciliation = executionsOf(work).find(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION')!;
   assert.deepEqual([reconciliation.request.scopeUpdateIds, reconciliation.request.resume!.scopeUpdateIds], [[], []]);
   assert.equal(work.scopeUpdates!.find(item => item.reason.startsWith('Also add a one-line'))!.state, 'pending');
+});
+
+const second = '2'.repeat(40);
+const again = 'a'.repeat(40);
+/**
+ * A human push before the update, then a second one while the first reconciliation runs: its boot's gate correction publishes the first
+ * reconciliation on top of the second human tip, and the second reconciliation publishes over the Factory work on top of it.
+ */
+function twoPushes(remote: Remote, branch: { name: string }): Script[] {
+  remote.graph = { [updated]: [human], [reconciled]: [second], [again]: [reconciled] };
+  return [
+    { kind: 'implement', head: factory },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: updated },
+    wipCorrection(updated),
+    { kind: 'implement', head: reconciled, during: remote => humanPush(remote, branch.name, second) },
+    wipCorrection(reconciled),
+    { kind: 'implement', head: again },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+  ];
+}
+const publishedAt = (h: Awaited<ReturnType<typeof harness>>, head: string) => async () =>
+  (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === head;
+
+test('two human pushes in series: the second supersedes the first reconciliation without a block, each reconciliation is charged once and both human commits are ancestors of the published tip', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const branchName = { name: '' };
+  const h = await harness(t, remote, twoPushes(remote, branchName));
+  const { branch } = await h.publishedThenUpdated(branch => {
+    branchName.name = branch;
+    humanPush(remote, branch, human);
+  });
+  await h.settle(publishedAt(h, again), 'both incorporated and published');
+  const work = await h.work();
+  assert.deepEqual(
+    work.publication!.divergences!.map(item => [item.current, item.state, item.questionId]),
+    [
+      [human, 'superseded', null],
+      [second, 'resolved', null],
+    ],
+  );
+  const [first, latest] = work.publication!.divergences!;
+  const events = work.history.map(item => [item.event, 'detail' in item ? item.detail : null] as const);
+  assert.deepEqual(
+    events.filter(([event]) => event.startsWith('reconciliation-')),
+    [
+      ['reconciliation-queued', `${first!.divergenceId}:${human}`],
+      ['reconciliation-superseded', `${human}->${second}`],
+      ['reconciliation-queued', `${latest!.divergenceId}:${second}`],
+    ],
+    'the history shows each reconciliation and the substitution',
+  );
+  assert.ok(!events.some(([event]) => event === 'question-recorded'));
+  assert.deepEqual(work.questions ?? [], []);
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+  const reconciliations = executionsOf(work).filter(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION');
+  assert.deepEqual(
+    reconciliations.map(item => [
+      item.request.reconciliation!.divergenceId,
+      item.request.reconciliation!.authorizedRemote,
+      item.charge?.counter,
+      item.charge?.state,
+    ]),
+    [
+      [first!.divergenceId, human, 'corrections', 'consumed'],
+      [latest!.divergenceId, second, 'corrections', 'consumed'],
+    ],
+    'each reconciliation spends the normal budget of the Work',
+  );
+  assert.deepEqual(work.budget!.corrections, { limit: 3, granted: 0, consumed: 2, reserved: null });
+  const [, gate] = ofPhase(h.activations(), 'builder-preservation');
+  assert.deepEqual(
+    [(gate!.pushPolicy as { expected: string }).expected, (gate!.pushPolicy as { ancestor: string }).ancestor],
+    [second, second],
+    'the first reconciliation is published only on top of the second human tip',
+  );
+  const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  assert.deepEqual(publish.pushPolicy, { branch, head: again, expected: reconciled, remote: 'https://github.com/acme/project.git' });
+  assert.equal(remote.refs![branch], again);
+  for (const commit of [human, second]) assert.ok(reachable(remote, commit, again), `${commit} is an ancestor of the published tip`);
+  assert.equal(work.publication!.reconciliation!.state, 'consumed');
+});
+
+test('reconciliations exhaust the correction budget: the Work stops on the existing budget block, and continue lets the pending reconciliation publish', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const branchName = { name: '' };
+  const h = await harness(t, remote, twoPushes(remote, branchName), { ...scope, correctionLimit: 1 });
+  const { work_id } = await h.publishedThenUpdated(branch => {
+    branchName.name = branch;
+    humanPush(remote, branch, human);
+  });
+  await h.settle(async () => (await h.work()).impediments.some(item => item.code === 'QUESTION_PENDING'), 'budget question');
+  let work = await h.work();
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['CORRECTION_LIMIT_REACHED', 'QUESTION_PENDING'],
+  );
+  assert.deepEqual(work.budget!.corrections, { limit: 1, granted: 0, consumed: 1, reserved: null });
+  assert.equal(work.publication!.state, 'reconciling');
+  assert.deepEqual([work.publication!.reconciliation!.authorizedRemote, work.publication!.reconciliation!.state], [second, 'queued']);
+  assert.equal(ofPhase(h.activations(), 'builder-reconciliation').length, 1, 'the second reconciliation waits for the decision');
+  const asked = (await h.control().inspect({ kind: 'question', question_id: work.impediments[1]!.questionId! })) as unknown as {
+    question: { budget?: { counter: string } };
+  };
+  assert.deepEqual(asked.question.budget, { counter: 'corrections', decision: null });
+  await h
+    .control()
+    .accept({ request_id: 'answer-continue', operation: 'answer', question_id: work.impediments[1]!.questionId!, text: 'continue', origin: 'local-cli' });
+  await h.settle(publishedAt(h, again), 'published after continue');
+  work = await h.work();
+  assert.deepEqual(work.budget!.corrections, { limit: 1, granted: 1, consumed: 2, reserved: null });
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+  for (const commit of [human, second]) assert.ok(reachable(remote, commit, remote.refs![branchName.name]!));
+});
+
+test('a reconciliation interrupted by a provider failure is recovered as the same reconciliation and publishes with a lease on the tip holding the human commit', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: factory },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: updated },
+    wipCorrection(updated),
+    { kind: 'implement', head: reconciled, failure: 'WORKER_INTERRUPTED' },
+    { kind: 'implement', head: reconciled },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+  ]);
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  const { branch } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
+  await h.settle(async () => Boolean((await h.work()).pendingRecovery), 'interrupted reconciliation awaits its operational recovery');
+  let work = await h.work();
+  assert.deepEqual(
+    [work.publication!.state, work.publication!.reconciliation!.state, lastDivergence(work).state],
+    ['reconciling', 'executing', 'incorporating'],
+  );
+  skew.ms = 60 * 60 * 1000; // past the persisted wait
+  t.after(() => {
+    skew.ms = 0;
+  });
+  await h.settle(publishedAt(h, reconciled), 'recovered and published');
+  work = await h.work();
+  const runs = ofPhase(h.activations(), 'builder-reconciliation');
+  assert.equal(runs.length, 2, 'the interrupted reconciliation and its recovery');
+  assert.deepEqual(
+    runs.map(item => (item.handoff as { preserve?: string }).preserve),
+    [human, human],
+    'the recovery keeps the preservation check',
+  );
+  assert.ok(runs[1]!.prompt.startsWith('Factory reconciliation continues'), runs[1]!.prompt.slice(0, 200));
+  assert.ok(runs[1]!.prompt.includes(`rev-parse FETCH_HEAD must print exactly ${updated}`) && runs[1]!.prompt.includes(`${human} must remain an ancestor`));
+  const [interrupted, recovery] = executionsOf(work).filter(item => item.request.reconciliation);
+  assert.deepEqual(recovery!.request.reconciliation, interrupted!.request.reconciliation, 'the same reconciliation');
+  assert.deepEqual(
+    [recovery!.interruption?.previousExecutionId, recovery!.request.resume, recovery!.request.scopeUpdateIds, recovery!.charge?.counter],
+    [interrupted!.executionId, null, [], 'recoveries'],
+  );
+  const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  assert.deepEqual(
+    publish.pushPolicy,
+    { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git' },
+    'lease on exactly the tip holding the human commit',
+  );
+  assert.equal(remote.refs![branch], reconciled);
+  assert.ok(reachable(remote, human, reconciled));
+  assert.deepEqual([work.publication!.reconciliation!.state, lastDivergence(work).state, work.publication!.divergences!.length], ['consumed', 'resolved', 1]);
+  assert.ok(!work.history.some(item => item.event === 'reconciliation-superseded'));
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
 });

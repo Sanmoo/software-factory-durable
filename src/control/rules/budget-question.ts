@@ -21,7 +21,7 @@ const words: Record<BudgetCounterName, { budget: string; one: string; many: stri
     budget: 'correction',
     one: 'correction',
     many: 'corrections',
-    why: 'Each correction the review or the required checks ask for uses one, and another one is pending.',
+    why: 'Each correction the review or the required checks ask for, and each incorporation of a human change on the branch, uses one, and another one is pending.',
   },
   recoveries: {
     budget: 'operational recovery',
