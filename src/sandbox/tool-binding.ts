@@ -53,8 +53,8 @@ export const readResultSchema = z.union([
   z.strictObject({ status: z.literal('failure'), code: z.string().min(1).max(128) }),
 ]);
 export type ReadResult = z.infer<typeof readResultSchema>;
-/** Adapter origins whose exec boundary is accepted for Builder output copies and the Builder Read: the Lambda SSH channel (v2 ticket 05;
- * never exercised against a real guest). */
+/** Adapter origins whose exec boundary is accepted for Builder output copies and the Builder Read: the Lambda SSH channel (never
+ * exercised against a real guest). */
 export const qualifiedProfileOrigins = ['factory-lambda-ssh-channel-v1'] as const;
 export type QualifiedProfileOrigin = (typeof qualifiedProfileOrigins)[number];
 export const profileQualified = (origin: string | undefined): boolean =>
@@ -106,7 +106,7 @@ export type ReadBinding = {
   editSourceMaxBytes?: number;
   /** Private same-VM adapter qualification, never accepted from tool JSON. */
   profileOrigin?: QualifiedProfileOrigin;
-  /** Host-only guest conventions of the adapter, never accepted from tool JSON (v2 ticket 05). Absent: a guest exec with an
+  /** Host-only guest conventions of the adapter, never accepted from tool JSON. Absent: a guest exec with an
    * ambient environment contract (tests). `ssh-channel` (Lambda): commands run as distinct Unix users over a channel with no ambient environment contract, so the Builder credential is the
    * command's explicit process environment (V2-24), Bash merges stderr inside the guest, and files the Builder tools create stay
    * readable by the reviewer's own read-only user (V2-23). */

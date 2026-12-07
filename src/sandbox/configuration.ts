@@ -1,11 +1,11 @@
 import { lambdaBootDuration, lambdaProfileSchema, type LambdaProfile } from './lambda/profile.js';
 
-/** The sandbox adapters an entry of the installation's `sandboxes` list can name in `adapter` (ADR 0011; ADR 0017: only `lambda`). */
+/** The sandbox adapters an entry of the installation's `sandboxes` list can name in `adapter`: only `lambda` (ADR 0017). */
 export const sandboxAdapters = ['lambda'] as const;
 export type SandboxAdapter = (typeof sandboxAdapters)[number];
 
 export type SandboxAdapterSelection =
-  /** v2 ticket 02: the effective Lambda profile keeps `adapter: 'lambda'`. */
+  /** The effective Lambda profile keeps `adapter: 'lambda'`. */
   | { status: 'selected'; adapter: 'lambda'; bootDuration: ReturnType<typeof lambdaBootDuration>; configuration: LambdaProfile }
   | {
       status: 'refused';

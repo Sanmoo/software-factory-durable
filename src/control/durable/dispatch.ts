@@ -2133,7 +2133,7 @@ export function createDispatcher(deps: {
     let phase = 'prepare';
     let environment: EnvironmentRef | undefined;
     let boot: BootRef | undefined;
-    // v2 ticket 09 (V2-12): the clock of the CURRENT boot, from the sandbox's boot duration. It is not the Execution timeout: that clock
+    // The clock of the CURRENT boot, from the sandbox's boot duration. It is not the Execution timeout: that clock
     // keeps running across a swap.
     const schedule = bootSchedule(ports.sandbox.bootDuration);
     let bootMono = 0;

@@ -523,7 +523,7 @@ export function overrideBlockedRecoveryDecision(
   return { kind: 'accept', code: request.code };
 }
 
-/** Ticket 50: which refusal codes each explicit remedy applies to. */
+/** Which refusal codes each explicit remedy applies to. */
 export const startRetryRemedyCodes: Record<StartRetryRemedy, readonly string[]> = {
   'recreate-artifact-seed': ['PREPARE_ARTIFACT_SEED_VERSION_CONFLICT'],
 };
@@ -594,7 +594,7 @@ export type StartRetryFacts = {
 };
 
 /**
- * Ticket 50 (generic operator retry of a refused boot/preparation): accepted
+ * Generic operator retry of a refused boot/preparation: accepted
  * only for EXACTLY the refusal that blocked the Work, after confirmed cessation (the refused Execution was released: no activity, no Slot,
  * nothing started), and with a remedy only where it applies. Accepting lifts only that block; the Work returns through ONE operational recovery.
  */
