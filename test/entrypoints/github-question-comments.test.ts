@@ -184,7 +184,7 @@ test("an Incorporation report is ONE comment led by its marker on the own pull r
   ];
   assert.deepEqual(
     rejected.map(item => item.kind === 'failed' && item.code),
-    ['INVALID_QUESTION_COMMENT', 'INVALID_QUESTION_COMMENT', 'REPOSITORY_NOT_CONFIGURED'],
+    ['INVALID_REPORT_COMMENT', 'INVALID_REPORT_COMMENT', 'REPOSITORY_NOT_CONFIGURED'],
     'an uncorrelated effect, a body carrying a marker or a repository that is not configured is rejected locally',
   );
   const before = await world.tracker.findReport!(own, rid);
