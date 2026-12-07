@@ -789,7 +789,7 @@ test('a chained Execution lists each finding of its verification with its treatm
   assert.deepEqual(compacted.execution!.review!.verification!.treatments, [], 'the compacted Work leaves them to the chain');
 });
 
-test('a chained Execution shows its declared gates with result and reason, an empty list when none was declared, nothing before its verification (#636)', () => {
+test('a chained Execution shows its declared gates with result and reason, an empty list when none was declared, nothing before its verification', () => {
   const chained = (review: unknown) =>
     chainOf(work({ execution: basisExecution('e-1', { review }) }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null }).executions[0]!
       .gates;

@@ -242,7 +242,7 @@ test('each Execution has its adapter, state, result, duration, reviews, tokens, 
   assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');
 });
 
-test('each verified Execution shows its declared gates with result and reason, or that no gate was declared (#636)', async () => {
+test('each verified Execution shows its declared gates with result and reason, or that no gate was declared', async () => {
   const { text } = await rendered('/works/w-1', { show });
   const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
   assert.match(first, /Gates declarados:\s*<code>test<\/code> passed · <code>bench<\/code> waived \(no GPU in the guest\)/);

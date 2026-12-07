@@ -5,6 +5,7 @@ import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
 import { readyForHumanReview } from './readiness.js';
+import { latestGateDeclaration } from './review.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -173,11 +174,11 @@ const treatmentShown = (item: VerificationTreatment): ChainTreatmentView => ({
   unknown: treatmentDetails.filter(detail => item[detail] === undefined),
 });
 const treatmentsOf = (execution: ExecutionView) => (execution.review?.verification?.treatments ?? []).map(treatmentShown);
-/** #636: the verified gates with the reason of the latest declaration; [] when none was declared, null before the verification. */
+/** The verified gates with the reason of the latest declaration; [] when none was declared, null before the verification. */
 function gatesOf(execution: ExecutionView): ChainExecutionView['gates'] {
   const verification = execution.review?.verification;
   if (!verification) return null;
-  const declared = [...(execution.review?.rounds ?? [])].reverse().find(round => (round.declarations?.gates.length ?? 0) > 0)?.declarations?.gates ?? [];
+  const declared = latestGateDeclaration(execution.review?.rounds ?? [])?.declarations?.gates ?? [];
   return verification.gates.map(gate => ({ id: gate.id, outcome: gate.outcome, reason: declared.find(item => item.id === gate.id)?.reason ?? null }));
 }
 function chainExecution(execution: ExecutionView): ChainExecutionView {
