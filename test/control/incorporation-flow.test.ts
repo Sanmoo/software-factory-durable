@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { app, executionDoubles, humanPush, leasedPublish, updateScope, wipCorrection, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, humanPush, leasedPublish, pushAs, updateScope, wipCorrection, type Activation, type Script } from './publication-doubles.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds, verification, publication and discovery. Doubled:
 // GitHub (with Git lease semantics on the own branch), clock, the Lambda Sandbox, Workers (scripted Builder whose Host capture reports the
@@ -356,4 +356,131 @@ test('a reconciliation interrupted by a provider failure is recovered as the sam
   assert.deepEqual([work.publication!.reconciliation!.state, lastDivergence(work).state, work.publication!.divergences!.length], ['consumed', 'resolved', 1]);
   assert.ok(!work.history.some(item => item.event === 'reconciliation-superseded'));
   assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+});
+
+// A human commit the Factory's own head lost (NOT_AN_ANCESTOR) is fetched by its SHA and incorporated again, without a Question; one that
+// cannot be fetched blocks the Work with a Notice on the pull request until the developer pushes it again.
+/**
+ * The update's publication loses a human commit: someone pushes `human` on top of the Factory's head while the publication runs, and the
+ * Factory App's push replaces it with `updated`, which does not contain it.
+ */
+const losingPublish: Script = {
+  kind: 'publish',
+  publish: (remote, activation) => {
+    const branch = (activation.pushPolicy as { branch: string }).branch;
+    humanPush(remote, branch, human);
+    pushAs(remote, branch, updated, app);
+    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === branch) pull.headSha = updated;
+  },
+  end: 'success',
+};
+const eventsOf = (work: WorkView) => work.history.map(item => item.event);
+const details = (work: WorkView, event: string) => work.history.filter(item => item.event === event).map(item => (item as { detail?: string }).detail);
+/** The Builder's activations up to the reconciliation of the lost commit, one list per harness (each harness consumes its own). */
+const losingScripts = (reconciliation: Script = { kind: 'implement', head: reconciled }): Script[] => [
+  { kind: 'implement', head: factory },
+  { kind: 'publish', publish: leasedPublish, end: 'success' },
+  { kind: 'implement', head: updated },
+  losingPublish,
+  reconciliation,
+  { kind: 'publish', publish: leasedPublish, end: 'success' },
+];
+const lostGraph = () => ({ [updated]: [factory], [reconciled]: [human, updated] });
+
+test('a human commit the Factory lost is fetched by its SHA and incorporated again, without a Question, and is an ancestor of the published head', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], graph: lostGraph() };
+  const h = await harness(t, remote, losingScripts());
+  const { branch } = await h.publishedThenUpdated(() => {});
+  await h.settle(
+    async () => (await h.work()).publication?.verified?.head === reconciled && (await h.work()).publication?.state === 'published',
+    'incorporated again',
+  );
+  const work = await h.work();
+  const divergence = lastDivergence(work);
+  assert.deepEqual(
+    [divergence.kind, divergence.current, divergence.local, divergence.questionId, divergence.state],
+    ['lost', human, updated, null, 'resolved'],
+  );
+  assert.deepEqual(work.questions ?? [], [], 'no Question');
+  const reconciliation = executionsOf(work).find(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION')!;
+  assert.equal(reconciliation.request.reconciliation!.authorizedRemote, human, 'the lost commit is the one kept as an ancestor');
+  const [reconcile] = ofPhase(h.activations(), 'builder-reconciliation');
+  assert.equal((reconcile!.handoff as { preserve: string }).preserve, human, 'every capture checks the lost commit as an ancestor');
+  assert.ok(reconcile!.prompt.includes(`rev-parse FETCH_HEAD prints exactly ${updated}`), "origin holds the Factory's own head");
+  assert.ok(reconcile!.prompt.includes(`fetch origin ${human}`) && reconcile!.prompt.includes(`cat-file -e ${human}^{commit}`), 'fetched by its SHA');
+  assert.ok(reconcile!.prompt.includes(`rebase ${human}`) && reconcile!.prompt.includes(`git merge-base --is-ancestor ${human} HEAD`));
+  // Published over the Factory's own head that lost the commit, with the commit back as an ancestor.
+  const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  assert.deepEqual(publish.pushPolicy, { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git' });
+  assert.equal(remote.refs![branch], reconciled);
+  assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published head has the lost commit as an ancestor');
+  assert.ok(eventsOf(work).includes('reconciliation-queued'), eventsOf(work).join(','));
+  assert.ok(!eventsOf(work).includes('question-recorded') && !eventsOf(work).includes('human-commit-unfetchable'), eventsOf(work).join(','));
+  assert.deepEqual(details(work, 'human-commit-reincorporated'), [`${human}->${reconciled}`]);
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+  const before = h.activations().length;
+  await h.cycles(3);
+  assert.equal(h.activations().length, before, 'nothing repeated');
+});
+
+/** The Block of a lost commit: its reason, a developer Impediment naming the SHA, one Notice on the pull request and none on the Ticket. */
+async function assertLostCommitBlock(h: Awaited<ReturnType<typeof harness>>, remote: Remote) {
+  await h.settle(async () => (await h.work()).publication?.state === 'blocked', 'blocked');
+  await h.settle(async () => (remote.comments?.[4] ?? []).length > 0, 'Notice on the pull request');
+  const work = await h.work();
+  assert.deepEqual(work.publication!.reasons, [`HUMAN_COMMIT_UNFETCHABLE:${human}`]);
+  assert.deepEqual(
+    work.impediments.map(item => [item.code, item.owner]),
+    [['PUBLICATION_BLOCKED', 'developer']],
+  );
+  assert.ok(work.impediments[0]!.nextStep.includes(`lost the human commit ${human}`), work.impediments[0]!.nextStep);
+  const [notice] = remote.comments![4]!;
+  assert.match(notice!.body, /software-factory:notice:/);
+  assert.ok(notice!.body.includes(`lost the commit \`${human}\``) && notice!.body.includes(`Push the commit \`${human}\``), notice!.body);
+  assert.equal((remote.comments?.[3] ?? []).length, 0, 'nothing on the Ticket');
+  assert.deepEqual(work.questions ?? [], [], 'no Question');
+  assert.deepEqual(details(work, 'human-commit-unfetchable'), [human]);
+  // Read again on each pass, the same block is told once and nothing is activated again.
+  const before = h.activations().length;
+  await h.cycles(3);
+  assert.equal(remote.comments![4]!.length, 1);
+  assert.equal((await h.work()).publication!.state, 'blocked');
+  assert.equal(h.activations().length, before, 'nothing repeated');
+  return work;
+}
+
+test('a lost human commit GitHub does not serve blocks the Work with a Notice on the pull request naming it; pushing it again unblocks by the ordinary incorporation', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], graph: lostGraph(), unserved: [human] };
+  const h = await harness(t, remote, losingScripts());
+  const { branch } = await h.publishedThenUpdated(() => {});
+  const blocked = await assertLostCommitBlock(h, remote);
+  assert.ok(!executionsOf(blocked).some(item => item.request.reconciliation), 'nothing can incorporate it: no reconciliation');
+
+  // The developer pushes the same commit again: an ordinary human change, incorporated by the Factory.
+  remote.unserved = [];
+  pushAs(remote, branch, human, { login: 'operator-one', id: 5 });
+  for (const pull of remote.pulls[3] ?? []) if (pull.headRef === branch) pull.headSha = human;
+  await h.settle(
+    async () => (await h.work()).publication?.verified?.head === reconciled && (await h.work()).publication?.state === 'published',
+    'incorporated',
+  );
+  const work = await h.work();
+  const divergence = lastDivergence(work);
+  assert.deepEqual([divergence.kind, divergence.current, divergence.state], ['change', human, 'resolved']);
+  const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  assert.deepEqual(publish.pushPolicy, { branch, head: reconciled, expected: human, remote: 'https://github.com/acme/project.git' });
+  assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published head has the commit as an ancestor');
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+  assert.equal(remote.comments![4]!.length, 1, 'the Notice is told once');
+});
+
+test('a lost human commit the Builder cannot bring back (its reconciliation fails) blocks the Work with the Notice on the pull request instead of reconciling again', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], graph: lostGraph() };
+  const h = await harness(t, remote, losingScripts({ kind: 'implement', head: updated, preserves: false }));
+  // The Builder could not fetch the commit: its head stays the Factory's own, which does not contain it.
+  await h.publishedThenUpdated(() => {});
+  const work = await assertLostCommitBlock(h, remote);
+  assert.equal(executionsOf(work).filter(item => item.request.reconciliation).length, 1, 'one reconciliation, never repeated');
+  assert.equal(work.publication!.reconciliation!.state, 'failed');
+  assert.ok(eventsOf(work).includes('reconciliation-failed'), eventsOf(work).join(','));
 });

@@ -11,7 +11,7 @@ import type {
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
-import { lostCommitBlock, reconciliationInForce } from './reconciliation.js';
+import { lostCommitBlock, reconciliationLease, reincorporationFailed } from './reconciliation.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
@@ -161,13 +161,21 @@ export type KnownRemote = {
   heads: readonly string[];
   pullRequestId: number | null;
   expected: BranchObservation | null;
-  authorized: { remote: string; mode: 'incorporate' | 'discard'; preserved: boolean } | null;
+  /** `tip`: what the next write leases — `remote` itself, or the Factory's own head that lost the human commit `remote` (`reconciliationLease`). */
+  authorized: { remote: string; tip: string; mode: 'incorporate' | 'discard'; preserved: boolean } | null;
   /** Commits others pushed that Control observed and that no answer of an older record waived: every one must stay an ancestor of a new own head before it is
    * linked (the Factory may change their files, resolving conflicts or fixing findings, in commits of its own on top of them). */
   required?: readonly { tip: string }[];
   waived?: readonly string[];
 };
 const zero = /^0{40}$/;
+/** The prefix of the block of a human commit the Factory's own head lost and cannot fetch by its SHA to incorporate again (the developer pushes it again). */
+export const unfetchableCommitReason = 'HUMAN_COMMIT_UNFETCHABLE:';
+/** The lost human commits a block names as impossible to fetch. */
+export const unfetchableCommits = (reasons: readonly string[]) =>
+  reasons.filter(reason => reason.startsWith(unfetchableCommitReason)).map(reason => reason.slice(unfetchableCommitReason.length));
+/** GitHub's answer to a comparison of a commit it does not serve (any longer). */
+const notServed = 'GITHUB_NOT_FOUND_OR_HIDDEN';
 /**
  * Control-side, never the prompt: before a NEW own head is linked, every commit someone else pushed — observed by Control (divergences,
  * discoveries) or reported by the branch's push activity, including a tip a Factory push replaced — must be an ancestor of that head
@@ -180,7 +188,11 @@ export function preservationCheck(
   observation: Extract<DiscoveryObservation, { kind: 'observed' }>,
   app: FactoryAppIdentity,
   attributable: (sha: string) => boolean,
-): { kind: 'preserved' } | { kind: 'incomplete'; code: string } | { kind: 'lost'; tip: string; reason: string; comparison: DivergenceComparison } {
+):
+  | { kind: 'preserved' }
+  | { kind: 'incomplete'; code: string }
+  | { kind: 'lost'; tip: string; reason: string; comparison: DivergenceComparison }
+  | { kind: 'unfetchable'; tip: string } {
   const activity = observation.activity;
   if (!activity) return { kind: 'incomplete', code: 'ACTIVITY_NOT_REPORTED' };
   if (activity.state !== 'complete') return { kind: 'incomplete', code: `ACTIVITY_UNKNOWN:${activity.code}` };
@@ -196,13 +208,20 @@ export function preservationCheck(
   // A push by someone else leaves its tip; a Factory push that REPLACED a tip it never made (a recaptured lease) leaves the replaced one.
   for (const entry of activity.entries) add(bySelf(entry.actor) ? entry.before : entry.after);
   for (const tip of required) {
-    const compared = observation.ancestry?.[tip];
-    if (!compared) return { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${tip}` };
-    if (compared.state !== 'complete') return { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${tip}:${compared.code}` };
-    if (compared.status !== 'ahead' && compared.status !== 'identical')
-      return { kind: 'lost', tip, reason: `NOT_AN_ANCESTOR:${compared.status}`, comparison: compared };
+    const found = tipPreservation(tip, observation.ancestry?.[tip]);
+    if (found) return found;
   }
   return { kind: 'preserved' };
+}
+/** What the comparison of one required tip with the new own head proves: nothing to report (an ancestor), or why it is not linked. */
+function tipPreservation(tip: string, compared: DivergenceComparison | undefined) {
+  if (!compared) return { kind: 'incomplete' as const, code: `PRESERVATION_UNKNOWN:${tip}` };
+  // GitHub no longer serves the commit by its SHA: the own head cannot hold it, and nothing can fetch it to incorporate it.
+  if (compared.state === 'unknown' && compared.code === notServed) return { kind: 'unfetchable' as const, tip };
+  if (compared.state !== 'complete') return { kind: 'incomplete' as const, code: `PRESERVATION_UNKNOWN:${tip}:${compared.code}` };
+  if (compared.status !== 'ahead' && compared.status !== 'identical')
+    return { kind: 'lost' as const, tip, reason: `NOT_AN_ANCESTOR:${compared.status}`, comparison: compared };
+  return null;
 }
 type Summary = PublicationDiscovery['candidates'];
 export type DiscoveryDecision =
@@ -222,7 +241,7 @@ export type DiscoveryDecision =
   | { outcome: 'held'; reasons: string[]; candidates: Summary }
   | { outcome: 'incomplete'; reasons: string[]; candidates: Summary }
   | { outcome: 'blocked'; reasons: string[]; pullRequest: CandidateFacts | null; candidates: Summary }
-  /** The own branch/PR holds a head the Factory never linked or pushed: a `change` is incorporated by the Factory, a `lost` one blocks the Work. */
+  /** The own branch/PR holds a head the Factory never linked or pushed: the Factory incorporates a `change`, and fetches a `lost` commit by its SHA to incorporate it again. */
   | {
       outcome: 'diverged';
       reasons: string[];
@@ -394,14 +413,16 @@ export function guestReachableRefChanges(
 
 const refChange = /^UNEXPECTED_REF_CHANGE:/;
 const unknownPull = /^UNKNOWN_PULL_REQUEST:/;
-const reevaluable = (reason: string) => refChange.test(reason) || unknownPull.test(reason);
+const reevaluable = (reason: string) => refChange.test(reason) || unknownPull.test(reason) || reason.startsWith(unfetchableCommitReason);
 /**
- * Ticket 61: a block whose ONLY reasons are ones a new read may decide differently without repeating anything — unexpected ref changes (the
- * corrected rule may attribute them to another Work) and, acceptance finding A14, unknown pull requests (a human may have corrected the
- * marker of the Work's own PR; the classification is re-applied in full, nothing is adopted by the request).
+ * A block whose ONLY reasons are ones a new read may decide differently without repeating anything — unexpected ref changes (the rule
+ * may attribute them to another Work), unknown pull requests (a human may have corrected the marker of the Work's own PR; the
+ * classification is re-applied in full, nothing is adopted by the request) and a lost human commit the Factory cannot fetch to incorporate
+ * again (the developer pushes it again).
  */
 export const reevaluableReasons = (reasons: readonly string[]) => reasons.length > 0 && reasons.every(reevaluable);
-/** A block only by a branch or a pull request the Factory does not explain: the developer corrects it on GitHub, and every pass reads the remote again. */
+/** A block only by a branch or a pull request the Factory does not explain, or by a lost human commit it cannot fetch: the developer
+ * corrects it on GitHub, and every pass reads the remote again. */
 export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' | 'reasons'> | null | undefined) =>
   publication?.state === 'blocked' && reevaluableReasons(publication.reasons);
 /** The commit a live basis verified was NOT published before its boot ends (v2 ticket 06): the first reason of that block. */
@@ -493,7 +514,9 @@ export function reevaluationGuidance(reasons: readonly string[], work: { workId:
       : []),
     ...(reasons.some(reason => refChange.test(reason)) ? ["the changed refs are another Work's own publication"] : []),
   ];
-  return ` If ${conditions.join('; if ')}${pulls ? ' and ' : ', '}${command} Corrected on GitHub, the remote is read again on each pass.`;
+  const corrected = 'Corrected on GitHub, the remote is read again on each pass.';
+  if (!conditions.length) return ` ${corrected}`;
+  return ` If ${conditions.join('; if ')}${pulls ? ' and ' : ', '}${command} ${corrected}`;
 }
 
 /** Whether a repository's `requireBaseProtection` requires base protection for publication: only an explicit false turns it off. */
@@ -629,11 +652,12 @@ export function decideDiscovery(input: {
     // The remote tip of the own branch (its ref when read, else the PR head).
     const current = tip.state === 'present' ? tip.sha : pull.headSha;
     const authorized = known?.authorized ?? null;
-    // The ONE concrete divergence in reconciliation (incorporated, or a discard an answer of an older record authorized): the next write leases exactly that remote tip.
-    if (live && authorized && !input.attempted && pull.headSha === authorized.remote && current === authorized.remote && pull.headSha !== expect.head) {
+    // The ONE concrete divergence in reconciliation (incorporated, or a discard an answer of an older record authorized): the next write
+    // leases exactly the tip origin holds for it (the human tip, or the own head that lost a human commit).
+    if (live && authorized && !input.attempted && pull.headSha === authorized.tip && current === authorized.tip && pull.headSha !== expect.head) {
       if (authorized.mode === 'incorporate' && !authorized.preserved) return blocked(['HUMAN_CHANGE_NOT_PRESERVED'], pull);
       if (!pull.draft) return blocked(['PULL_REQUEST_NOT_DRAFT'], pull);
-      return request({ state: 'present', sha: authorized.remote }, pull);
+      return request({ state: 'present', sha: authorized.tip }, pull);
     }
     // The Factory's own push on top of the human tip it incorporates, while GitHub has not moved the pull request with the branch yet: read
     // again later, never a new change.
@@ -688,25 +712,10 @@ export function decideDiscovery(input: {
     );
     if (!description.conformant) reasons.push(`DESCRIPTION_NONCONFORMANT:${description.reasons.join('+')}`);
     if (reasons.length) return blocked(reasons, pull);
-    if (known) {
-      const preserved = preservationCheck(pull.headSha, known, observation, expect.app, attributable);
-      if (preserved.kind === 'incomplete') return { outcome: 'incomplete', reasons: [preserved.code], candidates };
-      if (preserved.kind === 'lost') {
-        return {
-          outcome: 'diverged',
-          kind: 'lost',
-          reasons: [`LOST_HUMAN_CHANGE:${preserved.tip}`, preserved.reason],
-          pullRequest: pull,
-          current: preserved.tip,
-          expected: known.expected ?? { state: 'present', sha: pull.headSha },
-          trigger: 'after-publication',
-          comparison: preserved.comparison,
-          uncertainties: [`OWN_HEAD_DOES_NOT_PRESERVE:${pull.headSha}`],
-          candidates,
-        };
-      }
-    }
-    return { outcome: 'linked', pullRequest: pull, reasons: [], candidates };
+    const unpreserved = known
+      ? unpreservedDecision(preservationCheck(pull.headSha, known, observation, expect.app, attributable), known, pull, candidates)
+      : null;
+    return unpreserved ?? { outcome: 'linked', pullRequest: pull, reasons: [], candidates };
   }
   if (tip.state === 'unknown') return { outcome: 'incomplete', reasons: [`REMOTE_BRANCH_UNKNOWN:${tip.code}`], candidates };
   const where = tip.state === 'absent' ? 'REMOTE_BRANCH_ABSENT' : tip.sha === expect.head ? 'REMOTE_BRANCH_AT_VERIFIED_HEAD' : 'REMOTE_BRANCH_UNKNOWN_CHANGE';
@@ -738,6 +747,42 @@ export function decideDiscovery(input: {
   return request(tip.state === 'absent' ? { state: 'absent' } : { state: 'present', sha: tip.sha }, null);
 }
 
+/**
+ * A commit the Factory's own head lost again after the reconciliation that was to fetch it by its SHA and incorporate it failed (the fetch
+ * failed, or nothing kept it): never queued again, it blocks like a commit GitHub no longer serves, until the developer pushes it again.
+ * Any other decision is kept as it is.
+ */
+export function unincorporableLostCommit(decision: DiscoveryDecision, publication: Pick<PublicationView, 'reconciliation' | 'divergences'>): DiscoveryDecision {
+  if (decision.outcome !== 'diverged' || decision.kind !== 'lost' || !reincorporationFailed(publication, decision.current)) return decision;
+  return { outcome: 'blocked', reasons: [`${unfetchableCommitReason}${decision.current}`], pullRequest: decision.pullRequest, candidates: decision.candidates };
+}
+/**
+ * Why a new own head that does not preserve every commit others pushed is not linked (null: it preserves them): undecided until the
+ * comparisons are read; a lost commit is a divergence the Factory incorporates again, fetching it by its SHA; one GitHub no longer serves
+ * blocks until the developer pushes it again (a new change the Factory incorporates).
+ */
+function unpreservedDecision(
+  preserved: ReturnType<typeof preservationCheck>,
+  known: KnownRemote,
+  pull: CandidateFacts,
+  candidates: Summary,
+): DiscoveryDecision | null {
+  if (preserved.kind === 'incomplete') return { outcome: 'incomplete', reasons: [preserved.code], candidates };
+  if (preserved.kind === 'unfetchable') return { outcome: 'blocked', reasons: [`${unfetchableCommitReason}${preserved.tip}`], pullRequest: pull, candidates };
+  if (preserved.kind !== 'lost') return null;
+  return {
+    outcome: 'diverged',
+    kind: 'lost',
+    reasons: [`LOST_HUMAN_CHANGE:${preserved.tip}`, preserved.reason],
+    pullRequest: pull,
+    current: preserved.tip,
+    expected: known.expected ?? { state: 'present', sha: pull.headSha },
+    trigger: 'after-publication',
+    comparison: preserved.comparison,
+    uncertainties: [`OWN_HEAD_DOES_NOT_PRESERVE:${pull.headSha}`],
+    candidates,
+  };
+}
 /** A push of the Factory App, where the Builder publishes work in progress: the Factory's own, never a human change. */
 const ownWipPush = (
   wipPushes: boolean | undefined,
@@ -750,10 +795,10 @@ const ownHead = (previousHeads: readonly string[] | undefined, sha: string, appP
   Boolean(previousHeads?.includes(sha)) || appPushed(sha);
 /** The pull request and the branch are both at the remote tip of the reconciliation in force. */
 const atReconciledTip = (authorized: KnownRemote['authorized'], pullHead: string, current: string) =>
-  authorized !== null && current === authorized.remote && pullHead === current;
+  authorized !== null && current === authorized.tip && pullHead === current;
 /** The Factory's own push on top of the human tip it incorporates, while the pull request still shows that tip (GitHub moves it later). */
 const pullRequestLags = (authorized: KnownRemote['authorized'], pullHead: string, current: string, attributable: (sha: string) => boolean) =>
-  authorized?.mode === 'incorporate' && pullHead === authorized.remote && current !== pullHead && attributable(current);
+  authorized?.mode === 'incorporate' && pullHead === authorized.tip && current !== pullHead && attributable(current);
 
 /** What a comparison of the divergent tip leaves unproven (a comparison not read proves nothing). */
 function comparisonUncertainties(comparison: DivergenceComparison, divergent: string): string[] {
@@ -957,12 +1002,12 @@ export const publicationAttempted = (work: Pick<WorkFacts, 'publication'>) => {
   return publication?.verified ? attemptsOf(publication, publication.verified.head).length > 0 : false;
 };
 /**
- * Attempts of `head` that count: all of them, or — while a reconciliation of ONE concrete divergence is in force (`reconciliationInForce`)
- * — only those that leased exactly its remote tip (an attempt refused by a lease before that reconciliation is not repeated blindly: the
+ * Attempts of `head` that count: all of them, or — while a reconciliation of ONE concrete divergence is in force — only those that leased
+ * exactly its tip (`reconciliationLease`) (an attempt refused by a lease before that reconciliation is not repeated blindly: the
  * reconciliation is what allows a new attempt with the new, explicit expectation).
  */
-export function attemptsOf(publication: Pick<PublicationView, 'attempts' | 'reconciliation'>, head: string) {
-  const lease = reconciliationInForce(publication)?.authorizedRemote ?? null;
+export function attemptsOf(publication: Pick<PublicationView, 'attempts' | 'reconciliation' | 'divergences'>, head: string) {
+  const lease = reconciliationLease(publication);
   return (publication.attempts ?? []).filter(
     item => item.head === head && (lease === null || (item.expectedRemote?.state === 'present' && item.expectedRemote.sha === lease)),
   );

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   attemptsOf,
+  correctableOnGitHub,
   decideDiscovery,
+  reevaluableReasons,
+  reevaluationGuidance,
+  unfetchableCommits,
+  unincorporableLostCommit,
   publicationMarker,
   publicationPrompt,
   publicationStep,
@@ -13,9 +18,12 @@ import {
 import {
   blockLostCommit,
   lostCommitBlock,
+  lostReconciliation,
   queueIncorporation,
   reconciliationImpediment,
   reconciliationInForce,
+  reconciliationLease,
+  reincorporationFailed,
 } from '../../src/control/rules/reconciliation.js';
 import {
   comparisonBase,
@@ -224,7 +232,7 @@ test('the expectation is the recorded one (linked head, the attempt lease or the
     heads: [factory],
     pullRequestId: null,
     expected: { state: 'present', sha: human },
-    authorized: { remote: human, mode: 'incorporate', preserved: true },
+    authorized: { remote: human, tip: human, mode: 'incorporate', preserved: true },
     required: [],
     waived: [],
   });
@@ -287,7 +295,7 @@ test('the expectation is the recorded one (linked head, the attempt lease or the
 });
 
 test('with the authorization in force the next write leases exactly the authorized tip; a NEW change is a new divergence; preservation is required', () => {
-  const authorized = { remote: human, mode: 'incorporate' as const, preserved: true };
+  const authorized = { remote: human, tip: human, mode: 'incorporate' as const, preserved: true };
   const lease = decideDiscovery({
     expect,
     attempted: false,
@@ -322,7 +330,7 @@ test('with the authorization in force the next write leases exactly the authoriz
       expect,
       attempted: false,
       previousHeads: [factory],
-      known: known({ authorized: { remote: human, mode: 'discard', preserved: true } }),
+      known: known({ authorized: { remote: human, tip: human, mode: 'discard', preserved: true } }),
       observation: observed([own({ headSha: human })], human),
     }).outcome,
     'absent',
@@ -790,7 +798,7 @@ test('a closed own PR or an unread branch is never a divergence; only an open ow
 });
 
 test('an authorization applies only to its exact tip, on both the PR head and the branch, before an attempt; discard needs no preservation', () => {
-  const authorized = (mode: 'incorporate' | 'discard', preserved: boolean, remote = human) => known({ authorized: { remote, mode, preserved } });
+  const authorized = (mode: 'incorporate' | 'discard', preserved: boolean, remote = human) => known({ authorized: { remote, tip: remote, mode, preserved } });
   const decide = (input: { pull: string; tip: string; attempted?: boolean; k?: ReturnType<typeof known>; draft?: boolean }) => {
     const decision = decideDiscovery({
       expect,
@@ -960,7 +968,7 @@ test('an attempted write expects the lease of the last attempt of the verified h
     heads: [factory, local, tip('b')],
     pullRequestId: 9004,
     expected: lease(tip('9')),
-    authorized: { remote: human, mode: 'incorporate', preserved: false },
+    authorized: { remote: human, tip: human, mode: 'incorporate', preserved: false },
     required: [{ tip: tip('4') }, { tip: tip('3') }, { tip: tip('2') }, { tip: tip('1') }, { tip: tip('a') }, { tip: foreign }],
     waived: [tip('3')],
   });
@@ -974,12 +982,13 @@ test('without an attempt the expectation is the authorized tip; a discard author
     heads: [factory, local],
     pullRequestId: null,
     expected: lease(human),
-    authorized: { remote: human, mode: 'discard', preserved: true },
+    authorized: { remote: human, tip: human, mode: 'discard', preserved: true },
     required: [],
     waived: [],
   });
   assert.deepEqual(knownRemote(publication({ attempts, reconciliation: reconciliation('authorized') }), false, true).authorized, {
     remote: human,
+    tip: human,
     mode: 'incorporate',
     preserved: true,
   });
@@ -1155,7 +1164,7 @@ test("the changes a reconciliation incorporates are its divergence's complete co
 
 test("the Factory App's own push on top of a human tip it incorporates is never another change; a pull request still at the human tip is read again", () => {
   const wip = '3'.repeat(40);
-  const incorporating = known({ authorized: { remote: human, mode: 'incorporate', preserved: true } });
+  const incorporating = known({ authorized: { remote: human, tip: human, mode: 'incorporate', preserved: true } });
   const decide = (pullHead: string, actor: { login: string; id: number }, wipPushes = true) =>
     decideDiscovery({
       expect,
@@ -1228,4 +1237,127 @@ test('a human change detected now queues its incorporation; a lost commit blocks
   assert.equal(lostCommitBlock({ ...blocked, state: 'published' }), null, 'only while the publication is diverged');
   assert.equal(lostCommitBlock({ ...blocked, divergences: [{ ...detected, state: 'superseded' }] }), null);
   assert.equal(lostCommitBlock(null), null);
+});
+
+test("a reconciliation of a human commit the Factory's own head lost leases that own head, keeps the lost commit as the one to preserve, and counts only attempts over that head", () => {
+  // The own head `factory` lost `human`: origin holds `factory`, recorded as the divergence's local result.
+  const lost = { ...divergence(human, 'lost', ancestry(human, 'diverged')), local: factory, state: 'incorporating' as const, questionId: null };
+  const { questionId: _question, answerSha256: _answer, author: _author, ...queued } = reconciliation('queued');
+  const reincorporating = publication({ divergences: [lost], reconciliation: queued });
+  assert.equal(reconciliationLease(reincorporating), factory);
+  assert.equal(
+    reconciliationLease(publication({ divergences: [{ ...lost, kind: 'change' }], reconciliation: queued })),
+    human,
+    'a human change leases its tip',
+  );
+  assert.equal(reconciliationLease(publication({ divergences: [lost], reconciliation: reconciliation('consumed') })), null, 'none in force');
+  const remote = knownRemote(reincorporating, false, true);
+  assert.deepEqual([remote.expected, remote.authorized], [lease(factory), { remote: human, tip: factory, mode: 'incorporate', preserved: true }]);
+  assert.deepEqual(
+    attemptsOf(
+      publication({
+        divergences: [lost],
+        reconciliation: queued,
+        attempts: [
+          { executionId: 'p1', head: local, at: 'x', expectedRemote: lease(human) },
+          { executionId: 'p2', head: local, at: 'y', expectedRemote: lease(factory) },
+        ],
+      }),
+      local,
+    ).map(item => item.executionId),
+    ['p2'],
+  );
+  // The next write leases exactly the own head; the new head must still preserve the lost commit.
+  const decision = decideDiscovery({
+    expect,
+    attempted: false,
+    previousHeads: [factory],
+    known: { ...remote, heads: [factory] },
+    observation: observed([own()], factory),
+  });
+  assert.ok(decision.outcome === 'absent' && decision.expectedRemote.state === 'present' && decision.expectedRemote.sha === factory, JSON.stringify(decision));
+  // Origin holds the own head that lost it; the prompt and the recovery fetch the lost commit by its SHA.
+  assert.equal(reconciliationTip(lost, null), factory);
+  assert.equal(reconciliationTip({ ...lost, local: null }, null), human, 'without the own head recorded, the commit itself');
+  assert.deepEqual(incorporatedChanges({ divergenceId: 'v1', authorizedRemote: human }, [{ ...lost, comparison: comparison(human, factory, [factory]) }]), {
+    commits: [human],
+    files: [],
+  });
+});
+
+test('the reconciliation of a lost human commit fetches it by its SHA, rebases the own head onto it and keeps it as an ancestor', () => {
+  const fetch = `Then fetch the lost commit by its SHA: git -C /c fetch origin ${human} and check that git -C /c cat-file -e ${human}^{commit} succeeds. If it cannot be fetched, stop, change nothing and report it: the Factory then blocks the Work until the developer pushes that commit again.`;
+  const steps = reconcileSteps(factory);
+  assert.deepEqual(reconcile({ originTip: factory, lost: true, pullRequest: { number: 4, url: 'u' } }), {
+    kind: 'prompt',
+    prompt: [
+      ...reconcileHead('https://t/3'),
+      `The remote branch factory/3 (your own pull request #4) is at ${factory}, the Factory's own head, which no longer contains commit ${human}, pushed by someone else: the Factory lost it and incorporates it again. Factory-known tip: absent; your local result: ${local}. Your workspace, branch, commits and /artifacts are preserved.`,
+      steps[0],
+      `${steps[1]} ${fetch}`,
+      steps[2]!.replace(`Incorporate exactly ${factory}`, `Incorporate exactly ${human}`).replace(`rebase ${factory})`, `rebase ${human})`),
+      ...steps.slice(3),
+    ].join('\n'),
+  });
+  const recovery = reconciliationNotice(
+    { authorizedRemote: human, expected: { state: 'absent' }, localHead: local },
+    factory,
+    'factory/3',
+    '/c',
+    'origin',
+    true,
+  );
+  assert.ok(recovery.startsWith(`Factory reconciliation continues (recovery of an interrupted reconciliation): incorporate exactly ${human} `), recovery);
+  assert.ok(recovery.includes(`must print exactly ${factory}`) && recovery.includes(fetch), recovery);
+});
+
+test('a lost human commit GitHub no longer serves is never linked: the block names it, is corrected on GitHub and read again on each pass', () => {
+  const attributable = (sha: string) => sha === factory || sha === local;
+  const activity = { state: 'complete' as const, truncated: false, entries: [entry(human, local, app)] };
+  const unserved = linkable({ activity, ancestry: { [human]: { state: 'unknown', code: 'GITHUB_NOT_FOUND_OR_HIDDEN' } } });
+  assert.deepEqual(preservationCheck(local, known(), unserved, app, attributable), { kind: 'unfetchable', tip: human });
+  assert.deepEqual(
+    preservationCheck(local, known(), linkable({ activity, ancestry: { [human]: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } } }), app, attributable),
+    { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${human}:GITHUB_QUERY_FAILED` },
+    'any other failed read decides nothing',
+  );
+  const decision = decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known(), observation: unserved });
+  assert.deepEqual([decision.outcome, decision.reasons], ['blocked', [`HUMAN_COMMIT_UNFETCHABLE:${human}`]]);
+  assert.deepEqual(unfetchableCommits(['UNKNOWN_PULL_REQUEST:4', `HUMAN_COMMIT_UNFETCHABLE:${human}`]), [human]);
+  const blocked = { state: 'blocked' as const, reasons: [`HUMAN_COMMIT_UNFETCHABLE:${human}`] };
+  assert.ok(reevaluableReasons(blocked.reasons) && correctableOnGitHub(blocked));
+  assert.equal(reevaluationGuidance(blocked.reasons, { workId, marker }), ' Corrected on GitHub, the remote is read again on each pass.');
+});
+
+test('a lost human commit whose reconciliation failed blocks the Work like one GitHub does not serve, instead of reconciling it again', () => {
+  const lost = { ...divergence(human, 'lost', ancestry(human, 'diverged')), local: factory, state: 'incorporating' as const, questionId: null };
+  const { questionId: _question, answerSha256: _answer, author: _author, ...failed } = reconciliation('failed');
+  const after = publication({ divergences: [lost], reconciliation: failed });
+  assert.equal(lostReconciliation(after), human);
+  assert.equal(lostReconciliation(publication({ divergences: [{ ...lost, kind: 'change' }], reconciliation: failed })), null, 'a human change is not lost');
+  assert.equal(reincorporationFailed(after, human), true);
+  assert.equal(reincorporationFailed(after, tip('2')), false, 'another lost commit is reconciled');
+  assert.equal(reincorporationFailed(publication({ divergences: [lost], reconciliation: { ...failed, state: 'executing' } }), human), false, 'still running');
+  const pullRequest = own({ headSha: factory });
+  const diverged = {
+    outcome: 'diverged' as const,
+    kind: 'lost' as const,
+    reasons: [`LOST_HUMAN_CHANGE:${human}`],
+    pullRequest,
+    current: human,
+    expected: { state: 'present' as const, sha: factory },
+    trigger: 'after-publication' as const,
+    comparison: ancestry(human, 'diverged'),
+    uncertainties: [],
+    candidates: [],
+  };
+  assert.deepEqual(unincorporableLostCommit(diverged, after), {
+    outcome: 'blocked',
+    reasons: [`HUMAN_COMMIT_UNFETCHABLE:${human}`],
+    pullRequest,
+    candidates: [],
+  });
+  assert.equal(unincorporableLostCommit(diverged, publication({ divergences: [lost], reconciliation: null })), diverged, 'a first loss is reconciled');
+  const change = { ...diverged, kind: 'change' as const };
+  assert.equal(unincorporableLostCommit(change, after), change, 'a human change is never blocked so');
 });

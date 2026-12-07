@@ -1077,11 +1077,12 @@ export type DivergenceComparison =
   | { state: 'unknown'; code: string };
 /**
  * A remote change of the Work's own branch NOT attributable to the Factory (or a failed lease): identities, the known/current/local refs,
- * differences, provable authorship and uncertainties. A `change` is incorporated by the Factory without a Question (`incorporating`, then
- * `resolved` once the reconciled head is linked); a `lost` change (the Factory's own head no longer holds it) blocks the Work without a
- * Question (`blocked`) until someone pushes it back onto the branch; `superseded`: the remote changed again before the publication (new
- * divergence). Older records keep what they held: `awaiting-answer` (a divergence Question), `authorized`/`discard-authorized` (an answer
- * authorized exactly THIS divergence) and `not-authorized` (the answer was not an authorization).
+ * differences, provable authorship and uncertainties. A `change`, and a `lost` commit (the Factory's own head, `local`, no longer holds it)
+ * fetched by its SHA, are incorporated by the Factory without a Question (`incorporating`, then `resolved` once the reconciled head is
+ * linked); `superseded`: the remote changed again before the publication (new divergence). Older records keep what they held:
+ * `awaiting-answer` (a divergence Question), `authorized`/`discard-authorized` (an answer authorized exactly THIS divergence),
+ * `not-authorized` (the answer was not an authorization) and `blocked` (a `lost` commit whose Question the upgrade withdrew blocks the Work
+ * until someone pushes it back onto the branch).
  */
 export type DivergenceView = {
   divergenceId: string;
@@ -1097,7 +1098,7 @@ export type DivergenceView = {
   comparison: DivergenceComparison;
   uncertainties: string[];
   proposal: 'incorporate';
-  /** `lost` (review HIGH): the Factory's own head does NOT preserve a commit someone else pushed (`current` = that commit). */
+  /** `lost`: the Factory's own head (`local`) does NOT preserve a commit someone else pushed (`current` = that commit). */
   kind?: 'change' | 'lost';
   /** The divergence Question of an older record; null: nothing was asked (every divergence since the Factory incorporates by itself). */
   questionId: string | null;
@@ -1627,6 +1628,8 @@ export type WorkNotice = {
   code: string;
   owner: 'developer' | 'operator';
   body: string;
+  /** Told on the Work's own pull request (a GitHub comment, also for a Jira Work) instead of on the Ticket. */
+  onPullRequest?: true;
   recordedAt: string;
   publication: Omit<FeedbackReply['publication'], 'state'> & { state: FeedbackReply['publication']['state'] | 'withdrawn' };
 };
@@ -2247,6 +2250,9 @@ export type WorkView = {
           | 'publication-base-restored'
           | 'reconciliation-failed'
           | 'publication-commit-lost'
+          /* a human commit the Factory's own head lost: incorporated again by its SHA, or blocked because it cannot be fetched by its SHA */
+          | 'human-commit-reincorporated'
+          | 'human-commit-unfetchable'
           | /* ticket 61 */ 'publication-reevaluated'
           | /* acceptance A6 */ 'publication-block-lifted'
           | 'stack-joined'

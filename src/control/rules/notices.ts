@@ -3,7 +3,7 @@ import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
-import { reevaluableReasons } from './publication.js';
+import { reevaluableReasons, unfetchableCommits } from './publication.js';
 import { ticketWithdrawnRequest } from './cycles.js';
 
 // Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
@@ -33,10 +33,11 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   /** Identities of the Notices already recorded for the Work. */
   told: readonly string[];
 };
-export type DueNotice = { key: string; code: string; owner: Exclude<ImpedimentOwner, 'none'>; body: string };
+/** `onPullRequest`: told on the Work's own pull request, where the developer acts, instead of on the Ticket. */
+export type DueNotice = { key: string; code: string; owner: Exclude<ImpedimentOwner, 'none'>; body: string; onPullRequest?: true };
 
 /** What a Notice says: what happened, who resolves it and the act; its reasons make its identity. */
-type Told = { reasons: readonly string[]; happened: string[]; act: string };
+type Told = { reasons: readonly string[]; happened: string[]; act: string; onPullRequest?: true };
 
 const quoted = (text: string) => `\`${text.replaceAll('`', "'")}\``;
 const reread = 'The Software Factory reads it again on each pass';
@@ -118,6 +119,26 @@ function publicationBlocked(work: NoticeFacts): Told | null {
       ...(refs.length ? ["Put the changed branches back as they were (delete the ones created), unless they are another Work's of the Software Factory."] : []),
       `${reread} and resumes the Work.`,
     ].join(' '),
+  };
+}
+
+/**
+ * A human commit the Software Factory's own head lost and cannot fetch by its SHA, so nothing can incorporate it again: told on
+ * the pull request, with the commit, and the developer's push of it is the exit.
+ */
+function unfetchableCommit(work: NoticeFacts): Told | null {
+  const { state, reasons = [] } = work.publication ?? {};
+  const commits = unfetchableCommits(reasons);
+  if (state !== 'blocked' || !commits.length) return null;
+  const named = commits.map(quoted).join(', ');
+  return {
+    reasons,
+    happened: [
+      `The Software Factory lost the commit ${named} of this pull request, pushed by someone else (its own head no longer contains it), and ` +
+        'cannot fetch it by its SHA to incorporate it again. This Work stopped: nothing is published until that commit is back.',
+    ],
+    act: `Push the commit ${named} to the branch of this pull request again. ${reread} and incorporates it, keeping it in the pull request.`,
+    onPullRequest: true,
   };
 }
 
@@ -222,7 +243,7 @@ const noticed: Readonly<Record<string, { owner: DueNotice['owner']; told(work: N
   ENVIRONMENT_DECLARATION_INVALID: { owner: 'developer', told: invalidDeclaration },
   BASE_TARGET_CHANGED: { owner: 'developer', told: baseChanged },
   PULL_REQUEST_CLOSED_UNMERGED: { owner: 'developer', told: closedUnmerged },
-  PUBLICATION_BLOCKED: { owner: 'developer', told: publicationBlocked },
+  PUBLICATION_BLOCKED: { owner: 'developer', told: work => unfetchableCommit(work) ?? publicationBlocked(work) },
   STACK_STOPPED: { owner: 'developer', told: stackStopped },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
 };
@@ -237,7 +258,7 @@ const ticketNoun = (work: NoticeFacts) => (onJira(work) ? 'Card' : 'issue');
 function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
   const label = labelOf(work);
   return [
-    ...(onJira(work) ? [] : ['**Software Factory notice**', '']),
+    ...(onJira(work) && !told.onPullRequest ? [] : ['**Software Factory notice**', '']),
     ...told.happened,
     '',
     `Who resolves it: ${owner === 'developer' ? 'you, on GitHub' : 'the operator of the Software Factory installation'}.`,
@@ -284,7 +305,13 @@ function noticeOf(impediment: Impediment, work: NoticeFacts): DueNotice | null {
   if (!kind || impediment.owner !== kind.owner || impediment.questionId !== undefined) return null;
   const told = kind.told(work);
   if (!told) return null;
-  return { key: [impediment.code, ...told.reasons].join(':'), code: impediment.code, owner: kind.owner, body: body(work, kind.owner, told) };
+  return {
+    key: [impediment.code, ...told.reasons].join(':'),
+    code: impediment.code,
+    owner: kind.owner,
+    body: body(work, kind.owner, told),
+    ...(told.onPullRequest ? { onPullRequest: true as const } : {}),
+  };
 }
 
 const subIssuesCode = 'TICKET_HAS_SUB_ISSUES';
@@ -332,4 +359,32 @@ function refusalNotice(work: NoticeFacts): DueNotice[] {
     `Keep the label on the issue. ${reread} and starts the new cycle once nothing of the previous one is left.`,
   ].join('\n');
   return [{ key, code: 'NEW_CYCLE_REFUSED', owner: 'developer', body }];
+}
+
+/** A GitHub conversation a comment is posted on: a Ticket issue, or a pull request (its URL says which). */
+export type GitHubConversation = Extract<WorkView['ticket'], { tracker: 'github' }>;
+/** What decides where a Notice goes: the Work's Ticket, repository and own pull request. */
+type DestinationFacts = Pick<WorkView, 'ticket'> & {
+  repository: Pick<WorkView['repository'], 'repository' | 'repositoryId'>;
+  publication?: { pullRequest?: { pullRequestId: number; nodeId: string; number: number; url: string } | null | undefined } | null | undefined;
+};
+/**
+ * Where a Notice of the Work is published on GitHub: its own pull request's conversation (the issue comments endpoint serves pull requests,
+ * also for a Jira Work), or its Ticket issue; null when neither exists (a Jira Work's Notice on its Card is published by the Jira desk).
+ */
+export function noticeDestination(work: DestinationFacts, notice: { onPullRequest?: true | undefined }): GitHubConversation | null {
+  const pull = work.publication?.pullRequest;
+  if (notice.onPullRequest)
+    return pull
+      ? {
+          tracker: 'github',
+          repository: work.repository.repository,
+          repositoryId: work.repository.repositoryId,
+          issueId: pull.pullRequestId,
+          nodeId: pull.nodeId,
+          number: pull.number,
+          url: pull.url,
+        }
+      : null;
+  return work.ticket.tracker === 'github' ? work.ticket : null;
 }

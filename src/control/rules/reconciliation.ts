@@ -1,9 +1,9 @@
 import type { DivergenceView, PublicationView, ReconciliationView, WorkView } from '../types.js';
 import { impediment } from './impediment-owner.js';
 
-// Pure rules of the reconciliation of the Work branch with what others pushed onto it: which reconciliation is in force, the incorporation
-// the Factory starts by itself for a human change, and the block of a commit its own head lost. No I/O, clock or randomness: callers supply
-// every fact, the instant included.
+// Pure rules of the reconciliation of the Work branch with what others pushed onto it: which reconciliation is in force and which tip its
+// publication leases, the incorporation the Factory starts by itself for a human change or a commit its own head lost, and the block of a
+// lost commit an upgraded record holds. No I/O, clock or randomness: callers supply every fact, the instant included.
 
 /** A reconciliation not started yet: an incorporation the Factory queued by itself, or, in an older record, one an answer authorized. */
 export const awaitingExecution = (reconciliation: Pick<ReconciliationView, 'state'>) =>
@@ -14,7 +14,7 @@ export const reconciliationInForce = (publication: Pick<PublicationView, 'reconc
   return reconciliation && (awaitingExecution(reconciliation) || reconciliation.state === 'executing') ? reconciliation : null;
 };
 
-/** The Impediment of a Work whose own head lost a commit someone else pushed. */
+/** The Impediment of a Work whose own head lost a commit someone else pushed, in a record the upgrade converted (`blockLostCommit`). */
 export const reconciliationImpediment = 'HUMAN_CHANGE_RECONCILIATION';
 
 type Publication = Pick<PublicationView, 'state' | 'nextStep' | 'updatedAt' | 'reconciliation' | 'divergences'>;
@@ -61,8 +61,8 @@ export const lostCommitStep = (tip: string) =>
   'it, or force-push the branch yourself.';
 
 /**
- * A lost commit blocks the Work, without a Question: the divergence stays recorded (`blocked`), the Impediment names what the developer
- * does, and the branch is read again until it changes. `since`: when the block began.
+ * A lost commit of a divergence Question the upgrade withdrew blocks the Work, without a Question: the divergence stays recorded
+ * (`blocked`), the Impediment names what the developer does, and the branch is read again until it changes. `since`: when the block began.
  */
 export function blockLostCommit(work: Work, publication: Publication, divergence: DivergenceView, at: string, executionId: string | null) {
   const nextStep = lostCommitStep(divergence.current);
@@ -84,3 +84,35 @@ export const lostCommitBlock = (publication: Pick<PublicationView, 'state' | 'di
   const divergence = publication?.state === 'diverged' ? publication.divergences?.at(-1) : undefined;
   return divergence?.state === 'blocked' ? divergence : null;
 };
+/** The lost human commit the reconciliation incorporates again (the Factory's own head no longer contains it), if it is one. */
+export const lostReconciliation = (publication: Pick<PublicationView, 'reconciliation' | 'divergences'>) => {
+  const reconciliation = publication.reconciliation;
+  const divergence = reconciliation && publication.divergences?.find(item => item.divergenceId === reconciliation.divergenceId);
+  return divergence?.kind === 'lost' ? divergence.current : null;
+};
+/** The reconciliation that incorporated a lost human `commit` again failed: nothing it could do brought the commit back. */
+export const reincorporationFailed = (publication: Pick<PublicationView, 'reconciliation' | 'divergences'>, commit: string) =>
+  publication.reconciliation?.state === 'failed' && lostReconciliation(publication) === commit;
+/**
+ * The tip the publication of the reconciliation in force leases: the human tip it incorporates or discards, or, when the Factory's own
+ * head lost a human commit, that own head (origin still holds it; the lost commit is fetched by its SHA and incorporated on top of it).
+ */
+export const reconciliationLease = (publication: Pick<PublicationView, 'reconciliation' | 'divergences'>) => {
+  const inForce = reconciliationInForce(publication);
+  if (!inForce) return null;
+  const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
+  return divergence?.kind === 'lost' && divergence.local ? divergence.local : inForce.authorizedRemote;
+};
+/**
+ * The reconciliation a basis that produced nothing publishable settles as failed: the one in force (not concluded) for the basis's own
+ * divergence, over an earlier verified result; with `lostOnly`, only one that incorporates a lost human commit again. Null otherwise.
+ */
+export function failingReconciliation(
+  publication: Pick<PublicationView, 'reconciliation' | 'divergences' | 'verified'> | null | undefined,
+  divergenceId: string | undefined,
+  lostOnly: boolean,
+) {
+  const reconciliation = publication?.verified ? reconciliationInForce(publication) : null;
+  if (!publication || !reconciliation || reconciliation.divergenceId !== divergenceId) return null;
+  return !lostOnly || lostReconciliation(publication) ? reconciliation : null;
+}

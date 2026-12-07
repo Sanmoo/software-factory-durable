@@ -17,7 +17,8 @@ import {
   releaseAfterCessation,
 } from '../../src/control/durable/execution.js';
 import { acceptPublicationReevaluation, recordDiscovery } from '../../src/control/durable/publication.js';
-import type { ControlInput, DependencyEvaluation, PublicationView } from '../../src/control/types.js';
+import { blockLostCommit } from '../../src/control/rules/reconciliation.js';
+import type { ControlInput, DependencyEvaluation, DivergenceView, PublicationView } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
 
 // Ticket 14, real Pi Durable/SQLite commits: the publication activation is admitted only for the Work's requested publication, holds the
@@ -350,7 +351,7 @@ test('#124: a live-basis block whose read never saw the own branch is read again
   assert.equal(await read({ state: 'present', sha: head }), 'stale', 'a settled block is not read again');
 });
 
-test('a lost commit blocks the Work without a Question; the same commit still lost changes nothing; a push back lifts the block and is incorporated', async t => {
+test('a lost commit an upgraded record blocks the Work on, without a Question: the same commit still lost changes nothing; a push back lifts the block and is incorporated', async t => {
   const { session, work_id, branch, run } = await ready(t);
   const basis = ((await run('d1')) as { id: string }).id;
   await confirmStart(session, work_id, basis, { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` });
@@ -378,6 +379,29 @@ test('a lost commit blocks the Work without a Question; the same commit still lo
       linkedHeads: [factory],
       discoveries: [],
     };
+    // As factory-storage-7-to-8 leaves a lost commit whose divergence Question it withdrew.
+    const divergence: DivergenceView = {
+      divergenceId: 'div-lost',
+      detectedAt: 'x',
+      trigger: 'after-publication',
+      repository: 'acme/project',
+      branch,
+      base: 'main',
+      pullRequest: { number: 4, url: 'https://github.com/acme/project/pull/4' },
+      expected: { state: 'present', sha: factory },
+      current: lostCommit,
+      local: head,
+      comparison: { state: 'unknown', code: 'COMPARISON_NOT_READ' },
+      uncertainties: [],
+      proposal: 'incorporate',
+      kind: 'lost',
+      questionId: 'q-withdrawn',
+      state: 'awaiting-answer',
+      resolvedAt: null,
+      answer: null,
+    };
+    work.publication.divergences = [divergence];
+    blockLostCommit(work, work.publication, work.publication.divergences[0]!, 'x', null);
   }, BACKGROUND_CONTEXT);
   const pull = {
     pullRequestId: 40,
@@ -418,11 +442,10 @@ test('a lost commit blocks the Work without a Question; the same commit still lo
       decision,
     });
 
-  assert.notEqual(await read(diverged(lostCommit, 'lost')), 'stale');
   const blocked = (await readWork(session, work_id))!;
   assert.deepEqual(
-    blocked.publication!.divergences!.map(item => [item.current, item.kind, item.questionId, item.state]),
-    [[lostCommit, 'lost', null, 'blocked']],
+    blocked.publication!.divergences!.map(item => [item.current, item.kind, item.state]),
+    [[lostCommit, 'lost', 'blocked']],
   );
   assert.deepEqual([blocked.publication!.state, blocked.publication!.reconciliation ?? null, blocked.questions ?? []], ['diverged', null, []], 'no Question');
   assert.deepEqual(
@@ -430,10 +453,6 @@ test('a lost commit blocks the Work without a Question; the same commit still lo
     [['HUMAN_CHANGE_RECONCILIATION', 'developer', undefined]],
   );
   assert.match(blocked.impediments[0]!.nextStep, new RegExp(`does not preserve ${lostCommit}.*push it back onto the branch`));
-  assert.deepEqual(
-    blocked.history.filter(item => item.event.startsWith('publication-') || item.event.startsWith('question-')).map(item => item.event),
-    ['publication-diverged', 'publication-commit-lost'],
-  );
 
   for (const same of [diverged(lostCommit, 'lost'), { outcome: 'incomplete' as const, reasons: ['GITHUB_RATE_LIMITED'], candidates: [] }]) {
     assert.notEqual(await read(same), 'stale', 'the branch is read again while the commit is lost');

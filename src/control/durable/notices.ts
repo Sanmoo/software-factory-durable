@@ -60,7 +60,8 @@ export async function prepareJiraNotices(session: Session, readWorks: () => Prom
     if (!mayOweNotices(work) || work.ticket.tracker !== 'jira') continue;
     await recordNotices(session, work.work_id, async (tx, current, recorded) => {
       if (current.ticket.tracker !== 'jira') return;
-      for (const notice of recorded)
+      // A Notice told on the pull request is a GitHub comment, published with the GitHub Notices.
+      for (const notice of recorded.filter(item => !item.onPullRequest))
         await intendJiraComment(tx, {
           destination: current.ticket,
           purpose: { kind: 'notice', workId: current.work_id, noticeId: notice.noticeId },
