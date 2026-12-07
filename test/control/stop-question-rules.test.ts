@@ -130,7 +130,9 @@ test('the Question says what stopped and why, with the probable cause or what to
   assert.match(ask('NO_PROGRESS_BETWEEN_BOOTS').question, /without a new commit.*usually a single step longer than one boot/);
   assert.match(ask('NO_PROGRESS_BETWEEN_BOOTS').question, /counting boots from zero/);
   assert.match(ask('EXECUTION_TIMEOUT').question, /reached its time limit.*with a new clock/);
-  for (const code of ['PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'] as const) assert.match(ask(code).question, /Shorten the Ticket/, code);
+  assert.match(ask('RECOVERY_CONTEXT_INSUFFICIENT').question, /Shorten the Ticket/);
+  assert.match(ask('PROMPT_TOO_LARGE').question, /the context the Factory adds.*reference and a summary/);
+  assert.doesNotMatch(ask('PROMPT_TOO_LARGE').question, /Shorten the Ticket/);
   for (const code of ['RECOVERY_BLOCKED', 'NO_PROGRESS_BETWEEN_BOOTS', 'EXECUTION_TIMEOUT', 'PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'] as const) {
     const text = ask(code, 'X_FAILED');
     assert.doesNotMatch(text.question, /factory (resume|grant|cancel)|decide explicitly/, code);

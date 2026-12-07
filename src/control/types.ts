@@ -529,7 +529,7 @@ export type ExecutionPorts = {
       executionId: string;
       invocationId: string;
       session: WorkerSessionRef;
-      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
+      next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean; ticket?: boolean };
     }): Promise<{ session: SessionObservation; limitations: string[] }>;
     /** `observe`, left-session facet: the session a Builder invocation left in `boot` when an administrative stop ended it without
      * its completion, with the profile of `launch`; null when none can be attributed to that invocation (never a guess). */

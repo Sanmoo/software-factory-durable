@@ -861,6 +861,20 @@ export class FactoryWorld {
     });
   }
 
+  /** The developer writes `text` in a comment of the scenario's GitHub Ticket, before the factory reads it. */
+  async developerCommentsOnTicket(text: string) {
+    if (this.tracker === 'jira') throw new Error('o comentário do desenvolvedor é num Ticket do GitHub neste mundo');
+    const { world } = await this.factory();
+    const at = new Date().toISOString();
+    const id = (this.lastCommentId += 1);
+    await world.update(state => {
+      state.comments = [
+        ...(state.comments ?? []),
+        { id, issue: firstTicket, body: text, user: developer, author_association: associationOf.developer, created_at: at, updated_at: at },
+      ];
+    });
+  }
+
   /** The developer asks for a Repair with the factory's command, in a comment of the PR's conversation. */
   async requestsRepairOnPullRequest(reason: string) {
     const { world } = await this.factory();

@@ -107,6 +107,10 @@ const bootstrap = z.strictObject({
   reviewerBudget: budgetOverride(reviewerBudgetV1, reviewerBudgetMaximumFactor),
   // Builder only: the sources of the repository's active MCP Profiles (each token stays in its file, read by the worker).
   mcp: mcpSourcesSchema.exactOptional(),
+  // Builder and Standards/Spec: the Records capture of the whole Ticket the session serves with `read_ticket` (never its text).
+  ticket: z
+    .strictObject({ reference: z.strictObject({ workId: identifier, id: z.uuid() }), bytes: z.number().int().nonnegative().max(1_048_576) })
+    .exactOptional(),
   deadlineMs: z.number().int().positive().max(86_400_000).optional(),
   // Ticket 37: how long the worker waits for the owner's ACK of a secret registration before failing closed. Absent (production) is
   // the publisher's 5000 ms default; a Host may only shorten it (a fixture proving the held-ACK path need not wait 5 s).
@@ -270,13 +274,21 @@ function rolePolicies(input: {
 /** MCP tools are a Builder's, never of the activation that publishes (its push is not the WIP one): that session reads nothing external. */
 const mcpPolicy = (input: { context: { role: string }; mcp?: unknown; pushPolicy?: { wip?: true | undefined } | undefined }) =>
   input.mcp === undefined || (input.context.role === 'builder' && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
+/** The Ticket is the Work's own, and never served to the activation that publishes (like the MCP tools). */
+const ticketPolicy = (input: {
+  context: { role: string; workId: string };
+  ticket?: { reference: { workId: string } } | undefined;
+  pushPolicy?: { wip?: true | undefined } | undefined;
+}) =>
+  input.ticket === undefined || (input.ticket.reference.workId === input.context.workId && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
 /** The Reviewers' budget adjustment is a Standards/Spec policy of `reviewer-v1` only. */
 const reviewerBudgetPolicy = (input: { context: { role: string }; modelBudget?: string | undefined; reviewerBudget?: unknown }) =>
   input.reviewerBudget === undefined || (['standards', 'spec'].includes(input.context.role) && input.modelBudget === 'reviewer-v1');
 export const workerBootstrapSchema = bootstrap
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
   .refine(reviewerBudgetPolicy, 'WORKER_POLICY_ROLE_DENIED')
-  .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED');
+  .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(ticketPolicy, 'WORKER_POLICY_ROLE_DENIED');
 export const workerLaunchSchema = bootstrap
   .pick({
     context: true,
@@ -292,6 +304,7 @@ export const workerLaunchSchema = bootstrap
     builderBudget: true,
     reviewerBudget: true,
     mcp: true,
+    ticket: true,
     deadlineMs: true,
     secretAckTimeoutMs: true,
     handoff: true,
@@ -303,6 +316,7 @@ export const workerLaunchSchema = bootstrap
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(ticketPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.
   .refine(input => input.review?.session === undefined, 'WORKER_POLICY_ROLE_DENIED');
 export type WorkerLaunch = z.infer<typeof workerLaunchSchema>;

@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v18
+# Credits and licenses — factory-skills-v19
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -84,6 +84,11 @@
   ready when the session starts, that an extra the Ticket needs is installed with the package manager of the environment's base and
   recorded, and that the declared stack and its versions are never swapped; a gate is the project's command alone, without environment
   details. `apk` is no longer a required path. The prompt templates point at this version's guest paths. v1–v17 are unchanged.
+- `factory-skills-v19` (19.0.0) = `factory-skills-v18` with the Ticket read whole by a Factory tool: in `implement`, the invocation carries
+  only the Ticket's reference and a short summary, and the Builder reads the whole Ticket, comments included, with `read_ticket` (the text
+  the Factory controller read with the Work's first Execution) and preserves it as `ticket.md`; on GitHub it also keeps `ticket.json` from
+  `gh` and may read the issue and its comments with `gh`, while a comment `read_ticket` does not return is not part of the Ticket. The pack
+  no longer says the Builder has no access to a Jira Card. The prompt templates point at this version's guest paths. v1–v18 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same
