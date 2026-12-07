@@ -66,4 +66,3 @@ test('the loss of a channel that could not be recovered says what the Factory fo
   assert.equal(channelLossReason(unrecoverable, 'x'.repeat(900)).length, 512);
   assert.ok(channelLossReason(unrecoverable, 'x'.repeat(900)).startsWith(`${base}; xxx`));
 });
-
