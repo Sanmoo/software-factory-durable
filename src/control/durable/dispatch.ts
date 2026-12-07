@@ -276,17 +276,17 @@ const activeProfiles = (policies: { mcp?: unknown }, scope: { mcpProfiles?: read
 /** Ticket 21/18: the ONE remote token of the publish-only instruction and of the Builder push policy (same value, never two forms). */
 /** The configured repository's URL (ticket 18: never the guest-writable `origin`). */
 const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
-/** Real run q21-human-v4: the authorization is `executing`, bound to exactly the previous (reconciliation) Execution, interrupted for a recovery. */
+/** Real run q21-human-v4: the reconciliation in force is `executing`, bound to exactly the previous (reconciliation) Execution, interrupted for a recovery. */
 const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) => {
-  const authorization = work.publication ? reconciliationInForce(work.publication) : null;
+  const inForce = work.publication ? reconciliationInForce(work.publication) : null;
   const interruption = interruptionBasis(work);
   return Boolean(
-    authorization &&
-    authorization.state === 'executing' &&
-    authorization.executionId === previous.executionId &&
+    inForce &&
+    inForce.state === 'executing' &&
+    inForce.executionId === previous.executionId &&
     interruption &&
     interruption.previousExecutionId === previous.executionId &&
-    previous.request.reconciliation?.divergenceId === authorization.divergenceId,
+    previous.request.reconciliation?.divergenceId === inForce.divergenceId,
   );
 };
 /** The tip a reconciliation finds on origin (`reconciliationTip`); the human tip itself when the Work does not record its divergence. */
@@ -1782,13 +1782,13 @@ export function createDispatcher(deps: {
   ): Promise<Plan> {
     const request = execution.request.reconciliation;
     const resume = execution.request.resume!;
-    const authorization = current?.publication ? reconciliationInForce(current.publication) : null;
+    const inForce = current?.publication ? reconciliationInForce(current.publication) : null;
     if (
       !request ||
-      !authorization ||
-      authorization.divergenceId !== request.divergenceId ||
-      authorization.authorizedRemote !== request.authorizedRemote ||
-      authorization.executionId !== execution.executionId
+      !inForce ||
+      inForce.divergenceId !== request.divergenceId ||
+      inForce.authorizedRemote !== request.authorizedRemote ||
+      inForce.executionId !== execution.executionId
     )
       return { kind: 'refused', reasons: ['RECONCILIATION_BASIS_CHANGED'] };
     const previous = current?.previousExecutions.find(item => item.executionId === resume.previousExecutionId) ?? null;
@@ -1833,7 +1833,7 @@ export function createDispatcher(deps: {
       checkout: prepared.checkout.path,
       pullRequest: current?.pullRequest ?? null,
       expected: request.expected,
-      authorizedRemote: request.authorizedRemote,
+      humanTip: request.authorizedRemote,
       originTip: originTipOf(current, request),
       localHead: request.localHead,
       commits,
@@ -1898,8 +1898,8 @@ export function createDispatcher(deps: {
   ) {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     const app = await appIdentity();
-    // Ticket 21: the Factory's own remote history and the authorization in force (its basis must be the reconciliation Execution).
-    const authorization = reconciliationInForce(publication);
+    // Ticket 21: the Factory's own remote history and the reconciliation in force (its basis must be the reconciliation Execution).
+    const inForce = reconciliationInForce(publication);
     const basis = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].find(
       item => item.executionId === publication.basisExecutionId,
     );
@@ -1908,7 +1908,7 @@ export function createDispatcher(deps: {
     // decision: it is published on top of (lease on it), never taken for an unknown change.
     const preserved = [...preservedHeads(work), ...(work.originDivergence?.kind === 'history-rewritten' ? [work.originDivergence.current] : [])];
     const known = rebasedRepairWaiver(
-      knownRemote(publication, attempted, Boolean(authorization && basis?.request.reconciliation?.divergenceId === authorization.divergenceId), preserved),
+      knownRemote(publication, attempted, Boolean(inForce && basis?.request.reconciliation?.divergenceId === inForce.divergenceId), preserved),
       publication,
       basis,
     );
@@ -4441,17 +4441,17 @@ export function createDispatcher(deps: {
       reconciliation = structuredClone(previous.request.reconciliation!);
     } else if (previous && work.publication?.state === 'reconciling') {
       // The ONE human change the reconciliation in force incorporates (re-checked in the admission commit).
-      const authorization = reconciliationInForce(work.publication);
-      const divergence = work.publication.divergences?.find(item => item.divergenceId === authorization?.divergenceId);
-      if (!authorization || authorization.mode !== 'incorporate' || !awaitingExecution(authorization) || !divergence) {
+      const inForce = reconciliationInForce(work.publication);
+      const divergence = work.publication.divergences?.find(item => item.divergenceId === inForce?.divergenceId);
+      if (!inForce || inForce.mode !== 'incorporate' || !awaitingExecution(inForce) || !divergence) {
         observe(work.work_id, 'refused', ['RECONCILIATION_NOT_AUTHORIZED']);
         return true;
       }
       resume = { previousExecutionId: previous.executionId, questionId: null, answerSha256: null, scopeUpdateIds: [], reason: 'HUMAN_CHANGE_INCORPORATION' };
       reconciliation = {
-        divergenceId: authorization.divergenceId,
-        expected: structuredClone(authorization.expected),
-        authorizedRemote: authorization.authorizedRemote,
+        divergenceId: inForce.divergenceId,
+        expected: structuredClone(inForce.expected),
+        authorizedRemote: inForce.authorizedRemote,
         localHead: divergence.local ?? previous.review?.rounds.at(-1)?.handoff.summary?.head ?? '',
         strategy: 'rebase-unless-agents-documents-another',
       };
