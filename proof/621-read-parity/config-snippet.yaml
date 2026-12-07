@@ -1,0 +1,40 @@
+# Trecho de configuração da prova de paridade de leitura (spec #621, ticket #627). Não é um config.yaml completo:
+# o wizard de preparação (#628) o funde no config.yaml da Instalação de prova da #84 e roda o doctor.
+#
+# - mcpServers e mcpProfiles entram no topo (cadastro; cadastrar não ativa nada).
+# - triager.mcpProfiles: entra no bloco triager existente (ou cria o bloco só com este campo).
+# - repositories[].mcpProfiles: entra SOMENTE na entrada existente de Sanmoo/factory-triage-proof-jira.
+#   As duas ativações são independentes: tirar uma não tira a outra.
+# - Nada muda na fonte Jira (ticketSources): o Control segue na REST com o token que já tem.
+#
+# A API key da service account fica em <raiz da Instalação>/credentials/atlassian-mcp-token, arquivo regular 0600 do usuário
+# da Factory, uma linha, sem espaços (lida só no Host pelo cliente MCP e enviada como Authorization: Bearer).
+#
+# A CONFIRMAR antes de aplicar (#628, documentação oficial e passo zero):
+# - a URL do endpoint Streamable HTTP do servidor MCP da Atlassian;
+# - os nomes das ferramentas do Jira em tools: o passo zero lista as ferramentas expostas com a key; um nome que não aparecer
+#   ali faz a prova parar ou exige nova versão deste trecho (a seleção é nominal; `all` não é usado porque o servidor também
+#   expõe ferramentas de escrita, e a service account só ler não é garantia que a Factory certifique).
+
+mcpServers:
+  - id: atlassian
+    url: https://mcp.atlassian.com/v1/mcp
+    tokenFile: credentials/atlassian-mcp-token
+
+mcpProfiles:
+  - id: jira-leitura
+    server: atlassian
+    tools:
+      - getAccessibleAtlassianResources
+      - getVisibleJiraProjects
+      - getJiraIssue
+      - searchJiraIssuesUsingJql
+      - getJiraIssueRemoteIssueLinks
+
+triager:
+  mcpProfiles: [jira-leitura]
+
+repositories:
+  - repository: Sanmoo/factory-triage-proof-jira
+    # ...campos existentes da entrada (base, installationId, workflows, label...) ficam como estão...
+    mcpProfiles: [jira-leitura]
