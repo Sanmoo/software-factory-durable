@@ -11,7 +11,7 @@ import { composeProductionAccess, composeProductionExecution } from '../../src/e
 import { productionBuilderPrompt, productionProfile } from '../../src/entrypoints/release.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { builderToolNames, type BuilderDirective, type HandoffEvent, type Invocation, type WorkerQuestion } from '../../src/workers/index.js';
-import { bootDuration, manualClock } from '../control/doubles.js';
+import { bootDuration, emptyChannelReport, lastingEnvironment, manualClock } from '../control/doubles.js';
 import { gate, sessionRef, summary } from '../control/publication-doubles.js';
 import { builderGh, checkRun, commitStatus, githubWorld, issue, worldScope } from './github-world-fixture.js';
 
@@ -69,6 +69,8 @@ function journeyDoubles(executable: string) {
     (JSON.parse(await readFile(join(dirname(executable), 'world.json'), 'utf8')) as { refs?: Record<string, string> }).refs?.[branch];
   const sandbox: SandboxPort = {
     bootDuration,
+    channelReport: emptyChannelReport,
+    awaitEnvironmentEnd: lastingEnvironment,
     // The guest is clean at `head`; it is preserved once the Builder pushed it to the Work branch.
     async preservationGate({ branch }) {
       const tip = await tipOf(branch);

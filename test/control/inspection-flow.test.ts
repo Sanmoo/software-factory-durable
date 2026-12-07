@@ -22,7 +22,14 @@ function ports(root: string, overrides: Partial<AdapterExecutionPorts> = {}): Ad
     profile: { id: 'p', systemPrompt: 'x', auth: 'oauth', providerId: 'openai-codex', modelId: 'gpt-5.5', api: 'x' } as never,
   });
   return {
-    sandboxes: [{ adapter: 'sandbox', capacity: 2, configuration: {}, sandbox: { bootDuration, prepare: fail, start: fail, stop: fail } }],
+    sandboxes: [
+      {
+        adapter: 'sandbox',
+        capacity: 2,
+        configuration: {},
+        sandbox: { bootDuration, prepare: fail, start: fail, stop: fail, preservationGate: fail, channelReport: fail, awaitEnvironmentEnd: fail },
+      },
+    ],
     workers: { activate: fail, deliver: fail, observeUsage: input => workers.observeUsage(input) },
     credentials: {} as never,
     builder: {},
