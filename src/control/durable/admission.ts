@@ -159,9 +159,9 @@ export const ticketIndex = defineDoc<TicketIndex>({
   checkpointWhen: () => true,
 });
 /**
- * Ticket 31 (review MED): every request whose input carries operator text (answer, update-scope, authorize-readiness) is linked to its Work in
- * the SAME commit as the request, whatever its outcome (accepted or not-applied), so `forget` erases all of them. Kept on the Work record (an
- * optional field of `factory.work`: no new document kind, the storage format is unchanged).
+ * Every request whose input carries operator text (answer, update-scope, authorize-readiness) is linked to its Work in the SAME commit as
+ * the request, whatever its outcome (accepted or not-applied), so `forget` erases all of them. Kept on the Work record (an optional field of
+ * `factory.work`: no new document kind).
  */
 export async function linkRequest(tx: Parameters<Parameters<Session['commit']>[0]>[0], work_id: string, request_id: string) {
   const document = await tx.doc(works, work_id, null);

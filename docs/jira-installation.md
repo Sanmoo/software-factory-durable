@@ -3,7 +3,7 @@
 Uma instalação pode receber Tickets de um projeto Jira Cloud ao
 lado do GitHub. O Card marcado vira um Trabalho num repositório GitHub já autorizado como destino; a
 conversa (perguntas, respostas, cancelamento) acontece no Card; o PR continua no GitHub e o Card recebe
-um _remote link_ para ele e um aviso quando o merge é confirmado. A Factory **nunca** escreve status,
+um *remote link* para ele e um aviso quando o merge é confirmado. A Factory **nunca** escreve status,
 responsável ou resolução no Jira.
 
 Sem fonte Jira em `ticketSources` nada disso existe: nenhum cliente Jira é criado e nenhum arquivo de
@@ -11,9 +11,9 @@ credencial Jira é aberto.
 
 ## 1. Preparar a conta e o token (no host)
 
-- Use uma conta Atlassian que consiga, **no projeto configurado**: _Browse projects_ (ler projeto,
-  Tickets, vínculos, categoria de status e comentários), _Add comments_ (comentários comuns, sem
-  restrição de visibilidade) e _Link issues_ (manter os _remote links_ da Factory). Nada além disso.
+- Use uma conta Atlassian que consiga, **no projeto configurado**: *Browse projects* (ler projeto,
+  Tickets, vínculos, categoria de status e comentários), *Add comments* (comentários comuns, sem
+  restrição de visibilidade) e *Link issues* (manter os *remote links* da Factory). Nada além disso.
 - **Não** é preciso uma conta exclusiva nem informar `accountId`: a Factory reconhece os próprios
   comentários pelo cabeçalho reservado `[Software Factory · …]` e descobre a conta pela própria leitura.
   Comentários seus, feitos pela mesma conta, continuam valendo como conversa ou comando.
@@ -37,25 +37,25 @@ formato de token (`ATATT…`) dentro do `config.yaml` fazem a configuração int
 schemaVersion: 4
 # ... models, githubApp, sandbox como na instalação local ...
 repositories:
-  - { repository: equipe/payments-api, base: main, installationId: 456, workflows: false }
-  - { repository: equipe/checkout-web, base: main, installationId: 456, workflows: false }
-  - { repository: equipe/ops-tools, base: main, installationId: 456, workflows: false }
+  - {repository: equipe/payments-api, base: main, installationId: 456, workflows: false}
+  - {repository: equipe/checkout-web, base: main, installationId: 456, workflows: false}
+  - {repository: equipe/ops-tools, base: main, installationId: 456, workflows: false}
 ticketSources:
-  - { tracker: github, repository: equipe/ops-tools, discover: true }
+  - {tracker: github, repository: equipe/ops-tools, discover: true}
   - tracker: jira
     discover: true
-    siteId: site-A # nome estável escolhido por você para este site
-    url: https://equipe.atlassian.net # só a origem https, sem caminho
-    email: fabrica@example.org # e-mail da conta do token
+    siteId: site-A                       # nome estável escolhido por você para este site
+    url: https://equipe.atlassian.net    # só a origem https, sem caminho
+    email: fabrica@example.org           # e-mail da conta do token
     tokenFile: credentials/jira-token
-    projectId: '10010' # ID numérico do projeto (não a chave PAG)
-    label: factory-ready # etiqueta que marca o Card (sem espaços)
-    routes: # componente (por ID) -> repositório de destino
-      - { componentId: '10021', repository: equipe/checkout-web }
-      - { componentId: '10022', repository: equipe/payments-api }
-    linkTypes: # opcional: sentido de tipos de vínculo customizados (por ID)
-      - { id: '10500', blocks: inward } # o vizinho em inwardIssue bloqueia o Card
-      - { id: '10501', blocks: none } # nunca bloqueia
+    projectId: '10010'                   # ID numérico do projeto (não a chave PAG)
+    label: factory-ready                 # etiqueta que marca o Card (sem espaços)
+    routes:                              # componente (por ID) -> repositório de destino
+      - {componentId: '10021', repository: equipe/checkout-web}
+      - {componentId: '10022', repository: equipe/payments-api}
+    linkTypes:                           # opcional: sentido de tipos de vínculo customizados (por ID)
+      - {id: '10500', blocks: inward}    # o vizinho em inwardIssue bloqueia o Card
+      - {id: '10501', blocks: none}      # nunca bloqueia
 ```
 
 - Um repositório só é origem GitHub se aparecer em `ticketSources` com `tracker: github`.
@@ -67,7 +67,7 @@ ticketSources:
 - Um Card é admitido quando tem a etiqueta, está no projeto e os componentes levam a **um único**
   destino. Rota ausente ou destinos divergentes viram um aviso no Card; leitura incompleta fica só no
   diagnóstico local. As Dependências (bloqueadores visíveis, `is blocked by`) não impedem a admissão:
-  o Trabalho fica pendente até cada uma estar na categoria _Done_ e começa sozinho depois. O Card não
+  o Trabalho fica pendente até cada uma estar na categoria *Done* e começa sozinho depois. O Card não
   recebe aviso por Dependência; o Painel e a CLI mostram o impedimento e o dono dele. A Factory só
   enxerga o que a conta enxerga: ausência visível não prova ausência global.
 - O tipo `Blocks` padrão do site (nome e rótulos originais, único) é interpretado sozinho. Um tipo de
@@ -115,7 +115,7 @@ pede nem amplia acesso por conta própria.
   aberta, nunca como cancelamento.
   Comandos globais (`pause`, `resume`, `forget`, `cleanup`, `new`…) continuam só na CLI local.
 - **PR**: a descrição do PR leva `Jira Card <CHAVE>: <url>` e nenhuma palavra de fechamento do GitHub.
-  O Card recebe o _remote link_ `Trabalho T-n · …` (atualizado na entrega ou no fechamento sem merge) e,
+  O Card recebe o *remote link* `Trabalho T-n · …` (atualizado na entrega ou no fechamento sem merge) e,
   após o merge confirmado no GitHub, o aviso `[Software Factory · Entrega T-n]`.
 
 ## 5. Suspender novas entradas
@@ -136,7 +136,7 @@ Se o arquivo do token sumir, ficar ilegível ou com modo inseguro, nada é envia
 - `./factory status --json` mostra cada efeito pendente com o Card (`destination.key`, ex. `PAG-42`), o
   Trabalho (`purpose.workId` / `workId`), o motivo (`diagnostic.code = JIRA_CREDENTIAL_UNAVAILABLE`) e a
   ação segura (`diagnostic.nextStep`): em `jiraNotices.unpublished` (perguntas, respostas, avisos de
-  entrega) e em `jiraLinks.pending` (_remote links_).
+  entrega) e em `jiraLinks.pending` (*remote links*).
 - O merge continua sendo registrado como **Entregue** a partir do GitHub, sem esperar o Jira.
 - Restaure o arquivo (`0600`, mesmo caminho). Na leitura seguinte os efeitos são enviados uma vez, no
   mesmo Card, sem comando do operador. Enquanto o token falta, um efeito nunca é abandonado.
@@ -162,6 +162,6 @@ contra dados **e** `config.yaml`: o `config.yaml` não volta para release que n�
 
 Todo o fluxo foi validado offline, com sites Jira e GitHub simulados, IDs e token sintéticos
 (`test/entrypoints/jira-coexistence-composed.test.ts` e os testes `test/control/jira-*`). Isso **não**
-homologa permissões reais, audiência dos comentários, comportamento real do _remote link_ nem acesso ao
+homologa permissões reais, audiência dos comentários, comportamento real do *remote link* nem acesso ao
 PR num tenant. Uma homologação exige ensaio separado e autorizado, conforme os
 [guardrails de ensaios](agents/experiment-proofs.md).
