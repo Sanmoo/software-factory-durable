@@ -8,6 +8,7 @@ import { readyForHumanReview } from './readiness.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
+  ChainTreatmentView,
   ChainView,
   CostEstimate,
   EvidenceState,
@@ -25,6 +26,7 @@ import type {
   UsageAggregate,
   UsageMeasurement,
   UsageObservation,
+  VerificationTreatment,
   WorkView,
 } from '../types.js';
 
@@ -152,6 +154,20 @@ const interruptionCauseOf = (execution: ExecutionView) => execution.end?.cause ?
 /** Whether a resumed Builder continued the earlier session or started a new one, and why; absent for an Execution that decided nothing. */
 const sessionOf = (execution: ExecutionView): Pick<ChainExecutionView, 'session'> =>
   execution.request.session ? { session: { mode: execution.request.session.mode, reason: execution.request.session.reason } } : {};
+const treatmentDetails = ['basis', 'summary', 'justification', 'divergences'] as const;
+/** A treatment item of the verification, as listed; a detail a verification recorded before it existed is unknown, never empty. */
+const treatmentShown = (item: VerificationTreatment): ChainTreatmentView => ({
+  round: item.round,
+  role: item.role,
+  findingId: item.findingId,
+  outcome: item.outcome,
+  basis: item.basis ?? null,
+  summary: item.summary ?? null,
+  justification: item.justification ?? null,
+  divergences: item.divergences ?? null,
+  unknown: treatmentDetails.filter(detail => item[detail] === undefined),
+});
+const treatmentsOf = (execution: ExecutionView) => (execution.review?.verification?.treatments ?? []).map(treatmentShown);
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {
     executionId: execution.executionId,
@@ -172,6 +188,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     charge: execution.charge ? `${execution.charge.kind}:${execution.charge.state}` : null,
     duration: execution.timing?.duration?.kind ?? (execution.start ? 'unknown' : 'not-started'),
     verification: execution.review?.verification?.status ?? null,
+    treatments: treatmentsOf(execution),
     recoveries: execution.recovery?.length ?? 0,
     mcp: mcpOf(execution),
     ...sessionOf(execution),
@@ -802,9 +819,15 @@ export function trimEntry(item: HistoryEntryView): HistoryEntryView {
   };
 }
 
-/** Compacted Work view (to fit one frame): no history, no earlier Executions, current Execution without review rounds, bounded side histories. */
+/** Without its rounds, and without the treatment items of its verification, which grow with the findings (the chain pages them). */
+const compactReview = (review: NonNullable<ExecutionView['review']>) => ({
+  ...review,
+  rounds: [],
+  ...(review.verification ? { verification: { ...review.verification, treatments: [] } } : {}),
+});
+/** Compacted Work view (to fit one frame): no history, no earlier Executions, current Execution without review rounds or treatment items, bounded side histories. */
 export function compactWork<T extends WorkView>(work: T): T {
-  const execution = work.execution && work.execution.review ? { ...work.execution, review: { ...work.execution.review, rounds: [] } } : work.execution;
+  const execution = work.execution && work.execution.review ? { ...work.execution, review: compactReview(work.execution.review) } : work.execution;
   return {
     ...work,
     history: [],

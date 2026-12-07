@@ -27,6 +27,7 @@ import type {
   ProposalHandoff,
   ProposalIdentity,
   ReviewerRole,
+  ReviewFinding,
   ReviewOpinion,
   RevocationResult,
   StartProfile,
@@ -1243,9 +1244,27 @@ export type VerificationView = {
   contentSha256: string | null;
   applicability: { kind: 'reviewed' | 'unchanged' | 'identical-commit' | 'rebased' | 'none'; head: string | null; reviewedHead: string | null };
   gates: { id: string; outcome: string; current: boolean; boundToFinalContent: boolean; requiredCheck: string | null }[];
-  treatments: { round: number; role: ReviewerRole; findingId: string; outcome: 'fixed' | 'not-adopted' | 'missing' }[];
+  treatments: VerificationTreatment[];
   /** GitHub required checks named by gates: always still evaluated by the GitHub readiness (a waiver never satisfies them). */
   requiredChecks: string[];
+};
+/** A fact about a declared treatment that does not hold: a fix no later round reviewed on new content, or an authorization that does not match. */
+export type TreatmentDivergence = 'fix-not-reviewed' | 'authorization-not-correlated';
+/**
+ * One finding of the verification and what the Builder declared about it (`missing`: no treatment declared). The finding's basis and
+ * summary, the declared justification and the divergences are absent on a verification recorded before they existed: unknown, never empty.
+ */
+export type VerificationTreatment = {
+  round: number;
+  role: ReviewerRole;
+  findingId: string;
+  outcome: 'fixed' | 'not-adopted' | 'missing';
+  basis?: ReviewFinding['basis'];
+  /** Cut at `treatmentTextLimit` characters, as the justification. */
+  summary?: string;
+  /** Null when no treatment was declared. */
+  justification?: string | null;
+  divergences?: TreatmentDivergence[];
 };
 /**
  * Why a reviewer attempt failed. `launch`: the concrete error that refused its launch (behind `REVIEWER_UNAVAILABLE`), with the window
@@ -2913,6 +2932,8 @@ export type ChainExecutionView = {
   charge: string | null;
   duration: DurationView['state'];
   verification: string | null;
+  /** Each finding of the Execution's verification with what the Builder declared about it (`missing`: no treatment declared). */
+  treatments: ChainTreatmentView[];
   recoveries: number;
   /** As in a Triage attempt: `active`, the Profiles of the Execution (null: none); `calls`, per MCP server (a Profile with no call was not used). */
   mcp: { active: string[] | null; calls: Record<string, number> };
@@ -2949,6 +2970,18 @@ export type ChainExecutionView = {
       profile: StartProfile | null;
     }[];
   }[];
+};
+/** A treatment item as `show` lists it: the details a verification recorded before they existed are null and named in `unknown`. */
+export type ChainTreatmentView = {
+  round: number;
+  role: ReviewerRole;
+  findingId: string;
+  outcome: VerificationTreatment['outcome'];
+  basis: ReviewFinding['basis'] | null;
+  summary: string | null;
+  justification: string | null;
+  divergences: TreatmentDivergence[] | null;
+  unknown: ('basis' | 'summary' | 'justification' | 'divergences')[];
 };
 /** Ticket 29: the read-only Records facets inspection uses (spec §2.3 `Records.read`). */
 export type RecordsInspectionPort = {

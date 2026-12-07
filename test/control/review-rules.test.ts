@@ -14,6 +14,7 @@ import {
   planReviews,
   rebaseBasis,
   sameProposal,
+  treatmentTextLimit,
   verifyExecution,
 } from '../../src/control/rules/review.js';
 import { reviewVerdictFormat, type HandoffDeclarations, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
@@ -944,11 +945,17 @@ test('only the findings of review rounds are owed, legacy rounds included, and o
   const { kind: _kind, ...legacy } = round(1, { findings: { standards: ['H1'] } });
   assert.deepEqual(verify([{ ...legacy, declarations: gates, closing: true }]).reasons, ['FINDING_UNTREATED:1/standards/H1']);
   const treated = verify([legacy, exempt(2, 'unchanged', 1, { closing: true, declarations: { ...gates, treatments: [treat('H1')] } })]);
-  assert.deepEqual([treated.reasons, treated.treatments], [[], [{ round: 1, role: 'standards', findingId: 'H1', outcome: 'not-adopted' }]]);
+  assert.deepEqual(
+    [treated.reasons, treated.treatments],
+    [[], [{ round: 1, role: 'standards', findingId: 'H1', outcome: 'not-adopted', basis: 'heuristic', summary: 's', justification: 'j', divergences: [] }]],
+  );
   const own = verify([round(1, { findings: { standards: ['H1'] }, closing: true, declarations: { ...gates, treatments: [treat('H1')] } })]);
   assert.deepEqual(
     [own.reasons, own.treatments],
-    [['FINDING_UNTREATED:1/standards/H1'], [{ round: 1, role: 'standards', findingId: 'H1', outcome: 'missing' }]],
+    [
+      ['FINDING_UNTREATED:1/standards/H1'],
+      [{ round: 1, role: 'standards', findingId: 'H1', outcome: 'missing', basis: 'heuristic', summary: 's', justification: null, divergences: [] }],
+    ],
   );
 });
 
@@ -974,7 +981,9 @@ test('a treatment counts only for its own round, role and finding, from the firs
     'TREATMENT_UNKNOWN_FINDING:1/standards/S1',
     'TREATMENT_UNKNOWN_FINDING:2/spec/S1',
   ]);
-  assert.deepEqual(result.treatments, [{ round: 1, role: 'spec', findingId: 'S1', outcome: 'not-adopted' }]);
+  assert.deepEqual(result.treatments, [
+    { round: 1, role: 'spec', findingId: 'S1', outcome: 'not-adopted', basis: 'requirement', summary: 's', justification: 'j', divergences: [] },
+  ]);
 });
 
 test('a treatment of a reviewer without an opinion is unknown', () => {
@@ -1022,6 +1031,57 @@ test('a fix is reviewed only by a later review round over known, different conte
       round(4, { content: '8', closing: true, declarations: gates }),
     ]).reasons,
     [],
+  );
+});
+
+test('each treatment item records the finding basis and summary, the declared justification and the divergences, with the reasons unchanged', () => {
+  const raised = round(1, { findings: { standards: ['H1', 'H2'], spec: ['S1'] } });
+  raised.reviewers.standards.opinion!.findings[0]!.summary = 'x'.repeat(treatmentTextLimit + 1);
+  const result = verify([
+    raised,
+    exempt(2, 'unchanged', 1, {
+      closing: true,
+      declarations: {
+        ...gates,
+        treatments: [
+          treat('H1', { outcome: 'fixed', justification: 'y'.repeat(treatmentTextLimit), authorization: { kind: 'question', questionId: 'q' } }),
+          treat('H2', { justification: 'Kept as it was' }),
+        ],
+      },
+    }),
+  ]);
+  assert.deepEqual(result.reasons, ['AUTHORIZATION_NOT_CORRELATED:1/standards/H1', 'FIX_NOT_REVIEWED:1/standards/H1', 'FINDING_UNTREATED:1/spec/S1']);
+  assert.deepEqual(result.treatments, [
+    {
+      round: 1,
+      role: 'standards',
+      findingId: 'H1',
+      outcome: 'fixed',
+      basis: 'heuristic',
+      summary: `${'x'.repeat(treatmentTextLimit - 1)}…`,
+      justification: 'y'.repeat(treatmentTextLimit),
+      divergences: ['authorization-not-correlated', 'fix-not-reviewed'],
+    },
+    {
+      round: 1,
+      role: 'standards',
+      findingId: 'H2',
+      outcome: 'not-adopted',
+      basis: 'heuristic',
+      summary: 's',
+      justification: 'Kept as it was',
+      divergences: [],
+    },
+    { round: 1, role: 'spec', findingId: 'S1', outcome: 'missing', basis: 'requirement', summary: 's', justification: null, divergences: [] },
+  ]);
+  const requirement = verify([
+    round(1, { findings: { spec: ['S1'] } }),
+    exempt(2, 'unchanged', 1, { closing: true, declarations: { ...gates, treatments: [treat('S1', { role: 'spec' })] } }),
+  ]);
+  assert.deepEqual(
+    [requirement.reasons, requirement.treatments[0]!.divergences],
+    [['REQUIREMENT_NON_ADOPTION_NOT_AUTHORIZED:1/spec/S1'], []],
+    'a requirement not adopted without an authorization cites none, so nothing diverges',
   );
 });
 

@@ -437,7 +437,9 @@ test('a declared treatment of an inherited finding is known and validated; an un
     });
   const treated = run(own([authorized]), inherited);
   assert.deepEqual([treated.status, treated.reasons], ['verified', []]);
-  assert.deepEqual(treated.treatments, [{ round: 4, role: 'spec', findingId: 'S1', outcome: 'not-adopted' }]);
+  assert.deepEqual(treated.treatments, [
+    { round: 4, role: 'spec', findingId: 'S1', outcome: 'not-adopted', basis: 'requirement', summary: 's', justification: 'j', divergences: [] },
+  ]);
   assert.deepEqual(
     run(own([authorized]), undefined).reasons,
     ['TREATMENT_UNKNOWN_FINDING:4/spec/S1'],

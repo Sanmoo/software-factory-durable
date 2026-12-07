@@ -22,6 +22,7 @@ Funcionalidade: Revisões e correção de achados
     E o Builder não adota o achado, com a justificativa "O título repete o do Ticket"
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E a CLI mostra o achado "O título da página é longo" não adotado, com a justificativa "O título repete o do Ticket"
 
   Cenário: Um Revisor falha e só ele é chamado de novo
     Dado um Trabalho em execução
