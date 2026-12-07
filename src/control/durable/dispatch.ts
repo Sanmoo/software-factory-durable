@@ -3906,7 +3906,6 @@ export function createDispatcher(deps: {
               // v2 ticket 06 (decision 2a): the boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
               // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
               atEnd: null,
-              guestStop: null,
               origin: await readOrigin(work, execution.request.branch, undefined, execution.request.base).then(read =>
                 read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code },
               ),
