@@ -147,8 +147,9 @@ Contrato de ambiente com as versões mínimas, os três Dockerfiles de exemplo (
 [environment-examples/](environment-examples)) e o uso local do doctor. O que a imagem precisa ter, em resumo: `git`,
 `gh` e `docker` em `/usr/bin`, `dockerd`, `sshd`, `/usr/bin/python3`, `/bin/bash`, um `sh` POSIX, os utilitários de shell
 e o bundle de CAs, cada um na versão mínima da [tabela do contrato](environment-contract.md#o-contrato), com o `dockerd`
-subindo. Sem `.factory/Dockerfile`, o Trabalho não começa (`ENVIRONMENT_NOT_DECLARED`, com Aviso no Ticket); não existe
-guest genérico.
+subindo. Sem `.factory/Dockerfile`, o Trabalho não começa e o Ticket recebe um Aviso com o que criar
+(`ENVIRONMENT_NOT_DECLARED` sem `.factory/`, `ENVIRONMENT_DECLARATION_INVALID` com `.factory/` sem o `Dockerfile`); não
+existe guest genérico.
 
 No Preparar, o adapter garante uma imagem de MicroVM por **chave de ambiente**: repositório, hash do manifesto de
 `.factory/` (cada arquivo conta) e pin da release (o perfil da imagem, arquitetura e memória baseline, entra junto).
@@ -468,7 +469,7 @@ ser lido, numa troca direta, sem período de convivência. Antes de atualizar:
 
 1. Conclua ou entregue os Trabalhos em andamento. Um Trabalho fixado em `.factory/environment.yaml` não prepara nem
    inicia mais o seu ambiente nesta release, e um repositório só com `.factory/environment.yaml` bloqueia os Trabalhos
-   novos com `ENVIRONMENT_NOT_DECLARED`.
+   novos com `ENVIRONMENT_DECLARATION_INVALID` (`.factory/Dockerfile: required`).
 2. Em cada repositório configurado, faça o merge de um `.factory/Dockerfile` na branch base, equivalente ao
    `.factory/environment.yaml` de hoje: parta de um dos [exemplos](environment-examples), acrescente os pacotes que a
    declaração antiga listava, confira com o doctor localmente ([uso local](environment-contract.md#uso-local-pelo-developer))
