@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { claimMarkerPrefix, noticeMarkerPrefix, questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
+import { claimMarkerPrefix, noticeMarkerPrefix, questionMarkerPrefix, replyMarkerPrefix, reportMarkerPrefix, type GitHubScope } from '../contracts/index.js';
 import {
   InvalidGitHubObservation,
   UnverifiedGitHubAccess,
@@ -28,6 +28,7 @@ import type {
   DependencyReads,
   QuestionComment,
   QuestionSearch,
+  ReportTarget,
   TicketCommentFact,
   TrackerComment,
   TrackerUnavailable,
@@ -58,6 +59,12 @@ const questionMarker = (questionId: string) => `<!-- ${questionMarkerPrefix}${qu
 const replyMarker = (replyId: string) => `<!-- ${replyMarkerPrefix}${replyId} -->`;
 const noticeMarker = (noticeId: string) => `<!-- ${noticeMarkerPrefix}${noticeId} -->`;
 const claimMarker = (claimId: string) => `<!-- ${claimMarkerPrefix}${claimId} -->`;
+const reportMarker = (reportId: string) => `<!-- ${reportMarkerPrefix}${reportId} -->`;
+/** Every marker of the Factory's own comments: a body that carries one is refused before anything is sent. */
+const markerPrefixes = [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix, claimMarkerPrefix, reportMarkerPrefix];
+/** The issue (a Ticket) or pull request whose conversation a comment is on: its repository identity and the path of its GitHub URL. */
+type Conversation = { number: number; repositoryId: number; path: 'issues' | 'pull' };
+const conversationOf = (ticket: GitHubTicketRef): Conversation => ({ number: ticket.number, repositoryId: ticket.repositoryId, path: 'issues' });
 /**
  * Each comment kind: its identity, whether the effect correlates to it, its marker and its write grant (a Notice and a Claim go under the
  * Notice's; a Question and a reply under the Question's).
@@ -266,7 +273,7 @@ export function createIssueTracker(options: {
 
   const executableScope = (ticket: GitHubTicketRef) =>
     options.scopes?.find(candidate => candidate.repository.toLowerCase() === ticket.repository.toLowerCase());
-  const notConfigured = (ticket: GitHubTicketRef): TrackerUnavailable => ({
+  const notConfigured = (ticket: { repository: string }): TrackerUnavailable => ({
     kind: 'unavailable',
     source: 'github-rest',
     observedAt: new Date().toISOString(),
@@ -275,20 +282,24 @@ export function createIssueTracker(options: {
     code: 'REPOSITORY_NOT_CONFIGURED',
     nextStep: 'Only explicitly configured repositories are read or written.',
   });
+  /** The GitHub URL of comment `id` on the conversation, as GitHub reports it (an issue's or a pull request's). */
+  const commentUrl = (scope: GitHubScope, on: Conversation, id: number) =>
+    `https://github.com/${scope.repository}/${on.path}/${on.number}#issuecomment-${id}`.toLowerCase();
   /** Complete comment listing of the Ticket issue, every entry validated; a single invalid entry fails the whole read (no partial result). */
-  const comments = (scope: GitHubScope, ticket: GitHubTicketRef) =>
+  const comments = (scope: GitHubScope, ticket: GitHubTicketRef) => conversationComments(scope, conversationOf(ticket));
+  /** The same listing on any conversation of the repository: a Ticket issue or a pull request. */
+  const conversationComments = (scope: GitHubScope, on: Conversation) =>
     options.github.read(scope, 'tracker-read', async session => {
-      if (session.repositoryId !== ticket.repositoryId) throw new InvalidGitHubObservation();
+      if (session.repositoryId !== on.repositoryId) throw new InvalidGitHubObservation();
       // Bounded per read: more than maxCommentPages pages is incomplete (unavailable), never a truncated listing.
       const parsed = z
         .array(commentSchema)
-        .safeParse(await session.list(`/repos/${scope.repository}/issues/${ticket.number}/comments`, { maxPages: maxCommentPages }));
+        .safeParse(await session.list(`/repos/${scope.repository}/issues/${on.number}/comments`, { maxPages: maxCommentPages }));
       if (!parsed.success) throw new InvalidGitHubObservation();
       const seen = new Set<number>();
       const result: TicketCommentFact[] = [];
       for (const comment of parsed.data) {
-        if (comment.html_url.toLowerCase() !== `https://github.com/${scope.repository}/issues/${ticket.number}#issuecomment-${comment.id}`.toLowerCase())
-          throw new InvalidGitHubObservation();
+        if (comment.html_url.toLowerCase() !== commentUrl(scope, on, comment.id)) throw new InvalidGitHubObservation();
         if (seen.has(comment.id)) continue;
         seen.add(comment.id);
         result.push(commentFact(comment, options.github.appId));
@@ -326,8 +337,12 @@ export function createIssueTracker(options: {
   async function findMarked(ticket: GitHubTicketRef, id: string, marker: string, invalid: string): Promise<QuestionSearch> {
     const scope = executableScope(ticket);
     if (!scope) return notConfigured(ticket);
+    return findOn(scope, conversationOf(ticket), id, marker, invalid);
+  }
+  /** The same search on any conversation of a configured repository (a Ticket issue or a pull request). */
+  async function findOn(scope: GitHubScope, on: Conversation, id: string, marker: string, invalid: string): Promise<QuestionSearch> {
     if (!uuid.test(id)) throw new Error(invalid);
-    const read = await comments(scope, ticket);
+    const read = await conversationComments(scope, on);
     if (!read.ok) return unavailable(scope.repository, read);
     return {
       kind: 'observed',
@@ -342,6 +357,63 @@ export function createIssueTracker(options: {
       limitations: ["Only comments performed by this installation's App with the exact marker count; a listing is not an atomic snapshot."],
     };
   }
+  /**
+   * ONE POST of `marker` + `body` on the conversation under a fresh reduced grant, never retried; a write whose answer is not exactly this
+   * comment on this conversation is unknown (discover before any new write).
+   */
+  async function postOn(
+    scope: GitHubScope,
+    on: Conversation,
+    marker: string,
+    body: string,
+    grant: 'question-publish' | 'notice-publish',
+  ): Promise<Awaited<ReturnType<IssueTracker['postComment']>>> {
+    const written = await options.github.comment(scope, on.number, `${marker}\n${body}`, grant);
+    const revocation = written.revocation;
+    if (!written.ok)
+      return written.outcome === 'unknown'
+        ? { kind: 'unknown', observedAt: written.observedAt, code: written.code, nextStep: written.nextStep, revocation }
+        : {
+            kind: 'failed',
+            observedAt: written.observedAt,
+            code: written.code,
+            ...(written.waitSeconds !== undefined ? { waitSeconds: written.waitSeconds } : {}),
+            nextStep: written.nextStep,
+            revocation,
+          };
+    const parsed = commentSchema.safeParse(written.value);
+    if (
+      !parsed.success ||
+      written.repositoryId !== on.repositoryId ||
+      !parsed.data.body?.startsWith(`${marker}\n`) ||
+      parsed.data.html_url.toLowerCase() !== commentUrl(scope, on, parsed.data.id)
+    ) {
+      return {
+        kind: 'unknown',
+        observedAt: written.observedAt,
+        code: 'GITHUB_WRITE_UNVERIFIED',
+        nextStep: 'GitHub accepted a write whose result could not be verified; discover the marker before any new publication.',
+        revocation,
+      };
+    }
+    return {
+      kind: 'published',
+      observedAt: written.observedAt,
+      commentId: parsed.data.id,
+      url: parsed.data.html_url,
+      createdAt: parsed.data.created_at,
+      revocation,
+    };
+  }
+  /** The repository and conversation of a report's target: the own pull request, or the Ticket issue. */
+  const reportConversation = (target: ReportTarget) =>
+    target.kind === 'ticket'
+      ? { scope: executableScope(target.ticket), on: conversationOf(target.ticket), repository: target.ticket.repository }
+      : {
+          scope: options.scopes?.find(candidate => candidate.repository.toLowerCase() === target.repository.toLowerCase()),
+          on: { number: target.number, repositoryId: target.repositoryId, path: 'pull' as const },
+          repository: target.repository,
+        };
   return {
     async readTicketComments(ticket) {
       const scope = executableScope(ticket);
@@ -403,51 +475,23 @@ export function createIssueTracker(options: {
       const observedAt = new Date().toISOString();
       if (!scope) return { kind: 'failed', observedAt, code: 'REPOSITORY_NOT_CONFIGURED', nextStep: 'Only configured repositories receive Questions.' };
       const identity = commentIdentity(comment, effect);
-      if (
-        !identity ||
-        !uuid.test(identity.id) ||
-        !identity.correlated ||
-        [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix, claimMarkerPrefix].some(prefix => comment.body.includes(prefix))
-      ) {
+      if (!identity || !uuid.test(identity.id) || !identity.correlated || markerPrefixes.some(prefix => comment.body.includes(prefix))) {
         return { kind: 'failed', observedAt, code: 'INVALID_QUESTION_COMMENT', nextStep: 'Rejected locally; nothing was sent.' };
       }
-      const marker = identity.marker(identity.id);
-      const written = await options.github.comment(scope, ticket.number, `${marker}\n${comment.body}`, identity.grant);
-      const revocation = written.revocation;
-      if (!written.ok)
-        return written.outcome === 'unknown'
-          ? { kind: 'unknown', observedAt: written.observedAt, code: written.code, nextStep: written.nextStep, revocation }
-          : {
-              kind: 'failed',
-              observedAt: written.observedAt,
-              code: written.code,
-              ...(written.waitSeconds !== undefined ? { waitSeconds: written.waitSeconds } : {}),
-              nextStep: written.nextStep,
-              revocation,
-            };
-      const parsed = commentSchema.safeParse(written.value);
-      if (
-        !parsed.success ||
-        written.repositoryId !== ticket.repositoryId ||
-        !parsed.data.body?.startsWith(`${marker}\n`) ||
-        parsed.data.html_url.toLowerCase() !== `https://github.com/${scope.repository}/issues/${ticket.number}#issuecomment-${parsed.data.id}`.toLowerCase()
-      ) {
-        return {
-          kind: 'unknown',
-          observedAt: written.observedAt,
-          code: 'GITHUB_WRITE_UNVERIFIED',
-          nextStep: 'GitHub accepted a write whose result could not be verified; discover the marker before any new publication.',
-          revocation,
-        };
-      }
-      return {
-        kind: 'published',
-        observedAt: written.observedAt,
-        commentId: parsed.data.id,
-        url: parsed.data.html_url,
-        createdAt: parsed.data.created_at,
-        revocation,
-      };
+      return postOn(scope, conversationOf(ticket), identity.marker(identity.id), comment.body, identity.grant);
+    },
+    async postReport(target, report, effect) {
+      const { scope, on } = reportConversation(target);
+      const observedAt = new Date().toISOString();
+      if (!scope) return { kind: 'failed', observedAt, code: 'REPOSITORY_NOT_CONFIGURED', nextStep: 'Only configured repositories receive reports.' };
+      if (!uuid.test(report.reportId) || effect.reportId !== report.reportId || markerPrefixes.some(prefix => report.body.includes(prefix)))
+        return { kind: 'failed', observedAt, code: 'INVALID_QUESTION_COMMENT', nextStep: 'Rejected locally; nothing was sent.' };
+      return postOn(scope, on, reportMarker(report.reportId), report.body, 'notice-publish');
+    },
+    async findReport(target, reportId) {
+      const { scope, on, repository } = reportConversation(target);
+      if (!scope) return notConfigured({ repository });
+      return findOn(scope, on, reportId, reportMarker(reportId), 'INVALID_REPORT_ID');
     },
     readDependencyGraph,
     readDependencies: async ticket => githubDependencyObservation(await readDependencyGraph(ticket)),

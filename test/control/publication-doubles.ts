@@ -1,7 +1,7 @@
 // Shared doubles of the ticket 14 flow/composition tests: a scripted Builder emitting ticket 13 captures (round 1 with a gate, then the
 // Host's closing capture), clean scripted reviewers, Sandbox lifecycle/identity and Builder credentials. Never a real VM/worker/model.
 import type { AdapterExecutionPorts } from '../../src/control/types.js';
-import type { GateEvidence, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type { GateEvidence, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { PullRequestCandidate } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
 import {
@@ -81,6 +81,8 @@ export type Script =
       failure?: string;
       /** ADR 0011: the Builder pushes `head` to its Work branch with its one push (no force) before it returns control. */
       pushes?: boolean;
+      /** What a reconciliation's Builder declares with its handoff of the human change it incorporated. */
+      incorporation?: IncorporationSummary;
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
@@ -505,7 +507,7 @@ export function executionDoubles(
             round: 1,
             status: 'captured',
             summary: withPreserved(summary(1, script.head, branch, committed)),
-            declarations: { treatments: [], gates: [gate(script.gate ?? 'passed')] },
+            declarations: { treatments: [], gates: [gate(script.gate ?? 'passed')], ...(script.incorporation ? { incorporation: script.incorporation } : {}) },
           },
           { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed)), closing: true },
         ];

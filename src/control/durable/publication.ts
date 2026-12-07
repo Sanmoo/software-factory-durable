@@ -44,6 +44,7 @@ import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './ad
 import { questions, questionSha256, withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { desireJiraLink } from './jira-links.js';
+import { intendIncorporationReport } from './incorporation-reports.js';
 import type { Session } from './store.js';
 
 // Durable commits of ticket 14's publication dimension (spec §3.3/§9.1). Every remote observation happens OUTSIDE these commits; each
@@ -689,6 +690,8 @@ export async function recordDiscovery(
           inForce.state = 'consumed';
           const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
           if (divergence) Object.assign(divergence, { state: 'resolved', resolvedAt: divergence.resolvedAt ?? at });
+          // The developer is told what happened to their push: recorded with the link, published once after it.
+          await intendIncorporationReport(tx, work, inForce, decision.pullRequest.headSha);
         }
       } else if (decision.outcome === 'absent' && work.result !== 'open') {
         // Cancelled / closed-unmerged: the attempted effect is reconciled, nothing is requested again.

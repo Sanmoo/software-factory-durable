@@ -459,7 +459,9 @@ exit "\${response%%"
   let input = ''; for await (const data of process.stdin) input += data;
   const request = JSON.parse(input);
   const number = Number(rest.split('/')[2]);
-  if (Object.keys(request).join() !== 'body' || typeof request.body !== 'string' || !issuesOf(repo).some(i => i.number === number)) process.exit(20);
+  // A pull request is an issue too: a comment on its conversation is posted here and answered with the pull request's URL.
+  const pull = repo.id === 3 && world.pulls.some(p => p.number === number);
+  if (Object.keys(request).join() !== 'body' || typeof request.body !== 'string' || !(pull || issuesOf(repo).some(i => i.number === number))) process.exit(20);
   const fault = world.postFault;
   const created = !fault || fault.created;
   const comments = world.comments ?? [];
@@ -469,7 +471,7 @@ exit "\${response%%"
   if (created) { world.comments = [...comments, comment]; saveWorld(world); }
   trace.body = request.body;
   if (fault) { status = fault.status; body = { message: 'synthetic-installation-secret-leak' }; for (const [name, value] of Object.entries(fault.headers ?? {})) headers += name + ': ' + value + '\\r\\n'; }
-  else { status = 201; body = { ...comment, html_url: 'https://github.com/' + repo.name + '/issues/' + number + '#issuecomment-' + comment.id }; }
+  else { status = 201; body = { ...comment, html_url: 'https://github.com/' + repo.name + (pull ? '/pull/' : '/issues/') + number + '#issuecomment-' + comment.id }; }
   } else if (triageWrite) {
   const known = lines(issuedFile).find(entry => entry.token === token);
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2]));

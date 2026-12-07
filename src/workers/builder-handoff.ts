@@ -116,7 +116,8 @@ export function builderHandoff(
       'documented gates as your LAST commands, each ALONE as its own bash call (never inside a compound command; a `run` gate whose last exact call failed or never happened is refused). Arguments: `gates` (ONLY gates whose exact command the Ticket or preserved instructions document — never one to say none exists: id, source document#section, the EXACT bash command you ran, ' +
       'its documented cwd, status run|not-run|waived, a reason when not run/waived, a waiver references its concrete prior authorization, requiredCheck when ' +
       'it is a GitHub required check) and `treatments` (only for every finding the delivered results listed, never a placeholder for a reviewer without findings: round, role, findingId, outcome fixed|not-adopted, justification, ' +
-      'optional evidence/authorization). The Factory takes gate results only from its own record of your Bash calls, suspends ALL your tools and turns, ' +
+      'optional evidence/authorization) and, only in a Factory reconciliation, `incorporation` (strategy rebase|merge, conflictsResolved: what you decided for each ' +
+      'conflict, humanFilesChanged: the paths of human files you changed), told to the developer in the Incorporation report. The Factory takes gate results only from its own record of your Bash calls, suspends ALL your tools and turns, ' +
       'records the proposal and decides whether Standards and Spec review it again (any change of content or context) or whether no new round is needed ' +
       '(unchanged content, or a commit holding exactly the reviewed content). Its answer arrives as your next message.',
     promptSnippet: 'handoff: request the Factory Standards/Spec reviews of the complete proposal, with gates and treatments.',
@@ -124,6 +125,7 @@ export function builderHandoff(
       {
         gates: Type.Optional(Type.Array(Type.Object({}, { additionalProperties: true }))),
         treatments: Type.Optional(Type.Array(Type.Object({}, { additionalProperties: true }))),
+        incorporation: Type.Optional(Type.Object({}, { additionalProperties: true })),
       },
       { additionalProperties: false },
     ),

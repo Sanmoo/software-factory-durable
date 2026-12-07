@@ -80,6 +80,8 @@ export const replyMarkerPrefix = 'software-factory:reply:';
 export const noticeMarkerPrefix = 'software-factory:notice:';
 /** Stable correlation marker of the Claim on the Work's Ticket: `<!-- software-factory:claim:<claim-id> -->`. */
 export const claimMarkerPrefix = 'software-factory:claim:';
+/** Stable correlation marker of an Incorporation report on the Work's own pull request or Ticket: `<!-- software-factory:report:<report-id> -->`. */
+export const reportMarkerPrefix = 'software-factory:report:';
 /** Stable correlation marker of a published Verdict: first line `<!-- software-factory:triage:<triage-request-id> -->`. */
 export const triageMarkerPrefix = 'software-factory:triage:';
 /**
@@ -325,8 +327,13 @@ export type InterruptionCause = (
   | { kind: 'halt' }
   | { kind: 'tool-failure' }
 ) & { inFlight?: { tool: string; elapsedMs: number } };
-/** Treatments and gate evidence attached by the Builder host to one capture (handoff or closing). */
-export type HandoffDeclarations = { treatments: FindingTreatment[]; gates: GateEvidence[] };
+/**
+ * What the Builder of a reconciliation says, with its handoff, of the human change it incorporated: the strategy it used, the conflicts it
+ * resolved and the human files it changed. Its word, told in the Incorporation report; never evidence of the content.
+ */
+export type IncorporationSummary = { strategy: 'rebase' | 'merge'; conflictsResolved: string[]; humanFilesChanged: string[] };
+/** Treatments and gate evidence attached by the Builder host to one capture (handoff or closing), and a reconciliation's summary. */
+export type HandoffDeclarations = { treatments: FindingTreatment[]; gates: GateEvidence[]; incorporation?: IncorporationSummary };
 /** Host-side identity of a handed-off proposal (hashes of every indexed path plus Git metadata), computed with confined reads. */
 /**
  * v2 ticket 07 (V2-06): what the fixed preservation program saw IN the guest: HEAD, the tracked changes, the untracked files that are not

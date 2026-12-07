@@ -114,3 +114,15 @@ test('real run R-CAND v2: a continuation knows the findings its predecessor deli
     ['4/spec/S1'],
   );
 });
+
+test("a reconciliation's handoff carries its incorporation summary, resolved with the declarations; a malformed one is refused without using a round", async () => {
+  const ledger = createToolLedger();
+  const gate = builderHandoff({ first: 1, max: 4 }, ledger);
+  const malformed = await call(gate, { incorporation: { strategy: 'squash', conflictsResolved: [], humanFilesChanged: [] } });
+  assert.match(text(malformed), /^HANDOFF_DECLARATIONS_INVALID: no handoff happened[\s\S]*incorporation\.strategy/);
+  assert.equal(gate.pending(), false);
+  const incorporation = { strategy: 'rebase', conflictsResolved: ['src/a.ts: kept the human rename'], humanFilesChanged: ['src/a.ts'] };
+  assert.equal((await call(gate, { incorporation })).terminate, true);
+  assert.deepEqual(ledger.resolve(gate.declarations()!, { captureContentSha: 'a' }), { treatments: [], gates: [], incorporation });
+  assert.match(gate.tool.description, /`incorporation`/, 'the tool tells the Builder of the field');
+});

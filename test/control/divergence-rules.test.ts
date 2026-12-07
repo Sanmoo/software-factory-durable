@@ -719,6 +719,10 @@ test('the reconciliation instructions carry the gate-declaration and findings-tr
   assert.match(duties, /fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit/);
   assert.doesNotMatch(duties, /not-adopted|authorization|Question/);
   assert.match(duties, /never a silent non-adoption/);
+  assert.match(
+    duties,
+    /declare `incorporation` with your handoff: the strategy you used \(rebase or merge\), each conflict you resolved and how, and every human file you changed/,
+  );
   const notice = reconciliationNotice(
     { authorizedRemote: human, expected: { state: 'present', sha: factory }, localHead: local },
     human,
@@ -726,7 +730,7 @@ test('the reconciliation instructions carry the gate-declaration and findings-tr
     '/workspace/checkout',
     'origin',
   );
-  assert.ok(notice.includes(reconciliationDuties()[1]!), 'the recovery of a reconciliation keeps the same duties');
+  for (const text of reconciliationDuties()) assert.ok(notice.includes(text), 'the recovery of a reconciliation keeps the same duties');
 });
 
 test('real run q21-human-v5: a Builder Question after the own PR is linked goes to the Ticket issue (the PR surface is not enabled), never refused', () => {
@@ -1372,6 +1376,7 @@ test('a discard is recognized only at the start of the answer', () => {
 const dutyLines = [
   'Gates: re-run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation (the reconciled content needs its own passed gate; an earlier result never counts).',
   'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit; a finding you cannot fix: ask_user — never a silent non-adoption.',
+  'Incorporation report: declare `incorporation` with your handoff: the strategy you used (rebase or merge), each conflict you resolved and how, and every human file you changed (empty lists when there were none). The Factory tells it to the developer on the pull request once it publishes your result.',
 ];
 const reconcile = (overrides: Partial<Parameters<typeof reconciliationPrompt>[0]> = {}) =>
   reconciliationPrompt({
@@ -1531,7 +1536,7 @@ test('a reconciliation prompt over its byte budget drops commits to five, then a
   const none = reconcile({ commits: commits(3000) });
   assert.equal(listed(none), 0);
   assert.ok(none.kind === 'prompt' && !none.prompt.includes('Remote commits to preserve'));
-  const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(12173)}` });
+  const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(11873)}` });
   assert.ok(atBudget.kind === 'prompt' && new TextEncoder().encode(atBudget.prompt).length === reconciliationPromptBudgetBytes);
-  assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 22816 });
+  assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 23116 });
 });
