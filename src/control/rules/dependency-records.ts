@@ -113,7 +113,10 @@ type RecordedPrincipal = {
   purpose: string;
   permissions: Record<string, string>;
 };
-/** The text the GitHub adapter writes for the same read, so a rewritten record reads like one written after it. */
+/**
+ * The text the GitHub adapter wrote for the same read when format 7 began, so a rewritten record reads like one written then. Frozen with
+ * this migration on purpose: Control imports no adapter, and the adapter's wording may change later without rewriting stored records.
+ */
 const accessOf = (principal: RecordedPrincipal): DependencyAccess => ({
   label: principal.repository,
   description:
