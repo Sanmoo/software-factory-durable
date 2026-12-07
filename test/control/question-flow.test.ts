@@ -461,7 +461,7 @@ test("a Question GitHub's rate limit refused waits the window and is published a
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
-  const posts = () => h.github.calls.filter(call => call.method === 'postComment').length;
+  const posts = () => withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length;
   const publication = async () => (await h.show(work.work_id)).questions[0]!.publication;
   await h.until(async () => (await publication()).state === 'failed');
   await h.cycle();
