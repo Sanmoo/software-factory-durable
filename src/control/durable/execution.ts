@@ -240,28 +240,20 @@ export async function admitExecution(
       )
         reasons.push('RESUME_BASIS_CHANGED');
     } else if (previous && work.publication?.state === 'reconciling') {
-      // Ticket 21: exactly the ONE divergence the accepted answer authorized (its Question, answer hash, expectation and remote tip).
+      // Exactly the ONE divergence the reconciliation in force incorporates (its expectation and remote tip), with no scope update.
       const authorization = authorizationInForce(work.publication);
       const asked = input.request.reconciliation;
-      const question = authorization ? (await tx.doc(questions, authorization.questionId, null)).question : null;
       if (
         !input.resume ||
-        input.resume.reason !== 'RECONCILIATION_AUTHORIZED' ||
+        input.resume.reason !== 'HUMAN_CHANGE_INCORPORATION' ||
         input.resume.previousExecutionId !== previous.executionId ||
         !authorization ||
         authorization.mode !== 'incorporate' ||
         authorization.state !== 'authorized' ||
         !asked ||
         asked.divergenceId !== authorization.divergenceId ||
-        asked.questionId !== authorization.questionId ||
-        asked.answerSha256 !== authorization.answerSha256 ||
         asked.authorizedRemote !== authorization.authorizedRemote ||
         JSON.stringify(asked.expected) !== JSON.stringify(authorization.expected) ||
-        input.resume.questionId !== authorization.questionId ||
-        input.resume.answerSha256 !== authorization.answerSha256 ||
-        question?.state !== 'answered' ||
-        question.answer?.sha256 !== authorization.answerSha256 ||
-        question.workId !== input.work_id ||
         (input.resume.scopeUpdateIds ?? []).length
       )
         reasons.push('RESUME_BASIS_CHANGED');
@@ -322,10 +314,10 @@ export async function admitExecution(
       )
         reasons.push('RESUME_BASIS_CHANGED');
     } else if (input.resume) reasons.push('RESUME_BASIS_CHANGED');
-    // A reconciliation request travels only with its authorization, or with the answer to a Question its own Execution asked (same request).
+    // A reconciliation request travels only with its own resumption, or with the answer to a Question its own Execution asked (same request).
     if (
       input.request.reconciliation &&
-      input.resume?.reason !== 'RECONCILIATION_AUTHORIZED' &&
+      input.resume?.reason !== 'HUMAN_CHANGE_INCORPORATION' &&
       !(
         (input.resume?.reason === 'QUESTION_ANSWERED' || (!input.resume && input.interruption)) &&
         JSON.stringify(previous?.request.reconciliation ?? null) === JSON.stringify(input.request.reconciliation)
@@ -392,7 +384,7 @@ export async function admitExecution(
         skillPack: null,
         resume: input.resume ?? null,
         // Review MED: a reconciliation Execution takes no scope update (they stay pending for the next activation).
-        scopeUpdateIds: input.resume?.reason === 'RECONCILIATION_AUTHORIZED' || (input.request.reconciliation && !input.resume) ? [] : scopeUpdateIds,
+        scopeUpdateIds: input.resume?.reason === 'HUMAN_CHANGE_INCORPORATION' || (input.request.reconciliation && !input.resume) ? [] : scopeUpdateIds,
         session: null,
         ...(input.request.publication ? { publication: structuredClone(input.request.publication) } : {}),
         ...(input.request.reconciliation ? { reconciliation: structuredClone(input.request.reconciliation) } : {}),

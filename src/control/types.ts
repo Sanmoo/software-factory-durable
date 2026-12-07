@@ -730,14 +730,22 @@ export type ExecutionView = {
       questionId: string | null;
       answerSha256: string | null;
       scopeUpdateIds?: string[];
+      /** `HUMAN_CHANGE_INCORPORATION`: the reconciliation the Factory starts by itself for a human change; `RECONCILIATION_AUTHORIZED` is
+       * kept only as older records wrote it (a reconciliation an operator's answer authorized). */
       reason:
-        'QUESTION_ANSWERED' | 'SCOPE_UPDATED' | 'NEW_BOOT_REPLACEMENT_SESSION' | 'PUBLICATION_REQUESTED' | 'RECONCILIATION_AUTHORIZED' | 'REPAIR_REQUESTED';
+        | 'QUESTION_ANSWERED'
+        | 'SCOPE_UPDATED'
+        | 'NEW_BOOT_REPLACEMENT_SESSION'
+        | 'PUBLICATION_REQUESTED'
+        | 'HUMAN_CHANGE_INCORPORATION'
+        | 'RECONCILIATION_AUTHORIZED'
+        | 'REPAIR_REQUESTED';
     } | null;
     /** Ticket 22: the repair of a correction opened by effective impediments of the own PR (its reasons and evidence, revalidated before
      * admission); the Builder's push still happens only in a later publication activation with an explicit lease. */
     repair?: RepairRequest | null;
-    /** Ticket 21: a reconciliation Execution incorporating ONE concrete remote divergence the operator authorized (its Question/answer),
-     * with the expectation and the authorized remote tip captured BEFORE preparation; never a renewal of scope or budget. */
+    /** A reconciliation Execution incorporating ONE concrete remote divergence (a human change on the Work branch), with the expectation
+     * and the remote tip to incorporate captured BEFORE preparation; never a renewal of scope or budget. */
     reconciliation?: ReconciliationRequest | null;
     /** Ticket 14: a publication activation requested by Control after discovery found no own pull request. It carries exactly the
      * verified commit, the Work's branch/base, the correlation marker and the remote expectation (lease) observed BEFORE preparation. */
@@ -1035,14 +1043,15 @@ export type PublicationRequest = {
   pullRequest?: number | null;
 };
 /**
- * Ticket 21 (spec §10.1): what a reconciliation Execution may do. `authorizedRemote` is the remote tip of the divergence the answer
- * authorized: it must stay an ancestor of the new head (the capture checks it) and is the ONLY lease the next publication may use.
- * `strategy`: rebase of the Factory's own commits onto it by default, unless the repository's AGENTS documents another update strategy.
+ * What a reconciliation Execution may do. `authorizedRemote` is the remote tip of the human change it incorporates: it must stay an
+ * ancestor of the new head (the capture checks it) and is the ONLY lease the next publication may use. `strategy`: rebase of the
+ * Factory's own commits onto it by default, unless the repository's AGENTS documents another update strategy.
  */
 export type ReconciliationRequest = {
   divergenceId: string;
-  questionId: string;
-  answerSha256: string;
+  /** Only in older records: the answered divergence Question that authorized the reconciliation. */
+  questionId?: string;
+  answerSha256?: string;
   expected: BranchObservation;
   authorizedRemote: string;
   localHead: string;
@@ -1065,10 +1074,11 @@ export type DivergenceComparison =
     }
   | { state: 'unknown'; code: string };
 /**
- * Ticket 21 (spec §10.1): a remote change of the Work's own branch NOT attributable to the Factory (or a failed lease), presented to the
- * operator as a Question: identities, the known/current/local refs, differences, provable authorship, uncertainties and the proposal.
- * It blocks the next write. `authorized`/`discard-authorized`: the answer authorized exactly THIS divergence; `not-authorized`: the answer was
- * not an authorization (a new evaluation asks again); `superseded`: the remote changed again before the publication (new divergence).
+ * A remote change of the Work's own branch NOT attributable to the Factory (or a failed lease): identities, the known/current/local refs,
+ * differences, provable authorship and uncertainties. A `change` is incorporated by the Factory without a Question (`incorporating`, then
+ * `resolved` once the reconciled head is linked); a `lost` change is presented to the operator as a Question. `authorized`/
+ * `discard-authorized`: an answer authorized exactly THIS divergence; `not-authorized`: the answer was not an authorization (a new evaluation
+ * asks again); `superseded`: the remote changed again before the publication (new divergence).
  */
 export type DivergenceView = {
   divergenceId: string;
@@ -1086,21 +1096,27 @@ export type DivergenceView = {
   proposal: 'incorporate';
   /** `lost` (review HIGH): the Factory's own head does NOT preserve a commit someone else pushed (`current` = that commit). */
   kind?: 'change' | 'lost';
-  questionId: string;
-  state: 'awaiting-answer' | 'authorized' | 'discard-authorized' | 'not-authorized' | 'superseded' | 'resolved';
+  /** The Question that presents a `lost` change (and, in older records, any divergence); null: nothing was asked. */
+  questionId: string | null;
+  state: 'awaiting-answer' | 'incorporating' | 'authorized' | 'discard-authorized' | 'not-authorized' | 'superseded' | 'resolved';
   resolvedAt: string | null;
   answer: { sha256: string; author: string; decision: 'incorporate' | 'discard' | 'not-authorized'; code: string | null } | null;
 };
-/** Ticket 21: the authorization in force for the publication (one concrete divergence), consumed when the reconciled head is linked. */
+/**
+ * The reconciliation in force for the publication (one concrete divergence), consumed when the reconciled head is linked: the incorporation
+ * the Factory started by itself for a human change, or the discard an operator's answer authorized.
+ */
 export type ReconciliationView = {
   divergenceId: string;
-  questionId: string;
-  answerSha256: string;
+  /** The answered Question, when an operator's answer authorized it (a discard; an incorporation in older records). */
+  questionId?: string;
+  answerSha256?: string;
   mode: 'incorporate' | 'discard';
   authorizedRemote: string;
   expected: BranchObservation;
   authorizedAt: string;
-  author: string;
+  /** Who answered the Question; absent for an incorporation the Factory started by itself. */
+  author?: string;
   state: 'authorized' | 'executing' | 'consumed' | 'superseded' | 'failed';
   executionId: string | null;
   /** `failed`: why the reconciliation produced nothing publishable (the branch is evaluated again and a new Question asked). */
@@ -2184,6 +2200,7 @@ export type WorkView = {
           /* ticket 21 */
           | 'publication-diverged'
           | 'reconciliation-authorized'
+          | 'reconciliation-queued'
           | 'reconciliation-not-authorized'
           | 'reconciliation-superseded'
           | 'publication-base-changed'

@@ -32,13 +32,14 @@ export type ReviewPlan = {
 const commitId = /^[0-9a-f]{40}$/;
 const pathText = /^[A-Za-z0-9._\/ -]{1,200}$/;
 /** Data, never instructions: only exact commit ids and plain paths are quoted (bounded). */
-function authorizedChangesNote(changes: { questionId: string; commits: readonly string[]; files: readonly string[] }) {
+function incorporatedChangesNote(changes: { commits: readonly string[]; files: readonly string[] }) {
   const commits = changes.commits.filter(item => commitId.test(item)).slice(0, 20);
   const files = changes.files.filter(item => pathText.test(item)).slice(0, 30);
   return (
-    `Operator-authorized preserved changes (Question ${changes.questionId}): commits ${commits.join(', ') || 'none listed'}; files ${files.join(', ') || 'none listed'}. ` +
-    "These remote commits were made by someone else and the operator authorized keeping them on this branch: they are not the Builder's work and not a finding " +
-    "(neither scope nor requirement). Judge only the Builder's own changes on top of them; a Builder change that alters those files is still reviewed normally."
+    `Incorporated human changes: commits ${commits.join(', ') || 'none listed'}; files ${files.join(', ') || 'none listed'}. ` +
+    "These remote commits were pushed to this branch by someone else and the Factory incorporated them: they are not the Builder's work. Judge the " +
+    "Builder's own changes on top of them; a Builder change that alters those files is reviewed normally. A finding about them is reported like any other: " +
+    'the Builder fixes it in a new commit of its own, never by rewriting them.'
   );
 }
 
@@ -86,7 +87,7 @@ function developerRequestsNote(requests: readonly AuthorizedRequest[]) {
   ].join('\n');
 }
 
-/** The own review subject of a reconciliation capture (present only with the authorized tip an ancestor of HEAD), or null. */
+/** The own review subject of a reconciliation capture (present only with the incorporated tip an ancestor of HEAD), or null. */
 function reconciliationSubject(handoff: ProposalHandoff) {
   const patch = handoff.patches.own;
   if (!patch || !handoff.ownChanged || handoff.preserved?.ancestor !== true) return null;
@@ -124,8 +125,8 @@ export function planReviews(input: {
   attempt: number;
   handoff: ProposalHandoff;
   previousSessions?: Partial<Record<ReviewerRole, string | null>>;
-  /** Ticket 21 (real run q21-human-v7): the remote changes the operator's answered Question authorized a reconciliation to keep, as data. */
-  authorizedChanges?: { questionId: string; commits: readonly string[]; files: readonly string[] } | null;
+  /** The remote changes a reconciliation incorporated (as data): someone else's commits that stay on the branch as they are. */
+  incorporatedChanges?: { commits: readonly string[]; files: readonly string[] } | null;
   /** Developer requests accepted in this Work (treated or in the current correction). */
   developerRequests?: readonly AuthorizedRequest[];
   /** The failure of the role's previous attempt in this round (a retry), so a refused verdict format is explained. */
@@ -140,8 +141,8 @@ export function planReviews(input: {
     const missing = preserved ? [] : [role === 'spec' ? ('spec-version' as const) : ('instructions-version' as const)];
     // Required = must be read COMPLETELY (truncation continued) for a clean conclusion: index, preserved sources, non-empty patches. The patches
     // already show every changed line, so the changed files are context the reviewer reads as its judgement needs.
-    // A reconciliation review judges the Builder's OWN patch (authorized remote tip..HEAD) and own changed files; the
-    // base-relative patch and the operator-authorized human files are context only, never required changes to judge.
+    // A reconciliation review judges the Builder's OWN patch (incorporated remote tip..HEAD) and own changed files; the
+    // base-relative patch and the incorporated human files are context only, never required changes to judge.
     const own = reconciliationSubject(handoff);
     const patches = (
       own ? [own.patch, handoff.patches.staged, handoff.patches.unstaged] : (['committed', 'staged', 'unstaged'] as const).map(name => handoff.patches[name])
@@ -169,8 +170,8 @@ export function planReviews(input: {
         `unstaged ${handoff.patches.unstaged.path}. Checkout /workspace/checkout, branch ${handoff.branch ?? '(detached)'}, head ${handoff.head}, base ${handoff.base}.`,
       ...(own
         ? [
-            `Review subject: ${own.patch.path} (the Builder's own changes from the authorized remote tip ${own.tip} to HEAD), plus the staged/unstaged ` +
-              `patches and the own changed files listed below. ${handoff.patches.committed.path} is base-relative and CONTEXT ONLY: it also contains the operator-authorized ` +
+            `Review subject: ${own.patch.path} (the Builder's own changes from the incorporated remote tip ${own.tip} to HEAD), plus the staged/unstaged ` +
+              `patches and the own changed files listed below. ${handoff.patches.committed.path} is base-relative and CONTEXT ONLY: it also contains the incorporated ` +
               'remote commits, which you do not judge; a file that appears only there is not a change to review.',
           ]
         : []),
@@ -186,7 +187,7 @@ export function planReviews(input: {
       'A read answered READ_NOT_FOUND means the path does not exist. Context the instructions name but which does not exist is NOT a limitation and ' +
         'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
         'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).',
-      ...(input.authorizedChanges ? [authorizedChangesNote(input.authorizedChanges)] : []),
+      ...(input.incorporatedChanges ? [incorporatedChangesNote(input.incorporatedChanges)] : []),
       ...(input.developerRequests?.length ? [developerRequestsNote(input.developerRequests)] : []),
       ...refusedVerdictNote(role, input.previousFailures),
       reviewVerdictFormat(role),

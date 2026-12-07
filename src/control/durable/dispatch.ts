@@ -47,6 +47,7 @@ import type {
   CredentialWithdrawal,
   LossRecord,
   DependencyEvaluation,
+  DivergenceView,
   ExecutionPorts,
   ExecutionView,
   FactoryAppIdentity,
@@ -143,7 +144,15 @@ import {
   type DiscoveryDecision,
   type DiscoveryObservation,
 } from '../rules/publication.js';
-import { authorizationInForce, comparisonBase, knownRemote, preservationTips, reconciliationNotice, reconciliationPrompt } from '../rules/divergence.js';
+import {
+  authorizationInForce,
+  comparisonBase,
+  knownRemote,
+  preservationTips,
+  reconciliationNotice,
+  reconciliationPrompt,
+  reconciliationTip,
+} from '../rules/divergence.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
 import { bootSchedule, noProgressCode, swapContinuationPrompt, swapNoticePrompt } from '../rules/boot-rotation.js';
@@ -279,6 +288,21 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
     previous.request.reconciliation?.divergenceId === authorization.divergenceId,
   );
 };
+/** The human commits and files a reconciliation incorporates, as its reviewers receive them (data). */
+function incorporatedChanges(request: NonNullable<ExecutionView['request']['reconciliation']>, divergences: readonly DivergenceView[]) {
+  const divergence = divergences.find(item => item.divergenceId === request.divergenceId);
+  const comparison = divergence?.comparison.state === 'complete' ? divergence.comparison : null;
+  return {
+    commits: [...new Set([...(comparison?.commits.map(item => item.sha) ?? []), request.authorizedRemote])],
+    files: comparison?.files ?? [],
+  };
+}
+/** The tip a reconciliation finds on origin (`reconciliationTip`); the human tip itself when the Work does not record its divergence. */
+const originTipOf = (work: WorkRecord | null | undefined, request: NonNullable<ExecutionView['request']['reconciliation']>) =>
+  reconciliationTip(
+    work?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId),
+    work?.preservation,
+  ) ?? request.authorizedRemote;
 /** The session of each role's opinion in the last reviewed round, which a later round prefers to continue (null: none). */
 /** The calendar's now (ISO), as the persisted waits record it. */
 const nowOf = (ports: Pick<ExecutionPorts, 'calendar'>) => new Date((ports.calendar ?? Date).now()).toISOString();
@@ -810,7 +834,7 @@ export function createDispatcher(deps: {
             round,
             attempt: 1,
             handoff: event.summary,
-            authorizedChanges: await authorizedChangesOf(work.work_id, execution),
+            incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
             developerRequests: await developerRequestsOf(work.work_id),
             ...(await reviewContextOf(work, execution)),
             ...(multi
@@ -1026,7 +1050,7 @@ export function createDispatcher(deps: {
         round,
         attempt: decision.attempt,
         handoff: event.summary,
-        authorizedChanges: await authorizedChangesOf(work.work_id, execution),
+        incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
         developerRequests: await developerRequestsOf(work.work_id),
         ...(await reviewContextOf(work, execution)),
         previousFailures: { [plan.role]: refusedFailure(reviewer) },
@@ -1162,16 +1186,10 @@ export function createDispatcher(deps: {
       return { ticket, pullRequest: { kind: 'unreadable' as const } };
     }
   }
-  async function authorizedChangesOf(work_id: string, execution: ExecutionView) {
+  async function incorporatedChangesOf(work_id: string, execution: ExecutionView) {
     const request = execution.request.reconciliation;
     if (!request) return null;
-    const divergence = (await readWork(session, work_id))?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId);
-    const comparison = divergence?.comparison.state === 'complete' ? divergence.comparison : null;
-    return {
-      questionId: request.questionId,
-      commits: [...new Set([...(comparison?.commits.map(item => item.sha) ?? []), request.authorizedRemote])],
-      files: comparison?.files ?? [],
-    };
+    return incorporatedChanges(request, (await readWork(session, work_id))?.publication?.divergences ?? []);
   }
   function interruptedPrevious(work: WorkRecord | undefined, executionId: string): ExecutionView | null {
     const execution = work?.execution;
@@ -1355,6 +1373,7 @@ export function createDispatcher(deps: {
       const reconciling = execution.request.reconciliation
         ? reconciliationNotice(
             execution.request.reconciliation,
+            originTipOf(current, execution.request.reconciliation),
             execution.request.branch,
             prepared.checkout.path,
             publicationRemote(work.repository.repository),
@@ -1457,7 +1476,7 @@ export function createDispatcher(deps: {
       return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt]).join('\n'), resume: null, decision: null, continuation: null };
     }
     if (resume.reason === 'PUBLICATION_REQUESTED') return publicationPlan(work, execution, prepared, pack, current ?? null, skillDirectory);
-    if (resume.reason === 'RECONCILIATION_AUTHORIZED') return reconciliationPlan(work, execution, prepared, current ?? null, skillDirectory);
+    if (resume.reason === 'HUMAN_CHANGE_INCORPORATION') return reconciliationPlan(work, execution, prepared, current ?? null, skillDirectory);
     const answered = resume.questionId ? await readQuestion(session, resume.questionId) : null;
     if (
       resume.questionId &&
@@ -1758,9 +1777,9 @@ export function createDispatcher(deps: {
   }
 
   /**
-   * Ticket 21 (spec §10.1): the reconciliation Execution's first prompt — ALWAYS a new session with a self-contained instruction carrying the
-   * one authorized divergence (expectation, authorized remote tip, local result, the remote commits to preserve). Refused when the
-   * authorization changed since admission; insufficient context blocks before any credential.
+   * The reconciliation Execution's first prompt — ALWAYS a new session with a self-contained instruction carrying the one human change to
+   * incorporate (expectation, remote tip, local result, the remote commits to preserve). Refused when the reconciliation in force changed
+   * since admission; insufficient context blocks before any credential.
    */
   async function reconciliationPlan(
     work: WorkRecord,
@@ -1780,9 +1799,6 @@ export function createDispatcher(deps: {
       authorization.executionId !== execution.executionId
     )
       return { kind: 'refused', reasons: ['RECONCILIATION_BASIS_CHANGED'] };
-    const answered = await readQuestion(session, request.questionId);
-    if (!answered?.answer || answered.answer.sha256 !== request.answerSha256 || answered.workId !== work.work_id)
-      return { kind: 'refused', reasons: ['RECONCILIATION_BASIS_CHANGED'] };
     const previous = current?.previousExecutions.find(item => item.executionId === resume.previousExecutionId) ?? null;
     if (!previous) return { kind: 'insufficient', reasons: ['PREVIOUS_EXECUTION_MISSING'] };
     const context = recoveryContext({
@@ -1794,7 +1810,7 @@ export function createDispatcher(deps: {
         reused: prepared.checkout.reused,
         ...recreatedOf(prepared),
       },
-      trigger: { answer: true, scopeUpdates: 0 },
+      trigger: { answer: false, scopeUpdates: 0, reconciliation: true },
     });
     if (!context.sufficient) return { kind: 'insufficient', reasons: context.reasons };
     const divergence = current?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId) ?? null;
@@ -1812,7 +1828,6 @@ export function createDispatcher(deps: {
       previous: previous.end?.session ?? null,
       decidedAt: new Date().toISOString(),
     };
-    const note = ''; // exact answers only (review LOW): nothing beyond the keyword reaches the Builder
     const prompt = reconciliationPrompt({
       executionId: execution.executionId,
       previousExecutionId: previous.executionId,
@@ -1827,9 +1842,8 @@ export function createDispatcher(deps: {
       pullRequest: current?.pullRequest ?? null,
       expected: request.expected,
       authorizedRemote: request.authorizedRemote,
+      originTip: reconciliationTip(divergence, current?.preservation) ?? request.authorizedRemote,
       localHead: request.localHead,
-      questionId: request.questionId,
-      answer: { author: answerAuthorLabel(answered.answer.author, true), note },
       commits,
       recreated: prepared.recreated?.notice ?? null,
       ticket: ticketBriefOf(work.ticket, execution.request),
@@ -4434,24 +4448,16 @@ export function createDispatcher(deps: {
       // continues it with the SAME reconciliation request (preserve check, later lease) and the authorization stays bound (no resume).
       reconciliation = structuredClone(previous.request.reconciliation!);
     } else if (previous && work.publication?.state === 'reconciling') {
-      // Ticket 21: the ONE divergence the accepted answer authorized to incorporate (re-checked in the admission commit).
+      // The ONE human change the reconciliation in force incorporates (re-checked in the admission commit).
       const authorization = authorizationInForce(work.publication);
       const divergence = work.publication.divergences?.find(item => item.divergenceId === authorization?.divergenceId);
       if (!authorization || authorization.mode !== 'incorporate' || authorization.state !== 'authorized' || !divergence) {
         observe(work.work_id, 'refused', ['RECONCILIATION_NOT_AUTHORIZED']);
         return true;
       }
-      resume = {
-        previousExecutionId: previous.executionId,
-        questionId: authorization.questionId,
-        answerSha256: authorization.answerSha256,
-        scopeUpdateIds: [],
-        reason: 'RECONCILIATION_AUTHORIZED',
-      };
+      resume = { previousExecutionId: previous.executionId, questionId: null, answerSha256: null, scopeUpdateIds: [], reason: 'HUMAN_CHANGE_INCORPORATION' };
       reconciliation = {
         divergenceId: authorization.divergenceId,
-        questionId: authorization.questionId,
-        answerSha256: authorization.answerSha256,
         expected: structuredClone(authorization.expected),
         authorizedRemote: authorization.authorizedRemote,
         localHead: divergence.local ?? previous.review?.rounds.at(-1)?.handoff.summary?.head ?? '',
