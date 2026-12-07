@@ -9,7 +9,18 @@ import type { IncorporationSummary } from '../../src/contracts/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { app, executionDoubles, facts, humanPush, leasedPublish, ownPull, pushAs, type Activation, type Script } from './publication-doubles.js';
+import {
+  app,
+  executionDoubles,
+  facts,
+  humanPush,
+  leasedPublish,
+  ownPull,
+  updateScope,
+  wipCorrection,
+  type Activation,
+  type Script,
+} from './publication-doubles.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds, verification, publication and discovery. Doubled:
 // GitHub (with Git lease semantics on the own branch; a comment on the own pull request lands in the conversation its feedback read lists),
@@ -103,29 +114,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     await settle(async () => (await work())?.publication?.state === 'published', 'first publication');
     const { work_id, branch } = await work();
     humanPush(remote, branch!, human);
-    const accepted = await current!.control.accept({
-      request_id: 'scope-1',
-      operation: 'update-scope',
-      work_id,
-      reason: 'Also mention the rollback owner in the smoke page (only that).',
-      origin: 'local-cli',
-    });
-    assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
+    await updateScope(current!.control, work_id);
   }
   return { github, jira, work, settle, cycles, restart, humanPushBeforeUpdate };
 }
 
-/** The Builder's answer to the preservation gate's refusal: it publishes `head` over exactly the tip Control read, as the Factory App. */
-const wipCorrection = (head: string): Script => ({
-  kind: 'publish',
-  publish: (remote, activation) => {
-    const policy = activation.pushPolicy as { branch: string; expected: string };
-    if (remote.refs?.[policy.branch] !== policy.expected) return;
-    pushAs(remote, policy.branch, head, app);
-    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === policy.branch) pull.headSha = head;
-  },
-  end: 'success',
-});
 /** The first publication of a Jira Work: its own branch and its own draft pull request, with the Card reference and found by branch only. */
 const publishJira = (remote: Remote, activation: Activation) => {
   const { workId, branch, head } = facts(activation.prompt);

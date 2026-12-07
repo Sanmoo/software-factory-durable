@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { app, executionDoubles, humanPush, leasedPublish, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, humanPush, leasedPublish, updateScope, wipCorrection, type Activation, type Script } from './publication-doubles.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds, verification, publication and discovery. Doubled:
 // GitHub (with Git lease semantics on the own branch), clock, the Lambda Sandbox, Workers (scripted Builder whose Host capture reports the
@@ -85,14 +85,7 @@ async function harness(
     await settle(async () => (await work())?.publication?.state === 'published', 'first publication');
     const { work_id, branch } = await work();
     beforeUpdate(branch!);
-    const accepted = await current!.control.accept({
-      request_id: 'scope-1',
-      operation: 'update-scope',
-      work_id,
-      reason: 'Also mention the rollback owner in the smoke page (only that).',
-      origin: 'local-cli',
-    });
-    assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
+    await updateScope(current!.control, work_id);
     return { work_id, branch: branch! };
   }
   return { github, execution, work, settle, cycles, activations, publishedThenUpdated, control: () => current!.control };
@@ -100,20 +93,6 @@ async function harness(
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 const lastDivergence = (work: WorkView) => work.publication!.divergences!.at(-1)!;
 const ofPhase = (activations: Activation[], phaseId: string) => activations.filter(item => item.phaseId === phaseId);
-/**
- * The Builder's answer to the preservation gate's refusal: under the one push its correction allows (a lease on exactly the tip Control
- * read), it publishes `head` as the Factory App, and GitHub moves the own pull request with the branch.
- */
-const wipCorrection = (head: string): Script => ({
-  kind: 'publish',
-  publish: (remote, activation) => {
-    const policy = activation.pushPolicy as { branch: string; expected: string };
-    if (remote.refs?.[policy.branch] !== policy.expected) return;
-    pushAs(remote, policy.branch, head, app);
-    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === policy.branch) pull.headSha = head;
-  },
-  end: 'success',
-});
 
 test('a human push before the update is incorporated without a Question: the gate publishes over exactly the human tip, the reconciliation keeps it as an ancestor and nothing is superseded', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
