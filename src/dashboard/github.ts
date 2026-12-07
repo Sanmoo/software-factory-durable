@@ -50,7 +50,7 @@ export function githubUsage(usage: Usage | undefined): Html | null {
     ${byOrigin(usage.byOrigin)}
     ${usage.quotas.map(
       quota =>
-        html`<h3>Limite da instalação ${quota.installationId} (${quota.resource})</h3>
+        html`<h3>Limite da instalação do GitHub App ${quota.installationId} (${quota.resource})</h3>
           <p>
             Restam <b>${quota.remaining}</b> de ${quota.limit} (usadas ${quota.used}, ${quota.unattributed} delas fora do controlador); a janela termina em
             <span>${quota.resetAt}</span>. Lido em <span>${quota.observedAt}</span>.
