@@ -43,7 +43,8 @@ const capture = (round: number, content: string, closing = false): HandoffEvent 
   ...(closing ? { closing: true as const } : {}),
 });
 /** Reviewer behaviour of ONE attempt: a verdict, a transient failure, a completion whose opinion is only in Records, or a config refusal. */
-type Behaviour = 'clean' | 'fail' | 'budget' | 'invalid' | 'credential' | 'quota' | 'lost' | 'lost-unreadable' | 'config' | 'unread' | 'limited' | string[];
+type Behaviour =
+  'clean' | 'fail' | 'budget' | 'invalid' | 'credential' | 'quota' | 'lost' | 'lost-unreadable' | 'config' | 'rate-limited' | 'unread' | 'limited' | string[];
 type Role = 'standards' | 'spec';
 
 function opinionOf(invocation: Invocation, findings: string[], conclusion?: ReviewOpinion['conclusion'], code: string | null = null): ReviewOpinion {
@@ -75,6 +76,9 @@ function opinionOf(invocation: Invocation, findings: string[], conclusion?: Revi
     recordedAt: new Date().toISOString(),
   };
 }
+
+/** The window a rate-limited launch is told to wait. */
+const rateWindowSeconds = 420;
 
 function doubles(
   world: Remote,
@@ -132,7 +136,7 @@ function doubles(
     clock: {
       monotonic: () => now,
       sleep(ms, signal) {
-        const retryWait = [5000, 15000, 45000].includes(ms);
+        const retryWait = [5000, 15000, 45000, rateWindowSeconds * 1000].includes(ms);
         if (!retryWait)
           return new Promise<void>(resolve => {
             timers.push(() => {
@@ -275,6 +279,8 @@ function doubles(
         kinds.push(`activate-${role}-r${round}a${attempt}`);
         const behaviour = script.behaviour(role as Role, round, attempt);
         if (behaviour === 'config') throw new Error('WORKER_PROFILE_NOT_CONFIGURED');
+        // GitHub's rate limit refused the launch, with the window it gave (as the GitHub adapter throws it).
+        if (behaviour === 'rate-limited') throw Object.assign(new Error('GITHUB_RATE_LIMITED'), { waitSeconds: rateWindowSeconds });
         const completed = Promise.resolve().then(() => {
           kinds.push(`end-${role}-r${round}a${attempt}`);
           if (behaviour === 'fail') return { status: 'failure' as const, code: 'WORKER_INTERRUPTED' };
@@ -563,11 +569,68 @@ test("retries draw on the round's own limit, never on the Work recoveries; non-t
   const config = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'config' : 'clean') });
   const refused = config.work.execution!.review!.rounds[0]!;
   assert.deepEqual(
-    [refused.reviewers.spec.failure?.code, refused.reviewers.spec.cessation, refused.reviewers.spec.notRetried?.code],
-    ['REVIEWER_UNAVAILABLE', 'never-started', 'REVIEWER_FAILURE_NOT_TRANSIENT'],
+    [refused.reviewers.spec.failure, refused.reviewers.spec.cessation, refused.reviewers.spec.notRetried?.code],
+    [{ code: 'REVIEWER_UNAVAILABLE', launch: { code: 'WORKER_PROFILE_NOT_CONFIGURED' } }, 'never-started', 'REVIEWER_FAILURE_NOT_TRANSIENT'],
+    'the concrete launch error is kept behind REVIEWER_UNAVAILABLE',
   );
   assert.deepEqual(activations(config.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1']);
   assert.equal(config.shown!.budget!.recoveries.consumed, 0);
+});
+
+test("a launch GitHub's rate limit refused waits the window and launches again in the same round, outside the retry limit", async t => {
+  // Three refused launches in a row would exceed the 2 retries of a round: waiting for GitHub is not a reviewer failure.
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    behaviour: (role, _round, attempt) => (role === 'spec' && attempt < 4 ? 'rate-limited' : 'clean'),
+  });
+  const round = h.work.execution!.review!.rounds[0]!;
+  const spec = round.reviewers.spec;
+  assert.deepEqual(h.execution.sleeps, [420000, 420000, 420000], 'each wait is the window GitHub gave');
+  assert.deepEqual([spec.attempt, spec.opinion?.conclusion, spec.notRetried ?? null], [4, 'clean', null]);
+  assert.deepEqual(
+    spec.attempts?.map(item => [item.failure, item.cessation]),
+    Array.from({ length: 3 }, () => [{ code: 'REVIEWER_UNAVAILABLE', launch: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 } }, 'never-started']),
+  );
+  assert.deepEqual([round.conclusion, round.reasons], ['clean', []], 'the round is not concluded incomplete');
+  const details = (event: string) => h.shown!.history.filter(item => item.event === event).map(item => ('detail' in item ? item.detail : null));
+  assert.deepEqual(
+    details('reviewer-ended').filter(detail => detail?.includes(':spec:')),
+    [
+      'r1:spec:REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED',
+      'r1:spec:REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED',
+      'r1:spec:REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED',
+      'r1:spec:clean',
+    ],
+  );
+  assert.deepEqual(details('reviewer-retried'), [
+    'r1:spec:a2:after:REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED:wait:420s:retry:0/2',
+    'r1:spec:a3:after:REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED:wait:420s:retry:0/2',
+    'r1:spec:a4:after:REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED:wait:420s:retry:0/2',
+  ]);
+});
+
+test('a review prompt over the launch bound is never launched nor retried: its own failure, with the next step on the Ticket text', async t => {
+  // The issue body at its own bound and two comments of the repository's owner all go into the review prompt.
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(3, { title: 'A long Ticket', body: 'x'.repeat(8000) })],
+    associations: { operator: 'OWNER' },
+    comments: { 3: [comment('y'.repeat(5000)), comment('z'.repeat(5000))] },
+  };
+  const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: () => 'clean' }, {}, { remote });
+  const round = h.work.execution!.review!.rounds[0]!;
+  for (const role of ['standards', 'spec'] as const) {
+    const reviewer = round.reviewers[role];
+    assert.deepEqual(
+      [reviewer.failure?.code, reviewer.cessation, reviewer.notRetried?.code],
+      ['REVIEWER_PROMPT_TOO_LARGE', 'never-started', 'REVIEWER_FAILURE_NOT_TRANSIENT'],
+    );
+    assert.match(reviewer.failure?.nextStep ?? '', /^The Ticket text with its comments is too large for the review prompt \(\d+ of 16384 characters\)/);
+  }
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder'], 'no reviewer is launched');
+  assert.equal(round.conclusion, 'incomplete');
+  assert.match(h.execution.directives[0]!.prompt, /"code": "REVIEWER_PROMPT_TOO_LARGE"/);
+  assert.match(h.execution.directives[0]!.prompt, /"nextStep": "The Ticket text with its comments is too large for the review prompt/);
 });
 
 test('the persisted waits follow the retries of the role in the round (5 then 15 s); a second failure of the same role is retried again within the limit', async t => {

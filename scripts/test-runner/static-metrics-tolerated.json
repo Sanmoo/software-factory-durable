@@ -347,7 +347,7 @@
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > reviewRound > attemptReviewer",
-      "complexity": 25,
+      "complexity": 23,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25."
     },
     {
@@ -791,7 +791,7 @@
     {
       "file": "src/control/durable/review.ts",
       "function": "recordReviewerEnd > arrow#1",
-      "complexity": 22,
+      "complexity": 21,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
     },
     {

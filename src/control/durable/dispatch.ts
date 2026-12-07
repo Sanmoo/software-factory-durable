@@ -35,6 +35,8 @@ import {
   retryDecision,
   reviewProfile,
   undiscovered,
+  launchRefusal,
+  promptTooLarge,
   type CarryPlan,
 } from '../rules/review-recovery.js';
 import { recordNotRetried, recordReviewerRetry, releaseReviewerRetry } from './review-recovery.js';
@@ -236,6 +238,12 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
 /** The Reviewer budget adjustment reserved with an Execution, for each of its Reviewer attempts (absent: the release's). */
 const recordedReviewerBudget = (request: ExecutionView['request']) => (request.reviewerBudget ? { reviewerBudget: { ...request.reviewerBudget } } : {});
 /** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
+/** The concrete error a refused activation threw (its code, when it names one) and the window a GitHub rate limit gave with it. */
+function launchError(error: unknown): [code: string | null, waitSeconds?: number] {
+  const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : null;
+  const wait = error instanceof Error && 'waitSeconds' in error ? error.waitSeconds : undefined;
+  return typeof wait === 'number' && Number.isFinite(wait) && wait > 0 ? [code, Math.ceil(wait)] : [code];
+}
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
 /** The ids of the Profiles whose sources an Execution's Builder gets, recorded for the operator's audit (none for a publication). */
@@ -890,6 +898,11 @@ export function createDispatcher(deps: {
     }
     const attemptReviewer = async (plan: ReviewPlan) => {
       let reviewer: Handle;
+      const oversized = promptTooLarge(plan.prompt);
+      if (oversized) {
+        await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, { ...oversized, cessation: 'never-started' });
+        return;
+      }
       try {
         checkStop();
         reviewer = await ports.workers.activate({
@@ -910,14 +923,7 @@ export function createDispatcher(deps: {
         });
       } catch (error) {
         if (stopping.signal.aborted || scope.interrupted()) throw error;
-        // Only a refusal known to precede any launch proves the reviewer never ran; anything else may have launched it.
-        const known =
-          error instanceof Error &&
-          ['WORKER_LAUNCH_INVALID', 'STALE_TOOL_CONTEXT', 'WORKER_EXECUTION_NOT_ENABLED', 'WORKER_PROFILE_NOT_CONFIGURED'].includes(error.message);
-        await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, {
-          failure: known ? 'REVIEWER_UNAVAILABLE' : 'REVIEWER_LAUNCH_UNCERTAIN',
-          cessation: known ? 'never-started' : 'unconfirmed',
-        });
+        await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, launchRefusal(...launchError(error)));
         return;
       }
       try {

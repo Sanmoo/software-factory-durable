@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ReviewerRole } from '../../contracts/index.js';
-import type { ExecutionView, ReviewerAttemptView } from '../types.js';
+import type { ExecutionView, ReviewerAttemptView, ReviewerFailure } from '../types.js';
 import type { ReviewPlan } from '../rules/review.js';
-import { maxReviewerRetries, retryCause, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
+import { countedRetries, failureLabel, maxReviewerRetries, retryCause, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
 import { history, settleReviewerCharge, withRound } from './review.js';
 import { works, type WorkRecord } from './admission.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
@@ -39,13 +39,14 @@ export function recordReviewerRetry(
       !reviewer ||
       !failure ||
       (reviewer.attempt ?? 1) !== input.attempt - 1 ||
-      input.attempt > 1 + maxReviewerRetries ||
+      countedRetries(reviewer) > maxReviewerRetries ||
       !['completion-observed', 'never-started'].includes(reviewer.cessation ?? '') ||
       input.plan.role !== role ||
       input.plan.review.attempt !== input.attempt
     )
       return 'conflict' as const;
     const at = new Date();
+    const counted = countedRetries(reviewer);
     const previous: ReviewerAttemptView = {
       attempt: reviewer.attempt ?? 1,
       invocationId: reviewer.invocationId,
@@ -54,7 +55,7 @@ export function recordReviewerRetry(
       receiptId: reviewer.receiptId,
       requestedAt: reviewer.requestedAt,
       endedAt: reviewer.endedAt,
-      failure: reviewer.failure ? { ...reviewer.failure } : null,
+      failure: reviewer.failure ? (JSON.parse(JSON.stringify(reviewer.failure)) as ReviewerFailure) : null,
       cessation: reviewer.cessation,
       opinion: reviewer.opinion ? { reference: { ...reviewer.opinion.reference }, conclusion: reviewer.opinion.conclusion, code: reviewer.opinion.code } : null,
       charge: reviewer.charge ? { ...reviewer.charge } : null,
@@ -88,7 +89,7 @@ export function recordReviewerRetry(
       work,
       'reviewer-retried',
       executionId,
-      `r${round}:${role}:a${input.attempt}:after:${failure.code}:wait:${input.waitSeconds}s:retry:${input.attempt - 1}/${maxReviewerRetries}`,
+      `r${round}:${role}:a${input.attempt}:after:${failureLabel(failure)}:wait:${input.waitSeconds}s:retry:${counted}/${maxReviewerRetries}`,
     );
     return { kind: 'recorded' as const };
   });
