@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseEnvironmentDeclaration } from '../../src/code-repository/index.js';
 
-test('the YAML parse is data only (no anchors/aliases/tags, unique keys) and the proposed JDK 25 file of the pilot repository is valid', () => {
+test('the YAML parse is data only (no anchors/aliases/tags, unique keys) and a JDK 25 declaration like the one of the pilot repository is valid', () => {
   const proposed = parseEnvironmentDeclaration(Buffer.from('schemaVersion: 1\napk:\n  - name: openjdk25-jdk\n    version: 25.0.5.1_p2-r0\n'));
   assert.deepEqual(proposed, { valid: true, declaration: { schemaVersion: 1, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] } });
   const invalid = (text: string) => {

@@ -39,8 +39,8 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
   `retention30-qualification`: v1 NÃO atendida (defeito da receita: parava o owner antes de os lotes de remoção terminarem; 50 de 88),
   v2 ATENDIDA 9/9 sobre cópia de `q17-delivery-v4`. Item aberto de desbloqueio de `RECOVERY_BLOCKED` pertence aos tickets 26/27.
 - 2026-11-15 (revisão independente de 115df70): decisão 2 revertida pelo supervisor — só saídas de ferramenta/comando e cópias de sessão
-  expiram; pareceres, recibos, pedidos/respostas de Pergunta e evidência do 17 ficam até `forget` (ticket 31). Correções MED/LOW aplicadas
-  (ver evidência). Ticket reaberto até a receita local v3 (`y5/q30-retention-v3`) passar.
+  expiram; pareceres, recibos, pedidos/respostas de Pergunta e evidência do 17 ficam até `forget` (ticket 31). Correções MED/LOW aplicadas.
+  Ticket reaberto até a receita local v3 (`y5/q30-retention-v3`) passar.
 - 2026-11-15 (supervisor): receita local v3 (`y5/q30-retention-v3`) ATENDIDA 12/12 após as correções da revisão: 39 logs + 1 cópia de
   sessão sintética rotulada removidos, 49 registros (recibos, pareceres, mutações, evidência Host) e a evidência preservada mantidos.
 
