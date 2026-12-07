@@ -23,6 +23,7 @@ import { connect, protocolVersion, type Channel, type Envelope } from '../protoc
 import type { Invocation } from './worker-start.js';
 import type { WorkerIpc } from './worker-process.js';
 import { handoffSummarySchema } from './handoff.js';
+import { hostPushPolicy } from './push-policy.js';
 import { resolvedDeclarationsSchema } from './gates.js';
 import { opinionSchema } from './review.js';
 import { observeOpinionRecord, type OpinionObservation } from './opinion-observation.js';
@@ -679,17 +680,7 @@ export function createWorkers(configuration?: Configuration) {
         ...(imageSourceMaxBytes === undefined ? {} : { imageSourceMaxBytes }),
         ...(editSourceMaxBytes === undefined ? {} : { editSourceMaxBytes }),
         ...(continueSession === undefined ? {} : { continueSession: { ...continueSession } }),
-        ...(pushPolicy === undefined
-          ? {}
-          : {
-              pushPolicy: {
-                branch: pushPolicy.branch,
-                expected: pushPolicy.expected,
-                head: pushPolicy.head,
-                ...(pushPolicy.remote === undefined ? {} : { remote: pushPolicy.remote }),
-                ...(pushPolicy.wip ? { wip: true as const } : {}),
-              },
-            }),
+        ...(pushPolicy === undefined ? {} : { pushPolicy: hostPushPolicy(pushPolicy) }),
       };
       const endpoint = await (configuration.ownerEndpoint ? configuration.ownerEndpoint(context) : workerOwnerEndpoint(configuration.root, context));
       const channel = await connect(endpoint, {

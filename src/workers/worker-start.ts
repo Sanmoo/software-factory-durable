@@ -98,7 +98,15 @@ export type Invocation = {
     preserve?: string | undefined;
   };
   /** Builder only (ticket 21 review): the exact push Control allows in a publication activation; absent = no push. */
-  pushPolicy?: { branch: string; expected: string | null; head: string; remote?: string | undefined; wip?: true | undefined };
+  pushPolicy?: {
+    branch: string;
+    expected: string | null;
+    head: string;
+    remote?: string | undefined;
+    wip?: true | undefined;
+    /** With `wip`: the commit someone else pushed that the push checks as an ancestor of HEAD before it publishes. */
+    ancestor?: string | undefined;
+  };
   /** Standards/Spec only (ticket 12): the round/attempt, handoff identity and the inputs that must be read for a clean conclusion. */
   review?: ReviewInput;
   /** Builder only (ticket 11): continue THIS preserved compatible session (Host-copied before the worker exists); the prompt is `continue ...`. */

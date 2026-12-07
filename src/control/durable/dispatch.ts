@@ -161,6 +161,10 @@ import {
   gateCorrectionPush,
   gateDecision,
   gateLease,
+  correctionPushPolicy,
+  humanTipCheck,
+  humanTips,
+  type GateLease,
   gateNext,
   gateWaitSeconds,
   leaseDivergence,
@@ -698,7 +702,7 @@ export function createDispatcher(deps: {
   async function checkPreservation(
     work: WorkRecord,
     at: { environment: EnvironmentRef; boot: BootRef; branch: string; adapter: string | undefined },
-    /** The origin tip a refusal of the same return of control recorded (`leaseDivergence`). */ lease: string | null = null,
+    /** The origin tip a refusal of the same return of control recorded (`leaseDivergence`, `humanTipCheck`). */ lease: GateLease | null = null,
   ): Promise<{ observation: PreservationObservation; decision: GateDecision; origin: OriginObservation | null }> {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     const sandbox = recordedSandbox(ports, at);
@@ -720,11 +724,16 @@ export function createDispatcher(deps: {
     // its correction push is leased on the tip Control itself reads here.
     if (unread.outcome === 'accepted' || (unread.code !== 'REMOTE_UNCONFIRMED' && unread.code !== 'HEAD_NOT_PUBLISHED'))
       return { observation, decision: unread, origin: null };
-    const origin: OriginObservation = await readOrigin(work, at.branch).then(
-      read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code, ...causeOf(read) }),
-      () => ({ state: 'unknown' as const, code: 'ORIGIN_NOT_READ' }),
-    );
-    return { observation, decision: leaseDivergence(gateDecision({ observation, origin }), origin, lease), origin };
+    const { origin, comparison } = await readGateOrigin(work, at.branch, lease);
+    const decision = leaseDivergence(gateDecision({ observation, origin }), origin, lease?.sha ?? null);
+    return { observation, decision: humanTipCheck(decision, lease, comparison), origin };
+  }
+  /** The gate's own read of `origin`; over a human lease the same read compares the human tip with the branch tip (an acceptance must contain it). */
+  async function readGateOrigin(work: WorkRecord, branch: string, lease: GateLease | null) {
+    const read = await readOrigin(work, branch, lease?.human ? lease.sha : undefined).catch(() => null);
+    if (read?.kind === 'observed') return { origin: read.branch as OriginObservation, comparison: read.comparison };
+    const origin: OriginObservation = read ? { state: 'unknown', code: read.code, ...causeOf(read) } : { state: 'unknown', code: 'ORIGIN_NOT_READ' };
+    return { origin, comparison: null };
   }
   /** v2 ticket 12 (V2-16/V2-17): the loss of the environment of `execution`, recorded from Control's own reads of `origin` (`loss.ts`). */
   async function recordLossOf(
@@ -2384,6 +2393,8 @@ export function createDispatcher(deps: {
     let checkpointSaved: string | null = null;
     /** The boot `boot` names already ceased with its work confirmed on `origin` (a planned swap between its two boots): nothing is left to check or lose. */
     let bootCeased = false;
+    /** The tips someone else pushed to the Work branch, as the Work records them now (`humanTips`). */
+    const humanTipsOfWork = async () => humanTips((await readWork(session, work.work_id))?.publication);
     /** The Factory's own checkpoint of the workspace a refusal found: the Builder's grant in force publishes it, leased like the correction push. */
     const makeCheckpoint = async (observation: PreservationObservation): Promise<CheckpointOutcome> => {
       const grant = lifecycle?.current;
@@ -2401,7 +2412,7 @@ export function createDispatcher(deps: {
           boot: boot!,
           repository: work.repository.repository,
           branch,
-          lease: checkpointLease(observation, origin),
+          lease: checkpointLease(observation, origin, origin ? await humanTipsOfWork() : []),
           published: checkpointPublished(observation, origin),
           credential: grant.delivery,
         })
@@ -2608,8 +2619,12 @@ export function createDispatcher(deps: {
       return lost;
     };
     /** What one check leaves for the rest of the return of control: the lease (taken once) and the HEADs seen outside origin. */
-    const carryCheck = (state: { lease: string | null; refused: Set<string> }, checked: Awaited<ReturnType<typeof checkPreservation>>) => {
-      state.lease = gateLease(state.lease, checked.decision, checked.origin);
+    const carryCheck = (
+      state: { lease: GateLease | null; refused: Set<string> },
+      checked: Awaited<ReturnType<typeof checkPreservation>>,
+      human: readonly string[],
+    ) => {
+      state.lease = gateLease(state.lease, checked.decision, checked.origin, human);
       for (const head of unpublishedHeads(checked.observation)) state.refused.add(head);
     };
     /** The window of a refusal that only waits for GitHub, slept here; 1 when it was one (it gives its attempt back: it is not counted), else 0. */
@@ -2637,7 +2652,7 @@ export function createDispatcher(deps: {
       let refusal: GateRefusal | null = null;
       // The origin tip Control read at the first unpublished HEAD (every correction of this return of control is leased on it, never
       // recaptured), and the HEADs refusals saw outside origin (an accepted commit that does not contain one of them discarded work).
-      const gateState = { lease: null as string | null, refused: new Set<string>() };
+      const gateState = { lease: null as GateLease | null, refused: new Set<string>() };
       let attempt = 1;
       for (; attempt <= gateRefusalLimit; attempt += 1) {
         checkStop();
@@ -2646,7 +2661,8 @@ export function createDispatcher(deps: {
         );
         const { observation, decision } = checked;
         const discarded = await wait(discardedBy(decision, gateState.refused));
-        carryCheck(gateState, checked);
+        // The tips someone else pushed, as the Work records them now: a lease on one of them integrates it, never replaces it.
+        carryCheck(gateState, checked, await humanTipsOfWork());
         const { lease } = gateState;
         if ((await recordGateCheck(session, work.work_id, executionId, { occasion, boot, branch, decision, lease, discarded })) === 'stale') return 'stale';
         await activity(decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused');
@@ -2676,6 +2692,7 @@ export function createDispatcher(deps: {
           refusal,
           attempt,
           branch,
+          remote,
           push: gateCorrectionPush(branch, remote, lease),
           lease,
           pullRequest: Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication),
@@ -2702,7 +2719,7 @@ export function createDispatcher(deps: {
               signal: activitySignal,
               ...ports.builder,
               ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-              pushPolicy: { branch, head, expected: lease, remote, wip: true },
+              pushPolicy: correctionPushPolicy({ branch, head, remote, lease }),
               ...workingTicket(work, execution.request),
               ...(session ? { continuation: { session } } : {}),
             },
