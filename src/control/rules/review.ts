@@ -42,12 +42,16 @@ function authorizedChangesNote(changes: { questionId: string; commits: readonly 
   );
 }
 
-/** What the reviewer is told it has: `read`, and the sandbox's `bash` with its limits and the rule that it never counts as a read. */
-const toolsNote =
-  'You have the read and bash tools. read (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are ' +
-  'supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory listing and git (log, ' +
-  'diff, blame): you cannot write to the checkout or the artifacts, use Docker or reach any credential, and a file you saw through bash does not ' +
-  'count as a required input read. Never ask for more tools.';
+/** What the reviewer is told it has: `read`, the sandbox's `bash` with its limits and the rule that it never counts as a read, and `read_ticket` when the Factory serves the Ticket. */
+function toolsNote(ticket: boolean): string {
+  const ticketTool = ticket ? ' read_ticket returns the whole Ticket, by pages, and nothing else.' : '';
+  return (
+    `You have the read${ticket ? ', bash and read_ticket' : ' and bash'} tools. read (paths under /workspace and /artifacts; use offset/limit to continue a ` +
+    'truncated read; images are supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory ' +
+    'listing and git (log, diff, blame): you cannot write to the checkout or the artifacts, use Docker or reach any credential, and a file you saw through ' +
+    `bash does not count as a required input read.${ticketTool} Never ask for more tools.`
+  );
+}
 
 /** How a required input counts as read: with `read`, from line 1, following every continuation; never through bash. */
 const requiredNote =
@@ -160,7 +164,7 @@ export function planReviews(input: {
           'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
     const prompt = [
       `You are the Factory ${role === 'spec' ? 'Spec' : 'Standards'} reviewer of review round ${round} (attempt ${attempt}) of Execution ${input.executionId}.`,
-      toolsNote,
+      toolsNote(input.ticket !== undefined),
       `Proposal index: ${handoff.index} (sha256 ${handoff.indexSha256}). Patches: committed ${handoff.patches.committed.path}, staged ${handoff.patches.staged.path}, ` +
         `unstaged ${handoff.patches.unstaged.path}. Checkout /workspace/checkout, branch ${handoff.branch ?? '(detached)'}, head ${handoff.head}, base ${handoff.base}.`,
       ...(own

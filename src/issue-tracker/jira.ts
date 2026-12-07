@@ -93,7 +93,7 @@ const jiraContentSchema = z.object({
   fields: z.object({ summary: z.string().max(4096).nullable().optional(), description: z.unknown().optional() }),
 });
 /** Bound of the description handed to the Builder (characters of plain text); beyond it the text says it was cut. */
-const maxDescriptionChars = 8000;
+const maxDescriptionChars = 64000;
 const jiraLinkTypesSchema = z.object({ issueLinkTypes: z.array(jiraLinkTypeSchema).max(500) });
 const jiraSearchPageSchema = z.object({
   issues: z.array(z.object({ id: jiraId, key: jiraKey, fields: z.object({ project: z.object({ id: jiraId }) }) })).max(5000),

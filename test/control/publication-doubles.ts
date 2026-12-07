@@ -25,9 +25,13 @@ const sessionProfile = { sdkProfile: 'pi-1.8.0', providerId: 'openai', modelId: 
 /**
  * The session ref the Workers double returns for its n-th Builder activation. As the real Workers do (`observePreservedSession`), the
  * profile's tool set is DERIVED from the activation's policies with the real `builderToolNames`: `handoff` is there only for an activation
- * launched with the handoff policy (the working one, under review). The default is that working activation.
+ * launched with the handoff policy (the working one, under review), `read_ticket` for every activation but the one that publishes. The
+ * default is that working activation.
  */
-export const sessionRef = (n: number, policies: Parameters<typeof builderToolNames>[0] = { ...builderPolicies, handoff: true }): WorkerSessionRef => ({
+export const sessionRef = (
+  n: number,
+  policies: Parameters<typeof builderToolNames>[0] = { ...builderPolicies, handoff: true, ticket: true },
+): WorkerSessionRef => ({
   ref: `r/boot${n}/w-abc/profile/sessions/s${n}.jsonl`,
   sessionId: `5e55a0b0-0000-4000-8000-${String(n).padStart(12, '0')}`,
   sha256: String(n).repeat(64).slice(0, 64),
@@ -60,6 +64,8 @@ export type Activation = {
   editSourceMaxBytes: unknown;
   token: string;
   pushPolicy?: unknown;
+  /** The whole Ticket the activation serves with read_ticket. */
+  ticket?: string | undefined;
 };
 /** One Builder activation: an implementation with one review round + the closing capture (ticket 13), or a direct publication. */
 export type Script =
@@ -332,6 +338,7 @@ export function executionDoubles(
           editSourceMaxBytes: invocation.editSourceMaxBytes,
           token: delivery?.credential?.token ?? '',
           pushPolicy: invocation.pushPolicy ?? null,
+          ticket: invocation.ticketDocument,
         };
         calls.push({ kind: 'activate', detail: activation });
         lastBranch = /branch=(\S+)/.exec(invocation.prompt)?.[1] ?? lastBranch;
@@ -341,6 +348,7 @@ export function executionDoubles(
           copyOutput: invocation.copyOutput,
           editSourceMaxBytes: invocation.editSourceMaxBytes,
           handoff: invocation.handoff !== undefined,
+          ticket: invocation.ticketDocument !== undefined,
         });
         if (script.kind === 'hang') {
           guest.head = script.head;

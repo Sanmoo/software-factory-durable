@@ -102,7 +102,7 @@ import {
   withdrawCredentials,
 } from './execution.js';
 import { systemClock } from './polling.js';
-import { reviewTicketOf, ticketOf, ticketTextOf } from './ticket-comments.js';
+import { ticketBriefOf, ticketDocumentOf, ticketOf } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
 import { readSpacing } from '../rules/github-quota.js';
 import { intactRequest, readQuestion, readQuestions, recordContentLost, registerQuestion } from './questions.js';
@@ -127,7 +127,7 @@ import {
   recoveryContext,
   scopeSection,
   sessionDecision,
-  ticketContentSection,
+  ticketBriefSection,
 } from '../rules/continuation.js';
 import {
   attemptsOf,
@@ -253,6 +253,9 @@ function launchError(error: unknown): [code: string | null, waitSeconds?: number
 /** The MCP sources of an Execution's Builder: only for the one that does the work, never for the activation that publishes. */
 const workingMcp = (request: { policies: { mcp?: ExecutionView['request']['policies']['mcp'] | undefined }; publication?: unknown }) =>
   request.policies.mcp && !request.publication ? { mcp: request.policies.mcp } : {};
+/** The whole Ticket `read_ticket` serves: to the Builder that does the work and to its Reviewers, never to the activation that publishes. */
+const workingTicket = (work: { ticket: TicketRef }, request: ExecutionView['request']) =>
+  request.publication ? {} : { ticketDocument: ticketDocumentOf(work.ticket, request) };
 /** The ids of the Profiles whose sources an Execution's Builder gets, recorded for the operator's audit (none for a publication). */
 const activeProfiles = (policies: { mcp?: unknown }, scope: { mcpProfiles?: readonly string[] | undefined } | undefined) =>
   policies.mcp && scope?.mcpProfiles ? { mcpProfiles: [...scope.mcpProfiles] } : {};
@@ -800,7 +803,7 @@ export function createDispatcher(deps: {
             handoff: event.summary,
             authorizedChanges: await authorizedChangesOf(work.work_id, execution),
             developerRequests: await developerRequestsOf(work.work_id),
-            ...(await reviewContextOf(work.work_id, execution)),
+            ...(await reviewContextOf(work, execution)),
             ...(multi
               ? {
                   previousSessions: sessionsOf(previous),
@@ -927,6 +930,7 @@ export function createDispatcher(deps: {
           review: plan.review,
           ...reviews.reviewer,
           ...recordedReviewerBudget(execution.request),
+          ...workingTicket(work, execution.request),
         });
       } catch (error) {
         if (stopping.signal.aborted || scope.interrupted()) throw error;
@@ -1015,7 +1019,7 @@ export function createDispatcher(deps: {
         handoff: event.summary,
         authorizedChanges: await authorizedChangesOf(work.work_id, execution),
         developerRequests: await developerRequestsOf(work.work_id),
-        ...(await reviewContextOf(work.work_id, execution)),
+        ...(await reviewContextOf(work, execution)),
         previousFailures: { [plan.role]: refusedFailure(reviewer) },
         ...continuedSession(plan, decision),
       }).find(item => item.role === plan.role)!;
@@ -1130,15 +1134,15 @@ export function createDispatcher(deps: {
         content: item.feedback.content,
       }));
   }
-  /** The Ticket text of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers.
+  /** The Ticket brief of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers.
    * Its GitHub requests are the Reviewers'. */
-  function reviewContextOf(work_id: string, execution: ExecutionView) {
-    return attributed(deps.access.github, 'reviewers', () => readReviewContext(work_id, execution));
+  function reviewContextOf(subject: { work_id: string; ticket: TicketRef }, execution: ExecutionView) {
+    return attributed(deps.access.github, 'reviewers', () => readReviewContext(subject, execution));
   }
-  async function readReviewContext(work_id: string, execution: ExecutionView) {
-    const ticket = reviewTicketOf(execution.request);
+  async function readReviewContext(subject: { work_id: string; ticket: TicketRef }, execution: ExecutionView) {
+    const ticket = ticketBriefOf(subject.ticket, execution.request);
     try {
-      const work = await readWork(session, work_id);
+      const work = await readWork(session, subject.work_id);
       if (!work?.pullRequest) return { ticket, pullRequest: { kind: 'none' as const } };
       const repo = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
       const read =
@@ -1277,7 +1281,7 @@ export function createDispatcher(deps: {
                 executionId: previous.executionId,
                 invocationId: previous.invocationId,
                 session: recorded,
-                next: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews) },
+                next: { ...observedSessionPolicies(execution.request.policies), handoff: Boolean(ports.reviews), ticket: !execution.request.publication },
               })
               .catch(() => ({ session: { state: 'unavailable' as const, code: 'SESSION_OBSERVATION_FAILED', differences: [] }, limitations: [] }))
           ).session
@@ -1372,7 +1376,9 @@ export function createDispatcher(deps: {
         [...(reconciling ? [reconciling, ''] : []), instruction, ...(updates.length ? ['', ...scopeSection(updates)] : []), ...(repair ?? [])].join('\n');
       const prompt = framed(
         packaged
-          ? withNotice(recreated, [packaged, ...ticketContentSection(ticketTextOf(execution.request)), ...(summary ? ['', summary] : [])]).join('\n')
+          ? withNotice(recreated, [packaged, ...ticketBriefSection(ticketBriefOf(work.ticket, execution.request)), ...(summary ? ['', summary] : [])]).join(
+              '\n',
+            )
           : interruptionRecoveryPrompt({
               ticketUrl: work.ticket.url,
               repository: work.repository.repository,
@@ -1389,7 +1395,7 @@ export function createDispatcher(deps: {
               reviews: Boolean(ports.reviews),
               summary,
               recreated,
-              ticketContent: ticketTextOf(execution.request),
+              ticket: ticketBriefOf(work.ticket, execution.request),
               cause: endCause(previous),
             }),
       );
@@ -1436,7 +1442,7 @@ export function createDispatcher(deps: {
         reviews: Boolean(ports.reviews),
         scopeUpdates: updates,
         reviewRounds: Boolean(ports.reviews?.rounds),
-        ticketContent: ticketTextOf(execution.request),
+        ticket: ticketBriefOf(work.ticket, execution.request),
       });
       if (initial.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
       return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt]).join('\n'), resume: null, decision: null, continuation: null };
@@ -1532,7 +1538,7 @@ export function createDispatcher(deps: {
       reviewRounds: Boolean(ports.reviews?.rounds),
       ...(repair ? { repair } : {}),
       recreated,
-      ticketContent: ticketTextOf(execution.request),
+      ticket: ticketBriefOf(work.ticket, execution.request),
       // Ticket 53: a replacement session gets EVERY answered Question of the Work (ticket 48's bounded block), not only the current answer.
       summary: allAnswered.length
         ? workSummary(current, execution, {
@@ -1817,7 +1823,7 @@ export function createDispatcher(deps: {
       answer: { author: answerAuthorLabel(answered.answer.author, true), note },
       commits,
       recreated: prepared.recreated?.notice ?? null,
-      ticketContent: ticketTextOf(execution.request),
+      ticket: ticketBriefOf(work.ticket, execution.request),
     });
     if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
@@ -2697,6 +2703,7 @@ export function createDispatcher(deps: {
               ...ports.builder,
               ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
               pushPolicy: { branch, head, expected: lease, remote, wip: true },
+              ...workingTicket(work, execution.request),
               ...(session ? { continuation: { session } } : {}),
             },
             { credential: grant.delivery },
@@ -3318,6 +3325,7 @@ export function createDispatcher(deps: {
         ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
         // The repository's active MCP Profiles: for the Builder that does the work, never for the activation that publishes.
         ...workingMcp(execution.request),
+        ...workingTicket(work, execution.request),
         // Ticket 21 review: the exact leased push Control derived; any other push form is refused by the Builder Host.
         ...(execution.request.publication
           ? {
@@ -3450,6 +3458,7 @@ export function createDispatcher(deps: {
                   ...ports.builder,
                   ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
                   pushPolicy: { branch, head: checkout.baseCommit, expected: null, remote, wip: true },
+                  ...workingTicket(work, execution.request),
                   continuation: { session: continued },
                 },
                 { credential: credential.delivery },

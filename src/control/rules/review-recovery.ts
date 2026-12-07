@@ -164,17 +164,17 @@ export function launchRefusal(code: string | null, waitSeconds?: number): Launch
   };
 }
 /**
- * A review prompt longer than a worker launch accepts: the reviewer is never launched and no retry fixes it, because the prompt carries the
- * Ticket text with its comments. Null when the prompt fits.
+ * A review prompt longer than a worker launch accepts: the reviewer is never launched and no retry fixes it. The Ticket travels only as its
+ * reference and a bounded summary, so what overflows is the context the Factory adds. Null when the prompt fits.
  */
 export function promptTooLarge(prompt: string): { failure: 'REVIEWER_PROMPT_TOO_LARGE'; nextStep: string } | null {
   if (prompt.length <= workerPromptMaxCharacters) return null;
   return {
     failure: 'REVIEWER_PROMPT_TOO_LARGE',
     nextStep:
-      `The Ticket text with its comments is too large for the review prompt (${prompt.length} of ${workerPromptMaxCharacters} characters); the ` +
-      'reviewer was never launched and is not retried. Shorten the Ticket or its comments, then decide: ' +
-      '`factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
+      `The review prompt is too large for a launch (${prompt.length} of ${workerPromptMaxCharacters} characters): the Ticket goes in it only as its ` +
+      'reference and a summary, so what does not fit is the context the Factory adds to the round. The reviewer was never launched and is not ' +
+      'retried. Decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
   };
 }
 

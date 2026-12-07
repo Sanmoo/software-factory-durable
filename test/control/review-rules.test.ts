@@ -287,6 +287,15 @@ test('a proposal without changed files lists none beside the required inputs', (
     standards!.prompt,
     /never count\): \/artifacts\/review\/r1\/index\.json, \/artifacts\/instructions\/v2\/sources\.json\.\n\nRead the index first/,
   );
+
+  test('with the Ticket of the Work, the reviewer prompt names read_ticket among its tools', () => {
+    const ticket = { tracker: 'github' as const, reference: 'acme/project#3', url: 'https://github.com/acme/project/issues/3', title: 'Retry', body: 'Retry.' };
+    const said = ' read_ticket returns the whole Ticket, by pages, and nothing else. Never ask for more tools.';
+    for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, ticket })) {
+      assert.ok(plan.prompt.includes('You have the read, bash and read_ticket tools. read (paths under /workspace'));
+      assert.ok(plan.prompt.includes(`does not count as a required input read.${said}`));
+    }
+  });
 });
 
 // The exact texts the review rules hand out and the edges of every decision they take.

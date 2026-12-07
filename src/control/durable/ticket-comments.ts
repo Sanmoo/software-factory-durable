@@ -3,8 +3,8 @@ import type { AccessDependencies, ExecutionView, TicketComments, TicketIssueText
 import type { WorkRecord } from './admission.js';
 import { readJiraContent } from './jira-evaluation.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
-import type { TicketText } from '../rules/continuation.js';
-import type { ReviewTicket } from '../rules/review-context.js';
+import type { TicketBrief, TicketText } from '../rules/continuation.js';
+import { ticketDocument } from '../rules/ticket-document.js';
 import {
   boundTicketBody,
   boundTicketComments,
@@ -115,11 +115,26 @@ export async function ticketOf(
   return { kind: 'observed', request: { ticketContent: { ...content.content, ...(comments.comments ? { comments: comments.comments } : {}) } } };
 }
 
-/** The Ticket text an Execution's request carries, as the prompt rules take it (the Card's text, or the comments of a GitHub issue). */
-export function ticketTextOf(request: TicketRequest): TicketText | null {
+/** The Ticket text an Execution's request carries (the Card's text, or the selected comments of a GitHub issue). */
+function ticketTextOf(request: TicketRequest): TicketText | null {
   if (request.ticketContent) return request.ticketContent;
   return request.ticketComments ? { tracker: 'github', url: request.ticket, comments: request.ticketComments } : null;
 }
 
-/** What the Reviewers receive of the Ticket: the Card's text, or the title, body and comments of a GitHub issue; each absent on a Work that predates it. */
-export const reviewTicketOf = (request: TicketRequest): ReviewTicket => ({ content: ticketTextOf(request), issue: request.ticketIssue ?? null });
+/** The reference and summary of the Ticket every Builder and Reviewer prompt carries, from what the request persisted. */
+export function ticketBriefOf(ticket: TicketRef, request: TicketRequest): TicketBrief {
+  if (ticket.tracker === 'jira')
+    return {
+      tracker: 'jira',
+      reference: ticket.key,
+      url: ticket.url,
+      title: request.ticketContent?.summary ?? null,
+      body: request.ticketContent?.description ?? null,
+    };
+  const issue = request.ticketIssue;
+  return { tracker: 'github', reference: `${ticket.repository}#${ticket.number}`, url: ticket.url, title: issue?.title ?? null, body: issue?.body ?? null };
+}
+
+/** The whole Ticket the request persisted, as the text `read_ticket` serves to the Builder and the Reviewers of the Execution. */
+export const ticketDocumentOf = (ticket: TicketRef, request: TicketRequest): string =>
+  ticketDocument(ticketBriefOf(ticket, request), { content: ticketTextOf(request), issue: request.ticketIssue ?? null });
