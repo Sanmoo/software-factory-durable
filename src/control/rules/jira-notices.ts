@@ -74,7 +74,7 @@ export function claimComment(input: { ref: string; body: string }): FactoryComme
   return { header, lines: [header, input.body] };
 }
 const claimKind = 'Reivindicação';
-/** Whether a Card comment is a Claim of the Factory: led by the Claim's reserved header, which only the Factory writes (spec §4). */
+/** Whether a Card comment is a Claim of the Factory: led by the Claim's reserved header, which only the Factory writes. */
 export const isClaimComment = (text: string) => text.startsWith(`[Software Factory · ${claimKind} `);
 
 /**

@@ -1,9 +1,10 @@
 import type { IssueTracker } from '../../issue-tracker/index.js';
+import { claimPending } from '../rules/claims.js';
 import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed } from '../rules/questions.js';
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
-import { claimPending, recordClaimPublication } from './claims.js';
+import { recordClaimPublication } from './claims.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
 import { readRefusals, recordRefusalPublication } from './refusals.js';
 import type { Session } from './store.js';

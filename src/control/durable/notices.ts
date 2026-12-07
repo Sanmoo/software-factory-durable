@@ -5,7 +5,7 @@ import { noticesDue } from '../rules/notices.js';
 import type { WorkNotice } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { commentTransition, type ReplyUpdate } from './feedback.js';
-import { intendJiraComment, type JiraCommentOwner, type JiraCommentState } from './jira-comments.js';
+import { intendJiraComment, type JiraCommentEffect, type JiraCommentOwner, type JiraCommentState } from './jira-comments.js';
 import type { Session } from './store.js';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
@@ -83,31 +83,39 @@ export const mirrored: Record<JiraCommentState, WorkNotice['publication']['state
 };
 
 /**
- * Owner of the Notices on Jira Cards: posted while the Work still owes it (as GitHub's, re-read before the attempt), withdrawn otherwise; its
- * state is mirrored on the Work's Notice, and a withdrawn one told nothing.
+ * A Jira comment owner that mirrors its effect on one publication of a Work: `target` finds it (null when it is gone), posted while it is
+ * still owed, withdrawn otherwise, and the comment's state copied onto it.
  */
-export function jiraNoticeOwner(): JiraCommentOwner {
-  const noticeOf = async (tx: Tx, effect: Parameters<JiraCommentOwner['wanted']>[1]) => {
-    if (effect.purpose.kind !== 'notice') return { work: null, notice: null };
-    const { noticeId } = effect.purpose;
-    const work = (await tx.doc(works, effect.purpose.workId, null)).work;
-    return { work, notice: work?.notices?.find(item => item.noticeId === noticeId) ?? null };
-  };
+export function mirroringOwner(
+  target: (tx: Tx, effect: JiraCommentEffect) => Promise<{ publication: WorkNotice['publication']; owed: () => boolean } | null>,
+): JiraCommentOwner {
   return {
     async wanted(tx, effect) {
-      const { work, notice } = await noticeOf(tx, effect);
-      return work && notice && owed(work, notice) ? 'post' : 'withdraw';
+      return (await target(tx, effect))?.owed() ? 'post' : 'withdraw';
     },
     async withdrawn(tx, effect) {
-      const { notice } = await noticeOf(tx, effect);
-      if (notice) Object.assign(notice.publication, { state: 'withdrawn', updatedAt: effect.updatedAt });
+      const found = await target(tx, effect);
+      if (found) Object.assign(found.publication, { state: 'withdrawn', updatedAt: effect.updatedAt });
     },
     async observed(tx, effect) {
-      const { notice } = await noticeOf(tx, effect);
-      if (notice) Object.assign(notice.publication, { state: mirrored[effect.state], code: effect.diagnostic?.code ?? null, updatedAt: effect.updatedAt });
+      const found = await target(tx, effect);
+      if (found) Object.assign(found.publication, { state: mirrored[effect.state], code: effect.diagnostic?.code ?? null, updatedAt: effect.updatedAt });
     },
   };
 }
+
+/**
+ * Owner of the Notices on Jira Cards: posted while the Work still owes it (as GitHub's, re-read before the attempt), withdrawn otherwise; its
+ * state is mirrored on the Work's Notice, and a withdrawn one told nothing.
+ */
+export const jiraNoticeOwner = (): JiraCommentOwner =>
+  mirroringOwner(async (tx, effect) => {
+    if (effect.purpose.kind !== 'notice') return null;
+    const { noticeId } = effect.purpose;
+    const work: WorkRecord | null = (await tx.doc(works, effect.purpose.workId, null)).work;
+    const notice = work?.notices?.find(item => item.noticeId === noticeId);
+    return work && notice ? { publication: notice.publication, owed: () => owed(work, notice) } : null;
+  });
 
 /**
  * The publication transitions of a Notice, as the replies'. Before the attempt the Work is read again: a Notice whose Impediment left, or

@@ -2,7 +2,7 @@ import { publicationMarkerPrefix } from '../../contracts/index.js';
 import type { BranchObservation, DivergenceComparison, ExecutionView, FactoryAppIdentity, PublicationDiscovery, PublicationView } from '../types.js';
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
-import { claims } from './admission.js';
+import { closesOrLinks } from './admission.js';
 
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
@@ -546,8 +546,8 @@ export function decideDiscovery(input: {
   // A foreign PR of another branch closed without merge cannot be this Work's publication; its cross-reference never leaves the timeline
   // (reopened, it counts again).
   const abandoned = (candidate: CandidateFacts) => candidate.state === 'closed' && !candidate.merged && candidate.headRef !== expect.branch;
-  // A PR of another branch that only mentions the Ticket claims nothing, in any state: the mention never leaves the timeline (as admission).
-  const mentionOnly = (candidate: CandidateFacts) => candidate.headRef !== expect.branch && !claims(candidate.association);
+  // A PR of another branch that only mentions the Ticket is not foreign, in any state: the mention never leaves the timeline (as admission).
+  const mentionOnly = (candidate: CandidateFacts) => candidate.headRef !== expect.branch && !closesOrLinks(candidate.association);
   const foreign = classified
     .filter(item => !item.own && !sibling(item.candidate) && !abandoned(item.candidate) && !mentionOnly(item.candidate))
     .map(item => item.candidate);

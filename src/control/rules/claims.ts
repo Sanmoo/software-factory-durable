@@ -20,13 +20,17 @@ export function claimOwed(work: ClaimFacts): boolean {
   return !work.authorization.withdrawal && !work.cancellation;
 }
 
+/** A Claim still to publish or to discover: intended, failed (retried on each pass), or in doubt after an attempt. */
+export const claimPending = (claim: WorkClaim | null | undefined): claim is WorkClaim =>
+  !!claim && claim.publication.state !== 'published' && claim.publication.state !== 'withdrawn';
+
 /**
  * The Claim the factory tried and could not publish, for the operator to see: from its first failure until it is published, or withdrawn
  * with its Work. Not an Impediment: the Work goes on, and the factory retries on each pass while the Work exists.
  */
 export function unpublishedClaim(claim: WorkClaim | null | undefined): UnpublishedClaimView | null {
-  const publication = claim?.publication;
-  if (!publication || publication.state === 'published' || publication.state === 'withdrawn') return null;
+  if (!claimPending(claim)) return null;
+  const publication = claim.publication;
   // Jira does not count failures on the Work (its desk does), so a `failed` state is enough.
   if ((publication.failures === 0 && publication.state !== 'failed') || publication.code === null) return null;
   return {
