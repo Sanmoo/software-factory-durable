@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { ConfiguredRepository, Control, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { app, executionDoubles, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -21,40 +21,54 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   // The calendar of the persisted recovery waits, moved forward while the test waits.
   let calendarOffset = 0;
   execution.ports.calendar = { now: () => Date.now() + calendarOffset };
-  const time = manualClock();
-  const control = await openControl({
-    storagePath: join(dir, 'control.sqlite'),
-    runtimeInventory: 'empty',
-    execution: execution.ports,
-    access: {
-      tracker: github.tracker,
-      repository: github.repository,
-      repositories: [{ ...scope, recoveryLimit: 0 }],
-      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      factoryApp: async () => app,
-    },
-    polling: { intervalSeconds: 60, clock: time.clock },
-  });
-  const stop = new AbortController();
-  const running = control.run(stop.signal);
+  const storagePath = join(dir, 'control.sqlite');
+  let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> };
+  // Opens the controller over the same durable state with the configuration in force for the repository.
+  async function open(repository: ConfiguredRepository) {
+    const time = manualClock();
+    const control = await openControl({
+      storagePath,
+      runtimeInventory: 'empty',
+      execution: execution.ports,
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [{ ...repository, recoveryLimit: 0 }],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        factoryApp: async () => app,
+      },
+      polling: { intervalSeconds: 60, clock: time.clock },
+    });
+    const stop = new AbortController();
+    current = { control, stop, running: control.run(stop.signal), time };
+  }
+  await open(scope);
+  /** Stops the controller and starts it again with a changed configuration of the repository (no hot reload). */
+  const restart = async (repository: ConfiguredRepository) => {
+    current.stop.abort();
+    await current.running;
+    await open(repository);
+  };
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
-    stop.abort();
-    await running;
+    current.stop.abort();
+    await current.running;
     await rm(dir, { recursive: true, force: true });
   });
-  const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
+  const work = async () => ((await current.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
   const questions = async () => {
     const listed = await work();
     if (!listed) return [];
-    return ((await control.inspect({ kind: 'show', work_id: listed.work_id })) as Extract<ShowView, { kind: 'work' }>).questions.filter(item => item.stop);
+    return ((await current.control.inspect({ kind: 'show', work_id: listed.work_id })) as Extract<ShowView, { kind: 'work' }>).questions.filter(
+      item => item.stop,
+    );
   };
   const settle = (predicate: () => Promise<boolean>, label: string) =>
     untilHolds(
       label,
       async () => {
         if (await predicate()) return true;
-        if (time.isSleeping()) time.advance();
+        if (current.time.isSleeping()) current.time.advance();
         calendarOffset += 60000;
         return false;
       },
@@ -69,7 +83,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   const answer = (questionId: string, word: string) => remote.comments![3]!.push(comment(`/factory answer ${questionId} ${word}`, developer));
   const activations = () => execution.calls.filter(call => call.kind === 'activate').length;
   const phases = () => execution.calls.filter(call => call.kind === 'activate').map(call => (call.detail as Activation).phaseId);
-  return { remote, work, questions, settle, asked, answer, activations, phases };
+  return { remote, github, work, questions, settle, asked, answer, activations, phases, restart };
 }
 
 test('a publication in the boot that left nothing on GitHub is refused by the gate, lost with the boot and asked about; continue reads the remote again and, still undecided, brings the Work back as a recovery that publishes', async t => {
@@ -140,7 +154,7 @@ test('a publication session that did more than publish is asked about with what 
 });
 
 const head = 'd'.repeat(40);
-test("a protection of the branch `base` GitHub's plan does not offer blocks the publication with the Operator's act; continue after it reads the repository again and publishes", async t => {
+test("a protection of the branch `base` GitHub's plan does not offer blocks the publication with the Operator's act; continue after the Operator's act reads the repository again and publishes", async t => {
   const h = await harness(
     t,
     [
@@ -159,12 +173,19 @@ test("a protection of the branch `base` GitHub's plan does not offer blocks the 
     ['blocked', ['BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN'], {}],
     'blocked, never read again by itself as an incomplete read would be',
   );
-  // What the Operator's act changes for the publication: the next read no longer stops at the protection of the branch `base`.
-  h.remote.baseProtection = { state: 'pull-request-required', sources: ['ruleset:1'] };
+  // The Operator's act: the requirement is turned off for this repository and the controller restarted (no hot reload).
+  await h.restart({ ...scope, requireBaseProtection: false });
+  const before = h.github.calls.length;
   h.answer(question.questionId, 'continue');
   await h.settle(async () => (await h.work()).publication?.state === 'published', 'published after the read');
   work = await h.work();
   assert.deepEqual([work.impediments, h.remote.pulls[3]?.length], [[], 1]);
+  const reads = h.github.calls.slice(before).filter(call => call.method === 'findPublication');
+  assert.ok(reads.length > 0, 'the repository is read again');
+  assert.ok(
+    reads.every(call => (call.args as { base?: string }).base === undefined),
+    'the protection of the branch `base` is no longer read',
+  );
   assert.deepEqual(
     (await h.questions()).map(item => [item.state, item.stop!.decision]),
     [['answered', 'continue']],
