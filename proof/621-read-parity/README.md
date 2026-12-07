@@ -1,8 +1,8 @@
 # Prova de paridade de leitura (spec #621): artefatos de texto da #627
 
-Código e textos descartáveis da prova. Ficam na branch local `proof/621-read-parity`, que nunca vai para `main`
-nem é publicada. A rubrica e a aprovação **não** estão aqui (guardrails de ensaios): a rubrica está publicada na #627
-com o sha256.
+Código e textos descartáveis da prova. Ficam na branch `proof/621-read-parity`, que nunca vai para `main`. Ela foi
+publicada no remoto a pedido do operador, só para ele rodar os wizards da máquina real; não é PR nem candidata a merge.
+A rubrica e a aprovação **não** estão aqui (guardrails de ensaios): a rubrica está publicada na #627 com o sha256.
 
 | Arquivo                | O que é                                                                                                   | Quem consome                |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------- |
