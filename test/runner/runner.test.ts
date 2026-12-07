@@ -91,15 +91,6 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
     saveTimings: async () => {
       events.push('timings');
     },
-    sandboxRoot: async () => {
-      events.push('sandbox');
-      return {
-        path: '/private/r',
-        cleanup: async () => {
-          events.push('sandbox cleanup');
-        },
-      };
-    },
     runDirectory: async () => {
       events.push('shared');
       return {
@@ -111,7 +102,7 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
     },
     runFile: async (file, run): Promise<FileResult> => {
       runs.push({ ...run });
-      events.push(`run ${file}${run.sandboxRoot ? ` sandbox=${run.sandboxRoot}` : ''}${run.randomSeed === undefined ? '' : ` seed=${run.randomSeed}`}`);
+      events.push(`run ${file}${run.randomSeed === undefined ? '' : ` seed=${run.randomSeed}`}`);
       clock += 10;
       return { file, ms: 10, ok: true, counts };
     },
@@ -160,16 +151,15 @@ test('ci: preconditions first, then the machine lock before any work, everything
   assert.match(outcome.report, /total: 1\.0 s of 600 s budget/, 'lock wait is not part of the measured time');
 });
 
-test('full: private sandbox root for every file and a second pass in seeded random order', async () => {
+test('full: a second pass in seeded random order', async () => {
   const { steps, events } = fakeSteps();
   const outcome = await runTier({ tier: 'full', filters: [], seed: 7 }, steps);
   assert.equal(outcome.exitCode, 0, outcome.report);
   const runs = events.filter(event => event.startsWith('run '));
   assert.equal(runs.length, 6);
-  assert.ok(runs.every(event => event.includes('sandbox=/private/r')));
   assert.equal(runs.filter(event => event.endsWith('seed=7')).length, 3);
-  assert.deepEqual(events.slice(0, 6), ['deps', 'manifest', 'lock full', 'static full', 'shared', 'sandbox']);
-  assert.deepEqual(events.slice(-3), ['sandbox cleanup', 'shared cleanup', 'release']);
+  assert.deepEqual(events.slice(0, 5), ['deps', 'manifest', 'lock full', 'static full', 'shared']);
+  assert.deepEqual(events.slice(-2), ['shared cleanup', 'release']);
   assert.match(outcome.report, /random-order seed: 7/);
   assert.match(outcome.report, /\(no ceiling\)/);
 });
@@ -182,11 +172,10 @@ test("every file gets the tier deadline (budget end, lock wait excluded) and the
   const full = fakeSteps();
   await runTier({ tier: 'full', filters: [], seed: 1 }, full.steps);
   assert.ok(full.runs.every(run => run.deadline === undefined && run.shared === '/private/run'));
-  assert.deepEqual(fileEnvironment({ PATH: '/bin' }, { deadline: 123, shared: '/private/run', sandboxRoot: '/s' }), {
+  assert.deepEqual(fileEnvironment({ PATH: '/bin' }, { deadline: 123, shared: '/private/run' }), {
     PATH: '/bin',
     FACTORY_TEST_DEADLINE: '123',
     FACTORY_TEST_RUN_DIRECTORY: '/private/run',
-    FACTORY_SANDBOX_TEST_ROOT: '/s',
   });
   assert.deepEqual(fileEnvironment({ PATH: '/bin' }, {}), { PATH: '/bin' });
 });
@@ -289,7 +278,7 @@ test('an interruption (the nightly unit ceiling SIGTERM) stops the run and still
   );
   assert.match(result.report, /RESULT: FAIL/);
   assert.equal(started, 2, 'no file starts after the interruption');
-  assert.deepEqual(fake.events.slice(-3), ['sandbox cleanup', 'shared cleanup', 'release']);
+  assert.deepEqual(fake.events.slice(-2), ['shared cleanup', 'release']);
   assert.ok(!fake.events.includes('timings'), 'an interrupted run does not overwrite the timing history');
 });
 
@@ -412,7 +401,6 @@ test('TAP trailer counts and the child Node environment', () => {
       PATH: '/bin',
       NODE_OPTIONS: '--x',
       NODE_COMPILE_CACHE: '/c',
-      FACTORY_SANDBOX_TEST_ROOT: '/home/u/software-factory-test',
       FACTORY_TEST_ROOT: '/r',
       FACTORY_TEST_DEADLINE: '1',
       FACTORY_TEST_RUN_DIRECTORY: '/enclosing',

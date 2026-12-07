@@ -26,13 +26,12 @@ refuse() {
 }
 
 # The release tests extract over 1 GB each under TMPDIR, up to four at once in the parallel lane, so 4 GB free by default. /tmp on the
-# developer machine is a tmpfs with a per-user quota that the run exhausts; /var/tmp is on disk, and short: the Sandbox tests
-# refuse a long path (SANDBOX_RUNTIME_PATH_TOO_LONG), so not a directory under /home.
+# developer machine is a tmpfs with a per-user quota that the run exhausts; /var/tmp is on disk.
 export TMPDIR="${TMPDIR:-/var/tmp}"
 min_free=${SF_NIGHTLY_TMPDIR_MIN_FREE_MB:-4096}
 fs=$(stat -f -c %T "$TMPDIR" 2>/dev/null) || refuse "NIGHTLY_TMPDIR_MISSING: the temporary directory $TMPDIR does not exist"
 [ "$fs" != tmpfs ] ||
-  refuse "NIGHTLY_TMPDIR_TMPFS: the temporary directory $TMPDIR is a tmpfs; set TMPDIR to a short directory on disk outside /home"
+  refuse "NIGHTLY_TMPDIR_TMPFS: the temporary directory $TMPDIR is a tmpfs; set TMPDIR to a directory on disk"
 free=$(df -Pk "$TMPDIR" 2>/dev/null | awk 'NR == 2 { print int($4 / 1024) }')
 [ -n "$free" ] || refuse "NIGHTLY_TMPDIR_MISSING: cannot read the free space of the temporary directory $TMPDIR"
 [ "$free" -ge "$min_free" ] ||

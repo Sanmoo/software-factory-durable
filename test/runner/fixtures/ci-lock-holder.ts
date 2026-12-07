@@ -52,9 +52,6 @@ const outcome = await runTier(
     loadTimings: async () => ({}),
     loadFileCostTolerance: async () => [],
     saveTimings: async () => {},
-    sandboxRoot: async () => {
-      throw new Error('unused');
-    },
     runDirectory: async () => ({ path: '/unused', cleanup: async () => {} }),
     runFile: async () => {
       throw new Error('unused');
