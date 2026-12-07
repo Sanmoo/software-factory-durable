@@ -1,6 +1,7 @@
 // Shared doubles of the ticket 14 flow/composition tests: a scripted Builder emitting ticket 13 captures (round 1 with a gate, then the
 // Host's closing capture), clean scripted reviewers, Sandbox lifecycle/identity and Builder credentials. Never a real VM/worker/model.
-import type { AdapterExecutionPorts } from '../../src/control/types.js';
+import assert from 'node:assert/strict';
+import type { AdapterExecutionPorts, Control } from '../../src/control/types.js';
 import type { GateEvidence, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { PullRequestCandidate } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
@@ -622,3 +623,28 @@ export const pushAs = (remote: Remote, branch: string, sha: string, actor: { log
   });
   (remote.refs ??= {})[branch] = sha;
 };
+/**
+ * The Builder's answer to the preservation gate's refusal: under the one push its correction allows (a lease on exactly the tip Control
+ * read), it publishes `head` as the Factory App, and GitHub moves the own pull request with the branch.
+ */
+export const wipCorrection = (head: string): Script => ({
+  kind: 'publish',
+  publish: (remote, activation) => {
+    const policy = activation.pushPolicy as { branch: string; expected: string };
+    if (remote.refs?.[policy.branch] !== policy.expected) return;
+    pushAs(remote, policy.branch, head, app);
+    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === policy.branch) pull.headSha = head;
+  },
+  end: 'success',
+});
+/** The operator authorizes a scope update of a published Work: its new verified basis is published as an UPDATE of the own branch. */
+export async function updateScope(control: Control, workId: string) {
+  const accepted = await control.accept({
+    request_id: 'scope-1',
+    operation: 'update-scope',
+    work_id: workId,
+    reason: 'Also mention the rollback owner in the smoke page (only that).',
+    origin: 'local-cli',
+  });
+  assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
+}

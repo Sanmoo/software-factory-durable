@@ -271,8 +271,8 @@ export function createIssueTracker(options: {
     };
   }
 
-  const executableScope = (ticket: GitHubTicketRef) =>
-    options.scopes?.find(candidate => candidate.repository.toLowerCase() === ticket.repository.toLowerCase());
+  const executableScope = (target: { repository: string }) =>
+    options.scopes?.find(candidate => candidate.repository.toLowerCase() === target.repository.toLowerCase());
   const notConfigured = (ticket: { repository: string }): TrackerUnavailable => ({
     kind: 'unavailable',
     source: 'github-rest',
@@ -410,7 +410,7 @@ export function createIssueTracker(options: {
     target.kind === 'ticket'
       ? { scope: executableScope(target.ticket), on: conversationOf(target.ticket), repository: target.ticket.repository }
       : {
-          scope: options.scopes?.find(candidate => candidate.repository.toLowerCase() === target.repository.toLowerCase()),
+          scope: executableScope(target),
           on: { number: target.number, repositoryId: target.repositoryId, path: 'pull' as const },
           repository: target.repository,
         };
