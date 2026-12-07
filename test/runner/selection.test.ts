@@ -288,6 +288,32 @@ test('a deleted file is never handed to a check, while its dependents still run'
   assert.ok(run?.decision === 'not-applicable' || (run?.decision === 'run' && !run.files.includes('test/other.test.ts')));
 });
 
+test('a deleted test file affects only itself: the change does not widen and no other test is selected', () => {
+  const remaining = tests.filter(t => t !== 'test/other.test.ts');
+  const plan = planValidation('change', policy, change(['test/other.test.ts'], ['test/other.test.ts']), g, remaining, undefined);
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(plan.affected, ['test/other.test.ts']);
+  assert.equal(plan.entries.find(entry => entry.check.id === 'tests')?.decision, 'not-applicable');
+  const withSource = planValidation(
+    'change',
+    policy,
+    change(['test/other.test.ts', 'src/control/rules/a.ts'], ['test/other.test.ts']),
+    g,
+    remaining,
+    undefined,
+  );
+  assert.equal(withSource.widened, undefined);
+  const run = withSource.entries.find(entry => entry.check.id === 'tests');
+  assert.deepEqual(run?.decision === 'run' && run.files, ['test/control/b.test.ts']);
+});
+
+test('a deleted module that is not a test file still widens, also beside a deleted test file', () => {
+  for (const gone of ['src/control/gone.ts', 'test/control/helper.ts', 'scripts/gone.ts']) {
+    const plan = planValidation('change', policy, change(['test/other.test.ts', gone], ['test/other.test.ts', gone]), g, tests, undefined);
+    assert.equal(plan.widened, `impact unknown: deleted modules have no place in the graph: ${gone}`, gone);
+  }
+});
+
 test('integral validation runs every check, periodic ones included, over the whole input', () => {
   const plan = planValidation('integral', policy, change([]), g, tests, undefined);
   assert.ok(plan.entries.every(entry => entry.decision === 'run'));
