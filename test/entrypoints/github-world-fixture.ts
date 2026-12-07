@@ -350,15 +350,17 @@ exit "\${response%%"
   return { sub_issues_summary: { total: 0, completed: 0, percent_completed: 0 }, ...plain, repository_url: 'https://api.github.com/repos/' + r.name, html_url: 'https://github.com/' + r.name + '/issues/' + i.number,
     issue_dependencies_summary: summary };
   };
-  function page(items) {
+  // A cursor listing (as GitHub pages the push activity) keeps page=1 and moves an opaque after= cursor.
+  function page(items, cursor = false) {
   const size = world.pageSize ?? 100;
-  const number = Number(url.searchParams.get('page') ?? '1');
+  const number = cursor ? Number(url.searchParams.get('after') ?? '0') / size + 1 : Number(url.searchParams.get('page') ?? '1');
   if (url.searchParams.get('per_page') !== '100') process.exit(15);
   const slice = items.slice((number - 1) * size, number * size);
   if (number * size < items.length) {
     const next = new URL('https://api.github.com/repositories/' + repo.id + rest);
     for (const [key, value] of url.searchParams) next.searchParams.set(key, value);
-    next.searchParams.set('page', String(number + 1));
+    if (cursor) next.searchParams.set('after', String(number * size));
+    else next.searchParams.set('page', String(number + 1));
     headers += 'link: <' + next.href + '>; rel="next"\\r\\n';
   }
   return slice;
@@ -659,7 +661,7 @@ exit "\${response%%"
   else body = listed.filter(item => member === null || item.pull_requests.some(pull => pull.number === Number(member))).slice(0, Number(url.searchParams.get('per_page') ?? '30'));
   } else if (rest === '/activity' && repo.id === 3) {
   // Ticket 21 review: push activity of a branch (none recorded by this fixture unless given).
-  body = page((world.activity ?? {})[url.searchParams.get('ref') ?? ''] ?? []);
+  body = page((world.activity ?? {})[url.searchParams.get('ref') ?? ''] ?? [], true);
   } else if (rest === '/pulls' && repo.id === 3) {
   const state = url.searchParams.get('state');
   const headFilter = url.searchParams.get('head'), baseFilter = url.searchParams.get('base');

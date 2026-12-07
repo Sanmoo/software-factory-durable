@@ -169,6 +169,38 @@ test('review MED 4: discovery lists every branch and tag tip and reports whether
     ['/repos/acme/project/activity?ref=refs%2Fheads%2Fgone&per_page=100&page=1', '/repos/acme/project/activity?ref=refs%2Ftags%2Fv1&per_page=100&page=1'],
     'only the changed refs, never the unchanged base nor the own branch',
   );
+  // A busy trunk has more activity than one page, which GitHub pages by cursor: only the newest page is read, marked truncated.
+  const merges = Array.from({ length: 101 }, (_, index) => ({
+    before: (index + 1).toString(16).padStart(40, '0'),
+    after: index.toString(16).padStart(40, '0'),
+    activity_type: 'pr_merge',
+    timestamp: 'x',
+    actor: { login: 'operator-one', id: 77 },
+  }));
+  await world.update(value => {
+    value.activity = { 'refs/heads/main': merges };
+  });
+  const busy = (await world.trace()).length;
+  const trunk = await repository.findPublication({
+    repo: worldScope,
+    issueNumbers: [3],
+    knownBranches: [branch],
+    refs: true,
+    refsSince: { ...since, 'refs/heads/main': 'c'.repeat(40) },
+  });
+  assert.ok(trunk.kind === 'observed');
+  const main = trunk.kind === 'observed' ? trunk.refActivity?.['refs/heads/main'] : undefined;
+  assert.equal(main?.state, 'complete', 'a cursor to a next page is not a failed read');
+  if (main?.state !== 'complete') return;
+  assert.deepEqual([main.truncated, main.entries.length, main.entries[0]?.type, main.entries.at(-1)?.after], [true, 100, 'pr_merge', '63'.padStart(40, '0')]);
+  assert.deepEqual(
+    (await world.trace())
+      .slice(busy)
+      .map(entry => entry.endpoint)
+      .filter(endpoint => endpoint.includes('refs%2Fheads%2Fmain')),
+    ['/repos/acme/project/activity?ref=refs%2Fheads%2Fmain&per_page=100&page=1'],
+    'the next page is never read',
+  );
   const unsnapped = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true });
   assert.equal(unsnapped.kind === 'observed' ? unsnapped.refActivity : 'unavailable', undefined, 'without a snapshot, no activity is read');
   await world.update(value => {
