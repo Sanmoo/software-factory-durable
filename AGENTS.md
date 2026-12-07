@@ -32,15 +32,15 @@ Ao interpretar registros migrados, ler `docs/migrations/software-factory-from-pk
 
 `npm run test:ci` uma vez antes de entregar e de novo após rebase; `npm run test:fast` no ciclo de TDD.
 
-No guest da Software Factory, o Node, o gitleaks e o Go fixados não vêm instalados: no começo de cada Sandbox, o Builder
-os instala ele mesmo em `$HOME/.local`, executando as receitas comentadas de `.factory/environment.yaml` (com a conferência
-de sha256), e instala as dependências do checkout pelo lockfile. Isso não precisa de autorização nem é configuração de ambiente fora do declarado.
+No guest da Software Factory, o Node, o gitleaks e o Go fixados já vêm instalados em `/usr/local` pelo `.factory/Dockerfile`
+(com a conferência de sha256), junto com as ferramentas que os testes rodam; o Builder só instala as dependências do checkout pelo
+lockfile. Isso não precisa de autorização nem é configuração de ambiente fora do declarado.
 Cada chamada de `bash` começa com um `PATH` fixo que não guarda `export`. Ali, os gates
 documentados são estes comandos, exatamente, e rodá-los assim é rodar o gate (não é dispensa nem configuração de ambiente):
 
 ```sh
-cd /workspace/checkout && PATH="$HOME/.local/node/bin:$HOME/.local/go/bin:$HOME/.local/bin:$PATH" TMPDIR=/tmp npm run test:ci
-cd /workspace/checkout && PATH="$HOME/.local/node/bin:$HOME/.local/go/bin:$HOME/.local/bin:$PATH" TMPDIR=/tmp npm run test:fast
+cd /workspace/checkout && TMPDIR=/tmp npm run test:ci
+cd /workspace/checkout && TMPDIR=/tmp npm run test:fast
 ```
 
 As regras para quem escreve teste estão em [docs/guides/testing-strategy.md](docs/guides/testing-strategy.md).
