@@ -139,6 +139,7 @@ import {
   publicationPrompt,
   publicationResumes,
   publicationStep,
+  preservedTip,
   requiresBaseProtection,
   type DescriptionTicket,
   type DiscoveryDecision,
@@ -232,7 +233,7 @@ import {
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, rebasedRepairWaiver, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
+import { fingerprint, queueOrder, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
@@ -1346,6 +1347,7 @@ export function createDispatcher(deps: {
           reasons: repairRequest.reasons,
           repairUpdate: repairRequest.update,
           baseTip: repairRequest.baseTip,
+          humanTip: repairRequest.humanTip,
         })
       : undefined;
     // Ticket 23: a continuation of a CHARGED correction (human requests that entered during its activity) runs under its preserved charge.
@@ -1919,11 +1921,7 @@ export function createDispatcher(deps: {
     // v2 ticket 13 (Operator decision 8): a rewritten tip the Factory FOLLOWED at a resume is the history the Work now builds on, by that
     // decision: it is published on top of (lease on it), never taken for an unknown change.
     const preserved = [...preservedHeads(work), ...(work.originDivergence?.kind === 'history-rewritten' ? [work.originDivergence.current] : [])];
-    const known = rebasedRepairWaiver(
-      knownRemote(publication, attempted, Boolean(inForce && basis?.request.reconciliation?.divergenceId === inForce.divergenceId), preserved),
-      publication,
-      basis,
-    );
+    const known = knownRemote(publication, attempted, Boolean(inForce && basis?.request.reconciliation?.divergenceId === inForce.divergenceId), preserved);
     const compareFrom = comparisonBase(known);
     let observation: DiscoveryObservation;
     let observedAt: string | null = null;
@@ -3368,6 +3366,7 @@ export function createDispatcher(deps: {
       };
       // Publish-only (review HIGH 1): no handoff for a publication activation; its Builder can never open a review round.
       // Ticket 22: a repair that updates the branch onto the current base is reviewed against THAT base tip (never the stale prepared base).
+      const preserve = preservedTip(execution.request);
       const handoffPolicy = (first: number, findings: typeof delivered) =>
         ports.reviews && !execution.request.publication
           ? {
@@ -3375,8 +3374,9 @@ export function createDispatcher(deps: {
                 baseCommit:
                   (execution.request.repair && updateTarget(execution.request.repair.reasons, execution.request.repair.baseTip)?.tip) || checkout.baseCommit,
                 ...(ports.reviews.rounds ? { rounds: { first, max: ports.reviews.rounds.max, ...(findings.length ? { delivered: findings } : {}) } } : {}),
-                // Ticket 21: every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD.
-                ...(execution.request.reconciliation ? { preserve: execution.request.reconciliation.authorizedRemote } : {}),
+                // Ticket 21: every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD;
+                // so does every capture of a repair over a commit someone else pushed (the repair merges the base, never rewrites it).
+                ...(preserve ? { preserve } : {}),
               },
             }
           : {};
@@ -4249,6 +4249,7 @@ export function createDispatcher(deps: {
         headSha: reasons[0]!.headSha,
         baseTip: evaluation.pullRequest.baseTip,
         ...(configured.repairUpdate ? { update: configured.repairUpdate } : {}),
+        ...(humanTips(fresh.publication).length ? { humanTip: humanTips(fresh.publication).at(-1)! } : {}),
       },
     };
   }

@@ -142,8 +142,9 @@ export function planReviews(input: {
     // Required = must be read COMPLETELY (truncation continued) for a clean conclusion: index, preserved sources, non-empty patches. The patches
     // already show every changed line, so the changed files are context the reviewer reads as its judgement needs.
     // A reconciliation review judges the Builder's OWN patch (incorporated remote tip..HEAD) and own changed files; the
-    // base-relative patch and the incorporated human files are context only, never required changes to judge.
-    const own = reconciliationSubject(handoff);
+    // base-relative patch and the incorporated human files are context only, never required changes to judge. A repair over a human commit
+    // also captures it as an ancestor, but its subject stays the base-relative patch (the merged base is not the Builder's own work).
+    const own = input.incorporatedChanges ? reconciliationSubject(handoff) : null;
     const patches = (
       own ? [own.patch, handoff.patches.staged, handoff.patches.unstaged] : (['committed', 'staged', 'unstaged'] as const).map(name => handoff.patches[name])
     )

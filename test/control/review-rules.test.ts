@@ -467,7 +467,8 @@ test("a reconciliation reviews the Builder's own patch and own changed files onl
         ...extra,
       },
     );
-  const [standards] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({ ownChangedTruncated: true }) });
+  const incorporatedChanges = { commits: [f40], files: ['src/human.ts'] };
+  const [standards] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({ ownChangedTruncated: true }), incorporatedChanges });
   const required = [
     '/artifacts/review/r2/index.json',
     '/artifacts/instructions/v1/sources.json',
@@ -483,7 +484,7 @@ test("a reconciliation reviews the Builder's own patch and own changed files onl
       'incorporated remote commits, which you do not judge; a file that appears only there is not a change to review.',
   );
   assert.equal(paragraphs[6], requiredLine(required, ['/workspace/checkout/src/own.ts'], true), "the own changed files' truncation counts");
-  const untruncated = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({ changedTruncated: true }) })[0]!;
+  const untruncated = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({ changedTruncated: true }), incorporatedChanges })[0]!;
   assert.equal(untruncated.prompt.split('\n\n')[6], requiredLine(required, ['/workspace/checkout/src/own.ts'], false), 'the base-relative truncation does not');
   const plain = [
     '/artifacts/review/r2/index.json',
@@ -500,10 +501,14 @@ test("a reconciliation reviews the Builder's own patch and own changed files onl
     withoutPreserved,
     reconciliation({ preserved: { commit: f40, ancestor: false } }),
   ]) {
-    const [plan] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff });
+    const [plan] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff, incorporatedChanges });
     assert.deepEqual(plan!.review.required, plain);
     assert.doesNotMatch(plan!.prompt, /Review subject/);
   }
+  // A repair over a human commit captures it as an ancestor too, but its subject stays the base-relative patch: it incorporated nothing.
+  const [repair] = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({}) });
+  assert.deepEqual(repair!.review.required, plain);
+  assert.doesNotMatch(repair!.prompt, /Review subject/);
 });
 
 test('an unknown identity on either side is an incomplete round with its exact reason', () => {
