@@ -2,6 +2,7 @@ import type { BudgetCounter } from '../types.js';
 import { availableOf } from './budget.js';
 import { budgetAnswerKeywords, continueAmount } from './budget-question.js';
 import { catalogedFailure, failurePhases } from './impediment-owner.js';
+import { protectionUnavailableOnPlanReason } from './publication.js';
 
 // The Question the Factory asks on the Ticket when a Work stopped where trying again by itself is not safe: `continue` tries again in a
 // substitute Execution, as one operational recovery, or, on a publication stop, has the Factory read the remote again or repeat the
@@ -93,8 +94,7 @@ export function continueStop(code: StopCode, recoveries: BudgetCounter) {
 }
 
 /** A publication GitHub's plan blocks: only the Operator's act on the repository's configuration lets a new read decide it. */
-const unavailableOnPlan = 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN';
-const planBlock = (detail: string, repository: string) =>
+const protectionUnavailableOnPlanWhy = (detail: string, repository: string) =>
   `GitHub does not offer, on the plan of ${repository}, the protection of the branch \`base\` that the publication requires (${detail}), so ` +
   `nothing was published. The Operator sets \`requireBaseProtection: false\` in the \`repositories[]\` entry of ${repository} and restarts ` +
   'the controller, accepting that the branch `base` is not verified there; then you reply continue.';
@@ -134,8 +134,8 @@ const continues: Record<ContinueThen, (code: StopCode) => string> = {
 
 /** Why the Work stopped: a publication GitHub's plan blocks names the Operator's act first, every other stop its own reason. */
 function reasonOf(input: { code: StopCode; detail: string | null; publication: boolean; repository?: string }) {
-  if (input.code === 'PUBLICATION_BLOCKED' && input.detail?.includes(unavailableOnPlan))
-    return planBlock(input.detail, input.repository ?? "this Work's repository");
+  if (input.code === 'PUBLICATION_BLOCKED' && input.detail?.split(', ').includes(protectionUnavailableOnPlanReason))
+    return protectionUnavailableOnPlanWhy(input.detail, input.repository ?? "this Work's repository");
   return why[input.code](input.detail ?? 'a failure', input.publication);
 }
 
