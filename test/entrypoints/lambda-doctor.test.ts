@@ -50,8 +50,8 @@ test("doctor accepts a Lambda installation, shows its effective profile and diag
     architecture: 'arm64',
     baselineMemoryMiB: 1024,
     additionalOsCapabilities: ['ALL'],
-    maxBootSeconds: 3600,
-    rotationMarginSeconds: 600,
+    maxBootSeconds: 28200,
+    rotationMarginSeconds: 1800,
     observationIntervalSeconds: 30,
   });
   for (const id of [

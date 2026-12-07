@@ -71,7 +71,7 @@ test('production composition: the release profile for all three roles, the deriv
   assert.equal(adapter.configuration, null, 'the Lambda profile never reaches Control');
   const ports = { ...composedPorts, sandbox: adapter.sandbox };
   // Control receives the boot duration of the configured profile, never the adapter itself.
-  assert.deepEqual(ports.sandbox.bootDuration, { maxSeconds: 3600, rotationMarginSeconds: 600 });
+  assert.deepEqual(ports.sandbox.bootDuration, { maxSeconds: 28200, rotationMarginSeconds: 1800 });
   assert.deepEqual(ports.builder, { skillPack: pack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 });
   // Ticket 13: production repeats review rounds inside the Execution (treatments/gates/verification), bounded by the release profile.
   // Ticket 28: and recovers partial reviews (only the failed reviewer; lost notifications from Records; carried opinions after recovery).
@@ -277,7 +277,7 @@ test('v2 ticket 06: the Lambda adapter is composed with its boot duration and it
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
   const [port] = composed.ports.sandboxes;
-  assert.deepEqual([port?.adapter, port?.sandbox.bootDuration, port?.configuration], ['lambda', { maxSeconds: 3600, rotationMarginSeconds: 600 }, null]);
+  assert.deepEqual([port?.adapter, port?.sandbox.bootDuration, port?.configuration], ['lambda', { maxSeconds: 28200, rotationMarginSeconds: 1800 }, null]);
   // No fallback to another sandbox: a selection that cannot be composed refuses everything.
   // ADR 0017: an entry naming the Gondolin adapter, alone or beside Lambda, refuses the start like any other invalid selection.
   const gondolin = { adapter: 'gondolin', concurrency: 2, configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' } };

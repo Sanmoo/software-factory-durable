@@ -268,7 +268,7 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   });
   // Control receives the boot duration only; the adapter's profile never reaches it.
   const [port] = ports.sandboxes;
-  assert.deepEqual([port?.sandbox.bootDuration, port?.configuration], [{ maxSeconds: 3600, rotationMarginSeconds: 600 }, null]);
+  assert.deepEqual([port?.sandbox.bootDuration, port?.configuration], [{ maxSeconds: 28200, rotationMarginSeconds: 1800 }, null]);
 
   const published = await settle('published', value => value?.publication?.state === 'published');
   const executions = [...published.previousExecutions, published.execution!];
