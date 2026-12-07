@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { CodeRepository, FeedbackObservation } from '../../code-repository/index.js';
 import type { ControlReceipt, ConversationCommentFact, FeedbackReply, FeedbackRequest, FeedbackView, HumanFeedback, WorkCorrection } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { idleCycles } from '../rules/github-quota.js';
+import { readSpacing } from '../rules/github-quota.js';
 import {
   commentCommand,
   feedbackLimits,
@@ -368,7 +368,7 @@ async function readFeedbackOf(deps: FeedbackDependencies, work: WorkRecord): Pro
   if (!observation || observation.kind !== 'observed') return { outcome: 'unavailable', seen: `unavailable:${observation?.code ?? 'READ_FAILED'}` };
   if (!(await recordObserved(deps.session, work, observation))) return { outcome: 'skipped' };
   const { reviews, reviewComments, comments } = observation;
-  return { outcome: 'observed', seen: createHash('sha256').update(JSON.stringify({ reviews, reviewComments, comments })).digest('hex') };
+  return { outcome: 'observed', seen: digest(JSON.stringify({ reviews, reviewComments, comments })) };
 }
 
 /**
@@ -377,19 +377,9 @@ async function readFeedbackOf(deps: FeedbackDependencies, work: WorkRecord): Pro
  * pull request), and anything else it sees reads it again at once.
  */
 export function createFeedbackDesk(deps: FeedbackDependencies & { readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
-  const spacing = new Map<string, { seen: string; unchanged: number; skip: number }>();
-  const due = (key: string) => {
-    const current = spacing.get(key);
-    if (!current || current.skip <= 0) return true;
-    current.skip--;
-    return false;
-  };
-  const space = (key: string, seen: string | undefined) => {
-    if (seen === undefined) return void spacing.delete(key);
-    const previous = spacing.get(key);
-    const unchanged = previous?.seen === seen ? previous.unchanged + 1 : 0;
-    spacing.set(key, { seen, unchanged, skip: idleCycles(unchanged) });
-  };
+  const spacing = readSpacing();
+  /** What a read saw; a read that saw nothing (skipped) forgets the key's spacing. */
+  const space = (key: string, seen: string | undefined) => (seen === undefined ? spacing.forget(key) : spacing.read(key, seen));
   return {
     async pass() {
       const read = new Set<string>();
@@ -398,9 +388,9 @@ export function createFeedbackDesk(deps: FeedbackDependencies & { readWorks(): P
         if (work.result !== 'open' || !work.pullRequest) continue;
         const key = `${work.work_id}#${work.pullRequest.number}`;
         read.add(key);
-        if (due(key)) space(key, (await readFeedbackOf(deps, work)).seen);
+        if (spacing.due(key)) space(key, (await readFeedbackOf(deps, work)).seen);
       }
-      for (const key of spacing.keys()) if (!read.has(key)) spacing.delete(key);
+      spacing.keepOnly(read);
     },
   };
 }

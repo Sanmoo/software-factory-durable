@@ -104,7 +104,7 @@ import {
 import { systemClock } from './polling.js';
 import { reviewTicketOf, ticketOf, ticketTextOf } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
-import { idleCycles } from '../rules/github-quota.js';
+import { readSpacing } from '../rules/github-quota.js';
 import { intactRequest, readQuestion, readQuestions, recordContentLost, registerQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
 import { answerAuthorLabel, recoveryPrompt, type KnownContext } from '../rules/questions.js';
@@ -1835,29 +1835,16 @@ export function createDispatcher(deps: {
   const discoveriesPerTick = 4;
   /** The discovery pass, its GitHub requests counted as the publication's. */
   const attributedPublications = () => attributed(deps.access.github, 'publication', reconcilePublications);
-  /**
-   * Per Work, in memory: the outcome of its latest discovery, how many discoveries in a row repeated it and the passes still skipped before
-   * the next one. A Work waiting for a person or an external event is read less and less often; another outcome or a new basis reads at once.
-   */
-  const discoverySpacing = new Map<string, { outcome: string; unchanged: number; skip: number }>();
-  /** Whether this pass skips the Work's discovery; an explicit reevaluation is never held back. */
-  const spacedOut = (work: WorkRecord) => {
-    const spacing = discoverySpacing.get(work.work_id);
-    if (!spacing || spacing.skip <= 0 || work.publication?.reevaluation?.state === 'pending') return false;
-    spacing.skip--;
-    return true;
-  };
-  /** Whether the Work's own publication is read in this pass; a Work with nothing to discover forgets its spacing. */
+  /** Per Work: a Work whose discoveries keep ending the same waits for a person or an external event, and is read less and less often. */
+  const discoverySpacing = readSpacing();
+  /** Whether the Work's own publication is read in this pass (an explicit reevaluation is never held back); a Work with nothing to
+   * discover forgets its spacing. */
   const discoveryDue = (work: WorkRecord, step: ReturnType<typeof publicationStep>): step is Extract<typeof step, { kind: 'discover' }> => {
-    if (step.kind === 'none') discoverySpacing.delete(work.work_id);
-    return step.kind === 'discover' && !spacedOut(work);
+    if (step.kind === 'none') discoverySpacing.forget(work.work_id);
+    return step.kind === 'discover' && discoverySpacing.due(work.work_id, work.publication?.reevaluation?.state === 'pending');
   };
-  const spaceDiscovery = (work_id: string, decision: { outcome: string; reasons: readonly string[] }) => {
-    const outcome = `${decision.outcome}:${decision.reasons.join(',')}`;
-    const previous = discoverySpacing.get(work_id);
-    const unchanged = previous?.outcome === outcome ? previous.unchanged + 1 : 0;
-    discoverySpacing.set(work_id, { outcome, unchanged, skip: idleCycles(unchanged) });
-  };
+  const spaceDiscovery = (work_id: string, decision: { outcome: string; reasons: readonly string[] }) =>
+    discoverySpacing.read(work_id, `${decision.outcome}:${decision.reasons.join(',')}`);
   async function reconcilePublications() {
     let reads = 0;
     const listing = await deps.readWorks();
@@ -2126,7 +2113,7 @@ export function createDispatcher(deps: {
   async function reconcileOne(listed: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
     let step = publicationStep(listed);
     if (step.kind === 'evaluate') {
-      discoverySpacing.delete(listed.work_id);
+      discoverySpacing.forget(listed.work_id);
       const evaluated = await evaluatePublication(session, listed.work_id, step.basisExecutionId);
       if (evaluated === 'stale' || evaluated.state !== 'awaiting-discovery') {
         observe(listed.work_id, 'publication-evaluated', evaluated === 'stale' ? ['STALE'] : evaluated.reasons);
