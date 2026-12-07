@@ -44,7 +44,7 @@ export const bootDuration = { maxSeconds: 3600, rotationMarginSeconds: 600 };
  * new commits).
  */
 export const publishedGate =
-  (world: Remote): NonNullable<SandboxPort['preservationGate']> =>
+  (world: Remote): SandboxPort['preservationGate'] =>
   async ({ branch }) => {
     const refs = (world.refs ??= {});
     const tip = (refs[branch] ??= refs.main ?? world.main ?? 'b'.repeat(40));
@@ -54,16 +54,19 @@ export const publishedGate =
 export const lambdaConfiguration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory-test-absent', installation: 'factory-test' };
 /** The channel report of a Sandbox double: no tool channel dropped, so nothing was left unconfirmed. */
 export const emptyChannelReport = async (): Promise<ChannelReport> => ({ indeterminateEffects: [], unrecoverable: null });
+/** The Factory's checkpoint of a Sandbox double: the guest cannot be reached, so nothing is checkpointed and the gate's refusal stands. */
+export const unreachableCheckpoint: SandboxPort['checkpoint'] = async () => ({ status: 'unavailable', code: 'CHECKPOINT_CHANNEL_UNAVAILABLE' });
 /** The environment watch of a Sandbox double: the environment never ends on its own, so the watch answers `null` once it is aborted. */
 export const lastingEnvironment: SandboxPort['awaitEnvironmentEnd'] = ({ signal }) =>
   new Promise(resolve => (signal.aborted ? resolve(null) : signal.addEventListener('abort', () => resolve(null), { once: true })));
 /**
- * What every Sandbox double shares with the Lambda adapter, the only one (ADR 0017): its boot duration, a preservation gate, a channel
- * report that records nothing and an environment that lasts.
+ * What every Sandbox double shares with the Lambda adapter, the only one (ADR 0017): its boot duration, a preservation gate, a checkpoint,
+ * a channel report that records nothing and an environment that lasts.
  */
 export const lambdaSandbox = (world: Remote) => ({
   bootDuration,
   preservationGate: publishedGate(world),
+  checkpoint: unreachableCheckpoint,
   channelReport: emptyChannelReport,
   awaitEnvironmentEnd: lastingEnvironment,
 });
