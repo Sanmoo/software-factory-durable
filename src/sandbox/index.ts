@@ -49,7 +49,7 @@ export { lambdaBootSize, type LambdaProfile } from './lambda/profile.js';
 // to the guest: SSH over WebSocket in production (`createSshTransport`), an in-process guest in tests (`lambdaTransport`).
 import type { BootObservation } from './boot/life.js';
 export type { ObservationTimer } from './boot/life.js';
-// v2 ticket 05: the MVP role tools over a Lambda boot (`lambda/tools.ts`): the host binds each invocation to a role on the boot.
+// The role tools over a boot (`boot/tools.ts`): the host binds each invocation to a role on the boot.
 export type { BootEnvironmentEnd } from './boot/tools.js';
 export { environmentEndedCode } from './tool-binding.js';
 // v2 ticket 06: the Lambda boot owner (worker launch in the host process), the channel observations that replace the host reads of the
