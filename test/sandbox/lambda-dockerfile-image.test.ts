@@ -65,6 +65,7 @@ async function installation(t: TestContext) {
   const guests = lambdaGuestFake(fake);
   const clock = accountClock(fake);
   const sandbox = createSandbox({
+    adapter: 'lambda',
     root,
     lambdaService: fake.service,
     lambdaAgent: testGuestAgentSource,

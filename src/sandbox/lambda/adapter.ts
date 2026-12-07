@@ -84,7 +84,7 @@ type Observation = LifecycleObservation & { lifecycle?: LambdaObservation['lifec
 const neverHeld: ResourceRemoval[] = (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: 'absent' }));
 
 /** The environments of an adapter where a boot may still run: a boot record that has not ended. */
-export async function liveLambdaEnvironments(root: string, adapter: BootAdapter = 'lambda'): Promise<EnvironmentRef[]> {
+export async function liveLambdaEnvironments(root: string, adapter: BootAdapter): Promise<EnvironmentRef[]> {
   const live: EnvironmentRef[] = [];
   for (const environment of await listLambdaEnvironments(root, adapter))
     if ((await listLambdaBoots(root, environment, adapter)).some(record => record.phase !== 'ended')) live.push(environment);

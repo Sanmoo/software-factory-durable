@@ -88,7 +88,7 @@ export async function cleanupInstallationImages({
   const resources = installationResources(profile, identity.value.account);
   const works: { workId: string; imageArn: string }[] = [];
   try {
-    for (const environment of await listLambdaEnvironments(root)) {
+    for (const environment of await listLambdaEnvironments(root, 'lambda')) {
       const record = await readWorkImage(root, environment);
       if (record) works.push({ workId: record.workId, imageArn: record.imageArn });
     }

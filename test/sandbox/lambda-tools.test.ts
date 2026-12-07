@@ -77,7 +77,7 @@ async function activeBoot(t: TestContext) {
     const authority = new AbortController();
     const bound = await tools.bind({ endpoint: join(root, `t${(sockets += 1)}`), context, signal: authority.signal, records, ...policy });
     assert.equal(bound.status, 'bound', JSON.stringify(bound));
-    const client = createSandbox({ root, toolEndpoint: (bound as { endpoint: string }).endpoint });
+    const client = createSandbox({ adapter: 'lambda', root, toolEndpoint: (bound as { endpoint: string }).endpoint });
     let calls = 0;
     const call = (input: Record<string, unknown>, onData?: (data: Buffer) => void, signal?: AbortSignal): Promise<ReadResult> =>
       client.executeTool(context, { callId: `call-${(calls += 1)}`, ...input } as ToolCall, onData, signal);
@@ -325,14 +325,14 @@ test('a Builder command that outlives its timeout has its process group ended in
     guests.connections.filter(connection => connection.open),
     [],
   );
-  const steps = (await readLambdaChannelLog(root, environment, boot)).filter(entry => entry.kind === 'recovery');
+  const steps = (await readLambdaChannelLog(root, environment, boot, 'lambda')).filter(entry => entry.kind === 'recovery');
   assert.deepEqual(
     steps.map(step => step.kind === 'recovery' && [step.cause, step.action, step.outcome]),
     [['timeout', 'end-call', 'call-ended']],
   );
   // Not an uncertain effect of the boot: the end of the command is confirmed.
   assert.deepEqual(
-    (await readLambdaChannelLog(root, environment, boot)).filter(entry => entry.kind === 'effect'),
+    (await readLambdaChannelLog(root, environment, boot, 'lambda')).filter(entry => entry.kind === 'effect'),
     [],
   );
   const next = await builder.call({ name: 'bash', command: 'git status' }, () => {});
@@ -624,7 +624,7 @@ test('a channel drop with the MicroVM alive: the adapter reconnects with the boo
   assert.deepEqual([end!.user, end!.identityFile, end!.hostKey, end!.microvmId], [call!.user, call!.identityFile, call!.hostKey, call!.microvmId]);
   assert.equal(end!.hostKey, guest.hostKey);
   // The boot's record says what the one attempt met and how the end of the orphan answered.
-  const steps = (await readLambdaChannelLog(root, environment, boot)).filter(entry => entry.kind === 'recovery');
+  const steps = (await readLambdaChannelLog(root, environment, boot, 'lambda')).filter(entry => entry.kind === 'recovery');
   assert.deepEqual(
     steps.map(({ at: _at, call: _call, ...step }) => step),
     [{ kind: 'recovery', cause: 'drop', attempt: 1, condition: 'active', action: 'end-call', status: 'exited', exitCode: 0, outcome: 'call-ended' }],
@@ -731,7 +731,7 @@ test('reconnection that keeps failing with the MicroVM alive stops at its limit:
   );
   assert.equal(report.unrecoverable?.attempts, 5);
   // Each of the five attempts is in the boot's record, before the limit: the service said the environment lived, the connection was refused.
-  const log = await readLambdaChannelLog(root, environment, boot);
+  const log = await readLambdaChannelLog(root, environment, boot, 'lambda');
   assert.deepEqual(
     log.map(entry => entry.kind),
     ['recovery', 'recovery', 'recovery', 'recovery', 'recovery', 'unrecoverable', 'effect'],
@@ -788,7 +788,7 @@ test("an orphan the guest still reports alive is asked to end again; every attem
     guest.processes.map(process => process.state),
     ['killed'],
   );
-  const log = await readLambdaChannelLog(root, environment, boot);
+  const log = await readLambdaChannelLog(root, environment, boot, 'lambda');
   assert.deepEqual(
     log.flatMap(entry => (entry.kind === 'recovery' ? [[entry.attempt, entry.condition, entry.action, entry.status, entry.exitCode, entry.outcome]] : [])),
     [
@@ -821,7 +821,7 @@ test('a reconnection accepts only the host key pinned at the boot; a call that n
   assert.equal(consulted, 2);
   // A call that never started is run again, and the record says how each rerun ended (never what it printed).
   assert.deepEqual(
-    (await readLambdaChannelLog(root, environment, boot)).flatMap(entry =>
+    (await readLambdaChannelLog(root, environment, boot, 'lambda')).flatMap(entry =>
       entry.kind === 'recovery' ? [[entry.attempt, entry.action, entry.status, entry.code, entry.exitCode, entry.outcome]] : [],
     ),
     [

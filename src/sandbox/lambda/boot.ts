@@ -110,8 +110,8 @@ const instant = z.string().min(1);
 const bootRef = bootRecordFields.boot;
 const currentSchema = z.strictObject({ version: z.literal(1), environment: z.string(), boot: bootRef });
 
-const workDirectory = async (root: string, environment: string, adapter: BootAdapter = 'lambda') => join(await realpath(root), adapter, 'works', environment);
-const bootDirectory = async (root: string, environment: string, boot: string, adapter: BootAdapter = 'lambda') =>
+const workDirectory = async (root: string, environment: string, adapter: BootAdapter) => join(await realpath(root), adapter, 'works', environment);
+const bootDirectory = async (root: string, environment: string, boot: string, adapter: BootAdapter) =>
   join(await workDirectory(root, environment, adapter), 'boots', boot);
 const identityName = 'session_ed25519';
 const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
@@ -135,11 +135,11 @@ const saveRecord = async (root: string, adapter: BootAdapter, record: BootRecord
   writeJson(join(await bootDirectory(root, record.environment, record.boot, adapter), 'boot.json'), record);
 
 /** The record of one boot; `null` when this installation has none under that reference. An unreadable record throws (never guessed). */
-export async function readLambdaBoot<A extends BootAdapter = 'lambda'>(
+export async function readLambdaBoot<A extends BootAdapter>(
   root: string,
   environment: EnvironmentRef,
   boot: BootRef,
-  adapter: A = 'lambda' as A,
+  adapter: A,
 ): Promise<BootRecordOf[A] | null> {
   if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRef.safeParse(boot).success) return null;
   return readJson(
@@ -148,16 +148,12 @@ export async function readLambdaBoot<A extends BootAdapter = 'lambda'>(
   );
 }
 /** The latest boot of the environment (the one an observation without an explicit boot means); `null` when it never booted. */
-export async function currentLambdaBoot(root: string, environment: EnvironmentRef, adapter: BootAdapter = 'lambda'): Promise<BootRef | null> {
+export async function currentLambdaBoot(root: string, environment: EnvironmentRef, adapter: BootAdapter): Promise<BootRef | null> {
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return null;
   return ((await readJson(join(await workDirectory(root, environment, adapter), 'current.json'), currentSchema))?.boot ?? null) as BootRef | null;
 }
 /** Every boot recorded for the environment, oldest first: identity, reasons, size, start and end (V2-10; consumption is ticket 14). */
-export async function listLambdaBoots<A extends BootAdapter = 'lambda'>(
-  root: string,
-  environment: EnvironmentRef,
-  adapter: A = 'lambda' as A,
-): Promise<BootRecordOf[A][]> {
+export async function listLambdaBoots<A extends BootAdapter>(root: string, environment: EnvironmentRef, adapter: A): Promise<BootRecordOf[A][]> {
   let names: string[];
   try {
     names = await readdir(join(await workDirectory(root, environment, adapter), 'boots'));
@@ -172,7 +168,7 @@ export async function listLambdaBoots<A extends BootAdapter = 'lambda'>(
 }
 
 /** Ticket 15: every environment the adapter has host records for in this installation (an image record or boots). */
-export async function listLambdaEnvironments(root: string, adapter: BootAdapter = 'lambda'): Promise<EnvironmentRef[]> {
+export async function listLambdaEnvironments(root: string, adapter: BootAdapter): Promise<EnvironmentRef[]> {
   let names: string[];
   try {
     names = await readdir(join(await realpath(root), adapter, 'works'));
@@ -293,7 +289,7 @@ export async function previousLambdaArtifacts(
   root: string,
   environment: EnvironmentRef,
   boot: BootRef,
-  adapter: BootAdapter = 'lambda',
+  adapter: BootAdapter,
 ): Promise<{ from: BootRef | null; source: string | null; lost: BootRef[] } | null> {
   const earlier = (await listLambdaBoots(root, environment, adapter)).filter(record => record.boot !== boot && record.checkout).reverse();
   if (!earlier.length) return null;
@@ -758,19 +754,14 @@ export async function recordLambdaChannelEntry(
   environment: EnvironmentRef,
   boot: BootRef,
   entry: LambdaChannelEntry,
-  adapter: BootAdapter = 'lambda',
+  adapter: BootAdapter,
 ): Promise<void> {
   await appendFile(join(await bootDirectory(root, environment, boot, adapter), channelFile), `${JSON.stringify(channelEntrySchema.parse(entry))}\n`, {
     mode: 0o600,
   });
 }
 /** Every line of the boot's channel record, in order; empty when nothing was recorded. A line that cannot be read throws. */
-export async function readLambdaChannelLog(
-  root: string,
-  environment: EnvironmentRef,
-  boot: BootRef,
-  adapter: BootAdapter = 'lambda',
-): Promise<LambdaChannelEntry[]> {
+export async function readLambdaChannelLog(root: string, environment: EnvironmentRef, boot: BootRef, adapter: BootAdapter): Promise<LambdaChannelEntry[]> {
   if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRef.safeParse(boot).success) return [];
   let text: string;
   try {
@@ -785,12 +776,7 @@ export async function readLambdaChannelLog(
     .map(line => channelEntrySchema.parse(JSON.parse(line)));
 }
 /** The channel report of one boot; empty when nothing was recorded. A line that cannot be read throws: an uncertain effect is never dropped silently. */
-export async function readLambdaChannelReport(
-  root: string,
-  environment: EnvironmentRef,
-  boot: BootRef,
-  adapter: BootAdapter = 'lambda',
-): Promise<ChannelReport> {
+export async function readLambdaChannelReport(root: string, environment: EnvironmentRef, boot: BootRef, adapter: BootAdapter): Promise<ChannelReport> {
   const report: ChannelReport = { indeterminateEffects: [], unrecoverable: null };
   for (const entry of await readLambdaChannelLog(root, environment, boot, adapter)) {
     if (entry.kind === 'effect') {
@@ -802,7 +788,7 @@ export async function readLambdaChannelReport(
 }
 
 /** Whether `environment` belongs to the adapter in this installation (it has a recorded image or boots). */
-export async function isLambdaEnvironment(root: string, environment: EnvironmentRef, adapter: BootAdapter = 'lambda'): Promise<boolean> {
+export async function isLambdaEnvironment(root: string, environment: EnvironmentRef, adapter: BootAdapter): Promise<boolean> {
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return false;
   return stat(await workDirectory(root, environment, adapter)).then(
     () => true,

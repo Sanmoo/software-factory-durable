@@ -62,7 +62,7 @@ test('native Bash custom exec streams ordered protected UTF-8 fragments includin
   const sentinel = join(f.root, 'host-model-sentinel');
   await writeFile(sentinel, 'untouched', { mode: 0o600 });
   const updates: string[] = [];
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const result = await native.execute(
     'bash-call',
     { command: 'model command is data' },
@@ -100,7 +100,7 @@ test('native UTF-8/secret source literal fragments survive EVERY byte cut across
   });
   t.after(() => f.close());
   f.records.registerSecret(secret);
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   for (cut = 0; cut <= source.length; cut++) {
     const result = await native.execute(`cut-${cut}`, { command: "printf 'seg''redo'" }, undefined, undefined, {} as never);
     assert.equal((result.structuredContent as { output: string }).output, 'α █ π █', `cut ${cut}`);
@@ -133,7 +133,7 @@ test('native tail and 1MiB structured readFullOutput use REAL protected HOST spi
     if (previous === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = previous;
   });
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const result = await native.execute('spill', { command: 'output only' }, undefined, undefined, {} as never);
   const structured = result.structuredContent as { output: string; truncated: boolean; full_output_path: string; exit_code: number };
   assert.equal(structured.exit_code, 0);
@@ -182,7 +182,7 @@ for (const mode of ['null-exit', 'timeout', 'abort', 'callback-failure'] as cons
     });
     t.after(() => f.close());
     let critical = 0;
-    const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+    const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
       critical++;
     });
     await assert.rejects(
@@ -223,7 +223,7 @@ test('ticket 46: a timeout stays critical (no guest cessation exists) but the se
   const session = new AbortController();
   let critical = 0;
   const causes: unknown[] = [];
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), cause => {
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), cause => {
     critical++;
     causes.push(cause);
     session.abort();
@@ -256,7 +256,7 @@ test('a command that leaves a process in the background returns when its main pr
     },
   });
   t.after(() => f.close());
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const started = performance.now();
   const result = await native.execute('background', { command: 'sleep 60 & echo main output' }, undefined, undefined, {} as never);
   assert.ok(performance.now() - started < 10_000, `returned in ${Math.round(performance.now() - started)} ms`);
@@ -270,7 +270,7 @@ test('Bash role forging, stale phase/boot and administrative names cannot reach 
     },
   });
   t.after(() => f.close());
-  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const call = { name: 'bash' as const, command: 'denied', callId: 'deny' };
   for (const forged of [
     { ...context, role: 'standards' as const },
@@ -291,7 +291,7 @@ for (const role of ['standards', 'spec'] as const)
       },
     });
     t.after(() => f.close());
-    const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+    const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
     const call = { name: 'bash' as const, command: 'must not run', callId: 'role-deny' };
     assert.deepEqual(await sandbox.executeTool({ ...reviewer, role: 'builder' }, call), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
   });
@@ -337,7 +337,7 @@ test('a command that outlives its timeout and is confirmed ended answers an erro
   const observations: { code: string | null; exitCode: number | null }[] = [];
   const native = builderBash(
     context,
-    createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     cause => causes.push(cause ?? 'critical'),
     false,
     (_callId, observation) => observations.push({ code: observation.code, exitCode: observation.exitCode }),
@@ -361,7 +361,7 @@ test('a command that outlives its timeout and whose end is not confirmed still i
   const { f, guest } = await endingOwner(false);
   t.after(() => f.close());
   const causes: unknown[] = [];
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), cause => causes.push(cause));
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), cause => causes.push(cause));
   await assert.rejects(
     native.execute('hung', { command: 'npm test', timeout: 0.05 }, undefined, undefined, {} as never),
     /^Error: Command timed out after 0\.05 seconds \(effects unknown\)$/,
@@ -379,7 +379,7 @@ test('native Bash rejects invalid timeouts before guest execution', async t => {
     },
   });
   t.after(() => f.close());
-  const native = builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   for (const timeout of [0, -1, NaN, Infinity, 2147483.648]) {
     await assert.rejects(native.execute('bad-timeout', { command: 'anything', timeout }, undefined, undefined, {} as never), /Invalid timeout/);
   }

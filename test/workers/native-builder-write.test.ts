@@ -32,7 +32,7 @@ test('actual native write replaces both callbacks via owner Protocol/Records, wi
     },
   });
   t.after(() => f.close());
-  const native = builderWrite(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderWrite(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const result = await native.execute('new-file', { path: 'nested/new.txt', content: 'synthetic-secret' }, undefined, undefined, {
     cwd: '/workspace',
   } as never);
@@ -54,7 +54,7 @@ test('reviewer mutation, forged builder, stale phase and admin calls cannot reac
     },
   });
   t.after(() => f.close());
-  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const call = { name: 'write' as const, operation: 'mkdir' as const, path: '/workspace/dir', callId: 'deny' };
   assert.deepEqual(await sandbox.executeTool(reviewer, call), { status: 'failure', code: 'WRITE_ROLE_DENIED' });
   assert.deepEqual(await sandbox.executeTool(context, call), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
@@ -77,7 +77,7 @@ test('write limits and denied host sentinel precede mkdir; cancellation after mk
   t.after(() => f.close());
   const sentinel = join(f.root, 'host-sentinel');
   await writeFile(sentinel, 'untouched', { mode: 0o600 });
-  const native = builderWrite(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderWrite(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const execute = (path: string, content: string, signal?: AbortSignal) =>
     native.execute('guard', { path, content }, signal, undefined, { cwd: '/workspace' } as never);
   await assert.rejects(execute(sentinel, ''), /WRITE_PATH_DENIED/);
@@ -103,7 +103,7 @@ test('real protected intent/result persistence failure blocks dependent effects 
   });
   t.after(() => f.close());
   let critical = false;
-  const native = builderWrite(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+  const native = builderWrite(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
     critical = true;
   });
   corruptResult = true;
@@ -128,7 +128,7 @@ test('real protected intent/result persistence failure blocks dependent effects 
   );
   t.after(() => before.close());
   before.records.registerSecret('before-effect');
-  const projection = createSandbox({ root: before.root, toolEndpoint: before.owner.endpoint });
+  const projection = createSandbox({ adapter: 'lambda', root: before.root, toolEndpoint: before.owner.endpoint });
   assert.deepEqual(
     await projection.executeTool(
       { ...context, invocationId: 'before-effect' },
@@ -160,7 +160,7 @@ test('actual native per-path mutation queue holds in-flight overwrite and uses c
     release();
     await f.close();
   });
-  const native = builderWrite(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = builderWrite(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const execute = (id: string, content: string) => native.execute(id, { path: 'same.txt', content }, undefined, undefined, { cwd: '/workspace' } as never);
   const first = execute('first', 'first replacement');
   await started;

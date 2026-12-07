@@ -90,7 +90,7 @@ export function narratedAgents(input: {
   const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, relay, onHandoff = () => {}) => {
     const context = request.context;
     const receipt = { workId: context.workId, id: randomUUID() };
-    const sandbox = createSandbox({ root: input.root, toolEndpoint: endpoint });
+    const sandbox = createSandbox({ adapter: 'lambda', root: input.root, toolEndpoint: endpoint });
     let calls = 0;
     const call = (tool: Record<string, unknown>) => sandbox.executeTool(context, { callId: `call-${(calls += 1)}`, ...tool } as ToolCall, () => {}, signal);
     let delivered: ((directive: Record<string, unknown>) => void) | undefined;

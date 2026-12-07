@@ -40,7 +40,7 @@ test('owner mutation drains both pipes required by native ExecProcess.output wit
         },
       });
       t.after(() => f.close());
-      const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+      const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
       const call =
         operation === 'mkdir'
           ? { name: 'write' as const, operation, path: '/workspace', callId: 'pipes' }
@@ -65,7 +65,7 @@ test('guest write SOURCE guards existing FD authority before truncation and ENOE
     },
   });
   t.after(() => f.close());
-  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   assert.equal(
     (await sandbox.executeTool(context, { name: 'write', operation: 'create', path: '/workspace/new', content: '', callId: 'source' })).status,
     'success',

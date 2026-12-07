@@ -40,7 +40,7 @@ async function privateDirectory(path: string) {
 export async function lambdaOwnerEndpoint(
   root: string,
   context: Pick<WorkerLaunch['context'], 'workId' | 'environmentRef' | 'bootRef'>,
-  adapter: BootAdapter = 'lambda',
+  adapter: BootAdapter,
 ): Promise<string> {
   const record = await readLambdaBoot(root, context.environmentRef as EnvironmentRef, context.bootRef as BootRef, adapter);
   if (

@@ -16,7 +16,7 @@ export type LambdaImageBuildEntry = z.infer<typeof buildEntrySchema>;
 const ledgerPath = async (root: string, adapter: BootAdapter) => join(await realpath(root), adapter, 'image-builds.jsonl');
 
 /** Every recorded fact, oldest first; `null` when this installation never recorded a build. An unreadable line throws. */
-export async function readLambdaImageBuilds(root: string, adapter: BootAdapter = 'lambda'): Promise<LambdaImageBuildEntry[] | null> {
+export async function readLambdaImageBuilds(root: string, adapter: BootAdapter): Promise<LambdaImageBuildEntry[] | null> {
   let text: string;
   try {
     text = await readFile(await ledgerPath(root, adapter), 'utf8');
@@ -35,7 +35,7 @@ export async function readLambdaImageBuilds(root: string, adapter: BootAdapter =
  * and how the service settled it, seen by whichever Prepare read the image next. `settle` writes nothing when the key's last build is
  * already settled, so repeated Prepares of a reused image add nothing.
  */
-export async function recordLambdaImageBuild(root: string, entry: Omit<LambdaImageBuildEntry, 'version'>, adapter: BootAdapter = 'lambda'): Promise<void> {
+export async function recordLambdaImageBuild(root: string, entry: Omit<LambdaImageBuildEntry, 'version'>, adapter: BootAdapter): Promise<void> {
   if (entry.event !== 'requested') {
     const last = (await readLambdaImageBuilds(root, adapter))?.findLast(line => line.key === entry.key);
     if (last?.event !== 'requested') return;

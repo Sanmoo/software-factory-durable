@@ -104,7 +104,7 @@ async function run(t: { after(fn: () => Promise<void>): void }, pack: Id, paths:
       },
     },
     records: f.records,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
   });
   // No copyOutput: the pack is the ONLY Builder Read authority here.
   const result = await session.activate({ context, prompt: 'Read the skill.', signal: f.authority.signal, skillPack: pack });

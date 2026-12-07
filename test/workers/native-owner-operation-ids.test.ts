@@ -40,7 +40,7 @@ for (const [label, nativeId] of [
         },
       });
       t.after(() => f.close());
-      const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+      const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
       const ids: string[] = [];
       const projection: ToolProjection = {
         async executeTool(bound, call, onData, signal) {

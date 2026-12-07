@@ -105,7 +105,7 @@ test('#48: a session asks the provider for reasoning (the highest level its mode
       },
     },
     records: f.records,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
   });
   await session.activate({
     context: reviewer,

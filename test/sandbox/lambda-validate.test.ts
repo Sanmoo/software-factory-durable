@@ -19,10 +19,12 @@ async function validate(
 ) {
   const root = await mkdtemp(join(tmpdir(), 'factory-lambda-validate-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const report = await createSandbox({ root, lambdaService: fake.service, hostTool: async executable => hostTools.includes(executable) }).validate(
-    { ...configuration, ...extra },
-    { concurrency },
-  );
+  const report = await createSandbox({
+    adapter: 'lambda',
+    root,
+    lambdaService: fake.service,
+    hostTool: async executable => hostTools.includes(executable),
+  }).validate({ ...configuration, ...extra }, { concurrency });
   assert.deepEqual(await readdir(root), [], 'validate writes nothing under the installation (no credential, no cache)');
   const check = (id: string) => report.checks.find(item => item.id === id);
   return { report, check, blocked: report.checks.filter(item => item.status === 'blocked').map(item => item.id) };

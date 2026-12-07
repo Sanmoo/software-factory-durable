@@ -20,7 +20,7 @@ const absent = (path: string) =>
 test('Sandbox.remove rejects missing cleanup authorization before any resource effect', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-remove-'));
   try {
-    const sandbox = createSandbox({ root });
+    const sandbox = createSandbox({ adapter: 'lambda', root });
     assert.ok('remove' in sandbox && typeof sandbox.remove === 'function');
     assert.deepEqual(await sandbox.remove({ environment, cleanup: { confirmed: false } }), {
       status: 'failure',
@@ -76,7 +76,7 @@ test('#464: the Limpeza through every adapter removes the Work environment from 
   assert.equal((await lambda.stop()).cessationConfirmed, true);
   assert.equal(await absent(join(root, 'lambda', 'works', environment, 'image.json')), false, 'left behind until the Limpeza');
 
-  const result = await removeFromEveryAdapter([createSandbox({ root: other }), lambda.sandbox], { environment, cleanup });
+  const result = await removeFromEveryAdapter([createSandbox({ adapter: 'lambda', root: other }), lambda.sandbox], { environment, cleanup });
   assert.equal(result.status, 'success', JSON.stringify(result));
   // No host tree and no boot owner here, so no runtime directory: the removal is the image record.
   assert.ok(

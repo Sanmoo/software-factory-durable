@@ -116,7 +116,7 @@ export async function reconcileLambdaInstallation(
   if (!listed.ok) return unavailable(describe(listed.failure));
   const records: LambdaBootRecord[] = [];
   try {
-    for (const environment of await listLambdaEnvironments(root)) records.push(...(await listLambdaBoots(root, environment)));
+    for (const environment of await listLambdaEnvironments(root, 'lambda')) records.push(...(await listLambdaBoots(root, environment, 'lambda')));
   } catch {
     return unavailable('a boot record of this installation is unreadable');
   }

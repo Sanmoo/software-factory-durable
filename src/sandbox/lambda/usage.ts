@@ -45,10 +45,15 @@ export function lambdaBootUsage(record: LambdaBootRecord): BootUsage {
 
 /** Every boot recorded for the environment, oldest first. Boots of every Execution of the Work are here: the environment is the Work's. */
 export async function lambdaEnvironmentUsage(root: string, environment: EnvironmentRef): Promise<BootUsageReport> {
-  if (!/^env-[a-f0-9]{64}$/.test(environment) || !(await isLambdaEnvironment(root, environment)))
+  if (!/^env-[a-f0-9]{64}$/.test(environment) || !(await isLambdaEnvironment(root, environment, 'lambda')))
     return { status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' };
   try {
-    return { status: 'reported', name: lambdaSandboxName, unit: lambdaUsageUnit, boots: (await listLambdaBoots(root, environment)).map(lambdaBootUsage) };
+    return {
+      status: 'reported',
+      name: lambdaSandboxName,
+      unit: lambdaUsageUnit,
+      boots: (await listLambdaBoots(root, environment, 'lambda')).map(lambdaBootUsage),
+    };
   } catch {
     // An unreadable boot record is not an empty history.
     return { status: 'unavailable', code: 'BOOT_RECORDS_UNREADABLE' };

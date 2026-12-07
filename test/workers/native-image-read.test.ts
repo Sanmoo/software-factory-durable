@@ -38,7 +38,7 @@ test('explicit host image budget delivers real native PNG image block from compl
     { imageSourceMaxBytes: png.length },
   );
   t.after(() => f.close());
-  const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const result = await native.execute('image-read', { path: 'renamed.txt' });
   assert.ok(result.content.some(block => block.type === 'image' && block.mimeType === 'image/png'));
 });
@@ -71,7 +71,7 @@ for (const [name, source, mime] of [
       );
       t.after(() => f.close());
       let critical = false;
-      const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+      const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
         critical = true;
       });
       if (delta < 0) {
@@ -104,7 +104,7 @@ for (const [name, source, mime] of [
       { imageSourceMaxBytes: large.length },
     );
     t.after(() => f.close());
-    const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+    const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
     const capture = await sandbox.executeTool(context, { name: 'read', operation: 'capture', path: '/workspace/renamed.txt', callId: 'capture-image' });
     assert.ok(capture.status === 'success' && capture.format === 'raw');
     assert.equal(capture.imageSourceMaxBytes, large.length);
@@ -152,7 +152,7 @@ for (const [name, source, mime] of [
       },
     });
     t.after(() => f.close());
-    const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+    const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
     await assert.rejects(native.execute('no-budget', { path: 'renamed.txt', imageSourceMaxBytes: 1000000 } as never), /READ_BINARY_UNSUPPORTED/);
   });
 }
@@ -175,7 +175,7 @@ test('native image decode omission and native classifier rejection are failures,
     );
     t.after(() => f.close());
     let critical = false;
-    const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+    const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
       critical = true;
     });
     await assert.rejects(native.execute('bad-image', { path: 'bad.txt' }), /READ_IMAGE_UNAVAILABLE/);
@@ -216,7 +216,7 @@ for (const [name, source] of [
         try {
           f.records.registerSecret(secret);
           let critical = false;
-          const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+          const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
             critical = true;
           });
           await assert.rejects(native.execute('secret-image', { path: 'renamed.txt' }), /PROTECTED_READ_UNAVAILABLE/);
@@ -357,7 +357,11 @@ for (const [name, source, mime, role] of [
         }
         assert.equal(workerLaunchSchema.parse({ ...launch, imageSourceMaxBytes: image.length }).imageSourceMaxBytes, image.length);
         assert.equal(workerLaunchSchema.parse(launch).imageSourceMaxBytes, undefined);
-        const worker = createWorkerSession({ profile, records: f.records, sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }) });
+        const worker = createWorkerSession({
+          profile,
+          records: f.records,
+          sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+        });
         const result = await worker.activate({ context: reader, prompt: launch.prompt, signal: f.authority.signal });
         assert.equal(result.status, contaminated ? 'interrupted' : 'completed');
         assert.equal(requests, contaminated ? 1 : 2);
@@ -402,7 +406,7 @@ test('native auto-resize stays enabled and performs real PNG resize', async t =>
     { imageSourceMaxBytes: source.length },
   );
   t.after(() => f.close());
-  const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const result = await native.execute('resize', { path: 'wide.txt' });
   const block = result.content.find(block => block.type === 'image');
   assert.ok(block && block.type === 'image');
@@ -427,7 +431,7 @@ test('configured image budget retains file BOM and preserves UTF8/page/redaction
     { imageSourceMaxBytes: 1 },
   );
   t.after(() => f.close());
-  const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const result = await native.execute('unicode-text', { path: 'source.png' });
   assert.equal(result.content[0]?.type, 'text');
   assert.ok(JSON.stringify(result).includes('🔒ação\\n█\\nlast'));
@@ -449,7 +453,10 @@ test('configured image budget retains file BOM and preserves UTF8/page/redaction
     { imageSourceMaxBytes: 100000 },
   );
   t.after(() => big.close());
-  const bigRead = reviewerRead({ ...context, invocationId: 'large-text' }, createSandbox({ root: big.root, toolEndpoint: big.owner.endpoint }));
+  const bigRead = reviewerRead(
+    { ...context, invocationId: 'large-text' },
+    createSandbox({ adapter: 'lambda', root: big.root, toolEndpoint: big.owner.endpoint }),
+  );
   await assert.rejects(bigRead.execute('text-fallback', { path: 'big.txt', offset: 1.5 }), /READ_BUFFER_LIMIT/);
 });
 
@@ -479,7 +486,7 @@ for (const mode of ['nonzero', 'stream-error', 'rotation', 'revocation'] as cons
       if (mode === 'revocation') f.authority.abort();
     };
     let critical = false;
-    const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+    const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
       critical = true;
     });
     await assert.rejects(native.execute('failed-raw', { path: 'source.txt' }), /PROTECTED_READ_UNAVAILABLE|STALE_TOOL_CONTEXT|TOOL_CHANNEL_CLOSED/);

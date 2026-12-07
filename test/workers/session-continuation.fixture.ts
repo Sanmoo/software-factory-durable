@@ -74,7 +74,7 @@ export async function askBuilder(t: TestContext, paths: { directory: string; pro
   const session = createWorkerSession({
     profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
     records,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     questions: { send: async () => ({ status: 'recorded' }), containsSecret: text => containsSecret(text, ['synthetic-secret', 'synthetic-key']) },
   });
   const result = await session.activate({ context, prompt: 'Implement the Ticket.', signal: f.authority.signal, skillPack: 'factory-skills-v4' });

@@ -96,7 +96,12 @@ export async function offlineSession(
       ],
     },
   };
-  const worker = createWorkerSession({ ...options, profile, records, sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }) });
+  const worker = createWorkerSession({
+    ...options,
+    profile,
+    records,
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+  });
   return {
     directory,
     recordsRoot,

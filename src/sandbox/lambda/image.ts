@@ -106,9 +106,8 @@ const verificationSchema = z.strictObject({
 });
 export type Verification = z.infer<typeof verificationSchema>;
 /** `adapter`: the directory of the adapter whose images the key names. */
-export const verificationPath = async (root: string, key: string, adapter = 'lambda') =>
-  join(await realpath(root), adapter, 'images', key, 'verification.json');
-export async function readVerification(root: string, key: string, adapter = 'lambda'): Promise<Verification | null> {
+export const verificationPath = async (root: string, key: string, adapter: string) => join(await realpath(root), adapter, 'images', key, 'verification.json');
+export async function readVerification(root: string, key: string, adapter: string): Promise<Verification | null> {
   try {
     return verificationSchema.parse(JSON.parse(await readFile(await verificationPath(root, key, adapter), 'utf8')));
   } catch {
@@ -338,11 +337,11 @@ export async function prepareLambdaImage({
 
   // The ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build.
   const ledger = (event: 'requested' | 'created' | 'failed') =>
-    recordLambdaImageBuild(root, { at: new Date(now()).toISOString(), event, key, name, workId }).catch(() => {});
+    recordLambdaImageBuild(root, { at: new Date(now()).toISOString(), event, key, name, workId }, 'lambda').catch(() => {});
   /** Uploads the artifact and asks for ONE build. `conflict`: another Prepare created the image meanwhile, which is then simply read. */
   const build = async (): Promise<PrepareResult | null> => {
     // What was verified of an earlier image of this key says nothing about the one built now.
-    await rm(await verificationPath(root, key), { force: true });
+    await rm(await verificationPath(root, key, 'lambda'), { force: true });
     const uploaded = await service.putBuildArtifact({ bucket: resources.artifactBucket, key: `${name}.zip`, body: artifact, tags });
     if (!uploaded.ok) return unreachable('uploading the build artifact', uploaded.failure);
     const created = await service.createImage({
@@ -375,7 +374,7 @@ export async function prepareLambdaImage({
   };
   /** The verification of a CREATED image: the one recorded for its key, or a new verification boot. */
   const verified = async (image: LambdaImage): Promise<Verification | PrepareResult> => {
-    const known = await readVerification(root, key);
+    const known = await readVerification(root, key, 'lambda');
     if (known) return known;
     if (!transport || !clock) return incomplete('No guest transport is composed to verify the Environment contract of the image.');
     const report = await verifyContract({ service, transport, clock, imageArn, tags });
@@ -383,7 +382,7 @@ export async function prepareLambdaImage({
     const log = await service.buildLog(`/aws/lambda-microvms/${image.name}`);
     const verification: Verification = { version: 1, key, ...report, ...builtDigests(log.ok ? log.value : []) };
     try {
-      await writeRecord(await verificationPath(root, key), verification);
+      await writeRecord(await verificationPath(root, key, 'lambda'), verification);
     } catch {
       return incomplete('the image was verified but its record could not be written');
     }

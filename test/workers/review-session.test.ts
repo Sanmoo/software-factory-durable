@@ -148,7 +148,11 @@ async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: (
   await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
   return {
     f,
-    session: createWorkerSession({ profile: profile(directory), records: f.records, sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }) }),
+    session: createWorkerSession({
+      profile: profile(directory),
+      records: f.records,
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+    }),
   };
 }
 
@@ -420,7 +424,7 @@ test(
     const session = createWorkerSession({
       profile: profile(directory),
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
       async onHandoff(event) {
         events.push(event);
         // While suspended: no further provider turn and no model command reached the guest.

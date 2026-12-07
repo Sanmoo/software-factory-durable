@@ -241,7 +241,7 @@ test(
     const session = createWorkerSession({
       profile: profile(directory),
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
       async onHandoff(event) {
         events.push(event);
         return directives.shift()!;
@@ -332,7 +332,7 @@ test(
     const session = createWorkerSession({
       profile: profile(directory),
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
       async onHandoff(event) {
         events.push(event);
         return { kind: 'review-results', round: event.round, prompt: 'x', end: true };
@@ -376,7 +376,7 @@ test('ticket 12 compatibility: without a rounds policy there is one round, no de
   const session = createWorkerSession({
     profile: profile(directory),
     records: f.records,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     async onHandoff(event) {
       events.push(event);
       return { kind: 'review-results', round: 1, prompt: 'results' };

@@ -42,6 +42,7 @@ async function installation(t: TestContext, wait: { maxSeconds?: number } = {}, 
   /** The fake clock: waiting for a build only moves the account's time (never a real sleep). */
   const clock = accountClock(fake);
   const sandbox = createSandbox({
+    adapter: 'lambda',
     root,
     lambdaService: fake.service,
     lambdaAgent: agent,

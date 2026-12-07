@@ -43,7 +43,7 @@ for (const range of [{}, { offset: 1, limit: 2 }, { offset: 2, limit: 1 }, { off
     // Only already-filtered text is materialized for upstream's default ops oracle.
     await writeFile(join(f.root, 'source.txt'), text.replace(secret, '█'));
     const expected = await createReadTool(f.root).execute('oracle', { path: 'source.txt', ...range });
-    const actual = await reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint })).execute('protected', {
+    const actual = await reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint })).execute('protected', {
       path: 'source.txt',
       ...range,
     });
