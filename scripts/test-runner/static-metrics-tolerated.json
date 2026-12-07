@@ -23,7 +23,7 @@
     {
       "file": "src/code-repository/index.ts",
       "function": "createCodeRepository > findPublication",
-      "complexity": 23,
+      "complexity": 18,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27. Baixou para 23 com os candidatos por branch e a validação da correlação em `publication-facts.ts`."
     },
     {

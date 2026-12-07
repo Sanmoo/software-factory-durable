@@ -63,6 +63,8 @@ export type PublicationCorrelation = {
   /** Review HIGH: also list the push activity of the FIRST known branch and compare each of these tips, and every tip that activity
    * reports, with its current tip (ancestry + files changed since). */
   preserve?: string[];
+  /** Also list the push activity of the FIRST known branch, alone: none of the comparisons `preserve` makes. */
+  activity?: boolean;
   /** With `refs`: also list the push activity of each ref whose tip differs from this snapshot, other than the known branches (bounded:
    * 16 refs, in name order; a ref beyond the bound is absent). Who moved a ref is a fact; Control decides. */
   refsSince?: Record<string, string>;
@@ -255,6 +257,24 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
   /** The push activity of one ref (`refs/heads/x`): its newest page only, 100 entries; a full page = truncated (a busy trunk has more). */
+  /**
+   * The push activity of the FIRST known branch (`preserve` or `activity`) and, with `preserve`, the comparison of each preserved tip and
+   * every tip that activity reports with the branch's present tip.
+   */
+  async function firstBranchActivity(
+    repo: GitHubScope,
+    correlation: PublicationCorrelation,
+    first: BranchRef | undefined,
+  ): Promise<{ activity?: BranchActivity; ancestry?: Record<string, BranchComparison> }> {
+    const branch = correlation.knownBranches[0];
+    if ((!correlation.preserve && !correlation.activity) || branch === undefined) return {};
+    const activity = await activityOf(repo, `refs/heads/${branch}`);
+    if (!correlation.preserve || first?.state !== 'present') return { activity };
+    const ancestry: Record<string, BranchComparison> = {};
+    // Bounded: at most 16 comparisons; a tip beyond the bound is absent (unknown to Control, never assumed preserved).
+    for (const tip of preservedTips(correlation.preserve, activity, first.sha).slice(0, 16)) ancestry[tip] = await compare(repo, tip, first.sha);
+    return { activity, ancestry };
+  }
   async function activityOf(repo: GitHubScope, ref: string): Promise<BranchActivity> {
     const entry = z.object({
       before: z.string().regex(/^[0-9a-f]{40}$/),
@@ -415,17 +435,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
       const first = correlation.knownBranches[0] !== undefined ? branches[correlation.knownBranches[0]] : undefined;
       const compared = comparedTips(correlation.compareFrom, first);
       const comparison = compared ? await compare(repo, compared.from, compared.to) : undefined;
-      let activity: BranchActivity | undefined;
-      let ancestry: Record<string, BranchComparison> | undefined;
-      if (correlation.preserve && correlation.knownBranches[0] !== undefined) {
-        activity = await activityOf(repo, `refs/heads/${correlation.knownBranches[0]}`);
-        if (first?.state === 'present') {
-          const tips = preservedTips(correlation.preserve, activity, first.sha);
-          ancestry = {};
-          // Bounded: at most 16 comparisons; a tip beyond the bound is absent (unknown to Control, never assumed preserved).
-          for (const tip of tips.slice(0, 16)) ancestry[tip] = await compare(repo, tip, first.sha);
-        }
-      }
+      const { activity, ancestry } = await firstBranchActivity(repo, correlation, first);
       const baseProtection = correlation.base !== undefined ? await protection(repo, correlation.base) : undefined;
       return {
         kind: 'observed',
