@@ -1,4 +1,4 @@
-import { guestFake } from './lambda-guest-fake.js';
+import { guestFake, type FakeGuestHost } from './lambda-guest-fake.js';
 import type { daytonaAccountFake } from './daytona-service-fake.js';
 
 /** The host of a preview URL the fake organization issues for a port of a Sandbox. */
@@ -11,8 +11,13 @@ const previewHost = (port: number, id: string) => `${port}-${id}.preview.daytona
  * Factory builds has the agent as its command.
  */
 export function daytonaGuestFake(fake: ReturnType<typeof daytonaAccountFake>) {
+  return guestFake(daytonaGuestHost(fake));
+}
+
+/** The Sandboxes of the fake Daytona organization as the guest fake's host. */
+export function daytonaGuestHost(fake: ReturnType<typeof daytonaAccountFake>): FakeGuestHost {
   const sandboxOf = (endpoint: string) => fake.account.sandboxes.find(sandbox => endpoint.endsWith(`-${sandbox.id}.preview.daytona.test`));
-  return guestFake({
+  return {
     machine(endpoint) {
       const sandbox = sandboxOf(endpoint);
       return sandbox
@@ -37,5 +42,5 @@ export function daytonaGuestFake(fake: ReturnType<typeof daytonaAccountFake>) {
     },
     now: () => fake.account.clock.now,
     settle: () => fake.settle(),
-  });
+  };
 }

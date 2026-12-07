@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdir } from 'node:fs/promises';
+import { access, mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
@@ -9,7 +9,7 @@ import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
-import { daytonaWorld, effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
+import { combinedWorld, daytonaWorld, effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
@@ -119,6 +119,8 @@ export class FactoryWorld {
   private claudeCodeReviewers = false;
   /** The installation's Sandboxes are on Daytona instead of Lambda. */
   private onDaytona = false;
+  /** The installation combines the `lambda` and `daytona` adapters, one Slot each, instead of the `lambda` one alone. */
+  private combined = false;
   /** What the scenario's repository changes from the default world's: its correction limit, its Execution timeout. */
   private readonly repository: RepositoryChange = {};
   /**
@@ -201,6 +203,13 @@ export class FactoryWorld {
     this.onDaytona = true;
   }
 
+  /** The installation has one Slot on `lambda` and one on `daytona`, in that order, before the factory starts. */
+  combinesAdapters() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.combined = true;
+    this.slots = 1;
+  }
+
   /** The installation's capacity, before the factory starts. */
   singleSlot() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
@@ -261,7 +270,7 @@ export class FactoryWorld {
       const { fake } = daytona;
       return { ...daytona, liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id, machineDies: fake.deleteFromOutside };
     }
-    const lambda = await lambdaWorld(this, input);
+    const lambda = await (this.combined ? combinedWorld : lambdaWorld)(this, input);
     const { fake } = lambda;
     return {
       ...lambda,
@@ -387,17 +396,59 @@ export class FactoryWorld {
   }
 
   /**
-   * The Builder's Sandbox dies (its MicroVM ends in the AWS account, or its Sandbox is deleted from the Daytona organization), and the
-   * factory learns it by its usual observation. The id of the Execution it ran.
+   * The Builder's Sandbox dies (of the Ticket `name`'s Work; without a name, the scenario's only Work): its MicroVM ends in the AWS account,
+   * or its Sandbox is deleted from the Daytona organization, and the factory learns it by its usual observation. The id of the Execution it ran.
    */
-  async sandboxDies(): Promise<string> {
-    const { liveMachine, machineDies, watch } = await this.factory();
-    const executionId = (await this.works())[0]?.execution?.executionId;
-    const machine = liveMachine();
-    if (!executionId || !machine) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
-    machineDies(machine);
-    await watch.expire();
-    return executionId;
+  async sandboxDies(name?: string): Promise<string> {
+    const started = await this.factory();
+    // The Builder works once the Execution's start is confirmed: its boot runs.
+    const execution = await this.until(
+      () => `a CLI não mostra a Execução do Trabalho${name === undefined ? '' : ` do Ticket "${name}"`} começada`,
+      async () => {
+        const works = await this.works();
+        const work = name === undefined ? works[0] : works.find(item => item.ticket.number === this.ticketNumber(name));
+        return work?.execution?.start ? work.execution : undefined;
+      },
+    );
+    if (execution?.adapter === 'daytona' && 'daytona' in started) {
+      const sandbox = started.daytona.account.sandboxes.find(
+        item => item.labels['software-factory-boot'] === execution.dispatch.boot && item.state !== 'destroyed',
+      );
+      if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do daytona');
+      started.daytona.deleteFromOutside(sandbox.id);
+    } else {
+      // The live machine is the Builder's: the installation has one adapter, or one Work alone on lambda.
+      const machine = started.liveMachine();
+      if (!machine) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
+      started.machineDies(machine);
+    }
+    // Each live boot's watch observes once: the dead one's among them.
+    for (let watching = started.watch.pending(); watching > 0; watching -= 1) await started.watch.expire();
+    return execution.executionId;
+  }
+
+  /** The branch the checkout of the live Sandbox of the Execution's boot holds: its Daytona Sandbox, or the live MicroVM (null: none). */
+  async checkoutBranch(execution: { adapter?: string | undefined; dispatch: { boot: string | null } }): Promise<string | null> {
+    const started = await this.factory();
+    const machine =
+      execution.adapter === 'daytona' && 'daytona' in started
+        ? started.daytona.account.sandboxes.find(item => item.labels['software-factory-boot'] === execution.dispatch.boot && item.state === 'started')?.id
+        : started.liveMachine();
+    return (machine && started.guests.guestOf(machine)?.repository?.branch) ?? null;
+  }
+
+  /** The adapters, in the configuration's order, whose own records mark `environment` removed by the Limpeza. */
+  async removedFrom(environment: string): Promise<string[]> {
+    const { world } = await this.factory();
+    const marked = await Promise.all(
+      ['lambda', 'daytona'].map(adapter =>
+        access(join(world.root, adapter, 'works', environment, 'removal.json')).then(
+          () => [adapter],
+          () => [],
+        ),
+      ),
+    );
+    return marked.flat();
   }
 
   /** The commit the checkout of the Builder's live Sandbox holds: the one its boot started from, until the Builder commits. */
@@ -851,10 +902,12 @@ export class FactoryWorld {
     });
   }
 
-  async developerMerges() {
+  /** The developer merges the PR of the Ticket `name` (the one whose body closes it); without a name, the world's first PR. */
+  async developerMerges(name?: string) {
     const { world } = await this.factory();
+    const closes = name === undefined ? undefined : `Closes #${this.ticketNumber(name)}`;
     await world.update(state => {
-      const own = state.pulls[0]!;
+      const own = closes === undefined ? state.pulls[0]! : state.pulls.find(pull => pull.body?.includes(closes))!;
       own.state = 'closed';
       own.merged_at = new Date().toISOString();
       // GitHub closes, as completed, the Ticket the PR's closing keyword names.

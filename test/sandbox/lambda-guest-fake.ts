@@ -238,7 +238,7 @@ export type FakeGuestHost = {
 };
 
 /** The MicroVMs of the fake AWS account as the guest fake's host; the agent is the command of the image's build artifact. */
-function lambdaGuestHost(fake: ReturnType<typeof lambdaAccountFake>): FakeGuestHost {
+export function lambdaGuestHost(fake: ReturnType<typeof lambdaAccountFake>): FakeGuestHost {
   /** The build artifact of the image a MicroVM runs. */
   const artifactOf = (imageArn: string | undefined) => {
     const image = fake.account.images.find(candidate => candidate.imageArn === imageArn);

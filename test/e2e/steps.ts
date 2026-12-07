@@ -21,6 +21,8 @@ type TriageRequestShown = NonNullable<Awaited<ReturnType<FactoryWorld['triageReq
 /** How each term reads: one condition per term, over a Work of `factory list`, a Triage request of `factory triage` or a comment on the Ticket. */
 export const terms = {
   'em execução': (work: ListedWork) => work.result === 'open' && work.phase.code === 'executing',
+  // The Sandbox adapter the Work's current Execution runs on.
+  'em execução no': (work: ListedWork, adapter: string) => terms['em execução'](work) && work.execution?.adapter === adapter,
   'Pronto para revisão humana': (work: ListedWork) => work.result === 'open' && work.phase.code === 'awaiting-human',
   Entregue: (work: ListedWork) => work.result === 'delivered',
   Cancelado: (work: ListedWork) => work.result === 'cancelled',
@@ -379,6 +381,9 @@ Given('um Ticket {string} no GitHub, com o Ticket {string} como Dependência', f
 Given('uma fábrica com um único Slot', function (this: FactoryWorld) {
   this.singleSlot();
 });
+Given('uma fábrica com um Slot no lambda e um Slot no daytona', function (this: FactoryWorld) {
+  this.combinesAdapters();
+});
 Given('um repositório cuja Ticket source é um projeto do Jira', function (this: FactoryWorld) {
   this.ticketInJira();
 });
@@ -441,6 +446,9 @@ When('o desenvolvedor reabre o Ticket', function (this: FactoryWorld) {
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
   return this.developerMerges();
 });
+When('o desenvolvedor faz o merge do PR do Ticket {string}', function (this: FactoryWorld, name: string) {
+  return this.developerMerges(name);
+});
 When('outra pessoa fecha o PR sem merge', function (this: FactoryWorld) {
   return this.otherPersonClosesPullRequest();
 });
@@ -486,6 +494,33 @@ const lost = new WeakMap<FactoryWorld, string>();
 When('o Sandbox do Builder morre', async function (this: FactoryWorld) {
   lost.set(this, await this.sandboxDies());
 });
+When('o Sandbox do Builder do Ticket {string} morre', async function (this: FactoryWorld, name: string) {
+  lost.set(this, await this.sandboxDies(name));
+});
+/**
+ * The Recovery of the Ticket `name`'s Work as the CLI shows it: its new Execution runs on `adapter`, after the one whose Sandbox died ran on
+ * `previous`. The persisted wait before the Recovery passes at once: the calendar jumps past it once, never with each polling cycle.
+ */
+async function recoveryShown(world: FactoryWorld, name: string, adapter: string, previous: string) {
+  const { session } = await world.factory();
+  let jumped = false;
+  const recovery = await shown(
+    world,
+    `com a Recuperação em execução no ${adapter}, depois da Execução perdida no ${previous}`,
+    work => {
+      if (!jumped && work.pendingRecovery?.waitSeconds !== undefined) {
+        session.calendar += work.pendingRecovery.waitSeconds * 1000;
+        jumped = true;
+      }
+      const lostOn = work.previousExecutions.find(execution => execution.executionId === lost.get(world))?.adapter;
+      return terms['em execução no'](work, adapter) && terms['uma recuperação gasta'](work) && lostOn === previous && Boolean(work.execution!.start);
+    },
+    name,
+  );
+  // The Recovery starts from the Work's branch, whichever adapter it runs on.
+  const branch = await world.checkoutBranch(recovery.execution!);
+  assert.ok(branch !== null && branch === recovery.branch, `o checkout da Recuperação não parte da branch do Trabalho: ${branch}`);
+}
 When('o Builder é interrompido com trabalho não confirmado no repositório e o Sandbox continua vivo', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderInterruptedWithUncommittedWork(this.until.bind(this));
 });
@@ -595,6 +630,26 @@ Then('a CLI mostra um Trabalho em execução para o card', function (this: Facto
 });
 Then('a CLI mostra um Trabalho em execução para o Ticket {string}', function (this: FactoryWorld, name: string) {
   return showsExecuting(this, name);
+});
+Then('a CLI mostra o Trabalho do Ticket {string} em execução no {word}', function (this: FactoryWorld, name: string, adapter: string) {
+  return shown(this, `em execução no ${adapter}`, work => terms['em execução no'](work, adapter), name);
+});
+Then(
+  /^a CLI mostra a Recuperação do Trabalho do Ticket "([^"]+)" em execução no (\w+), sem Migração$/,
+  function (this: FactoryWorld, name: string, adapter: string) {
+    return recoveryShown(this, name, adapter, adapter);
+  },
+);
+Then(
+  /^a CLI mostra a Recuperação do Trabalho do Ticket "([^"]+)" em execução no (\w+), migrada do (\w+)$/,
+  function (this: FactoryWorld, name: string, adapter: string, previous: string) {
+    return recoveryShown(this, name, adapter, previous);
+  },
+);
+Then('a CLI mostra a limpeza do Trabalho do Ticket {string} concluída no lambda e no daytona', async function (this: FactoryWorld, name: string) {
+  const work = await shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
+  // The Limpeza leaves its mark in the records of each adapter it removed the Work's environment from.
+  assert.deepEqual(await this.removedFrom(work.execution!.dispatch.environment!), ['lambda', 'daytona'], 'a limpeza não passou pelos dois adapters');
 });
 Then('a CLI mostra o Trabalho do Ticket {string} como Pronto para revisão humana', function (this: FactoryWorld, name: string) {
   return showsReady(this, name);
@@ -1151,8 +1206,12 @@ After(async function (this: FactoryWorld, { pickle }) {
     if (!this.running) return;
     if (!this.stopped) await this.settle();
     const waiting = (await this.factory()).agents.waiting();
-    const working = pickle.steps.at(-1)?.text.startsWith('a CLI mostra um Trabalho em execução') === true;
-    if (working && waiting.includes('o Builder')) waiting.splice(waiting.indexOf('o Builder'), 1);
+    // A scenario that ends showing Works in execution leaves the Builder of each one at work.
+    const working = /^a CLI mostra (um Trabalho|o Trabalho do Ticket "[^"]+"|a Recuperação do Trabalho do Ticket "[^"]+") em execução/.test(
+      pickle.steps.at(-1)?.text ?? '',
+    );
+    const executing = working ? (await this.works()).filter(terms['em execução']).length : 0;
+    for (let builder = 0; builder < executing && waiting.includes('o Builder'); builder += 1) waiting.splice(waiting.indexOf('o Builder'), 1);
     assert.deepEqual(waiting, [], `o cenário terminou com chamadas sem resposta: ${waiting.join(', ')}`);
     assert.deepEqual((await this.factory()).agents.failures(), [], 'um ato de agente falhou depois do seu passo');
   } finally {
