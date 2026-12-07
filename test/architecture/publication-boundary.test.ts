@@ -115,8 +115,17 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     [' push --quiet --force -- "$FACTORY_MARKER_REMOTE" "$head:$FACTORY_MARKER_REF"'],
   );
   assert.match(marker, /if \(!lostMarkerPattern\.test\(ref\)/);
+  // The Factory's own checkpoint is the other fixed program that pushes, from the guest: the HEAD it committed to the Work branch, leased
+  // as the correction push is, with neither the program nor its parameters chosen by the agent.
+  const checkpoint = files.find(item => item.path === 'src/sandbox/lambda/checkpoint.ts')!.text;
+  assert.deepEqual(
+    [...checkpoint.matchAll(/ push --[^\n]*?-- /g)].map(match => match[0]),
+    [' push --quiet ${leased}-- '],
+  );
   for (const file of files.filter(
-    item => /^src\/(workers|sandbox|platform)\//.test(item.path) && !['src/workers/push-policy.ts', 'src/sandbox/lambda/loss-marker.ts'].includes(item.path),
+    item =>
+      /^src\/(workers|sandbox|platform)\//.test(item.path) &&
+      !['src/workers/push-policy.ts', 'src/sandbox/lambda/loss-marker.ts', 'src/sandbox/lambda/checkpoint.ts'].includes(item.path),
   )) {
     assert.doesNotMatch(file.text, /registrar_efeito|register_effect|git push|gh pr create|pr create/, file.path);
   }
