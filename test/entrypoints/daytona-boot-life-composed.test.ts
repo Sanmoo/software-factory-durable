@@ -153,14 +153,14 @@ test('on Daytona, a Sandbox that is started, in between or unreadable ends nothi
   assert.deepEqual(await at.running, { kind: 'clean' });
 });
 
-/** How a Sandbox ends without the Factory asking, and whether the Factory deletes it before it confirms the end. */
+/** How a Sandbox ends without the Factory asking, and whether the Factory deletes it before it confirms the end (never one Daytona is removing). */
 const unasked = [
   {
     label: 'deleted from outside (Daytona no longer finds it)',
     end: (fake: { deleteFromOutside(id: string): void }, id: string) => fake.deleteFromOutside(id),
     deletes: 0,
   },
-  { label: 'being destroyed', state: 'destroying', deletes: 1 },
+  { label: 'being destroyed', state: 'destroying', deletes: 0 },
   { label: 'stopped', state: 'stopped', deletes: 1 },
   { label: 'in error', state: 'error', deletes: 1 },
 ] as const;
@@ -170,7 +170,7 @@ for (const how of unasked)
     const at = await builderAtWork(t);
     const { fake, sandbox, watch } = at;
     if ('end' in how) how.end(fake, sandbox.id);
-    else sandbox.state = how.state;
+    else Object.assign(sandbox, { state: how.state, changedAt: fake.account.clock.now });
     await watch.expire();
     const executionOf = (value: WorkView | undefined) => executionsOf(value).find(item => item.executionId === at.first.executionId);
     const lost = await at.settle('loss recorded', value => value?.losses?.length === 1 && executionOf(value)?.slot.held === false);
@@ -183,7 +183,7 @@ for (const how of unasked)
       ended.indeterminateEffects?.map(effect => [effect.tool, effect.description, effect.outcome]),
       [['bash', 'mvn deploy', 'environment-ended']],
     );
-    // The Factory deleted what still existed before it confirmed the end; Daytona no longer has the Sandbox.
+    // The Factory deleted what still existed and Daytona was not removing, before it confirmed the end; Daytona no longer has the Sandbox.
     assert.deepEqual([sandbox.state, at.deletes()], ['destroyed', how.deletes]);
     const record = JSON.parse(
       await readFile(join(at.world.root, 'daytona', 'works', at.first.dispatch.environment!, 'boots', at.first.dispatch.boot!, 'boot.json'), 'utf8'),

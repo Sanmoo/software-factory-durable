@@ -39,10 +39,11 @@ export type BootAdapter = 'lambda' | 'daytona';
 /**
  * What the adapter's service says of the machine of one boot. `condition` is what the boot life decides on: `running`; `pending` (the
  * service is bringing it up and counts it alive); `transition` (anything in between); `ending` (its end is under way); `ended` (it no longer
- * exists); `failed` (it exists but will never run again, so the Factory ends it). `state` is the service's own word.
+ * exists); `failed` (it exists but will never run again, so the Factory ends it); `removing` (the service is removing it on its own: it
+ * will never run again and the Factory asks nothing, only waits until it no longer exists). `state` is the service's own word.
  */
 export type BootMachineView = {
-  condition: 'running' | 'pending' | 'transition' | 'ending' | 'ended' | 'failed';
+  condition: 'running' | 'pending' | 'transition' | 'ending' | 'ended' | 'failed' | 'removing';
   state: string;
   stateReason?: string;
   /** ISO instants as the service gave them. */ startedAt?: string;
@@ -279,8 +280,12 @@ export function serviceSeconds(startedAt: string | undefined, terminatedAt: stri
 /**
  * Asks the end of a machine and confirms it ONLY when a later read says it no longer exists. Not seen within the wait: NOT confirmed.
  */
-async function endAndConfirm(machine: BootMachine, clock: LambdaBootClock): Promise<{ confirmed: true; view: BootMachineView } | { confirmed: false }> {
-  await machine.end();
+async function endAndConfirm(
+  machine: BootMachine,
+  clock: LambdaBootClock,
+  ask = true,
+): Promise<{ confirmed: true; view: BootMachineView } | { confirmed: false }> {
+  if (ask) await machine.end();
   const deadline = clock.now() + lambdaBootWaits.cessationSeconds * 1000;
   for (;;) {
     const read = await machine.read();
@@ -510,7 +515,7 @@ export async function startLambdaBoot(
       break;
     }
     // A machine whose start failed goes straight to its end (or stops) without ever running.
-    if (read.ok && ['ending', 'ended', 'failed'].includes(read.value.condition)) return fail(launch.codes.died, read.value.stateReason);
+    if (read.ok && ['ending', 'ended', 'failed', 'removing'].includes(read.value.condition)) return fail(launch.codes.died, read.value.stateReason);
     if (clock.now() >= deadline) return fail(launch.codes.notRunning, read.ok ? read.value.state : read.detail);
     await clock.sleep(interval);
   }
@@ -625,7 +630,7 @@ export async function observeLambdaBoot(
   const { condition, state, stateReason, startedAt, terminatedAt } = read.value;
   const lifecycle = { state, ...(stateReason ? { stateReason } : {}), ...(startedAt ? { startedAt } : {}), ...(terminatedAt ? { terminatedAt } : {}) };
   const indeterminate: LambdaObservation = { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
-  if (condition === 'ended' || condition === 'failed')
+  if (['ended', 'failed', 'removing'].includes(condition))
     return (await endUnasked(dependencies, record, machine, read.value)) ? stopped(lifecycle) : indeterminate;
   if (condition === 'running' || condition === 'pending')
     return { condition: 'active', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
@@ -633,18 +638,19 @@ export async function observeLambdaBoot(
 }
 
 /**
- * The record of a machine found ended, or `failed` (it will never run again), whatever stop was or was not asked: without one it is a loss.
- * A `failed` machine is ended first; `false`: its end was not confirmed and nothing is recorded as ended.
+ * The record of a machine found ended, `failed` or `removing` (it will never run again), whatever stop was or was not asked: without one it
+ * is a loss. A `failed` machine is ended first, a `removing` one only awaited; `false`: its end was not confirmed and nothing is recorded as
+ * ended.
  */
 async function endUnasked(dependencies: LambdaBootDependencies, record: BootRecord, machine: BootMachine, view: BootMachineView): Promise<boolean> {
   const { root, clock } = dependencies;
   await rm(join(await bootDirectory(root, record.environment, record.boot, dependencies.adapter), identityName), { force: true });
   let last = view;
   let ending = record;
-  if (view.condition === 'failed') {
+  if (view.condition === 'failed' || view.condition === 'removing') {
     ending = { ...record, phase: 'ending', stop: record.stop ?? { reason: 'loss', requestedAt: iso(clock) } };
     await saveRecord(root, ending);
-    const cessation = await endAndConfirm(machine, clock);
+    const cessation = await endAndConfirm(machine, clock, view.condition === 'failed');
     if (!cessation.confirmed) return false;
     last = cessation.view;
   }

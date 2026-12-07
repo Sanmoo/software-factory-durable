@@ -39,6 +39,8 @@ export type FakeDaytonaAccount = {
   searchLagSeconds: number;
   /** Seconds a new Sandbox stays `creating`. */
   creatingSeconds: number;
+  /** Seconds a Sandbox stays `destroying` (Daytona removing it on its own) before it is `destroyed`. */
+  destroyingSeconds: number;
   /** Preview tokens issued: one Sandbox, one port, an expiry in account time. */
   previewTokens: { token: string; sandboxId: string; port: number; expiresAt: number }[];
   previewTokenSeconds: number;
@@ -70,6 +72,7 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}, 
     sandboxes: [],
     searchLagSeconds: 5,
     creatingSeconds: 3,
+    destroyingSeconds: 3,
     previewTokens: [],
     previewTokenSeconds: 3600,
     commands: {},
@@ -92,6 +95,8 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}, 
     for (const sandbox of account.sandboxes) {
       const started = sandbox.changedAt + account.creatingSeconds * 1000;
       if (sandbox.state === 'creating' && account.clock.now >= started) change(sandbox, 'started', started);
+      const destroyed = sandbox.changedAt + account.destroyingSeconds * 1000;
+      if (sandbox.state === 'destroying' && account.clock.now >= destroyed) change(sandbox, 'destroyed', destroyed);
       if (sandbox.state !== 'destroyed' && account.clock.now >= sandbox.deleteAt) change(sandbox, 'destroyed', sandbox.deleteAt);
     }
   };
