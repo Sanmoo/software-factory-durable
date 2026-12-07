@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { DaytonaBootRecord } from '../boot-records.js';
 import type { BootRef } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
 import {
@@ -8,7 +9,6 @@ import {
   lambdaBootWaits,
   listLambdaBoots,
   listLambdaEnvironments,
-  type DaytonaBootRecord,
   type LambdaBootClock,
   type LambdaBootDependencies,
 } from '../lambda/boot.js';
@@ -133,7 +133,7 @@ async function closeUnansweredStarts(dependencies: Pick<LambdaBootDependencies, 
   const boots: { environment: string; boot: string; workId: string; action: 'closed' | 'left-open' }[] = [];
   for (const record of open.filter(item => item.phase === 'requested' && !item.sandboxId)) {
     const ref = { environment: record.environment as EnvironmentRef, boot: record.boot as BootRef };
-    const closed = allEnded && (await closeUnansweredLambdaStart(dependencies, ref, 'daytona').catch(() => false));
+    const closed = allEnded && (await closeUnansweredLambdaStart(dependencies, ref, 'daytona', 'SANDBOX_START_UNCONFIRMED').catch(() => false));
     boots.push({ environment: record.environment, boot: record.boot, workId: record.workId, action: closed ? 'closed' : 'left-open' });
   }
   return boots;

@@ -6,10 +6,10 @@ import { defaultLambdaBootClock, type LambdaBootClock, type LambdaBootDependenci
 import type { GuestAgentSource } from '../lambda/guest-image.js';
 import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
 import type { LambdaWorkerLauncher } from '../lambda/owner.js';
-import { createSshTransport, daytonaIngress } from '../lambda/ssh-transport.js';
+import { createSshTransport } from '../lambda/ssh-transport.js';
 import type { GuestTransport } from '../lambda/transport.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
-import { daytonaLaunch, daytonaMachine } from './boot.js';
+import { daytonaIngress, daytonaLaunch, daytonaMachine } from './boot.js';
 import { prepareDaytonaImage, type DaytonaImageWait } from './image.js';
 import { createDaytonaSdkService } from './sdk-service.js';
 import type { DaytonaServiceFactory } from './service.js';

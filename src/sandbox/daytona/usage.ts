@@ -1,6 +1,7 @@
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../contracts/index.js';
 import type { EnvironmentRef } from '../prepare.js';
-import { isLambdaEnvironment, listLambdaBoots, serviceSeconds, type DaytonaBootRecord } from '../lambda/boot.js';
+import type { DaytonaBootRecord } from '../boot-records.js';
+import { isLambdaEnvironment, listLambdaBoots, serviceSeconds } from '../lambda/boot.js';
 import { imageBuilds } from '../lambda/usage.js';
 import { readDaytonaWorkImage } from './image.js';
 

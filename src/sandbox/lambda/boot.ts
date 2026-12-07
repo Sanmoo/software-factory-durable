@@ -23,6 +23,8 @@ import {
 } from './transport.js';
 
 import { lambdaBootWaits, type LambdaBootClock } from './cessation.js';
+import { bootRecordFields, bootRecordSchemas, machineIdOf, type BootAdapter, type BootRecord, type BootRecordOf } from '../boot-records.js';
+export type { BootAdapter, BootRecord, LambdaBootRecord } from '../boot-records.js';
 export { defaultLambdaBootClock, lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
 
 /**
@@ -32,9 +34,6 @@ export { defaultLambdaBootClock, lambdaBootWaits, terminateAndConfirm, type Lamb
  * is in the boot's record on the host, so nothing depends on the process that started it. What differs per adapter is only its machine
  * (`BootMachine`: create, read, end, ingress) and the fields of its record.
  */
-
-/** The adapters whose boots live here; each keeps its records under `<root>/<adapter>/works`. */
-export type BootAdapter = 'lambda' | 'daytona';
 
 /**
  * What the adapter's service says of the machine of one boot. `condition` is what the boot life decides on: `running`; `pending` (the
@@ -108,94 +107,9 @@ export type BootBeginReason = 'start' | 'planned-swap';
 export type BootEndReason = 'planned-swap' | 'loss' | 'end';
 
 const instant = z.string().min(1);
-/** The fields of a boot record every adapter has; each adapter adds where its service is reached, its image, its size and its machine. */
-const bootFields = {
-  version: z.literal(1),
-  boot: z.string().regex(/^boot-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/),
-  environment: z.string().regex(/^env-[a-f0-9]{64}$/),
-  workId: z.string().min(1),
-  installation: z.string().min(1),
-  maxBootSeconds: z.number().int().positive(),
-  /** v2 ticket 10 (V2-15): the profile's observation interval, kept here so the watch of this boot never needs the profile again. */
-  observationIntervalSeconds: z.number().int().positive().optional(),
-  begin: z.strictObject({ reason: z.enum(['start', 'planned-swap']), requestedAt: instant }),
-  /** `requested`: RunMicrovm not answered yet; `running`: a MicroVM exists; `active`: channel up and commit cloned; `ending`: stop requested. */
-  phase: z.enum(['requested', 'running', 'active', 'ending', 'ended']),
-  /** Where the guest's bridge is reached (for Daytona, the host of the preview URL of its port). */
-  endpoint: z.string().min(1).optional(),
-  /** The guest's SSH host key, pinned by the host at first contact; every later connection accepts only this key. */
-  hostKey: z
-    .string()
-    .regex(/^ssh-ed25519 [A-Za-z0-9+/=]+$/)
-    .optional(),
-  checkout: z.strictObject({ repository: z.string(), commit: z.string(), branch: z.string().optional() }).optional(),
-  /** The service's own instants (GetMicrovm), as given. */
-  startedAt: instant.optional(),
-  stop: z.strictObject({ reason: z.enum(['planned-swap', 'loss', 'end']), requestedAt: instant, detail: z.string().max(256).optional() }).optional(),
-  end: z
-    .strictObject({
-      reason: z.enum(['planned-swap', 'loss', 'end']),
-      at: instant,
-      terminatedAt: instant.optional(),
-      stateReason: z.string().optional(),
-      /** The failure code of a start that did not complete. */ code: z.string().optional(),
-      /** v2 ticket 14 (V2-32): the service's end minus the service's start. Absent: the service did not give both instants (unknown, never zero). */
-      seconds: z.number().nonnegative().optional(),
-    })
-    .optional(),
-  /** Guest evidence the host read over the channel (files under the boot's `evidence/`); `lost` says what never was (V2-34). */
-  evidence: z.strictObject({ collected: z.array(z.strictObject({ label: z.string(), at: instant, bytes: z.number().int() })), lost: z.string().nullable() }),
-  /**
-   * v2 ticket 06 (decision 2c, V2-34): the `/artifacts` trees (review, spec, instructions) the host collected over the channel before this
-   * boot stopped, as a protected Records reference (`<root>/<work>/evidence/<id>/files/`). Ticket 08 re-sends `spec/` and `instructions/`
-   * of the latest `preserved` collection to the next boot. `absent`: the guest had none; `lost`: not collected before the boot ended.
-   */
-  artifacts: z
-    .discriminatedUnion('status', [
-      z.strictObject({
-        status: z.literal('preserved'),
-        at: instant,
-        reference: z.strictObject({ workId: z.string(), id: z.string(), manifestSha256: z.string(), files: z.number().int(), bytes: z.number().int() }),
-      }),
-      z.strictObject({ status: z.literal('absent'), at: instant }),
-      z.strictObject({ status: z.literal('lost'), at: instant, code: z.string() }),
-    ])
-    .optional(),
-  /** v2 ticket 08 (decision 3D): the `spec/`/`instructions/` versions the host re-sent into this boot at its start, their source boot and the boots whose versions were lost. */
-  restored: z.strictObject({ restored: z.array(z.string()), from: z.string().nullable(), lost: z.array(z.string()) }).optional(),
-};
-const lambdaBootRecordSchema = z.strictObject({
-  ...bootFields,
-  /** How any process reaches the account again: the profile NAME and region, never a credential. */
-  awsProfile: z.string().min(1),
-  region: z.string().min(1),
-  imageArn: z.string().min(1),
-  imageVersion: z.string().min(1),
-  /** The size of the boot comes from the profile the image was built with: GetMicrovm reports none. */
-  size: z.strictObject({ baselineMemoryMiB: z.number(), peakMemoryMiB: z.number(), peakVcpus: z.number() }),
-  microvmId: z.string().min(1).optional(),
-});
-const daytonaBootRecordSchema = z.strictObject({
-  ...bootFields,
-  adapter: z.literal('daytona'),
-  /** How any process reaches the organization again: the key FILE, never the key. */
-  apiKeyFile: z.string().min(1),
-  /** The region of the image, where the Sandbox runs. */
-  region: z.string().min(1),
-  imageId: z.string().min(1),
-  imageName: z.string().min(1),
-  size: z.strictObject({ cpu: z.number(), memoryGiB: z.number(), diskGiB: z.number() }),
-  sandboxId: z.string().min(1).optional(),
-});
-export type LambdaBootRecord = z.infer<typeof lambdaBootRecordSchema>;
-export type DaytonaBootRecord = z.infer<typeof daytonaBootRecordSchema>;
-export type BootRecord = LambdaBootRecord | DaytonaBootRecord;
-type BootRecordOf = { lambda: LambdaBootRecord; daytona: DaytonaBootRecord };
-const bootRecordSchemas = { lambda: lambdaBootRecordSchema, daytona: daytonaBootRecordSchema } satisfies Record<BootAdapter, z.ZodType>;
-const bootRef = bootFields.boot;
+const bootRef = bootRecordFields.boot;
 const currentSchema = z.strictObject({ version: z.literal(1), environment: z.string(), boot: bootRef });
 
-const adapterOf = (record: BootRecord): BootAdapter => ('adapter' in record ? record.adapter : 'lambda');
 const workDirectory = async (root: string, environment: string, adapter: BootAdapter = 'lambda') => join(await realpath(root), adapter, 'works', environment);
 const bootDirectory = async (root: string, environment: string, boot: string, adapter: BootAdapter = 'lambda') =>
   join(await workDirectory(root, environment, adapter), 'boots', boot);
@@ -217,8 +131,8 @@ async function readJson<T>(path: string, schema: z.ZodType<T>): Promise<T | null
   }
   return schema.parse(JSON.parse(text));
 }
-const saveRecord = async (root: string, record: BootRecord) =>
-  writeJson(join(await bootDirectory(root, record.environment, record.boot, adapterOf(record)), 'boot.json'), record);
+const saveRecord = async (root: string, adapter: BootAdapter, record: BootRecord) =>
+  writeJson(join(await bootDirectory(root, record.environment, record.boot, adapter), 'boot.json'), record);
 
 /** The record of one boot; `null` when this installation has none under that reference. An unreadable record throws (never guessed). */
 export async function readLambdaBoot<A extends BootAdapter = 'lambda'>(
@@ -329,7 +243,7 @@ const evidenceLimit = 512 * 1024;
 async function collectEvidence(dependencies: LambdaBootDependencies, record: BootRecord, channel: LambdaChannel, label: string): Promise<BootRecord | null> {
   const result = await channel.exec(evidenceProgram());
   if (result.status !== 'exited' || result.exitCode !== 0) return null;
-  const directory = join(await bootDirectory(dependencies.root, record.environment, record.boot, adapterOf(record)), 'evidence');
+  const directory = join(await bootDirectory(dependencies.root, record.environment, record.boot, dependencies.adapter), 'evidence');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const text = Buffer.from(result.stdout, 'utf8').subarray(0, evidenceLimit);
   await writeFile(join(directory, `${label}.log`), text, { mode: 0o600 });
@@ -475,7 +389,7 @@ export async function startLambdaBoot(
   } as unknown as BootRecord;
   const save = async (next: BootRecord) => {
     record = next;
-    await saveRecord(root, record);
+    await saveRecord(root, adapter, record);
   };
   await save(record);
   await writeJson(join(await workDirectory(root, environment, adapter), 'current.json'), { version: 1, environment, boot });
@@ -542,7 +456,7 @@ export async function startLambdaBoot(
     if (clock.now() >= deadline) return fail('CHANNEL_UNREACHABLE', contact.detail);
     await clock.sleep(interval);
   }
-  if (hostKey === null || !bootFields.hostKey.safeParse(hostKey).success) return fail('CHANNEL_HOST_KEY_UNREADABLE');
+  if (hostKey === null || !bootRecordFields.hostKey.safeParse(hostKey).success) return fail('CHANNEL_HOST_KEY_UNREADABLE');
   await save({ ...record, hostKey });
   channel = openChannel({ ingressToken: machine.ingressToken, transport, endpoint, identityFile, hostKey, now: clock.now });
   const channelCode = (result: Exclude<Awaited<ReturnType<LambdaChannel['exec']>>, { status: 'exited' }>) =>
@@ -649,12 +563,12 @@ async function endUnasked(dependencies: LambdaBootDependencies, record: BootReco
   let ending = record;
   if (view.condition === 'failed' || view.condition === 'removing') {
     ending = { ...record, phase: 'ending', stop: record.stop ?? { reason: 'loss', requestedAt: iso(clock) } };
-    await saveRecord(root, ending);
+    await saveRecord(root, dependencies.adapter, ending);
     const cessation = await endAndConfirm(machine, clock, view.condition === 'failed');
     if (!cessation.confirmed) return false;
     last = cessation.view;
   }
-  await saveRecord(root, ended(ending, ending.stop?.reason ?? 'loss', clock, last));
+  await saveRecord(root, dependencies.adapter, ended(ending, ending.stop?.reason ?? 'loss', clock, last));
   return true;
 }
 
@@ -666,13 +580,13 @@ async function endUnasked(dependencies: LambdaBootDependencies, record: BootReco
 export async function closeUnansweredLambdaStart(
   dependencies: Pick<LambdaBootDependencies, 'root' | 'clock'>,
   { environment, boot }: { environment: EnvironmentRef; boot: BootRef },
-  adapter: BootAdapter = 'lambda',
+  adapter: BootAdapter,
+  /** The adapter's code of a start whose answer never came. */ code: string,
 ): Promise<boolean> {
   const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
-  if (!record || record.phase !== 'requested' || ('adapter' in record ? record.sandboxId : record.microvmId)) return false;
+  if (!record || record.phase !== 'requested' || machineIdOf(adapter, record)) return false;
   await rm(join(await bootDirectory(dependencies.root, environment, boot, adapter), identityName), { force: true });
-  const code = adapter === 'daytona' ? 'SANDBOX_START_UNCONFIRMED' : 'MICROVM_START_UNCONFIRMED';
-  await saveRecord(dependencies.root, ended(record, 'end', dependencies.clock, undefined, code));
+  await saveRecord(dependencies.root, adapter, ended(record, 'end', dependencies.clock, undefined, code));
   return true;
 }
 
@@ -700,7 +614,7 @@ export async function stopLambdaBoot(
   if (before.ok && before.value.condition === 'ended') {
     // It was already dead when the stop arrived: a loss unless a stop had been asked before, and nothing more can be collected.
     await rm(identityFile, { force: true });
-    await saveRecord(root, ended(record, record.stop?.reason ?? 'loss', clock, before.value));
+    await saveRecord(root, adapter, ended(record, record.stop?.reason ?? 'loss', clock, before.value));
     return confirmed;
   }
   const requested = stopReason(reason);
@@ -710,7 +624,7 @@ export async function stopLambdaBoot(
       stop: { reason: requested, requestedAt: iso(clock), ...(requested === 'end' && reason !== 'end' ? { detail: reason.slice(0, 256) } : {}) },
     };
   record = { ...record, phase: 'ending' };
-  await saveRecord(root, record);
+  await saveRecord(root, adapter, record);
   const identity = await stat(identityFile).then(
     () => true,
     () => false,
@@ -749,10 +663,10 @@ export async function stopLambdaBoot(
     };
   // Access is withdrawn by removing the session key and ending the machine; a still-valid token alone opens nothing without the key.
   await rm(identityFile, { force: true });
-  await saveRecord(root, record);
+  await saveRecord(root, adapter, record);
   const cessation = await endAndConfirm(machine, clock);
   if (!cessation.confirmed) return { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', cessationConfirmed: false };
-  await saveRecord(root, ended(record, record.stop?.reason ?? requested, clock, cessation.view));
+  await saveRecord(root, adapter, ended(record, record.stop?.reason ?? requested, clock, cessation.view));
   // The end was asked and confirmed, with no grace period to expire: not a forced termination, so an administrative stop over it is clean.
   return { ...confirmed, termination: 'unconfirmed' };
 }
