@@ -1,5 +1,5 @@
 import { factoryCommitIdentity, questionMarkerPrefix } from '../../contracts/index.js';
-import type { BranchObservation, DivergenceComparison, DivergenceView, PreservationView, PublicationView } from '../types.js';
+import type { BranchObservation, DivergenceComparison, DivergenceView, PreservationView, PublicationView, ReconciliationRequest } from '../types.js';
 import { fenced, ticketBriefSection, type TicketBrief } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { KnownRemote } from './publication.js';
@@ -197,6 +197,19 @@ export function reconciliationTip(
   return preservation && preservation.branch === divergence.branch && preservation.confirmedAt >= divergence.detectedAt
     ? preservation.commit
     : divergence.current;
+}
+
+/** The human commits and files a reconciliation incorporates, as its reviewers receive them: its divergence's complete comparison and its tip. */
+export function incorporatedChanges(
+  request: Pick<ReconciliationRequest, 'divergenceId' | 'authorizedRemote'>,
+  divergences: readonly Pick<DivergenceView, 'divergenceId' | 'comparison'>[],
+) {
+  const divergence = divergences.find(item => item.divergenceId === request.divergenceId);
+  const comparison = divergence?.comparison.state === 'complete' ? divergence.comparison : null;
+  return {
+    commits: [...new Set([...(comparison?.commits.map(item => item.sha) ?? []), request.authorizedRemote])],
+    files: comparison?.files ?? [],
+  };
 }
 
 export const reconciliationPromptBudgetBytes = 15000;

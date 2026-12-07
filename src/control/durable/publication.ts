@@ -58,7 +58,7 @@ const executions = (work: WorkRecord) => [...(work.previousExecutions ?? []), ..
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export const publicationImpediment = 'PUBLICATION_BLOCKED';
 export const guestEffectImpediment = 'GUEST_EFFECT_OUT_OF_SCOPE';
-/** Ticket 21: a remote change not attributable to the Factory blocks the next write until the operator's answer is resolved. */
+/** A lost remote commit (the Work branch no longer contains the Factory's own work) blocks the next write until the operator decides; a human change is incorporated without it. */
 export const reconciliationImpediment = 'HUMAN_CHANGE_RECONCILIATION';
 /** Ticket 21: the own PR's base was changed outside the Factory: no continuation until it is restored. */
 export const baseChangeImpediment = 'BASE_TARGET_CHANGED';
