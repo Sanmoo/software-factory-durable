@@ -1126,6 +1126,7 @@ test('a repository that does not require base protection publishes whatever its 
     { state: 'unknown' as const, code: 'GITHUB_ACCESS_DENIED' },
     { state: 'unknown' as const, code: 'BASE_PROTECTION_NOT_REPORTED' },
     { state: 'not-required' as const, reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' },
+    { state: 'unavailable-on-plan' as const, code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' as const },
   ])
     assert.deepEqual(
       decided({ ...optOut, observation: observed([], { state: 'absent' }, { baseProtection }) }),

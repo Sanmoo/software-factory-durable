@@ -129,7 +129,11 @@ rollback` para ela, remova `repairUpdate`.
 `requireBaseProtection` diz se a publicação exige que a branch base do repositório exija pull request por uma
 regra (branch protection ou ruleset) que a GitHub App da Factory não contorna. Ausente ou `true`, nada muda: o
 Controle lê a proteção da branch `base` antes de cada pedido de publicação, espera enquanto a leitura não se completa
-(`BASE_PROTECTION_UNKNOWN`) e bloqueia quando a regra falta (`BASE_PROTECTION_NOT_VERIFIED`). Com `false`, o Operador
+(`BASE_PROTECTION_UNKNOWN`) e bloqueia quando a regra falta (`BASE_PROTECTION_NOT_VERIFIED`). Quando o GitHub nega a
+leitura da proteção com um 403 que pede "Upgrade to GitHub Pro" (o plano do dono não oferece a proteção àquele
+repositório), a publicação fica bloqueada com `BASE_PROTECTION_UNAVAILABLE_ON_PLAN`, e a Pergunta no Ticket diz o
+próximo passo: o Operador define `requireBaseProtection: false` naquele repositório e reinicia o controlador, e depois o
+desenvolvedor responde `continue`; qualquer outro 403 continua como `BASE_PROTECTION_UNKNOWN`. Com `false`, o Operador
 aceita o risco naquele repositório, e só nele: a proteção da branch `base` não é lida nem verificada, e o PR é aberto
 mesmo sem regra de PR e mesmo quando a leitura seria negada com 403, como num repositório privado de uma conta
 gratuita do GitHub, que não tem rulesets nem branch protection. O risco é que a branch `base` fica sem barreira: o
