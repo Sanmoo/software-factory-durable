@@ -1635,6 +1635,23 @@ export type WorkClaim = {
   recordedAt: string;
   publication: WorkNotice['publication'];
 };
+/** Where an Incorporation report goes: the Work's own pull request (whatever its tracker), or its Ticket when it has none. */
+export type IncorporationReportDestination = { kind: 'pull-request'; number: number; url: string } | { kind: 'ticket' };
+/**
+ * The Incorporation report of one reconciliation, recorded in the commit that links the tip it published and published once on
+ * `destination` as a Notice is: intent before the effect, discovery after doubt. It never stops the Work and expects no answer.
+ */
+export type IncorporationReport = {
+  reportId: string;
+  divergenceId: string;
+  /** The reconciliation Execution whose result was published. */
+  executionId: string | null;
+  destination: IncorporationReportDestination;
+  publishedTip: string;
+  body: string;
+  recordedAt: string;
+  publication: WorkNotice['publication'];
+};
 /** The Claim shown as not published ("Reivindicação não publicada"): the operator resolves it, and it is not an Impediment. */
 export type UnpublishedClaimView = { code: string; owner: 'operator'; failures: number; nextStep: string };
 /** The base branch publication does not verify, because the Operator turned `requireBaseProtection` off for the Work's repository. */
@@ -2015,6 +2032,8 @@ export type WorkView = {
   notices?: WorkNotice[];
   /** The Claim the Work's admission recorded for its Ticket (absent on Works admitted before Claims existed: none is owed). */
   claim?: WorkClaim | null;
+  /** The Incorporation reports of the human changes the Factory incorporated (absent on earlier records), most recent last, bounded. */
+  incorporationReports?: IncorporationReport[];
   /** Presentation only, derived on each read (never stored): the Claim the factory could not publish yet, while it retries. */
   unpublishedClaim?: UnpublishedClaimView | null;
   /** Presentation only, derived on each read from the configuration in force (never stored): present only when the base branch is not verified. */
@@ -2220,7 +2239,9 @@ export type WorkView = {
           | 'stack-retargeted'
           | 'stack-stopped'
           | 'stack-resumed'
-          | 'publication-base-merge-adopted';
+          | 'publication-base-merge-adopted'
+          | 'incorporation-report-recorded'
+          | 'incorporation-report-published';
         origin: 'controller-publication';
         executionId: string | null;
         detail: string;

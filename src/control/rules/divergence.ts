@@ -166,7 +166,7 @@ export function reconciliationAnswer(text: string, divergence: Pick<DivergenceVi
 /**
  * The duties of a reconciliation activation, identical to an implementation's: every documented Validation gate re-run and DECLARED with
  * the handoff on the reconciled content; every review finding treated like any finding, including one about the human commits, which is
- * fixed in a new commit of the Factory on top of them, never by rewriting them.
+ * fixed in a new commit of the Factory on top of them, never by rewriting them. Besides, its summary for the Incorporation report.
  */
 export function reconciliationDuties() {
   return [
@@ -174,6 +174,8 @@ export function reconciliationDuties() {
       'its own passed gate; an earlier result never counts).',
     'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your ' +
       'own on top of them, never by rewriting, reordering, squashing or removing a remote commit; a finding you cannot fix: ask_user — never a silent non-adoption.',
+    'Incorporation report: declare `incorporation` with your handoff: the strategy you used (rebase or merge), each conflict you resolved and how, and every human ' +
+      'file you changed (empty lists when there were none). The Factory tells it to the developer on the pull request once it publishes your result.',
   ];
 }
 

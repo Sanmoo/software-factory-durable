@@ -68,6 +68,12 @@ export function workNoticeComment(input: { ref: string; body: string }): Factory
   return { header, lines: [header, ...input.body.split('\n')] };
 }
 
+/** The Incorporation report of a Work without an own pull request, on its Card: the reserved header, then the report's text. */
+export function incorporationReportComment(input: { ref: string; body: string }): FactoryCommentContent {
+  const header = reservedHeader('Relato de incorporação', input.ref);
+  return { header, lines: [header, ...input.body.split('\n')] };
+}
+
 /** The Claim of an admitted Work on its Card: the reserved header, then the Claim's text. */
 export function claimComment(input: { ref: string; body: string }): FactoryCommentContent {
   const header = reservedHeader(claimKind, input.ref);

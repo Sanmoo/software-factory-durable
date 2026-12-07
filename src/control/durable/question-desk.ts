@@ -15,6 +15,8 @@ import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedb
 import { recordClaimPublication } from './claims.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
 import { readRefusals, recordRefusalPublication } from './refusals.js';
+import { githubReportTarget } from './incorporation-reports.js';
+import { recordReportPublication } from './incorporation-report-publication.js';
 import type { Session } from './store.js';
 
 const maxKnownFailures = 5;
@@ -254,6 +256,28 @@ export function createQuestionDesk(deps: {
     }
   }
 
+  /**
+   * The Incorporation reports, on the own pull request of the Work (whatever its tracker) or on its GitHub Ticket: the intent was recorded
+   * with the link of the tip the reconciliation published; each is published once, discovered after doubt.
+   */
+  async function publishIncorporationReports() {
+    if (!tracker.postReport) return;
+    for (const work of await deps.readWorks()) {
+      for (const report of work.incorporationReports ?? []) {
+        if (deps.stopped()) return;
+        const target = githubReportTarget(work, report);
+        if (!target) continue;
+        const { reportId, body, publication } = report;
+        await publishOwn({
+          publication,
+          record: update => recordReportPublication(session, work.work_id, reportId, update),
+          ...(tracker.findReport ? { find: () => tracker.findReport!(target, reportId) } : {}),
+          post: () => tracker.postReport!(target, { reportId, body }, { effectId: publication.effectId, reportId }),
+        });
+      }
+    }
+  }
+
   async function ingestAnswers() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
@@ -288,6 +312,7 @@ export function createQuestionDesk(deps: {
         await publishReplies();
         await publishNotices();
         await publishRefusalNotices();
+        await publishIncorporationReports();
       }),
     /** Publication right after a Question commit, independent of cessation (not awaited by the worker ACK). */
     kick() {

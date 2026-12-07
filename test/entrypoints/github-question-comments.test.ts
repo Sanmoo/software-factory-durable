@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { createIssueTracker, type TicketRef } from '../../src/issue-tracker/index.js';
-import { githubWorld, issue, worldScope, type World } from './github-world-fixture.js';
+import { githubWorld, issue, pull, worldScope, type World } from './github-world-fixture.js';
 
 // I-local: real IssueTracker adapter, issuer and gh transport; only gh/GitHub (and the App HTTPS endpoints) are substituted by the
 // local world fixture. NOT evidence of the real GitHub boundary (that is the ticket 10 real-run recipe).
@@ -166,4 +166,50 @@ test('a Notice is ONE issue comment led by its own marker under a single-use iss
   const found = await world.tracker.findNotice!(ticket, nid);
   assert.deepEqual(found.kind === 'observed' && found.candidates.map(item => item.commentId), [result.kind === 'published' && result.commentId]);
   await assert.rejects(world.tracker.findNotice!(ticket, 'not-an-id'), /INVALID_NOTICE_ID/);
+});
+
+test("an Incorporation report is ONE comment led by its marker on the own pull request, or on the Ticket, under the Notice's grant; findReport discovers only the App's", async t => {
+  const rid = '3c1e9f0a-4b5d-4e6f-8a7b-9c0d1e2f3a4b';
+  const world = await compose(t, {
+    issues: [issue(3)],
+    pulls: [pull(12)],
+    comments: [{ id: 10, issue: 12, body: `<!-- software-factory:report:${rid} -->\nquoted`, user: { id: 9, login: 'human', type: 'User' } }],
+  });
+  const own = { kind: 'pull-request' as const, repository: 'acme/project', repositoryId: 3, number: 12 };
+  const report = { reportId: rid, body: '**Incorporation report**: done.' };
+  const rejected = [
+    await world.tracker.postReport!(own, report, { effectId: effect.effectId, reportId: qid }),
+    await world.tracker.postReport!(own, { ...report, body: `<!-- software-factory:notice:${qid} -->` }, { effectId: effect.effectId, reportId: rid }),
+    await world.tracker.postReport!({ ...own, repository: 'acme/other' }, report, { effectId: effect.effectId, reportId: rid }),
+  ];
+  assert.deepEqual(
+    rejected.map(item => item.kind === 'failed' && item.code),
+    ['INVALID_QUESTION_COMMENT', 'INVALID_QUESTION_COMMENT', 'REPOSITORY_NOT_CONFIGURED'],
+    'an uncorrelated effect, a body carrying a marker or a repository that is not configured is rejected locally',
+  );
+  const before = await world.tracker.findReport!(own, rid);
+  assert.deepEqual(before.kind === 'observed' ? [before.completeness, before.candidates] : before, ['complete', []], "a human's quote is never a candidate");
+
+  const result = await world.tracker.postReport!(own, report, { effectId: effect.effectId, reportId: rid });
+  assert.ok(result.kind === 'published', JSON.stringify(result));
+  assert.match(result.url, /^https:\/\/github\.com\/acme\/project\/pull\/12#issuecomment-\d+$/);
+  const onTicket = await world.tracker.postReport!({ kind: 'ticket', ticket }, report, { effectId: effect.effectId, reportId: rid });
+  assert.ok(onTicket.kind === 'published' && /\/issues\/3#issuecomment-/.test(onTicket.url), JSON.stringify(onTicket));
+  const trace = await world.trace();
+  assert.deepEqual(
+    trace.filter(entry => entry.method === 'POST' && entry.endpoint.includes('/comments')).map(entry => [entry.endpoint, entry.body]),
+    [
+      ['/repos/acme/project/issues/12/comments', `<!-- software-factory:report:${rid} -->\n**Incorporation report**: done.`],
+      ['/repos/acme/project/issues/3/comments', `<!-- software-factory:report:${rid} -->\n**Incorporation report**: done.`],
+    ],
+  );
+  assert.ok(
+    trace
+      .filter(entry => entry.endpoint.includes('access_tokens') && entry.permissions?.issues === 'write')
+      .every(entry => entry.permissions?.pull_requests === undefined),
+    'the issues:write grant of a Notice, nothing on pull requests',
+  );
+  const found = await world.tracker.findReport!(own, rid);
+  assert.deepEqual(found.kind === 'observed' && found.candidates.map(item => item.commentId), [result.commentId]);
+  await assert.rejects(world.tracker.findReport!(own, 'not-an-id'), /INVALID_REPORT_ID/);
 });

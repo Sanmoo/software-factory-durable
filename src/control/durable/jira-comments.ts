@@ -25,7 +25,9 @@ export type JiraCommentPurpose =
   /** The Notice of a Jira Work that waits for a native act or for the operator (one per Notice the Work recorded). */
   | { kind: 'notice'; workId: string; noticeId: string }
   /** The Claim of a Jira Work, published on its origin Card (one per Work). */
-  | { kind: 'claim'; workId: string };
+  | { kind: 'claim'; workId: string }
+  /** The Incorporation report of a Jira Work without an own pull request, on its origin Card (one per report the Work recorded). */
+  | { kind: 'incorporation-report'; workId: string; reportId: string };
 /** An unsettled effect is never abandoned (spec §4/§5): it stays pending and visible, retried with bounded backoff, never blindly. */
 export type JiraCommentState = 'intended' | 'attempting' | 'unknown' | 'pending' | 'failed' | 'published' | 'withdrawn';
 export type JiraCommentEffect = {

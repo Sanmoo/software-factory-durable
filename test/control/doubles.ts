@@ -147,6 +147,8 @@ export type Remote = {
   afterTriageWrite?: (write: TriageWrite, issue: RemoteIssue) => void;
   /** Consumed one per postComment: unknown outcome (created or not), known failure or GitHub's rate limit (2 min window); absent = published. */
   postOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
+  /** The same, for the Incorporation reports only (consumed one per postReport). */
+  reportOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
   /** The same, for the Claims only: a Claim's POST never takes an outcome meant for another comment. */
   claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
@@ -370,6 +372,11 @@ export function githubDoubles(remote: Remote) {
       .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
     limitations: ['synthetic'],
   });
+  /** What the feedback read lists of pull request `number` (an unreadable one lists nothing). */
+  const conversationOf = (number: number) => {
+    const found = remote.feedback?.[number];
+    return found && found !== 'unavailable' ? found : {};
+  };
   const tracker: IssueTracker & DependencyReads = {
     checkAccess() {
       throw new Error('not used by admission');
@@ -598,6 +605,47 @@ export function githubDoubles(remote: Remote) {
           return { kind: 'published' as const, observedAt: observedAt(), commentId: created.commentId, url: created.url, createdAt: created.createdAt };
         },
         { number: ref.number, comment: posted, effect },
+      ),
+    // An Incorporation report: on the own pull request's conversation (what the feedback read of that pull request lists), or on the Ticket.
+    findReport: (target, reportId) =>
+      track(
+        'findReport',
+        () => {
+          const marker = `<!-- software-factory:report:${reportId} -->\n`;
+          const listed = target.kind === 'pull-request' ? (conversationOf(target.number).comments ?? []) : (remote.comments?.[target.ticket.number] ?? []);
+          return {
+            kind: 'observed' as const,
+            source: 'github-rest' as const,
+            observedAt: observedAt(),
+            completeness: 'complete' as const,
+            candidates: listed
+              .filter(item => item.viaApp === factoryAppId && item.body.startsWith(marker))
+              .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
+            limitations: ['synthetic'],
+          };
+        },
+        { target, reportId },
+      ),
+    postReport: (target, report, effect) =>
+      track(
+        'postReport',
+        () => {
+          const outcome = remote.reportOutcomes?.shift();
+          const number = target.kind === 'pull-request' ? target.number : target.ticket.number;
+          const created = comment(`<!-- software-factory:report:${report.reportId} -->\n${report.body}`, factoryBot, number, factoryAppId);
+          if (target.kind === 'pull-request') created.url = `https://github.com/acme/project/pull/${number}#issuecomment-${created.commentId}`;
+          if (outcome !== 'unknown-not-created' && outcome !== 'failed') {
+            if (target.kind === 'ticket') (remote.comments ??= {})[number] = [...(remote.comments?.[number] ?? []), created];
+            else {
+              const conversation = conversationOf(number);
+              (remote.feedback ??= {})[number] = { ...conversation, comments: [...(conversation.comments ?? []), { ...created, authorAssociation: 'NONE' }] };
+            }
+          }
+          if (outcome === 'failed') return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
+          if (outcome) return { kind: 'unknown' as const, observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
+          return { kind: 'published' as const, observedAt: observedAt(), commentId: created.commentId, url: created.url, createdAt: created.createdAt };
+        },
+        { target, report, effect },
       ),
     // The real mapping over this double's graph: the flows see the neutral observation the Control judges.
     readDependencies: async ref => githubDependencyObservation(await tracker.readDependencyGraph(ref)),

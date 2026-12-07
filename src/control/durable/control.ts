@@ -77,6 +77,7 @@ import { createJiraInputDesk } from './jira-inputs.js';
 import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
 import { jiraDeliveryOwner } from './jira-deliveries.js';
 import { jiraNoticeOwner, prepareJiraNotices } from './notices.js';
+import { jiraReportOwner } from './incorporation-report-publication.js';
 import { jiraClaimOwner, prepareJiraClaims } from './claims.js';
 import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
@@ -528,7 +529,13 @@ export async function openControl(input: {
               evaluation: { kind: 'candidates', candidates },
               stopped: () => stopped,
               // Jira ticket 09: delivery notices share the single comment desk pass (posted/reconciled whatever the Work's result or cleanup).
-              owners: { ...jiraConversationOwners, delivery: jiraDeliveryOwner, notice: jiraNoticeOwner(), claim: jiraClaimOwner },
+              owners: {
+                ...jiraConversationOwners,
+                delivery: jiraDeliveryOwner,
+                notice: jiraNoticeOwner(),
+                claim: jiraClaimOwner,
+                'incorporation-report': jiraReportOwner,
+              },
             });
           },
           presentation: async (work_id, fresh) => {

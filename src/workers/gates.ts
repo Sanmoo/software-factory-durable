@@ -41,9 +41,15 @@ const gate = z
   })
   .refine(item => item.status === 'run' || item.reason !== undefined, 'a gate not run or waived states its reason')
   .refine(item => item.status !== 'waived' || item.authorization !== undefined, 'a waiver references its concrete prior authorization');
+/** What a reconciliation's Builder says of the human change it incorporated (strategy, conflicts resolved, human files changed). */
+const incorporation = z.strictObject({
+  strategy: z.enum(['rebase', 'merge']),
+  conflictsResolved: z.array(text(300)).max(20),
+  humanFilesChanged: z.array(text(256)).max(50),
+});
 /** Model input of the `handoff` tool (ticket 13); validated by the Host before any capture, never trusted as evidence by itself. */
 export const declarationsSchema = z
-  .strictObject({ treatments: z.array(treatment).max(40).optional(), gates: z.array(gate).max(16).optional() })
+  .strictObject({ treatments: z.array(treatment).max(40).optional(), gates: z.array(gate).max(16).optional(), incorporation: incorporation.optional() })
   .refine(value => new Set((value.gates ?? []).map(item => item.id)).size === (value.gates ?? []).length, 'gate ids are unique')
   .refine(
     value => new Set((value.treatments ?? []).map(item => `${item.round}/${item.role}/${item.findingId}`)).size === (value.treatments ?? []).length,
@@ -92,6 +98,7 @@ export const resolvedDeclarationsSchema = z.strictObject({
       }),
     )
     .max(16),
+  incorporation: incorporation.optional(),
 });
 
 /** The Host's own observation of one Builder Bash execution: the protected result plus the content snapshot taken around it. */
@@ -195,7 +202,7 @@ export function createToolLedger(options: { maxCalls?: number } = {}) {
         evidence: item.evidence ?? null,
         authorization: item.authorization ?? null,
       }));
-      return { treatments, gates: declared.map(evidence) };
+      return { treatments, gates: declared.map(evidence), ...(input.incorporation ? { incorporation: input.incorporation } : {}) };
     },
   };
 }
