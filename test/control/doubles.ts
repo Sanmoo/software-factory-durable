@@ -182,7 +182,7 @@ export type Remote = {
   >;
   /** Ticket 21: tip of the base `main` in the refs listing (default 'b'*40); changing it models the base merely advancing. */
   main?: string;
-  /** What readEnvironmentDeclaration observes or lists (default: `declaredEnvironment` at the base tip); not tracked in `calls`. */
+  /** What readEnvironmentDeclaration observes or lists (default: `declaredEnvironment` at the tip of the branch read); not tracked in `calls`. */
   environment?: EnvironmentDeclarationRead extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
   /** What readEnvironmentDeclaration observes at a given commit, before `environment`; and the commits it was read at (null: the base tip). */
@@ -762,8 +762,10 @@ export function githubDoubles(remote: Remote) {
       const at = input.commit ? remote.environmentAt?.[input.commit] : undefined;
       const read = at ??
         remote.environment ?? { kind: 'declared', commit: remote.main ?? baseTip(remote), sha256: declaredEnvironmentSha256, declaration: declaredEnvironment };
-      // A read at a commit observes that commit.
-      return { observedAt: observedAt(), ...read, ...(input.commit && 'commit' in read ? { commit: input.commit } : {}) } as EnvironmentDeclarationRead;
+      // A read at a commit observes that commit; a read without one, the tip of the branch it names when that is not the trunk.
+      const branchTip = input.base === 'main' ? undefined : remote.refs?.[input.base];
+      const observed = input.commit ?? (branchTip && branchTip !== 'unknown' ? branchTip : undefined);
+      return { observedAt: observedAt(), ...read, ...(observed && 'commit' in read ? { commit: observed } : {}) } as EnvironmentDeclarationRead;
     },
     findPublication: correlation =>
       track(
