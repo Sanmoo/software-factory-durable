@@ -313,7 +313,7 @@ test('content changed after the reviewed round, gates bound to other content, a 
   assert.deepEqual(
     verify([round(1, { closing: true })]).reasons,
     [],
-    'a delivery without declared gates verifies: quality is the project quality gate and the human review of the PR (#636)',
+    'a delivery without declared gates verifies: quality is the project quality gate and the human review of the PR',
   );
   assert.deepEqual(verify([]).reasons, ['NO_REVIEW_ROUND']);
   const foreign = round(1, { declarations: gates, closing: true });

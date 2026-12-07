@@ -42,7 +42,7 @@ function reviews(execution: Execution): Html {
   )}`;
 }
 
-/** #636: the gates the Builder declared, for the human review; nothing before the verification, and an explicit line when none was declared. */
+/** The gates the Builder declared, for the human review; nothing before the verification, and an explicit line when none was declared. */
 function gates(execution: Execution): Html | null {
   if (!execution.gates) return null;
   if (!execution.gates.length) return html`<p>Gates declarados: nenhum gate declarado</p>`;
