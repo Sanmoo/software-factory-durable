@@ -300,6 +300,26 @@ test('two complete reads in a row without the label cancel the Work like `factor
   assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1'))) as { reason: string }).reason, 'WORK_CANCELLED');
 });
 
+test('two complete reads in a row that find sub-issues on the Ticket cancel the Work, nothing on GitHub undone, and the Ticket is told once', async t => {
+  const h = await harness(t);
+  h.remote.issues[0]!.subIssues = 1;
+  await h.cycles.cycle();
+  h.remote.issues[0]!.subIssues = null;
+  await h.cycles.cycle();
+  let work = await h.work();
+  assert.deepEqual([work.result, work.authorization.withdrawal?.reads], ['open', 1], 'sub-issues that could not be read neither count nor reset');
+  assert.equal(await recordNotices(h.session, h.work_id), 0, 'nothing is told before the Work is cancelled');
+  h.remote.issues[0]!.subIssues = 2;
+  await h.cycles.cycle();
+  work = await h.work();
+  assert.deepEqual([work.result, work.authorization.withdrawal?.codes], ['cancelled', ['TICKET_HAS_SUB_ISSUES']]);
+  assert.match(work.impediments.find(item => item.code === 'WORK_CANCELLED')?.nextStep ?? '', /closed, with sub-issues or without its label \(TICKET_HAS_SUB_ISSUES\)/);
+  assert.deepEqual(h.cancelled, [h.work_id]);
+  assert.equal(await recordNotices(h.session, h.work_id), 1);
+  assert.match((await h.work()).notices?.at(-1)?.body ?? '', /cancelled its Work on this issue: the issue has sub-issues/);
+  assert.equal(await recordNotices(h.session, h.work_id), 0, 'told once');
+});
+
 test('a closed issue counts only once the own PR, read in the same pass, is known not merged; closed by the merge, the Work is delivered', async t => {
   const h = await harness(t);
   const counted = async () => {

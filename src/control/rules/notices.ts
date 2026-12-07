@@ -3,6 +3,7 @@ import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.
 import { fenced } from './continuation.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons } from './publication.js';
+import { subIssuesStep } from './admission.js';
 
 // Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
 // for the operator, the identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
@@ -261,7 +262,7 @@ function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
  * from by itself are never noticed. A Jira Card hears of a refused new cycle through its notices before admission, not here.
  */
 export function noticesDue(work: NoticeFacts): DueNotice[] {
-  if (work.result === 'delivered' || work.result === 'cancelled') return onJira(work) ? [] : refusalNotice(work);
+  if (work.result === 'delivered' || work.result === 'cancelled') return onJira(work) ? [] : [...subIssuesNotice(work), ...refusalNotice(work)];
   // A cycle closed with its pull request waits only for the reopen: nothing else of it is told meanwhile.
   if (work.result === 'closed-unmerged')
     return dueOf(
@@ -287,6 +288,22 @@ function noticeOf(impediment: Impediment, work: NoticeFacts): DueNotice | null {
   const told = kind.told(work);
   if (!told) return null;
   return { key: [impediment.code, ...told.reasons].join(':'), code: impediment.code, owner: kind.owner, body: body(work, kind.owner, told) };
+}
+
+/** The Notice of a cycle cancelled because the reads of its Ticket found sub-issues: the Factory works on them, not on the Ticket. */
+function subIssuesNotice(work: NoticeFacts): DueNotice[] {
+  const code = 'TICKET_HAS_SUB_ISSUES';
+  if (work.result !== 'cancelled' || !work.authorization.withdrawal?.codes.includes(code) || work.told.includes(code)) return [];
+  const body = [
+    '**Software Factory notice**',
+    '',
+    'The Software Factory cancelled its Work on this issue: the issue has sub-issues. Nothing on GitHub was undone (branch, pull request).',
+    '',
+    'Who resolves it: you, on GitHub.',
+    '',
+    subIssuesStep,
+  ].join('\n');
+  return [{ key: code, code, owner: 'developer', body }];
 }
 
 /**

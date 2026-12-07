@@ -64,13 +64,13 @@ Condição explícita que impede o avanço de um Work, com a sua saída e com qu
 Pedido de informação ou aprovação a uma pessoa, publicado no Ticket, que o Work espera para avançar. Pergunta o Builder, durante uma Execution, que então cessa e libera o Slot; ou a fábrica, quando o Work não avança sem uma decisão. Não é um Impediment.
 
 **Notice** (Aviso):
-Comentário que a fábrica publica no Ticket quando um Work para à espera de uma pessoa e não há o que responder, ou quando recusa a admissão do Ticket por um motivo que uma pessoa levanta no GitHub: diz o que aconteceu, quem resolve e qual é o ato. Sai uma vez por motivo; um Aviso que ainda não foi enviado quando o motivo some é retirado e nunca é enviado, e o que já foi enviado fica no Ticket.
+Comentário que a fábrica publica no Ticket quando um Work para à espera de uma pessoa e não há o que responder, ou quando recusa a admissão do Ticket por um motivo que uma pessoa levanta no GitHub, ou cancela o Work porque o Ticket ganhou sub-issues: diz o que aconteceu, quem resolve e qual é o ato. Sai uma vez por motivo; um Aviso que ainda não foi enviado quando o motivo some é retirado e nunca é enviado, e o que já foi enviado fica no Ticket.
 
 **Claim** (Reivindicação):
 Registro que a fábrica publica no Ticket ao assumir um Work, dizendo que ela trabalha nele, para que pessoas e outros agentes não o peguem também. A fábrica não o lê de volta: o estado do Work está no Work. Não é um Aviso.
 
 **Admission refusal** (Recusa de admissão):
-A fábrica não admite um Ticket com a label de admissão enquanto um PR que não é dela o fecha por uma palavra de fechamento ou o vincula em Development e não foi abandonado (fechado sem merge; reaberto, volta a contar). Um PR que só cita o Ticket não recusa a admissão, em nenhum estado, porque a citação fica na timeline para sempre. Um PR mergeado que fecha ou vincula o Ticket continua recusando: o que fazer é decisão de uma pessoa. A recusa é dita no Ticket por um Aviso e aparece em `status`, com o código e o próximo passo, enquanto durar; uma leitura incompleta das associações não admite nada e não é uma recusa dita.
+A fábrica não admite um Ticket com a label de admissão enquanto um PR que não é dela o fecha por uma palavra de fechamento ou o vincula em Development e não foi abandonado (fechado sem merge; reaberto, volta a contar). Um PR que só cita o Ticket não recusa a admissão, em nenhum estado, porque a citação fica na timeline para sempre. Um PR mergeado que fecha ou vincula o Ticket continua recusando: o que fazer é decisão de uma pessoa. Também não admite um Ticket com sub-issues, abertas ou fechadas: a fábrica trabalha nas sub-issues, nunca na issue mãe, e um Work aberto cujo Ticket ganha sub-issues é cancelado como na retirada da label. A recusa é dita no Ticket por um Aviso e aparece em `status`, com o código e o próximo passo, enquanto durar; uma leitura incompleta das associações ou das sub-issues não admite nada e não é uma recusa dita.
 
 **Ready for human review** (Pronto para revisão humana):
 Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido.

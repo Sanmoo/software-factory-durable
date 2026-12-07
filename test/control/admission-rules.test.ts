@@ -20,6 +20,7 @@ const observed = (overrides: object = {}) => ({
   state: 'open' as const,
   labels: [{ id: 55, name: 'Ready-For-Agent' }],
   pullRequest: false,
+  subIssues: 0,
   ...overrides,
 });
 
@@ -76,6 +77,44 @@ test('entry requires configured repository, open issue, effective label (GitHub 
     );
     assert.match(unavailable.holds[0]!.nextStep, /does not prove absence/);
   }
+});
+
+test('a Ticket with sub-issues, open or closed, is not admitted; one whose sub-issues could not be read is not either', () => {
+  const codes = (subIssues: number | null) => {
+    const result = evaluateEntry({ configuredLabel: 'ready-for-agent', listed, facts: observed({ subIssues }) });
+    return result.authorized ? [] : result.holds.map(hold => hold.code);
+  };
+  assert.deepEqual(codes(1), ['TICKET_HAS_SUB_ISSUES']);
+  assert.deepEqual(codes(3), ['TICKET_HAS_SUB_ISSUES']);
+  assert.deepEqual(codes(null), ['SUB_ISSUES_UNKNOWN']);
+  assert.deepEqual(codes(0), []);
+});
+
+test('a refusal for sub-issues is told on the Ticket: the Factory works on the sub-issues, not on it', () => {
+  const result = evaluateEntry({ configuredLabel: 'ready-for-agent', listed, facts: observed({ subIssues: 2 }) });
+  assert.equal(result.authorized, false);
+  const holds = result.authorized ? [] : result.holds;
+  const notice = refusalNotice({ holds, label: 'ready-for-agent' });
+  assert.deepEqual(notice, {
+    key: 'TICKET_HAS_SUB_ISSUES',
+    body: [
+      '**Software Factory notice**',
+      '',
+      'The label `ready-for-agent` is on this issue, but the Software Factory did not admit it: the issue has sub-issues.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      holds[0]!.nextStep,
+    ].join('\n'),
+  });
+  assert.deepEqual(refusalVerdict({ outcome: 'held', holds }, 'ready-for-agent'), { kind: 'refused', hold: holds[0], notice });
+});
+
+test('sub-issues that could not be read are not told and decide nothing about the refusal', () => {
+  const result = evaluateEntry({ configuredLabel: 'ready-for-agent', listed, facts: observed({ subIssues: null }) });
+  const holds = result.authorized ? [] : result.holds;
+  assert.equal(refusalNotice({ holds, label: 'x' }), null);
+  assert.deepEqual(refusalVerdict({ outcome: 'held', holds }, 'x'), { kind: 'undecided' });
 });
 
 test('associated pull requests are foreign unless they are on a known own branch of the same repository', () => {

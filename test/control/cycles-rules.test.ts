@@ -56,12 +56,13 @@ const work = (overrides: Partial<WorkView> = {}) =>
     ...overrides,
   }) as unknown as WorkView;
 const impediment = (code: string) => ({ code, scope: 'work' as const, owner: impedimentOwner(code), nextStep: '' });
-const observed = (state: 'open' | 'closed', labels: string[], extra: { pullRequest?: boolean; number?: number } = {}) => ({
+const observed = (state: 'open' | 'closed', labels: string[], extra: { pullRequest?: boolean; number?: number; subIssues?: number | null } = {}) => ({
   kind: 'observed' as const,
   ticket: { ...ticket(3), number: extra.number ?? 3 },
   state,
   labels: labels.map((name, id) => ({ id, name })),
   pullRequest: extra.pullRequest ?? false,
+  subIssues: extra.subIssues === undefined ? 0 : extra.subIssues,
 });
 
 test('authorization facts: only a confirmed closure or label absence withdraws; an unavailable read or unknown repository concludes nothing', () => {
@@ -83,6 +84,14 @@ test('authorization facts: only a confirmed closure or label absence withdraws; 
     kind: 'unknown',
     code: 'REPOSITORY_NOT_CONFIGURED',
   });
+});
+
+test('a complete read that finds sub-issues on the Ticket withdraws its authorization; sub-issues that could not be read conclude nothing', () => {
+  const facts = (subIssues: number | null) =>
+    authorizationFacts({ configuredLabel: 'ready-for-agent', ticket: ticket(3), facts: observed('open', ['ready-for-agent'], { subIssues }) });
+  assert.deepEqual(facts(1), { kind: 'withdrawn', codes: ['TICKET_HAS_SUB_ISSUES'] });
+  assert.deepEqual(facts(null), { kind: 'unknown', code: 'SUB_ISSUES_UNKNOWN' });
+  assert.deepEqual(facts(0), { kind: 'authorized' });
 });
 
 test('two complete reads in a row without authorization cancel the Work; a read with the label starts the count over', () => {

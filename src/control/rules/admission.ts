@@ -8,6 +8,10 @@ export type HoldCode =
   | 'TICKET_IS_PULL_REQUEST'
   | 'TICKET_NOT_OPEN'
   | 'LABEL_NOT_PRESENT'
+  /** The Ticket has sub-issues, open or closed: the Factory works on them, never on it. */
+  | 'TICKET_HAS_SUB_ISSUES'
+  /** The sub-issues of the Ticket could not be read: nothing is concluded. */
+  | 'SUB_ISSUES_UNKNOWN'
   | 'PUBLICATION_UNKNOWN'
   | 'FOREIGN_PULL_REQUEST'
   | 'GLOBAL_PAUSE'
@@ -33,7 +37,9 @@ export type Hold = {
 type Ref = { repository: string; repositoryId: number; issueId: number; nodeId: string; number: number };
 type Unavailable = { kind: 'unavailable'; code: string; waitSeconds?: number; nextStep: string };
 export type TicketFacts =
-  { kind: 'observed'; ticket: Ref; state: 'open' | 'closed'; labels: { id: number; name: string }[]; pullRequest: boolean } | Unavailable;
+  /** `subIssues`: how many sub-issues GitHub counts on the Ticket, open or closed; null when the count could not be read. */
+  | { kind: 'observed'; ticket: Ref; state: 'open' | 'closed'; labels: { id: number; name: string }[]; pullRequest: boolean; subIssues: number | null }
+  | Unavailable;
 export type PublicationFacts =
   | {
       kind: 'observed';
@@ -84,6 +90,10 @@ const unavailable = (code: 'TICKET_READ_UNAVAILABLE' | 'PUBLICATION_UNKNOWN', fa
   nextStep: `${what} could not be observed (${facts.code}); this does not prove absence. ${facts.nextStep}`,
 });
 
+/** What lifts a refusal for sub-issues, told on the Ticket and by `status`. */
+export const subIssuesStep =
+  'The Software Factory works on the sub-issues of an issue, never on the issue itself: put the admission label on the sub-issues to be worked on ' +
+  'and take it off this issue. While a sub-issue stays linked, open or closed, the issue is not admitted; with every one unlinked, it is admitted again.';
 /** Entry authorization: configured repository + open issue (not a pull request) + effective configured label, same qualified identity. */
 export function evaluateEntry(input: {
   configuredLabel: string | undefined;
@@ -117,6 +127,12 @@ export function evaluateEntry(input: {
         'The re-read issue does not carry the listed qualified identity (transfer/renumbering?); operator must inspect it on GitHub. Nothing was admitted.',
     });
   if (facts.pullRequest) holds.push({ code: 'TICKET_IS_PULL_REQUEST', nextStep: 'Pull requests are never Tickets; remove the label from the pull request.' });
+  if (facts.subIssues === null)
+    holds.push({
+      code: 'SUB_ISSUES_UNKNOWN',
+      nextStep: 'The sub-issues of the Ticket could not be read; this does not prove there are none. Polling reads them again.',
+    });
+  else if (facts.subIssues > 0) holds.push({ code: 'TICKET_HAS_SUB_ISSUES', nextStep: subIssuesStep });
   if (facts.state !== 'open') holds.push({ code: 'TICKET_NOT_OPEN', nextStep: 'Only open issues authorize entry; reopen the issue if work is intended.' });
   const label = facts.labels.find(candidate => candidate.name.toLowerCase() === input.configuredLabel!.toLowerCase());
   if (!label) holds.push({ code: 'LABEL_NOT_PRESENT', nextStep: `Apply the configured label "${input.configuredLabel}" to authorize entry.` });
@@ -161,7 +177,8 @@ export function evaluatePublication(input: { facts: PublicationFacts; ownBranche
 
 const pullState = (pull: { state: 'open' | 'closed'; merged: boolean }) => (pull.merged ? 'merged' : pull.state);
 /** The refusal a person lifts on GitHub, which is the one a Notice tells. */
-const toldHold = (holds: readonly Hold[]) => holds.find(item => item.code === 'FOREIGN_PULL_REQUEST' && item.pullRequests?.length);
+const toldHold = (holds: readonly Hold[]) =>
+  holds.find(item => (item.code === 'FOREIGN_PULL_REQUEST' && item.pullRequests?.length) || item.code === 'TICKET_HAS_SUB_ISSUES');
 
 /**
  * What a refused admission owes the Ticket it refuses, as a Notice: why, each claiming pull request with its link and the act that lifts the
@@ -171,6 +188,12 @@ const toldHold = (holds: readonly Hold[]) => holds.find(item => item.code === 'F
  */
 export function refusalNotice(input: { holds: readonly Hold[]; label: string }): { key: string; body: string } | null {
   const hold = toldHold(input.holds);
+  const label = `The label \`${input.label.replaceAll('`', "'")}\` is on this issue, but the Software Factory did not admit it`;
+  if (hold?.code === 'TICKET_HAS_SUB_ISSUES')
+    return {
+      key: hold.code,
+      body: ['**Software Factory notice**', '', `${label}: the issue has sub-issues.`, '', 'Who resolves it: you, on GitHub.', '', hold.nextStep].join('\n'),
+    };
   if (!hold?.pullRequests) return null;
   const pulls = [...hold.pullRequests].sort((a, b) => a.number - b.number);
   return {
@@ -178,7 +201,7 @@ export function refusalNotice(input: { holds: readonly Hold[]; label: string }):
     body: [
       '**Software Factory notice**',
       '',
-      `The label \`${input.label.replaceAll('`', "'")}\` is on this issue, but the Software Factory did not admit it:`,
+      `${label}:`,
       '',
       ...pulls.map(pull => `- pull request #${pull.number} (${pullState(pull)}): ${pull.url}`),
       '',
@@ -199,6 +222,7 @@ const unread: readonly HoldCode[] = [
   'TICKET_READ_UNAVAILABLE',
   'PUBLICATION_UNKNOWN',
   'DESTINATION_NOT_OBSERVED',
+  'SUB_ISSUES_UNKNOWN',
 ];
 export type RefusalVerdict = { kind: 'refused'; hold: Hold; notice: { key: string; body: string } } | { kind: 'gone' } | { kind: 'undecided' };
 
