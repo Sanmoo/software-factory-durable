@@ -140,8 +140,8 @@ export type Remote = {
   triageWrites?: (TriageWriteFault | undefined)[];
   /** Called after each writeTriage reached the remote, before its answer: what somebody else does to the Ticket between two writes. */
   afterTriageWrite?: (write: TriageWrite, issue: RemoteIssue) => void;
-  /** Consumed one per postComment: unknown outcome (created or not) or known failure; absent = published. */
-  postOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
+  /** Consumed one per postComment: unknown outcome (created or not), known failure or GitHub's rate limit (2 min window); absent = published. */
+  postOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
   /** The same, for the Claims only: a Claim's POST never takes an outcome meant for another comment. */
   claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
@@ -583,8 +583,10 @@ export function githubDoubles(remote: Remote) {
                   : `software-factory:claim:${posted.claimId}`;
           const created = comment(`<!-- ${marker} -->\n${posted.body}`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, ref.number, factoryAppId);
           const kept = posted.kind === 'claim' ? (remote.claims ??= {}) : (remote.comments ??= {});
-          if (outcome !== 'unknown-not-created' && outcome !== 'failed') kept[ref.number] = [...(kept[ref.number] ?? []), created];
+          if (outcome !== 'unknown-not-created' && outcome !== 'failed' && outcome !== 'rate-limited') kept[ref.number] = [...(kept[ref.number] ?? []), created];
           if (outcome === 'failed') return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
+          if (outcome === 'rate-limited')
+            return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_RATE_LIMITED', waitSeconds: 120, nextStep: 'synthetic' };
           if (outcome) return { kind: 'unknown' as const, observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
           return { kind: 'published' as const, observedAt: observedAt(), commentId: created.commentId, url: created.url, createdAt: created.createdAt };
         },

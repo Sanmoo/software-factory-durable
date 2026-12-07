@@ -318,9 +318,15 @@ export async function answerIn(
 type PublicationUpdate =
   | { kind: 'begin' }
   | { kind: 'result'; outcome: 'published'; comment: { commentId: number; url: string }; revocation?: string }
-  | { kind: 'result'; outcome: 'failed' | 'unknown'; code: string; nextStep: string; revocation?: string }
+  | { kind: 'result'; outcome: 'failed' | 'unknown'; code: string; nextStep: string; revocation?: string; notBefore?: string | null }
   | { kind: 'discovery'; outcome: 'discovered'; comment: { commentId: number; url: string } }
   | { kind: 'discovery'; outcome: 'absent' | 'discovery-incomplete' | 'multiple'; code?: string };
+/** A POST that created nothing (`failed`, waiting until `notBefore` when GitHub refused it for a while) or whose outcome is unknown. */
+function unsent(publication: QuestionView['publication'], update: Extract<PublicationUpdate, { outcome: 'failed' | 'unknown' }>) {
+  publication.state = update.outcome === 'failed' ? 'failed' : 'ambiguous';
+  publication.nextStep = update.nextStep;
+  publication.notBefore = update.notBefore ?? null;
+}
 /** Publication effect transitions (intent -> attempt -> observation; discovery after uncertainty). Returns the new state or `stale`. */
 export async function recordPublication(
   session: Session,
@@ -358,10 +364,7 @@ export async function recordPublication(
       if (publication.state !== 'attempting') return 'stale' as const;
       attempt(update.outcome, update.outcome === 'published' ? undefined : update.code);
       if (update.outcome === 'published') await published(update.comment);
-      else {
-        publication.state = update.outcome === 'failed' ? 'failed' : 'ambiguous';
-        publication.nextStep = update.nextStep;
-      }
+      else unsent(publication, update);
     } else {
       if (!questionNeedsDiscovery(publication.state)) return 'stale' as const;
       const next = questionDiscoveryNext(

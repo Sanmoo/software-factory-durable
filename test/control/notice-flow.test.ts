@@ -68,6 +68,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       await current.running;
       await open();
     },
+    jumpCalendar: doubles.jumpCalendar,
     notices: () => (remote.comments?.[3] ?? []).filter(item => item.body.startsWith('<!-- software-factory:notice:')),
     posts: () => withoutClaims(github.calls).filter(call => call.method === 'postComment'),
   };
@@ -114,6 +115,24 @@ test('a Notice whose Impediment left before it could be sent is withdrawn, never
     h.notices().map(item => /has no|is invalid/.exec(item.body)?.[0]),
     ['is invalid', 'has no'],
   );
+});
+
+test("a Notice GitHub's rate limit refused waits the window and is published after it, however many windows pass", async t => {
+  // Six refusals in a row: more than the bound of known failures, which a rate limit never counts against.
+  const missing = { kind: 'missing' as const, commit: 'b'.repeat(40) };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], environment: missing, postOutcomes: Array.from({ length: 6 }, () => 'rate-limited' as const) };
+  const h = await harness(t, remote);
+  await h.until(async () => (await h.work()).notices?.[0]?.publication.state === 'failed', 'the first POST was refused');
+  await h.cycle();
+  await h.cycle();
+  assert.equal(h.posts().length, 1, 'nothing is sent again inside the window');
+  for (let window = 2; window <= 7; window++) {
+    h.jumpCalendar(120000);
+    await h.until(async () => h.posts().length === window, `POST ${window} after window ${window - 1}`);
+  }
+  await h.until(async () => published(await h.work(), 'ENVIRONMENT_NOT_DECLARED'), 'the Notice is published');
+  assert.equal((await h.work()).notices?.[0]?.publication.failures, 0, 'no refusal counted against the bound');
+  assert.equal(h.notices().length, 1);
 });
 
 test('a start refused because the configuration changed the prepared environment is noticed as the operator’s, with the label as the way out', async t => {

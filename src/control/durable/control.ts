@@ -475,6 +475,7 @@ export async function openControl(input: {
           tracker: options.access.tracker,
           readWorks: () => readWorks(state),
           stopped: () => stopped,
+          now: () => calendar.now(),
         })
       : undefined;
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.

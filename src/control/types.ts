@@ -1375,6 +1375,8 @@ export type QuestionView = {
     /** GitHub: numeric comment id; Jira (ticket 06): the Card's comment id, mirrored from the Jira comment effect. */
     comment: { commentId: number | string; url: string } | null;
     nextStep: string | null;
+    /** A POST GitHub refused for a while (its rate limit): not attempted again before this instant (absent on earlier records). */
+    notBefore?: string | null;
   };
   answer: {
     text: string;
@@ -1580,10 +1582,13 @@ export type FeedbackReply = {
   publication: {
     effectId: string;
     state: 'intended' | 'attempting' | 'published' | 'ambiguous' | 'failed';
+    /** The known failures that count against the bound; a POST GitHub's rate limit refused only waits and is not counted. */
     failures: number;
     comment: { commentId: number; url: string } | null;
     code: string | null;
     updatedAt: string;
+    /** A POST GitHub refused for a while (its rate limit): not attempted again before this instant (absent on earlier records). */
+    notBefore?: string | null;
   };
 };
 /**

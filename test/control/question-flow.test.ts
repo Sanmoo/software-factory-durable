@@ -454,6 +454,32 @@ test('AC2: ambiguous publication is discovered before any repost; an incomplete 
   );
 });
 
+test("a Question GitHub's rate limit refused waits the window and is published after it, however many windows pass", async t => {
+  // Six refusals in a row: more than the bound of known failures, which a rate limit never counts against.
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: Array.from({ length: 6 }, () => 'rate-limited' as const) };
+  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(20), question: 'Rate limited?' }]);
+  await h.start();
+  await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
+  const work = (await h.byNumber())[3]!;
+  const posts = () => h.github.calls.filter(call => call.method === 'postComment').length;
+  const publication = async () => (await h.show(work.work_id)).questions[0]!.publication;
+  await h.until(async () => (await publication()).state === 'failed');
+  await h.cycle();
+  await h.cycle();
+  assert.equal(posts(), 1, 'nothing is sent again inside the window');
+  for (let window = 2; window <= 7; window++) {
+    h.execution.jumpCalendar(120000);
+    await h.settle(async () => posts() === window, `POST ${window} after window ${window - 1}`);
+  }
+  await h.until(async () => (await publication()).state === 'published');
+  const published = await publication();
+  assert.deepEqual(
+    published.attempts.filter(item => item.outcome === 'failed').map(item => item.code),
+    Array.from({ length: 6 }, () => 'GITHUB_RATE_LIMITED'),
+  );
+  assert.equal(published.comment!.commentId, remote.comments![3]![0]!.commentId);
+});
+
 test('AC2 + ticket 27 AC3/AC4: unknown outcome with a COMPLETE empty discovery is unconfirmed, never reposted; a late listing links it; local answer still works', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-not-created'] };
   const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(9), question: 'Repost?' }]);
