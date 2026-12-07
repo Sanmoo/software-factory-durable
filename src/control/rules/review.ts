@@ -6,7 +6,7 @@ import {
   type ReviewerRole,
   type ReviewOpinion,
 } from '../../contracts/index.js';
-import type { ExecutionView, QuestionView, ReviewRoundView, VerificationView } from '../types.js';
+import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
 import { freeCorrection } from './repair.js';
 import { reviewContextLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
@@ -238,7 +238,7 @@ export function deliveryPrompt(
     conclusion: string;
     applicability: string;
     reasons: string[];
-    reviewers: Record<ReviewerRole, { opinion: ReviewOpinion | null; failure: { code: string } | null }>;
+    reviewers: Record<ReviewerRole, { opinion: ReviewOpinion | null; failure: ReviewerFailure | null }>;
     multi?: boolean;
   },
   maxBytes = 40000,
@@ -259,7 +259,15 @@ export function deliveryPrompt(
           model: opinion.model,
           opinionReference: opinion.reference.id,
         }
-      : { role, conclusion: 'failure', code: failure?.code ?? 'OPINION_MISSING', findings: [] };
+      : {
+          role,
+          conclusion: 'failure',
+          code: failure?.code ?? 'OPINION_MISSING',
+          // The concrete error behind a refused launch, and what the operator does about a failure no retry fixes.
+          ...(failure?.launch ? { launch: failure.launch.code } : {}),
+          ...(failure?.nextStep ? { nextStep: failure.nextStep } : {}),
+          findings: [],
+        };
   });
   const head =
     `FACTORY REVIEW RESULTS — round ${input.round}. Round conclusion: ${input.conclusion}; applicability: ${input.applicability}` +

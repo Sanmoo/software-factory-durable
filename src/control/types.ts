@@ -1225,6 +1225,11 @@ export type VerificationView = {
   /** GitHub required checks named by gates: always still evaluated by the GitHub readiness (a waiver never satisfies them). */
   requiredChecks: string[];
 };
+/**
+ * Why a reviewer attempt failed. `launch`: the concrete error that refused its launch (behind `REVIEWER_UNAVAILABLE`), with the window
+ * GitHub gave when it was a rate limit. `nextStep`: what the operator does about a failure no retry fixes.
+ */
+export type ReviewerFailure = { code: string; launch?: { code: string; waitSeconds?: number }; nextStep?: string };
 export type ReviewerView = {
   invocationId: string;
   phaseId: string;
@@ -1237,7 +1242,7 @@ export type ReviewerView = {
   profile?: StartProfile;
   endedAt: string | null;
   opinion: ReviewOpinion | null;
-  failure: { code: string } | null;
+  failure: ReviewerFailure | null;
   /** How the end of this reviewer's activity is known: its completion was received, it never launched, or it is unconfirmed (round held).
    * `boot-ceased` (ticket 26): the Execution was interrupted mid round; the host confirmed the cessation of the shared boot (no survivor). */
   cessation: 'completion-observed' | 'never-started' | 'unconfirmed' | 'boot-ceased' | null;
@@ -1270,7 +1275,7 @@ export type ReviewerAttemptView = {
   receiptId: string | null;
   requestedAt: string;
   endedAt: string | null;
-  failure: { code: string } | null;
+  failure: ReviewerFailure | null;
   cessation: ReviewerView['cessation'];
   opinion: { reference: { workId: string; id: string }; conclusion: ReviewOpinion['conclusion']; code: string | null } | null;
   charge: ReviewerCharge | null;

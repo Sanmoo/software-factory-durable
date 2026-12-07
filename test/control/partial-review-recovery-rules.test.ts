@@ -171,6 +171,62 @@ test('ticket 57: a reviewer retry is bounded by the round, never by the Work rec
   assert.deepEqual(decide(failure('WORKER_SECRET_SYNC_LIMIT', 1, 'failure')), { kind: 'not-retried', code: 'REVIEWER_FAILURE_NOT_TRANSIENT' });
 });
 
+test('a launch GitHub refused for a while (rate limit, transport) waits its window and retries outside the round limit; other launch refusals stay failures', () => {
+  const unavailable = (launch: { code: string; waitSeconds?: number }, attempt = 1, attempts: ReviewerAttemptView[] = []): ReviewerView => ({
+    ...view('spec', 1),
+    ...failed('REVIEWER_UNAVAILABLE', 'never-started'),
+    failure: { code: 'REVIEWER_UNAVAILABLE', launch },
+    attempt,
+    attempts,
+  });
+  const decide = (reviewer: ReviewerView) => retryDecision({ reviewer, before: observed(), now: observed() });
+  assert.deepEqual(
+    decide(unavailable({ code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 })),
+    { kind: 'retry', attempt: 2, waitSeconds: 420 },
+    'the window GitHub gave',
+  );
+  assert.deepEqual(decide(unavailable({ code: 'GITHUB_TRANSPORT_UNAVAILABLE' })), { kind: 'retry', attempt: 2, waitSeconds: 5 }, 'no window: the retry wait');
+  assert.deepEqual(
+    decide(unavailable({ code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 }, 3)),
+    { kind: 'retry', attempt: 4, waitSeconds: 60 },
+    'never the retry limit',
+  );
+  assert.deepEqual(reviewerFailure(unavailable({ code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 })), {
+    code: 'REVIEWER_UNAVAILABLE',
+    launch: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 },
+  });
+  // Earlier waits of the role do not count: after two rate-limited launches, a model failure still has its two retries (5 then 15 s).
+  const waited = (attempt: number): ReviewerAttemptView => ({
+    attempt,
+    invocationId: `spec-a${attempt}`,
+    promptSha256: 'p',
+    state: 'failed',
+    receiptId: null,
+    requestedAt: 'now',
+    endedAt: 'now',
+    failure: { code: 'REVIEWER_UNAVAILABLE', launch: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 } },
+    cessation: 'never-started',
+    opinion: null,
+    charge: null,
+  });
+  const interrupted = (attempt: number, attempts: ReviewerAttemptView[]): ReviewerView => ({
+    ...view('spec', 1),
+    ...failed('WORKER_INTERRUPTED'),
+    attempt,
+    attempts,
+  });
+  assert.deepEqual(decide(interrupted(3, [waited(1), waited(2)])), { kind: 'retry', attempt: 4, waitSeconds: 5 });
+  const model = { ...waited(3), failure: { code: 'WORKER_INTERRUPTED' }, cessation: 'completion-observed' as const };
+  assert.deepEqual(decide(interrupted(4, [waited(1), waited(2), model])), { kind: 'retry', attempt: 5, waitSeconds: 15 });
+  assert.deepEqual(decide(interrupted(5, [waited(1), waited(2), model, { ...model, attempt: 4 }])), { kind: 'not-retried', code: 'REVIEWER_RETRY_LIMIT' });
+  // Any other launch refusal is configuration, not a wait.
+  assert.equal(decide(unavailable({ code: 'WORKER_PROFILE_NOT_CONFIGURED' })).kind, 'not-retried');
+  assert.deepEqual(decide({ ...view('spec', 1), ...failed('REVIEWER_PROMPT_TOO_LARGE', 'never-started') }), {
+    kind: 'not-retried',
+    code: 'REVIEWER_FAILURE_NOT_TRANSIENT',
+  });
+});
+
 test('AC1/AC2: a discovered record is incorporated only as the complete opinion of exactly that request', () => {
   const expected = { role: 'spec' as const, round: 1, attempt: 1, invocationId: 'spec-e1-r1a1', handoffIndexSha256: '1'.repeat(64) };
   assert.equal(incorporable(opinion('spec', 1), expected), true);

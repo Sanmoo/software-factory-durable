@@ -6,6 +6,7 @@ import {
   piProfileId,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
+  workerPromptMaxCharacters,
   workerThinkingLevels,
 } from '../../contracts/index.js';
 import { mcpSourcesSchema } from './mcp-sources.js';
@@ -224,7 +225,7 @@ const bootstrap = z.strictObject({
   endpoint: text,
   recordsRoot: text,
   knownSecrets: z.array(text).max(128),
-  prompt: z.string().min(1).max(16384),
+  prompt: z.string().min(1).max(workerPromptMaxCharacters),
   profile: z.union([legacyProfile.extend({ directory: text }), oauthProfile.extend({ directory: text }), claudeCodeProfile.extend({ directory: text })]),
 });
 

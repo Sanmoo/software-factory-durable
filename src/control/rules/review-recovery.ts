@@ -1,6 +1,14 @@
 // Pure partial review recovery rules (ticket 28, spec §4.4/§5.6/§6.4). No I/O, clock or randomness: callers supply every fact.
-import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewerRole, type ReviewOpinion } from '../../contracts/index.js';
-import type { CarriedOpinionView, ExecutionView, HarnessQuota, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
+import {
+  reviewerRetriesPerRound,
+  workerPromptMaxCharacters,
+  type ProposalHandoff,
+  type ProposalIdentity,
+  type ReviewerRole,
+  type ReviewOpinion,
+} from '../../contracts/index.js';
+import type { CarriedOpinionView, ExecutionView, HarnessQuota, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
+import { isGitHubWait } from './github-wait.js';
 import { harnessQuotaCode, harnessQuotaHold, isReviewerStop, recoveryWait, reviewerCredentialCode } from './recovery.js';
 import { reviewerRoles, sameProposal } from './review.js';
 
@@ -16,11 +24,21 @@ export const concluded = (opinion: ReviewOpinion | null | undefined): opinion is
   Boolean(opinion && ['clean', 'findings', 'incomplete'].includes(opinion.conclusion));
 
 /** The failure of a reviewer's current attempt (ended without a concluded opinion), or null while running / with a real result. */
-export function reviewerFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure'>): { code: string } | null {
-  if (reviewer.state !== 'ended' && reviewer.state !== 'failed') return null;
-  if (reviewer.state === 'ended' && concluded(reviewer.opinion)) return null;
-  return { code: reviewer.opinion?.code ?? reviewer.failure?.code ?? 'OPINION_MISSING' };
+const endedWithout = (reviewer: Pick<ReviewerView, 'state' | 'opinion'>) =>
+  reviewer.state === 'failed' || (reviewer.state === 'ended' && !concluded(reviewer.opinion));
+export function reviewerFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure'>): ReviewerFailure | null {
+  if (!endedWithout(reviewer)) return null;
+  if (reviewer.opinion?.code) return { code: reviewer.opinion.code };
+  const launch = reviewer.failure?.launch;
+  return { code: reviewer.failure?.code ?? 'OPINION_MISSING', ...(launch ? { launch: { ...launch } } : {}) };
 }
+/** A launch GitHub refused for a while (its rate limit, its transport): a wait, never a failure of the reviewer. */
+const launchWait = (failure: Pick<ReviewerFailure, 'launch'> | null | undefined): boolean => isGitHubWait(failure?.launch?.code);
+/** The retries of the role this round already counts against its limit: its failed attempts, except the launches that only waited for GitHub. */
+export const countedRetries = (reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure' | 'attempt' | 'attempts'>): number =>
+  (reviewer.attempt ?? 1) - [...(reviewer.attempts ?? []), { failure: reviewerFailure(reviewer) }].filter(item => launchWait(item.failure)).length;
+/** How a failure reads in the history: its code, and the concrete launch error behind it. */
+export const failureLabel = (failure: ReviewerFailure): string => (failure.launch ? `${failure.code}:${failure.launch.code}` : failure.code);
 /** The failure of a reviewer's attempt with the verdict fields it had over their limit, for the correction of the next attempt. */
 export function refusedFailure(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure'>): { code: string; overLimit?: ReviewOpinion['overLimit'] } | null {
   const failure = reviewerFailure(reviewer);
@@ -128,6 +146,38 @@ export type RetryDecision =
     }
   | { kind: 'none' };
 
+/** Launch refusals known to precede any launch: the reviewer never ran. */
+const preLaunchRefusals = new Set(['WORKER_LAUNCH_INVALID', 'STALE_TOOL_CONTEXT', 'WORKER_EXECUTION_NOT_ENABLED', 'WORKER_PROFILE_NOT_CONFIGURED']);
+/** The reviewer end a refused launch records, with the concrete error that refused it (`code`: null when it named none). */
+export type LaunchRefusal = { failure: string; cessation: 'never-started' | 'unconfirmed'; launch?: { code: string; waitSeconds?: number } };
+/**
+ * Only a refusal known to precede any launch proves the reviewer never ran: the worker refusals above, and a GitHub refusal that passes by
+ * itself, which the activation meets before it launches anything. Anything else may have launched it. The concrete error is always kept.
+ */
+export function launchRefusal(code: string | null, waitSeconds?: number): LaunchRefusal {
+  const known = code !== null && (preLaunchRefusals.has(code) || isGitHubWait(code));
+  const window = code === 'GITHUB_RATE_LIMITED' && waitSeconds !== undefined ? { waitSeconds } : {};
+  return {
+    failure: known ? 'REVIEWER_UNAVAILABLE' : 'REVIEWER_LAUNCH_UNCERTAIN',
+    cessation: known ? 'never-started' : 'unconfirmed',
+    ...(code === null ? {} : { launch: { code, ...window } }),
+  };
+}
+/**
+ * A review prompt longer than a worker launch accepts: the reviewer is never launched and no retry fixes it, because the prompt carries the
+ * Ticket text with its comments. Null when the prompt fits.
+ */
+export function promptTooLarge(prompt: string): { failure: 'REVIEWER_PROMPT_TOO_LARGE'; nextStep: string } | null {
+  if (prompt.length <= workerPromptMaxCharacters) return null;
+  return {
+    failure: 'REVIEWER_PROMPT_TOO_LARGE',
+    nextStep:
+      `The Ticket text with its comments is too large for the review prompt (${prompt.length} of ${workerPromptMaxCharacters} characters); the ` +
+      'reviewer was never launched and is not retried. Shorten the Ticket or its comments, then decide: ' +
+      '`factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
+  };
+}
+
 /** The proposal identity re-observed is NOT the one the round started on (or cannot be shown to be): never reviewed on the old input. */
 export function identityChange(before: ProposalIdentity | null, now: ProposalIdentity | null): 'PROPOSAL_CHANGED' | 'PROPOSAL_IDENTITY_UNKNOWN' | null {
   if (before?.status !== 'observed' || now?.status !== 'observed' || !before.consistent || !now.consistent) return 'PROPOSAL_IDENTITY_UNKNOWN';
@@ -160,7 +210,8 @@ export function retryCause(reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'f
  * or never launched), a transient failure, a retry left in this round's own limit (`maxReviewerRetries`) and the proposal identity
  * re-observed EQUAL to the identity the round started on (same content and index, consistent). A changed or unknown proposal is never
  * retried: the round concludes on what it has and the next capture gets new opinions of BOTH reviewers. Ticket 57: the Work's
- * `recoveries` are not consulted (they stay for Builder interruptions).
+ * `recoveries` are not consulted (they stay for Builder interruptions). A launch GitHub refused for a while (rate limit, transport) waits the
+ * window GitHub gave (else the retry wait) and tries again without counting against that limit: the round never ends on it.
  */
 export function retryDecision(input: {
   reviewer: Pick<ReviewerView, 'state' | 'opinion' | 'failure' | 'cessation' | 'attempt' | 'attempts'>;
@@ -171,12 +222,19 @@ export function retryDecision(input: {
   if (!failure) return rereadDecision(input);
   if (input.reviewer.cessation !== 'completion-observed' && input.reviewer.cessation !== 'never-started')
     return { kind: 'not-retried', code: 'REVIEWER_CESSATION_UNCONFIRMED' };
-  if (!transient.has(failure.code)) return { kind: 'not-retried', code: 'REVIEWER_FAILURE_NOT_TRANSIENT' };
+  const waited = launchWait(failure);
+  if (!waited && !transient.has(failure.code)) return { kind: 'not-retried', code: 'REVIEWER_FAILURE_NOT_TRANSIENT' };
   const attempt = (input.reviewer.attempt ?? 1) + 1;
-  if (attempt > 1 + maxReviewerRetries) return { kind: 'not-retried', code: 'REVIEWER_RETRY_LIMIT' };
+  const counted = countedRetries(input.reviewer);
+  if (counted > maxReviewerRetries) return { kind: 'not-retried', code: 'REVIEWER_RETRY_LIMIT' };
   const changed = identityChange(input.before, input.now);
   if (changed) return { kind: 'not-retried', code: changed };
-  return { kind: 'retry', attempt, waitSeconds: reviewerRetryWait(attempt) };
+  return { kind: 'retry', attempt, waitSeconds: retryWait(failure, counted) };
+}
+/** The wait before the next attempt: the window GitHub gave a refused launch, else the persisted wait of the next counted retry. */
+function retryWait(failure: ReviewerFailure, counted: number): number {
+  if (!launchWait(failure)) return reviewerRetryWait(counted + 1);
+  return failure.launch?.waitSeconds ?? reviewerRetryWait(counted + 2);
 }
 
 /** The unread input stays an incomplete result whenever it cannot be re-read: never a failure, never REVIEWER_RETRY_LIMIT. */

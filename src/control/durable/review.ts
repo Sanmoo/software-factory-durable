@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Harness, ProposalIdentity, ReviewerRole, ReviewOpinion, StartProfile } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
-import type { ExecutionView, QuestionView, ReviewRoundView } from '../types.js';
+import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView } from '../types.js';
 import {
   concludeRound,
   exemptionBasis,
@@ -13,7 +13,7 @@ import {
   type CaptureClass,
   type ReviewPlan,
 } from '../rules/review.js';
-import { notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
+import { failureLabel, notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
 import { works, type WorkRecord } from './admission.js';
 import { budgetHistory } from './execution.js';
 import { questions } from './questions.js';
@@ -232,6 +232,13 @@ export function recordReviewerStart(
   });
 }
 
+/** The failure a reviewer end records: its code, the concrete launch error behind it and the operator's next step, when known. */
+const failureOf = (outcome: { failure: string } & Omit<ReviewerFailure, 'code'>): ReviewerFailure => ({
+  code: outcome.failure,
+  ...(outcome.launch ? { launch: { ...outcome.launch } } : {}),
+  ...(outcome.nextStep ? { nextStep: outcome.nextStep } : {}),
+});
+
 /** The complete opinion (already durable in the reviewer's protected record) or an explicit failure; never both, never overwritten. */
 export function recordReviewerEnd(
   session: Session,
@@ -239,7 +246,7 @@ export function recordReviewerEnd(
   executionId: string,
   round: number,
   role: ReviewerRole,
-  outcome: ({ opinion: ReviewOpinion } | { failure: string }) & {
+  outcome: ({ opinion: ReviewOpinion } | ({ failure: string } & Omit<ReviewerFailure, 'code'>)) & {
     cessation: 'completion-observed' | 'never-started' | 'unconfirmed';
     /** Ticket 28: the opinion was located in the reviewer's complete protected record after its notification was lost. */
     source?: 'notification' | 'records-discovery';
@@ -264,13 +271,18 @@ export function recordReviewerEnd(
       if (outcome.source) reviewer.source = outcome.source;
     } else {
       reviewer.state = 'failed';
-      reviewer.failure = { code: outcome.failure };
+      reviewer.failure = failureOf(outcome);
     }
     reviewer.endedAt = new Date().toISOString();
     reviewer.cessation = outcome.cessation;
     // A retry attempt proven never launched releases its reservation without consumption; an uncertain launch keeps it.
     if (outcome.cessation === 'never-started') settleReviewerCharge(work, executionId, reviewer, 'released');
-    history(work, 'reviewer-ended', executionId, `r${round}:${role}:${reviewer.opinion?.conclusion ?? reviewer.failure?.code ?? 'unknown'}`);
+    history(
+      work,
+      'reviewer-ended',
+      executionId,
+      `r${round}:${role}:${reviewer.opinion?.conclusion ?? (reviewer.failure ? failureLabel(reviewer.failure) : 'unknown')}`,
+    );
     return 'recorded' as const;
   });
 }
