@@ -225,7 +225,50 @@ async function toolProgram(guest: FakeGuest, request: GuestExecRequest, run: Fak
   return { exitCode: 127, stderr: `${argv[0]}: not found\n` };
 }
 
+/**
+ * What the guest fake needs of the account the machines run in: the machine behind an endpoint (its id, the payload it was given, when it
+ * ran, whether its image's command is the Factory agent), whether one is alive, the proxy's decision on a new connection and account time.
+ */
+export type FakeGuestHost = {
+  machine(endpoint: string): { id: string; payload: string; runningAt: number; agent: boolean } | null;
+  alive(id: string): boolean;
+  admits(target: { endpoint: string; port: number; token: string }): 'admitted' | 'forbidden' | 'gone';
+  now(): number;
+  settle(): void;
+};
+
+/** The MicroVMs of the fake AWS account as the guest fake's host; the agent is the command of the image's build artifact. */
+function lambdaGuestHost(fake: ReturnType<typeof lambdaAccountFake>): FakeGuestHost {
+  /** The build artifact of the image a MicroVM runs. */
+  const artifactOf = (imageArn: string | undefined) => {
+    const image = fake.account.images.find(candidate => candidate.imageArn === imageArn);
+    const [, bucket, key] = /^s3:\/\/([^/]+)\/(.+)$/.exec(image?.request?.artifactUri ?? '') ?? [];
+    return bucket && key ? fake.account.objects[bucket]?.[key]?.body : undefined;
+  };
+  return {
+    machine(endpoint) {
+      const microvm = fake.account.microvms.find(candidate => candidate.endpoint === endpoint);
+      return microvm
+        ? {
+            id: microvm.microvmId,
+            payload: microvm.request.runHookPayload,
+            runningAt: microvm.runningAt,
+            agent: /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m.test(artifactFile(artifactOf(microvm.imageArn), 'Dockerfile')),
+          }
+        : null;
+    },
+    alive: id => fake.account.microvms.find(candidate => candidate.microvmId === id)?.state === 'RUNNING',
+    admits: target => fake.admits(target),
+    now: () => fake.account.clock.now,
+    settle: () => fake.settle(),
+  };
+}
+
 export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
+  return guestFake(lambdaGuestHost(fake));
+}
+
+export function guestFake(host: FakeGuestHost) {
   const world = {
     /** `origin` per remote URL: the commits it has and the one Git credential it accepts. */
     /** `token`: the exact credential, or a predicate when the host mints it per start (v2 ticket 06). */
@@ -438,28 +481,19 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
   const kills = new Map<FakeGuest['processes'][number], () => void>();
   const drops = new Set<() => void>();
 
-  /** The build artifact of the image a MicroVM runs. */
-  const artifactOf = (imageArn: string | undefined) => {
-    const image = fake.account.images.find(candidate => candidate.imageArn === imageArn);
-    const [, bucket, key] = /^s3:\/\/([^/]+)\/(.+)$/.exec(image?.request?.artifactUri ?? '') ?? [];
-    return bucket && key ? fake.account.objects[bucket]?.[key]?.body : undefined;
-  };
-  const agentIsCommand = (artifact: Uint8Array | undefined) => /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m.test(artifactFile(artifact, 'Dockerfile'));
-
   /** The guest of a running MicroVM, born on first contact from what the service handed to its run hook. */
   const guestOf = (endpoint: string): FakeGuest | null => {
-    const microvm = fake.account.microvms.find(candidate => candidate.endpoint === endpoint);
+    const microvm = host.machine(endpoint);
     if (!microvm) return null;
-    const existing = guests.get(microvm.microvmId);
+    const existing = guests.get(microvm.id);
     if (existing) return existing;
-    const payload = JSON.parse(microvm.request.runHookPayload) as { builder?: string };
-    const artifact = artifactOf(microvm.imageArn);
+    const payload = JSON.parse(microvm.payload) as { builder?: string };
     // The users are the agent's: written at the run hook, admitted by its sshd configuration, authorized with the session key.
-    const agent = agentIsCommand(artifact);
+    const agent = microvm.agent;
     const users: FakeGuest['users'] = agent ? { builder: { login: true, docker: true }, reviewer: { login: true, docker: false } } : {};
     const owner = agent ? 'builder' : 'root';
     const guest: FakeGuest = {
-      microvmId: microvm.microvmId,
+      microvmId: microvm.id,
       hostKey: generateSessionKey().publicKey,
       authorized: payload.builder
         ? Object.fromEntries(
@@ -483,18 +517,18 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
         '/var/log/factory-done': 'boot-done',
       },
     };
-    guests.set(microvm.microvmId, guest);
+    guests.set(microvm.id, guest);
     return guest;
   };
 
   /** The layers a NEW connection passes: the service's proxy (MicroVM running, token of the port), `sshd` up, then the session key. */
   const admit = (target: GuestTarget): { guest: FakeGuest } | GuestRefusal => {
-    const admitted = fake.admits({ endpoint: target.endpoint, port: target.port, token: target.token });
+    const admitted = host.admits({ endpoint: target.endpoint, port: target.port, token: target.token });
     if (admitted === 'gone') return { status: 'refused', code: 'UNREACHABLE' };
     if (world.channelDown) return { status: 'refused', code: 'UNREACHABLE' };
     if (admitted === 'forbidden') return { status: 'refused', code: 'TOKEN_REFUSED', detail: 'Received unexpected status code (403 Forbidden)' };
-    const microvm = fake.account.microvms.find(candidate => candidate.endpoint === target.endpoint)!;
-    if (fake.account.clock.now < microvm.runningAt + world.sshReadySeconds * 1000) return { status: 'refused', code: 'UNREACHABLE' };
+    const microvm = host.machine(target.endpoint)!;
+    if (host.now() < microvm.runningAt + world.sshReadySeconds * 1000) return { status: 'refused', code: 'UNREACHABLE' };
     const guest = guestOf(target.endpoint)!;
     let presented: string | null = null;
     try {
@@ -510,13 +544,13 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
   const transport: GuestTransport = {
     // The agent answers /doctor itself, without sshd: only in a verification boot of an image whose command it is.
     async readDoctor(target) {
-      const admitted = fake.admits(target);
+      const admitted = host.admits(target);
       if (admitted === 'gone' || world.channelDown) return { status: 'refused', code: 'UNREACHABLE' };
       if (admitted === 'forbidden') return { status: 'refused', code: 'TOKEN_REFUSED', detail: 'HTTP 403' };
-      const microvm = fake.account.microvms.find(candidate => candidate.endpoint === target.endpoint)!;
-      const payload = JSON.parse(microvm.request.runHookPayload) as { doctor?: boolean };
-      if (!payload.doctor || !agentIsCommand(artifactOf(microvm.imageArn))) return { status: 'refused', code: 'UNREACHABLE', detail: 'HTTP 404' };
-      if (fake.account.clock.now < microvm.runningAt + world.doctorSeconds * 1000) return { status: 'pending' };
+      const microvm = host.machine(target.endpoint)!;
+      const payload = JSON.parse(microvm.payload) as { doctor?: boolean };
+      if (!payload.doctor || !microvm.agent) return { status: 'refused', code: 'UNREACHABLE', detail: 'HTTP 404' };
+      if (host.now() < microvm.runningAt + world.doctorSeconds * 1000) return { status: 'pending' };
       return { status: 'read', report: JSON.stringify(world.doctor) };
     },
     async readHostKey(target) {
@@ -542,7 +576,7 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
       connections.push(connection);
       guest.executions.push({ program: request.program, user: target.user, script: request.script, environmentNames: Object.keys(request.environment ?? {}) });
       const program = world.programs[request.program] ?? builtIn[request.program];
-      const alive = () => fake.account.microvms.find(candidate => candidate.microvmId === guest.microvmId)?.state === 'RUNNING';
+      const alive = () => host.alive(guest.microvmId);
       let stdout = '';
       const deliver = (data: string | Buffer) => {
         // Output reaches the client only while its connection is open and the MicroVM lives.
@@ -594,7 +628,7 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
         const outcome = await Promise.race([running, gone]);
         // A closed connection or a dead MicroVM gives the client no exit status; the token's expiry alone ends nothing.
         if (outcome === 'aborted') return { status: 'lost' };
-        fake.settle();
+        host.settle();
         if (!alive()) return { status: 'lost' };
         if (outcome.stdout) deliver(outcome.stdout);
         return { status: 'exited', exitCode: outcome.exitCode, stdout, stderr: outcome.stderr ?? '' };

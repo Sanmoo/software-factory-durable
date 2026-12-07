@@ -6,7 +6,16 @@ import { serveBootOwner, type BootOwnerParts } from '../owner-registration.js';
 import type { EnvironmentRef } from '../prepare.js';
 import { cleanupAuthorizationSchema } from '../cleanup-records.js';
 import type { RemoveResult } from '../remove.js';
-import { currentLambdaBoot, listLambdaBoots, openLambdaBootChannel, readLambdaBoot, stopLambdaBoot, type LambdaBootDependencies } from './boot.js';
+import {
+  currentLambdaBoot,
+  listLambdaBoots,
+  openLambdaBootChannel,
+  readLambdaBoot,
+  stopLambdaBoot,
+  type BootAdapter,
+  type BootRecord,
+  type LambdaBootDependencies,
+} from './boot.js';
 import { lostMarkerRef } from '../../contracts/index.js';
 import { armLossMarker, disarmLossMarker } from './loss-marker.js';
 import { serveLambdaTools, type LambdaEnvironmentEnd } from './tools.js';
@@ -28,13 +37,17 @@ async function privateDirectory(path: string) {
  * Where the workers of an ACTIVE Lambda boot connect: the owner endpoint in the boot's private runtime directory. Refused for a context
  * that is not the Work, environment and CURRENT boot the host recorded (never a path built from an unchecked reference).
  */
-export async function lambdaOwnerEndpoint(root: string, context: Pick<WorkerLaunch['context'], 'workId' | 'environmentRef' | 'bootRef'>): Promise<string> {
-  const record = await readLambdaBoot(root, context.environmentRef as EnvironmentRef, context.bootRef as BootRef);
+export async function lambdaOwnerEndpoint(
+  root: string,
+  context: Pick<WorkerLaunch['context'], 'workId' | 'environmentRef' | 'bootRef'>,
+  adapter: BootAdapter = 'lambda',
+): Promise<string> {
+  const record = await readLambdaBoot(root, context.environmentRef as EnvironmentRef, context.bootRef as BootRef, adapter);
   if (
     !record ||
     record.workId !== context.workId ||
     record.phase !== 'active' ||
-    (await currentLambdaBoot(root, context.environmentRef as EnvironmentRef)) !== context.bootRef
+    (await currentLambdaBoot(root, context.environmentRef as EnvironmentRef, adapter)) !== context.bootRef
   )
     throw new Error('WORKER_BOOT_MISMATCH');
   return join(workerRuntimeDirectory(await realpath(root), record.boot), 'owner');
@@ -53,6 +66,8 @@ export async function serveLambdaOwner(
     launcher?: LambdaWorkerLauncher;
     /** v2 ticket 12: the URL of `origin` for a repository, as the boot's clone used it: where the loss marker of this boot is pushed. */
     remoteUrl?: (scope: { repository: string }) => string;
+    /** Whether the guest has a terminate hook that pushes the loss marker (Lambda); without one (Daytona) no holder is ever armed. */
+    lossMarker: boolean;
   },
   { environment, boot }: { environment: EnvironmentRef; boot: BootRef },
 ): Promise<
@@ -66,7 +81,8 @@ export async function serveLambdaOwner(
     }
   | { status: 'unavailable'; code: string }
 > {
-  const record = await readLambdaBoot(dependencies.root, environment, boot);
+  const { adapter } = dependencies;
+  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
   if (!record) return { status: 'unavailable', code: 'BOOT_NOT_FOUND' };
   const environmentGone = new AbortController();
   let reportEnd!: (observed: LambdaEnvironmentEnd) => void;
@@ -95,7 +111,7 @@ export async function serveLambdaOwner(
   const setMarker = (token: string | undefined) => {
     marker = marker
       .then(async () => {
-        if (!markerRef || !remote || environmentGone.signal.aborted || (token === undefined && !armed)) return;
+        if (!dependencies.lossMarker || !markerRef || !remote || environmentGone.signal.aborted || (token === undefined && !armed)) return;
         const opened = await openLambdaBootChannel(dependencies, { environment, boot });
         if (opened.status !== 'open') return;
         try {
@@ -122,7 +138,7 @@ export async function serveLambdaOwner(
       environmentRef: environment,
       bootRef: boot,
       runtimeDirectory,
-      ownerEndpoint: context => lambdaOwnerEndpoint(root, context),
+      ownerEndpoint: context => lambdaOwnerEndpoint(root, context, adapter),
     };
     const owner = await serveBootOwner(
       root,
@@ -187,7 +203,8 @@ export async function removeLambdaEnvironment(
     (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: resource === 'runtime' ? status : ('absent' as const) }));
   const authorization = cleanupAuthorizationSchema.safeParse(cleanup);
   if (!authorization.success) return { status: 'failure', code: 'CLEANUP_NOT_AUTHORIZED', resources: none('refused') };
-  const boots = await listLambdaBoots(dependencies.root, environment);
+  const { adapter } = dependencies;
+  const boots: BootRecord[] = await listLambdaBoots(dependencies.root, environment, adapter);
   if (boots.some(record => record.workId !== authorization.data.workId))
     return { status: 'failure', code: 'ENVIRONMENT_NOT_OWNED', resources: none('refused') };
   for (const record of boots) {
@@ -213,9 +230,9 @@ export async function removeLambdaEnvironment(
         removed = true;
     }
     // v2 ticket 15: a removed environment no longer holds its MicroVM image; the image itself leaves only by the explicit image cleanup.
-    await rm(join(root, 'lambda', 'works', environment, 'image.json'), { force: true });
+    await rm(join(root, adapter, 'works', environment, 'image.json'), { force: true });
     await writeFile(
-      join(root, 'lambda', 'works', environment, 'removal.json'),
+      join(root, adapter, 'works', environment, 'removal.json'),
       JSON.stringify({
         version: 1,
         environment,

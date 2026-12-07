@@ -1564,8 +1564,8 @@
     },
     {
       "file": "src/sandbox/lambda/adapter.ts",
-      "function": "createLambdaSandbox > start",
-      "complexity": 24,
+      "function": "createBootSandbox > start",
+      "complexity": 23,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32."
     },
     {
@@ -1601,7 +1601,7 @@
     {
       "file": "src/sandbox/lambda/boot.ts",
       "function": "startLambdaBoot",
-      "complexity": 50,
+      "complexity": 48,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 51."
     },
     {

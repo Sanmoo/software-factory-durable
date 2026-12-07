@@ -325,7 +325,8 @@ export async function serveLambdaTools(
   { environment, boot }: { environment: EnvironmentRef; boot: BootRef },
   { environmentEnded }: { environmentEnded?: (observed: LambdaEnvironmentEnd) => void } = {},
 ): Promise<{ status: 'serving'; tools: LambdaTools } | { status: 'unavailable'; code: string }> {
-  const record = await readLambdaBoot(dependencies.root, environment, boot);
+  const { adapter } = dependencies;
+  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
   if (!record) return { status: 'unavailable', code: 'BOOT_NOT_FOUND' };
   const channels = new Map<GuestUser, LambdaChannel>();
   for (const user of ['builder', 'reviewer'] as const) {
@@ -343,7 +344,7 @@ export async function serveLambdaTools(
   const inFlight = new Map<string, Set<() => void>>();
   let closing: Promise<void> | undefined;
   // v2 ticket 11: the service's word on the environment, the wait between attempts on the boot's clock, and the latch of the limit.
-  let exhausted = (await readLambdaChannelReport(dependencies.root, environment, boot)).unrecoverable !== null;
+  let exhausted = (await readLambdaChannelReport(dependencies.root, environment, boot, adapter)).unrecoverable !== null;
   // v2 ticket 10: the latch of the confirmed cessation, and the life of the watch.
   const gone = new AbortController();
   const watching = new AbortController();
@@ -391,14 +392,22 @@ export async function serveLambdaTools(
     async exhaust(attempts) {
       if (exhausted) return;
       exhausted = true;
-      await recordLambdaChannelEntry(dependencies.root, environment, boot, {
-        kind: 'unrecoverable',
-        at: new Date(dependencies.clock.now()).toISOString(),
-        attempts,
-      });
+      await recordLambdaChannelEntry(
+        dependencies.root,
+        environment,
+        boot,
+        { kind: 'unrecoverable', at: new Date(dependencies.clock.now()).toISOString(), attempts },
+        adapter,
+      );
     },
     attempted: step =>
-      recordLambdaChannelEntry(dependencies.root, environment, boot, { kind: 'recovery', at: new Date(dependencies.clock.now()).toISOString(), ...step }),
+      recordLambdaChannelEntry(
+        dependencies.root,
+        environment,
+        boot,
+        { kind: 'recovery', at: new Date(dependencies.clock.now()).toISOString(), ...step },
+        adapter,
+      ),
   };
   return {
     status: 'serving',
@@ -435,23 +444,29 @@ export async function serveLambdaTools(
           }
         };
         const uncertainEffect: ReadBinding['uncertainEffect'] = effect =>
-          recordLambdaChannelEntry(dependencies.root, environment, boot, {
-            kind: 'effect',
-            at: new Date(dependencies.clock.now()).toISOString(),
-            executionId,
-            invocationId,
-            role,
-            ...effect,
-            description: described(effect.description),
-          });
+          recordLambdaChannelEntry(
+            dependencies.root,
+            environment,
+            boot,
+            {
+              kind: 'effect',
+              at: new Date(dependencies.clock.now()).toISOString(),
+              executionId,
+              invocationId,
+              role,
+              ...effect,
+              description: described(effect.description),
+            },
+            adapter,
+          );
         let owner: Awaited<ReturnType<typeof serveReadTools>>;
         try {
           owner = await serveReadTools({
             ...binding,
             context: context.data,
             vm,
-            profileOrigin: lambdaToolOrigin,
-            guestConventions: adapterToolBoundaries.lambda.guestConventions,
+            profileOrigin: adapterToolBoundaries[adapter].profileOrigin,
+            guestConventions: adapterToolBoundaries[adapter].guestConventions,
             uncertainEffect,
             environmentEnded: () => gone.signal.aborted,
           });

@@ -54,14 +54,22 @@ test("a Lambda selection is diagnosed, prepared and started only by the Lambda a
   });
 });
 
-test('a Daytona selection is prepared by the Daytona adapter, and refused by Start: the adapter boots no Work yet', async t => {
+test('a Daytona selection is prepared and started by the Daytona adapter: no Sandbox without a prepared image', async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-adapter-selection-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sandbox = createSandbox({ root, adapter: 'daytona' });
   const daytona = { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key' };
-  const refused = { status: 'failure', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE' };
   // Prepare is the Daytona adapter's own: a Work without a pinned declaration is refused before the organization is contacted.
   const prepared = await sandbox.prepare({ workId: 'work-1', configuration: daytona });
   assert.deepEqual([prepared.status, 'code' in prepared && prepared.code], ['failure', 'ENVIRONMENT_NOT_PINNED']);
-  assert.deepEqual(await sandbox.start({ environment: `env-${'0'.repeat(64)}` as never, configuration: daytona }), refused);
+  assert.deepEqual(await sandbox.start({ environment: `env-${'0'.repeat(64)}` as never, configuration: daytona }), {
+    status: 'failure',
+    code: 'ENVIRONMENT_NOT_PREPARED',
+  });
+  // A Lambda profile is never started by the Daytona adapter.
+  const lambda = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
+  assert.deepEqual(await sandbox.start({ environment: `env-${'0'.repeat(64)}` as never, configuration: lambda }), {
+    status: 'failure',
+    code: 'SANDBOX_CONFIGURATION_INVALID',
+  });
 });

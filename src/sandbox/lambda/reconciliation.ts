@@ -8,12 +8,12 @@ import {
   listLambdaBoots,
   listLambdaEnvironments,
   terminateAndConfirm,
-  type LambdaBootDependencies,
+  type LambdaBootClock,
   type LambdaBootRecord,
 } from './boot.js';
 import { installationTagKey, workTagKey } from './installation.js';
 import type { LambdaProfile } from './profile.js';
-import type { LambdaListedMicrovm, LambdaServiceFailure } from './service.js';
+import type { LambdaListedMicrovm, LambdaServiceFactory, LambdaServiceFailure } from './service.js';
 
 /**
  * v2 ticket 15 (V2-33, V2-34): the inventory of the installation's MicroVMs, taken when the controller starts (after the exclusive lock,
@@ -106,7 +106,7 @@ export type LambdaRuntimeReconciliation =
 const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.action, failure.detail].filter(Boolean).join(': ').slice(0, 400);
 
 export async function reconcileLambdaInstallation(
-  dependencies: Pick<LambdaBootDependencies, 'root' | 'service' | 'clock'>,
+  dependencies: { root: string; service: LambdaServiceFactory; clock: LambdaBootClock },
   profile: LambdaProfile,
 ): Promise<LambdaRuntimeReconciliation> {
   const { root, clock } = dependencies;

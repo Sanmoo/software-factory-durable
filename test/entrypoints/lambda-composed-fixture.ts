@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,8 @@ import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
+import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
+import { daytonaGuestFake } from '../sandbox/daytona-guest-fake.js';
 import { githubWorld, issue, worldScope, type ChecksWorld, type WorldIssue } from './github-world-fixture.js';
 
 /** What a scenario registers to run when it ends: a `node:test` context, or the world of an E2E scenario. */
@@ -49,8 +51,69 @@ export const effective = {
   ],
 };
 
+type WorldInput = { body: string; labels?: WorldIssue['labels']; checks?: Partial<ChecksWorld> };
+
 /** The world of one Ticket (#3) on a protected `main` at `tip`, the in-memory account, its guests and the manual watch of the boots. */
-export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: WorldIssue['labels']; checks?: Partial<ChecksWorld> }) {
+export async function lambdaWorld(t: Cleanup, input: WorldInput) {
+  const ticket = await ticketWorld(t, input);
+  const fake = lambdaAccountFake();
+  const guests = lambdaGuestFake(fake);
+  const clock = accountClock(fake);
+  const watch = manualObservationTimer(milliseconds => {
+    fake.account.clock.now += milliseconds;
+  });
+  /** What the composition is given: the fixture's Lambda entry and what stands under the adapter, with the scenario's worker launch. */
+  const composition = (launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory) => ({
+    sandboxes: effective.sandboxes,
+    lambda: {
+      service: service ?? fake.service,
+      transport: guests.transport,
+      clock,
+      imageWait: accountImageWait(clock),
+      workerLauncher: launcher,
+      observationTimer: watch.timer,
+      agent: testGuestAgentSource,
+    },
+  });
+  return { ...ticket, fake, guests, clock, watch, composition };
+}
+
+/**
+ * The same world with the installation's one Sandbox adapter the `daytona` one: the in-memory Daytona organization, the key file of its
+ * profile, the guests behind the preview URLs and the manual watch of the boots.
+ */
+export async function daytonaWorld(t: Cleanup, input: WorldInput) {
+  const ticket = await ticketWorld(t, input);
+  const met = { exitCode: 0, output: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+  const fake = daytonaAccountFake({ commands: { '/opt/factory/factory-agent': met } });
+  const guests = daytonaGuestFake(fake);
+  const clock = { now: () => fake.account.clock.now, sleep: async (milliseconds: number) => fake.advance(milliseconds / 1000) };
+  const watch = manualObservationTimer(milliseconds => fake.advance(milliseconds / 1000));
+  await mkdir(join(ticket.world.root, 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(ticket.world.root, 'credentials', 'daytona-api-key'), 'dtn_' + 'test-key', { mode: 0o600 });
+  const composition = (launcher: LambdaWorkerLauncher) => ({
+    sandboxes: [
+      {
+        adapter: 'daytona',
+        concurrency: 1,
+        configuration: { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key', observationIntervalSeconds },
+      },
+    ],
+    daytona: {
+      service: fake.service,
+      transport: guests.transport,
+      clock,
+      imageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, ...clock },
+      workerLauncher: launcher,
+      observationTimer: watch.timer,
+      agent: testGuestAgentSource,
+    },
+  });
+  return { ...ticket, fake, guests, clock, watch, composition };
+}
+
+/** The GitHub side of the world: one Ticket (#3) on a protected `main` at `tip`, and how a guest's push or `ls-remote` reaches it. */
+async function ticketWorld(t: Cleanup, input: WorldInput) {
   const world = await githubWorld(
     t,
     {
@@ -73,12 +136,6 @@ export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: Wo
   );
   const gh = world.gh!;
   const github = createGitHubAccess({ root: world.root, gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
-  const fake = lambdaAccountFake();
-  const guests = lambdaGuestFake(fake);
-  const clock = accountClock(fake);
-  const watch = manualObservationTimer(milliseconds => {
-    fake.account.clock.now += milliseconds;
-  });
   /** What a push of the loss marker holder does on `origin`: the ref appears in the gh world Control reads (await `pushes` before reading). */
   const pushes: Promise<void>[] = [];
   const markerPush = (ref: string, sha: string) => {
@@ -101,7 +158,7 @@ export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: Wo
     });
     return sha;
   };
-  return { world, gh, github, fake, guests, clock, watch, pushes, markerPush, branchTip, advance };
+  return { world, gh, github, pushes, markerPush, branchTip, advance };
 }
 
 /**
@@ -111,7 +168,9 @@ export async function lambdaWorld(t: Cleanup, input: { body: string; labels?: Wo
  */
 export async function runComposedControl(
   t: Cleanup,
-  lambda: Awaited<ReturnType<typeof lambdaWorld>>,
+  lambda: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'> & {
+    composition(launcher: LambdaWorkerLauncher, service?: LambdaServiceFactory): { sandboxes: readonly object[] };
+  },
   input: {
     launcher: LambdaWorkerLauncher;
     service?: LambdaServiceFactory;
@@ -134,10 +193,11 @@ export async function runComposedControl(
     executionClock?: PollingClock;
   },
 ) {
-  const { world, github, fake, guests, clock, watch } = lambda;
+  const { world, github } = lambda;
+  const { sandboxes, ...adapters } = lambda.composition(input.launcher, input.service);
   const configured = {
     ...effective,
-    sandboxes: effective.sandboxes.map(item => ({ ...item, concurrency: input.concurrency ?? item.concurrency })),
+    sandboxes: (sandboxes as typeof effective.sandboxes).map(item => ({ ...item, concurrency: input.concurrency ?? item.concurrency })),
     repositories: [{ ...repository, ...input.repository }],
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
@@ -151,15 +211,7 @@ export async function runComposedControl(
     root: world.root,
     effective: configured,
     github,
-    lambda: {
-      service: input.service ?? fake.service,
-      transport: guests.transport,
-      clock,
-      imageWait: accountImageWait(clock),
-      workerLauncher: input.launcher,
-      observationTimer: watch.timer,
-      agent: testGuestAgentSource,
-    },
+    ...adapters,
   });
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
   const { ports } = composed;

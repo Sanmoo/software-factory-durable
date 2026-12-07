@@ -45,6 +45,8 @@ import {
   type GuestTransport,
   type LambdaBootClock,
   type LambdaImageWait,
+  type DaytonaImageWait,
+  type DaytonaServiceFactory,
   type GuestAgentSource,
   type LambdaServiceFactory,
   type LambdaObservationTimer,
@@ -137,6 +139,16 @@ export type ProductionInput = {
     workerLauncher?: LambdaWorkerLauncher;
     /** The Factory agent new MicroVM images are built with (the release's by default). */ agent?: GuestAgentSource;
     /** v2 ticket 10: how the watch of a boot's environment waits between observations (tests move it by hand). */ observationTimer?: LambdaObservationTimer;
+  };
+  /** What stands under the Daytona adapter (the organization, the transport to the guest, the clocks, the worker launch); production passes none. */
+  daytona?: {
+    service?: DaytonaServiceFactory;
+    transport?: GuestTransport;
+    clock?: LambdaBootClock;
+    imageWait?: DaytonaImageWait;
+    workerLauncher?: LambdaWorkerLauncher;
+    agent?: GuestAgentSource;
+    observationTimer?: LambdaObservationTimer;
   };
 };
 
@@ -446,9 +458,7 @@ type ProfileSummary =
 type CompositionRefusal =
   | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: Role[] }
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
-  | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] }
-  /** The configuration lists an adapter that runs no Work yet (Daytona): the whole start is refused, never composed without it. */
-  | { status: 'refused'; code: 'SANDBOX_ADAPTER_NOT_RUNNABLE'; roles: [] };
+  | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
 
 /** What stands under the Lambda adapter, as the Sandbox takes it (production passes none). */
 function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lambda']> = {}) {
@@ -460,6 +470,19 @@ function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, o
     ...(imageWait ? { lambdaImageWait: imageWait } : {}),
     ...(workerLauncher ? { lambdaWorkerLauncher: workerLauncher } : {}),
     ...(observationTimer ? { lambdaObservationTimer: observationTimer } : {}),
+  };
+}
+
+/** What stands under the Daytona adapter, as the Sandbox takes it (production passes none). */
+function daytonaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['daytona']> = {}) {
+  return {
+    ...(agent ? { daytonaAgent: agent } : {}),
+    ...(service ? { daytonaService: service } : {}),
+    ...(transport ? { daytonaTransport: transport } : {}),
+    ...(clock ? { daytonaBootClock: clock } : {}),
+    ...(imageWait ? { daytonaImageWait: imageWait } : {}),
+    ...(workerLauncher ? { daytonaWorkerLauncher: workerLauncher } : {}),
+    ...(observationTimer ? { daytonaObservationTimer: observationTimer } : {}),
   };
 }
 
@@ -480,7 +503,6 @@ function compositionRefusal(
   const adapters = input.effective.sandboxes.map(entry => ({ entry, selection: selectSandboxAdapter(entry.configuration) }));
   const invalid = adapters.find(({ entry, selection }) => selection.status !== 'selected' || selection.adapter !== entry.adapter);
   if (adapters.length === 0 || invalid) return { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
-  if (adapters.some(({ entry }) => entry.adapter === 'daytona')) return { status: 'refused', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE', roles: [] };
   return { status: 'selected', adapters: adapters.map(({ entry, selection }) => ({ entry, selected: selection as SelectedAdapter })) };
 }
 
@@ -534,9 +556,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       adapter: selected.adapter,
       repositoryFetch,
       artifactSeeds: [{ name: pack.seedName, directory: pack.directory }],
-      // This process launches the workers, so it hosts the owner of every Lambda boot it starts.
+      // This process launches the workers, so it hosts the owner of every boot it starts.
       lambdaBootOwner: true,
+      daytonaBootOwner: true,
       ...lambdaOptions(input.lambda),
+      ...daytonaOptions(input.daytona),
     });
     // The adapter's configuration as the Sandbox reads it: the composition's own, never Control's.
     const configured = <T extends { configuration: unknown }>(request: T): T => ({ ...request, configuration: entry.configuration });

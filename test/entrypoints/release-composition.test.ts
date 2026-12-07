@@ -293,14 +293,19 @@ test('v2 ticket 06: the Lambda adapter is composed with its boot duration and it
   }
 });
 
-test('an installation that lists the Daytona adapter refuses the start: the adapter runs no Work yet', async () => {
+test('an installation that lists the Daytona adapter is composed with it, alone or beside Lambda, each with its own Slots and boot duration', async () => {
   const daytona = {
     adapter: 'daytona',
-    concurrency: 1,
+    concurrency: 2,
     configuration: { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key' },
   };
   for (const sandboxes of [[daytona], [lambda, daytona]]) {
-    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, github });
-    assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE', roles: [] }, JSON.stringify(sandboxes));
+    const composed = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, github });
+    assert.equal(composed.status, 'composed', JSON.stringify(sandboxes));
+    if (composed.status !== 'composed') return;
+    assert.deepEqual(
+      composed.ports.sandboxes.map(port => [port.adapter, port.capacity, port.sandbox.bootDuration, port.configuration]),
+      sandboxes.map(entry => [entry.adapter, entry.concurrency, { maxSeconds: 28200, rotationMarginSeconds: 1800 }, null]),
+    );
   }
 });
