@@ -1,7 +1,7 @@
 import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
 import type { OriginObservation, PreservationOccasion, PreservationView, PublicationView } from '../types.js';
 import type { OriginComparison } from './boot-notice.js';
-import { reconciliationInForce } from './divergence.js';
+import { reconciliationInForce } from './reconciliation.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules of the preservation gate: what it accepts, why it refuses, the instruction that returns a refusal to

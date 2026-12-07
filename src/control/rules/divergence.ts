@@ -1,17 +1,10 @@
 import { factoryCommitIdentity, questionMarkerPrefix } from '../../contracts/index.js';
-import type {
-  BranchObservation,
-  DivergenceComparison,
-  DivergenceView,
-  PreservationView,
-  PublicationView,
-  ReconciliationRequest,
-  ReconciliationView,
-} from '../types.js';
+import type { BranchObservation, DivergenceComparison, DivergenceView, PreservationView, PublicationView, ReconciliationRequest } from '../types.js';
 import { fenced, ticketBriefSection, type TicketBrief } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { KnownRemote } from './publication.js';
 import { questionLimits } from './questions.js';
+import { reconciliationInForce } from './reconciliation.js';
 
 // Pure rules of the divergences of the Work branch: what the Factory knows of its own remote history, the operator Question that presents
 // a lost human change, the reading of its answer (an authorization of exactly that divergence, or nothing) and the reconciliation
@@ -21,15 +14,6 @@ const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 /** Data quoted from GitHub (commit subjects, author names, paths): single line, no control characters, bounded. */
 const line = (text: string, max: number) => text.replace(control, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const sha = (observation: BranchObservation | null) => (observation?.state === 'present' ? observation.sha : null);
-
-/** A reconciliation not started yet: an incorporation the Factory queued by itself, or one an operator's answer authorized. */
-export const awaitingExecution = (reconciliation: Pick<ReconciliationView, 'state'>) =>
-  reconciliation.state === 'queued' || reconciliation.state === 'authorized';
-/** The reconciliation in force (one concrete divergence: an incorporation, or an authorized discard), if any. */
-export const reconciliationInForce = (publication: Pick<PublicationView, 'reconciliation'>) => {
-  const reconciliation = publication.reconciliation ?? null;
-  return reconciliation && (awaitingExecution(reconciliation) || reconciliation.state === 'executing') ? reconciliation : null;
-};
 
 /**
  * Spec §10.1: the heads attributable to the Factory by recoverable evidence — those it linked as its own PR head and those its publication
@@ -67,9 +51,7 @@ export function knownRemote(
     heads,
     pullRequestId: publication.pullRequest?.pullRequestId ?? null,
     expected,
-    authorized: inForce
-      ? { remote: inForce.authorizedRemote, mode: inForce.mode, preserved: inForce.mode === 'discard' || verifiedBasisReconciles }
-      : null,
+    authorized: inForce ? { remote: inForce.authorizedRemote, mode: inForce.mode, preserved: inForce.mode === 'discard' || verifiedBasisReconciles } : null,
     required,
     waived: [...new Set([...(publication.waived ?? []), ...factoryAuthoredTips(publication)])],
   };

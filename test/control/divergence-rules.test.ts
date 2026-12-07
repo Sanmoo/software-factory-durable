@@ -10,8 +10,8 @@ import {
   type CandidateFacts,
   type DiscoveryObservation,
 } from '../../src/control/rules/publication.js';
+import { reconciliationInForce } from '../../src/control/rules/reconciliation.js';
 import {
-  reconciliationInForce,
   comparisonBase,
   divergenceQuestion,
   incorporatedChanges,
