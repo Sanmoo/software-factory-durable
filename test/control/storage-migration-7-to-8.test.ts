@@ -8,6 +8,7 @@ import type { ControlReceipt, ControlStatus, HistoryView, QuestionView, ShowView
 import { storageWithPendingQuestion, storedBytesExceptInstallation, storedDocuments } from './upgrade-fixture.js';
 import {
   answer,
+  answeredAt,
   detectedAt,
   divergenceOf,
   divergenceQuestion,
@@ -135,6 +136,49 @@ test('factory-storage-7-to-8 keeps a discard an answer already authorized, which
     'the authorization in force, as recorded',
   );
   assert.ok(!work.history.some(item => item.event === 'question-withdrawn'));
+});
+
+test('factory-storage-7-to-8 honours a discard answered before the upgrade and not applied yet, dated at its answer', async () => {
+  const { work, question, waiting } = await migrated('answered');
+  assert.deepEqual([question.state, question.answer?.text], ['answered', `discard ${human}`], 'the answer is kept');
+  const author = 'local administrator';
+  assert.deepEqual(work.publication!.divergences, [
+    { ...divergenceOf('answered'), state: 'discard-authorized', resolvedAt: answeredAt, answer: { ...answer, author } },
+  ]);
+  assert.deepEqual(
+    [work.publication!.state, work.publication!.reconciliation, work.publication!.waived, work.queue.pending],
+    [
+      'awaiting-discovery',
+      {
+        divergenceId: 'v-78',
+        questionId: divergenceQuestion,
+        answerSha256: answer.sha256,
+        mode: 'discard',
+        authorizedRemote: human,
+        expected: { state: 'present', sha: factory },
+        authorizedAt: answeredAt,
+        author,
+        state: 'authorized',
+        executionId: null,
+      },
+      [human],
+      false,
+    ],
+    'the discard is in force: the verified result is published with a lease on exactly that tip, nothing is incorporated',
+  );
+  assert.deepEqual(
+    work.impediments,
+    waiting.impediments.filter(item => item.scope === 'work'),
+    'the divergence no longer blocks the Work',
+  );
+  assert.deepEqual(work.history.at(-1), {
+    at: answeredAt,
+    event: 'reconciliation-authorized',
+    origin: 'controller-publication',
+    executionId: null,
+    detail: `discard:${human}`,
+  });
+  assert.ok(!work.history.some(item => item.event === 'question-withdrawn'), 'an answered Question is not withdrawn');
 });
 
 /** The current Control (paused, as the fixture left it) reads the migrated records of the Work, and is answered `discard <tip>`. */

@@ -5,11 +5,12 @@ import type { SqliteDatabase } from '@earendil-works/chord/sqlite';
 import { openNodeSqliteDatabase } from '@earendil-works/chord/sqlite/node';
 import type { JsonValue } from '@earendil-works/chord';
 import type { Cursor, DocumentRecord, JsonObject } from '@earendil-works/pi-durable';
+import type { QuestionView } from '../types.js';
 import { CURRENT_SQLITE_SCHEMA_VERSION, SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
-import { currentQuestion, currentWork } from '../rules/divergence-records.js';
+import { currentQuestion, currentWork, type AskedQuestion } from '../rules/divergence-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -223,13 +224,27 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
   }
 }
 
-/** A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it). */
-const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject) =>
+/**
+ * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
+ * Work converted with the Questions stored next to it (`asked`).
+ */
+const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, asked: AskedQuestion) =>
   kind === 'factory.work'
-    ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value))}\n`
+    ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value, asked))}\n`
     : kind === 'factory.question'
       ? `${kind}:${key ?? ''}:${canonical(currentQuestion(version, value))}\n`
       : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+/** Open and answered Questions, counted in their current record as the digest reads them: one factory-storage-7-to-8 withdraws is not open. */
+const questionCounts = (stored: readonly JsonObject[]) => {
+  const states = stored.map(value => (value.question as JsonObject | null)?.state);
+  return { open: states.filter(state => state === 'open').length, answered: states.filter(state => state === 'answered').length };
+};
+/** The stored Questions, in their current record, by id: what a Work's conversion reads of them. */
+export const askedQuestions = (stored: readonly JsonObject[]): AskedQuestion => {
+  const questions = stored.flatMap(value => (value.question ? [value.question as unknown as QuestionView] : []));
+  const byId = new Map(questions.map(question => [question.questionId, question]));
+  return questionId => byId.get(questionId);
+};
 
 const empty = {
   format: null,
@@ -303,6 +318,9 @@ export async function examine(
   let installation: Extract<StorageInspection, { kind: 'storage' }>['installation'] = null;
   const counts = { works: 0, open: 0, answered: 0, heldSlots: 0, requests: 0, sessions: 0 };
   let installationVersion: number | null = null;
+  // In scan order, read once every Question is known: a Work's line reads its divergence Question.
+  const lines: ((asked: AskedQuestion) => string)[] = [];
+  const storedQuestions: JsonObject[] = [];
   let cursor: Cursor | undefined;
   do {
     const page = await storage.scanDocuments({ scope: { kind: 'session' }, at: 'current' }, 200, cursor, BACKGROUND_CONTEXT);
@@ -336,8 +354,8 @@ export async function examine(
           lifecycle: lifecycle ?? null,
           preservedCanonical: preservedCanonical(value),
         };
-        digest.update(`installation:${canonical(preservedInstallation(value))}\n`);
-      } else digest.update(preservedLine(record.kind, record.key, stored.version, value));
+        lines.push(() => `installation:${canonical(preservedInstallation(value))}\n`);
+      } else lines.push(asked => preservedLine(record.kind, record.key, stored.version, value, asked));
       if (record.kind === 'factory.work' && value.work) {
         counts.works++;
         workFacts.push(value.work as SettlementFacts);
@@ -346,15 +364,13 @@ export async function examine(
       }
       if (record.kind === 'factory.request' && value.receipt) counts.requests++;
       triageFacts.push(...triageRequestFacts(record.kind, value));
-      if (record.kind === 'factory.question') {
-        // Counted in its current record, as the digest reads it: a divergence Question factory-storage-7-to-8 withdraws is not open.
-        const state = (currentQuestion(stored.version, value).question as JsonObject | null)?.state;
-        if (state === 'open') counts.open++;
-        if (state === 'answered') counts.answered++;
-      }
+      if (record.kind === 'factory.question') storedQuestions.push(currentQuestion(stored.version, value));
     }
     cursor = page.next;
   } while (cursor !== undefined);
+  const asked = askedQuestions(storedQuestions);
+  for (const line of lines) digest.update(line(asked));
+  Object.assign(counts, questionCounts(storedQuestions));
   const decided = decideFormat(installationVersion, Object.fromEntries(Object.entries(documents).map(([kind, entry]) => [kind, entry.versions])), table);
   const detected = decided.format;
   problems.push(...decided.problems);
@@ -404,21 +420,26 @@ export async function examine(
 }
 
 /** The keys of the stored documents of one family kind, read-only: what a migration that rewrites each of them must read. */
-export async function storedKeys(storagePath: string, kind: string): Promise<string[]> {
+/** The stored documents of one kind, each at its stored version (read-only; the caller holds the flock). */
+export async function storedDocuments(storagePath: string, kind: string): Promise<{ key: string; version: number; value: JsonObject }[]> {
   const storage = await SqliteStorage.open(await openNodeSqliteDatabase(storagePath));
   try {
-    const keys: string[] = [];
+    const documents: { key: string; version: number; value: JsonObject }[] = [];
     let cursor: Cursor | undefined;
     do {
       const page = await storage.scanDocuments({ scope: { kind: 'session' }, at: 'current', kind }, 200, cursor, BACKGROUND_CONTEXT);
-      keys.push(...(page.items as DocumentRecord[]).flatMap(record => (record.key === undefined ? [] : [record.key])));
+      for (const record of page.items as DocumentRecord[]) {
+        const stored = record.key === undefined ? null : await storage.document(record.id, 'current', BACKGROUND_CONTEXT);
+        if (stored) documents.push({ key: record.key!, version: stored.version, value: stored.value });
+      }
       cursor = page.next;
     } while (cursor !== undefined);
-    return keys;
+    return documents;
   } finally {
     await storage.close(BACKGROUND_CONTEXT);
   }
 }
+export const storedKeys = async (storagePath: string, kind: string) => (await storedDocuments(storagePath, kind)).map(item => item.key);
 
 /**
  * Read-only compatibility inspection of the canonical Control storage (ticket 33). The caller must hold the canonical-storage flock, as

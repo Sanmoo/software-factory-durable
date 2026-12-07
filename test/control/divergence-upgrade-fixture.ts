@@ -8,7 +8,9 @@ export const factory = 'd'.repeat(40);
 export const human = '1'.repeat(40);
 export const divergenceQuestion = '0b9c6a52-3d3e-4c8f-9a51-000000000078';
 export const detectedAt = '2026-12-01T10:00:00.000Z';
-export type Case = 'change' | 'lost' | 'discard';
+export const answeredAt = '2026-12-03T08:00:00.000Z';
+/** `answered`: a human change whose Question was answered `discard <tip>` before the upgrade, the answer not applied yet. */
+export type Case = 'change' | 'lost' | 'discard' | 'answered';
 export const answer = { sha256: 'a'.repeat(64), author: '@operator-one', decision: 'discard', code: null };
 export const divergenceOf = (kind: Case) => ({
   divergenceId: 'v-78',
@@ -78,7 +80,8 @@ const recorded =
         // Nothing queued while the Question waits: only its answer moved the Work.
         queue: { ...work.queue, pending: false },
         questions: [...(work.questions ?? []), divergenceQuestion],
-        impediments: kind === 'discard' ? work.impediments : [...work.impediments, questionPending, asked],
+        // An accepted answer took its Question's Impediment away; the divergence block waited for the answer to be applied.
+        impediments: kind === 'discard' ? work.impediments : [...work.impediments, ...(kind === 'answered' ? [] : [questionPending]), asked],
         publication: publicationOf(kind, work.execution!.executionId),
       },
     } as unknown as JsonObject;
@@ -97,15 +100,15 @@ const questionDocument = (kind: Case, work: WorkView) => ({
       recordedFrom: 'controller-divergence',
       content: { question: 'Discard?', context: 'ctx', sha256: 'c'.repeat(64), reference: { workId: work.work_id, id: 'v-78' } },
       destination: { kind: 'issue', ticket: work.ticket },
-      state: kind === 'discard' ? 'answered' : 'open',
+      state: kind === 'discard' || kind === 'answered' ? 'answered' : 'open',
       publication: { effectId: 'effect-78', state: 'published', updatedAt: detectedAt, attempts: [], comment: null, nextStep: null },
       answer:
-        kind === 'discard'
+        kind === 'discard' || kind === 'answered'
           ? {
               text: `discard ${human}`,
               sha256: answer.sha256,
               author: { kind: 'local-administrator' },
-              acceptedAt: detectedAt,
+              acceptedAt: kind === 'answered' ? answeredAt : detectedAt,
               origin: { kind: 'local-cli', request_id: 'answer-78' },
             }
           : null,

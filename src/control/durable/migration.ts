@@ -1,7 +1,18 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { installation, works, type ControllerRunEnd } from './admission.js';
 import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
-import { currentFormat, inspectStorage, migrationPath, migrationPathId, preservedCanonical, storedKeys, type StorageInspection } from './format.js';
+import {
+  askedQuestions,
+  currentFormat,
+  inspectStorage,
+  migrationPath,
+  migrationPathId,
+  preservedCanonical,
+  storedDocuments,
+  storedKeys,
+  type StorageInspection,
+} from './format.js';
+import { currentQuestion, currentWork, divergenceMigration } from '../rules/divergence-records.js';
 import { questions } from './questions.js';
 import { openStore, type Session } from './store.js';
 
@@ -36,8 +47,22 @@ const intoSlotsPerAdapter = (path: readonly { id: string }[]) => path.some(step 
 const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7', 'factory-storage-7-to-8']);
 const worksToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
   path.some(step => rewritesWorks.has(step.id)) ? storedKeys(storagePath, 'factory.work') : Promise.resolve([]);
+const intoQuestionsTwo = (path: readonly { id: string }[]) => path.some(step => step.id === divergenceMigration);
 const questionsToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
-  path.some(step => step.id === 'factory-storage-7-to-8') ? storedKeys(storagePath, 'factory.question') : Promise.resolve([]);
+  intoQuestionsTwo(path) ? storedKeys(storagePath, 'factory.question') : Promise.resolve([]);
+/**
+ * The Works whose 7→8 conversion reads an answer their divergence Question holds (a discard given before the upgrade), in their current
+ * record: the definition converts a Work alone, so the commit stores these as the preserved digest reads them.
+ */
+async function worksConvertedWithAnswers(storagePath: string, path: readonly { id: string }[]) {
+  if (!intoQuestionsTwo(path)) return new Map<string, JsonObject>();
+  const asked = askedQuestions((await storedDocuments(storagePath, 'factory.question')).map(item => currentQuestion(item.version, item.value)));
+  const converted = (await storedDocuments(storagePath, 'factory.work')).flatMap(({ key, version, value }) => {
+    const current = currentWork(version, value, asked);
+    return JSON.stringify(current) === JSON.stringify(currentWork(version, value)) ? [] : [[key, current.work as JsonObject] as const];
+  });
+  return new Map(converted);
+}
 /**
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a
  * path into it is refused while a Slot is held: a held Slot is never given an adapter by guess.
@@ -82,6 +107,7 @@ export async function migrateStorage(
   const unchanged = before.installation?.preservedCanonical;
   const rewritten = await worksToRewrite(storagePath, path);
   const asked = await questionsToRewrite(storagePath, path);
+  const answered = await worksConvertedWithAnswers(storagePath, path);
   const store = await openStore(storagePath, { purpose: 'migration' });
   try {
     try {
@@ -91,7 +117,10 @@ export async function migrateStorage(
         // Verified BEFORE the commit: the converted document keeps exactly the preserved fields (only the Works and Questions are written besides it).
         if (preservedCanonical(JSON.parse(JSON.stringify(current)) as JsonObject) !== unchanged) throw new Error('MIGRATION_VERIFICATION_FAILED');
         if (intoSlotsPerAdapter(path)) await tx.retireDoc(installationSlots);
-        for (const key of rewritten) await tx.doc(works, key, null);
+        for (const key of rewritten) {
+          const document = await tx.doc(works, key, null);
+          if (answered.has(key)) document.work = answered.get(key) as unknown as typeof document.work;
+        }
         for (const key of asked) await tx.doc(questions, key, null);
         const at = new Date().toISOString();
         for (const step of path)

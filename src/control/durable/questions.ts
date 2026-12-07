@@ -21,8 +21,8 @@ import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './ad
 import type { Session } from './store.js';
 
 /**
- * Durable Question records (spec §3.2), one document per worker-assigned identity. Version 2 = storage format 8: no divergence Question is open. An older Question is converted only by the explicitly requested
- * factory-storage-7-to-8, which rewrites every Question in its commit.
+ * Durable Question records, one document per worker-assigned identity. Version 2 = storage format 8: no divergence Question is open. An
+ * older Question is converted only by the explicitly requested factory-storage-7-to-8, which rewrites every Question in its commit.
  */
 export const questions = defineDocFamily<{ question: QuestionView | null }, null>({
   kind: 'factory.question',

@@ -307,7 +307,7 @@ export async function evaluatePublication(session: Session, work_id: string, bas
     const decision = publishableContent(basis);
     const now = new Date().toISOString();
     const earlier = work.publication ?? null;
-    // Review MED-HIGH: a reconciliation that produced nothing publishable (e.g. FETCH_HEAD was another tip, the tip was not preserved)
+    // A reconciliation that produced nothing publishable (e.g. FETCH_HEAD was another tip, the tip was not preserved)
     // settles its authorization as FAILED with the reasons; the earlier verified result and expectation stay, and the branch is evaluated
     // again — a new divergence when it still diverges. Never a stalled `executing` authorization.
     const reconciliation = earlier?.reconciliation ?? null;
