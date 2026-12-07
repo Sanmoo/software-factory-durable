@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import type { SandboxAdapter } from './configuration.js';
 import type { EnvironmentRef, PrepareResult } from './prepare.js';
 import type { RemoveResult, ResourceRemoval } from './remove.js';
-import { cleanupLambdaImages, createLambdaSandbox, liveLambdaEnvironments, reconcileLambdaRuntime, type LambdaSandboxOptions } from './lambda/adapter.js';
+import { cleanupLambdaImages, createLambdaSandbox, reconcileLambdaRuntime, type LambdaSandboxOptions } from './lambda/adapter.js';
+import { liveBootEnvironments } from './boot/sandbox.js';
 import { cleanupDaytonaImages, createDaytonaSandbox, reconcileDaytonaRuntime, type DaytonaSandboxOptions } from './daytona/adapter.js';
 // The Daytona adapter's profile and the narrow port to the Daytona organization (the SDK in production; tests compose the in-memory
 // account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
@@ -46,17 +47,18 @@ export type { LambdaArchitecture, LambdaService, LambdaServiceFactory, LambdaSer
 export { lambdaBootSize, type LambdaProfile } from './lambda/profile.js';
 // v2 ticket 04: a boot under the Lambda adapter (RunMicrovm, channel, clone in the guest; observe and stop by the service) and the seam
 // to the guest: SSH over WebSocket in production (`createSshTransport`), an in-process guest in tests (`lambdaTransport`).
-import type { LambdaObservation } from './lambda/boot.js';
-export type { LambdaObservationTimer } from './lambda/boot.js';
+import type { BootObservation } from './boot/life.js';
+export type { ObservationTimer } from './boot/life.js';
 // v2 ticket 05: the MVP role tools over a Lambda boot (`lambda/tools.ts`): the host binds each invocation to a role on the boot.
-export type { LambdaEnvironmentEnd } from './lambda/tools.js';
+export type { BootEnvironmentEnd } from './boot/tools.js';
 export { environmentEndedCode } from './tool-binding.js';
 // v2 ticket 06: the Lambda boot owner (worker launch in the host process), the channel observations that replace the host reads of the
 // workspace, the evidence collection before a stop and Remove.
-export type { LambdaWorkerLauncher } from './lambda/owner.js';
+export type { BootWorkerLauncher } from './boot/owner.js';
 export type { BootOwnerParts } from './owner-registration.js';
-export { guestUserOfRole, lambdaToolOrigin, type LambdaToolBinding, type LambdaTools } from './lambda/tools.js';
-export type { BootBeginReason, BootEndReason, LambdaBootClock, LambdaBootRecord, LambdaCheckout, LambdaObservation } from './lambda/boot.js';
+export { guestUserOfRole, type BootToolBinding, type BootTools } from './boot/tools.js';
+export { lambdaToolOrigin } from './lambda/adapter.js';
+export type { BootBeginReason, BootEndReason, BootClock, LambdaBootRecord, BootCheckout, BootObservation } from './boot/life.js';
 export { createSshTransport, lambdaIngress, type GuestIngress, type SshRunner } from './lambda/ssh-transport.js';
 export {
   guestKeepaliveSeconds,
@@ -93,7 +95,7 @@ export type { EnvironmentRequest } from './prepare.js';
 export type { BootRef } from './lifecycle.js';
 import type { Observation as LifecycleObservation } from './lifecycle.js';
 export type Observation = LifecycleObservation & {
-  /** v2 ticket 04: what the adapter's service said about the boot, when the condition comes from a service (the Lambda adapter). */ lifecycle?: LambdaObservation['lifecycle'];
+  /** v2 ticket 04: what the adapter's service said about the boot, when the condition comes from a service (the Lambda adapter). */ lifecycle?: BootObservation['lifecycle'];
 };
 export type { StartResult } from './start.js';
 export type { StopResult } from './stop.js';
@@ -144,13 +146,13 @@ export async function removeFromEveryAdapter(
 const sandboxAdapterImplementations = {
   lambda: {
     sandbox: createLambdaSandbox,
-    liveEnvironments: (root: string) => liveLambdaEnvironments(root, 'lambda'),
+    liveEnvironments: (root: string) => liveBootEnvironments(root, 'lambda'),
     reconcileRuntime: reconcileLambdaRuntime,
     cleanupImages: cleanupLambdaImages,
   },
   daytona: {
     sandbox: createDaytonaSandbox,
-    liveEnvironments: (root: string) => liveLambdaEnvironments(root, 'daytona'),
+    liveEnvironments: (root: string) => liveBootEnvironments(root, 'daytona'),
     reconcileRuntime: reconcileDaytonaRuntime,
     cleanupImages: cleanupDaytonaImages,
   },

@@ -1,17 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DaytonaBootRecord } from '../boot-records.js';
+import type { DaytonaBootRecord } from '../boot/records.js';
 import type { BootRef } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
-import {
-  closeUnansweredLambdaStart,
-  lambdaBootWaits,
-  listLambdaBoots,
-  listLambdaEnvironments,
-  type LambdaBootClock,
-  type LambdaBootDependencies,
-} from '../lambda/boot.js';
+import { closeUnansweredStart, bootWaits, listBoots, listBootEnvironments, type BootClock, type BootDependencies } from '../boot/life.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { bootLabelKey } from './boot.js';
 import type { DaytonaProfile } from './profile.js';
@@ -37,14 +30,14 @@ export type DaytonaRuntimeReconciliation =
 const describe = (failure: DaytonaServiceFailure) => [failure.kind, failure.detail].filter(Boolean).join(': ').slice(0, 400);
 
 /** Deletes a Sandbox and confirms it ONLY when a later direct read no longer finds it (or finds it destroyed). */
-async function deleteAndConfirm(service: DaytonaService, id: string, clock: LambdaBootClock): Promise<boolean> {
+async function deleteAndConfirm(service: DaytonaService, id: string, clock: BootClock): Promise<boolean> {
   await service.deleteSandbox(id);
-  const deadline = clock.now() + lambdaBootWaits.cessationSeconds * 1000;
+  const deadline = clock.now() + bootWaits.cessationSeconds * 1000;
   for (;;) {
     const read = await service.sandbox(id);
     if (read.ok ? read.value.state === 'destroyed' : read.failure.kind === 'not-found') return true;
     if (clock.now() >= deadline) return false;
-    await clock.sleep(lambdaBootWaits.intervalSeconds * 1000);
+    await clock.sleep(bootWaits.intervalSeconds * 1000);
   }
 }
 
@@ -58,7 +51,7 @@ type SandboxEntry = {
 };
 
 export async function reconcileDaytonaInstallation(
-  dependencies: { root: string; service: DaytonaServiceFactory; clock: LambdaBootClock },
+  dependencies: { root: string; service: DaytonaServiceFactory; clock: BootClock },
   profile: DaytonaProfile,
 ): Promise<DaytonaRuntimeReconciliation> {
   const { root, clock } = dependencies;
@@ -100,7 +93,7 @@ export async function reconcileDaytonaInstallation(
 /** The boot records of the installation's Daytona environments that have not ended. An unreadable record throws. */
 async function openRecords(root: string): Promise<DaytonaBootRecord[]> {
   const records: DaytonaBootRecord[] = [];
-  for (const environment of await listLambdaEnvironments(root, 'daytona')) records.push(...(await listLambdaBoots(root, environment, 'daytona')));
+  for (const environment of await listBootEnvironments(root, 'daytona')) records.push(...(await listBoots(root, environment, 'daytona')));
   return records.filter(record => record.phase !== 'ended');
 }
 
@@ -108,7 +101,7 @@ async function openRecords(root: string): Promise<DaytonaBootRecord[]> {
 async function settleSandbox(
   service: DaytonaService,
   id: string,
-  { installation, open, clock }: { installation: string; open: DaytonaBootRecord[]; clock: LambdaBootClock },
+  { installation, open, clock }: { installation: string; open: DaytonaBootRecord[]; clock: BootClock },
 ): Promise<SandboxEntry | null> {
   const read = await service.sandbox(id);
   if (!read.ok) return read.failure.kind === 'not-found' ? null : { sandboxId: id, workId: null, action: 'unverifiable', cessation: 'not-requested' };
@@ -129,11 +122,11 @@ async function settleSandbox(
 }
 
 /** Closes the starts that never recorded a Sandbox id, only when nothing found was left running or unverifiable. */
-async function closeUnansweredStarts(dependencies: Pick<LambdaBootDependencies, 'root' | 'clock'>, open: DaytonaBootRecord[], allEnded: boolean) {
+async function closeUnansweredStarts(dependencies: Pick<BootDependencies, 'root' | 'clock'>, open: DaytonaBootRecord[], allEnded: boolean) {
   const boots: { environment: string; boot: string; workId: string; action: 'closed' | 'left-open' }[] = [];
   for (const record of open.filter(item => item.phase === 'requested' && !item.sandboxId)) {
     const ref = { environment: record.environment as EnvironmentRef, boot: record.boot as BootRef };
-    const closed = allEnded && (await closeUnansweredLambdaStart(dependencies, ref, 'daytona', 'SANDBOX_START_UNCONFIRMED').catch(() => false));
+    const closed = allEnded && (await closeUnansweredStart(dependencies, ref, 'daytona', 'SANDBOX_START_UNCONFIRMED').catch(() => false));
     boots.push({ environment: record.environment, boot: record.boot, workId: record.workId, action: closed ? 'closed' : 'left-open' });
   }
   return boots;

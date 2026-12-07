@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
-import { createSandbox, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import { createSandbox, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
 import type { guestFake, FakeGuest } from '../sandbox/lambda-guest-fake.js';
-import { builderGh } from './lambda-composed-fixture.js';
+import { builderGh } from './composed-fixture.js';
 
 // The worker processes of the composed journeys (Lambda and Daytona), scripted through the same owner endpoint, tool endpoint and
 // notifications a real worker uses: whatever the adapter, the guest of the boot is the in-process guest of `lambda-guest-fake.ts`.
@@ -21,7 +21,7 @@ export function scriptedWorkers(input: { root: string; gh: GhPort; guests: Retur
   const launched: { role: string; phaseId: string; prompt: string; pushPolicy: unknown; handoff: boolean; boot: string }[] = [];
   const effects: { kind: string; detail?: unknown }[] = [];
   const commands = input.guests.world.commands;
-  const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, _relay, onHandoff = () => {}) => {
+  const launcher: BootWorkerLauncher = async (request, endpoint, signal, _secrets, _relay, onHandoff = () => {}) => {
     const context = request.context;
     launched.push({
       role: context.role,

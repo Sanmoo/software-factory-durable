@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { SandboxAdapter } from './configuration.js';
-import { daytonaBootRecordFields } from './daytona/record.js';
-import { lambdaBootRecordFields } from './lambda/record.js';
+import type { SandboxAdapter } from '../configuration.js';
+import { daytonaBootRecordFields } from '../daytona/record.js';
+import { lambdaBootRecordFields } from '../lambda/record.js';
 
 /** The adapters whose boots the boot life serves; each keeps its records under `<root>/<adapter>/works`. */
 export type BootAdapter = SandboxAdapter;

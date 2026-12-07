@@ -1563,7 +1563,7 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
     },
     {
-      "file": "src/sandbox/lambda/adapter.ts",
+      "file": "src/sandbox/boot/sandbox.ts",
       "function": "createBootSandbox > start",
       "complexity": 23,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32."
@@ -1587,26 +1587,26 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15."
     },
     {
-      "file": "src/sandbox/lambda/boot.ts",
+      "file": "src/sandbox/boot/life.ts",
       "function": "ended",
       "complexity": 16,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
     },
     {
-      "file": "src/sandbox/lambda/boot.ts",
-      "function": "observeLambdaBoot",
+      "file": "src/sandbox/boot/life.ts",
+      "function": "observeBoot",
       "complexity": 19,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
     },
     {
-      "file": "src/sandbox/lambda/boot.ts",
-      "function": "startLambdaBoot",
+      "file": "src/sandbox/boot/life.ts",
+      "function": "startBoot",
       "complexity": 48,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 51."
     },
     {
-      "file": "src/sandbox/lambda/boot.ts",
-      "function": "stopLambdaBoot",
+      "file": "src/sandbox/boot/life.ts",
+      "function": "stopBoot",
       "complexity": 21,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
     },
@@ -1629,8 +1629,8 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 46."
     },
     {
-      "file": "src/sandbox/lambda/owner.ts",
-      "function": "removeLambdaEnvironment",
+      "file": "src/sandbox/boot/owner.ts",
+      "function": "removeBootEnvironment",
       "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
     },
@@ -1653,20 +1653,20 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
     },
     {
-      "file": "src/sandbox/lambda/tools.ts",
-      "function": "lambdaGuestOwner > exec > arrow#1",
+      "file": "src/sandbox/boot/tools.ts",
+      "function": "channelGuestOwner > exec > arrow#1",
       "complexity": 22,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
     },
     {
-      "file": "src/sandbox/lambda/tools.ts",
+      "file": "src/sandbox/boot/tools.ts",
       "function": "recovered",
       "complexity": 16,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
     },
     {
-      "file": "src/sandbox/lambda/tools.ts",
-      "function": "serveLambdaTools > bind",
+      "file": "src/sandbox/boot/tools.ts",
+      "function": "serveBootTools > bind",
       "complexity": 12,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
     },

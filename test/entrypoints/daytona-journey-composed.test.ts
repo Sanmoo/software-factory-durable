@@ -4,10 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UsageView } from '../../src/control/index.js';
 import type { DaytonaSandboxRequest } from '../../src/sandbox/index.js';
-import { childProcesses, daytonaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
+import { childProcesses, daytonaWorld, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
 import { head, scriptedWorkers } from './journey-workers.js';
 
-// The Daytona journey, over the shared composed setup (`lambda-composed-fixture.ts`) with the installation's one adapter the `daytona` one:
+// The Daytona journey, over the shared composed setup (`composed-fixture.ts`) with the installation's one adapter the `daytona` one:
 // the in-memory Daytona organization and the in-process guest behind the preview URL of the bridge port. The same scripted workers as the
 // Lambda journey (`journey-workers.ts`). What only this scenario proves: a Work runs end to end on a Daytona Sandbox (Prepare, Start, the
 // Builder's and the reviewers' tools over the SSH channel, the preservation gate, Stop that deletes the Sandbox, Remove), with no loss

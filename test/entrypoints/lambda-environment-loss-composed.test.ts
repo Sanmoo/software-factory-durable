@@ -5,11 +5,11 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UsageView, WorkView } from '../../src/control/index.js';
 import { recordWorkerLaunch, workerRuntimeDirectory } from '../../src/platform/host/index.js';
-import { createSandbox, type LambdaServiceFactory, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import { createSandbox, type LambdaServiceFactory, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { bootMicrovms, type FakeGuest } from '../sandbox/lambda-guest-fake.js';
-import { builderGh, executionsOf, lambdaWorld, observationIntervalSeconds, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
+import { builderGh, executionsOf, lambdaWorld, observationIntervalSeconds, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
 
-// The loss of a Lambda boot, over the shared composed setup (`lambda-composed-fixture.ts`; the journey without loss is
+// The loss of a Lambda boot, over the shared composed setup (`composed-fixture.ts`; the journey without loss is
 // `lambda-journey-composed.test.ts`): the environment dying under a running Builder and the substitute session that follows it, up to its
 // Question. What Control does after the answer is `test/control/substitute-flow.test.ts`. A boot Control itself ends as a loss is Control's
 // in `test/control/boot-end-loss-flow.test.ts` and the adapter's (the holder kept armed for the terminate hook) in
@@ -23,7 +23,7 @@ const questionId = '11111111-2222-4333-8444-000000000013';
 
 /** What the substituted worker process leaves on the Host, like the real launch and the SDK: its private directory, named after the
  * invocation by the launch record, and the session file with the usage of the requests made before the environment died. */
-async function leaveSession(root: string, context: Parameters<LambdaWorkerLauncher>[0]['context']) {
+async function leaveSession(root: string, context: Parameters<BootWorkerLauncher>[0]['context']) {
   const workerDirectory = join(workerRuntimeDirectory(root, context.bootRef), 'w-scripted1');
   await mkdir(join(workerDirectory, 'profile', 'sessions'), { recursive: true, mode: 0o700 });
   await recordWorkerLaunch(workerDirectory, {
@@ -98,7 +98,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
     await run.disconnected;
     return 0;
   };
-  const launcher: LambdaWorkerLauncher = async (request, endpoint, signal, _secrets, relay) => {
+  const launcher: BootWorkerLauncher = async (request, endpoint, signal, _secrets, relay) => {
     const context = request.context;
     const turn = launched.push({
       role: context.role,
@@ -124,7 +124,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
     };
     const receipt = { workId: context.workId, id: randomUUID() };
     const started = Promise.resolve({ receipt, invocation: { executionId: context.executionId, invocationId: context.invocationId } });
-    const done = (completed: Promise<Awaited<ReturnType<LambdaWorkerLauncher>>['completed'] extends Promise<infer R> ? R : never>) => ({
+    const done = (completed: Promise<Awaited<ReturnType<BootWorkerLauncher>>['completed'] extends Promise<infer R> ? R : never>) => ({
       started,
       completed,
       deliver: async () => false,

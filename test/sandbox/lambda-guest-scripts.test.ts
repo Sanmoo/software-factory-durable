@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { channelPrelude, guestPath } from '../../src/sandbox/bash-tools.js';
 import { remoteCommand } from '../../src/sandbox/lambda/ssh-transport.js';
-import { callMarker, endCallOutcome, endCallProgram, toolScript } from '../../src/sandbox/lambda/tools.js';
+import { callMarker, endCallOutcome, endCallProgram, toolScript } from '../../src/sandbox/boot/tools.js';
 import type { GuestExecRequest } from '../../src/sandbox/lambda/transport.js';
 import { ended, killTree, remainingMs, untilHolds } from '../runner/budget.js';
 

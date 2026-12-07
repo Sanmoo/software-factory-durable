@@ -18,7 +18,7 @@ import {
   runComposedControl,
   tip,
   type RepositoryChange,
-} from '../entrypoints/lambda-composed-fixture.js';
+} from '../entrypoints/composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';

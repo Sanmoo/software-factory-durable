@@ -3,7 +3,8 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { EnvironmentBaseIdentity } from '../../contracts/index.js';
-import { terminateAndConfirm, type LambdaBootClock } from './cessation.js';
+import type { BootClock } from '../boot/cessation.js';
+import { terminateAndConfirm } from './cessation.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
 import {
   directoryPinSha256,
@@ -256,7 +257,7 @@ export async function prepareLambdaImage({
   /** The Factory agent copied into a new image (the release's by default). */ agent?: GuestAgentSource | undefined;
   /** How a verification boot reads the doctor's report, and its clock. */
   transport?: GuestTransport | undefined;
-  clock?: LambdaBootClock | undefined;
+  clock?: BootClock | undefined;
 }): Promise<PrepareResult> {
   if (typeof workId !== 'string' || !workId || workId.length > 256) return { status: 'failure', code: 'WORK_ID_INVALID' };
   if (!environment)
@@ -470,7 +471,7 @@ async function verifyContract({
 }: {
   service: LambdaService;
   transport: GuestTransport;
-  clock: LambdaBootClock;
+  clock: BootClock;
   imageArn: string;
   tags: Readonly<Record<string, string>>;
 }): Promise<Pick<Verification, 'contract' | 'items'> | PrepareResult> {

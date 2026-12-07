@@ -1,5 +1,5 @@
 import type { EnvironmentRef } from '../prepare.js';
-import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../lambda/boot.js';
+import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../boot/life.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { ingressHost, type GuestIngress } from '../lambda/ssh-transport.js';
 import { guestSshPort, type IngressToken } from '../lambda/transport.js';

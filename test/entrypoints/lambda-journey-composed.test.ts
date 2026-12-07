@@ -4,10 +4,10 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UsageView } from '../../src/control/index.js';
 import { bootMicrovms } from '../sandbox/lambda-guest-fake.js';
-import { childProcesses, lambdaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
+import { childProcesses, lambdaWorld, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
 import { head, scriptedWorkers } from './journey-workers.js';
 
-// The Lambda journey, over the shared composed setup (`lambda-composed-fixture.ts`): a Work without external waits goes from its Ticket to
+// The Lambda journey, over the shared composed setup (`composed-fixture.ts`): a Work without external waits goes from its Ticket to
 // its draft PR in one boot. The worker processes are scripted (`journey-workers.ts`) through the same owner endpoint, tool endpoint and
 // notifications a real worker uses. What only this scenario proves: the happy path of a boot (reviews, preservation gate, same-boot publication, evidence,
 // Stop, Remove, usage). The loss is `lambda-environment-loss-composed.test.ts`. Dublê não comprova fronteira substituída.

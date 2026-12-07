@@ -1,4 +1,4 @@
-import { listLambdaBoots, listLambdaEnvironments } from '../lambda/boot.js';
+import { listBoots, listBootEnvironments } from '../boot/life.js';
 import type { ImageCleanupItem, ImageCleanupResult } from '../lambda/image-cleanup.js';
 import { readDaytonaWorkImage } from './image.js';
 import type { DaytonaProfile } from './profile.js';
@@ -56,10 +56,10 @@ type Holders = { works: { workId: string; imageId: string }[]; running: Map<stri
 async function holders(root: string): Promise<Holders> {
   const works: Holders['works'] = [];
   const running = new Map<string, number>();
-  for (const environment of await listLambdaEnvironments(root, 'daytona')) {
+  for (const environment of await listBootEnvironments(root, 'daytona')) {
     const record = await readDaytonaWorkImage(root, environment);
     if (record) works.push({ workId: record.workId, imageId: record.imageId });
-    for (const boot of await listLambdaBoots(root, environment, 'daytona'))
+    for (const boot of await listBoots(root, environment, 'daytona'))
       if (boot.phase !== 'ended') running.set(boot.imageId, (running.get(boot.imageId) ?? 0) + 1);
   }
   return { works, running };

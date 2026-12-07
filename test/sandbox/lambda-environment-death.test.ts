@@ -8,7 +8,7 @@ import { createSandbox, type BootRef, type EnvironmentRef, type ReadResult, type
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 import { manualObservationTimer } from './lambda-observation-timer.js';
-import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
+import { readChannelLog } from '../../src/sandbox/boot/life.js';
 
 // v2 ticket 10 (V2-15, mandatory gate; the continuity proof failed its absence: I2): the adapter watches the ENVIRONMENT through the
 // service at the profile's interval and, on confirmed cessation, cancels the call in flight and denies every later one. Sandbox level:
@@ -228,7 +228,7 @@ test('V2-13: the adapter interrupts the call in flight of one invocation: its co
   );
   // How the end of the interrupted call answered is in the boot's record (it is the same program a reconnection runs).
   assert.deepEqual(
-    (await readLambdaChannelLog(h.root, h.environment, h.boot, 'lambda')).flatMap(entry =>
+    (await readChannelLog(h.root, h.environment, h.boot, 'lambda')).flatMap(entry =>
       entry.kind === 'recovery' ? [[entry.cause, entry.attempt, entry.condition, entry.action, entry.status, entry.exitCode, entry.outcome]] : [],
     ),
     [['interrupt', 1, undefined, 'end-call', 'exited', 0, 'call-ended']],

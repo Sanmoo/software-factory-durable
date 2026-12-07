@@ -1,7 +1,7 @@
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../contracts/index.js';
 import type { EnvironmentRef } from '../prepare.js';
-import type { DaytonaBootRecord } from '../boot-records.js';
-import { isLambdaEnvironment, listLambdaBoots, serviceSeconds } from '../lambda/boot.js';
+import type { DaytonaBootRecord } from '../boot/records.js';
+import { isBootEnvironment, listBoots, serviceSeconds } from '../boot/life.js';
 import { imageBuilds } from '../lambda/usage.js';
 import { readDaytonaWorkImage } from './image.js';
 
@@ -43,13 +43,13 @@ function usageBase(record: DaytonaBootRecord) {
 
 /** Every boot recorded for the environment, oldest first. */
 export async function daytonaEnvironmentUsage(root: string, environment: EnvironmentRef): Promise<BootUsageReport> {
-  if (!(await isLambdaEnvironment(root, environment, 'daytona'))) return { status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' };
+  if (!(await isBootEnvironment(root, environment, 'daytona'))) return { status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' };
   try {
     return {
       status: 'reported',
       name: daytonaSandboxName,
       unit: daytonaUsageUnit,
-      boots: (await listLambdaBoots(root, environment, 'daytona')).map(daytonaBootUsage),
+      boots: (await listBoots(root, environment, 'daytona')).map(daytonaBootUsage),
     };
   } catch {
     // An unreadable boot record is not an empty history.
