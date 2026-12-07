@@ -157,10 +157,38 @@ test('a pinned declaration read again: a change re-pins it and the history names
   );
 });
 
+type Executions = Parameters<typeof environmentCommit>[0];
+const execution = (executionId: string, baseCommit: string | null, restarted = false) =>
+  ({ executionId, request: { baseCommit }, ...(restarted ? { bootNotice: { origin: 'restarted' as const } } : {}) }) as NonNullable<Executions['execution']>;
+/** The Work branch found absent during Execution e2, with the question it asked in `state`. */
+const divergence = (state: 'awaiting-answer' | 'restart-authorized' | 'end-authorized') => ({
+  kind: 'branch-absent' as const,
+  at: '2026-12-05T13:44:00.000Z',
+  branch: 'factory/3-w',
+  confirmed: 'c'.repeat(40),
+  questionId: 'q',
+  executionId: 'e2',
+  state,
+  resolvedAt: null,
+});
+
+test('a pinned declaration keeps the time it was pinned while the base moves under it, and a new hash at the same commit is a change', () => {
+  const declaration = { schemaVersion: 1 as const, apk: [{ name: 'flock', version: '2.41.6-r1' }], images: [] };
+  const context = { workId: 'w', repository: 'acme/project', base: 'main', at: '2026-12-06T10:00:00.000Z' };
+  const pinned = {
+    state: 'pinned' as const,
+    pinnedAt: '2026-12-05T13:44:00.000Z',
+    observedAt: '2026-12-05T13:44:00.000Z',
+    pin: { path: '.factory/environment.yaml', commit: 'a'.repeat(40), sha256: '1'.repeat(64), declaration },
+  };
+  const read = (commit: string, sha256: string) =>
+    environmentOutcome(pinned, { kind: 'declared', observedAt: context.at, commit, sha256, declaration }, context)!;
+  const moved = read('b'.repeat(40), '1'.repeat(64)).environment;
+  assert.equal(moved.state === 'pinned' && moved.pinnedAt, pinned.pinnedAt);
+  assert.equal(read('a'.repeat(40), '2'.repeat(64)).event, `environment-changed:${'a'.repeat(40)}:${'1'.repeat(64)}->${'a'.repeat(40)}:${'2'.repeat(64)}`);
+});
+
 test('the declaration of the next Execution is the one of the base its checkout is built on: the tip until a checkout started, then the base the Work started from', () => {
-  type Executions = Parameters<typeof environmentCommit>[0];
-  const execution = (executionId: string, baseCommit: string | null, restarted = false) =>
-    ({ executionId, request: { baseCommit }, ...(restarted ? { bootNotice: { origin: 'restarted' as const } } : {}) }) as NonNullable<Executions['execution']>;
   assert.equal(environmentCommit({ previousExecutions: [], execution: null }), null, 'a first Execution starts from the tip of the base');
   assert.equal(
     environmentCommit({ previousExecutions: [], execution: execution('e1', null) }),
@@ -172,16 +200,6 @@ test('the declaration of the next Execution is the one of the base its checkout 
     'a'.repeat(40),
     'a Recovery continues the base the Work started from',
   );
-  const divergence = (state: 'awaiting-answer' | 'restart-authorized' | 'end-authorized') => ({
-    kind: 'branch-absent' as const,
-    at: '2026-12-05T13:44:00.000Z',
-    branch: 'factory/3-w',
-    confirmed: 'c'.repeat(40),
-    questionId: 'q',
-    executionId: 'e2',
-    state,
-    resolvedAt: null,
-  });
   const asked = { previousExecutions: [execution('e1', 'a'.repeat(40))], execution: execution('e2', null) };
   assert.equal(environmentCommit({ ...asked, originDivergence: divergence('awaiting-answer') }), null, 'a restart from the base waits on the tip');
   assert.equal(environmentCommit({ ...asked, originDivergence: divergence('restart-authorized') }), null);
@@ -194,6 +212,32 @@ test('the declaration of the next Execution is the one of the base its checkout 
     }),
     'd'.repeat(40),
     'after the restart, the base it restarted from',
+  );
+});
+
+test('the Execution under way counts as started even without earlier Executions', () => {
+  assert.equal(environmentCommit({ execution: execution('e1', 'a'.repeat(40)) }), 'a'.repeat(40));
+});
+
+test('a restart from the base is pending only for the absence asked in its Execution: a restart before that one does not answer it', () => {
+  assert.equal(
+    environmentCommit({
+      previousExecutions: [execution('e0', 'a'.repeat(40)), execution('e1', 'b'.repeat(40), true)],
+      execution: execution('e2', 'b'.repeat(40)),
+      originDivergence: divergence('restart-authorized'),
+    }),
+    null,
+  );
+});
+
+test('an Execution after the asked one that did not restart from the base leaves the restart pending', () => {
+  assert.equal(
+    environmentCommit({
+      previousExecutions: [execution('e1', 'a'.repeat(40)), execution('e2', null)],
+      execution: execution('e3', 'a'.repeat(40)),
+      originDivergence: divergence('restart-authorized'),
+    }),
+    null,
   );
 });
 
