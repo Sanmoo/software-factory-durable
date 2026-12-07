@@ -84,12 +84,8 @@ export function humanTips(publication: Pick<PublicationView, 'divergences' | 're
  * The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD, marked human when it is one
  * of `human` (`humanTips`).
  */
-export const gateLease = (
-  current: GateLease | null,
-  decision: GateDecision,
-  origin: OriginObservation | null,
-  human: readonly string[] = [],
-): GateLease | null => current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? { sha: origin.sha, human: human.includes(origin.sha) } : null);
+export const gateLease = (current: GateLease | null, decision: GateDecision, origin: OriginObservation | null, human: readonly string[]): GateLease | null =>
+  current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? { sha: origin.sha, human: human.includes(origin.sha) } : null);
 /**
  * An acceptance over a human lease stands only when Control's own comparison of the human tip with the accepted commit shows the tip is
  * an ancestor of it. A comparison that shows otherwise is a replaced human tip; one that is missing or did not conclude confirms nothing.
@@ -152,7 +148,7 @@ export const checkpointable = (decision: GateDecision): boolean => decision.outc
  * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force. So does a tip someone else
  * pushed (`human`): no lease replaces it, and the checkpoint is published only if it already contains that tip.
  */
-export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null, human: readonly string[] = []): string | null =>
+export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null, human: readonly string[]): string | null =>
   unpublishedHeads(observation).length > 0 && origin?.state === 'present' && !human.includes(origin.sha) ? origin.sha : null;
 /**
  * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip

@@ -205,11 +205,11 @@ test('after the lease was recorded, an origin that moved away from it is a diver
 test('the lease is the origin tip Control read for the first unpublished HEAD, and is kept for the rest of the return of control', () => {
   const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
   const tip = { state: 'present' as const, sha: other };
-  assert.deepEqual(gateLease(null, unpublished, tip), { sha: other, human: false });
+  assert.deepEqual(gateLease(null, unpublished, tip, []), { sha: other, human: false });
   const kept = { sha: head, human: false };
   assert.equal(gateLease(kept, unpublished, tip, [other]), kept, 'never captured again');
-  assert.equal(gateLease(null, unpublished, { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null, 'no read, no lease: the push stays without force');
-  assert.equal(gateLease(null, gateDecision({ observation: guest({ modified: 1 }), origin }), tip), null, 'only an unpublished HEAD is leased');
+  assert.equal(gateLease(null, unpublished, { state: 'unknown', code: 'ORIGIN_NOT_READ' }, []), null, 'no read, no lease: the push stays without force');
+  assert.equal(gateLease(null, gateDecision({ observation: guest({ modified: 1 }), origin }), tip, []), null, 'only an unpublished HEAD is leased');
 });
 
 test('a refusal is corrected while the workspace was observed, and ends the boot at the last refusal or at a divergence', () => {
@@ -361,7 +361,7 @@ test('without a lease, an observation of origin or an unpublished HEAD, the gate
   assert.equal(leaseDivergence(unpublished, { state: 'absent' }, other), unpublished);
   const stash = gateDecision({ observation: guest({ stashes: 1 }), origin });
   assert.equal(leaseDivergence(stash, moved, other), stash);
-  assert.equal(gateLease(null, unpublished, null), null);
+  assert.equal(gateLease(null, unpublished, null, []), null);
   assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, {}), { at: 't', outcome: 'accepted', code: null, commit: head });
 });
 
@@ -387,13 +387,13 @@ test('only a workspace that holds uncommitted work is one the Factory commits it
 
 test('the checkpoint is leased on the origin tip Control read when the HEAD is not on origin; a published HEAD, a new branch or a failed read push without force', () => {
   const tip = { state: 'present' as const, sha: other };
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'present', sha: other } }), tip), other);
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'unavailable' } }), tip), other);
-  assert.equal(checkpointLease(guest({ modified: 1 }), origin), null, 'the HEAD is the origin tip: a fast-forward needs no lease');
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'absent' }), null);
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }), null);
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), null), null);
-  assert.equal(checkpointLease({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, tip), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'present', sha: other } }), tip, []), other);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'unavailable' } }), tip, []), other);
+  assert.equal(checkpointLease(guest({ modified: 1 }), origin, []), null, 'the HEAD is the origin tip: a fast-forward needs no lease');
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'absent' }, []), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }, []), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), null, []), null);
+  assert.equal(checkpointLease({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, tip, []), null);
 });
 
 test('the commits a checkpoint would publish are scanned from the origin tip Control read, else from the tip the guest saw there, else from no known commit', () => {
@@ -518,6 +518,6 @@ test("an acceptance over a human lease stands only when the accepted commit cont
 test("the Factory's own checkpoint is never leased on a human tip: its push then only fast-forwards over it", () => {
   const observation = guest({ modified: 1, remote: { state: 'present', sha: human } });
   const tip = { state: 'present' as const, sha: human };
-  assert.equal(checkpointLease(observation, tip), human);
+  assert.equal(checkpointLease(observation, tip, []), human);
   assert.equal(checkpointLease(observation, tip, [human]), null);
 });
