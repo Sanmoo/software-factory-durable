@@ -241,6 +241,18 @@ test('a foreign PR that only mentions the Ticket never holds the publication, op
   }
 });
 
+test("a foreign PR on the Work's own branch holds the publication even when it only mentions the Ticket", () => {
+  const onOwnBranch = own({
+    number: 64,
+    pullRequestId: 9064,
+    body: 'Follows the question of #3',
+    author: { id: 10, login: 'human', type: 'User' },
+    association: ['cross-reference'],
+  });
+  const decision = decideDiscovery({ expect, attempted: false, observation: observed([onOwnBranch]) });
+  assert.deepEqual([decision.outcome, decision.reasons], ['held', ['UNKNOWN_PULL_REQUEST:64']]);
+});
+
 test('a foreign PR closed without merge that claims the Ticket never holds the publication; reopened or merged, it does', () => {
   const foreign = own({
     number: 64,

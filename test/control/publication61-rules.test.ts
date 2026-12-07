@@ -6,6 +6,7 @@ import {
   decideDiscovery,
   liveBasisRecoverable,
   otherPublications,
+  otherWorkBranches,
   publicationMarker,
   publicationStep,
   reevaluableReasons,
@@ -609,6 +610,16 @@ test("a ref a person moved in the window is not the guest's effect; one the Fact
     linked,
     'an account named like the App is not the pinned App',
   );
+  assert.deepEqual(
+    decide(moved, { 'refs/heads/people': complete(push('1'.repeat(40), '2'.repeat(40), { login: 'renamed-app[bot]', id: app.id })) }),
+    linked,
+    "an account with the App's id under another login is not the pinned App",
+  );
+  assert.deepEqual(
+    decide(moved, { 'refs/heads/people': complete(push('3'.repeat(40), '2'.repeat(40)), push('1'.repeat(40), '3'.repeat(40), null)) }),
+    blockedBy('refs/heads/people'),
+    "one push without its actor among people's",
+  );
 
   // An author that cannot be read: the activity unknown, absent, truncated, not reaching the snapshot tip, or a push without its actor.
   for (const [activity, label] of [
@@ -632,4 +643,25 @@ test("a ref a person moved in the window is not the guest's effect; one the Fact
     decide({ ...moved, 'refs/tags/v9': a.head }, { 'refs/heads/people': complete(push('1'.repeat(40), '2'.repeat(40))) }),
     blockedBy('refs/tags/v9'),
   );
+});
+
+test('an unexpected ref change names at most 16 refs', () => {
+  const tags = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`refs/tags/v${String(index).padStart(2, '0')}`, a.head]));
+  const decision = decideDiscovery({ expect: expectOf(a), attempted: true, refsBefore: main, observation: observed(a, { ...main, ...tags }) });
+  assert.deepEqual(decision.reasons, [`UNEXPECTED_REF_CHANGE:${Object.keys(tags).slice(0, 16).join(',')}`]);
+});
+
+test("the other Works' own branches are those of the other Works of the same repository, each once, whatever their state", () => {
+  const self = { workId: a.workId, repositoryId: 3 };
+  const work = (workId: string, fields: object, repositoryId = 3) => ({ work_id: workId, repository: { repositoryId }, ...fields });
+  const works = [
+    work(a.workId, { branch: a.branch }),
+    work('w-published', { publication: { branch: 'factory/1-published' }, preservation: { branch: 'factory/1-preserved', heads: [] }, branch: 'x' }),
+    work('w-preserved', { preservation: { branch: 'factory/2-preserved', heads: [] }, branch: 'x' }),
+    work('w-plain', { branch: 'factory/3-plain' }),
+    work('w-again', { branch: 'factory/3-plain' }),
+    work('w-none', {}),
+    work('w-elsewhere', { branch: 'factory/4-elsewhere' }, 99),
+  ] as Parameters<typeof otherWorkBranches>[0];
+  assert.deepEqual(otherWorkBranches(works, self), ['factory/1-published', 'factory/2-preserved', 'factory/3-plain']);
 });
