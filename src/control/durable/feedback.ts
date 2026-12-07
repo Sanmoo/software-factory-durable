@@ -374,7 +374,8 @@ export function createFeedbackDesk(deps: Parameters<typeof observeFeedback>[0] &
 export type ReplyUpdate =
   | { kind: 'begin' }
   | { kind: 'published'; comment: { commentId: number; url: string } }
-  | { kind: 'failed' | 'unknown'; code: string }
+  | { kind: 'failed'; code: string; notBefore?: string | null }
+  | { kind: 'unknown'; code: string }
   | { kind: 'discovered'; comment: { commentId: number; url: string } }
   | { kind: 'absent' }
   | { kind: 'undetermined'; code: string };
@@ -388,6 +389,11 @@ export async function recordReplyPublication(session: Session, work_id: string, 
   }, BACKGROUND_CONTEXT);
 }
 
+/** A POST that created nothing: counted against the bound, unless GitHub refused it for a while (its rate limit), which waits its window. */
+function failedTransition(publication: { failures: number }, update: Extract<ReplyUpdate, { kind: 'failed' }>, at: string) {
+  const notBefore = update.notBefore ?? null;
+  Object.assign(publication, { state: 'failed', failures: publication.failures + (notBefore ? 0 : 1), code: update.code, notBefore, updatedAt: at });
+}
 /** One transition of the publication of a Factory comment (a reply or a Notice), in the caller's commit; `stale` when it does not apply. */
 export function commentTransition(publication: Omit<FeedbackReply['publication'], 'state'> & { state: string }, update: ReplyUpdate, at: string): string {
   if (update.kind === 'begin') {
@@ -395,7 +401,7 @@ export function commentTransition(publication: Omit<FeedbackReply['publication']
     Object.assign(publication, { state: 'attempting', updatedAt: at });
   } else if (update.kind === 'published' || update.kind === 'discovered')
     Object.assign(publication, { state: 'published', comment: update.comment, code: null, updatedAt: at });
-  else if (update.kind === 'failed') Object.assign(publication, { state: 'failed', failures: publication.failures + 1, code: update.code, updatedAt: at });
+  else if (update.kind === 'failed') failedTransition(publication, update, at);
   else if (update.kind === 'unknown' || update.kind === 'undetermined') Object.assign(publication, { state: 'ambiguous', code: update.code, updatedAt: at });
   // Discovery proved no comment exists: it may be attempted again (the same intent).
   else Object.assign(publication, { state: 'intended', updatedAt: at });

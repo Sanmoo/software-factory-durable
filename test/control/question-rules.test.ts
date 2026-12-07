@@ -11,6 +11,9 @@ import {
   questionNeedsDiscovery,
   interruptedEnd,
   questionPublishAllowed,
+  countedFailures,
+  publicationDue,
+  publicationNotBefore,
   answerAuthorLabel,
   questionRecordFound,
   recoveredQuestionDecision,
@@ -248,6 +251,32 @@ test('ticket 27 AC3/AC4 (cut battery, rule level): after a possibly sent POST on
     [questionPublishAllowed('failed', 4), questionPublishAllowed('failed', 5), questionPublishAllowed('conflict', 0), questionPublishAllowed('published', 0)],
     [true, false, false, false],
   );
+});
+
+test("a publication GitHub's rate limit refused waits the window and is attempted again, without counting against the bound", () => {
+  const now = 1_000_000;
+  // The window GitHub gave; a minute when it gave none; any other failure has no wait (it is bounded instead).
+  assert.equal(publicationNotBefore({ code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 }, now), 1_420_000);
+  assert.equal(publicationNotBefore({ code: 'GITHUB_RATE_LIMITED' }, now), 1_060_000);
+  assert.equal(publicationNotBefore({ code: 'GITHUB_ACCESS_DENIED', waitSeconds: 420 }, now), null);
+  assert.deepEqual(
+    [null, undefined, Number.NaN, 1_420_000].map(notBefore => [publicationDue(notBefore, now), publicationDue(notBefore, 1_420_000)]),
+    [
+      [true, true],
+      [true, true],
+      [true, true],
+      [false, true],
+    ],
+  );
+  const failed = (code: string) => ({ outcome: 'failed', code });
+  const attempts = [
+    { outcome: 'attempting' },
+    ...Array.from({ length: 6 }, () => failed('GITHUB_RATE_LIMITED')),
+    failed('GITHUB_ACCESS_DENIED'),
+    { outcome: 'unknown', code: 'GITHUB_TRANSPORT_UNAVAILABLE' },
+  ];
+  assert.equal(countedFailures(attempts), 1, 'six rate-limited POSTs leave the bound untouched');
+  assert.equal(questionPublishAllowed('failed', countedFailures(attempts)), true);
 });
 
 test('ticket 27 AC5 (rule level): only a POSITIVE finding changes the ordinary path; intact = recorded/bound; live refusal honored; found-but-lost content blocks', () => {

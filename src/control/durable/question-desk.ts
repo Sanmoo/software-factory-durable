@@ -1,6 +1,14 @@
 import type { IssueTracker } from '../../issue-tracker/index.js';
 import { claimPending } from '../rules/claims.js';
-import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed } from '../rules/questions.js';
+import {
+  countedFailures,
+  publicationDue,
+  publicationNotBefore,
+  questionCommentBody,
+  questionNeedsDiscovery,
+  questionPublishAllowed,
+} from '../rules/questions.js';
+import type { QuestionView } from '../types.js';
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
@@ -17,7 +25,7 @@ type PostResult = Awaited<ReturnType<IssueTracker['postComment']>> | undefined;
 type PublicationUpdate = Parameters<typeof recordPublication>[2];
 /** A reply, a Notice or a Claim to publish: its publication and the operations on it. */
 type OwnComment = {
-  publication: { state: string; failures: number };
+  publication: { state: string; failures: number; notBefore?: string | null | undefined };
   /** Known failures after which it is no longer attempted (a Claim is attempted on each pass while its Work exists). */
   maxFailures?: number;
   record(update: ReplyUpdate): Promise<string>;
@@ -41,12 +49,21 @@ function questionDiscoveryUpdate(search: QuestionSearch): PublicationUpdate {
     : { kind: 'discovery' as const, outcome: 'multiple' as const };
 }
 
+/** When a POST GitHub refused for a while (nothing sent) is attempted again, as recorded; null for any other outcome. */
+function waitOf(result: PostResult, nowMs: number): string | null {
+  const notBefore = result?.kind === 'failed' ? publicationNotBefore(result, nowMs) : null;
+  return notBefore === null ? null : new Date(notBefore).toISOString();
+}
+const waitStep = (notBefore: string) => `GitHub refused it for a while (its rate limit); nothing was sent. It is published again after ${notBefore}.`;
+
 /** The outcome of a Question's POST, as its publication records it; no answer from the adapter is an unknown outcome. */
-function questionPublicationResult(result: PostResult, revocation: { revocation?: string }): PublicationUpdate {
+function questionPublicationResult(result: PostResult, revocation: { revocation?: string }, nowMs: number): PublicationUpdate {
   if (!result)
     return { kind: 'result', outcome: 'unknown', code: 'TRACKER_UNEXPECTED_FAILURE', nextStep: 'Unexpected adapter failure; discover before republishing.' };
   if (result.kind === 'published') return { kind: 'result', outcome: 'published', comment: { commentId: result.commentId, url: result.url }, ...revocation };
-  return { kind: 'result', outcome: result.kind === 'failed' ? 'failed' : 'unknown', code: result.code, nextStep: result.nextStep, ...revocation };
+  if (result.kind === 'unknown') return { kind: 'result', outcome: 'unknown', code: result.code, nextStep: result.nextStep, ...revocation };
+  const notBefore = waitOf(result, nowMs);
+  return { kind: 'result', outcome: 'failed', code: result.code, nextStep: notBefore ? waitStep(notBefore) : result.nextStep, notBefore, ...revocation };
 }
 
 /** The discovery of a reply's or Notice's marker, as its publication records it. */
@@ -57,10 +74,11 @@ function replyDiscoveryUpdate(search: ReplySearch): ReplyUpdate {
 }
 
 /** The outcome of a reply's or Notice's POST, as its publication records it. */
-function replyPublicationResult(result: PostResult): ReplyUpdate {
+function replyPublicationResult(result: PostResult, nowMs: number): ReplyUpdate {
   if (!result) return { kind: 'unknown', code: 'TRACKER_UNEXPECTED_FAILURE' };
   if (result.kind === 'published') return { kind: 'published', comment: { commentId: result.commentId, url: result.url } };
-  return { kind: result.kind, code: result.code };
+  if (result.kind === 'unknown') return { kind: 'unknown', code: result.code };
+  return { kind: 'failed', code: result.code, notBefore: waitOf(result, nowMs) };
 }
 
 /** Ticket 23: a Work that has run at least once (own PR, correction or Execution) may carry `/factory repair` on its Ticket. */
@@ -79,8 +97,21 @@ function inputsCursorOf(work: WorkRecord) {
  * candidates are never chosen and a complete empty search after a possible send is `unconfirmed`, never a repost. Ingestion: complete comment listings of Works with open Questions; strict `/factory` prefix,
  * developers' human accounts and this Work's own Ticket only. Replies and Notices follow the same discipline. No path launches anything.
  */
-export function createQuestionDesk(deps: { session: Session; tracker: IssueTracker; readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
+export function createQuestionDesk(deps: {
+  session: Session;
+  tracker: IssueTracker;
+  readWorks(): Promise<WorkRecord[]>;
+  stopped(): boolean;
+  /** The calendar a rate-limited publication waits on (default `Date.now()`). */
+  now?(): number;
+}) {
   const { session, tracker } = deps;
+  const now = () => deps.now?.() ?? Date.now();
+  /** Whether a publication's wait for GitHub is over now. */
+  const due = (notBefore: string | null | undefined) => publicationDue(notBefore ? Date.parse(notBefore) : null, now());
+  /** Whether a Question in `state` may be POSTed now: within the bound of known failures and past any wait for GitHub. */
+  const sendable = (publication: QuestionView['publication'], state: QuestionView['publication']['state']) =>
+    questionPublishAllowed(state, countedFailures(publication.attempts), maxKnownFailures) && due(publication.notBefore);
   let chain: Promise<void> = Promise.resolve();
   const unexpected = () => undefined;
 
@@ -104,8 +135,7 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
           if (next === 'stale') continue;
           state = next;
         }
-        const failures = question.publication.attempts.filter(item => item.outcome === 'failed').length;
-        if (!open || !questionPublishAllowed(state, failures, maxKnownFailures) || deps.stopped()) continue;
+        if (!open || !sendable(question.publication, state) || deps.stopped()) continue;
         if ((await recordPublication(session, question.questionId, { kind: 'begin' })) !== 'attempting') continue;
         const body = questionCommentBody({
           questionId: question.questionId,
@@ -122,7 +152,7 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
           )
           .catch(unexpected);
         const revocation = result?.revocation ? { revocation: result.revocation } : {};
-        await recordPublication(session, question.questionId, questionPublicationResult(result, revocation));
+        await recordPublication(session, question.questionId, questionPublicationResult(result, revocation, now()));
       }
     }
   }
@@ -135,9 +165,10 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
       state = await comment.record(replyDiscoveryUpdate(await comment.find().catch(unexpected)));
     }
     const maxFailures = comment.maxFailures ?? maxKnownFailures;
-    if (!(state === 'intended' || (state === 'failed' && comment.publication.failures < maxFailures)) || deps.stopped()) return;
+    const retried = state === 'failed' && comment.publication.failures < maxFailures && due(comment.publication.notBefore);
+    if (!(state === 'intended' || retried) || deps.stopped()) return;
     if ((await comment.record({ kind: 'begin' })) !== 'attempting') return;
-    await comment.record(replyPublicationResult(await comment.post().catch(unexpected)));
+    await comment.record(replyPublicationResult(await comment.post().catch(unexpected), now()));
   }
 
   /** The replies to `/factory` commands, on the Work's Ticket, with the same effect discipline as Questions. */
