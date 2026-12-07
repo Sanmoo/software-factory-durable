@@ -227,6 +227,7 @@ function questionOf(work: WorkRecord, subject: Subject, questionId: string, limi
       code: subject.stop,
       detail,
       publication: Boolean(work.execution?.request.publication),
+      reasons: work.publication?.reasons ?? [],
       repository: work.repository.repository,
     }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,

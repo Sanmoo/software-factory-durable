@@ -132,16 +132,27 @@ const continues: Record<ContinueThen, (code: StopCode) => string> = {
   'repeat-conversion': () => 'tries the conversion once more.',
 };
 
+type StopQuestionInput = {
+  questionId: string;
+  workId: string;
+  code: StopCode;
+  detail: string | null;
+  publication: boolean;
+  /** The reasons the Work's publication holds: a block GitHub's plan causes is told by them, never by the wording of `detail`. */
+  reasons: readonly string[];
+  /** The Work's repository, named where the answer needs an act on its configuration. */
+  repository: string;
+};
+
 /** Why the Work stopped: a publication GitHub's plan blocks names the Operator's act first, every other stop its own reason. */
-function reasonOf(input: { code: StopCode; detail: string | null; publication: boolean; repository?: string }) {
-  if (input.code === 'PUBLICATION_BLOCKED' && input.detail?.split(', ').includes(protectionUnavailableOnPlanReason))
-    return protectionUnavailableOnPlanWhy(input.detail, input.repository ?? "this Work's repository");
+function reasonOf(input: StopQuestionInput) {
+  if (input.code === 'PUBLICATION_BLOCKED' && input.reasons.includes(protectionUnavailableOnPlanReason))
+    return protectionUnavailableOnPlanWhy(input.detail ?? protectionUnavailableOnPlanReason, input.repository);
   return why[input.code](input.detail ?? 'a failure', input.publication);
 }
 
-/** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`).
- * `repository`: the Work's repository, named where the answer needs an act on its configuration. */
-export function stopQuestion(input: { questionId: string; workId: string; code: StopCode; detail: string | null; publication: boolean; repository?: string }): {
+/** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`). */
+export function stopQuestion(input: StopQuestionInput): {
   question: string;
   context: string;
 } {

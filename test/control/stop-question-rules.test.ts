@@ -4,6 +4,7 @@ import { continueStop, stopQuestion, stopsOf } from '../../src/control/rules/sto
 import { validateQuestionRequest } from '../../src/control/rules/questions.js';
 
 const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
+const repository = 'acme/project';
 const blocked = (code: string, override: unknown = null) => ({ code, cause: 'returned-failure' as const, override });
 const facts = (codes: string[], blockedRequest: Parameters<typeof stopsOf>[0]['blockedRequest'] = null) => ({
   impediments: codes.map(code => ({ code })),
@@ -85,7 +86,8 @@ test('the publication stops the Factory asks about', () => {
 });
 
 test('a publication Question says what was done or why nothing was decided, and what continue does', () => {
-  const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string) => stopQuestion({ questionId, workId: 'w1', code, detail, publication: true });
+  const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string) =>
+    stopQuestion({ questionId, workId: 'w1', code, detail, publication: true, reasons: [], repository });
   assert.match(
     ask('PUBLICATION_NOT_PUBLISHABLE', 'VERIFICATION:REVIEW_INCOMPLETE').question,
     /nothing was published.*VERIFICATION:REVIEW_INCOMPLETE.*\n.*continue\n  reviews the work again in a new review round/s,
@@ -110,7 +112,7 @@ test('a publication Question says what was done or why nothing was decided, and 
 
 test('the Question says what stopped and why, with the probable cause or what to change, and the exact comment for each answer', () => {
   const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string | null = null, publication = false) =>
-    stopQuestion({ questionId, workId: 'w1', code, detail, publication });
+    stopQuestion({ questionId, workId: 'w1', code, detail, publication, reasons: [], repository });
   const repeated = ask('RECOVERY_BLOCKED', 'WORKER_SECRET_SYNC_SCHEMA');
   assert.deepEqual(repeated, {
     question:
@@ -142,7 +144,7 @@ test('the Question says what stopped and why, with the probable cause or what to
 
 test('a Question without a detail names a failure and gives the stop alone as its context; a publication block names its reasons', () => {
   const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string | null) =>
-    stopQuestion({ questionId, workId: 'w1', code, detail, publication: false });
+    stopQuestion({ questionId, workId: 'w1', code, detail, publication: false, reasons: [], repository });
   const undetailed = ask('RECOVERY_BLOCKED', null);
   assert.match(undetailed.question, /^Work w1 stopped: its Execution ended with a failure, the same failure/);
   assert.equal(undetailed.context, 'Stopped by RECOVERY_BLOCKED.');
@@ -153,8 +155,8 @@ test('a Question without a detail names a failure and gives the stop alone as it
 });
 
 test("a publication blocked because GitHub's plan does not offer the protection of the branch `base` names the Operator's act before continue", () => {
-  const ask = (detail: string) =>
-    stopQuestion({ questionId, workId: 'w1', code: 'PUBLICATION_BLOCKED', detail, publication: false, repository: 'acme/project' });
+  const ask = (...reasons: string[]) =>
+    stopQuestion({ questionId, workId: 'w1', code: 'PUBLICATION_BLOCKED', detail: reasons.join(', '), publication: false, reasons, repository });
   const text = ask('BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN');
   assert.match(
     text.question,
@@ -175,16 +177,34 @@ test("a publication blocked because GitHub's plan does not offer the protection 
     /^Work w1 stopped: its publication could not be decided \(BASE_PROTECTION_NOT_VERIFIED:NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS\)/,
     'any other block keeps its Question',
   );
-  const unnamed = stopQuestion({
-    questionId,
-    workId: 'w1',
-    code: 'PUBLICATION_BLOCKED',
-    detail: 'BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN',
-    publication: false,
-  });
-  assert.match(unnamed.question, /on the plan of this Work's repository, .* entry of this Work's repository and restarts/);
   assert.match(
-    stopQuestion({ questionId, workId: 'w1', code: 'GUEST_EFFECT_OUT_OF_SCOPE', detail: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN', publication: true }).question,
+    ask('VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP', 'BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN').question,
+    /^Work w1 stopped: GitHub does not offer, on the plan of acme\/project,/,
+    'among other reasons of the block',
+  );
+  assert.match(
+    stopQuestion({
+      questionId,
+      workId: 'w1',
+      code: 'PUBLICATION_BLOCKED',
+      detail: 'BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN',
+      publication: false,
+      reasons: [],
+      repository,
+    }).question,
+    /^Work w1 stopped: its publication could not be decided/,
+    'the reasons of the publication tell the block, never the wording of its detail',
+  );
+  assert.match(
+    stopQuestion({
+      questionId,
+      workId: 'w1',
+      code: 'GUEST_EFFECT_OUT_OF_SCOPE',
+      detail: 'UNEXPECTED_REF_CHANGE:refs/heads/main',
+      publication: true,
+      reasons: ['BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN'],
+      repository,
+    }).question,
     /^Work w1 stopped: its publication session did more than publish/,
     'only the block of the publication names the Operator',
   );
