@@ -123,15 +123,15 @@ export function evaluateEntry(input: {
   return holds.length || !label ? { authorized: false, holds } : { authorized: true, label: { id: label.id, name: label.name } };
 }
 
-/** A pull request claims the Ticket when GitHub reads it as closing it (a closing keyword) or as developing it (a Development link); a mention claims nothing. */
-export const claims = (association: readonly string[]) => association.includes('closing-reference') || association.includes('development-link');
+/** Whether GitHub reads a pull request as closing the Ticket (a closing keyword) or as developing it (a Development link); a mention is neither. */
+export const closesOrLinks = (association: readonly string[]) => association.includes('closing-reference') || association.includes('development-link');
 /** Closed without merge: given up on. It never leaves the Ticket's timeline, and a reopened one counts again. */
 const abandoned = (candidate: { state: 'open' | 'closed'; merged: boolean }) => candidate.state === 'closed' && !candidate.merged;
 
 /**
- * A pull request that is not the Factory's own (a known own branch of the same repository) holds admission when it claims the Ticket and is
- * not abandoned. One that only mentions the Ticket never holds it, in any state: a mention stays on the timeline for good. A merged claim holds:
- * the Ticket should have closed with it, and what that means is a person's decision.
+ * A pull request that is not the Factory's own (a known own branch of the same repository) holds admission when it closes or links the
+ * Ticket and is not abandoned. One that only mentions the Ticket never holds it, in any state: a mention stays on the timeline for good. A
+ * merged one that closes or links it holds: the Ticket should have closed with it, and what that means is a person's decision.
  */
 export function evaluatePublication(input: { facts: PublicationFacts; ownBranches: string[] }): { clear: true } | { clear: false; holds: Hold[] } {
   const facts = input.facts;
@@ -139,7 +139,7 @@ export function evaluatePublication(input: { facts: PublicationFacts; ownBranche
   const foreign = facts.candidates.filter(
     candidate =>
       !(input.ownBranches.includes(candidate.headRef) && candidate.headRepositoryId === facts.repositoryId) &&
-      claims(candidate.association) &&
+      closesOrLinks(candidate.association) &&
       !abandoned(candidate),
   );
   if (!foreign.length) return { clear: true };
