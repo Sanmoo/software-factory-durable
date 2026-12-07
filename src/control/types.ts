@@ -3018,6 +3018,8 @@ export type ChainExecutionView = {
     }[];
   }[];
 };
+/** The details a treatment item may lack: a verification recorded before they existed has none of them. */
+export type TreatmentDetail = Exclude<keyof VerificationTreatment, 'round' | 'role' | 'findingId' | 'outcome'>;
 /** A treatment item as `show` lists it: the details a verification recorded before they existed are null and named in `unknown`. */
 export type ChainTreatmentView = {
   round: number;
@@ -3028,7 +3030,7 @@ export type ChainTreatmentView = {
   summary: string | null;
   justification: string | null;
   divergences: TreatmentDivergence[] | null;
-  unknown: ('basis' | 'summary' | 'justification' | 'divergences')[];
+  unknown: TreatmentDetail[];
 };
 /** Ticket 29: the read-only Records facets inspection uses (spec §2.3 `Records.read`). */
 export type RecordsInspectionPort = {
