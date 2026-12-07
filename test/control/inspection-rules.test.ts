@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   aggregateUsage,
   bootConsumption,
+  boundedListWork,
   captureRemoval,
   captureState,
   compactWork,
@@ -1466,6 +1467,78 @@ test('a compacted Work keeps the current Execution without rounds, the last disc
   const compactBare = compactWork(bare);
   assert.equal(compactBare.execution, bare.execution);
   assert.deepEqual(['publication' in compactBare, 'checks' in compactBare], [false, false]);
+});
+
+test('a listed Work that outgrew its page is compacted, or, when even that does not fit, kept to a summary that does not grow with it', () => {
+  const listed = (overrides: Partial<Work>) =>
+    ({
+      ...work(overrides),
+      dispatch: { state: 'held', reasons: ['BOOT_CAPACITY_WAIT'] },
+      limits: null,
+      phase: { code: 'blocked', waitingFor: 'impediment:X', nextStep: 'do it' },
+      heldExecution: null,
+    }) as unknown as WorkView & { phase: ReturnType<typeof phaseOf>; heldExecution: null };
+  const full = listed({
+    history,
+    previousExecutions: [basisExecution('e-0')],
+    execution: basisExecution('e-1'),
+    impediments: [{ code: 'X', scope: 'work', owner: 'operator', since: at, nextStep: 'do it' }],
+    dependencies: { latest: { conclusion: 'pending', stackedOn: { label: '#2' }, evaluationId: 'ev' } as never, lastComplete: null },
+    readiness: { internal: 'ready', flag: { observed: 'draft', conversions: [] }, latest: {} } as never,
+    stack: { base: 'b', ticket: '#2', basePullRequest: 2, stack: null, at },
+    bootDeferral: { code: 'BOOT_CAPACITY_WAIT', executionId: 'e-1', requestedAt: at, notBefore: at, waitSeconds: 5, attempt: 1 },
+    notices: [{ body: 'n' }] as never,
+  });
+  const offered: unknown[] = [];
+  assert.deepEqual(
+    boundedListWork(full, item => offered.push(item) > 0),
+    compactWork(full),
+  );
+  assert.deepEqual(offered, [compactWork(full)]);
+  const id = '11111111-2222-4333-8444-555555555555';
+  const base = {
+    work_id: id,
+    cycle: 1,
+    predecessor: null,
+    ticket: full.ticket,
+    repository: full.repository,
+    result: 'open',
+    queue: full.queue,
+    dispatch: full.dispatch,
+    branch: null,
+    pullRequest: null,
+    pendingRecovery: null,
+    omitted: { nextStep: `factory show ${id}, factory history ${id}` },
+    phase: full.phase,
+    heldExecution: null,
+  };
+  assert.deepEqual(
+    boundedListWork(full, () => false),
+    {
+      ...base,
+      impediments: [{ code: 'X', nextStep: 'do it' }],
+      execution: { executionId: 'e-1', state: 'ended', dispatch: { phase: 'stopped' } },
+      dependencies: { latest: { conclusion: 'pending', stackedOn: { label: '#2' } } },
+      readiness: { internal: 'ready', flag: { observed: 'draft' } },
+      stack: { ticket: '#2' },
+      bootDeferral: { code: 'BOOT_CAPACITY_WAIT' },
+    },
+  );
+  const bare = listed({
+    dependencies: { latest: { conclusion: 'satisfied' } as never, lastComplete: null },
+    stack: { base: 'b', basePullRequest: 2, stack: null, at },
+  });
+  assert.deepEqual(
+    boundedListWork(bare, () => false),
+    {
+      ...base,
+      impediments: [],
+      execution: null,
+      dependencies: { latest: { conclusion: 'satisfied' } },
+      stack: {},
+    },
+  );
+  assert.deepEqual(boundedListWork(listed({}), () => false).dependencies, { latest: null });
 });
 
 test('boot consumption sums only measured boots; a running, unknown or unreported boot makes it a lower bound, never zero', () => {

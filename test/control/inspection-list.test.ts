@@ -49,7 +49,7 @@ test('list pages by cursor/limit in admission order; queues and selection stay i
   await control.run(stopped.signal);
 });
 
-test('#567: `list --limit 1` answers a Work that outgrew a frame as its bounded summary, with a cursor', async t => {
+test('`list --limit 1` answers a Work that outgrew a frame as its bounded summary, with a cursor', async t => {
   const { path, ids } = await installation(t, 2, 60, 40);
   const control = await openControl({ storagePath: path, runtimeInventory: 'unknown' });
   const view = (await control.inspect({ kind: 'list', limit: 1 })) as ListView;
