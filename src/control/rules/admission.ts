@@ -94,6 +94,14 @@ const unavailable = (code: 'TICKET_READ_UNAVAILABLE' | 'PUBLICATION_UNKNOWN', fa
 export const subIssuesStep =
   'The Software Factory works on the sub-issues of an issue, never on the issue itself: put the admission label on the sub-issues to be worked on ' +
   'and take it off this issue. While a sub-issue stays linked, open or closed, the issue is not admitted; with every one unlinked, it is admitted again.';
+/** A Ticket with sub-issues, open or closed, is never admitted; a count that could not be read concludes nothing. */
+function subIssuesHolds(count: number | null): Hold[] {
+  if (count === null)
+    return [
+      { code: 'SUB_ISSUES_UNKNOWN', nextStep: 'The sub-issues of the Ticket could not be read; this does not prove there are none. Polling reads them again.' },
+    ];
+  return count > 0 ? [{ code: 'TICKET_HAS_SUB_ISSUES', nextStep: subIssuesStep }] : [];
+}
 /** Entry authorization: configured repository + open issue (not a pull request) + effective configured label, same qualified identity. */
 export function evaluateEntry(input: {
   configuredLabel: string | undefined;
@@ -127,12 +135,7 @@ export function evaluateEntry(input: {
         'The re-read issue does not carry the listed qualified identity (transfer/renumbering?); operator must inspect it on GitHub. Nothing was admitted.',
     });
   if (facts.pullRequest) holds.push({ code: 'TICKET_IS_PULL_REQUEST', nextStep: 'Pull requests are never Tickets; remove the label from the pull request.' });
-  if (facts.subIssues === null)
-    holds.push({
-      code: 'SUB_ISSUES_UNKNOWN',
-      nextStep: 'The sub-issues of the Ticket could not be read; this does not prove there are none. Polling reads them again.',
-    });
-  else if (facts.subIssues > 0) holds.push({ code: 'TICKET_HAS_SUB_ISSUES', nextStep: subIssuesStep });
+  holds.push(...subIssuesHolds(facts.subIssues));
   if (facts.state !== 'open') holds.push({ code: 'TICKET_NOT_OPEN', nextStep: 'Only open issues authorize entry; reopen the issue if work is intended.' });
   const label = facts.labels.find(candidate => candidate.name.toLowerCase() === input.configuredLabel!.toLowerCase());
   if (!label) holds.push({ code: 'LABEL_NOT_PRESENT', nextStep: `Apply the configured label "${input.configuredLabel}" to authorize entry.` });

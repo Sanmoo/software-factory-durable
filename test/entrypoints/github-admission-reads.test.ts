@@ -119,7 +119,12 @@ test('readTicket returns state, reason, labels and identity only; unconfigured r
 test('readTicket counts the sub-issues GitHub reports, open or closed, and leaves the count unknown when GitHub gives none', async t => {
   const summary = (total: number, completed: number) => ({ total, completed, percent_completed: total ? Math.round((completed * 100) / total) : 0 });
   const world = await compose(t, {
-    issues: [issue(1), issue(2, { sub_issues_summary: summary(2, 1) }), issue(3, { sub_issues_summary: summary(2, 2) }), issue(4, { sub_issues_summary: null })],
+    issues: [
+      issue(1),
+      issue(2, { sub_issues_summary: summary(2, 1) }),
+      issue(3, { sub_issues_summary: summary(2, 2) }),
+      issue(4, { sub_issues_summary: null }),
+    ],
     pulls: [],
   });
   const count = async (number: number) => {
