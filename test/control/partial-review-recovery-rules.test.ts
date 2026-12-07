@@ -15,6 +15,7 @@ import {
   reviewerFailure,
   reviewerRetryWait,
   maxReviewerRetries,
+  refusedFailure,
   reviewProfile,
   sameReviewProfile,
   settleInterruptedReviews,
@@ -529,6 +530,15 @@ test('an opinion downgraded only because a required input was not read to the en
 test('a failure without a recorded code is OPINION_MISSING, and a failed attempt is a failure even with a concluded opinion', () => {
   assert.deepEqual(reviewerFailure({ state: 'ended', opinion: null, failure: null }), { code: 'OPINION_MISSING' });
   assert.deepEqual(reviewerFailure({ state: 'failed', opinion: opinion('spec', 1), failure: { code: 'WORKER_INTERRUPTED' } }), { code: 'WORKER_INTERRUPTED' });
+});
+
+test('a refused attempt carries the verdict fields it had over their limit, and only those, to the next attempt', () => {
+  const overLimit = [{ path: 'findings[0].evidence', limit: 600, size: 900, unit: 'characters' as const }];
+  const invalid = (extra: Partial<ReviewOpinion>) => opinion('spec', 1, { conclusion: 'failure', code: 'REVIEW_VERDICT_INVALID', ...extra });
+  assert.deepEqual(refusedFailure({ state: 'ended', opinion: invalid({ overLimit }), failure: null }), { code: 'REVIEW_VERDICT_INVALID', overLimit });
+  assert.deepEqual(refusedFailure({ state: 'ended', opinion: invalid({}), failure: null }), { code: 'REVIEW_VERDICT_INVALID' });
+  assert.deepEqual(refusedFailure({ state: 'ended', opinion: null, failure: null }), { code: 'OPINION_MISSING' });
+  assert.equal(refusedFailure({ state: 'started', opinion: invalid({ overLimit }), failure: null }), null, 'a running attempt has not failed');
 });
 
 test('every transient failure of a reviewer is retried once more in the round', () => {
