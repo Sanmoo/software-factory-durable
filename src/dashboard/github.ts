@@ -1,10 +1,12 @@
+import type { GitHubOrigin } from '../contracts/index.js';
 import type { ControlStatus } from '../control/index.js';
 import { html, type Html } from './html.js';
 
 type Usage = NonNullable<ControlStatus['github']>;
 type Counts = Usage['byOrigin'];
 
-const origins: Record<string, string> = {
+/** A label for every origin: a new origin does not compile until it has its label here. */
+const origins: Record<GitHubOrigin, string> = {
   polling: 'Polling',
   publication: 'Publicação',
   readiness: 'Prontidão e checks',
@@ -13,6 +15,7 @@ const origins: Record<string, string> = {
   questions: 'Perguntas',
   notices: 'Avisos',
   triage: 'Triagem',
+  reviewers: 'Revisores',
   agents: 'Agentes',
   diagnostics: 'Diagnóstico',
 };
@@ -30,7 +33,7 @@ function byOrigin(counts: Counts): Html {
       ${Object.entries(counts).map(
         ([origin, count]) =>
           html`<tr>
-            <td>${origins[origin] ?? origin}</td>
+            <td>${origins[origin as GitHubOrigin] ?? origin}</td>
             <td class="r">${count?.requests}</td>
             <td class="r">${count?.notModified}</td>
           </tr>`,

@@ -1,10 +1,12 @@
 /**
- * Who in the controller sent a request to GitHub, by the purpose of the grant it used: the polling rounds (listings, Ticket and Dependency
- * reads, environment declarations), the discovery of the own publication and the stacks, the checks and readiness, the human feedback,
- * the delivery and its cleanup, the Questions, the Notices, the Triage publications, the agents' grants (only their revocation is sent by
- * the controller; what the Builder and the Reviewers read in the Sandbox is not counted here) and the access diagnostics.
+ * Who in the controller sent a request to GitHub: the polling rounds (listings, Ticket and Dependency reads, environment declarations), the
+ * discovery of the own publication and the stacks, the checks and readiness, the human feedback, the delivery and its cleanup, the
+ * Questions, the Notices, the Triage publications, the Reviewers (what a review round reads for them: no Reviewer holds a GitHub grant),
+ * the agents' grants (only their revocation is sent by the controller; what the Builder reads in the Sandbox with its grant is not
+ * counted here, only in the window's `unattributed`) and the access diagnostics.
  */
-export type GitHubOrigin = 'polling' | 'publication' | 'readiness' | 'feedback' | 'delivery' | 'questions' | 'notices' | 'triage' | 'agents' | 'diagnostics';
+export type GitHubOrigin =
+  'polling' | 'publication' | 'readiness' | 'feedback' | 'delivery' | 'questions' | 'notices' | 'triage' | 'reviewers' | 'agents' | 'diagnostics';
 
 /** Requests the controller sent: `notModified` of them were answered 304 to a conditional request and did not count against the limit. */
 export type GitHubRequestCount = { requests: number; notModified: number };
@@ -45,3 +47,7 @@ export interface GitHubConsumption {
   /** Runs `run` with every GitHub request it sends counted under `origin` (an inner attribution keeps the outer origin). */
   attribute<T>(origin: GitHubOrigin, run: () => Promise<T>): Promise<T>;
 }
+
+/** Runs `run` with its GitHub requests counted under `origin`; without a measured consumption, it simply runs. */
+export const attributed = <T>(consumption: GitHubConsumption | undefined, origin: GitHubOrigin, run: () => Promise<T>): Promise<T> =>
+  consumption ? consumption.attribute(origin, run) : run();

@@ -89,7 +89,7 @@ import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
-import { blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
+import { attributed, blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import type { GitHubOrigin } from '../../contracts/index.js';
 import { backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { createDeliveryDesk } from './delivery-desk.js';
@@ -466,8 +466,7 @@ export async function openControl(input: {
     return stackBaseFor(state, work_id, result, stacksSupported(scope));
   };
   // Each pass's GitHub requests are counted under the origin it serves (none composed: nothing is counted).
-  const attributed = <T>(origin: GitHubOrigin, run: () => Promise<T>): Promise<T> =>
-    options.access?.github ? options.access.github.attribute(origin, run) : run();
+  const attributedTo = <T>(origin: GitHubOrigin, run: () => Promise<T>): Promise<T> => attributed(options.access?.github, origin, run);
   /** What `status` shows of the controller's GitHub consumption (nothing when it is not measured). */
   const githubUsage = () => (options.access?.github ? { github: options.access.github.usage() } : {});
   const stacksSupported = (scope: ConfiguredRepository) => async () => (await options.access?.repository.readStackSupport?.(scope))?.kind === 'supported';
@@ -544,7 +543,7 @@ export async function openControl(input: {
           // Ticket 15: required-checks tracking after the dispatch tick (off its critical path), whatever the dispatch barrier or pause.
           // Ticket 16: readiness after the checks explanation (its evidence), whatever the pause (tracking, not a new trigger).
           afterCycle: async () => {
-            await attributed('delivery', async () => delivery?.cycle()).catch(() => {});
+            await attributedTo('delivery', async () => delivery?.cycle()).catch(() => {});
             await retention?.cycle().catch(() => {});
             await cycles?.cycle().catch(() => {});
             await settleInternalLosses(
@@ -553,12 +552,12 @@ export async function openControl(input: {
               work_id => dispatcher?.active(work_id) ?? false,
             );
             await settleFactoryQuestions(state, () => readWorks(state), configuredRepository, interruptCancelled);
-            await attributed('questions', async () => desk?.cycle());
+            await attributedTo('questions', async () => desk?.cycle());
             await jiraInputs?.pass();
             // Jira ticket 08: the Works' links on their Cards (latest desired state, upsert by globalId), whatever the Work's result or cleanup.
             await jiraLinks?.pass().catch(() => {});
             // Ticket 23: human feedback of the own PRs is recorded before the tick (whatever the Work is doing; recording is never delivery).
-            await attributed('feedback', async () => feedback?.pass()).catch(() => {});
+            await attributedTo('feedback', async () => feedback?.pass()).catch(() => {});
             if (dispatchReason === null) await dispatcher?.tick();
             await afterTick();
           },
@@ -628,13 +627,13 @@ export async function openControl(input: {
     { investigations, publications },
   );
   const afterTick = async () => {
-    await attributed('triage', () => investigations.pass()).catch(() => {});
-    await attributed('triage', () => publications.pass()).catch(() => {});
+    await attributedTo('triage', () => investigations.pass()).catch(() => {});
+    await attributedTo('triage', () => publications.pass()).catch(() => {});
     await operator.sweep().catch(() => {});
-    await attributed('readiness', async () => checks?.pass(tracking.signal)).catch(() => {});
-    await attributed('readiness', async () => readiness?.pass(tracking.signal)).catch(() => {});
+    await attributedTo('readiness', async () => checks?.pass(tracking.signal)).catch(() => {});
+    await attributedTo('readiness', async () => readiness?.pass(tracking.signal)).catch(() => {});
     // Ticket 22: effective impediments of the latest explanation become the Work's correction (selected by the NEXT tick, revalidated first).
-    await attributed('publication', async () => repair?.pass(tracking.signal)).catch(() => {});
+    await attributedTo('publication', async () => repair?.pass(tracking.signal)).catch(() => {});
   };
   if (options.execution && options.access && poller)
     dispatcher = createDispatcher({

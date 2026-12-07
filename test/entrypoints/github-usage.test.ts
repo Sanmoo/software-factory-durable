@@ -4,11 +4,12 @@ import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { createIssueTracker } from '../../src/issue-tracker/index.js';
 import { githubWorld, issue, worldScope, type World } from './github-world-fixture.js';
 
-// Real adapter, issuer and transport; only GitHub is the world, answering in process.
+// Real adapter, issuer and transport through the gh executable of the world: the conditional header and the rate-limit headers cross the
+// process boundary as they do in production.
 const reset = Math.floor(Date.parse('2099-01-01T00:00:00Z') / 1000);
 async function compose(t: Parameters<typeof githubWorld>[0], world: World) {
-  const fixture = await githubWorld(t, world, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world);
+  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, github, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 const installationRequests = async (world: Awaited<ReturnType<typeof compose>>) => (await world.trace()).filter(entry => entry.credential === 'installation');

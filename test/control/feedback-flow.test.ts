@@ -422,3 +422,33 @@ test('a not-publishable Work whose WIP the Builder pushed is blocked without its
   assert.deepEqual([remote.refs![branch], work.publication!.verified!.head, work.pullRequest?.number], [second, second, 4]);
   assert.ok(!work.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'), JSON.stringify(work.impediments));
 });
+
+test('the feedback of a pull request waiting for a person is read after a growing number of cycles while it reads the same, and a review is still read', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: publishAt(first), end: 'success' },
+    { kind: 'implement', head: second },
+    { kind: 'publish', publish: publishAt(second), end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  reviewsOf(remote).reviews = [review('COMMENTED', operator, first, 'Looking at it.')];
+  const reads = () => h.github.calls.filter(call => call.method === 'readFeedback').length;
+  await h.cycles(1);
+  const read: boolean[] = [];
+  for (let cycle = 0; cycle < 10; cycle++) {
+    const before = reads();
+    await h.cycles(1);
+    read.push(reads() > before);
+  }
+  // Each read after the one before the loop observed the same feedback: its first repetitions follow at once, then 1, 3 and 7 cycles
+  // pass without a read.
+  assert.deepEqual(
+    read.map(item => (item ? 'read' : '-')),
+    ['read', 'read', '-', 'read', '-', '-', '-', 'read', '-', '-'],
+  );
+  // A review the person submits meanwhile is read at the next spaced read (at most 16 cycles later) and becomes the correction.
+  reviewsOf(remote).reviews!.push(review('CHANGES_REQUESTED', operator, first, 'Rename the flag.'));
+  await h.settle(work => work.correction?.reasons?.some(reason => reason.code === 'HUMAN_CHANGES_REQUESTED') ?? false, 'the requested changes recorded');
+});

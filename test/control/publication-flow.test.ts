@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -16,7 +17,7 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
   scripts: Script[],
-  options: { reviews?: boolean; repository?: ConfiguredRepository } = {},
+  options: { reviews?: boolean; repository?: ConfiguredRepository; github?: GitHubConsumption } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-'));
   const github = githubDoubles(remote);
@@ -35,6 +36,7 @@ async function harness(
         repositories: [options.repository ?? scope],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
         factoryApp: async () => app,
+        ...(options.github ? { github: options.github } : {}),
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -226,10 +228,16 @@ test('the active MCP Profiles of the repository reach the Builder that implement
 
 test('a discovery of the own publication that keeps ending the same is read again after a growing number of polling cycles', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishOwn(), end: 'success' },
-  ]);
+  const github = githubConsumption();
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: 'd'.repeat(40) },
+      { kind: 'publish', publish: publishOwn(), end: 'success' },
+    ],
+    { github: github.port },
+  );
   await h.start();
   // Admitted with its publication read; from now on GitHub fails the discovery reads, always the same way.
   await untilHolds('admitted', async () => Boolean(await h.work()), 5);
@@ -249,6 +257,8 @@ test('a discovery of the own publication that keeps ending the same is read agai
     ['read', 'read', 'read', '-', 'read', '-', '-', '-', 'read', '-', '-', '-'],
   );
   assert.equal(publicationOf(await h.work()).state, 'awaiting-discovery');
+  // The review round's reads were counted as the Reviewers', the discoveries as the publication's.
+  assert.ok(github.state.origins.includes('reviewers') && github.state.origins.includes('publication'), JSON.stringify(github.state.origins));
   // Once GitHub answers, the next read (at most 16 cycles later) goes on with the publication.
   delete remote.publicationFailure;
   await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published after the failures');
