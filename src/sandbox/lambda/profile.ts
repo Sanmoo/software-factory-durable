@@ -6,7 +6,7 @@ import { z } from 'zod';
  * `awsProfile` is the NAME of an AWS CLI profile the Operator configured outside the Factory: the Factory never stores or accepts
  * credentials, so the schema is strict (no credential key exists) and a value shaped like an access key id is refused.
  * Defaults are the acceptance profile: us-east-1, ARM64, baseline 1 GB / 0.5 vCPU with a 4 GB / 2 vCPU peak, every additional OS
- * capability, 3600 s boots rotated 600 s before the end.
+ * capability, 28200 s boots rotated 1800 s before the end (above the proven 3600 s, which `validate` says).
  */
 export const lambdaProfileSchema = z
   .strictObject({
@@ -27,8 +27,8 @@ export const lambdaProfileSchema = z
     baselineMemoryMiB: z.number().int().positive().safe().default(1024),
     additionalOsCapabilities: z.array(z.string().regex(/^[A-Z_]{1,64}$/)).default(['ALL']),
     /** V2-12: maximum duration of one boot. The service accepts 1..28800; only values up to 3600 are proven (`validate` says so). */
-    maxBootSeconds: z.number().int().min(1).max(28800).default(3600),
-    rotationMarginSeconds: z.number().int().positive().safe().default(600),
+    maxBootSeconds: z.number().int().min(1).max(28800).default(28200),
+    rotationMarginSeconds: z.number().int().positive().safe().default(1800),
     observationIntervalSeconds: z.number().int().positive().max(3600).default(30),
   })
   .refine(profile => profile.maxBootSeconds < 1 || profile.rotationMarginSeconds < profile.maxBootSeconds, {

@@ -28,6 +28,10 @@ const boot = (
 test('the boot clock comes from the profile boot duration: the margin starts at max minus margin, the interruption at half the margin, and the boot ends at max', () => {
   assert.deepEqual(bootSchedule({ maxSeconds: 3600, rotationMarginSeconds: 600 }), { marginAtMs: 3000000, interruptAtMs: 3300000, endAtMs: 3600000 });
   assert.deepEqual(bootSchedule({ maxSeconds: 7200, rotationMarginSeconds: 900 }), { marginAtMs: 6300000, interruptAtMs: 6750000, endAtMs: 7200000 });
+  // The profile defaults (7 h 50 min, 30 min margin): the call in flight is interrupted 15 min before the end.
+  const defaults = bootSchedule({ maxSeconds: 28200, rotationMarginSeconds: 1800 });
+  assert.deepEqual(defaults, { marginAtMs: 26400000, interruptAtMs: 27300000, endAtMs: 28200000 });
+  assert.equal(defaults.endAtMs - defaults.interruptAtMs, 15 * 60 * 1000);
 });
 
 test('two consecutive boots ended by a swap or a loss with no new commit published during either block the third boot', () => {
