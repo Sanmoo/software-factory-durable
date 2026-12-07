@@ -421,7 +421,7 @@ for (const role of ['spec', 'standards'] as const) {
         { name: 'bash', operation: 'copy-output', reference: { workId: 'work', id: '00000000-0000-4000-8000-000000000001' }, callId: 'copy' },
         async () => {},
       );
-      assert.deepEqual(result, { status: 'failure', code: 'BASH_ROLE_DENIED' });
+      assert.deepEqual(result, { status: 'failure', code: 'BASH_COPY_DENIED' });
       assert.equal(executions(), 0);
     });
   });

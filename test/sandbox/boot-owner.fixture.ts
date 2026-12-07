@@ -36,12 +36,11 @@ export async function serveBootOwnerOn(
   identity: { workId: string; environmentRef: string; bootRef: BootRef },
   vm: GuestOwner,
   host: HostedWorkerBoot,
-  capabilities?: Pick<ReadBinding, 'profileOrigin' | 'copyOutput' | 'reviewerBash'>,
+  capabilities?: Pick<ReadBinding, 'profileOrigin' | 'copyOutput'>,
 ) {
   const privateCapabilities = Object.freeze({
     ...(capabilities?.profileOrigin === undefined ? {} : { profileOrigin: capabilities.profileOrigin }),
     copyOutput: capabilities?.copyOutput === true,
-    ...(capabilities?.reviewerBash === true ? { reviewerBash: true } : {}),
   });
   const bindings = await serveReadToolBindings([], vm);
   return serveBootOwner(root, identity, {

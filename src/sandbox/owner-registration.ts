@@ -24,7 +24,7 @@ function frame(id: string, kind: string, payload: Envelope['payload'], replyTo: 
 }
 
 /** What one invocation's tool binding states (the adapter adds its own qualification and guest conventions). */
-export type OwnerBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions' | 'reviewerBash'>;
+export type OwnerBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions'>;
 /**
  * The parts of a boot owner an adapter supplies (v2 ticket 06): where its private endpoint lives, how one invocation's tools are bound to
  * the guest, and how a worker process is launched under this boot. The protocol of the owner endpoint is the same for every adapter.

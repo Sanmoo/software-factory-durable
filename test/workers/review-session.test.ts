@@ -141,7 +141,7 @@ const review = (required: string[], missing: string[] = []) => ({ round: 1, atte
 
 async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec') {
   guestReads.length = 0;
-  const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576, reviewerBash: true });
+  const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576 });
   t.after(() => f.close());
   const directory = join(f.root, 'profile');
   await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });

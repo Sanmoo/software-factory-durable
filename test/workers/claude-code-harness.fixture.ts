@@ -131,7 +131,7 @@ export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owne
     modelBudget: 'reviewer-v1' as const,
     review: owner.review as never,
   };
-  const run = await inProcess(t, turns, owner, invocation, { reviewerBash: true });
+  const run = await inProcess(t, turns, owner, invocation, {});
   return { ...run, result: run.result as typeof run.result & { opinion: Record<string, unknown> } };
 }
 
