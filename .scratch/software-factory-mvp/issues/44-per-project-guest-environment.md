@@ -133,13 +133,13 @@ acceptanceTest`, Testcontainers/Ryuk); um segundo Trabalho do mesmo repositório
 com `openjdk25-jdk=…` no world após o mirror avançar.
 
 **Limites.** Bases não entram no inventário de boot (26) nem no cleanup (candidato ao ticket de retenção, como os discos `*.replaced-*`). O
-`.factory/environment.yaml` do `Sanmoo/java-springboot-event-sourcing` está proposto em `docs/evidence/44-java-springboot-environment.yaml`
+`.factory/environment.yaml` do `Sanmoo/java-springboot-event-sourcing` foi proposto
 (openjdk25-jdk 25.0.5.1_p2-r0, Alpine v3.23 community, consultado em 2026-11-19); o operador o mergeia na preparação do piloto 2. Alpine estável
 mantém só o build corrente: quando a versão sair do mirror, preparos NOVOS são recusados até atualizar a declaração (sem troca de versão).
 
 ## Comments
 
-- Origem: piloto 35, Pergunta do #125 em `Sanmoo/java-springboot-event-sourcing`; ensaios q24 v2/v3 (`docs/evidence/24-three-builders-fifo-and-isolation.md`).
+- Origem: piloto 35, Pergunta do #125 em `Sanmoo/java-springboot-event-sourcing`; ensaios q24 v2/v3.
 - Spec: §7.4 (guest, Docker e persistência), skill `factory-skills-v7/skills/alpine-diagnostics`.
 - 2026-11-19 triagem (operador, decisões registradas): declaração no próprio repositório, obrigatória para todo repositório, em
   `.factory/environment.yaml` com esquema fechado (apk com versão exata + imagens por digest); a Factory sempre confia no arquivo (sem

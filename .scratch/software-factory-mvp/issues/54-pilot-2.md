@@ -25,7 +25,7 @@ seguindo os guardrails de ensaios.
 ## Comments
 
 - Criado na triagem de 2026-11-19 a partir dos critérios de prova real retirados de 47, 48, 50 e 51.
-- Relacionados: [35](35-authorized-pilot-and-human-mvp-assessment.md), relatório do piloto 1 em `docs/evidence/35-pilot-report.md`.
+- Relacionados: [35](35-authorized-pilot-and-human-mvp-assessment.md).
 - 2026-11-19 (supervisor): assets com ext4 journalado do ticket 47 gerados em `/home/sanmoo/software-factory-test/assets35/assets`, derivados de
   assets34 (manifesto `8efa506a…`) com `deriveJournaledGuestAssets`; só `rootfs` mudou (`has_journal`, estado `clean`). Pin novo: manifesto
   `72e00546beba8e1c8b4b6f9d7a17de635e27fe2de79ffa85688bb2bdeebb5c12`. A release do piloto 2 usa esse pin; ambientes preparados com o pin
@@ -37,7 +37,7 @@ seguindo os guardrails de ensaios.
   Trabalhos, inclusive depois de `replace-disk`. Novos tickets: [55](55-guest-stop-loses-root-metadata-writes.md) (defeito do disco),
   [56](56-gate-declaration-against-observed-run.md), [57](57-reviewer-retries-charge-work-recoveries.md),
   [58](58-not-publishable-without-pr-next-step.md). Ruleset restaurado, serviço parado, chave da App removida; `pl2` preservada como evidência
-  (Trabalhos pausados). 62,3 M tokens nas sessões. Detalhe em `docs/evidence/54-pilot-2-authorization-request.md` §11 e
+  (Trabalhos pausados). 62,3 M tokens nas sessões. Detalhe em
   `/home/sanmoo/software-factory-test/pl2-pilot-evidence/findings.md`. Um novo piloto fica bloqueado por 55.
 - 2026-11-20 (supervisor), **correção do comentário anterior:** o critério (47) **não** foi reprovado. A investigação do [55](55-guest-stop-loses-root-metadata-writes.md)
   mostrou que nenhuma escrita do guest se perdeu: a checagem de disco do start convertia a imagem inteira com o limite de 30 s das chamadas
@@ -50,5 +50,4 @@ seguindo os guardrails de ensaios.
 - 2026-11-20 (supervisor), **janela 2 encerrada:** os três Trabalhos foram entregues (PRs #130, #131 e #132 mesclados pelo operador). O (47)
   ficou comprovado com a correção 55. Corrigidos na janela: [60](60-truncated-bash-copy-denied-by-snapshot-probe.md) e
   [61](61-concurrent-own-publication-flags-unexpected-ref.md). Auditoria de restrições aberta em
-  [62](62-controller-restrictions-audit.md). Reversão feita (ruleset restaurado, serviço parado, chave da App removida). Detalhe em
-  `docs/evidence/54-pilot-2-authorization-request.md` §13.
+  [62](62-controller-restrictions-audit.md). Reversão feita (ruleset restaurado, serviço parado, chave da App removida).

@@ -23,7 +23,7 @@ Sem rede, GitHub, VM, modelo ou credenciais. Raiz privada em `~/.cache/sft/` com
 
 Resolvido em 2026-11-15: **o teste estava errado; o produto segue o contrato.**
 
-- **Contrato:** ticket 26 (evidência `docs/evidence/26-execution-recovery-without-survivor-adoption.md`, "Sandbox.observe sem
+- **Contrato:** ticket 26 ("Sandbox.observe sem
   boot" e decisão 2, extensão aditiva aprovada da observação Q5): ambiente próprio preparado sem `current.json` publicado ⇒
   `condition: 'not-booted'`, `cessationConfirmed: true`, `boot: null`, porque o `current.json` é renomeado e sincronizado antes
   de qualquer `systemd-run` (nenhuma unit pode existir). `test/sandbox/sandbox-inventory.test.ts` já fixa isso e a recuperação

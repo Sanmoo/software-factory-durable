@@ -32,7 +32,7 @@ Somente local; sem GitHub, VM ou modelo. Não altera a semântica de bloqueio do
 
 ## Answer
 
-Resolvido em 2026-11-16 ([evidência](../../../docs/evidence/41-explicit-unblock-of-blocked-recovery.md); integrado em `20b6541`). Um Work em
+Resolvido em 2026-11-16 (integrado em `20b6541`). Um Work em
 `RECOVERY_BLOCKED` por pedido do Builder perdido (ticket 27) tem saída explícita:
 `factory resume <work> --override-blocked-recovery <referência> --request-id <id>`. A referência (`request:<invocação>:<achado>`) é gravada
 no assentamento e aparece em `show`. O aceite é um commit deduplicado: revalida tudo, registra a decisão auditável (inspeção do 29:

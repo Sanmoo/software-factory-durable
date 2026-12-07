@@ -28,8 +28,7 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Implemented on `implement/software-factory-mvp-31`: `factory forget`/`forget-confirm`, keeping the minimal cycle memory. Evidence:
-[ticket 31](../../../docs/evidence/31-history-erasure-and-minimal-cycle-memory.md).
+Implemented on `implement/software-factory-mvp-31`: `factory forget`/`forget-confirm`, keeping the minimal cycle memory.
 - Local runs: `q31-forget-v1` met 21/21; `q31-forget-v2` met 20/20, after the independent review.
 - Gaps: the cancelled forget on real data (the q25 environment still exists, so only the refused branch was shown); the forgotten Ticket as a
   blocker (flow level only).

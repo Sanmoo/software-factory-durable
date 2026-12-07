@@ -28,4 +28,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: renovação, retirada e auto-revogação de credenciais durante a atividade, reconciliação após crash; gate local 811/0; ensaio real com 2 renovações entregues, 3 revogações confirmadas pelo GitHub e nenhum token persistido. Evidência: `docs/evidence/20-active-credential-lifecycle.md`.
+Resolvido em 2026-11-14: renovação, retirada e auto-revogação de credenciais durante a atividade, reconciliação após crash; gate local 811/0; ensaio real com 2 renovações entregues, 3 revogações confirmadas pelo GitHub e nenhum token persistido.

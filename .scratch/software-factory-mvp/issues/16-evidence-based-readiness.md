@@ -38,10 +38,10 @@ mutação é evidência primária contra leitura atrasada; incerteza exige desco
 ou base nova, salvo uma reavaliação quando o envio comprovadamente não ocorreu. Perda confirmada volta a draft com motivo local (decisão do
 operador) só sobre ready colocado pela Factory; draft humano é respeitado; review humano pendente não bloqueia e agentes nunca aprovam/fazem merge.
 Gate `test:ci` verde; revisão estática (6 MED + LOW) corrigida. Ensaio real `q16-readiness-v1`: PR #5 draft → ready com exatamente uma mutação
-(53 GET + 1 POST + 1 DELETE, 0 recusados), confirmado e inspecionado. Evidência: `docs/evidence/16-evidence-based-readiness.md`.
+(53 GET + 1 POST + 1 DELETE, 0 recusados), confirmado e inspecionado.
 
 ## Comments
 
 - 2026-11-15 (implementation, branch `implement/software-factory-mvp-16`): local increment and recipe ready; real run pending operator
-  authorization. See [evidence 16](../../../docs/evidence/16-evidence-based-readiness.md).
+  authorization.
 - 2026-11-15: real run `q16-readiness-v1` passed (supervisor, operator-authorized); ticket resolved.

@@ -44,4 +44,4 @@ leitura leve de head inalterado, janela de leituras, commit só em mudança) e n
 recusados; cópias do armazenamento q14-v8 migradas explicitamente com digest preservado) explicou o PR draft #5 @ `bfdd439` como
 `satisfied` com conjunto obrigatório `empty-complete` a partir de leituras completas e regras do ruleset interpretadas. Lacuna
 registrada: o repositório de teste não tem check obrigatório, então pendente/falha/rerun/homônimos reais são só de fixture; proposta de
-ensaio real complementar com workflow + ruleset configurados pelo operador. Evidência: `docs/evidence/15-required-checks-evaluation.md`.
+ensaio real complementar com workflow + ruleset configurados pelo operador.

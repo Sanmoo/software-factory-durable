@@ -63,7 +63,7 @@ teste: `docs/agents/testing.md`, `AGENTS.md`, `docs/development.md` (que registr
 - `workers/sdk-profile`: `prepareDevelopmentSdk(project = cwd)` aceita a raiz; o teste prepara e altera uma
   cópia privada do projeto em `mkdtemp`, sem o `timeout: 15000`; o SDK em `.scratch` fica intocado
   (SHA do README igual antes/depois). Passou nas 9 execuções `ci` em 8 vias.
-- Tempos (relatórios em `docs/evidence/36-runs/`): `fast` 96,4 s / 180 s (N=4, carga 1,3→4,3).
+- Tempos: `fast` 96,4 s / 180 s (N=4, carga 1,3→4,3).
   `ci` três seguidas, verdes, N=8: 179,8 s (carga 3,7→13,5), 182,7 s com 176,8 s de espera no lock
   à parte (lançada 3 s depois da primeira; 13,5→14,6) e 223,1 s (14,6→15,6), todas ≤ 600 s.
 - `full` não foi rodado inteiro. Com o filtro `sandbox/sandbox-` os testes de disco real rodaram numa

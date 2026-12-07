@@ -29,4 +29,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: release autocontida e verificável (manifest de todos os bytes, closure de runtime exata, assets e packs reverificados, falha fechada sem manifest, raiz fixada por construção) e composição de produção sem relógio implícito. Gate local 993/0; verificação real r32-v2 com build, verify (0 violações), install, setup idempotente, doctor e recusa antes do storage. Evidência: `docs/evidence/32-self-contained-release.md`.
+Resolvido em 2026-11-14: release autocontida e verificável (manifest de todos os bytes, closure de runtime exata, assets e packs reverificados, falha fechada sem manifest, raiz fixada por construção) e composição de produção sem relógio implícito. Gate local 993/0; verificação real r32-v2 com build, verify (0 violações), install, setup idempotente, doctor e recusa antes do storage.

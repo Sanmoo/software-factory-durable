@@ -41,7 +41,7 @@ ativação do ticket 14 com lease explícito no head publicado, atualizando o me
 custa uma correção do orçamento (próximo passo diz isso). Ensaio real `q22-repair-v1` (issue #31, PR #32): avanço da base (PR #33) sem
 disparo; conflito add/add (PR #34, base `85822b6`) ⇒ uma correção cobrada (1/1), continuação da sessão com a seção de reparo, rebase sobre
 exatamente `85822b6`, revisões, push `--force-with-lease=…:afc13e9` do head `2644c67` no mesmo PR, correção encerrada `published`, sem novo
-disparo; veredito 9/9. Evidência: `docs/evidence/22-effective-impediments-and-automatic-repairs.md` e `docs/evidence/22-real-repair-*.json`.
+disparo; veredito 9/9.
 
 ## Comments
 

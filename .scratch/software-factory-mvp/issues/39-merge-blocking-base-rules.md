@@ -18,7 +18,7 @@
 
 ## Referências e validação
 
-- Evidência: `docs/evidence/16-evidence-based-readiness.md` e `docs/evidence/15-required-checks-evaluation.md` (modalidades interpretadas como `not-check-related`); ensaio real do ticket 17 bloqueado no merge humano.
+- Tickets 15 e 16: modalidades interpretadas como `not-check-related`; ensaio real do ticket 17 bloqueado no merge humano.
 - Spec §9.2/§9.3 (prontidão só com evidências atuais; bloqueios explicados).
 
 ## Autorização e limites
@@ -34,7 +34,7 @@ confirmado `MERGE_BLOCKED_<motivo>` na prontidão (nunca ready; após ready da F
 "ajustar a proteção" e nenhum bypass sugerido. `non_fast_forward`/`deletion`/`creation`/nomes não afetam; revisão é etapa humana; regras de
 padrão de commit/arquivo e desconhecidas ficam indeterminadas. `mergeable_state` continua não lido. Gate `test:ci` verde. Ensaio real
 `q39-mergeblock-v1` (só GET, 16 requisições): ruleset 26435808 lido com `update` classificado `merge-blocking UPDATE_RESTRICTED`. Decisões
-do operador: `update` sempre bloqueia; tipos não avaliados → prontidão indeterminada. Evidência: `docs/evidence/39-merge-blocking-base-rules.md`.
+do operador: `update` sempre bloqueia; tipos não avaliados → prontidão indeterminada.
 
 ## Comments
 

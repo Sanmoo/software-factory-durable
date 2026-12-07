@@ -28,4 +28,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: tratamento de achados, gates com evidência do Host ligadas ao conteúdo atual, rodadas repetidas com isenção só para conteúdo inalterado ou commit idêntico, e verificação durável antes do fim. Gate local 1037/0; ensaio real v5 com falha real de gate, achado `requirement`, correção, revisão nova pelos dois revisores e verificação `verified`. Evidência: `docs/evidence/13-findings-treatment-and-current-content-gates.md`.
+Resolvido em 2026-11-14: tratamento de achados, gates com evidência do Host ligadas ao conteúdo atual, rodadas repetidas com isenção só para conteúdo inalterado ou commit idêntico, e verificação durável antes do fim. Gate local 1037/0; ensaio real v5 com falha real de gate, achado `requirement`, correção, revisão nova pelos dois revisores e verificação `verified`.

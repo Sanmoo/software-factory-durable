@@ -41,7 +41,6 @@ simulados. Modelos/operadores/repo/base/Workflows são explícitos; `operators: 
 
 - [Documentação de desenvolvimento e matriz executável](../../../docs/development.md).
 - [Configuração, setup e diagnóstico](../../../docs/local-installation.md).
-- [Evidências V-16 do recorte, red/green, gate e riscos](../../../docs/evidence/01-local-setup-and-development-gate.md).
 - Gate observado: `npm ci`, arquitetura estática real, build/typecheck e **30 testes
   locais compilados, 30 passes**, sem modelos/credenciais reais/remoto/VM; diagnósticos
   tsc/ESLint e `git diff --check` passaram. Testes ficam nos seams públicos aprovados,

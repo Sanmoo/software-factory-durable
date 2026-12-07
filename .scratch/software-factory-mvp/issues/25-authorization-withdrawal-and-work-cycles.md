@@ -35,15 +35,12 @@ credenciais, aborta, para o boot e libera o Slot só com cessação confirmada; 
 cancelado (inclusive predecessor não corrente). PR fechado sem merge mantém o ciclo vigente; `reopen` é um efeito observado que nada
 concede; `new` exige entrega/cancelamento cessado e leitura fresca autorizada. `test:ci` verde. Execução real `q25-cancel-v1` na issue
 #18 aprovada (retirada/reposição durante atividade, cancel pelo CLI real, `new` com predecessor). Lacuna aceita pelo supervisor: merge
-durante cancelamento, PR fechado sem merge e reopen ficam no nível de fluxo até uma jornada real posterior. Evidência:
-`docs/evidence/25-authorization-withdrawal-and-work-cycles.md`.
+durante cancelamento, PR fechado sem merge e reopen ficam no nível de fluxo até uma jornada real posterior.
 
 ## Comments
 
 - 2026-11-15 (implement/software-factory-mvp-25): implementação local integrada ao controlador (retirada/resume, cancel, closed-unmerged,
-  reopen, new) com fluxos storage-real e CLI; evidência e mapa AC→teste em
-  [docs/evidence/25-authorization-withdrawal-and-work-cycles.md](../../../docs/evidence/25-authorization-withdrawal-and-work-cycles.md).
+  reopen, new) com fluxos storage-real e CLI.
   Receita real `test/entrypoints/cancel25-qualification.ts` (namespace `y5/q25-cancel-v1`) pronta e **não executada**: exige autorização
   do operador, a issue sintética criada pelo supervisor e seu número fixado em `syntheticTicket`. Ticket não resolvido até a evidência real.
-- 2026-11-15: execução real `q25-cancel-v1` autorizada e aprovada (issue #18, branch run/q25-cancel = 4a3f2fb + pin); resultados copiados
-  para `docs/evidence/25-real-cancel-*-2026-11-15.json[l]` (varredura de segredos limpa). Ticket resolvido.
+- 2026-11-15: execução real `q25-cancel-v1` autorizada e aprovada (issue #18, branch run/q25-cancel = 4a3f2fb + pin; varredura de segredos limpa). Ticket resolvido.

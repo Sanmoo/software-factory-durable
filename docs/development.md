@@ -3,14 +3,14 @@
 Os incrementos implementam preparação/diagnóstico offline, o gate da própria
 Factory e controlador exclusivo com pausa/pedidos duráveis por socket privado.
 O ticket 07 acrescenta polling somente leitura e admissão durável de um Trabalho por
-Ticket elegível (`factory list`, `factory show <work>`); ver
-[evidência 07](evidence/07-unique-ticket-admission.md). O ticket 08 reavalia a cada rodada o grafo nativo
+Ticket elegível (`factory list`, `factory show <work>`).
+O ticket 08 reavalia a cada rodada o grafo nativo
 `blocked_by` de cada Trabalho pendente (repos executáveis e `dependencyRepositories` só de leitura) e mostra a
-avaliação/seleção em `list`/`show`/`status`; ver [evidência 08](evidence/08-native-dependency-gating.md).
+avaliação/seleção em `list`/`show`/`status`.
 Não iniciam workers/VMs nem registram serviços.
 Despacho permanece fechado, inclusive após `unpause`; não existe scheduler paralelo.
 Não é uma release homologada; a construção/instalação verificada da release e a composição
-de produção do ticket 32 estão em [evidência 32](evidence/32-self-contained-release.md). Evidências e
+de produção vieram do ticket 32. Evidências e
 limites do controlador:
 [controller-evidence.md](controller-evidence.md). Autoridade: [spec](../.scratch/software-factory/spec.md),
 [interfaces](../.scratch/software-factory/module-public-interfaces.md) e decisões
@@ -119,8 +119,7 @@ software-factory-nightly-tests.service` mostra a última execução.
 O ticket 32 acrescenta a ferramenta de construção da release
 (`dist/src/entrypoints/release-build.js`, só desenvolvimento; nunca no host operador) e a composição de
 produção do controlador; ambos estão cobertos pelo gate local com tar real. A
-construção/verificação real e o boot continuam grupos autorizados separados
-([evidência 32](evidence/32-self-contained-release.md)). O restante de V-16 (release nova com perguntas
+construção/verificação real e o boot continuam grupos autorizados separados. O restante de V-16 (release nova com perguntas
 pendentes, migração interrompida, upgrade) pertence aos incrementos seguintes. Doctor não dispensa
 nenhuma prova real afetada.
 

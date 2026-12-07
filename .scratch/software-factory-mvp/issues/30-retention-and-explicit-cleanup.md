@@ -32,9 +32,8 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 - 2026-11-15 (implement/software-factory-mvp-30, sobre a branch do 25): retenção de logs/sessões (varredura no boot após reconciliação e
   diária, 30 dias após merge confirmado, configurável por `retentionDays`), proteções, sessões preservadas em Records antes da remoção do
   ambiente, e cleanup explícito `factory cleanup <work> --select … [--yes]` / `factory cleanup-confirm <work> <plan>` com plano de perdas,
-  confirmação e revalidação por item. Fluxos storage-real com Records/Sandbox reais e CLI real; evidência e mapa AC→teste em
-  [docs/evidence/30-retention-and-explicit-cleanup.md](../../../docs/evidence/30-retention-and-explicit-cleanup.md). Sem receita real
-  (nenhuma fronteira GitHub/VM/modelo alterada); decisões para revisão do supervisor registradas na evidência. Ticket não resolvido até a
+  confirmação e revalidação por item. Fluxos storage-real com Records/Sandbox reais e CLI real. Sem receita real
+  (nenhuma fronteira GitHub/VM/modelo alterada); decisões para revisão do supervisor registradas. Ticket não resolvido até a
   revisão.
 - 2026-11-15 (supervisor): decisões 1–4 aceitas; 6 (sessões de revisores preservadas) implementada; receita local
   `retention30-qualification`: v1 NÃO atendida (defeito da receita: parava o owner antes de os lotes de remoção terminarem; 50 de 88),
@@ -49,5 +48,5 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 Retenção e cleanup explícito entregues: só detalhes operacionais (saídas de ferramenta/comando e cópias de sessão) expiram 30 dias após o
 merge confirmado; registros que o histórico exige ficam até `forget` (ticket 31). Fluxos storage-real, CLI real e execução local real sobre
-cópia de `q17-delivery-v4` (v3 atendida 12/12). Evidência: [docs/evidence/30-retention-and-explicit-cleanup.md](../../../docs/evidence/30-retention-and-explicit-cleanup.md).
+cópia de `q17-delivery-v4` (v3 atendida 12/12).
 Item aberto de desbloqueio de `RECOVERY_BLOCKED`: tickets 26/27.

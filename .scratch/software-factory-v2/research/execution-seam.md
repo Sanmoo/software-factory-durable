@@ -118,12 +118,12 @@
 ## 7. O que o MVP demonstrou — e o que não transfere
 
 - **Aprovado:** desenho do ticket original 26/interfaces/spec; **implementado:** símbolos do SHA [M]; **demonstrado:** resultados abaixo, delimitados pelos seus próprios ensaios. Nenhuma dessas categorias comprova Claude ou Lambda.
-- **E18:** `[M] docs/evidence/18-first-integrated-delivery-journey.md:1–42`, `q18-journey-v4` aprovado: pergunta/resposta, revisão, publicação, gate GitHub, merge humano e cleanup na composição de produção. V1–V3 encontraram gaps; não são descartados como se nunca tivessem ocorrido.
+- **E18:** `q18-journey-v4` aprovado: pergunta/resposta, revisão, publicação, gate GitHub, merge humano e cleanup na composição de produção. V1–V3 encontraram gaps; não são descartados como se nunca tivessem ocorrido.
 - E18 registra política de comando guest em commit separado/não integrado, a incorporar na trilha21; análise textual é defesa em profundidade, não contenção universal. Também registra filtro de inventário da receita compartilhada. Não concluir que “MVP integrado” elimina todas as pendências de autoridade/publicação.
-- **E26:** `[M] docs/evidence/26-execution-recovery-without-survivor-adoption.md:8–10,14–58,70–78`, `q26-recovery-v2`: sobreviventes cessados, recibo descoberto, consumo único, cortes reais e parada limpa; v1 teve defeito de oráculo.
+- **E26:** `q26-recovery-v2`: sobreviventes cessados, recibo descoberto, consumo único, cortes reais e parada limpa; v1 teve defeito de oráculo.
 - E26: efeitos ambíguos não são reexecutados; duração pode ser lower-bound. `retry-after` tem regra, mas a tabela registra que nenhum adapter atual o entrega ao Controle. Claude precisa produzir observações de quota sem inventar disponibilidade.
-- **E28:** `[M] docs/evidence/28-partial-review-recovery.md:9–40`, `q28-partial-v2`, inspeção corrigida **7/7**: preservar parecer válido/repor revisor faltante, entrega ≠ consumo. Corte no handoff provado em I-local com processos, sem VM/modelo; não atribuir a esse corte uma prova Claude real.
-- **E33:** `[M] docs/evidence/33-compatible-upgrades-and-recoverable-migration.md:1–24,192–218`: `r33-v2` aprovado **54/54**, após v1 inconclusiva; upgrade sob lock, compatibilidade, pausa, migração explícita 1→2 e recuperação de migração interrompida. Pergunta foi criada com execução dublada; nenhum ambiente/disco real. Não prova rolling update nem migração universal de sessões/discos.
+- **E28:** `q28-partial-v2`, inspeção corrigida **7/7**: preservar parecer válido/repor revisor faltante, entrega ≠ consumo. Corte no handoff provado em I-local com processos, sem VM/modelo; não atribuir a esse corte uma prova Claude real.
+- **E33:** `r33-v2` aprovado **54/54**, após v1 inconclusiva; upgrade sob lock, compatibilidade, pausa, migração explícita 1→2 e recuperação de migração interrompida. Pergunta foi criada com execução dublada; nenhum ambiente/disco real. Não prova rolling update nem migração universal de sessões/discos.
 - Pendência v2: reconstrução Git-remoto não é demonstrada por E26/E33; substituição de sessão MVP ainda exige ambiente preservado. Rotação temporal Lambda, SSH/WebSocket, Docker e rede exigem evidência própria.
 
 ## 8. Seam recomendado como HIPÓTESE e alternativas

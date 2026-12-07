@@ -50,5 +50,4 @@ Resolvido em 2026-11-15.
 - `retry`: a varredura de boot apagou somente `refs/heads/factory/3-99fe871b`, com deleção atômica disponível ao token da App e grant revogado.
 - `inspect`: PR merged; refs: só a branch própria sumiu, e a `main` só mudou pelo merge humano; os outros 22 ambientes, o cache e o Work #6 ficaram inalterados.
 - Gate `test:ci`.
-- Evidência: `docs/evidence/17-confirmed-delivery-and-owned-cleanup.md` e `docs/evidence/17-real-delivery-v4-*.json`.
 

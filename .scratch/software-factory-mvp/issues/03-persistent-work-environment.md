@@ -40,7 +40,6 @@ download de imagem, descoberta de cache pessoal ou SDK irrestrito. Configuraçã
 é confundida com ambiente qualificado. Nenhuma prova de KVM, RealFSProvider/FUSE, systemd,
 cessação ou persistência foi substituída por dublê.
 
-[Evidência e lista completa das lacunas por critério](../../../docs/evidence/03-sandbox-validation-checkpoint.md).
 Faltam o restante do lifecycle e todas as provas reais de V-02/V-12/V-14 pertinentes;
 6 testes locais de validação e a suíte local verde não resolvem este ticket.
 Status permanece não resolvido; preservar o checkpoint na branch local até autorização/pré-requisitos.
@@ -66,8 +65,6 @@ commit parcial explícito; correção de pré-requisito pertence ao ticket04. Ne
 integração/resolução ou checkbox de aceite concluído. Zero VMs próprias vivas ao
 checkpoint; assets/discos/logs identificados preservados somente no root autorizado.
 
-[Evidência atual, inventário, hashes, comandos/resultados e os oito critérios ainda
-incompletos](../../../docs/evidence/03-sandbox-validation-checkpoint.md#2026-11-05-continuation--partial-not-ticket-acceptance).
 Próximo incremento: incorporar correção revisada do gate, diagnosticar boot da imagem
 customizada e implementar adapter systemd persistido com start/observe/stop reais.
 
@@ -77,7 +74,7 @@ O operador aprovou voltar a comandos normais de validação local, com timeout
 limitado aos processos recém-criados pelos próprios comandos. Os recursos e
 registros anteriores são preservados, sem retomar o harness experimental.
 
-A [retomada pragmática](../../../docs/evidence/03-pragmatic-restart.md) parte da
+A retomada pragmática parte da
 integração01/02 e reaproveita apenas validação de assets e preparo idempotente.
 Typecheck, compilação, arquitetura/lint e16 testes focados passaram; a prova de
 VM está explicitamente desabilitada. Lifecycle público, persistência entre boots,
@@ -158,7 +155,7 @@ anteriores preservados; autorização consumida. Próximo: investigar guest/hand
 e composição dos assets, sem repetir VM sem nova autorização ou chamar timeout
 sozinho de prova de defeito no kernel. Nenhum checkbox ou integração03 concluído.
 
-[Inspeção local dos assets](../../../docs/evidence/03-guest-asset-inspection.md),
+Inspeção local dos assets,
 sem outro boot: rótulos de kernel/módulos rootfs/initramfs coincidem em cada
 conjunto; isso não prova ABI nem causa do timeout. O init extraído da customizada
 é idêntico ao da base e a receita não configura hook Docker/cgroup; só acrescenta
@@ -169,7 +166,7 @@ assets ou repetir VM sem alteração fundamentada; investigação ainda não res
 o readiness.
 
 Com autorização somente para fontes Alpine/build nativo, preparados inputs e
-[candidatos experimentais](../../../docs/evidence/03-alpine-native-candidate.md)
+candidatos experimentais
 em `assets29`, sem VM/hostinstall. Kernel e módulos58 vieram da mesma ISO oficial
 3.23.7, checksum publicado conferido, kernel idêntico à base conhecida; hook
 Docker-vfs/cgroup acrescentado via API nativa. Corrigido no staging um link de
@@ -186,7 +183,7 @@ baixados como inputs, NÃO executados; avaliar ferramenta adicional rootless em
 namespace exige decisão de execução fora do escopo de apenas aquisição/build
 nativo. Nenhum avanço de aceite03, nova VM, integração, push ou limpeza.
 
-Após autorização adicional, [empacotamento APK real corrigido](../../../docs/evidence/03-apk-rootless-image.md)
+Após autorização adicional, empacotamento APK real corrigido
 em `assets30`, sem VM/hostinstall/sudo. Ferramenta APK com assinatura validada,
 namespace rootless/offline, scripts/hooks desativados; transação limpa74 pacotes,
 inclusive duas dependências condicionais que faltavam no cache. SDK extrator
@@ -202,7 +199,7 @@ corrigido; isso não determina causa r3 nem prova Docker/boot/TLS/persistência/
 ativa. `runtimeAccepted:false`. Nova VM exige autorização própria; ticket03
 continua sem aceite, integração, push ou cleanup.
 
-Com autorização própria, [tentativa única s3 com a imagem corrigida](../../../docs/evidence/03-s3-lifecycle-failed.md),
+Com autorização própria, tentativa única s3 com a imagem corrigida,
 fonte `45e830c`, prepare passou e witness real KVM/2048M/2CPU/disco próprio foi
 capturado. Novamente `vm-start/GUEST_READINESS_TIMEOUT`, sem operacional/check
 Docker. Unit rodou32s e saiu1. Cessação correlacionada por invocation/hostBoot/NS,
@@ -218,7 +215,7 @@ bruto de guest. Não atribuir causa ao kernel/Docker nem trocar imagem/aumentar
 timeout às cegas. Autorização consumida; nenhum outro VM/start autorizado. s3,
 disco, failed unit e evidências preservados; ticket03 continua incompleto.
 
-Nova autorização executada em [diagnóstico único t3](../../../docs/evidence/03-t3-diagnostic-failed.md),
+Nova autorização executada em diagnóstico único t3,
 fonte `c5c9377`, mesma imagem960b256c/timeout30/recursos. Observador privado
 revisado (9a6d7806, sem P1/P2 no recorte temporário), 62pass/1VMskip/strictgates.
 Marcadores reais: console-text-observed/acpi-text, callbacks100/oversized0; nada
@@ -240,7 +237,7 @@ workers/integração; ticket03 segue incompleto, sem push/merge/cleanup.
 O operador autorizou a variante e UMA VM e pediu critério de saída. Foi fixado
 **último ensaio discriminante**: negativo/inconclusivo encerra boots/variantes e
 leva à reavaliação; positivo congela composição e encerra exploração de imagem.
-[u3 passou a fatia nominal](../../../docs/evidence/03-u3-initramfs-comparison.md),
+u3 passou a fatia nominal,
 fonte8a78de5, pin4b6e90d356b2f93a2f7ec014f2778c1ce2fea8cfd8a19894fdb8112aa95038c1,
 só checksum de asset initramfs mudou, kernel58/rootfs novo Docker-vfs idênticos.
 Prepare/start success, comando real Alpine/Docker-vfs/sync, VMM KVM2048M2CPU,
@@ -260,14 +257,14 @@ retirar debug temporário antes de workers. Nenhum novo boot nesta autorização
 qualificação futura precisa escopo/critério/orçamento fechados, não outra série
 exploratória. Integração b591ec7 intocada, ticket03 incompleto, sem push/cleanup.
 
-Continuação autônoma local: [finalização guest](../../../docs/evidence/03-guest-finalization-local.md)
+Continuação autônoma local: finalização guest
 em78643f5 substitui rc-service ausente no perfil pelo daemon direto, valida
 PID/exe/starttime e drena containers sem pipeline que mascare erro. Reviewfb1b7c27
 achou P1 de zombie em kill-0; corrigido diretamente por estado stat Z/X/identidade,
 sem cadeia de revisão. Evidência de sync aguarda publicação antes de close;
 timeout/nonzero/writefailure não fabricam graceful. Gates73casos72pass1VMskip.
 
-[Filesystem e consolidação](../../../docs/evidence/03-filesystem-preparation-local.md):
+Filesystem e consolidação:
 medição mostrou823132160B(~785MiB) de ext4 no template, não40GiB úteis. prepare
 agora cresce/verifica cópia por ambiente; pin/template4b6 intocados. Novo start
 exige snapshot privado + full read-only e2fsck + geometria real, original
@@ -284,7 +281,7 @@ persistido verificado sem credenciais/agentes/retry, sem reabrir variantes. Aind
 não autorizada. Projeção de ferramentas/isolamento/owner-loss/remove seguem
 pendentes; ticket03 continua incompleto, integração/push/cleanup não realizados.
 
-Nova autorização explícita e [qualificação v3 de dois boots](../../../docs/evidence/03-v3-two-boots-qualified-subset.md)
+Nova autorização explícita e qualificação v3 de dois boots
 executadas fontecb5ec0a, MESMO pin4b6/2GiB2CPU/disco40GiB/timeout30, um ambiente
 novo único e VMMs sequenciais distintos. Ambos start/perfil success, active antes
 de stop, guestFinalizationobserved, after stopped/cessationtrue. Verificações
@@ -306,7 +303,7 @@ preservados, sem liberação por inventory. Ainda faltam remove/escapes RealFS,
 owner-loss/isolamento entre ambientes e demais provas do contrato. Checkboxes
 integrais continuam abertos; integração b591ec7 intocada, sem push/cleanup.
 
-[Remoção local](../../../docs/evidence/03-remove-local.md) implementada no Q5:
+Remoção local implementada no Q5:
 cleanup host vinculado ao Work encerrado/evidência preservada, lock de lifecycle,
 cessação de todos os boots antes de cada efeito, alvos próprios fixos e resultados
 individuais/parciais. Root aliases/mounts/hardlinks compartilhados recusados,
@@ -324,7 +321,7 @@ não provam cleanup real de VM; prepared-sem-boot/metadata insuficiente ainda
 recusado conservadoramente. Prosseguir confinamento RealFS e depois qualificação
 real de isolamento/owner-loss/cleanup com orçamento próprio; ticket ainda aberto.
 
-[Confinamento local RealFS](../../../docs/evidence/03-workspace-confinement-local.md):
+Confinamento local RealFS:
 repro no entrypoint real usando RealFSProvider/FsRpcService REAIS e VMdobrada
 mostrou lookup RPC malformado por inode de symlink expondo metadata de fixture
 fora do workspace. Corrigido com validação do pai por realpath público antes de
@@ -336,7 +333,7 @@ Review53c769a3 sem achados;101casos100pass1VMskip strictgates/arch72módulos321d
 Isso fecha o bug de fronteira testada, não substitui prova kernel/FUSE/hardware,
 isolamento entre ambientes ou perda do owner. Imagem4b6 e históricos intocados.
 
-[Admissão de storage](../../../docs/evidence/03-storage-admission-local.md): falta
+Admissão de storage: falta
 conhecida de espaço antes deixava owner sem disco e impossibilitava retry mesmo
 após espaço restaurado. Repro público RED corrigido movendo checks de capacidade/
 espaço de novos ambientes antes do mkdir por Work; intenção continua durável
@@ -348,7 +345,7 @@ recusa antes do manager e preserva current/SHA. Review38a5ebc9 sem achados;
 não quota/reserva ou teste ENOSPC real com ativo. Qualificação física restante
 precisa de concessão específica; orçamento v3 permanece consumido.
 
-[W3 autorizado e executado parcialmente](../../../docs/evidence/03-w3-owner-loss-gated.md),
+W3 autorizado e executado parcialmente,
 fonte719176a: A1/B1 reais KVM operacionais simultâneos, uma falha SIGKILL no ownerA1
 exato com identidade/cgroup/namespaces/manager correlacionados. Cessação A sem
 owner confirmada, stop público reconheceu já cessado, B manteve mesmos VMM/CID
@@ -364,7 +361,7 @@ confirma recusa pública antes do manager, sem mutar disco/current. Ticket conti
 aberto, nenhum checkbox integral concluído nem integração; recuperação de A exige
 decisão/autorização explícita, não reabre exploração da imagem.
 
-[Uma cópia descartável reparada](../../../docs/evidence/03-w3-copy-repair.md), com
+Uma cópia descartável reparada, com
 nova autorização explícita: qcow2A→raw esparso novo, baselinefsck4, uma execução
 fsck-f-y somente na cópia corrigiu bitmap/contadores (exit1), seguida de fsck-f-n0
 /headerclean/40GiB. Cinco hashes legíveis iguais antes/depois (engine-idDocker,
@@ -376,7 +373,7 @@ Isso comprova reparo estrutural na cópia e amostras, não perda zero de todos o
 dados, boot funcional ou recuperação automática. Ticket ainda aberto; promoção/
 continuação física dependem de novo escopo, sem reaproveitar terceiroboot bloqueado.
 
-[Promoção/boots/cleanup W3 autorizados e concluídos](../../../docs/evidence/03-w3-recovered-boots-and-cleanup.md):
+Promoção/boots/cleanup W3 autorizados e concluídos:
 fonte6c2b998, originalA arquivado com SHA/inode preservados (ctime pode mudar no
 rename), Boriginalpré-B2 copiado/verificado; qcow2 standalone da cópia reparada
 promovido sob locks/syncs, roundtripFS0/40GiB/cincohashes iguais. Exatos2novosboots
@@ -393,7 +390,7 @@ toda suíte05/06 nem declarar esses requisitos cumpridos por fixturehost ou JSON
 privado. Orçamento43 consumido; nenhum boot/falha/cleanup extra implícito. Ticket
 permanece aberto até fechar os dois gaps próprios, sem integração parcial.
 
-[Correções locais dos gaps](../../../docs/evidence/03-storage-observation-and-guest-smoke-local.md):
+Correções locais dos gaps:
 observe público agora retorna storage físico/virtual/workspace/artifacts/freefloor
 com statuses observed/unavailable/absent, sem caminhos/PIDs ou inferir cessação;
 treewalk pinado por FD/NOFOLLOW contra races de guest, orçamento finito e medição
@@ -403,11 +400,11 @@ renames/alias absoluto pelos dois mounts têm smoke privado e stdout/stderrignor
 Área .factory-profile é operacional, fora do checkout/PR, não autoridade/recibo.
 Ambos RED/GREEN na interface pública aprovada; review43e70826 sem achados. Execução
 de shell/FUSE e stamps entre boots continuam PENDENTES de prova real nova, não
-confundir sh-n/VMdobrada com KVM. [Plano fechado](../../../docs/evidence/03-final-persistence-qualification-plan.md)
+confundir sh-n/VMdobrada com KVM. Plano fechado
 pede um novo ambiente e até dois boots sequenciais, sem reprepare/reclone, imagem
 nova, falha/reparo ou cleanup histórico; ainda não autorizado.
 
-[Gate Btrfs de Controle](../../../docs/evidence/03-btrfs-controller-lock-gate.md):
+Gate Btrfs de Controle:
 conferência de todos testes anteriores encontrou st_dev virtual55 versus
 /proc/locks device29 no mesmo FLOCK real, rejeitando owner legítimo. Corrigida
 correlação por descriptor herdado/canonicaldev+ino/fdinfoWRITEFLOCKPIDatualrange0EOF
@@ -418,7 +415,7 @@ ESLint75módulos344deps; TMPDIR curto nos testes de socket sem relaxar103bytes.
 Estas correções não iniciaram VMs, não mudaram imagem ou registros antigos e não
 concluem ainda a prova física de persistência do perfil estendido.
 
-Após nova autorização explícita, [X3 executado](../../../docs/evidence/03-x3-persistence-and-storage-qualified.md)
+Após nova autorização explícita, X3 executado
 fonte limpa1c99baf: um ambiente novo, exatos2boots SEQUENCIAIS KVM do MESMO disco
 (dev55/inode31366008), mesmo pin4b6/recursos/deadlines, sem reprepare/reclone/reseed.
 O readiness FIXO escreveu110bytes em oito paths e fez write/rename/alias absoluto/
@@ -439,7 +436,7 @@ success quatrorecursos somenteX3; ausência física própria verificada/históri
 retido, storage.disk/workspace/artifactsABSENT nãozero. R37685022720B/free588902961152
 no fim; históricosU3/V3/W3/UNKNOWN/noRetry e arquivos/snapshots/candidatos intocados.
 OrçamentoX3consumido:2starts2op0fault0retry0repair0newimage. acceptedSubsettrue NÃO
-aceitehumano/integration: ver [oito critérios no nível fiel](../../../docs/evidence/03-acceptance-reconciliation.md).
+aceitehumano/integration.
 A revisão única deste incremento e avaliação do operador são separadas; não marcar
 checkboxes ou resolução/merge automaticamente. Destino b591ec7 continua intacto,
 fontes de produto iguais ao gate completo141casos140pass1VMskip/strictbuild/arch/
@@ -458,7 +455,7 @@ Branch/worktree e evidências permanecem preservados; escopo físico X3 consumid
 ## Answer
 
 Ticket03 tecnicamente concluído no recorte dos oito critérios, conforme a
-[matriz de reconciliação](../../../docs/evidence/03-acceptance-reconciliation.md),
+matriz de reconciliação,
 a fonte de produto1c99baf e o tip revisado68d9dbb. Checkboxes registram conclusão
 técnica, não um novo aceite humano do MVP. Gate local completo já registrado:
 23arquivos/141casos/140pass/1VMskip/0fail, typecheck/build/arquitetura/ESLint
