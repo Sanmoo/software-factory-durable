@@ -942,7 +942,7 @@ export const publicationAttempted = (work: Pick<WorkFacts, 'publication'>) => {
  */
 export function attemptsOf(publication: Pick<PublicationView, 'attempts' | 'reconciliation'>, head: string) {
   const lease =
-    publication.reconciliation && (publication.reconciliation.state === 'authorized' || publication.reconciliation.state === 'executing')
+    publication.reconciliation && ['queued', 'authorized', 'executing'].includes(publication.reconciliation.state)
       ? publication.reconciliation.authorizedRemote
       : null;
   return (publication.attempts ?? []).filter(

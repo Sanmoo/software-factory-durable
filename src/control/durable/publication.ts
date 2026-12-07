@@ -12,7 +12,7 @@ import type {
   StackStop,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { authorizationInForce, divergenceQuestion, reconciliationAnswer } from '../rules/divergence.js';
+import { awaitingExecution, reconciliationInForce, divergenceQuestion, reconciliationAnswer } from '../rules/divergence.js';
 import {
   descriptionCheck,
   type DescriptionTicket,
@@ -297,7 +297,7 @@ export async function evaluatePublication(session: Session, work_id: string, bas
       earlier?.verified &&
       reconciliation &&
       reconciliation.divergenceId === basis.request.reconciliation.divergenceId &&
-      (reconciliation.state === 'executing' || reconciliation.state === 'authorized')
+      (reconciliation.state === 'executing' || awaitingExecution(reconciliation))
     ) {
       Object.assign(reconciliation, { state: 'failed', failure: decision.reasons.slice(0, 16) });
       Object.assign(earlier, {
@@ -683,7 +683,7 @@ export async function recordDiscovery(
         publication.nextStep = 'Own draft pull request linked. Opening it does not end the Ticket or the Work; readiness and human merge are separate.';
         history(work, 'publication-linked', input.executionId, `#${decision.pullRequest.number}:${decision.pullRequest.headSha}`);
         // Ticket 21: the authorization covered exactly this publication; it is consumed (a later change needs a new evaluation).
-        const authorization = authorizationInForce(publication);
+        const authorization = reconciliationInForce(publication);
         if (authorization) {
           authorization.state = 'consumed';
           const divergence = publication.divergences?.find(item => item.divergenceId === authorization.divergenceId);
@@ -926,12 +926,12 @@ function authorizeDiscard(
 
 /** A reconciliation in force for an earlier tip ends as superseded when the branch changes again (the newer tip is incorporated instead). */
 function supersedeReconciliation(work: WorkRecord, publication: NonNullable<WorkRecord['publication']>, current: string, executionId: string | null) {
-  const authorization = authorizationInForce(publication);
-  if (!authorization) return;
-  authorization.state = 'superseded';
-  const previous = publication.divergences?.find(item => item.divergenceId === authorization.divergenceId);
+  const inForce = reconciliationInForce(publication);
+  if (!inForce) return;
+  inForce.state = 'superseded';
+  const previous = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
   if (previous) previous.state = 'superseded';
-  history(work, 'reconciliation-superseded', executionId, `${authorization.authorizedRemote}->${current}`);
+  history(work, 'reconciliation-superseded', executionId, `${inForce.authorizedRemote}->${current}`);
 }
 
 /** A human change recorded with its detection, its incorporation queued at once (`queueIncorporation`). */
@@ -965,7 +965,7 @@ function queueIncorporation(
     authorizedRemote: divergence.current,
     expected: copy(divergence.expected),
     authorizedAt: at,
-    state: 'authorized',
+    state: 'queued',
     executionId: null,
   };
   Object.assign(publication, {
@@ -979,11 +979,11 @@ function queueIncorporation(
   history(work, 'reconciliation-queued', executionId ?? null, `${divergence.divergenceId}:${divergence.current}`);
 }
 
-/** Ticket 21: binds the authorization in force to the reconciliation Execution admitted for it (same commit as the admission). */
+/** Binds the reconciliation in force to the reconciliation Execution admitted for it (same commit as the admission). */
 export function markReconciliationExecution(work: WorkRecord, execution: ExecutionView) {
-  const authorization = work.publication ? authorizationInForce(work.publication) : null;
-  if (!authorization || execution.request.reconciliation?.divergenceId !== authorization.divergenceId) return;
-  Object.assign(authorization, { state: 'executing', executionId: execution.executionId });
+  const inForce = work.publication ? reconciliationInForce(work.publication) : null;
+  if (!inForce || execution.request.reconciliation?.divergenceId !== inForce.divergenceId) return;
+  Object.assign(inForce, { state: 'executing', executionId: execution.executionId });
 }
 
 /** The Work is open and the current cycle of its Ticket. */

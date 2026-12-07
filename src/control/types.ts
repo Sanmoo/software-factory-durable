@@ -1117,7 +1117,9 @@ export type ReconciliationView = {
   authorizedAt: string;
   /** Who answered the Question; absent for an incorporation the Factory started by itself. */
   author?: string;
-  state: 'authorized' | 'executing' | 'consumed' | 'superseded' | 'failed';
+  /** `queued`: an incorporation the Factory started by itself, waiting for its Execution; `authorized`: a discard an operator's answer
+   * authorized (and, in older records, an incorporation an answer authorized). */
+  state: 'queued' | 'authorized' | 'executing' | 'consumed' | 'superseded' | 'failed';
   executionId: string | null;
   /** `failed`: why the reconciliation produced nothing publishable (the branch is evaluated again and a new Question asked). */
   failure?: string[] | null;

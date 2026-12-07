@@ -144,7 +144,8 @@ import {
   type DiscoveryObservation,
 } from '../rules/publication.js';
 import {
-  authorizationInForce,
+  awaitingExecution,
+  reconciliationInForce,
   comparisonBase,
   knownRemote,
   preservationTips,
@@ -277,7 +278,7 @@ const activeProfiles = (policies: { mcp?: unknown }, scope: { mcpProfiles?: read
 const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
 /** Real run q21-human-v4: the authorization is `executing`, bound to exactly the previous (reconciliation) Execution, interrupted for a recovery. */
 const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) => {
-  const authorization = work.publication ? authorizationInForce(work.publication) : null;
+  const authorization = work.publication ? reconciliationInForce(work.publication) : null;
   const interruption = interruptionBasis(work);
   return Boolean(
     authorization &&
@@ -1781,7 +1782,7 @@ export function createDispatcher(deps: {
   ): Promise<Plan> {
     const request = execution.request.reconciliation;
     const resume = execution.request.resume!;
-    const authorization = current?.publication ? authorizationInForce(current.publication) : null;
+    const authorization = current?.publication ? reconciliationInForce(current.publication) : null;
     if (
       !request ||
       !authorization ||
@@ -1898,7 +1899,7 @@ export function createDispatcher(deps: {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     const app = await appIdentity();
     // Ticket 21: the Factory's own remote history and the authorization in force (its basis must be the reconciliation Execution).
-    const authorization = authorizationInForce(publication);
+    const authorization = reconciliationInForce(publication);
     const basis = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].find(
       item => item.executionId === publication.basisExecutionId,
     );
@@ -4440,9 +4441,9 @@ export function createDispatcher(deps: {
       reconciliation = structuredClone(previous.request.reconciliation!);
     } else if (previous && work.publication?.state === 'reconciling') {
       // The ONE human change the reconciliation in force incorporates (re-checked in the admission commit).
-      const authorization = authorizationInForce(work.publication);
+      const authorization = reconciliationInForce(work.publication);
       const divergence = work.publication.divergences?.find(item => item.divergenceId === authorization?.divergenceId);
-      if (!authorization || authorization.mode !== 'incorporate' || authorization.state !== 'authorized' || !divergence) {
+      if (!authorization || authorization.mode !== 'incorporate' || !awaitingExecution(authorization) || !divergence) {
         observe(work.work_id, 'refused', ['RECONCILIATION_NOT_AUTHORIZED']);
         return true;
       }
