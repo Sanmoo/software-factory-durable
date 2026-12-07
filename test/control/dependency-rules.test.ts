@@ -35,7 +35,7 @@ const observe = (dependencies: ObservedDependency[], problems: DependencyObserva
   completeness: problems.some(problem => problem.cause === 'read') ? 'incomplete' : 'complete',
   dependencies,
   problems,
-  principals: [],
+  access: [],
   limitations: [],
 });
 const evaluate = (observation: DependencyObservation, own: Record<string, OwnCycleFacts> = {}) => evaluateDependencies({ observation, own });

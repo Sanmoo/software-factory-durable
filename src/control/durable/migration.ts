@@ -28,9 +28,10 @@ const applied = (inspection: StorageInspection, upgradeId: string) =>
   inspection.kind === 'storage' && (inspection.installation?.migrations ?? []).some(item => (item as { upgradeId?: unknown }).upgradeId === upgradeId);
 
 const intoSlotsPerAdapter = (path: readonly { id: string }[]) => path.some(step => step.id === 'factory-storage-4-to-5');
-/** Format 6 holds no Work of version 1: a path into it reads each one in its commit, which stores it converted. */
+/** Format 6 holds no Work of version 1, format 7 none of version 2: a path into either reads each one in its commit, which stores it converted. */
+const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7']);
 const worksToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
-  path.some(step => step.id === 'factory-storage-5-to-6') ? storedKeys(storagePath, 'factory.work') : Promise.resolve([]);
+  path.some(step => rewritesWorks.has(step.id)) ? storedKeys(storagePath, 'factory.work') : Promise.resolve([]);
 /**
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a
  * path into it is refused while a Slot is held: a held Slot is never given an adapter by guess.
@@ -43,7 +44,7 @@ function plannedPath(format: number, heldSlots: number) {
 
 /**
  * The supported migration path from the
- * detected format to the current one (5→6, 4→5 then 5→6, ..., or 1→2 first), executed only when the upgrade explicitly requests it, as ONE Session commit with one record per step (all or
+ * detected format to the current one (6→7, 5→6 then 6→7, ..., or 1→2 first), executed only when the upgrade explicitly requests it, as ONE Session commit with one record per step (all or
  * nothing: an interruption leaves the older format untouched, or the current format complete with this upgrade's records). Idempotent per
  * `upgradeId`, so an interrupted upgrade can complete it. Afterwards the preserved documents (ids, index/cycles, FIFO sequence, Questions and
  * answers, Slots/reservations, limits, effects, history) must be EXACTLY those before (a Work compared in its current record), or the result is an error. The caller holds the flock.

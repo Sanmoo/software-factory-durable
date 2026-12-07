@@ -10,7 +10,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { recordRunStart } from '../../src/control/durable/migration.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
-import { githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { dependencyPrincipal, githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow-level fixture (ticket 33): a REAL Control + Pi Durable + SQLite storage holding a Work whose Builder asked a Question (open, published),
@@ -221,7 +221,7 @@ export function storedBytesExceptInstallation(path: string, except: readonly str
   }
 }
 
-/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 5 add their storage identity and lifecycle. */
+/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 6 add their storage identity and lifecycle. */
 function olderInstallation(value: JsonObject, format: OlderFormat): JsonObject {
   if (format === 1) return { paused: value.paused, history: value.history } as JsonObject;
   const storage = value.storage as JsonObject | undefined;
@@ -249,20 +249,34 @@ const olderWork = (value: JsonObject): JsonObject => {
     work: { ...work, execution: withoutAdapter(work.execution as JsonObject | null), previousExecutions: previous.map(withoutAdapter) },
   } as JsonObject;
 };
-type OlderFormat = 1 | 2 | 3 | 4 | 5;
 /**
- * Before format 6 a Work is version 1 (its current value is a valid version-1 one); before format 5 the Slots are ONE installation-wide
- * record (v1, no key): the held Slots of every adapter record, together.
+ * A Work as a format before 7 writes it: its Dependency evaluation carries GitHub's principals, the read of the doubled tracker
+ * (`dependencyPrincipal`) for each access the adapter wrote.
+ */
+const withPrincipals = (value: JsonObject): JsonObject => {
+  const work = value.work as JsonObject | null;
+  const dependencies = work?.dependencies as JsonObject | null | undefined;
+  const latest = dependencies?.latest as JsonObject | null | undefined;
+  if (!work || !dependencies || !latest) return value;
+  const { access, ...rest } = latest;
+  const principals = (access as JsonObject[]).map(() => dependencyPrincipal);
+  return { ...value, work: { ...work, dependencies: { ...dependencies, latest: { ...rest, principals } } } } as JsonObject;
+};
+type OlderFormat = 1 | 2 | 3 | 4 | 5 | 6;
+/**
+ * Before format 7 a Work records GitHub's principals; format 6 stores it as version 2, and before format 6 a Work is version 1 (its value is
+ * then a valid version-1 one). Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together.
  */
 function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[], format: OlderFormat) {
-  const older = documents.map(item => (item.kind === 'factory.work' ? { ...item, version: 1, value: format < 5 ? olderWork(item.value) : item.value } : item));
-  if (format === 5) return older;
+  const work = (value: JsonObject) => withPrincipals(format < 5 ? olderWork(value) : value);
+  const older = documents.map(item => (item.kind === 'factory.work' ? { ...item, version: format === 6 ? 2 : 1, value: work(item.value) } : item));
+  if (format >= 5) return older;
   const held = Object.assign({}, ...documents.filter(item => item.kind === 'factory.slots').map(item => item.value.held as JsonObject)) as JsonObject;
   return [...older.filter(item => item.kind !== 'factory.slots'), { kind: 'factory.slots', version: 1, value: { held } as JsonObject }];
 }
 
 /**
- * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 5), through the public Pi Durable API with the
+ * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 6), through the public Pi Durable API with the
  * definitions of that format (every kind except the installation is v1 in formats 1 to 4; format 5 differs only by its Slots records). `extra` adds documents of the given kind/version
  * (used to build incompatible storages); `patch` rewrites the value of a copied kind (e.g. a forgotten Work in the Ticket index). Test fixture only.
  */
@@ -331,6 +345,9 @@ export const writeFormatThree = (source: string, target: string, options: Parame
 /** `source` re-expressed as a format-4 storage (the format of every release that knows Triage and a single Sandbox adapter). */
 export const writeFormatFour = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
   writeOlderFormat(4, source, target, options);
+/** `source` re-expressed as a format-6 storage (the format of every release whose Dependency evaluations carry GitHub's principals). */
+export const writeFormatSix = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
+  writeOlderFormat(6, source, target, options);
 /** `source` re-expressed as a format-5 storage (the format of every release whose Works may hold a Dependency evaluation of an older record). */
 export const writeFormatFive = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
   writeOlderFormat(5, source, target, options);

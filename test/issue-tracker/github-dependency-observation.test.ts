@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { githubDependencyObservation } from '../../src/issue-tracker/github-dependency-observation.js';
-import type { DependencyGraphObservation, DependencyNode, DependencyProblem } from '../../src/issue-tracker/tracker-types.js';
+import type { DependencyGraphObservation, DependencyNode, DependencyPrincipal, DependencyProblem } from '../../src/issue-tracker/tracker-types.js';
 
 const node = (issueId: number, overrides: Partial<DependencyNode> = {}): DependencyNode => ({
   issueId,
@@ -20,13 +20,13 @@ const node = (issueId: number, overrides: Partial<DependencyNode> = {}): Depende
 });
 const closed = (issueId: number, stateReason: string | null = 'completed', overrides: Partial<DependencyNode> = {}) =>
   node(issueId, { state: 'closed', stateReason, ...overrides });
-const graph = (nodes: DependencyNode[], problems: DependencyProblem[] = []): DependencyGraphObservation => ({
+const graph = (nodes: DependencyNode[], problems: DependencyProblem[] = [], principals: DependencyPrincipal[] = []): DependencyGraphObservation => ({
   kind: 'observed',
   source: 'github-rest',
   observedAt: '2026-12-05T00:00:00.000Z',
   root: { tracker: 'github', repository: 'acme/project', repositoryId: 3, issueId: 7001, nodeId: 'I_7001', number: 1, url: 'u' },
   completeness: problems.length ? 'incomplete' : 'complete',
-  principals: [],
+  principals,
   nodes,
   problems,
   limitations: ['synthetic'],
@@ -49,19 +49,29 @@ test('only closed as completed is Done; open, reopened, not planned, duplicate a
     ]);
 });
 
+const read = { purpose: 'dependency-read', permissions: { metadata: 'read', issues: 'read' } } as const;
 test('the observation carries only the direct Dependencies, keyed by the index key of their repository, with the read evidence', () => {
-  const observation = observe([
-    node(7001, { blockedBy: [7002, 8005] }),
-    closed(7002, 'completed', { blockedBy: [7003] }),
-    node(7003),
-    closed(8005, 'completed', {
-      repository: 'acme/deps',
-      repositoryId: 4,
-      number: 5,
-      url: 'https://github.com/acme/deps/issues/5',
-      repositoryRole: 'dependency-only',
-    }),
-  ]);
+  const observation = githubDependencyObservation(
+    graph(
+      [
+        node(7001, { blockedBy: [7002, 8005] }),
+        closed(7002, 'completed', { blockedBy: [7003] }),
+        node(7003),
+        closed(8005, 'completed', {
+          repository: 'acme/deps',
+          repositoryId: 4,
+          number: 5,
+          url: 'https://github.com/acme/deps/issues/5',
+          repositoryRole: 'dependency-only',
+        }),
+      ],
+      [],
+      [
+        { installationId: 2, repository: 'acme/project', repositoryId: 3, role: 'executable', ...read },
+        { installationId: 2, repository: 'acme/deps', repositoryId: null, role: 'dependency-only', ...read },
+      ],
+    ),
+  );
   assert.deepEqual(observation, {
     source: 'github-rest',
     observedAt: '2026-12-05T00:00:00.000Z',
@@ -71,7 +81,16 @@ test('the observation carries only the direct Dependencies, keyed by the index k
       { ticket: 'github:repository:4:issue:8005', url: 'https://github.com/acme/deps/issues/5', label: '#5', done: true },
     ],
     problems: [],
-    principals: [],
+    access: [
+      {
+        label: 'acme/project',
+        description: 'GitHub App installation 2, executable repository (id 3); token-free dependency-read grant: metadata read, issues read.',
+      },
+      {
+        label: 'acme/deps',
+        description: 'GitHub App installation 2, dependency-only repository (id not read); token-free dependency-read grant: metadata read, issues read.',
+      },
+    ],
     limitations: ['synthetic'],
   });
 });

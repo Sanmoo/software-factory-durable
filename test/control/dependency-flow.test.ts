@@ -12,19 +12,7 @@ import type { PullRequestObservation } from '../../src/code-repository/index.js'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
-import {
-  githubDoubles,
-  manualClock,
-  mergePullRequest,
-  remoteIssue,
-  foreignPull,
-  removeLabel,
-  scope,
-  dependencyPrincipal,
-  setPullState,
-  unstack,
-  type Remote,
-} from './doubles.js';
+import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull, removeLabel, scope, setPullState, unstack, type Remote } from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
 async function harness(
@@ -207,13 +195,26 @@ test('AC2/AC5: inconclusive evaluations (rate limit, cycle, adapter failure) hol
   assert.equal((await h.byNumber())[1]!.dependencies.latest!.conclusion, 'satisfied');
 });
 
-test('AC5: each round re-reads the graph; the record carries source/principal/scope without token, instant, completeness and reasons; a restart makes it not current', async t => {
+test('AC5: each round re-reads the graph; the record carries source, access evidence without token, instant, completeness and reasons; a restart makes it not current', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [3] }), remoteIssue(3, { labels: [], state: 'closed', stateReason: 'completed' })] };
   const h = await harness(t, remote);
   const { time } = await h.start();
   await time.sleeping();
   const first = (await h.byNumber())[1]!.dependencies.latest!;
-  assert.deepEqual([first.source, first.completeness, first.conclusion, first.principals], ['github-rest', 'complete', 'satisfied', [dependencyPrincipal]]);
+  assert.deepEqual(
+    [first.source, first.completeness, first.conclusion, first.access],
+    [
+      'github-rest',
+      'complete',
+      'satisfied',
+      [
+        {
+          label: 'acme/project',
+          description: 'GitHub App installation 2, executable repository (id 3); token-free dependency-read grant: metadata read, issues read.',
+        },
+      ],
+    ],
+  );
   assert.match(first.observedAt, /^\d{4}-\d\d-\d\dT/);
   assert.match(first.evaluatedAt, /^\d{4}-\d\d-\d\dT/);
   assert.ok(first.limitations.length > 0);
@@ -246,7 +247,7 @@ test('AC5: each round re-reads the graph; the record carries source/principal/sc
   assert.deepEqual(fresh.dispatch.reasons, ['EXECUTION_NOT_ENABLED']);
   await h.stop();
   const database = await readFile(h.storagePath);
-  assert.equal(database.includes(Buffer.from('dependency-read')), true, 'principal metadata is durable');
+  assert.equal(database.includes(Buffer.from('dependency-read')), true, 'access evidence is durable');
   assert.equal(database.includes(Buffer.from('synthetic-installation-secret')), false);
 });
 

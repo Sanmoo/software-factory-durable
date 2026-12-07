@@ -430,13 +430,13 @@ test('the store holds the refusal document only once a Ticket was refused, and a
   let { time } = await h.start();
   await time.sleeping();
   await h.stop();
-  assert.deepEqual(await refusalDocument(h.storagePath), { document: undefined, problems: [], format: 6 });
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: undefined, problems: [], format: 7 });
   remote.issues = [remoteIssue(1), remoteIssue(2)];
   remote.pulls = { 2: [foreignPull(41)] };
   ({ time } = await h.start());
   await time.sleeping();
   await h.stop();
-  assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '1': 1 } }, problems: [], format: 6 });
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '1': 1 } }, problems: [], format: 7 });
 });
 
 /** The posts of Notices the Control sent to the Ticket, and what the refusal says of its Notice. */

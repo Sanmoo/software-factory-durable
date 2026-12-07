@@ -1,5 +1,11 @@
-import { ticketKey, type DependencyObservation, type DependencyObservationProblem, type ObservedDependency } from '../contracts/index.js';
-import type { DependencyGraphObservation, DependencyNode } from './tracker-types.js';
+import {
+  ticketKey,
+  type DependencyAccess,
+  type DependencyObservation,
+  type DependencyObservationProblem,
+  type ObservedDependency,
+} from '../contracts/index.js';
+import type { DependencyGraphObservation, DependencyNode, DependencyPrincipal } from './tracker-types.js';
 
 // The pure mapping of GitHub's reachable blocked_by graph to the neutral observation of a Ticket's direct Dependencies: the graph, its
 // cycles and its unread edges stay here, as problems. No request.
@@ -47,6 +53,16 @@ const unreadTargets = (all: readonly DependencyNode[], nodes: ReadonlyMap<number
       })),
   );
 
+/** A read's GitHub App installation and repository scope as the text the operator reads; no GitHub field crosses the observation. */
+const accessOf = (principal: DependencyPrincipal): DependencyAccess => ({
+  label: principal.repository,
+  description:
+    `GitHub App installation ${principal.installationId}, ${principal.role} repository (id ${principal.repositoryId ?? 'not read'}); ` +
+    `token-free ${principal.purpose} grant: ${Object.entries(principal.permissions)
+      .map(([name, level]) => `${name} ${level}`)
+      .join(', ')}.`,
+});
+
 /**
  * The direct Dependencies of the graph's root, valid only with the WHOLE reachable graph: any read problem, an unread root or edge target
  * makes it incomplete, and a cycle anywhere is the developer's to remove; each is a problem of the observation.
@@ -76,7 +92,7 @@ export function githubDependencyObservation(graph: DependencyGraphObservation): 
     completeness: incomplete ? 'incomplete' : 'complete',
     dependencies: direct,
     problems,
-    principals: graph.principals,
+    access: graph.principals.map(accessOf),
     limitations: graph.limitations,
   };
 }

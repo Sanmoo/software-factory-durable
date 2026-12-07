@@ -58,7 +58,7 @@ function facts(overrides: Partial<ReadinessFacts> = {}): ReadinessFacts {
         source: 'github-rest',
         observedAt: at,
         evaluatedAt: at,
-        principals: [],
+        access: [],
         completeness: 'complete',
         conclusion: 'satisfied',
         blockers: [],

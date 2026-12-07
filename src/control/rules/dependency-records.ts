@@ -1,5 +1,7 @@
-// Pure rewrite of a recorded Dependency evaluation into its current record, for the storage migration factory-storage-5-to-6. No I/O.
+// Pure rewrites of a recorded Dependency evaluation into its current record, for the storage migrations factory-storage-5-to-6 and
+// factory-storage-6-to-7. No I/O.
 import { ticketKey } from '../../contracts/index.js';
+import type { DependencyAccess } from '../../contracts/index.js';
 import type { DependencyEvaluation } from '../types.js';
 import type { BlockerView, DependencyReason, StackBase } from './dependencies.js';
 
@@ -100,4 +102,33 @@ export function workOneToTwo<T extends { work?: unknown }>(value: T): T {
   const latest = work?.dependencies?.latest;
   if (!work || !latest) return value;
   return { ...value, work: { ...work, dependencies: { ...work.dependencies, latest: currentDependencyEvaluation(latest, work.ticket) } } };
+}
+
+/** A GitHub App installation/repository scope as a release before format 7 recorded it with the evaluation. */
+type RecordedPrincipal = {
+  installationId: number;
+  repository: string;
+  repositoryId: number | null;
+  role: string;
+  purpose: string;
+  permissions: Record<string, string>;
+};
+/** The text the GitHub adapter writes for the same read, so a rewritten record reads like one written after it. */
+const accessOf = (principal: RecordedPrincipal): DependencyAccess => ({
+  label: principal.repository,
+  description:
+    `GitHub App installation ${principal.installationId}, ${principal.role} repository (id ${principal.repositoryId ?? 'not read'}); ` +
+    `token-free ${principal.purpose} grant: ${Object.entries(principal.permissions)
+      .map(([name, level]) => `${name} ${level}`)
+      .join(', ')}.`,
+});
+
+/** `factory.work` v2 → v3 (factory-storage-6-to-7): GitHub's principals of its latest Dependency evaluation become neutral access text. */
+export function workTwoToThree<T extends { work?: unknown }>(value: T): T {
+  const work = value.work as { dependencies?: { latest: Recorded | null } | null } | null | undefined;
+  const latest = work?.dependencies?.latest;
+  if (!work || !latest || !('principals' in latest)) return value;
+  const { principals, ...rest } = latest;
+  const access = (principals as RecordedPrincipal[]).map(accessOf);
+  return { ...value, work: { ...work, dependencies: { ...work.dependencies, latest: { ...rest, access } } } };
 }

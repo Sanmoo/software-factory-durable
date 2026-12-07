@@ -9,7 +9,8 @@ import type { WorkView } from '../../src/control/types.js';
 import { storageWithPendingQuestion, storedBytesExceptInstallation, storedDocuments, writeFormatFive } from './upgrade-fixture.js';
 
 // Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 5, its Works carrying a Dependency evaluation recorded
-// before the neutral observation (the whole GitHub graph, the Base by issue number); the explicit factory-storage-5-to-6 migration runs on it.
+// before the neutral observation (the whole GitHub graph, the Base by issue number); the explicit factory-storage-5-to-6 migration runs on it,
+// followed by factory-storage-6-to-7 into the current format.
 const directory = () => mkdtemp(join(tmpdir(), 'factory-format6-'));
 const storage = (inspection: StorageInspection) => {
   assert.equal(inspection.kind, 'storage');
@@ -73,17 +74,18 @@ test('factory-storage-5-to-6 rewrites every Work with its Dependency evaluation 
     previousRelease: 'adapters-1',
     expectedDigest: before.preserved!.digest,
   });
-  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-5-to-6']);
+  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-5-to-6,factory-storage-6-to-7']);
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [6, 'ready', [], { count: 2, versions: { 2: 2 } }]);
+  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [7, 'ready', [], { count: 2, versions: { 3: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work']), bytes, 'Questions, receipts and the Ticket index as stored');
 
-  const { cycles: _cycles, shared: _shared, ...kept } = graphEvaluation;
+  const { cycles: _cycles, shared: _shared, principals: _principals, ...kept } = graphEvaluation;
   const works = (await storedDocuments(path)).filter(item => item.kind === 'factory.work').map(item => item.value.work as WorkView);
   for (const work of works)
     assert.deepEqual(work.dependencies!.latest, {
       ...kept,
+      access: [],
       blockers: [
         {
           ticket: 'github:repository:3:issue:7001',

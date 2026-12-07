@@ -1,12 +1,6 @@
 // Common tracker contract and GitHub tracker types, re-exported by the module's index (Jira's own types are in jira-types.ts).
-import type { AccessDiagnostic, DependencyObservation, DependencyPrincipal, GitHubScope } from '../contracts/index.js';
-export type {
-  DependencyObservation,
-  DependencyObservationProblem,
-  DependencyPrincipal,
-  DependencyProblemCause,
-  ObservedDependency,
-} from '../contracts/index.js';
+import type { AccessDiagnostic, DependencyObservation, GitHubScope } from '../contracts/index.js';
+export type { DependencyAccess, DependencyObservation, DependencyObservationProblem, DependencyProblemCause, ObservedDependency } from '../contracts/index.js';
 import type { TokenRevocation } from '../platform/github/index.js';
 import type {
   JiraAccessDiagnostic,
@@ -92,6 +86,15 @@ export type DependencyNode = {
   access: 'read' | 'edge-only';
   repositoryRole: 'executable' | 'dependency-only' | 'not-configured';
   blockedBy: number[] | null;
+};
+/** GitHub App installation/repository scope of each read of the graph (purpose, permissions); never a token. The observation carries it as text. */
+export type DependencyPrincipal = {
+  installationId: number;
+  repository: string;
+  repositoryId: number | null;
+  role: 'executable' | 'dependency-only';
+  purpose: 'dependency-read';
+  permissions: Readonly<Record<string, 'read'>>;
 };
 export type DependencyProblem = { code: string; issueId?: number; repository?: string; observedCode?: string; waitSeconds?: number; nextStep: string };
 /**

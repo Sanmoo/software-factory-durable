@@ -26,7 +26,7 @@ const evaluation = (attemptId: string, conclusion: DependencyEvaluation['conclus
   source: 'github-rest',
   observedAt: new Date().toISOString(),
   evaluatedAt: new Date().toISOString(),
-  principals: [],
+  access: [],
   completeness: 'complete',
   conclusion,
   blockers: [],

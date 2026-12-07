@@ -32,7 +32,7 @@ const unreadObservation = (ticket: TicketRef, observedCode: string, nextStep: st
   observedAt: new Date().toISOString(),
   completeness: 'incomplete',
   dependencies: [],
-  principals: [],
+  access: [],
   limitations: [],
   problems: [{ code: 'DEPENDENCY_READ_UNAVAILABLE', cause: 'read', url: ticket.url, observedCode, nextStep }],
 });
@@ -72,7 +72,7 @@ export async function evaluateWorkDependencies(
       source: observation.source,
       observedAt: observation.observedAt,
       evaluatedAt: new Date().toISOString(),
-      principals: observation.principals,
+      access: observation.access,
       completeness: result.completeness,
       conclusion: result.conclusion,
       blockers: result.blockers,
