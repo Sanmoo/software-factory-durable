@@ -256,7 +256,6 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     });
     return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
-  /** The push activity of one ref (`refs/heads/x`): its newest page only, 100 entries; a full page = truncated (a busy trunk has more). */
   /**
    * The push activity of the FIRST known branch (`preserve` or `activity`) and, with `preserve`, the comparison of each preserved tip and
    * every tip that activity reports with the branch's present tip.
@@ -275,6 +274,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     for (const tip of preservedTips(correlation.preserve, activity, first.sha).slice(0, 16)) ancestry[tip] = await compare(repo, tip, first.sha);
     return { activity, ancestry };
   }
+  /** The push activity of one ref (`refs/heads/x`): its newest page only, 100 entries; a full page = truncated (a busy trunk has more). */
   async function activityOf(repo: GitHubScope, ref: string): Promise<BranchActivity> {
     const entry = z.object({
       before: z.string().regex(/^[0-9a-f]{40}$/),
