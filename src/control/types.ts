@@ -1596,6 +1596,8 @@ export type WorkClaim = {
   recordedAt: string;
   publication: WorkNotice['publication'];
 };
+/** The Claim shown as not published ("Reivindicação não publicada"): the operator resolves it, and it is not an Impediment. */
+export type UnpublishedClaimView = { code: string; owner: 'operator'; failures: number; nextStep: string };
 /** The correction under way (identity kept across its activations, charged once at its confirmed start). Ticket 22 fields are absent on
  * corrections opened before it (seams of ticket 19). */
 export type WorkCorrection = {
@@ -1972,6 +1974,8 @@ export type WorkView = {
   notices?: WorkNotice[];
   /** The Claim the Work's admission recorded for its Ticket (absent on Works admitted before Claims existed: none is owed). */
   claim?: WorkClaim | null;
+  /** Presentation only, derived on each read (never stored): the Claim the factory could not publish yet, while it retries. */
+  unpublishedClaim?: UnpublishedClaimView | null;
   /** A pending operational recovery (ticket 26 decides it); consumed by the start of the recovery Execution. */
   /** v2 ticket 07: absent until a preservation gate accepted (only on a sandbox without a persistent disk). */
   preservation?: PreservationView;
