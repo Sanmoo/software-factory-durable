@@ -22,7 +22,7 @@ async function diagnose(yaml: string) {
 test('doctor reads config.yaml: the effective settings with the Sandbox profile, or exit 2 for an unreadable file without echoing it', async () => {
   const referenced = configuration
     .replace('provider: example, model: builder-model', 'provider: example, model: builder-model, credentialFile: credentials/model.json')
-    .replace(lambdaEntry, lambdaEntry.replace('}', ', region: eu-west-1, maxBootSeconds: 1800}'));
+    .replace(lambdaEntry, lambdaEntry.replace('}', ', region: eu-west-1, maxBootSeconds: 3600}'));
   const { report } = await diagnose(referenced);
   assert.equal(report.configuration.valid, true);
   const effective = report.configuration.effective;
@@ -41,8 +41,8 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
         architecture: 'arm64',
         baselineMemoryMiB: 1024,
         additionalOsCapabilities: ['ALL'],
-        maxBootSeconds: 1800,
-        rotationMarginSeconds: 600,
+        maxBootSeconds: 3600,
+        rotationMarginSeconds: 1800,
         observationIntervalSeconds: 30,
       },
     },
