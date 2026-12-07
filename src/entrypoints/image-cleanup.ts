@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { readConfiguration } from './configuration.js';
-import { cleanupLambdaImages, type ImageCleanupResult, type LambdaServiceFactory } from '../sandbox/index.js';
+import { cleanupImages as cleanupAdapterImages, type ImageCleanupResult, type LambdaServiceFactory } from '../sandbox/index.js';
 
 /**
  * v2 ticket 15 (V2-33): `factory cleanup-images [<image name>] [--yes]`, the explicit cleanup of the installation's MicroVM images. It is
@@ -21,15 +21,19 @@ export async function cleanupImages(
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
   const { configuration } = await readConfiguration(canonicalRoot, options.lambdaService ? { lambdaService: options.lambdaService } : {});
   if (!configuration.valid) return { status: 'refused', code: 'CONFIGURATION_INVALID', root: canonicalRoot, images: [] };
-  const result = await cleanupLambdaImages({
-    root: canonicalRoot,
-    // Only the Lambda entry of the list keeps MicroVM images in an account.
-    configuration: configuration.effective.sandboxes.find(item => item.adapter === 'lambda')?.configuration,
-    image: options.image,
-    confirm: options.confirm,
-    ...(options.lambdaService ? { lambdaService: options.lambdaService } : {}),
-  });
-  // Only the Lambda adapter keeps images in an account; another adapter's environments are removed with their Works.
+  // Each configured adapter cleans the images it keeps; only the Lambda adapter keeps any (in its account).
+  // shortcut: the first adapter with images answers alone; merge the reports when a second adapter keeps images.
+  let result: ImageCleanupResult | null = null;
+  for (const entry of configuration.effective.sandboxes)
+    result ??= await cleanupAdapterImages({
+      adapter: entry.adapter,
+      root: canonicalRoot,
+      configuration: entry.configuration,
+      image: options.image,
+      confirm: options.confirm,
+      ...(options.lambdaService ? { lambdaService: options.lambdaService } : {}),
+    });
+  // An adapter without images has its environments removed with their Works.
   if (!result) return { status: 'refused', code: 'IMAGE_CLEANUP_NOT_APPLICABLE', root: canonicalRoot, images: [] };
   return { ...result, root: canonicalRoot };
 }

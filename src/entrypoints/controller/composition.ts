@@ -36,7 +36,7 @@ import {
   investigationEnvironmentRoot,
   inventoryRuntime,
   reconcileInterruptedCaches,
-  reconcileLambdaRuntime,
+  reconcileRuntime,
   removeFromEveryAdapter,
   retiredAdapterActivity,
   sandboxAdapters,
@@ -144,7 +144,7 @@ export type ProductionInput = {
  * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens: the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
  * left in preparation. ADR 0011: each configured adapter is inventoried by its own means and each environment names its adapter. The
  * Lambda adapter's MicroVMs come from its account, by the installation tag
- * (`reconcileLambdaRuntime`): what a boot record still holds is listed, so Control stops the survivors of Executions that are
+ * (`reconcileRuntime`): what a boot record still holds is listed, so Control stops the survivors of Executions that are
  * not alive; what it could not end or attribute is an unknown resource. An account that could not be listed makes THAT adapter's inventory
  * unknown (`unavailable`: its Slots stay closed); only when every adapter is unknown is the whole inventory (dispatch stays closed). An
  * adapter the configuration no longer lists refuses the start while a boot of it may run (`refused`); its stopped environments are orphans,
@@ -165,7 +165,7 @@ export async function composeRuntimeInventory(input: {
   const caches = await reconcileInterruptedCaches(input.root);
   const listed = await inventoryRuntime(input.root);
   const claudeCode = await endSurvivingClaudeCode(input.root);
-  const account = await lambdaInventory(input);
+  const account = await adapterInventory(input);
   if (account.unavailable.length === configured.length) return { runtimeInventory: 'unknown', unavailable: account.unavailable };
   return {
     runtimeInventory: {
@@ -189,24 +189,29 @@ async function retiredActivity(root: string, configured: readonly string[]) {
   return undefined;
 }
 
-/** The Lambda adapter's part of the inventory, by its account (none when the list has no Lambda adapter). */
-async function lambdaInventory(input: Parameters<typeof composeRuntimeInventory>[0]) {
-  const none = {
+/** Each configured adapter's part of the inventory, by its own means (for Lambda, its account). */
+async function adapterInventory(input: Parameters<typeof composeRuntimeInventory>[0]) {
+  const inventory = {
     environments: [] as RuntimeInventory['environments'],
     unknown: [] as string[],
     unavailable: [] as { adapter: string; code: string; detail: string }[],
   };
-  const entry = input.effective.sandboxes.find(item => item.adapter === 'lambda');
-  if (!entry) return none;
-  const account = await reconcileLambdaRuntime({
-    root: input.root,
-    configuration: entry.configuration,
-    ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
-    ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
-  });
-  if (account.status === 'unavailable') return { ...none, unavailable: [{ adapter: 'lambda', code: account.code, detail: account.detail }] };
-  if (account.status !== 'reconciled') return none;
-  return { ...none, environments: account.environments.map(item => ({ ...item, adapter: 'lambda' })), unknown: account.unknown };
+  for (const entry of input.effective.sandboxes) {
+    const adapter = sandboxAdapters.find(item => item === entry.adapter);
+    if (!adapter) continue;
+    const reconciled = await reconcileRuntime({
+      adapter,
+      root: input.root,
+      configuration: entry.configuration,
+      ...(input.lambda?.service ? { lambdaService: input.lambda.service } : {}),
+      ...(input.lambda?.clock ? { lambdaBootClock: input.lambda.clock } : {}),
+    });
+    if (reconciled.status === 'unavailable') inventory.unavailable.push({ adapter, code: reconciled.code, detail: reconciled.detail });
+    if (reconciled.status !== 'reconciled') continue;
+    inventory.environments.push(...reconciled.environments.map(item => ({ ...item, adapter })));
+    inventory.unknown.push(...reconciled.unknown);
+  }
+  return inventory;
 }
 
 /**

@@ -135,9 +135,19 @@ export function sessionPublicKey(privateKey: string): string | null {
   }
 }
 
+/** How an adapter issues the token its ingress asks of a connection (`null`: none was issued) and how long one stays valid. */
+export type IngressToken = { issue(): Promise<string | null>; validMs: number };
 /** The service allows at most 60 minutes; an open connection outlives its token, so the token only matters when a connection OPENS. */
 const tokenMinutes = 60;
 const tokenRenewalMarginMs = 5 * 60_000;
+/** The Lambda ingress token: the service's token of the bridge port of one MicroVM. */
+export const lambdaIngressToken = (service: LambdaService, microvmId: string): IngressToken => ({
+  validMs: tokenMinutes * 60_000,
+  async issue() {
+    const issued = await service.createAuthToken({ microvmId, port: guestSshPort, expirationMinutes: tokenMinutes });
+    return issued.ok ? issued.value.token : null;
+  },
+});
 
 export type LambdaChannel = {
   /** Runs one fixed program in the guest as the bound user. `signal` closes the connection of THIS program only (its end is then `lost`). */
@@ -148,22 +158,20 @@ export type LambdaChannel = {
 
 /**
  * The adapter's channel to one boot: every program runs over a connection that accepts only the pinned host key, authenticated by the
- * boot's session key, with keepalive. Ingress tokens are issued by the host as connections need them (a boot outlives a token) and are
+ * boot's session key, with keepalive. Ingress tokens are issued by the host, through the adapter's `ingressToken`, as connections need them (a boot outlives a token) and are
  * never recorded.
  */
 export function openChannel({
-  service,
+  ingressToken,
   transport,
-  microvmId,
   endpoint,
   identityFile,
   hostKey,
   now,
   user = 'builder',
 }: {
-  service: LambdaService;
+  ingressToken: IngressToken;
   transport: GuestTransport;
-  microvmId: string;
   endpoint: string;
   identityFile: string;
   hostKey: string;
@@ -174,9 +182,9 @@ export function openChannel({
   let closed = false;
   const open = new Set<AbortController>();
   const issue = async () => {
-    const issued = await service.createAuthToken({ microvmId, port: guestSshPort, expirationMinutes: tokenMinutes });
-    if (!issued.ok) return null;
-    token = { value: issued.value.token, renewAt: now() + tokenMinutes * 60_000 - tokenRenewalMarginMs };
+    const issued = await ingressToken.issue();
+    if (issued === null) return null;
+    token = { value: issued, renewAt: now() + ingressToken.validMs - tokenRenewalMarginMs };
     return token;
   };
   return {
