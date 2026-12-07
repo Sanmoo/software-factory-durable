@@ -15,7 +15,14 @@ import type {
 } from '../types.js';
 import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type PublicationFacts } from '../rules/admission.js';
 import { newCycleRefusalSteps, type NewCycleRefusalCode } from '../rules/new-cycle.js';
-import { evaluateDependencies, type DependencyConclusion, type OwnCycleFacts, type StackBase, type StackDependencies } from '../rules/dependencies.js';
+import {
+  evaluateDependencies,
+  startBranch,
+  type DependencyConclusion,
+  type OwnCycleFacts,
+  type StackBase,
+  type StackDependencies,
+} from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import { environmentCommit } from '../rules/environment.js';
 import { readEnvironmentAt } from './environment-read.js';
@@ -141,7 +148,8 @@ function unavailableSignals(
 type JiraTracker = NonNullable<NonNullable<AccessDependencies['trackers']>['jira']>;
 
 /** A pending Work as polling reads it: its Ticket, its declaration and what says on which base its next checkout is built. */
-type PendingWork = { work_id: string; ticket: TicketRef; environment?: WorkEnvironment | undefined } & Parameters<typeof environmentCommit>[0];
+type PendingWork = { work_id: string; ticket: TicketRef; environment?: WorkEnvironment | undefined } & Parameters<typeof environmentCommit>[0] &
+  Parameters<typeof startBranch>[0];
 
 /**
  * Single sequential polling loop in the existing owner (no scheduler/broker). Each cycle visits due repositories one at a time, so
@@ -327,15 +335,15 @@ export function createPoller(deps: {
   }
 
   /**
-   * ONE read of the environment declaration per configured repository and commit (null: the base tip) per round, shared by the Works
-   * admitted and re-evaluated in that round.
+   * ONE read of the environment declaration per configured repository and commit (null: the tip of `base`, the trunk unless a Stacked
+   * Work starts over its Base's branch) per round, shared by the Works admitted and re-evaluated in that round.
    */
   const environmentReads = new Map<string, Promise<EnvironmentDeclarationObservation>>();
-  const readEnvironment = (configured: ConfiguredRepository, attemptId: string, commit: string | null = null) => {
-    const key = `${attemptId}:${configured.repository.toLowerCase()}:${commit ?? 'tip'}`;
+  const readEnvironment = (configured: ConfiguredRepository, attemptId: string, commit: string | null = null, base = configured.base) => {
+    const key = `${attemptId}:${configured.repository.toLowerCase()}:${commit ?? `tip:${base}`}`;
     let read = environmentReads.get(key);
     if (!read) {
-      read = readEnvironmentAt(repository, configured, commit);
+      read = readEnvironmentAt(repository, configured, commit, base);
       for (const old of environmentReads.keys()) if (!old.startsWith(`${attemptId}:`)) environmentReads.delete(old);
       environmentReads.set(key, read);
     }
@@ -415,7 +423,7 @@ export function createPoller(deps: {
     const current = work.environment;
     if (!configured || !deps.recordEnvironment || !current || (current.state === 'pinned' && current.pin.commit === commit))
       return { waitSeconds: undefined, failed: false };
-    const observation = await readEnvironment(configured, attemptId, commit);
+    const observation = await readEnvironment(configured, attemptId, commit, startBranch(work));
     await deps.recordEnvironment(work.work_id, observation);
     if (observation.kind !== 'unavailable') return { waitSeconds: undefined, failed: false };
     return { waitSeconds: observation.waitSeconds, failed: transient.has(observation.code) };

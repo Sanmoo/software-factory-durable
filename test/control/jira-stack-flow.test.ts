@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { observedPull, seedReady } from './readiness-seed.js';
+import { head, observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
 import { githubDoubles, manualClock, scope, setPullState, unstack, type Remote } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, relabel, type JiraRemote } from './jira-doubles.js';
@@ -69,9 +69,14 @@ async function harness(
 }
 
 /** PAG-1 admitted and published with its own pull request #7, ready for human review; PAG-2 blocked by PAG-1 (not in Done). */
-async function withReadyCard(t: { after(fn: () => Promise<void>): void }, configured: typeof scope & { stackedPullRequests?: boolean }, execution?: boolean) {
+async function withReadyCard(
+  t: { after(fn: () => Promise<void>): void },
+  configured: typeof scope & { stackedPullRequests?: boolean },
+  execution?: boolean | ((remote: Remote) => AdapterExecutionPorts),
+  remote?: Remote,
+) {
   const jira: JiraRemote = { cards: [card('70001', 'PAG-1'), card('70002', 'PAG-2', { links: [blockedBy('911', '70001', 'PAG-1')] })] };
-  const h = await harness(t, jira, configured, execution ? remote => executionDoubles(remote, []).ports : undefined);
+  const h = await harness(t, jira, configured, execution === true ? remote => executionDoubles(remote, []).ports : execution || undefined, remote);
   await h.start();
   const first = await h.byKey();
   const waiting = first['PAG-2']!.dependencies.latest!;
@@ -109,11 +114,27 @@ test('with stackedPullRequests on, a Card blocked by a Card whose Work is ready 
   assert.ok(reads.length && reads.every(repository => repository === scope.repository), 'GitHub offers native stacks in the destination');
 });
 
-test('a stacked Card starts its Execution over the branch of its Base', async t => {
-  const { h } = await withReadyCard(t, { ...scope, stackedPullRequests: true }, true);
+test("a stacked Card starts its Execution at the head of its Base's pull request, ahead of the trunk: the checkout, the clone and the pin", async t => {
+  // The Base's pull request #7 is ready at `head`, which the trunk (`b`*40) does not contain.
+  const remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() }, refs: { 'factory/3-abcdef12': head } };
+  let execution: ReturnType<typeof executionDoubles> | undefined;
+  const { h } = await withReadyCard(t, { ...scope, stackedPullRequests: true }, world => (execution = executionDoubles(world, [])).ports, remote);
   for (let round = 0; round < 3 && !(await h.byKey())['PAG-2']?.execution; round++) await h.cycle();
   const work = (await h.byKey())['PAG-2']!;
   assert.deepEqual([work.execution?.request.base, work.dependencies.latest?.stackedOn?.label], ['factory/3-abcdef12', 'PAG-1']);
+  // The boot of this Work's Execution, and the preparation of its guest right before it.
+  const calls = execution!.calls;
+  const started = calls.findIndex(call => call.kind === 'start' && (call.detail as { branch?: string } | null)?.branch === work.execution?.request.branch);
+  const prepared = calls.slice(0, started).findLast(call => call.kind === 'prepare');
+  assert.deepEqual(
+    {
+      baseCommit: work.execution?.request.baseCommit,
+      pin: (prepared?.detail as { commit: string } | undefined)?.commit,
+      clone: (calls[started]?.detail as { commit: string } | undefined)?.commit,
+    },
+    { baseCommit: head, pin: head, clone: head },
+    "the checkout is built at the Base's head, and its declaration read there",
+  );
 });
 
 test('with stackedPullRequests off, a Card blocked by a Card whose Work is ready waits for its blocker, never stacked', async t => {

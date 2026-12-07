@@ -2180,17 +2180,22 @@ export function createDispatcher(deps: {
 
   /**
    * The declaration an Execution prepares its guest from, read again before every preparation at the base its checkout is built on
-   * (`environmentCommit`) and recorded on the Work, so that the declaration and the checkout never differ. A legacy Work keeps its generic
+   * (`environmentCommit`; null: the tip of the Execution's base branch, a Stacked Work's Base branch included) and recorded on the Work, so that the declaration and the checkout never differ. A legacy Work keeps its generic
    * guest (null). A declaration that is unread, missing or invalid releases the Execution before its start: the one pinned before is never
    * used instead, and the impediment recorded with it keeps the Work from starting until polling reads a valid one.
    */
-  async function executionEnvironment(work: WorkRecord, executionId: string, configured: ConfiguredRepository): Promise<PinnedEnvironment | null | 'released'> {
+  async function executionEnvironment(
+    work: WorkRecord,
+    executionId: string,
+    configured: ConfiguredRepository,
+    base: string,
+  ): Promise<PinnedEnvironment | null | 'released'> {
     if (!work.environment) return null;
     const commit = environmentCommit(work);
     const pinned = work.environment.state === 'pinned' ? work.environment.pin : null;
     // A Recovery or resumption that continues the base its pinned declaration was read at has nothing new to read.
     if (pinned?.commit === commit) return pinned;
-    const observation = await readEnvironmentAt(deps.access.repository, configured, commit);
+    const observation = await readEnvironmentAt(deps.access.repository, configured, commit, base);
     const recorded = observation.kind === 'unavailable' ? null : await recordEnvironment(session, work.work_id, observation, 'controller-dispatch');
     if (recorded?.environment?.state === 'pinned') return recorded.environment.pin;
     const reasons = [observation.kind === 'unavailable' ? observation.code : 'ENVIRONMENT_NOT_PINNED'];
@@ -2919,7 +2924,7 @@ export function createDispatcher(deps: {
       checkStop();
       // Ticket 50: an operator remedy accepted with a retry (recreate the divergent artifact seeds) is applied by THIS preparation only.
       const remedy = work.startRemedy ?? null;
-      const pinned = await executionEnvironment(work, executionId, configured);
+      const pinned = await executionEnvironment(work, executionId, configured, execution.request.base);
       if (pinned === 'released') return;
       const environmentRetry = work.environmentRetry ?? null;
       const prepared = await ports.sandbox.prepare({
