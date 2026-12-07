@@ -251,13 +251,13 @@ const olderWork = (value: JsonObject): JsonObject => {
 };
 /**
  * A Work as a format before 7 writes it: its Dependency evaluation carries GitHub's principals, the read of the doubled tracker
- * (`dependencyPrincipal`) for each access the adapter wrote.
+ * (`dependencyPrincipal`) for each access the adapter wrote. A record that already carries principals (an older source) is kept.
  */
 const withPrincipals = (value: JsonObject): JsonObject => {
   const work = value.work as JsonObject | null;
   const dependencies = work?.dependencies as JsonObject | null | undefined;
   const latest = dependencies?.latest as JsonObject | null | undefined;
-  if (!work || !dependencies || !latest) return value;
+  if (!work || !dependencies || !latest || !('access' in latest)) return value;
   const { access, ...rest } = latest;
   const principals = (access as JsonObject[]).map(() => dependencyPrincipal);
   return { ...value, work: { ...work, dependencies: { ...dependencies, latest: { ...rest, principals } } } } as JsonObject;
