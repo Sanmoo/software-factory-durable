@@ -101,7 +101,18 @@ import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
 import { queueOrder } from '../rules/repair.js';
 import { unpublishedClaim } from '../rules/claims.js';
-import { chainOf, compactWork, executionsOf, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
+import {
+  chainOf,
+  compactWork,
+  executionsOf,
+  fitPage,
+  heldExecutionOf,
+  heldExecutions,
+  inspectionLimits,
+  listSummary,
+  page,
+  phaseOf,
+} from '../rules/inspection.js';
 import { inspectHistory, inspectLog, inspectLogs, inspectUsage, viewBudgetBytes } from './inspection.js';
 
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -1087,13 +1098,14 @@ export async function openControl(input: {
         if (query.cursor === undefined && query.limit === undefined) return { ...view, works: await listed(works) };
         const paged = page(works, works.length, { cursor: query.cursor, limit: query.limit });
         const presented = await listed(paged.items);
-        const fitted = fitPage(
-          presented,
-          paged.page,
-          items => Buffer.byteLength(JSON.stringify(items)),
-          viewBudgetBytes - Buffer.byteLength(JSON.stringify(view)),
-          compactWork,
-        );
+        const size = (items: unknown[]) => Buffer.byteLength(JSON.stringify(items));
+        const budget = viewBudgetBytes - size([view]);
+        // #567: a Work that alone outgrew the frame is listed compacted; if even that does not fit, as its bounded summary, so a page always answers.
+        const trim = (work: (typeof presented)[number]) => {
+          const compact = compactWork(work);
+          return size([compact]) <= budget ? compact : { ...listSummary(work), phase: work.phase, heldExecution: work.heldExecution };
+        };
+        const fitted = fitPage(presented, paged.page, size, budget, trim);
         return { ...view, works: fitted.items, page: fitted.page };
       }
       const polling = pollingView();

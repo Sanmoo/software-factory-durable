@@ -2376,7 +2376,24 @@ export type ScopeUpdateView = {
 export type SlotsView = { capacity: number; held: number; adapters: { adapter: string; capacity: number; held: number }[] };
 /** An Execution with a hold that still occupies its Slot, since its cessation is not confirmed. */
 export type HeldExecutionView = { work_id: string; executionId: string; code: string; since: string; nextStep: string };
-export type ListView = {
+/**
+ * #567: the bounded form of a Work too large for one `list` frame: its size never grows with the Work's history, Questions or rounds (the
+ * detail is in `show`/`history`, which `omitted` names). A full WorkView satisfies it, so the Painel reads both with the same rules.
+ */
+export type ListWorkSummary = Pick<
+  WorkView,
+  'work_id' | 'cycle' | 'predecessor' | 'ticket' | 'repository' | 'result' | 'queue' | 'dispatch' | 'branch' | 'pullRequest' | 'pendingRecovery'
+> & {
+  impediments: Pick<Impediment, 'code' | 'nextStep'>[];
+  execution: (Pick<ExecutionView, 'executionId' | 'state'> & { dispatch: Pick<ExecutionView['dispatch'], 'phase'> }) | null;
+  dependencies: { latest: Pick<DependencyEvaluation, 'conclusion' | 'stackedOn'> | null };
+  readiness?: { internal: ReadinessView['internal']; flag: Pick<ReadinessView['flag'], 'observed'> } | null;
+  stack?: Pick<NonNullable<WorkView['stack']>, 'ticket'> | null;
+  bootDeferral?: Pick<NonNullable<WorkView['bootDeferral']>, 'code'> | null;
+  omitted?: { nextStep: string };
+};
+/** `Work`: the full WorkView; on a page over the socket, a Work too large for the frame may come as its ListWorkSummary. */
+export type ListView<Work = WorkView> = {
   kind: 'list';
   paused: boolean;
   dispatch: 'closed' | 'open';
@@ -2384,7 +2401,7 @@ export type ListView = {
   slots: SlotsView;
   queues: { normal: string[]; repair: string[] };
   /** Each Work with its phase, computed by the same rule as `show`'s chain, and its held Execution. */
-  works: (WorkView & { phase: ChainView['phase']; heldExecution: HeldExecutionView | null })[];
+  works: (Work & { phase: ChainView['phase']; heldExecution: HeldExecutionView | null })[];
   selection: Selection;
   polling: PollingView;
   limitations: string[];
@@ -2489,6 +2506,7 @@ export interface Control {
     | { kind: 'request'; receipt: ControlReceipt | null }
     | AccessView
     | ListView
+    | ListView<ListWorkSummary>
     | ShowView
     | QuestionQueryView
     | TriageRequestsView

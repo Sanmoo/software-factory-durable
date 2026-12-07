@@ -87,24 +87,29 @@ export async function answerInspection(control: Pick<Control, 'inspect'>, payloa
   }
   // A view that still cannot fit one frame is a stable refusal naming a PAGED command (never the same one), not a lost connection.
   if (Buffer.byteLength(JSON.stringify(result)) > maxFrameBytes - 1024) {
-    const work = 'work_id' in query ? query.work_id : '<work>';
-    const nextStep =
-      query.kind === 'list'
-        ? 'factory list --limit 1 (then follow page.nextCursor)'
-        : query.kind === 'show'
-          ? `factory show ${work} --limit 1, factory history ${work} --limit 10`
-          : query.kind === 'history'
-            ? `factory history ${work} --limit 1`
-            : query.kind === 'logs'
-              ? `factory logs ${work} --limit 1`
-              : query.kind === 'usage'
-                ? query.work_id
-                  ? `factory history ${work} --limit 10`
-                  : 'factory usage <work> for one Work'
-                : 'factory list --limit 1, factory show <work> --limit 1';
-    return { kind: 'error', payload: { ...inspectionErrors.VIEW_TOO_LARGE, nextStep } };
+    return { kind: 'error', payload: { ...inspectionErrors.VIEW_TOO_LARGE, nextStep: tooLargeNextStep(query) } };
   }
   return { kind: 'view', payload: result };
+}
+
+/** The narrower command for a view too large for one frame; #567: a page of one is sent to another view, never told to repeat itself. */
+function tooLargeNextStep(query: z.infer<typeof inspectionQuery>): string {
+  const work = 'work_id' in query && query.work_id ? query.work_id : '<work>';
+  const paged: Partial<Record<string, string>> = {
+    list: 'factory list --limit 1 (then follow page.nextCursor)',
+    show: `factory show ${work} --limit 1, factory history ${work} --limit 10`,
+    history: `factory history ${work} --limit 1`,
+    logs: `factory logs ${work} --limit 1`,
+    usage: work === '<work>' ? 'factory usage <work> for one Work' : `factory history ${work} --limit 10`,
+  };
+  const narrower: Partial<Record<string, string>> = {
+    list: 'factory show <work> (one Work at a time)',
+    show: `factory history ${work} --limit 10`,
+    history: `factory show ${work}`,
+    logs: `factory show ${work}`,
+  };
+  const single = 'limit' in query && query.limit === 1;
+  return (single ? narrower[query.kind] : undefined) ?? paged[query.kind] ?? 'factory list --limit 1, factory show <work> --limit 1';
 }
 
 /**
