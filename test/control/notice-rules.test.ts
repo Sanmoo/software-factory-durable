@@ -339,6 +339,18 @@ test('a blocked recovery whose Execution facts name no failure is noticed by its
   assert.equal(notice!.key, 'RECOVERY_BLOCKED');
 });
 
+test("an operator's Notice names the admission label as the way to give up when the label is not known", () => {
+  const credential = blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic');
+  const [notice] = noticesDue(
+    work({
+      impediments: [credential],
+      execution: { blockedRequest: { code: 'ACTIVATE_CREDENTIAL_UNAVAILABLE' } },
+      authorization: { ...work().authorization, basis: { project: 'P' } } as never,
+    }),
+  );
+  assert.match(notice!.body, /\nThere is nothing to answer here\. Removing the admission label from this issue cancels the Work\.$/);
+});
+
 test('the label back on a delivered cycle is noticed too, naming the admission label when the label is not known', () => {
   const delivered = work({
     result: 'delivered',
