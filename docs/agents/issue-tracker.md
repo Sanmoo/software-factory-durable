@@ -64,6 +64,9 @@ quando começa a trabalhar nele, e não antes.
   (`issue_dependencies_summary.blocked_by` igual a zero) e sem assignee, na ordem do mapa.
 - **Reivindicar:** ver [Reivindicar uma issue](#reivindicar-uma-issue).
 - **Resolver:** comentar a resposta, fechar a issue e acrescentar ao Decisions so far do mapa uma síntese com link.
+- **Evidências:** a pesquisa, os achados e as fontes de um ticket ficam em comentários da própria issue (um
+  comentário longo pode ser dividido em vários). Não criar arquivo Markdown no repositório nem branch
+  `research/<nome>`, mesmo que a skill de Wayfinder ou de pesquisa peça.
 
 ## Arquivo anterior
 
