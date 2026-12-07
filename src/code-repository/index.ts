@@ -254,7 +254,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     });
     return read.ok ? read.value : { state: 'unknown', code: read.code };
   }
-  /** The push activity of one ref (`refs/heads/x`; bounded: 100 entries; more = truncated). */
+  /** The push activity of one ref (`refs/heads/x`): its newest page only, 100 entries; a full page = truncated (a busy trunk has more). */
   async function activityOf(repo: GitHubScope, ref: string): Promise<BranchActivity> {
     const entry = z.object({
       before: z.string().regex(/^[0-9a-f]{40}$/),
@@ -267,7 +267,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         .optional(),
     });
     const read = await options.github.read(repo, 'publication-read', async session => {
-      const parsed = z.array(entry).safeParse(await session.list(`/repos/${repo.repository}/activity?ref=${encodeURIComponent(ref)}`, { maxPages: 1 }));
+      const parsed = z.array(entry).safeParse(await session.get(`/repos/${repo.repository}/activity?ref=${encodeURIComponent(ref)}&per_page=100&page=1`));
       if (!parsed.success) throw new InvalidGitHubObservation();
       return parsed.data;
     });

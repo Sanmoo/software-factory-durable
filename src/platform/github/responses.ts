@@ -117,11 +117,14 @@ function sameListing(url: URL, current: URL, suffix: (pathname: string) => strin
   );
 }
 
-/** The same fixed query (each once, same value), nothing else besides a numeric page and 100 per page. */
-function samePaging(url: URL, current: URL) {
-  const fixed = [...current.searchParams.entries()].filter(([name]) => name !== 'page' && name !== 'per_page');
+/** The same fixed query (each once, same value), nothing else besides a numeric page, 100 per page and, on a listing GitHub pages by
+ * cursor, one `after` cursor. */
+function samePaging(url: URL, current: URL, cursor: boolean) {
+  const paging = cursor ? ['page', 'per_page', 'after'] : ['page', 'per_page'];
+  const fixed = [...current.searchParams.entries()].filter(([name]) => !paging.includes(name));
   return (
-    [...url.searchParams.keys()].every(name => ['page', 'per_page', ...fixed.map(([key]) => key)].includes(name)) &&
+    [...url.searchParams.keys()].every(name => [...paging, ...fixed.map(([key]) => key)].includes(name)) &&
+    url.searchParams.getAll('after').length <= 1 &&
     fixed.every(([key, value]) => url.searchParams.getAll(key).length === 1 && url.searchParams.get(key) === value) &&
     /^\d+$/.test(url.searchParams.get('page') ?? '') &&
     url.searchParams.get('per_page') === '100'
@@ -145,7 +148,8 @@ export function nextPage(link: string | undefined, endpoint: string, repository:
     const parsed = /^\s*<([^>]+)>;\s*rel="(next|prev|first|last)"\s*$/.exec(entry);
     if (!parsed) throw new AccessFailure('INVALID_PAGINATION');
     const url = new URL(parsed[1]!);
-    if (!sameListing(url, current, suffix) || !samePaging(url, current) || (parsed[2] === 'next' && next)) throw new AccessFailure('INVALID_PAGINATION');
+    if (!sameListing(url, current, suffix) || !samePaging(url, current, suffix(current.pathname) === '/activity') || (parsed[2] === 'next' && next))
+      throw new AccessFailure('INVALID_PAGINATION');
     if (parsed[2] === 'next') next = url.pathname + url.search;
   }
   return next;

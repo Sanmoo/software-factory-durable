@@ -99,6 +99,28 @@ test('pagination follows only a next page of the same repository listing on api.
     '<https://api.github.com/repos/acme/project/issues?page=2>; rel=next',
   ])
     assert.equal(failure(() => nextPage(refused, endpoint, 'acme/project', 3)).code, 'INVALID_PAGINATION', refused);
+  assert.equal(
+    failure(() =>
+      nextPage(link('https://api.github.com/repos/acme/project/issues?state=open&labels=ready&per_page=100&page=1&after=Y3Vy'), endpoint, 'acme/project', 3),
+    ).code,
+    'INVALID_PAGINATION',
+    'a cursor is refused on a page-numbered listing',
+  );
+});
+
+test('the push activity listing pages by cursor: its next page keeps the fixed query and adds only the cursor', () => {
+  const endpoint = '/repos/acme/project/activity?ref=refs%2Fheads%2Fmain&per_page=100&page=1';
+  const link = (query: string) => `<https://api.github.com/repositories/3/activity?${query}>; rel="next"`;
+  assert.equal(
+    nextPage(link('ref=refs%2Fheads%2Fmain&per_page=100&page=1&after=Y3Vy'), endpoint, 'acme/project', 3),
+    '/repositories/3/activity?ref=refs%2Fheads%2Fmain&per_page=100&page=1&after=Y3Vy',
+  );
+  for (const refused of [
+    'ref=refs%2Fheads%2Fother&per_page=100&page=1&after=Y3Vy',
+    'ref=refs%2Fheads%2Fmain&per_page=100&page=1&after=a&after=b',
+    'ref=refs%2Fheads%2Fmain&per_page=100&page=1&before=Y3Vy',
+  ])
+    assert.equal(failure(() => nextPage(link(refused), endpoint, 'acme/project', 3)).code, 'INVALID_PAGINATION', refused);
 });
 
 const required = { metadata: 'read', issues: 'write' } as const;
