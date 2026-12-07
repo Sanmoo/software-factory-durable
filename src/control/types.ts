@@ -809,7 +809,7 @@ export type ExecutionView = {
   interruption?: { previousExecutionId: string; reason: 'OPERATIONAL_RECOVERY' | 'ADMINISTRATIVE_STOP' | 'BUDGET_CONTINUATION'; code: string } | null;
   /** Ticket 48: the Host's fingerprint of the Work's checkout when this Execution was prepared and, after a budget end, when its boot ceased,
    * with the progress decided from them (never from the model's claim). */
-  checkout?: { atStart: CheckoutFingerprint | null; atEnd?: CheckoutFingerprint | null; progress?: BudgetEndProgress | null; guestStop?: string | null };
+  checkout?: { atStart: CheckoutFingerprint | null; atEnd?: CheckoutFingerprint | null; progress?: BudgetEndProgress | null };
   /**
    * v2 ticket 06 (Operator decision 2a): without a persistent disk there is no checkout on the host to fingerprint. The tip of the Work
    * branch on `origin` as Control read it before the boot and, after a budget end, after the boot ceased; "progress" is that tip having

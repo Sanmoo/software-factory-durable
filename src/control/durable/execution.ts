@@ -1033,10 +1033,9 @@ export async function reconcileDurations(session: Session, live: (executionId: s
   return reconciled;
 }
 
-/** Ticket 48: what the Host observed when a Builder that ended its budget had ceased (its checkout fingerprint and how the guest stopped). */
+/** Ticket 48: what the Host observed when a Builder that ended its budget had ceased (its checkout fingerprint). */
 export type BudgetEndObservation = {
   atEnd: CheckoutFingerprint | null;
-  guestStop: string | null;
   /** v2 ticket 06 (decision 2a): the Work branch on `origin` after the boot ceased, when the sandbox keeps no disk; progress is then decided from `origin` alone. */
   origin?: OriginObservation;
 };
@@ -1061,19 +1060,18 @@ export async function releaseAfterCessation(
       const progress = budgetEnd.origin
         ? originProgress(execution.origin?.atStart ?? null, budgetEnd.origin)
         : budgetEndProgress(execution.checkout?.atStart ?? null, budgetEnd.atEnd);
-      execution.checkout = { atStart: execution.checkout?.atStart ?? null, atEnd: budgetEnd.atEnd, progress, guestStop: budgetEnd.guestStop };
+      execution.checkout = { atStart: execution.checkout?.atStart ?? null, atEnd: budgetEnd.atEnd, progress };
       document.work.history.push({
         at: new Date().toISOString(),
         event: 'budget-end-observed',
         origin: 'controller-budget',
         executionId,
-        detail: `${
-          progress.kind === 'progress'
-            ? `progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`
-            : progress.kind === 'none'
-              ? 'no-progress'
-              : `unknown:${progress.code}`
-        }; guest-stop ${budgetEnd.guestStop ?? 'not-recorded'}`.slice(0, 512),
+        detail: (progress.kind === 'progress'
+          ? `progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`
+          : progress.kind === 'none'
+            ? 'no-progress'
+            : `unknown:${progress.code}`
+        ).slice(0, 512),
       });
     }
     if (cessation !== 'confirmed') return 'kept' as const;

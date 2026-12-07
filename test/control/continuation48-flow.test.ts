@@ -97,12 +97,9 @@ test('ticket 48: a budget end WITH progress on origin is a continuation on its o
   const expected = { requests: 300, tools: 300, deadlineMs: 90 * 60_000 };
   assert.deepEqual(first.request.policies.builderBudget, expected);
   assert.deepEqual(h.invocations[0], { builderBudget: expected });
-  assert.deepEqual(
-    [first.end!.code, first.checkout!.progress, first.checkout!.guestStop],
-    ['WORKER_BUDGET_EXHAUSTED', { kind: 'progress', commits: true, checkout: false }, null],
-  );
+  assert.deepEqual([first.end!.code, first.checkout!.progress], ['WORKER_BUDGET_EXHAUSTED', { kind: 'progress', commits: true, checkout: false }]);
   assert.deepEqual(first.end!.session, budgetSession, 'the session the Builder left is recorded, so its usage is measured');
-  assert.ok(work.history.some(item => item.event === 'budget-end-observed' && /^progress:commits;/.test(item.detail)));
+  assert.ok(work.history.some(item => item.event === 'budget-end-observed' && /^progress:commits$/.test(item.detail)));
   await h.idle(2);
   work = await h.work();
   assert.deepEqual(
