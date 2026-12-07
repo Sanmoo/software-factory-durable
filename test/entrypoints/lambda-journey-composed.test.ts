@@ -75,7 +75,21 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   // Reviews of standards and spec, the finding and its treatment, verified by Control.
   assert.deepEqual(
     [execution.review!.verification!.status, execution.review!.verification!.treatments],
-    ['verified', [{ round: 1, role: 'spec', findingId: 'S1', outcome: 'fixed' }]],
+    [
+      'verified',
+      [
+        {
+          round: 1,
+          role: 'spec',
+          findingId: 'S1',
+          outcome: 'fixed',
+          basis: 'requirement',
+          summary: 'The page does not state its validation.',
+          justification: 'Added the validation line.',
+          divergences: [],
+        },
+      ],
+    ],
   );
   // The review identity was computed in the guest by the fixed host-run program, before and after each round.
   const guest = guests.guestOf(bootMicrovms(fake)[0]!.microvmId)!;

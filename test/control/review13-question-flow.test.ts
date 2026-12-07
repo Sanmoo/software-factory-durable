@@ -316,12 +316,18 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
   );
   const verification = resumed.execution!.review!.verification!;
   assert.deepEqual([verification.status, verification.reasons], ['verified', []]);
+  const declared = {
+    role: 'spec',
+    findingId: 'S1',
+    outcome: 'not-adopted',
+    basis: 'requirement',
+    summary: 'Missing section?',
+    justification: 'The operator answered that the Ticket does not require it.',
+    divergences: [],
+  };
   assert.deepEqual(
     verification.treatments,
-    [
-      ...(treatInherited ? [{ round: 1, role: 'spec', findingId: 'S1', outcome: 'not-adopted' }] : []),
-      { round: 2, role: 'spec', findingId: 'S1', outcome: 'not-adopted' },
-    ],
+    [...(treatInherited ? [{ ...declared, round: 1 }] : []), { ...declared, round: 2 }],
     'an untreated inherited finding is not owed (round 2 reviewed it again)',
   );
   assert.deepEqual(
