@@ -238,6 +238,23 @@ test('the owner of an inconclusive evaluation follows its causes: in doubt betwe
   }
 });
 
+test('a pending Dependency waits for nobody, unless an own blocker has no cycle memory: then the operator inspects it, still held', () => {
+  const owner = (...pending: string[]) =>
+    dependencyImpediments({ reasons: pending.map(code => ({ code, url: `u/${code}`, nextStep: 'p' })) }, 'now').map(item => [item.code, item.owner]);
+  for (const code of ['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN'])
+    assert.deepEqual(owner(code), [['DEPENDENCY_PENDING', 'none']], code);
+  assert.deepEqual(owner('OWN_CYCLE_MEMORY_MISSING'), [['DEPENDENCY_PENDING', 'operator']]);
+  assert.deepEqual(owner('EXTERNAL_BLOCKER_NOT_DONE', 'OWN_CYCLE_MEMORY_MISSING'), [['DEPENDENCY_PENDING', 'operator']], 'any reason without memory');
+  // From the evaluation: an own Done blocker whose cycle record and memory are gone.
+  const missing = evaluate(observe([dependency(2, true), dependency(3)]), { [key(2)]: { source: 'missing', work_id: 'w9' } });
+  assert.deepEqual(
+    dependencyImpediments(missing, 'now').map(item => [item.code, item.owner]),
+    [['DEPENDENCY_PENDING', 'operator']],
+  );
+  // A stacked Work is not held, so nobody is asked to inspect.
+  assert.deepEqual(dependencyImpediments({ ...missing, stackedOn: { work_id: 'w9', label: '#2', url: url(2), pullRequest: 1, branch: 'b' } }, 'now'), []);
+});
+
 test('every unsatisfied blocker code is a pending dependency and anything else is inconclusive, each named in its impediment', () => {
   assert.deepEqual([...dependencyImpedimentCodes], ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE']);
   const pendingCodes = ['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING'];
@@ -255,7 +272,7 @@ test('every unsatisfied blocker code is a pending dependency and anything else i
       code: 'DEPENDENCY_PENDING',
       scope: 'work',
       since: 'now',
-      owner: 'none',
+      owner: 'operator',
       nextStep: `Waiting for native blockers: ${pendingCodes.map(code => `u/${code} (${code})`).join(', ')}, blocker (EXTERNAL_BLOCKER_NOT_DONE). Polling re-evaluates; no second approval is needed.`,
     },
     {

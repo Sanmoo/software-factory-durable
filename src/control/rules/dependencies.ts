@@ -223,6 +223,8 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);
+/** A pending reason only the operator can clear: an own blocker without cycle memory still holds, and the controller state must be inspected. */
+const operatorPendingCodes = new Set(['OWN_CYCLE_MEMORY_MISSING']);
 
 const causeOwners: Record<DependencyProblemCause, ImpedimentOwner> = {
   'dependency-cycle': 'developer',
@@ -239,7 +241,10 @@ export function inconclusiveOwner(causes: readonly (DependencyProblemCause | und
   return owners.has('operator') ? 'operator' : owners.has('developer') ? 'developer' : 'none';
 }
 
-/** Work-scoped impediments derived from one evaluation; pending blockers and an inconclusive read coexist, neither hides the other. */
+/**
+ * Work-scoped impediments derived from one evaluation; pending blockers and an inconclusive read coexist, neither hides the other. A pending
+ * Dependency waits for nobody, unless one of its reasons is an own blocker without cycle memory: then it belongs to the operator.
+ */
 export function dependencyImpediments(
   result: Pick<DependencyConclusion, 'reasons' | 'stackedOn'>,
   since: string,
@@ -254,7 +259,7 @@ export function dependencyImpediments(
             code: 'DEPENDENCY_PENDING' as const,
             scope: 'work' as const,
             since,
-            owner: 'none' as const,
+            owner: pending.some(reason => operatorPendingCodes.has(reason.code)) ? ('operator' as const) : ('none' as const),
             nextStep: `Waiting for native blockers: ${pending.map(reason => `${reason.url ?? 'blocker'} (${reason.code})`).join(', ')}. Polling re-evaluates; no second approval is needed.`,
           },
         ]
