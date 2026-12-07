@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { sessionRef, app, executionDoubles, publishOwn, pushWip, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -15,11 +15,16 @@ import { untilHolds } from '../runner/budget.js';
 const main = 'b'.repeat(40),
   head = 'd'.repeat(40),
   wip = 'e'.repeat(40);
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: (guest: GuestWorkspace) => Script[]) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  scripts: (guest: GuestWorkspace) => Script[],
+  options: { clock?: AdapterExecutionPorts['clock'] } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-preservation-gate-'));
   const github = githubDoubles(remote);
   const queue: Script[] = [];
-  const execution = executionDoubles(remote, queue);
+  const execution = executionDoubles(remote, queue, options);
   queue.push(...scripts(execution.guest));
   const time = manualClock();
   let calendar = 0;
@@ -294,6 +299,63 @@ test('an unreachable remote is refused under its own reason, returned to the Bui
   );
   assert.equal(work.pendingRecovery?.reason, 'interrupted:PRESERVATION_GATE_REFUSED');
   assert.equal(h.kinds().filter(kind => kind === 'start').length, 1);
+});
+
+test("an origin GitHub's rate limit keeps Control from reading is waited out and read again: the commit on origin is accepted, never a loss", async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  // The Execution clock: the rate-limit window is recorded and ends at once (the limit passes after the second); the timeout never fires.
+  const sleeps: number[] = [];
+  const clock: AdapterExecutionPorts['clock'] = {
+    monotonic: () => 0,
+    sleep(ms, signal) {
+      if (ms !== 420000) return new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      sleeps.push(ms);
+      if (sleeps.length === 2) delete remote.publicationFailure;
+      return Promise.resolve();
+    },
+  };
+  const h = await harness(
+    t,
+    remote,
+    guest => [
+      ask(),
+      {
+        kind: 'publish',
+        // The Builder's push reaches origin, while GitHub's rate limit refuses the Factory's own reads of it.
+        publish: (target, activation) => {
+          pushWip(guest, wip)(target, activation);
+          target.publicationFailure = { code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 };
+        },
+        end: 'success',
+      },
+    ],
+    { clock },
+  );
+  h.guest.untracked = 1;
+  await h.settle('question ended', released);
+  const work = (await h.work())!;
+  const execution = work.execution!;
+  assert.deepEqual([execution.end?.outcome, execution.end?.code ?? null, execution.end?.cessation], ['question', null, 'confirmed']);
+  assert.deepEqual(sleeps, [420000, 420000], 'each wait is the window GitHub gave');
+  assert.deepEqual(
+    execution.preservationGate?.attempts.map(item => [item.outcome, item.code, item.commit ?? null]),
+    [
+      ['refused', 'WORKSPACE_UNTRACKED', null],
+      ['refused', 'REMOTE_UNCONFIRMED', null],
+      ['refused', 'REMOTE_UNCONFIRMED', null],
+      ['accepted', null, wip],
+    ],
+  );
+  assert.equal(
+    h.kinds().filter(kind => kind === 'activate').length,
+    2,
+    'only the dirty workspace went back to the Builder: a wait for GitHub is nothing to correct',
+  );
+  assert.deepEqual([work.losses ?? [], work.preservation?.commit], [[], wip]);
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['QUESTION_PENDING'],
+  );
 });
 
 const rebased = '7'.repeat(40);

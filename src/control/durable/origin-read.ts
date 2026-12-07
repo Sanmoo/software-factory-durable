@@ -15,7 +15,10 @@ export async function readOriginOf(
   compareFrom: string | undefined,
   /** The branch the Execution starts over: the trunk, or a Stacked Work's Base branch. */
   baseBranch: string,
-): Promise<{ kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null } | { kind: 'unavailable'; code: string }> {
+): Promise<
+  | { kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null }
+  | { kind: 'unavailable'; code: string; waitSeconds?: number }
+> {
   const configured = access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
   if (!configured) return { kind: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
   try {
@@ -26,7 +29,7 @@ export async function readOriginOf(
       knownBranches: [branch, baseBranch],
       ...(compareFrom ? { compareFrom } : {}),
     });
-    if (read.kind !== 'observed') return { kind: 'unavailable', code: `ORIGIN_NOT_READ_${read.code}`.slice(0, 64) };
+    if (read.kind !== 'observed') return { kind: 'unavailable', code: `ORIGIN_NOT_READ_${read.code}`.slice(0, 64), ...windowOf(read) };
     const base = read.branches[baseBranch],
       tip = read.branches[branch];
     if (!base || base.state !== 'present') return { kind: 'unavailable', code: base?.state === 'absent' ? 'ORIGIN_BASE_ABSENT' : 'ORIGIN_BASE_NOT_READ' };
@@ -41,6 +44,9 @@ export async function readOriginOf(
     return { kind: 'unavailable', code: 'ORIGIN_NOT_READ' };
   }
 }
+
+/** The window GitHub gave a read its rate limit refused, when it gave one. */
+export const windowOf = (read: { waitSeconds?: number | undefined }) => (read.waitSeconds === undefined ? {} : { waitSeconds: read.waitSeconds });
 
 /** A concluded read of the branch tip, reduced to what Control records. */
 const presentOrAbsent = (tip: { state: 'present'; sha: string } | { state: 'absent' }): BranchObservation =>
