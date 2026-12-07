@@ -148,7 +148,7 @@ import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation
 import { bootSchedule, noProgressCode, swapContinuationPrompt, swapNoticePrompt } from '../rules/boot-rotation.js';
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
-import { readOriginOf } from './origin-read.js';
+import { readOriginOf, windowOf } from './origin-read.js';
 import {
   channelWorkspaceNote,
   checkpointLease,
@@ -161,6 +161,7 @@ import {
   gateDecision,
   gateLease,
   gateNext,
+  gateWaitSeconds,
   leaseDivergence,
   unpublishedHeads,
   gateLossReason,
@@ -711,7 +712,7 @@ export function createDispatcher(deps: {
     if (unread.outcome === 'accepted' || (unread.code !== 'REMOTE_UNCONFIRMED' && unread.code !== 'HEAD_NOT_PUBLISHED'))
       return { observation, decision: unread, origin: null };
     const origin: OriginObservation = await readOrigin(work, at.branch).then(
-      read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code }),
+      read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code, ...windowOf(read) }),
       () => ({ state: 'unknown' as const, code: 'ORIGIN_NOT_READ' }),
     );
     return { observation, decision: leaseDivergence(gateDecision({ observation, origin }), origin, lease), origin };
@@ -2589,6 +2590,12 @@ export function createDispatcher(deps: {
      * refusals in a row, or an origin that moved away from the lease, return `lost` (no hold for the Operator; the caller ends the boot as
      * a loss, `endAsLoss`). The same function serves the planned swap and the substitute session.
      */
+    /** The window of a refusal that only waits for GitHub, slept here; 1 when it was one (it gives its attempt back: it is not counted), else 0. */
+    const waitedForGitHub = async (next: ReturnType<typeof gateNext>, decision: GateDecision, origin: OriginObservation | null) => {
+      if (next !== 'wait') return 0;
+      await wait(clock.sleep(gateWaitSeconds(decision, origin)! * 1000, activitySignal));
+      return 1;
+    };
     const preservationGate = async (
       occasion: PreservationOccasion,
       /** Final review, should-fix 6 (V2-07): the session that returned control; a refusal is returned to IT. Updated to the session as each correction left it. */
@@ -2619,10 +2626,14 @@ export function createDispatcher(deps: {
         if (decision.outcome === 'accepted') return 'accepted';
         refusal = { code: decision.code, detail: decision.detail };
         // The third refusal, or a leased tip gone from origin, ends the boot as a loss; a workspace that could not even be observed is
-        // nothing the Builder can correct (it is only asked again).
-        const next = gateNext(attempt, observation, decision);
+        // nothing the Builder can correct (it is only asked again). An origin GitHub would not let Control read for a while is waited
+        // out and read again: it is no refusal of the Builder's work, so it never counts toward the loss.
+        const next = gateNext(attempt, observation, decision, checked.origin);
         if (next === 'end') break;
-        if (next !== 'correct') continue;
+        if (next !== 'correct') {
+          attempt -= await waitedForGitHub(next, decision, checked.origin);
+          continue;
+        }
         const invocationId = randomUUID();
         const grant = lifecycle?.current;
         if (!grant) {
