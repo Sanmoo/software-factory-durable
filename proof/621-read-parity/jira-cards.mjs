@@ -6,6 +6,7 @@
 //
 //   printf '%s\n' "$TOKEN" | node jira-cards.mjs create <site> <cards.json> <estado> <email> <tipo> <projeto privado> <componentId> <label>
 //   printf '%s\n' "$TOKEN" | node jira-cards.mjs delete <site> <estado> <email>
+import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -92,7 +93,7 @@ export async function deleteCards(site, stateDirectory, token, email) {
 }
 
 if (process.argv[1] && relative(process.argv[1], new URL(import.meta.url).pathname) === '') {
-  const token = (await readFile(0, 'utf8')).split('\n')[0].trim();
+  const token = readFileSync(0, 'utf8').split('\n')[0].trim();
   const [command, site, ...rest] = process.argv.slice(2);
   try {
     if (!token) throw new Error('TOKEN_MISSING');
@@ -111,6 +112,8 @@ if (process.argv[1] && relative(process.argv[1], new URL(import.meta.url).pathna
               throw new Error('USAGE');
             })();
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    // A deletion that left any Card behind is a failure: the wizard keeps the list of keys for another try.
+    if (command === 'delete' && !Object.values(result).every(status => status === 204)) process.exitCode = 1;
   } catch (error) {
     process.stdout.write(`${JSON.stringify({ ok: false, code: error.message })}\n`);
     process.exitCode = 1;

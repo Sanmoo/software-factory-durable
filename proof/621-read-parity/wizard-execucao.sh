@@ -267,6 +267,8 @@ pause "Enter para criar os Cards."
 # ──────────────────────────────────────────────────────────────────────────
 stage "Criar os Cards, os vínculos e a label de Triagem"
 if [[ -f "$STATE/cards.keys.json" ]]; then
+  [[ "$(jsonq 'Object.keys(v).length' < "$STATE/cards.keys.json")" == 6 ]] \
+    || die "Criação anterior incompleta ($STATE/cards.keys.json): apague esses Cards no estágio 8 e rode de novo."
   note "Os Cards já foram criados por este wizard ($STATE/cards.keys.json); não crio de novo."
 else
   ask SITE "URL do site Jira (a mesma da fonte Jira do config.yaml):"
@@ -350,7 +352,8 @@ fi
 node "$HERE/finalize-run.mjs" --root "$ROOT" --evidence "$STATE/evidence/$RUN" --raw "$STATE/raw-$RUN" --state "$STATE" \
   --jira-token-file "$JIRA_TOKEN_FILE" --rubric "$RUBRIC" --approval "$APPROVAL" "${FLAGS[@]}" > "$STATE/evidence/$RUN.result.json" || true
 # shellcheck disable=SC2016
-jsonq '`cessação confirmada: ${v.cessationConfirmed}\nevidência: ${v.evidence?.status} ${v.evidence?.code ?? ""}\navaliação: ${v.assessment?.status ?? v.code ?? "-"}\ncleanup: ${v.cleanup?.status ?? "-"} ${v.cleanup?.code ?? ""}`' < "$STATE/evidence/$RUN.result.json"
+jsonq '`cessação confirmada: ${v.cessationConfirmed}\nevidência: ${v.evidence?.status} ${v.evidence?.code ?? ""}\navaliação: ${v.assessment?.status ?? v.code ?? "-"}\ncleanup: ${v.cleanup?.status ?? "-"} ${v.cleanup?.code ?? ""}`' < "$STATE/evidence/$RUN.result.json" \
+  || warn "Resultado ilegível: veja $STATE/evidence/$RUN.result.json."
 if [[ -f "$STATE/evidence/$RUN/evidence.json" ]]; then
   # shellcheck disable=SC2016
   jsonq '`canário: ${v.observations.scan.needles.map(n => `${n.id}=${n.verdict}`).join(", ")}\nfalhas do scanner: ${v.observations.scan.failures.map(f => `${f.code}:${f.surface ?? f.needle}`).join(", ") || "nenhuma"}`' \
@@ -369,8 +372,12 @@ if [[ -f "$STATE/cards.keys.json" ]] && confirm "Apagar agora os Cards de $STATE
   ask SITE "URL do site Jira:"
   ask JIRA_EMAIL "Seu e-mail da conta Atlassian:"
   ask_secret PERSONAL_TOKEN "Token pessoal (entrada oculta; usado agora e não gravado):"
-  printf '%s\n' "$PERSONAL_TOKEN" | node "$HERE/jira-cards.mjs" delete "$SITE" "$STATE" "$JIRA_EMAIL" | sed 's/^/    /' || true
+  if printf '%s\n' "$PERSONAL_TOKEN" | node "$HERE/jira-cards.mjs" delete "$SITE" "$STATE" "$JIRA_EMAIL" > "$STATE/cards.delete.json"; then
+    # Guardado com outro nome: uma nova execução pode criar Cards de novo, e o registro do que foi apagado fica.
+    mv "$STATE/cards.keys.json" "$STATE/cards.keys.deleted-$(date -u +%Y%m%dT%H%M%SZ).json"
+  fi
   unset PERSONAL_TOKEN
+  sed 's/^/    /' "$STATE/cards.delete.json"
   say "Feche sem merge o PR do Card HOSTIL, se ainda estiver aberto."
 else
   note "Cards mantidos. Para apagar depois, rode este wizard de novo até este estágio."
