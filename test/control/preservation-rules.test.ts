@@ -19,8 +19,10 @@ import {
   gateLossReason,
   gateWaitSeconds,
   gateRefusalLimit,
+  humanTip,
   humanTipCheck,
   humanTips,
+  type TipFacts,
   gateRefusedCode,
   leaseDivergence,
   preservedHeads,
@@ -47,6 +49,9 @@ const guest = (patch: Partial<Extract<PreservationObservation, { status: 'observ
   ...patch,
 });
 const origin = { state: 'present' as const, sha: head };
+const app = { login: 'factory-app[bot]', id: 42 };
+/** Nothing tells that a tip is the Factory's own: no confirmed commit and no push activity read. */
+const facts = (patch: Partial<TipFacts> = {}): TipFacts => ({ human: [], preserved: [], app, ...patch });
 
 test('the gate accepts only a clean workspace without stash whose HEAD is the Work branch tip on `origin`, and names that commit', () => {
   assert.deepEqual(gateDecision({ observation: guest(), origin }), { outcome: 'accepted', commit: head });
@@ -205,11 +210,11 @@ test('after the lease was recorded, an origin that moved away from it is a diver
 test('the lease is the origin tip Control read for the first unpublished HEAD, and is kept for the rest of the return of control', () => {
   const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
   const tip = { state: 'present' as const, sha: other };
-  assert.deepEqual(gateLease(null, unpublished, tip, []), { sha: other, human: false });
+  assert.deepEqual(gateLease(null, unpublished, tip, facts({ preserved: [other] })), { sha: other, human: false });
   const kept = { sha: head, human: false };
-  assert.equal(gateLease(kept, unpublished, tip, [other]), kept, 'never captured again');
-  assert.equal(gateLease(null, unpublished, { state: 'unknown', code: 'ORIGIN_NOT_READ' }, []), null, 'no read, no lease: the push stays without force');
-  assert.equal(gateLease(null, gateDecision({ observation: guest({ modified: 1 }), origin }), tip, []), null, 'only an unpublished HEAD is leased');
+  assert.equal(gateLease(kept, unpublished, tip, facts({ human: [other] })), kept, 'never captured again');
+  assert.equal(gateLease(null, unpublished, { state: 'unknown', code: 'ORIGIN_NOT_READ' }, facts()), null, 'no read, no lease: the push stays without force');
+  assert.equal(gateLease(null, gateDecision({ observation: guest({ modified: 1 }), origin }), tip, facts()), null, 'only an unpublished HEAD is leased');
 });
 
 test('a refusal is corrected while the workspace was observed, and ends the boot at the last refusal or at a divergence', () => {
@@ -361,7 +366,7 @@ test('without a lease, an observation of origin or an unpublished HEAD, the gate
   assert.equal(leaseDivergence(unpublished, { state: 'absent' }, other), unpublished);
   const stash = gateDecision({ observation: guest({ stashes: 1 }), origin });
   assert.equal(leaseDivergence(stash, moved, other), stash);
-  assert.equal(gateLease(null, unpublished, null, []), null);
+  assert.equal(gateLease(null, unpublished, null, facts()), null);
   assert.deepEqual(gateAttempt('t', { outcome: 'accepted', commit: head }, {}), { at: 't', outcome: 'accepted', code: null, commit: head });
 });
 
@@ -387,13 +392,15 @@ test('only a workspace that holds uncommitted work is one the Factory commits it
 
 test('the checkpoint is leased on the origin tip Control read when the HEAD is not on origin; a published HEAD, a new branch or a failed read push without force', () => {
   const tip = { state: 'present' as const, sha: other };
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'present', sha: other } }), tip, []), other);
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'unavailable' } }), tip, []), other);
-  assert.equal(checkpointLease(guest({ modified: 1 }), origin, []), null, 'the HEAD is the origin tip: a fast-forward needs no lease');
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'absent' }, []), null);
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }, []), null);
-  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), null, []), null);
-  assert.equal(checkpointLease({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, tip, []), null);
+  // A work in progress the gate confirmed: the Factory's own.
+  const own = facts({ preserved: [other] });
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'present', sha: other } }), tip, own), other);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'unavailable' } }), tip, own), other);
+  assert.equal(checkpointLease(guest({ modified: 1 }), origin, own), null, 'the HEAD is the origin tip: a fast-forward needs no lease');
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'absent' }, own), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), { state: 'unknown', code: 'ORIGIN_NOT_READ' }, own), null);
+  assert.equal(checkpointLease(guest({ modified: 1, remote: { state: 'absent' } }), null, own), null);
+  assert.equal(checkpointLease({ status: 'unavailable', code: 'CHANNEL_CLOSED' }, tip, own), null);
 });
 
 test('the commits a checkpoint would publish are scanned from the origin tip Control read, else from the tip the guest saw there, else from no known commit', () => {
@@ -459,8 +466,12 @@ test('the tips someone else pushed are those of a divergence the Factory detecte
 test('an unpublished HEAD over a human tip on origin is leased on exactly that tip, marked as one to integrate, never to replace', () => {
   const tip = { state: 'present' as const, sha: human };
   const unpublished = gateDecision({ observation: guest({ remote: tip }), origin });
-  assert.deepEqual(gateLease(null, unpublished, tip, [human]), { sha: human, human: true });
-  assert.deepEqual(gateLease(null, unpublished, tip, [other]), { sha: human, human: false }, 'a tip nobody detected as human is the ordinary lease');
+  assert.deepEqual(gateLease(null, unpublished, tip, facts({ human: [human] })), { sha: human, human: true });
+  assert.deepEqual(
+    gateLease(null, unpublished, tip, facts({ human: [other] })),
+    { sha: human, human: true },
+    'a tip the discovery did not record yet is human too',
+  );
 });
 
 test('the correction of a human tip fetches and integrates it, and its one push checks that the tip is an ancestor of HEAD before it publishes over it', () => {
@@ -515,9 +526,59 @@ test("an acceptance over a human lease stands only when the accepted commit cont
   assert.equal(gateNext(1, guest(), humanTipCheck(accepted, lease, compared(1))), 'end');
 });
 
-test("the Factory's own checkpoint is never leased on a human tip: its push then only fast-forwards over it", () => {
+test("the Factory's own checkpoint is never leased on a human tip, even one it confirmed before: its push then only fast-forwards over it", () => {
   const observation = guest({ modified: 1, remote: { state: 'present', sha: human } });
   const tip = { state: 'present' as const, sha: human };
-  assert.equal(checkpointLease(observation, tip, []), human);
-  assert.equal(checkpointLease(observation, tip, [human]), null);
+  assert.equal(checkpointLease(observation, tip, facts({ preserved: [human] })), human);
+  assert.equal(checkpointLease(observation, tip, facts({ human: [human], preserved: [human] })), null);
+});
+
+const pushed = (after: string, actor: { login: string; id: number } | null, before = '0'.repeat(40)) => ({ before, after, type: 'push', actor, at: 't' });
+const activityOf = (entries: ReturnType<typeof pushed>[], truncated = false) => ({ state: 'complete' as const, entries, truncated });
+
+test("an origin tip is the Factory's own only when the gate confirmed it or the push activity Control read shows the Factory App moved the branch to it", () => {
+  // Nobody recorded it, the gate never confirmed it and no push of the App reached it: someone else's push.
+  assert.equal(humanTip(human, facts()), true);
+  assert.equal(humanTip(human, facts({ activity: activityOf([pushed(human, { login: 'operator-one', id: 5 })]) })), true);
+  // The gate confirmed it.
+  assert.equal(humanTip(human, facts({ preserved: [human] })), false);
+  // The Builder published it and the gate has not confirmed it yet: GitHub's push activity names the App (same id and login).
+  assert.equal(humanTip(human, facts({ activity: activityOf([pushed(human, { login: 'Factory-App[bot]', id: 42 })]) })), false);
+  // The latest push to that tip decides: a person who moved the branch back to it after the App did.
+  const back = activityOf([pushed(human, { login: 'operator-one', id: 5 }, other), pushed(other, app, human), pushed(human, app)]);
+  assert.equal(humanTip(human, facts({ activity: back })), true);
+  // Another App with the same login, or the App's login under another id, is not the Factory.
+  assert.equal(humanTip(human, facts({ activity: activityOf([pushed(human, { login: app.login, id: 7 })]) })), true);
+  assert.equal(humanTip(human, facts({ activity: activityOf([pushed(human, app)]), app: null })), true, 'an unknown App proves nothing');
+});
+
+test('an activity that cannot prove the push of the App fails closed: unread, truncated or still without the push to the current tip counts as human', () => {
+  assert.equal(humanTip(human, facts({ activity: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } })), true);
+  assert.equal(humanTip(human, facts({ activity: activityOf([pushed(human, app)], true) })), true);
+  assert.equal(humanTip(human, facts({ activity: activityOf([pushed(other, app)]) })), true, 'GitHub does not show the latest push yet');
+  assert.equal(humanTip(human, facts({ activity: undefined })), true);
+});
+
+test('a tip the Work records as human stays human even when the push activity names the App or the gate confirmed it', () => {
+  const activity = activityOf([pushed(human, app)]);
+  assert.equal(humanTip(human, facts({ human: [human], activity })), true);
+  assert.equal(humanTip(human, facts({ human: [human], preserved: [human] })), true);
+  // A divergence whose discard was authorized is not recorded as human: the App's push or the gate's confirmation decides again.
+  const publication = { divergences: [humanDivergence('discard-authorized')] } as unknown as PublicationView;
+  assert.equal(humanTip(human, facts({ human: humanTips(publication), activity })), false);
+  assert.equal(humanTip(human, facts({ human: humanTips(publication) })), true);
+});
+
+test('an unpublished HEAD over a tip nobody recorded is leased as human; over a work in progress of the Factory, rewritten locally, the lease stays ordinary', () => {
+  const tip = { state: 'present' as const, sha: human };
+  const unpublished = gateDecision({ observation: guest({ remote: tip }), origin });
+  assert.deepEqual(gateLease(null, unpublished, tip, facts()), { sha: human, human: true });
+  assert.deepEqual(gateLease(null, unpublished, tip, facts({ activity: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } })), { sha: human, human: true });
+  assert.deepEqual(gateLease(null, unpublished, tip, facts({ activity: activityOf([pushed(human, app)]) })), { sha: human, human: false });
+  assert.deepEqual(gateLease(null, unpublished, tip, facts({ preserved: [human] })), { sha: human, human: false });
+  // The checkpoint takes no lease over a tip that is not the Factory's own.
+  const observation = guest({ modified: 1, remote: tip });
+  assert.equal(checkpointLease(observation, tip, facts()), null);
+  assert.equal(checkpointLease(observation, tip, facts({ activity: activityOf([pushed(human, app)], true) })), null);
+  assert.equal(checkpointLease(observation, tip, facts({ activity: activityOf([pushed(human, app)]) })), human);
 });

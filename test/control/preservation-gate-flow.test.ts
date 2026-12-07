@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { AdapterExecutionPorts, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
 import {
   sessionRef,
   app,
@@ -13,12 +13,14 @@ import {
   humanPush,
   leasedPublish,
   publishOwn,
+  pushAs,
   pushWip,
   type Activation,
   type GuestWorkspace,
   type Script,
 } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
+import { gateCorrectionPush } from '../../src/control/rules/preservation.js';
 
 // v2 ticket 07 (V2-05..V2-09), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, the Sandbox (no disk
 // survives the boot) with the guest workspace the preservation program would report, Workers and credentials. The scenarios
@@ -370,13 +372,11 @@ test("an origin GitHub's rate limit keeps Control from reading is waited out and
 });
 
 const rebased = '7'.repeat(40);
-/** The Builder published `wip`, then rewrote its history locally (a rebase) into `rebased`, and asked. */
+/** The Builder published `wip` (GitHub's push activity names the Factory App), then rewrote its history locally (a rebase) into `rebased`, and asked. */
 const askAfterRebase = (): Script => ({
   ...(ask() as Extract<Script, { kind: 'ask' }>),
   head: rebased,
-  during: (world, activation) => {
-    (world.refs ??= {})[/branch=(\S+)/.exec(activation.prompt)![1]!] = wip;
-  },
+  during: (world, activation) => pushAs(world, /branch=(\S+)/.exec(activation.prompt)![1]!, wip, app),
 });
 const correctionsOf = (h: { activations(): Activation[] }) => h.activations().filter(item => item.phaseId === 'builder-preservation');
 
@@ -579,4 +579,37 @@ test('a gate correction whose result does not contain the human tip is refused a
   assert.equal(correctionsOf(h).length, 1, 'no further correction under the human lease');
   assert.notEqual(work.preservation?.commit, replaced, 'the replacing commit is never confirmed as preservation');
   assert.match(work.losses!.at(-1)!.reason ?? '', new RegExp(`HUMAN_TIP_REPLACED: ${replaced} does not contain ${human}`));
+});
+
+test('a human push the discovery has not recorded when the gate runs is integrated by the correction, published over exactly that tip, and stays an ancestor of the origin tip', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  // While the Builder works on its unpublished `rebased`, a person pushes to the Work branch; no discovery runs before the gate.
+  const h = await harness(t, remote, guest => [
+    {
+      ...(ask() as Extract<Script, { kind: 'ask' }>),
+      head: rebased,
+      during: (world, activation) => humanPush(world, /branch=(\S+)/.exec(activation.prompt)![1]!, human),
+    },
+    leasedCorrection(guest, integrated, [human, rebased]),
+  ]);
+  await h.settle('question ended', released);
+  const work = (await h.work())!;
+  assert.ok(!(work.publication?.divergences ?? []).some(item => item.current === human), 'the Work records no divergence of the human push');
+  assert.deepEqual(
+    work.execution!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.lease ?? null, item.commit ?? null]),
+    [
+      ['refused', 'HEAD_NOT_PUBLISHED', human, null],
+      ['accepted', null, null, integrated],
+    ],
+  );
+  const [correction] = correctionsOf(h);
+  const url = 'https://github.com/acme/project.git';
+  assert.deepEqual(correction!.pushPolicy, { branch: work.branch, head: rebased, expected: human, remote: url, wip: true, ancestor: human });
+  assert.ok(correction!.prompt.includes(gateCorrectionPush(work.branch!, url, { sha: human, human: true })));
+  assert.match(correction!.prompt, new RegExp(`merge-base --is-ancestor ${human} HEAD && `));
+  assert.match(correction!.prompt, new RegExp(`rebase your own commits onto ${human}`));
+  // The human commit is still on the Work branch: the origin tip descends from it.
+  assert.equal(remote.refs![work.branch!], integrated);
+  assert.ok(reachable(remote, human, integrated));
+  assert.equal(work.preservation?.commit, integrated);
 });

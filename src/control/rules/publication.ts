@@ -780,7 +780,7 @@ function divergenceTrigger(
 }
 
 /** Whether the complete push activity of the branch shows that the pinned Factory App is who moved it to `sha` (latest such entry). Anything unread proves nothing. */
-function pushedByApp(activity: Extract<DiscoveryObservation, { kind: 'observed' }>['activity'], sha: string, app: FactoryAppIdentity): boolean {
+export function pushedByApp(activity: Extract<DiscoveryObservation, { kind: 'observed' }>['activity'], sha: string, app: FactoryAppIdentity): boolean {
   if (!activity || activity.state !== 'complete' || activity.truncated) return false;
   const actor = activity.entries.find(entry => entry.after === sha)?.actor ?? null;
   return Boolean(actor && actor.id === app.id && actor.login.toLowerCase() === app.login.toLowerCase());

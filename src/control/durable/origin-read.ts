@@ -1,5 +1,6 @@
 import type { AccessDependencies, BranchObservation, OriginObservation } from '../types.js';
 import type { OriginComparison } from '../rules/boot-notice.js';
+import type { PushActivity } from '../rules/publication.js';
 import type { WorkRecord } from './admission.js';
 
 /**
@@ -15,8 +16,10 @@ export async function readOriginOf(
   compareFrom: string | undefined,
   /** The branch the Execution starts over: the trunk, or a Stacked Work's Base branch. */
   baseBranch: string,
+  /** Also the push activity of the Work branch (who moved it to its tip), without the discovery's comparisons. */
+  activity?: boolean,
 ): Promise<
-  | { kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null }
+  | { kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null; activity: PushActivity | undefined }
   | { kind: 'unavailable'; code: string; cause?: string; waitSeconds?: number }
 > {
   const configured = access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
@@ -28,6 +31,7 @@ export async function readOriginOf(
       issueNumbers: work.ticket.tracker === 'github' ? [work.ticket.number] : [],
       knownBranches: [branch, baseBranch],
       ...(compareFrom ? { compareFrom } : {}),
+      activity: activity === true,
     });
     if (read.kind !== 'observed') return { kind: 'unavailable', code: `ORIGIN_NOT_READ_${read.code}`.slice(0, 64), ...githubCause(read) };
     const base = read.branches[baseBranch],
@@ -39,6 +43,7 @@ export async function readOriginOf(
       base: base.sha,
       branch: presentOrAbsent(tip),
       comparison: read.comparison ?? null,
+      activity: read.activity,
     };
   } catch {
     return { kind: 'unavailable', code: 'ORIGIN_NOT_READ' };

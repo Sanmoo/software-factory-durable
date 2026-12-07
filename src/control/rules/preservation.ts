@@ -1,7 +1,8 @@
 import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
-import type { OriginObservation, PreservationOccasion, PreservationView, PublicationView } from '../types.js';
+import type { FactoryAppIdentity, OriginObservation, PreservationOccasion, PreservationView, PublicationView } from '../types.js';
 import type { OriginComparison } from './boot-notice.js';
 import { reconciliationInForce } from './reconciliation.js';
+import { pushedByApp, type PushActivity } from './publication.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules of the preservation gate: what it accepts, why it refuses, the instruction that returns a refusal to
@@ -63,14 +64,14 @@ export function leaseDivergence(decision: GateDecision, origin: OriginObservatio
   };
 }
 /**
- * The origin tip the corrections of a return of control are leased on. `human`: someone else pushed it to the Work branch, so the
+ * The origin tip the corrections of a return of control are leased on. `human`: it is not the Factory's own (`humanTip`), so the
  * correction integrates it under the Builder's work and publishes over exactly it; the lease never authorizes replacing it.
  */
 export type GateLease = { sha: string; human: boolean };
 /**
- * The tips someone else pushed to the Work branch, as far as the Factory knows them: the current tip of every divergence it detected and
- * the remote a pending reconciliation incorporates. A divergence whose discard the operator authorized is excluded: discarding it is
- * that answer's decision.
+ * The tips the Work records as pushed by someone else: the current tip of every divergence the Factory detected and the remote a pending
+ * reconciliation incorporates. A divergence whose discard the operator authorized is excluded: discarding it is that answer's decision.
+ * A tip the Work does not record is not the Factory's own for that (`humanTip`).
  */
 export function humanTips(publication: Pick<PublicationView, 'divergences' | 'reconciliation'> | null | undefined): string[] {
   const detected = (publication?.divergences ?? []).filter(item => item.state !== 'discard-authorized').map(item => item.current);
@@ -79,11 +80,30 @@ export function humanTips(publication: Pick<PublicationView, 'divergences' | 're
   return [...new Set([...detected, ...pending])];
 }
 /**
- * The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD, marked human when it is one
- * of `human` (`humanTips`).
+ * What tells whose an origin tip is. `human`: the tips the Work records as pushed by someone else (`humanTips`). `preserved`: the commits
+ * the gate confirmed (`preservedHeads`). `activity`: the push activity of the Work branch as Control itself read it (absent when it was not
+ * read), with `app`, the pinned Factory App (null when unknown).
  */
-export const gateLease = (current: GateLease | null, decision: GateDecision, origin: OriginObservation | null, human: readonly string[]): GateLease | null =>
-  current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? { sha: origin.sha, human: human.includes(origin.sha) } : null);
+export type TipFacts = { human: readonly string[]; preserved: readonly string[]; activity?: PushActivity | undefined; app: FactoryAppIdentity | null };
+/**
+ * Whether an origin tip is one a correction must never replace. A tip is the Factory's own only when the gate confirmed it, or when the
+ * branch's push activity shows that the Factory App moved the branch to it (the discovery's criterion for its own work in progress, never
+ * the guest's word); every other tip is someone else's push, even one the discovery did not record yet. A tip the Work records as
+ * human stays human whatever the activity says. It fails closed: an activity that is unread, truncated or that does not show the push
+ * to this tip yet proves nothing, so the tip counts as human. Known shortcut: the activity is read on one page of 100 entries and a
+ * full page counts as truncated, so on a Work branch with 100 pushes or more every work in progress counts as human; that costs a
+ * dirtier history (the old work in progress kept under its rewrite), never a lost commit.
+ */
+export const humanTip = (sha: string, facts: TipFacts): boolean =>
+  facts.human.includes(sha) || !(facts.preserved.includes(sha) || (facts.app !== null && pushedByApp(facts.activity, sha, facts.app)));
+/** Whether a check takes the lease of its return of control: none was taken yet and the HEAD is unpublished. */
+export const capturesLease = (decision: GateDecision, current: GateLease | null) => current === null && unpublishedRefusal(decision);
+/**
+ * The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD, marked human unless it is
+ * the Factory's own (`humanTip`).
+ */
+export const gateLease = (current: GateLease | null, decision: GateDecision, origin: OriginObservation | null, facts: TipFacts): GateLease | null =>
+  current ?? (unpublishedRefusal(decision) && origin?.state === 'present' ? { sha: origin.sha, human: humanTip(origin.sha, facts) } : null);
 /**
  * An acceptance over a human lease stands only when Control's own comparison of the human tip with the accepted commit shows the tip is
  * an ancestor of it. A comparison that shows otherwise is a replaced human tip; one that is missing or did not conclude confirms nothing.
@@ -143,11 +163,11 @@ const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', '
 export const checkpointable = (decision: GateDecision): boolean => decision.outcome === 'refused' && uncommittedRefusals.includes(decision.code);
 /**
  * The origin tip the checkpoint is published over, like the correction push: only a HEAD that origin does not have is leased, on the tip
- * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force. So does a tip someone else
- * pushed (`human`): no lease replaces it, and the checkpoint is published only if it already contains that tip.
+ * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force. So does every tip that is
+ * not the Factory's own (`humanTip`): no lease replaces it, and the checkpoint is published only if it already contains that tip.
  */
-export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null, human: readonly string[]): string | null =>
-  unpublishedHeads(observation).length > 0 && origin?.state === 'present' && !human.includes(origin.sha) ? origin.sha : null;
+export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null, facts: TipFacts): string | null =>
+  unpublishedHeads(observation).length > 0 && origin?.state === 'present' && !humanTip(origin.sha, facts) ? origin.sha : null;
 /**
  * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
  * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.

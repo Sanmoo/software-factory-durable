@@ -792,7 +792,7 @@ export function githubDoubles(remote: Remote) {
                   ? { baseProtection: structuredClone(remote.baseProtection ?? { state: 'pull-request-required' as const, sources: ['ruleset:1'] }) }
                   : {}),
                 ...comparisonOf(remote, correlation.compareFrom, correlation.knownBranches[0]),
-                ...preservationOf(remote, correlation.preserve, correlation.knownBranches[0]),
+                ...preservationOf(remote, correlation.preserve, correlation.knownBranches[0], correlation.activity),
                 ...changedActivityOf(remote, correlation),
               },
         correlation,
@@ -1050,14 +1050,15 @@ export function reachable(remote: Remote, ancestor: string, head: string): boole
   }
   return false;
 }
-function preservationOf(remote: Remote, preserve: string[] | undefined, branch: string | undefined) {
-  if (!preserve || branch === undefined) return {};
+/** The push activity of the first known branch, with `preserve` also the comparison of each tip with its current tip (`activity`: alone). */
+function preservationOf(remote: Remote, preserve: string[] | undefined, branch: string | undefined, alone: boolean | undefined) {
+  if ((!preserve && !alone) || branch === undefined) return {};
   const head = remote.refs?.[branch];
   const entries = remote.activity?.[branch] ?? [];
   const activity = remote.activityUnknown
     ? { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED' }
     : { state: 'complete' as const, entries: structuredClone(entries), truncated: false };
-  if (!head || head === 'unknown') return { activity };
+  if (!preserve || !head || head === 'unknown') return { activity };
   const ancestry: Record<string, BranchComparison> = {};
   for (const tip of new Set([...preserve, ...entries.flatMap(item => [item.before, item.after])])) {
     if (/^0{40}$/.test(tip) || tip === head) continue;
