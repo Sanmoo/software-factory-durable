@@ -440,13 +440,14 @@ test('AC6: an unavailable reviewer and a failed one are recorded explicitly, nev
   const round = work.execution!.review!.rounds[0]!;
   assert.deepEqual(
     [round.reviewers.standards.state, round.reviewers.standards.failure, round.reviewers.spec.state, round.reviewers.spec.failure],
-    ['failed', { code: 'REVIEWER_UNAVAILABLE' }, 'failed', { code: 'WORKER_INTERRUPTED' }],
+    ['failed', { code: 'REVIEWER_UNAVAILABLE', launch: { code: 'WORKER_LAUNCH_INVALID' } }, 'failed', { code: 'WORKER_INTERRUPTED' }],
+    'the concrete launch error is kept behind REVIEWER_UNAVAILABLE',
   );
   assert.deepEqual([round.conclusion, round.reasons], ['incomplete', ['STANDARDS_OPINION_MISSING', 'SPEC_OPINION_MISSING']]);
   assert.equal(h.execution.calls.filter(call => call.kind === 'activate-spec').length, 1, 'no automatic retry');
   assert.equal(h.execution.calls.filter(call => call.kind === 'activate-standards').length, 1);
   const directive = h.execution.calls.find(call => call.kind === 'deliver')!.detail as { prompt: string };
-  assert.match(directive.prompt, /"code": "REVIEWER_UNAVAILABLE"/);
+  assert.match(directive.prompt, /"code": "REVIEWER_UNAVAILABLE",\s*"launch": "WORKER_LAUNCH_INVALID"/);
   assert.match(directive.prompt, /"code": "WORKER_INTERRUPTED"/);
   assert.match(directive.prompt, /NOT zero findings/);
 });
