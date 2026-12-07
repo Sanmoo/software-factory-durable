@@ -209,7 +209,7 @@ async function withdrawQuestions(tx: Parameters<Parameters<Session['commit']>[0]
 function cancellerOf(by: CancelBy) {
   if (by.kind === 'question') return `Ended by the accepted answer to Question ${by.questionId}`;
   if (by.kind === 'jira-comment') return `Cancelled by comment ${by.commentId} of Jira account ${by.accountId} on the origin Card`;
-  if (by.kind === 'ticket') return `Cancelled because consecutive complete reads found the Ticket closed or without its label (${by.codes.join(', ')})`;
+  if (by.kind === 'ticket') return `Cancelled because consecutive complete reads found the Ticket closed, with sub-issues or without its label (${by.codes.join(', ')})`;
   return 'Cancelled by the operator';
 }
 

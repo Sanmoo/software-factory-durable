@@ -265,6 +265,51 @@ test('a refused admission is told once on its Ticket, with the reason, the pull 
   assert.equal((await refusalsOf(h))?.tickets[0]?.notice?.state, 'published');
 });
 
+test('a Ticket with sub-issues, open or closed, is not admitted: it is told once and listed by status until its sub-issues are unlinked', async t => {
+  const remote: Remote = { issues: [remoteIssue(1, { subIssues: 2 }), remoteIssue(2)], pulls: {} };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [2],
+  );
+  const [notice, ...more] = notices(remote, 1);
+  assert.deepEqual(more, []);
+  assert.match(notice!.body, /did not admit it: the issue has sub-issues\./);
+  assert.match(notice!.body, /works on the sub-issues of an issue, never on the issue itself/);
+  const [refused] = (await refusalsOf(h))!.tickets;
+  assert.deepEqual([refused!.ticket.number, refused!.code, refused!.pullRequests, refused!.notice?.state], [1, 'TICKET_HAS_SUB_ISSUES', [], 'published']);
+  // Sub-issues that could not be read decide nothing: the refusal stands and nothing more is told.
+  remote.issues[0]!.subIssues = null;
+  time.advance();
+  await time.sleeping();
+  assert.equal((await h.list()).works.length, 1);
+  assert.equal((await refusalsOf(h))?.tickets[0]?.code, 'TICKET_HAS_SUB_ISSUES');
+  remote.issues[0]!.subIssues = 0;
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [2, 1],
+    'with every sub-issue unlinked the Ticket is admitted',
+  );
+  assert.equal(await refusalsOf(h), undefined);
+  assert.equal(notices(remote, 1).length, 1);
+});
+
+test('a Ticket whose sub-issues could not be read is neither admitted nor told anything', async t => {
+  const remote: Remote = { issues: [remoteIssue(1, { subIssues: null })], pulls: {} };
+  const h = await harness(t, remote);
+  const { time } = await h.start();
+  await time.sleeping();
+  assert.deepEqual((await h.list()).works, []);
+  const [candidate] = (await h.list()).polling.repositories[0]!.candidates!;
+  assert.deepEqual(candidate!.outcome === 'held' && candidate!.holds.map(hold => hold.code), ['SUB_ISSUES_UNKNOWN']);
+  assert.deepEqual(notices(remote, 1), []);
+  assert.equal(await refusalsOf(h), undefined);
+});
+
 test('a published Notice stays on the Ticket when its reason goes, and the admitted Ticket is no longer listed as refused', async t => {
   const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] } };
   const h = await harness(t, remote);

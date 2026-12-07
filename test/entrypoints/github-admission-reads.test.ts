@@ -116,6 +116,23 @@ test('readTicket returns state, reason, labels and identity only; unconfigured r
   assert.equal((await world.trace()).length, before);
 });
 
+test('readTicket counts the sub-issues GitHub reports, open or closed, and leaves the count unknown when GitHub gives none', async t => {
+  const summary = (total: number, completed: number) => ({ total, completed, percent_completed: total ? Math.round((completed * 100) / total) : 0 });
+  const world = await compose(t, {
+    issues: [issue(1), issue(2, { sub_issues_summary: summary(2, 1) }), issue(3, { sub_issues_summary: summary(2, 2) }), issue(4, { sub_issues_summary: null })],
+    pulls: [],
+  });
+  const count = async (number: number) => {
+    const ref = { tracker: 'github' as const, repository: 'acme/project', repositoryId: 3, issueId: 7000 + number, nodeId: `I_node${number}`, number, url: '' };
+    const observed = await world.tracker.readTicket(ref);
+    return observed.kind === 'observed' ? observed.subIssues : observed.code;
+  };
+  assert.equal(await count(1), 0);
+  assert.equal(await count(2), 2);
+  assert.equal(await count(3), 2, 'closed sub-issues still count');
+  assert.equal(await count(4), null);
+});
+
 // Ticket 53 (pilot 35, #126): the issue's `updated_at` moves with every comment, including the Factory's own Question and answer comments.
 // The Factory's Ticket read never carries it (nor the comment count), so a comment can never look like a change of the Ticket.
 test('readTicket is the same observation when only comments moved the issue (updated_at, comment count): no timestamp is a Ticket change', async t => {

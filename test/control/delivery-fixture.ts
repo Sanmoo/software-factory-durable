@@ -408,6 +408,7 @@ export async function cancelWithSuccessor(session: Session, work_id: string, num
       stateReason: null,
       labels: [{ id: 55, name: 'ready-for-agent' }],
       pullRequest: false,
+      subIssues: 0,
     }),
   };
   const created = await acceptNewCycle(

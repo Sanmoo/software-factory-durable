@@ -81,6 +81,8 @@ export type RemoteIssue = {
   reread?: Partial<TicketRef>;
   stateReason?: string | null;
   /** Native blocked_by edges, by issue number in remote.issues. */ blockedBy?: number[];
+  /** GitHub's count of the issue's sub-issues (absent: none); null: the count could not be read. */
+  subIssues?: number | null;
   /** The issue's label changes as its timeline reports them (`applyLabel`/`removeLabel` keep it with `labels`). */
   labelEvents?: LabelEvent[];
   /** The closings and reopenings of the issue as its timeline reports them (`closeIssue` keeps it with `state`). */
@@ -404,6 +406,7 @@ export function githubDoubles(remote: Remote) {
           stateReason: found.stateReason ?? null,
           labels: found.labels,
           pullRequest: found.pullRequest ?? false,
+          subIssues: found.subIssues === undefined ? 0 : found.subIssues,
         };
       }),
     // Title and body of the issue, for the Triager's first prompt.

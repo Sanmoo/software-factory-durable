@@ -5,6 +5,7 @@ import { noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js
 import { blockedFailureImpediment, blockedStartImpediment } from '../../src/control/rules/recovery.js';
 import type { WorkEnvironment } from '../../src/control/types.js';
 import type { NewCycleRefusalCode } from '../../src/control/rules/new-cycle.js';
+import { subIssuesStep } from '../../src/control/rules/admission.js';
 
 const at = '2026-12-04T10:00:00.000Z';
 const work = (facts: Partial<NoticeFacts> = {}): NoticeFacts => ({
@@ -225,6 +226,30 @@ test('the label back on an ended cycle that cannot start another is noticed once
   assert.deepEqual(noticesDue(work({ result: 'delivered', newCycleRefusal: null })), []);
   assert.deepEqual(noticesDue({ ...refused(['PREDECESSOR_PULL_REQUEST_OPEN']), result: 'open' }), [], 'an open cycle owns its label');
   assert.match(noticesDue(refused(['PREDECESSOR_PULL_REQUEST_OPEN']))[0]!.body, /\n- The pull request of the previous cycle may still be open: close it\.\n/);
+});
+
+test('a Work cancelled because its Ticket has sub-issues is noticed once: the Factory works on the sub-issues, not on the Ticket', () => {
+  const withdrawn = (codes: string[]) =>
+    work({ result: 'cancelled', authorization: { ...work().authorization, state: 'withdrawn', withdrawal: { observedAt: at, codes, reads: 2 } } });
+  const [notice, ...rest] = noticesDue(withdrawn(['TICKET_HAS_SUB_ISSUES']));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(notice, {
+    key: 'TICKET_HAS_SUB_ISSUES',
+    code: 'TICKET_HAS_SUB_ISSUES',
+    owner: 'developer',
+    body: [
+      '**Software Factory notice**',
+      '',
+      'The Software Factory cancelled its Work on this issue: the issue has sub-issues. Nothing on GitHub was undone (branch, pull request).',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      subIssuesStep,
+    ].join('\n'),
+  });
+  assert.deepEqual(noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), told: [notice!.key] }), [], 'told once');
+  assert.deepEqual(noticesDue(withdrawn(['LABEL_NOT_PRESENT'])), [], 'a label taken off is not noticed');
+  assert.deepEqual(noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), result: 'open' }), [], 'an open cycle is not cancelled yet');
 });
 
 const closed = impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: 'run `factory reopen`' });

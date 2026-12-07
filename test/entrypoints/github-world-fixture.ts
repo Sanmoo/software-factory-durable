@@ -34,6 +34,8 @@ export type WorldIssue = {
   repository?: string;
   /** Native blocked_by edges served at /issues/{n}/dependencies/blocked_by (paginated) as full issue objects of the targets. */
   blocked_by?: { repository?: string; number: number }[];
+  /** GitHub's count of the issue's sub-issues, served as is (default: none); null stands for a summary GitHub did not give. */
+  sub_issues_summary?: { total: number; completed: number; percent_completed: number } | null;
 };
 export type WorldPull = {
   id: number;
@@ -341,7 +343,7 @@ exit "\${response%%"
   const { repository, blocked_by, timeline, ...plain } = i;
   const targets = (blocked_by ?? []).map(edge => world.issues.find(t => t.number === edge.number && (t.repository ?? 'acme/project').toLowerCase() === (edge.repository ?? 'acme/project').toLowerCase())).filter(Boolean);
   const summary = { blocked_by: targets.filter(t => t.state === 'open').length, blocking: 0, total_blocked_by: targets.length, total_blocking: 0 };
-  return { ...plain, repository_url: 'https://api.github.com/repos/' + r.name, html_url: 'https://github.com/' + r.name + '/issues/' + i.number,
+  return { sub_issues_summary: { total: 0, completed: 0, percent_completed: 0 }, ...plain, repository_url: 'https://api.github.com/repos/' + r.name, html_url: 'https://github.com/' + r.name + '/issues/' + i.number,
     issue_dependencies_summary: summary };
   };
   function page(items) {

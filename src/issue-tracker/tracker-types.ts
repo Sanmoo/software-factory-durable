@@ -73,6 +73,8 @@ export type TicketObservation =
       stateReason: string | null;
       labels: { id: number; name: string }[];
       pullRequest: boolean;
+      /** GitHub's own count of the issue's sub-issues (`sub_issues_summary.total`), open or closed; null when absent or unparseable. */
+      subIssues: number | null;
     }
   | TrackerUnavailable;
 
