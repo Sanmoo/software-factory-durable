@@ -777,8 +777,8 @@ substitui o esquema fechado de `.factory/environment.yaml` do ticket MVP 44, que
 - O controlador lê `.factory/` no commit da ponta da base (grant `environment-read`, Contents R) e o fixa no Trabalho por commit + sha256
   do manifesto canônico (caminhos ordenados, com o sha256 de cada arquivo), com o conteúdo, para o Sandbox remontar o contexto de build
   sem acesso ao repositório; a declaração é relida na base de cada Execução (ADR 0017), e uma mudança vale para o que começa depois. Sem
-  `.factory/Dockerfile`: `ENVIRONMENT_NOT_DECLARED`, com Aviso no Ticket dizendo o que criar; inválido: `ENVIRONMENT_DECLARATION_INVALID`
-  com os caminhos; leitura indisponível: `ENVIRONMENT_NOT_EVALUATED`. Os três impedem o início e são relidos a cada rodada; nunca há
+  `.factory/`: `ENVIRONMENT_NOT_DECLARED`, com Aviso no Ticket dizendo para criar `.factory/Dockerfile`; inválido (inclusive sem o
+  `Dockerfile`): `ENVIRONMENT_DECLARATION_INVALID` com os caminhos; leitura indisponível: `ENVIRONMENT_NOT_EVALUATED`. Os três impedem o início e são relidos a cada rodada; nunca há
   fallback para um guest genérico.
 - O Sandbox constrói a imagem isolado (no `lambda`, pelo build do serviço): o contexto é o `.factory/` fixado mais o agente estático da
   fábrica no diretório reservado; a fábrica acrescenta ao Dockerfile só a cópia do agente, `USER root`, `ENTRYPOINT []` e `CMD`, sem `RUN`.
