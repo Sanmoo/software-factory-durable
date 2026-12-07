@@ -278,6 +278,9 @@ export async function acceptRepairRequest(
   }, BACKGROUND_CONTEXT);
 }
 
+/** The origin of a GitHub comment, as the summaries of ignored comments are deduplicated by it. */
+const commentOrigin = (comment: Pick<ConversationCommentFact, 'commentId'>) => `github-comment:${comment.commentId}`;
+
 /**
  * The single ingestion of a `/factory` comment of a Work (its Ticket or its own PR): one authentication/correlation rule for answers and
  * repairs. Unauthorized or ineligible commands leave a bounded summary only; prose is nothing.
@@ -287,7 +290,7 @@ export async function ingestComment(session: Session, work: Pick<WorkRecord, 'wo
     { ...comment, createdAt: Date.parse(comment.createdAt), updatedAt: Date.parse(comment.updatedAt) },
     { admittedAt: Date.parse(work.admittedAt) },
   );
-  const origin = `github-comment:${comment.commentId}`;
+  const origin = commentOrigin(comment);
   if (command.kind === 'prose') return;
   if (command.kind === 'ignored') {
     if (command.questionId) await recordIgnored(session, command.questionId, origin, command.code);
@@ -330,7 +333,7 @@ async function questionOfRef(session: Session, work_id: string, ref: string, com
     }
     const target = own.find(question => question.github?.ref === ref);
     if (target) return target.questionId;
-    const origin = `github-comment:${comment.commentId}`;
+    const origin = commentOrigin(comment);
     const record = feedbackOf(work);
     if (record.ignored.some(item => item.origin === origin)) return null;
     ignore(record, new Date().toISOString(), origin, 'QUESTION_REF_UNKNOWN');
@@ -351,7 +354,7 @@ async function ingestAnswer(
   comment: ConversationCommentFact,
   command: { questionId: string; text: string },
 ) {
-  const origin = `github-comment:${comment.commentId}`;
+  const origin = commentOrigin(comment);
   const question = await readQuestion(session, command.questionId);
   const eligibility = question
     ? commentEligibility(
