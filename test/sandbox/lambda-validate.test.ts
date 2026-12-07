@@ -43,9 +43,12 @@ test('a correctly installed account validates: identity, operation role, region,
     'lambda-build-role',
     'lambda-artifact-bucket',
     'lambda-quota',
-    'lambda-boot-duration',
   ])
     assert.equal(check(id)?.status, 'ok', id);
+  // The default boot duration (28200 s) is above the proven one: accepted, and said with the next step.
+  assert.equal(check('lambda-boot-duration')?.status, 'unverified');
+  assert.match(check('lambda-boot-duration')!.message, /28200.*not proven.*3600/);
+  assert.match(check('lambda-boot-duration')!.nextStep, /3600 or below/);
   assert.match(check('lambda-identity')!.message, /123456789012/);
   // v2 ticket 06: the adapter is composed into the controller; a correctly installed account has no blocked check.
   assert.deepEqual(blocked, []);
@@ -222,6 +225,7 @@ test('Builder concurrency x boot size above the account memory quota is diagnose
 });
 
 test('a boot duration above 3600 s and a profile outside the acceptance profile are accepted and marked as not proven', async t => {
+  assert.equal((await validate(t, lambdaAccountFake(), { maxBootSeconds: 3600, rotationMarginSeconds: 600 })).check('lambda-boot-duration')?.status, 'ok');
   const long = await validate(t, lambdaAccountFake(), { maxBootSeconds: 7200 });
   assert.equal(long.report.configuration.valid, true);
   assert.equal(long.check('lambda-boot-duration')?.status, 'unverified');

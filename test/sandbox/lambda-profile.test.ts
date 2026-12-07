@@ -19,8 +19,8 @@ test('the Lambda adapter is selected with the acceptance profile as defaults', (
     architecture: 'arm64',
     baselineMemoryMiB: 1024,
     additionalOsCapabilities: ['ALL'],
-    maxBootSeconds: 3600,
-    rotationMarginSeconds: 600,
+    maxBootSeconds: 28200,
+    rotationMarginSeconds: 1800,
     observationIntervalSeconds: 30,
   });
   // The effective profile is itself a valid selection input (the controller composes with it).
@@ -47,7 +47,7 @@ test('a boot duration above 3600 s is accepted; the service maximum, a margin th
     );
   refused({ maxBootSeconds: 28801 }, 'sandbox.maxBootSeconds');
   refused({ maxBootSeconds: 0 }, 'sandbox.maxBootSeconds');
-  refused({ rotationMarginSeconds: 3600 }, 'sandbox.rotationMarginSeconds');
+  refused({ rotationMarginSeconds: 28200 }, 'sandbox.rotationMarginSeconds');
   refused({ architecture: 'riscv' }, 'sandbox.architecture');
   refused({ region: 'US East' }, 'sandbox.region');
   refused({ installation: 'Not Valid' }, 'sandbox.installation');

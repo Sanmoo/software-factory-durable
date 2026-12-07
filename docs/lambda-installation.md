@@ -94,7 +94,8 @@ sandboxes:
 
 A capacidade da instalação é a soma dos Slots (ver [`config.yaml`](local-installation.md#configyaml)).
 
-Perfil do adapter (defaults = perfil de aceite), visível em `doctor --json`:
+Perfil do adapter, visível em `doctor --json`. Os defaults são o perfil de aceite, exceto a duração do boot,
+que passa do valor provado:
 
 | Campo | Default | Observação |
 | --- | --- | --- |
@@ -102,8 +103,8 @@ Perfil do adapter (defaults = perfil de aceite), visível em `doctor --json`:
 | `architecture` | `arm64` | `x86_64` é aceito e marcado como não provado. |
 | `baselineMemoryMiB` | 1024 | Baseline 1 GB / 0,5 vCPU; o guest enxerga o pico, 4x: 4 GB / 2 vCPU. A quota conta o pico. |
 | `additionalOsCapabilities` | `[ALL]` | |
-| `maxBootSeconds` | 3600 | 1 a 28800. Acima de 3600 é aceito e marcado como **não provado**. |
-| `rotationMarginSeconds` | 600 | Menor que a duração. |
+| `maxBootSeconds` | 28200 (7 h 50 min) | 1 a 28800. Acima de 3600 é aceito e marcado como **não provado**, inclusive o default, até o aceite de boot longo. |
+| `rotationMarginSeconds` | 1800 (30 min) | Menor que a duração. Ao entrar na margem, o Builder publica o trabalho em andamento; a chamada que ainda roda na metade da margem (15 min antes do fim, com o default) é interrompida. |
 | `observationIntervalSeconds` | 30 | |
 
 Região, tamanho e os demais campos ficam no adapter. O Controle recebe do perfil só a duração e a

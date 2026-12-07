@@ -71,7 +71,7 @@ test('Start runs a new MicroVM with installation and Work tags, no execution rol
   const run = microvm();
   assert.equal(run.state, 'RUNNING');
   assert.deepEqual(run.request.tags, { [installationTagKey]: 'acme', [workTagKey]: workId });
-  assert.equal(run.request.maximumDurationSeconds, 3600);
+  assert.equal(run.request.maximumDurationSeconds, 28200);
   assert.equal(run.executionRole, null);
   assert.equal(run.idlePolicy, null);
   assert.deepEqual(Object.keys(run.request).sort(), ['imageArn', 'maximumDurationSeconds', 'runHookPayload', 'tags']);
@@ -318,7 +318,7 @@ test('Observe gives the condition the service reports, from a process that did n
 test('a MicroVM that died by itself is observed as stopped and recorded as a loss, with the evidence not collected before the death declared lost', async t => {
   const { root, fake, compose, sandbox, environment, started, microvm } = await installation(t);
   const boot = await started();
-  fake.account.clock.now += 3600_000;
+  fake.account.clock.now += 28200_000;
   const observed = await compose().observe({ environment, boot });
   assert.deepEqual([observed.condition, observed.cessationConfirmed, observed.lifecycle?.stateReason], ['stopped', true, 'MicroVM exceeded maximum lifetime.']);
   const record = (await sandbox.bootRecord({ environment, boot }))!;
@@ -419,7 +419,7 @@ test('every boot is recorded with identity, reasons, size, start and end', async
   const record = boots[0]!;
   assert.deepEqual([record.workId, record.microvmId, record.imageArn, record.phase], [workId, firstVm.microvmId, firstVm.imageArn, 'ended']);
   assert.deepEqual(record.size, { baselineMemoryMiB: 1024, peakMemoryMiB: 4096, peakVcpus: 2 });
-  assert.equal(record.maxBootSeconds, 3600);
+  assert.equal(record.maxBootSeconds, 28200);
   // Start and end are the service's own instants.
   assert.equal(record.startedAt, new Date(firstVm.startedAt).toISOString());
   assert.equal(record.end?.terminatedAt, new Date(firstVm.terminatedAt!).toISOString());
