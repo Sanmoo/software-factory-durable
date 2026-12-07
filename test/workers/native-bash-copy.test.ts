@@ -638,23 +638,20 @@ test('reviewer output past the cap is cut in the result, while the Sandbox Recor
   const reviewer = { ...context, role: 'standards' as const };
   const line = 'x'.repeat(1023) + '\n';
   const source = Buffer.from(line.repeat(bashOutputCapBytes / 1024 + 1024) + 'PAST-THE-CAP\n');
-  const f = await nativeOwner(
-    reviewer,
-    {
-      exec() {
-        // The command exits after its last byte: an earlier exit would leave the tail to the Sandbox's grace after exit.
-        let exited!: () => void;
-        const result = new Promise<{ exitCode: number }>(resolve => (exited = () => resolve({ exitCode: 0 })));
-        return {
-          async *output() {
-            for (let i = 0; i < source.length; i += 1 << 20) yield { stream: 'stdout' as const, data: source.subarray(i, i + (1 << 20)) };
-            exited();
-          },
-          result,
-        };
-      },
+  const f = await nativeOwner(reviewer, {
+    exec() {
+      // The command exits after its last byte: an earlier exit would leave the tail to the Sandbox's grace after exit.
+      let exited!: () => void;
+      const result = new Promise<{ exitCode: number }>(resolve => (exited = () => resolve({ exitCode: 0 })));
+      return {
+        async *output() {
+          for (let i = 0; i < source.length; i += 1 << 20) yield { stream: 'stdout' as const, data: source.subarray(i, i + (1 << 20)) };
+          exited();
+        },
+        result,
+      };
     },
-  );
+  });
   t.after(() => f.close());
   const owner = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
   let reference: Extract<ReadResult, { status: 'success' }>['reference'] | undefined;
