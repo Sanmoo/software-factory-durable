@@ -298,7 +298,7 @@ test('reconciliations exhaust the correction budget: the Work stops on the exist
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const branchName = { name: '' };
   const h = await harness(t, remote, twoPushes(remote, branchName), { ...scope, correctionLimit: 1 });
-  const { work_id } = await h.publishedThenUpdated(branch => {
+  await h.publishedThenUpdated(branch => {
     branchName.name = branch;
     humanPush(remote, branch, human);
   });
