@@ -106,6 +106,28 @@ test('run refuses the incomplete setup configuration before creating operational
   await assert.rejects(lstat(join(root, 'data/control.sqlite')), { code: 'ENOENT' });
 });
 
+test('ADR 0017: run refuses a sandbox entry naming the Gondolin adapter before creating operational storage', { timeout: remainingMs() }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-gondolin-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await prepareController(root);
+  const configuration = await readFile(join(root, 'config.yaml'), 'utf8');
+  const lambda = '{adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}';
+  assert.ok(configuration.includes(lambda));
+  await writeFile(
+    join(root, 'config.yaml'),
+    configuration.replace(lambda, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}'),
+  );
+  const owner = launch(root);
+  t.after(async () => {
+    owner.child.kill('SIGTERM');
+    await owner.ended;
+  });
+  assert.equal(await owner.ended, 2);
+  const refusal = JSON.parse(owner.stderr().trim().split('\n').at(-1)!) as { code: string; errors: unknown };
+  assert.deepEqual([refusal.code, refusal.errors], ['CONFIGURATION_INVALID', [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandboxes.0.adapter' }]]);
+  await assert.rejects(lstat(join(root, 'data/control.sqlite')), { code: 'ENOENT' });
+});
+
 test('internal owner refuses shared or unrelated inherited flock descriptions', { timeout: remainingMs() }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-lock-kind-'));
   await prepareController(root);
