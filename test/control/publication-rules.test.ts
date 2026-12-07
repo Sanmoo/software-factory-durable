@@ -967,24 +967,27 @@ test('the publication request states every fact and step exactly, and is refused
   assert.deepEqual(publicationPrompt({ ...input, reason: 'x'.repeat(filler + 1) }), { kind: 'too-large', bytes: 15001 });
 });
 
-test('#645: the publication request lists each reviewer finding with its treatment mark, quoting free text as data', () => {
-  const input = {
-    reason: 'PUBLISH_ONLY_SESSION',
-    pullRequest: null,
-    executionId: 'e2',
-    previousExecutionId: 'e1',
-    skillDirectory: '/s',
-    repository: 'acme/project',
-    base: 'main',
-    branch,
-    head,
-    marker,
-    ticket: { number: 3, url: 'https://github.com/acme/project/issues/3' },
-    workId,
-    checkout: '/workspace/checkout',
-    expectedRemote: { state: 'absent' } as const,
-    verified: { reviewedRound: 2, gates: [], requiredChecks: [] },
-  };
+/** The publication request the findings tests vary: a reviewed round 2, no pull request yet. */
+const findingsRequest = {
+  reason: 'PUBLISH_ONLY_SESSION',
+  pullRequest: null,
+  executionId: 'e2',
+  previousExecutionId: 'e1',
+  skillDirectory: '/s',
+  repository: 'acme/project',
+  base: 'main',
+  branch,
+  head,
+  marker,
+  ticket: { number: 3, url: 'https://github.com/acme/project/issues/3' },
+  workId,
+  checkout: '/workspace/checkout',
+  expectedRemote: { state: 'absent' } as const,
+  verified: { reviewedRound: 2, gates: [], requiredChecks: [] },
+};
+
+test('the publication request lists each reviewer finding with its treatment mark, quoting free text as data', () => {
+  const input = findingsRequest;
   const lines = (value: ReturnType<typeof publicationPrompt>) => (value.kind === 'prompt' ? value.prompt.split('\n') : []);
   const findings: VerificationTreatment[] = [
     { round: 1, role: 'standards', findingId: 'S1', outcome: 'fixed', basis: 'rule', summary: 'Name the helper', justification: 'Renamed', divergences: [] },
@@ -1008,7 +1011,7 @@ test('#645: the publication request lists each reviewer finding with its treatme
       justification: null,
       divergences: ['fix-not-reviewed'],
     },
-    // Recorded before #644: the details are unknown, never empty.
+    // Recorded before the verification kept these details: they are unknown, never empty.
     { round: 1, role: 'standards', findingId: 'S0', outcome: 'fixed' },
   ];
   assert.deepEqual(lines(publicationPrompt({ ...input, findings })).slice(3, 8), [
@@ -1023,24 +1026,8 @@ test('#645: the publication request lists each reviewer finding with its treatme
   assert.ok(!lines(publicationPrompt(input)).some(line => line.includes('Achados dos Revisores')));
 });
 
-test('#645: the publication request lists at most the limit of findings and says how many were left out, also to fit its byte budget', () => {
-  const input = {
-    reason: 'PUBLISH_ONLY_SESSION',
-    pullRequest: null,
-    executionId: 'e2',
-    previousExecutionId: 'e1',
-    skillDirectory: '/s',
-    repository: 'acme/project',
-    base: 'main',
-    branch,
-    head,
-    marker,
-    ticket: { number: 3, url: 'https://github.com/acme/project/issues/3' },
-    workId,
-    checkout: '/workspace/checkout',
-    expectedRemote: { state: 'absent' } as const,
-    verified: { reviewedRound: 2, gates: [], requiredChecks: [] },
-  };
+test('the publication request lists at most the limit of findings and says how many were left out, also to fit its byte budget', () => {
+  const input = findingsRequest;
   const finding = (index: number, text = `Finding ${index}`): VerificationTreatment => ({
     round: 1,
     role: 'spec',
@@ -1075,7 +1062,7 @@ test('#645: the publication request lists at most the limit of findings and says
   assert.deepEqual(publicationPrompt({ ...tight, reason: `${tight.reason}${'x'.repeat(two)}`, findings: many }).kind, 'too-large');
 });
 
-test('#645: the findings of the publication are those the verification of its basis Execution recorded, current or earlier', () => {
+test('the findings of the publication are those the verification of its basis Execution recorded, current or earlier', () => {
   const treatment: VerificationTreatment = {
     round: 1,
     role: 'spec',

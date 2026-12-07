@@ -852,7 +852,7 @@ export function publicationPrompt(input: {
   remote?: string;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
-  /** #645: the findings of the verified content with their treatments, for the "Achados dos Revisores" section (absent: none). */
+  /** The findings of the verified content with their treatments, for the "Achados dos Revisores" section (absent: none). */
   findings?: readonly VerificationTreatment[];
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const lease = input.expectedRemote.state === 'absent' ? '' : input.expectedRemote.sha;
@@ -921,7 +921,7 @@ function withinBudget(
   }
 }
 
-/** #645: the findings with their treatments the verification of the basis Execution recorded, for the publication request (none: none). */
+/** The findings with their treatments the verification of the basis Execution recorded, for the publication request (none: none). */
 export function basisFindings(work: Pick<WorkFacts, 'execution' | 'previousExecutions'> | null, basisExecutionId: string): VerificationTreatment[] {
   const basis = [work?.execution, ...(work?.previousExecutions ?? [])].find(execution => execution?.executionId === basisExecutionId);
   return basis?.review?.verification?.treatments ?? [];

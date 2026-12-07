@@ -10,6 +10,7 @@ import {
 } from '../../contracts/index.js';
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
+import { cutText } from './findings.js';
 import { freeCorrection } from './repair.js';
 import { reviewContextLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
 
@@ -486,7 +487,7 @@ export function inheritedRounds(
 type AuthorizationFacts = Parameters<typeof authorizationOk>[1];
 /** The size limit of each text of a treatment item (the finding's summary and the declared justification); a longer one ends with "…". */
 export const treatmentTextLimit = 400;
-const bounded = (text: string) => (text.length > treatmentTextLimit ? `${text.slice(0, treatmentTextLimit - 1)}…` : text);
+const bounded = (text: string) => cutText(text, treatmentTextLimit);
 
 /** The FIRST later capture that declares a treatment of this finding, which fixes WHEN it was treated; later restatements do not move it. */
 function declaredTreatment(later: readonly ReviewRoundView[], round: number, role: ReviewerRole, findingId: string) {

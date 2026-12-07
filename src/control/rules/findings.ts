@@ -14,8 +14,11 @@ export const treatmentMarks: Record<VerificationTreatment['outcome'], string> = 
 export const publishedFindingsLimit = 5;
 export const publishedTextLimit = 200;
 
+/** A text cut to `limit` characters, ending with "…" when it was longer. */
+export const cutText = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
+
 const unknown = 'desconhecido';
-const cut = (text: string) => (text.length > publishedTextLimit ? `${text.slice(0, publishedTextLimit - 1)}…` : text);
+const cut = (text: string) => cutText(text, publishedTextLimit);
 /** A free text quoted as data (a JSON string: its quotes and line breaks cannot end the item); absent on an older record: unknown. */
 const quoted = (text: string | null | undefined) => (text === undefined ? unknown : text === null ? 'none' : JSON.stringify(cut(text)));
 
