@@ -66,7 +66,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, original: st
     { editSourceMaxBytes: 8192 },
   );
   t.after(() => f.close());
-  const projection = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const projection = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const wire: Parameters<ToolProjection['executeTool']>[1][] = [];
   const sandbox: ToolProjection = {
     executeTool(ctx, call, onData, signal) {

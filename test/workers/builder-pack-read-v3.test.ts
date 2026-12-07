@@ -108,7 +108,7 @@ test(
     const result = await createWorkerSession({
       profile,
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     }).activate({ context, prompt: 'Implement.', signal: f.authority.signal, skillPack: 'factory-skills-v3' });
     assert.equal(result.status, 'completed');
     assert.match(bodies[0]!, /"name":"read"/, 'the Builder has the read tool for its pack even without copy output');

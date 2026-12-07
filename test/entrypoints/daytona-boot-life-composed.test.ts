@@ -37,7 +37,7 @@ function workers(root: string, guests: Guests, turns: Record<string, Turn>) {
     const context = request.context;
     const launch = { phaseId: context.phaseId, boot: context.bootRef, prompt: request.prompt };
     launched.push(launch);
-    const tools = createSandbox({ root, toolEndpoint: endpoint });
+    const tools = createSandbox({ adapter: 'daytona', root, toolEndpoint: endpoint });
     let calls = 0;
     const bash = (command: string, handler: Command) => {
       guests.world.commands[command] = handler;

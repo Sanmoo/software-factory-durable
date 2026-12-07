@@ -90,7 +90,7 @@ for (const shape of ['lines', 'bytes', 'partial'] as const)
       qualified,
     );
     t.after(() => f.close());
-    const projection = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+    const projection = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
     const calls: Parameters<ToolProjection['executeTool']>[1][] = [];
     const sandbox: ToolProjection = {
       async executeTool(...args) {
@@ -478,7 +478,7 @@ test('truncated output with an active content snapshot publishes the copy and th
     qualified,
   );
   t.after(() => f.close());
-  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const references: { workId: string; id: string }[] = [];
   const projection: ToolProjection = {
     async executeTool(...args) {
@@ -616,7 +616,7 @@ test('output past the cap ends the command normally, says so to the model, and t
   );
   t.after(() => f.close());
   let critical = 0;
-  const result = await builderBash(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => critical++, true).execute(
+  const result = await builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => critical++, true).execute(
     'cap',
     { command: 'data' },
     undefined,
@@ -653,7 +653,7 @@ test('reviewer output past the cap is cut in the result, while the Sandbox Recor
     },
   });
   t.after(() => f.close());
-  const owner = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const owner = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   let reference: Extract<ReadResult, { status: 'success' }>['reference'] | undefined;
   const sandbox: ToolProjection = {
     async executeTool(...args) {

@@ -95,11 +95,11 @@ test('one boot owns independent reviewer bindings: abort/EOF isolate pending rea
     else tools.close();
     await revoked;
     assert.equal((await pending).status, 'failure');
-    const stale = createSandbox({ root, toolEndpoint: standardEndpoint });
+    const stale = createSandbox({ adapter: 'lambda', root, toolEndpoint: standardEndpoint });
     assert.equal((await stale.executeTool(standards, read)).status, 'failure');
-    const projection = createSandbox({ root, toolEndpoint: specEndpoint });
+    const projection = createSandbox({ adapter: 'lambda', root, toolEndpoint: specEndpoint });
     assert.deepEqual(await projection.executeTool({ ...spec, invocationId: 'forged' }, read), { status: 'failure', code: 'STALE_TOOL_CONTEXT' });
-    const sandbox = createSandbox({ root, toolEndpoint: specEndpoint });
+    const sandbox = createSandbox({ adapter: 'lambda', root, toolEndpoint: specEndpoint });
     const capture = await sandbox.executeTool(spec, read);
     assert.equal(capture.status, 'success');
     if (capture.status === 'success') {

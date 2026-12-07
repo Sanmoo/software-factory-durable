@@ -94,7 +94,7 @@ export async function runSession(
   const session = createWorkerSession({
     profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
     records,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     questions: { send: async () => ({ status: 'recorded' }), containsSecret: () => false },
     bootSwap: new AbortController().signal,
   });

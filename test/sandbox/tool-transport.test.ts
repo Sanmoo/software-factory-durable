@@ -39,7 +39,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, exec: GuestO
     await owner.close();
     await rm(root, { recursive: true, force: true });
   });
-  const sandbox = createSandbox({ root, toolEndpoint: owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root, toolEndpoint: owner.endpoint });
   return { root, sandbox, records, owner, authority, execute: (call = read) => sandbox.executeTool(context, call) };
 }
 

@@ -107,7 +107,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
       executionId: context.executionId,
       prompt: request.prompt,
     });
-    const tools = createSandbox({ root: world.root, toolEndpoint: endpoint });
+    const tools = createSandbox({ adapter: 'lambda', root: world.root, toolEndpoint: endpoint });
     let calls = 0;
     const bash = async (command: string, handler?: (guest: FakeGuest, environment: Record<string, string>) => number | Promise<number>) => {
       if (handler) commands[command] = (guest, run) => handler(guest, run.environment);

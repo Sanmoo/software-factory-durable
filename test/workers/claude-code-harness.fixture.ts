@@ -220,7 +220,7 @@ async function inProcess(
   const invocation = { ...started, ...(ticket && { ticket }), signal: policies.signal ?? new AbortController().signal };
   const receipt = await startWorker(profile, f.records, invocation);
   const oauth = { acknowledgeSecrets: async () => {}, registerSecret: (value: string) => f.records.registerSecret(value), publicInputIsSafe: () => true };
-  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const sessionOptions = {
     profile,
     records: f.records,

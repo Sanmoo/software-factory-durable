@@ -148,7 +148,7 @@ for (const scenario of ['unmarked-control', 'edit-write', 'write-bash', 'write-w
       };
       return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
     });
-    const projection = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+    const projection = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
     let secondRpc = 0;
     let secondResult: unknown;
     let secondSettled!: () => void;

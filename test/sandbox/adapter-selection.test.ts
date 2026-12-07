@@ -33,7 +33,7 @@ test('an unknown adapter or a list of adapters is invalid; the Lambda adapter re
 test("a Lambda selection is diagnosed, prepared and started only by the Lambda adapter's own lifecycle", async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-adapter-selection-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const sandbox = createSandbox({ root });
+  const sandbox = createSandbox({ adapter: 'lambda', root });
   // An invalid Lambda profile names no account: validate contacts nothing and reports the configuration errors (v2 ticket 06: the adapter is
   // composed into the controller, so there is no "not available in this release" check any more).
   const report = await sandbox.validate({ adapter: 'lambda', schemaVersion: 1 });

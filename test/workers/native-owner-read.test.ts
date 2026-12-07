@@ -36,7 +36,7 @@ test('Q5 owner capture reaches native SDK pagination, beyond the old 16K wrapper
     },
   });
   t.after(() => f.close());
-  const sandbox = createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint });
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const native = reviewerRead(context, sandbox);
   const result = await native.execute('read-1', { path: 'source.txt', offset: 5001, limit: 2 });
   assert.match(JSON.stringify(result.content), /█\\ntarget/);
@@ -138,7 +138,7 @@ test(
         },
       },
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     });
     const result = await workers.activate({ context, prompt: 'Use read at offset 1, limit 2.', signal: f.authority.signal });
     assert.equal(result.status, 'completed');
@@ -222,7 +222,7 @@ test('a critical owner capture failure aborts the real SDK instead of requesting
       },
     },
     records: f.records,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
   });
   const result = await workers.activate({ context, prompt: 'Read source.txt.', signal: f.authority.signal });
   assert.equal(result.status, 'interrupted');
@@ -243,7 +243,7 @@ test('a reviewer read that reaches the last line with text ends without a contin
     },
   });
   t.after(() => f.close());
-  const native = reviewerRead(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }));
+  const native = reviewerRead(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }));
   const read = async (offset: number, limit: number) => (await native.execute('read', { path: 'source.txt', offset, limit })).content;
   file = 'one\ntwo\nthree\n';
   assert.deepEqual(await read(2, 2), [{ type: 'text', text: 'two\nthree' }]);

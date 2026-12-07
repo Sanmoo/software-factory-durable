@@ -32,7 +32,7 @@ export function scriptedWorkers(input: { root: string; gh: GhPort; guests: Retur
       boot: context.bootRef,
     });
     const receipt = { workId: context.workId, id: randomUUID() };
-    const tools = createSandbox({ root: input.root, toolEndpoint: endpoint });
+    const tools = createSandbox({ adapter: 'lambda', root: input.root, toolEndpoint: endpoint });
     let calls = 0;
     const call = (tool: Record<string, unknown>): Promise<ReadResult> =>
       tools.executeTool(context, { callId: `call-${(calls += 1)}`, ...tool } as ToolCall, () => {}, signal);

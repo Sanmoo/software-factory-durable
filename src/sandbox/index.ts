@@ -144,7 +144,7 @@ export async function removeFromEveryAdapter(
 const sandboxAdapterImplementations = {
   lambda: {
     sandbox: createLambdaSandbox,
-    liveEnvironments: liveLambdaEnvironments,
+    liveEnvironments: (root: string) => liveLambdaEnvironments(root, 'lambda'),
     reconcileRuntime: reconcileLambdaRuntime,
     cleanupImages: cleanupLambdaImages,
   },
@@ -185,17 +185,17 @@ export async function cleanupImages({
 }
 
 /**
- * One Sandbox port: every operation on an environment goes to the implementation of `adapter` (Lambda when none is named), never to
- * another adapter's storage. The tool calls of a worker go to the owner endpoint, whatever the adapter.
+ * One Sandbox port: every operation on an environment goes to the implementation of `adapter`, never to another adapter's storage. The
+ * tool calls of a worker go to the owner endpoint, whatever the adapter.
  */
-export function createSandbox<A extends SandboxAdapter = 'lambda'>({
-  adapter = 'lambda' as A,
+export function createSandbox<A extends SandboxAdapter>({
+  adapter,
   toolEndpoint,
   ...options
 }: LambdaSandboxOptions &
   DaytonaSandboxOptions & {
     /** The adapter whose environments this port serves. */
-    adapter?: A;
+    adapter: A;
     toolEndpoint?: string;
   }) {
   const projections = new Map<string, Promise<Awaited<ReturnType<typeof connectReadTools>>>>();

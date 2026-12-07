@@ -120,7 +120,7 @@ test(
     const one = await createWorkerSession({
       profile: profile(first),
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     }).activate({ context: reviewer(1), prompt: 'Review round 1 (FIRST-ROUND-MARKER).', signal: f.authority.signal, review: review(1) });
     assert.ok('opinion' in one && one.opinion);
     assert.deepEqual([one.opinion.session.mode, one.opinion.session.from], ['new', null]);
@@ -144,7 +144,7 @@ test(
     const two = await createWorkerSession({
       profile: profile(second),
       records: f2.records,
-      sandbox: createSandbox({ root: f2.root, toolEndpoint: f2.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f2.root, toolEndpoint: f2.owner.endpoint }),
     }).activate({ context: reviewer(2), prompt: 'Review round 2: the proposal changed.', signal: f2.authority.signal, review: review(2, { session }) });
     assert.ok('opinion' in two && two.opinion);
     assert.match(bodies[2]!, /FIRST-ROUND-MARKER/, 'the round 2 request carries the round 1 conversation: the session was continued');
@@ -208,7 +208,7 @@ test(
     const result = await createWorkerSession({
       profile: profile(target),
       records: f.records,
-      sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     }).activate({
       context: reviewer(2),
       prompt: 'Review round 2.',

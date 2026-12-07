@@ -50,7 +50,7 @@ test('Bash: a dropped command is an indeterminate result the session reads, and 
   const observed: BashObservation[] = [];
   const bash = builderBash(
     context,
-    createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     () => {
       critical += 1;
     },
@@ -77,7 +77,7 @@ test('write: a dropped write is indeterminate and the session keeps writing', as
   const f = await nativeOwner(context, { exec: argv => (drop && argv[5] === 'create' ? dropped() : exited()) });
   t.after(() => f.close());
   let critical = 0;
-  const write = builderWrite(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+  const write = builderWrite(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
     critical += 1;
   });
   drop = true;
@@ -92,7 +92,7 @@ test('edit: a dropped commit is indeterminate and the session keeps editing', as
   const f = await nativeOwner(context, { exec: argv => (argv[5] === 'commit' ? (drop ? dropped() : exited()) : exited('old')) }, { editSourceMaxBytes: 8192 });
   t.after(() => f.close());
   let critical = 0;
-  const edit = builderEdit(context, createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+  const edit = builderEdit(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
     critical += 1;
   });
   const input = { path: 'source', edits: [{ oldText: 'old', newText: 'new' }] };

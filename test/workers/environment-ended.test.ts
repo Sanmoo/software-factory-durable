@@ -45,7 +45,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, role: ToolCo
   let critical = 0;
   return {
     state,
-    sandbox: createSandbox({ root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     critical: () => {
       critical += 1;
     },

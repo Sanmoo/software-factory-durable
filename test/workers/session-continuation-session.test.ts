@@ -69,7 +69,7 @@ test(
     const continuing = createWorkerSession({
       profile: { id: piProfileId, directory: second.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
       records,
-      sandbox: createSandbox({ root: refusing.root, toolEndpoint: refusing.owner.endpoint }),
+      sandbox: createSandbox({ adapter: 'lambda', root: refusing.root, toolEndpoint: refusing.owner.endpoint }),
     });
     await assert.rejects(
       continuing.activate({

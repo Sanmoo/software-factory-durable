@@ -76,7 +76,7 @@ async function watchedBoot(t: TestContext) {
     const { context, bound } = bind(role, invocationId);
     const result = await bound;
     assert.equal(result.status, 'bound', JSON.stringify(result));
-    const client = createSandbox({ root, toolEndpoint: (result as { endpoint: string }).endpoint });
+    const client = createSandbox({ adapter: 'lambda', root, toolEndpoint: (result as { endpoint: string }).endpoint });
     let calls = 0;
     return {
       call: (input: Record<string, unknown>): Promise<ReadResult> =>
@@ -228,7 +228,7 @@ test('V2-13: the adapter interrupts the call in flight of one invocation: its co
   );
   // How the end of the interrupted call answered is in the boot's record (it is the same program a reconnection runs).
   assert.deepEqual(
-    (await readLambdaChannelLog(h.root, h.environment, h.boot)).flatMap(entry =>
+    (await readLambdaChannelLog(h.root, h.environment, h.boot, 'lambda')).flatMap(entry =>
       entry.kind === 'recovery' ? [[entry.cause, entry.attempt, entry.condition, entry.action, entry.status, entry.exitCode, entry.outcome]] : [],
     ),
     [['interrupt', 1, undefined, 'end-call', 'exited', 0, 'call-ended']],
