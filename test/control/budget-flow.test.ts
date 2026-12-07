@@ -455,11 +455,12 @@ test('an exhausted correction budget asks on the Ticket: other text asks again, 
   assert.deepEqual(first!.budget, { counter: 'corrections', decision: null });
   const posted = h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${first!.questionId}`))!.body;
   assert.ok(posted.includes('its correction budget is exhausted (1 of 1 used)'));
-  assert.ok(posted.includes(`/factory answer ${first!.questionId} continue`) && posted.includes(`/factory answer ${first!.questionId} end`));
+  // The published Question shows its own commands in the short form to copy.
+  assert.ok(posted.includes(`/factory q${first!.github!.ref.slice(2)}: continue`) && posted.includes(`/factory q${first!.github!.ref.slice(2)}: end`));
   assert.doesNotMatch(posted, /factory grant|factory cancel/);
   const pending = (await h.work()).impediments.find(item => item.code === 'QUESTION_PENDING')!;
   assert.ok(
-    pending.nextStep.includes(`\`/factory answer ${first!.questionId} continue\``) &&
+    pending.nextStep.includes(`\`/factory q${first!.github!.ref.slice(2)}: continue\``) &&
       pending.nextStep.includes(`factory answer ${first!.questionId} continue|end`),
   );
   // Any other text decides nothing: the Question is asked again and the Work stays blocked.

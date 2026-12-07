@@ -213,7 +213,8 @@ test('the same returned failure twice is not retried by itself: the Factory asks
   );
   assert.ok(work.impediments[0]!.nextStep.includes(`factory resume ${work.work_id} --override-blocked-recovery ${reference} --request-id <id>`));
   assert.ok(posted.includes('its Execution ended with WORKER_SECRET_SYNC_SCHEMA, the same failure as the Execution before it'), posted);
-  assert.ok(posted.includes(`/factory answer ${question.questionId} continue`) && posted.includes(`/factory answer ${question.questionId} end`));
+  // The published Question shows its own commands in the short form to copy.
+  assert.ok(posted.includes(`/factory q${question.github!.ref.slice(2)}: continue`) && posted.includes(`/factory q${question.github!.ref.slice(2)}: end`));
   assert.doesNotMatch(posted, /factory (resume|cancel|grant)|decide explicitly/);
   // The recovery budget is used up: the same `continue` grants its initial limit again instead of asking a second Question.
   h.remote.comments![3]!.push(comment(`/factory answer ${question.questionId} continue`, developer));
