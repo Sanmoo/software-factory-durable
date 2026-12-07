@@ -1,4 +1,4 @@
-import { publicationMarkerPrefix } from '../../contracts/index.js';
+import { protectionUnavailableOnPlanCode, publicationMarkerPrefix } from '../../contracts/index.js';
 import type {
   BranchObservation,
   DivergenceComparison,
@@ -131,8 +131,10 @@ export type ProtectionFacts =
   | { state: 'pull-request-required'; sources: string[] }
   | { state: 'not-required'; reason: string }
   /** GitHub does not offer the rules on the owner's plan for this repository: reading again by itself never changes that. */
-  | { state: 'unavailable-on-plan'; code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' }
+  | { state: 'unavailable-on-plan'; code: typeof protectionUnavailableOnPlanCode }
   | { state: 'unknown'; code: string };
+/** The reason a publication is blocked with when GitHub's plan does not offer the protection of the branch `base`. */
+export const protectionUnavailableOnPlanReason = `BASE_PROTECTION_NOT_VERIFIED:${protectionUnavailableOnPlanCode}`;
 export type DiscoveryObservation =
   | { kind: 'incomplete'; code: string }
   | {
@@ -599,7 +601,7 @@ export function decideDiscovery(input: {
     if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
     const protection = observation.baseProtection;
     if (protection.state === 'unknown') return { outcome: 'incomplete', reasons: [`BASE_PROTECTION_UNKNOWN:${protection.code}`], candidates };
-    if (protection.state === 'unavailable-on-plan') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.code}`], update);
+    if (protection.state === 'unavailable-on-plan') return blocked([protectionUnavailableOnPlanReason], update);
     if (protection.state !== 'pull-request-required') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.reason}`], update);
     return { outcome: 'absent', expectedRemote, update, refs: { ...observation.refs.refs }, reasons: [], candidates };
   };
