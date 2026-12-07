@@ -55,10 +55,8 @@ test('the catalog of failures that repeating cannot fix declares the owner of ea
     'RELEASE_MANIFEST_INVALID',
     'WORKER_PROFILE_MISSING',
     'SANDBOX_ADAPTER_UNAVAILABLE',
-    'GUEST_ASSET_PIN_DRIFT',
     'MODEL_CONFIGURATION_INVALID',
     'GITHUB_CREDENTIALS_MISSING',
-    'START_GUEST_ASSET_PIN_MISMATCH',
     'ENVIRONMENT_NOT_PINNED',
   ];
   for (const code of operator) assert.equal(catalogedFailure(code), 'operator', code);

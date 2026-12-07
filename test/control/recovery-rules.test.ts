@@ -86,7 +86,7 @@ test('AC6: only transient worker/transport/channel interruptions are recoverable
   for (const code of [
     'START_RECEIPT_CONFLICT',
     'PREPARE_ENVIRONMENT_PREPARATION_INCOMPLETE',
-    'START_GUEST_ASSETS_INVALID',
+    'START_CHECKOUT_INVALID',
     'CREDENTIAL_GITHUB_TOKEN_ISSUANCE_UNKNOWN',
     'ACTIVATION_CREDENTIALS_WITHDRAWN',
     'EXECUTION_TIMEOUT',
@@ -471,7 +471,6 @@ test('every known preparation refusal proves that nothing of the preparation sti
     'ARTIFACT_SEED_INVALID',
     'ARTIFACT_SEED_PATH_UNSAFE',
     'INSUFFICIENT_STORAGE_FOR_PREPARATION',
-    'GUEST_ASSETS_INVALID',
     'ENVIRONMENT_CLEANUP_PENDING',
     'SANDBOX_CONFIGURATION_INVALID',
     'CHECKOUT_NOT_COMPOSED',
@@ -606,15 +605,15 @@ test('a reconciliation resolves a request only strictly after its block, and an 
 });
 
 test('a returned failure is deterministic by its code with or without a dispatch phase, and only by the exact catalog', () => {
-  for (const code of ['STARTED_PROMPT_TOO_LARGE', 'STOP_NOT_COMPOSED', 'GUEST_ASSET_PIN_MISMATCH'])
+  for (const code of ['STARTED_PROMPT_TOO_LARGE', 'STOP_NOT_COMPOSED', 'ARTIFACT_SEED_INVALID'])
     assert.deepEqual(returnedFailureRecovery({ code, previous: null }), { kind: 'block', why: 'deterministic' }, code);
   for (const code of [
     'LOCAL_ENVIRONMENT_BASE_FAILED',
     'LOCAL_ENVIRONMENT_NOT_DECLARED',
     'ENVIRONMENT_NOT_PINNED_YET',
     'LOCAL_RELEASE_MISSING',
-    'LOCAL_SANDBOX_CAPABILITY_MISSING',
-    'SANDBOX_CAPABILITY_MISSING_NOW',
+    'LOCAL_SANDBOX_ADAPTER_UNAVAILABLE',
+    'SANDBOX_ADAPTER_UNAVAILABLE_NOW',
     'WORKER_NODE24_REQUIRED_NOW',
     'LOCAL_WORKER_NODE24_REQUIRED',
     'LOCAL_DRIFT_SEEN',
@@ -648,23 +647,19 @@ test('a refused boot or preparation names its cause, the exact retry command and
     ` After inspecting/fixing the cause, retry it explicitly: \`factory resume w-1 --retry-blocked-start ${code} --request-id <id>\``;
   const end = ', one operational recovery unit; or `factory cancel w-1`.';
   const changed =
-    ' The configuration changed what identifies the prepared environment (profile, disk size or guest assets; memory/vCPU never do): restore it ' +
+    ' The record of the prepared environment does not match this Work: restore it ' +
     'and retry, or `factory cancel` + `factory new` for a NEW environment (the current one and its unpublished work are not reused).';
-  assert.deepEqual(blockedStartImpediment('w-1', 'START_GUEST_ASSETS_INVALID', null, since), {
+  assert.deepEqual(blockedStartImpediment('w-1', 'START_CHECKOUT_INVALID', null, since), {
     code: 'RECOVERY_BLOCKED',
     scope: 'work',
     owner: 'operator',
     since,
-    nextStep: `${head('START_GUEST_ASSETS_INVALID')}; nothing started and nothing is retried automatically.${retry('START_GUEST_ASSETS_INVALID')}${end}`,
+    nextStep: `${head('START_CHECKOUT_INVALID')}; nothing started and nothing is retried automatically.${retry('START_CHECKOUT_INVALID')}${end}`,
   });
   assert.equal(
-    step('PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'sandbox.diskGiB 40 -> 60'),
-    `${head('PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH')} (sandbox.diskGiB 40 -> 60); nothing started and nothing is retried automatically.${changed}` +
+    step('PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH', 'the image record does not belong to this Work'),
+    `${head('PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH')} (the image record does not belong to this Work); nothing started and nothing is retried automatically.${changed}` +
       `${retry('PREPARE_ENVIRONMENT_CONFIGURATION_MISMATCH')}${end}`,
-  );
-  assert.equal(
-    step('START_GUEST_ASSET_PIN_MISMATCH'),
-    `${head('START_GUEST_ASSET_PIN_MISMATCH')}; nothing started and nothing is retried automatically.${changed}${retry('START_GUEST_ASSET_PIN_MISMATCH')}${end}`,
   );
   assert.equal(
     step('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE'),
