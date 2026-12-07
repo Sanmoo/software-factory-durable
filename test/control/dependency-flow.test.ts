@@ -195,7 +195,7 @@ test('AC2/AC5: inconclusive evaluations (rate limit, cycle, adapter failure) hol
   assert.equal((await h.byNumber())[1]!.dependencies.latest!.conclusion, 'satisfied');
 });
 
-test('AC5: each round re-reads the graph; the record carries source, access evidence without token, instant, completeness and reasons; a restart makes it not current', async t => {
+test('each round re-reads the graph; the record carries source, access evidence without token, instant, completeness and reasons; a restart makes it not current', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [3] }), remoteIssue(3, { labels: [], state: 'closed', stateReason: 'completed' })] };
   const h = await harness(t, remote);
   const { time } = await h.start();
