@@ -8,3 +8,6 @@ const githubWaitCodes: ReadonlySet<string> = new Set(['GITHUB_RATE_LIMITED', 'GI
 
 /** Whether `code` is a GitHub failure that passes by itself. */
 export const isGitHubWait = (code: string | null | undefined): boolean => code !== null && code !== undefined && githubWaitCodes.has(code);
+
+/** The seconds a GitHub refusal that passes by itself waits when GitHub gave no window. */
+export const githubWaitDefaultSeconds = 60;
