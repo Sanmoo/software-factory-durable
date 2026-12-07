@@ -497,13 +497,13 @@ export function reevaluationGuidance(reasons: readonly string[], work: { workId:
   return ` If ${conditions.join('; if ')}${pulls ? ' and ' : ', '}${command} Corrected on GitHub, the remote is read again on each pass.`;
 }
 
+/** Whether a repository's `requireBaseProtection` requires base protection for publication: only an explicit false turns it off. */
+export const requiresBaseProtection = (requireBaseProtection: boolean | undefined) => requireBaseProtection !== false;
+
 /**
  * What a Work of a repository whose configuration in force does not require base protection says of its base branch: publication neither
  * reads nor requires that protection, by the Operator's decision. Null while the protection is required (absent or true).
  */
-/** Whether a repository's `requireBaseProtection` requires base protection for publication: only an explicit false turns it off. */
-export const requiresBaseProtection = (requireBaseProtection: boolean | undefined) => requireBaseProtection !== false;
-
 export function unverifiedBaseBranchOf(branch: string, requireBaseProtection: boolean | undefined): UnverifiedBaseBranchView | null {
   if (requiresBaseProtection(requireBaseProtection)) return null;
   return {
