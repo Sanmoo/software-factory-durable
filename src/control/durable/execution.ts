@@ -345,7 +345,7 @@ export async function admitExecution(
     const now = new Date().toISOString();
     // Budget reservation in THIS commit (spec §3.4): the correction once, each operational recovery once, the initial implementation never.
     work.budget ??= initialBudget(input.limits ?? {}, work.repository.repository, now);
-    const decision = chargeDecision(work.budget, motiveOf(work));
+    const decision = chargeDecision(work.budget, motiveOf(work, input.resume));
     if (decision.kind === 'exhausted') {
       // Durable, visible exhaustion: the impediment keeps the Work out of selection (no automatic loop) until an explicit grant.
       if (!work.impediments.some(item => item.code === decision.code)) {
@@ -472,11 +472,16 @@ function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: '
   if (decision.kind === 'free') return { kind: 'correction', correctionId: decision.correctionId, counter: null, state: 'reserved', settledAt: null };
   return { kind: 'none', correctionId: null, counter: null, state: 'none', settledAt: null };
 }
-/** Motive of the next activation: a pending operational recovery, else the open correction (charged once), else nothing to charge. */
-function motiveOf(work: WorkRecord): Motive {
+/**
+ * Motive of the next activation: a pending operational recovery, else the reconciliation of a human change, else the open correction
+ * (charged once), else nothing to charge.
+ */
+function motiveOf(work: WorkRecord, resume: ExecutionView['request']['resume'] | undefined): Motive {
   // Ticket 48: a pending continuation after a budget end with progress draws on `continuations`, never on `recoveries`.
   if (work.pendingRecovery)
     return { kind: work.pendingRecovery.kind === 'budget-continuation' ? 'continuation' : 'recovery', correctionId: work.correction?.correctionId ?? null };
+  // Each reconciliation of a human change spends the Work's normal budget: human pushes in series never run without a bound.
+  if (resume?.reason === 'HUMAN_CHANGE_INCORPORATION') return { kind: 'reconciliation' };
   if (work.correction)
     return {
       kind: 'correction',

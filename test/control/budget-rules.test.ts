@@ -67,6 +67,20 @@ test('AC1/AC2: a correction reserves once, a consumed correction is preserved (q
   );
 });
 
+test('a reconciliation of a human change reserves one correction, without a correction of its own, and stops on the exhausted correction budget', () => {
+  assert.deepEqual(chargeDecision(budget(), { kind: 'reconciliation' }), { kind: 'reserve', counter: 'corrections', correctionId: null });
+  assert.deepEqual(chargeDecision(budget({ corrections: { consumed: 2, reserved: 'e1' } }), { kind: 'reconciliation' }), {
+    kind: 'exhausted',
+    counter: 'corrections',
+    code: 'CORRECTION_LIMIT_REACHED',
+  });
+  assert.deepEqual(
+    chargeDecision(budget({ corrections: { limit: 1, consumed: 1, granted: 1 } }), { kind: 'reconciliation' }),
+    { kind: 'reserve', counter: 'corrections', correctionId: null },
+    'a grant (the answer continue) lets it run',
+  );
+});
+
 test('AC1/AC3: availability counts limit + grants - consumed - reservation and is never negative; the view never hides a reservation', () => {
   assert.equal(availableOf({ limit: 3, granted: 2, consumed: 4, reserved: 'e1' }), 0);
   assert.equal(availableOf({ limit: 3, granted: 2, consumed: 3, reserved: null }), 2);

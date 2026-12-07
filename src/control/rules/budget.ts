@@ -63,7 +63,12 @@ export type Motive =
   | { kind: 'correction'; correctionId: string; consumed: boolean; free?: boolean }
   | { kind: 'recovery'; correctionId: string | null }
   /** Ticket 48: a continuation after a Builder budget end with progress (charged once to `continuations`, never to `recoveries`). */
-  | { kind: 'continuation'; correctionId: string | null };
+  | { kind: 'continuation'; correctionId: string | null }
+  /**
+   * The reconciliation the Factory starts by itself for a human change: one unit of `corrections`, the Work's normal Execution budget,
+   * with no correction of its own and no counter of its own.
+   */
+  | { kind: 'reconciliation' };
 export type ChargeDecision =
   | { kind: 'none' }
   | { kind: 'preserve'; correctionId: string }
@@ -77,9 +82,10 @@ export function chargeDecision(budget: WorkBudget, motive: Motive): ChargeDecisi
   if (motive.kind === 'none') return { kind: 'none' };
   if (motive.kind === 'correction' && motive.consumed) return { kind: 'preserve', correctionId: motive.correctionId };
   if (motive.kind === 'correction' && motive.free) return { kind: 'free', correctionId: motive.correctionId };
-  const counter: BudgetCounterName = motive.kind === 'correction' ? 'corrections' : motive.kind === 'continuation' ? 'continuations' : 'recoveries';
+  const counter: BudgetCounterName =
+    motive.kind === 'correction' || motive.kind === 'reconciliation' ? 'corrections' : motive.kind === 'continuation' ? 'continuations' : 'recoveries';
   if (availableOf(counterOf(budget, counter)) === 0) return { kind: 'exhausted', counter, code: exhaustionCodes[counter] };
-  return { kind: 'reserve', counter, correctionId: motive.correctionId };
+  return { kind: 'reserve', counter, correctionId: motive.kind === 'reconciliation' ? null : motive.correctionId };
 }
 
 export function exhaustionImpediment(counter: BudgetCounterName, work_id: string, since: string): Impediment {

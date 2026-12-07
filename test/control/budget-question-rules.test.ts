@@ -23,8 +23,8 @@ test('only the exact words continue and end decide; any other reply decides noth
 test('the Question says what stopped and why and carries the exact comment to copy for each answer, without a CLI command', () => {
   assert.deepEqual(budgetQuestion({ questionId, workId: 'w1', counter: 'corrections', budget: counter(2, 1) }), {
     question:
-      'Work w1 stopped: its correction budget is exhausted (3 of 3 used). Each correction the review or the required checks ask for uses one, ' +
-      'and another one is pending. Nothing runs until you decide.\n' +
+      'Work w1 stopped: its correction budget is exhausted (3 of 3 used). Each correction the review or the required checks ask for, and each incorporation of a human change on the branch, ' +
+      'uses one, and another one is pending. Nothing runs until you decide.\n' +
       `Reply with a new comment, exactly one of:\n/factory answer ${questionId} continue\n` +
       '  grants 2 more corrections and the Work continues.\n' +
       `/factory answer ${questionId} end\n` +
