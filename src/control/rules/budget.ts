@@ -77,13 +77,19 @@ export type ChargeDecision =
   | { kind: 'reserve'; counter: BudgetCounterName; correctionId: string | null }
   | { kind: 'exhausted'; counter: BudgetCounterName; code: (typeof exhaustionCodes)[BudgetCounterName] };
 
+/** The counter each charged motive draws on. */
+const counterOfMotive: Record<Exclude<Motive['kind'], 'none'>, BudgetCounterName> = {
+  correction: 'corrections',
+  reconciliation: 'corrections',
+  recovery: 'recoveries',
+  continuation: 'continuations',
+};
 /** Charge of the next Execution. A correction already consumed is preserved (question/continuation), even with no budget left. */
 export function chargeDecision(budget: WorkBudget, motive: Motive): ChargeDecision {
   if (motive.kind === 'none') return { kind: 'none' };
   if (motive.kind === 'correction' && motive.consumed) return { kind: 'preserve', correctionId: motive.correctionId };
   if (motive.kind === 'correction' && motive.free) return { kind: 'free', correctionId: motive.correctionId };
-  const counter: BudgetCounterName =
-    motive.kind === 'correction' || motive.kind === 'reconciliation' ? 'corrections' : motive.kind === 'continuation' ? 'continuations' : 'recoveries';
+  const counter = counterOfMotive[motive.kind];
   if (availableOf(counterOf(budget, counter)) === 0) return { kind: 'exhausted', counter, code: exhaustionCodes[counter] };
   return { kind: 'reserve', counter, correctionId: motive.kind === 'reconciliation' ? null : motive.correctionId };
 }
