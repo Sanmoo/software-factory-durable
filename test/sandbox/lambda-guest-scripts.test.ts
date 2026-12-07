@@ -11,7 +11,7 @@ import { channelPrelude, guestPath } from '../../src/sandbox/bash-tools.js';
 import { remoteCommand } from '../../src/sandbox/lambda/ssh-transport.js';
 import { callMarker, endCallOutcome, endCallProgram, toolScript } from '../../src/sandbox/lambda/tools.js';
 import type { GuestExecRequest } from '../../src/sandbox/lambda/transport.js';
-import { ended, killTree, remainingMs } from '../runner/budget.js';
+import { ended, killTree, remainingMs, untilHolds } from '../runner/budget.js';
 
 // Real run of 2026-11-22 (V2-21): the REAL guest programs of a dropped call, run by a real bash over real processes. The in-process
 // guest of the other Lambda tests answers `end-call` from a table; it cannot show what the shell text does to a process group. Nothing
@@ -127,7 +127,11 @@ test('end-call asks the call to stop before killing it, ends what it started in 
     }
   });
   assert.equal(processState(background)?.group, leader);
-  assert.notEqual(processState(isolated)?.group, leader);
+  // `$!` is the forked child, still in the leader's group until the `setsid` it runs has left it: wait for that, never assume it.
+  await untilHolds('the isolated process left the group of the call', () => {
+    const group = processState(isolated)?.group;
+    return group !== undefined && group !== leader;
+  });
 
   const end = runProgram(endCallProgram(call));
   assert.deepEqual([end.status, end.stdout], [0, 'call-ended\n']);
