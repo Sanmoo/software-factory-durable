@@ -157,6 +157,9 @@ export function createQuestionDesk(deps: {
     }
   }
 
+  /** Whether a comment whose earlier POSTs failed may be POSTed again now: within its bound and past any wait for GitHub. */
+  const retriable = (comment: OwnComment, state: string) =>
+    state === 'failed' && comment.publication.failures < (comment.maxFailures ?? maxKnownFailures) && due(comment.publication.notBefore);
   /** One reply or Notice: discovery after doubt, then at most one POST of a comment never sent or whose earlier POSTs failed (bounded). */
   async function publishOwn(comment: OwnComment) {
     let state = comment.publication.state;
@@ -164,9 +167,7 @@ export function createQuestionDesk(deps: {
       if (!comment.find) return; // no discovery composed: never republish blindly
       state = await comment.record(replyDiscoveryUpdate(await comment.find().catch(unexpected)));
     }
-    const maxFailures = comment.maxFailures ?? maxKnownFailures;
-    const retried = state === 'failed' && comment.publication.failures < maxFailures && due(comment.publication.notBefore);
-    if (!(state === 'intended' || retried) || deps.stopped()) return;
+    if (!(state === 'intended' || retriable(comment, state)) || deps.stopped()) return;
     if ((await comment.record({ kind: 'begin' })) !== 'attempting') return;
     await comment.record(replyPublicationResult(await comment.post().catch(unexpected), now()));
   }
