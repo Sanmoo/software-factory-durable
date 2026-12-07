@@ -56,11 +56,11 @@ async function effectiveDiagnostics(root: string, released: boolean, configurati
       claudeCode.map(async ({ role, file }) => ({ ...(await claudeCodeCredentialDiagnostic(join(root, file))), id: `claude-code-credential:models.${role}` })),
     )),
     ...(await dashboardDiagnostics(root, configuration.effective.dashboard)),
-    ...configuration.effective.repositories.filter(repository => !repository.requireBaseProtection).map(unverifiedBaseDiagnostic),
+    ...configuration.effective.repositories.filter(repository => !repository.requireBaseProtection).map(unverifiedBaseBranchDiagnostic),
   ];
 }
 /** A risk the Operator accepted for one repository: a warning that never blocks; the doctor does not check the real protection. */
-const unverifiedBaseDiagnostic = (repository: { repository: string; base: string }): Diagnostic => ({
+const unverifiedBaseBranchDiagnostic = (repository: { repository: string; base: string }): Diagnostic => ({
   id: `base-protection:${repository.repository}`,
   status: 'unverified',
   message: `The base branch \`${repository.base}\` of ${repository.repository} is not verified: the Operator set requireBaseProtection: false and accepted the risk. The Factory App's publication token and the Builder, in any Sandbox adapter, can push or merge directly to it.`,

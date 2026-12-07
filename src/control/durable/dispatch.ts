@@ -139,6 +139,7 @@ import {
   publicationPrompt,
   publicationResumes,
   publicationStep,
+  requiresBaseProtection,
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
@@ -583,10 +584,8 @@ function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'
   return { kind: 'observed', repositoryId: read.repositoryId, candidates: issue.candidates, ...observedRemoteFacts(read, branch) };
 }
 
-/** Whether the repository's configuration in force requires base protection for publication (absent: required). */
-const requiresBaseProtection = (configured: ConfiguredRepository | undefined) => configured?.requireBaseProtection !== false;
 /** The base whose protection a discovery reads: none where the Operator turned the requirement off (no call, no denied read on each pass). */
-const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiresBaseProtection(configured) ? { base } : {});
+const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiresBaseProtection(configured.requireBaseProtection) ? { base } : {});
 
 /** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
 const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
@@ -1966,7 +1965,7 @@ export function createDispatcher(deps: {
       otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       baseMerge: baseMergeRefs(publication.baseMerge),
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
-      requireBaseProtection: requiresBaseProtection(configured),
+      requireBaseProtection: requiresBaseProtection(configured?.requireBaseProtection),
     });
     return { observation, observedAt, decision };
   }

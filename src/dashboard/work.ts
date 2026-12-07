@@ -89,7 +89,7 @@ function questions(show: WorkShow): Html | null {
 }
 
 /** The risk the Operator accepted for the Work's repository: its base branch is not verified before publication. */
-const unverifiedBase = (base: NonNullable<WorkShow['work']['unverifiedBase']>): Html =>
+const unverifiedBaseBranch = (base: NonNullable<WorkShow['work']['unverifiedBaseBranch']>): Html =>
   html`<p class="note warn">
     A branch base do repositório, <code>${base.branch}</code>, não foi verificada por decisão do Operador: o token de publicação do App e o Builder podem
     escrever nela. <b>${base.code}</b> <small>${base.message}</small>
@@ -102,7 +102,7 @@ const placed = new Set([
   'kind',
   'work.history',
   ...['work_id', 'cycle', 'admittedAt', 'repository.repository', 'unpublishedClaim.code', 'unpublishedClaim.nextStep'].map(path => `work.${path}`),
-  ...['code', 'branch', 'message'].map(path => `work.unverifiedBase.${path}`),
+  ...['code', 'branch', 'message'].map(path => `work.unverifiedBaseBranch.${path}`),
   'chain.ticket.url',
   'chain.phase.code',
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
@@ -125,7 +125,7 @@ function detail(base: string, show: WorkShow, usage: UsageView | undefined, logs
       )}
     </dl>
     ${work.unpublishedClaim ? html`<p class="note warn">${unpublishedClaim(work.unpublishedClaim)} <small>${work.unpublishedClaim.nextStep}</small></p>` : null}
-    ${work.unverifiedBase ? unverifiedBase(work.unverifiedBase) : null} ${omitted(base, show.omitted)}
+    ${work.unverifiedBaseBranch ? unverifiedBaseBranch(work.unverifiedBaseBranch) : null} ${omitted(base, show.omitted)}
     <ol>
       <li><time>${work.admittedAt}</time> Admitido · ${work.repository.repository} ciclo ${work.cycle}</li>
       ${chain.executions.map(execution => entry(base, execution, workUsage, logs))}
