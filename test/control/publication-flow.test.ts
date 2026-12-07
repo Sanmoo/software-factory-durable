@@ -234,15 +234,29 @@ test('a discovery of the own publication that keeps ending the same is read agai
     remote,
     [
       { kind: 'implement', head: 'd'.repeat(40) },
-      { kind: 'publish', publish: publishOwn(), end: 'success' },
+      { kind: 'publish', publish: publishOwn(), end: 'failure' },
     ],
     { github: github.port },
   );
-  await h.start();
-  // Admitted with its publication read; from now on GitHub fails the discovery reads, always the same way.
-  await untilHolds('admitted', async () => Boolean(await h.work()), 5);
-  remote.publicationFailure = { code: 'GITHUB_QUERY_FAILED' };
-  await untilHolds('implementation ended', async () => (await h.work()).execution?.end?.cessation === 'confirmed' && !(await h.work()).execution!.slot.held, 5);
+  // The publication activation pushes its PR, then GitHub fails every discovery read, always the same way: the Work waits for it.
+  const activate = h.execution.ports.workers.activate.bind(h.execution.ports.workers);
+  h.execution.ports.workers.activate = async (invocation, ...rest) => {
+    const handle = await activate(invocation, ...rest);
+    if (invocation.context.phaseId !== 'builder-publication') return handle;
+    return {
+      ...handle,
+      completed: handle.completed.then(completed => {
+        remote.publicationFailure = { code: 'GITHUB_QUERY_FAILED' };
+        return completed;
+      }),
+    };
+  };
+  await h.implemented();
+  await untilHolds(
+    'awaiting the discovery',
+    async () => Boolean(remote.publicationFailure) && publicationOf(await h.work())?.state === 'awaiting-discovery',
+    5,
+  );
   const discoveries = () =>
     h.github.calls.filter(call => call.method === 'findPublication' && (call.args as { knownBranches: string[] }).knownBranches.length).length;
   const read: boolean[] = [];
