@@ -9,6 +9,7 @@ import { requestRecovery } from '../../src/control/durable/control.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
+import type { WorkerSessionRef } from '../../src/workers/index.js';
 
 // Flow level (Q11), ticket 26: real Control + Pi Durable/SQLite + Records + the Workers receipt facet; doubled Sandbox host, Builder, credentials
 // and GitHub. In-process owners (no crash): live recoverable failures, administrative stop and the boot inventory gate.
@@ -29,7 +30,11 @@ async function harness(
         doubles: ReturnType<typeof recoveryDoubles>;
       }
     | undefined;
-  async function start(scripts: RecoveryScript[], inventory: 'empty' | RuntimeInventory = 'empty', extra: { observeStart?: boolean } = {}) {
+  async function start(
+    scripts: RecoveryScript[],
+    inventory: 'empty' | RuntimeInventory = 'empty',
+    extra: { observeStart?: boolean; observeSession?: boolean; leftSession?: WorkerSessionRef | null | 'hang' } = {},
+  ) {
     const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...extra });
     const time = manualClock();
     const control = await openControl({
@@ -423,6 +428,81 @@ test('AC7: an administrative stop is clean only after confirmed cessation and pe
     ['ADMINISTRATIVE_STOP', 'none', 0, null],
   );
   assert.match(h.current().doubles.prompts.at(-1)!.prompt, /stopped administratively/);
+});
+
+// The session a stopped Builder left in its boot, as the Host finds it after the confirmed cessation.
+const leftSession: WorkerSessionRef = {
+  ref: 'r/boot-1/w-1/profile/sessions/s.jsonl',
+  sessionId: 's-1',
+  sha256: 'a'.repeat(64),
+  bytes: 10,
+  format: 'pi-session-jsonl-v3',
+  profile: { sdkProfile: 'p', providerId: 'prov', modelId: 'm', skillPack: null, tools: ['bash'] },
+};
+
+test('a clean administrative stop records the session its Builder left; the continuation resumes it with the ADMINISTRATIVE_STOP reason', async t => {
+  const h = await harness(t);
+  await h.start([{ kind: 'hang' }], 'empty', { leftSession });
+  await h.until(async () => (await h.work()).execution?.state === 'started', 'started');
+  const { work_id: workId, execution: stopped } = await h.work();
+  assert.deepEqual(await h.halt(), { kind: 'clean' });
+  assert.deepEqual(
+    h
+      .current()
+      .doubles.calls('observe-left-session')
+      .map(item => item.detail),
+    [{ workId, boot: stopped!.dispatch.boot, executionId: stopped!.executionId, invocationId: stopped!.invocationId }],
+  );
+  await h.start([{ kind: 'complete' }], 'empty', { observeSession: true });
+  await idle(h, 2);
+  const work = await h.work();
+  const first = work.previousExecutions.at(-1)!;
+  assert.deepEqual([first.end!.code, first.end!.session], ['ADMINISTRATIVE_STOP', leftSession]);
+  assert.deepEqual(
+    [work.execution!.request.session?.mode, work.execution!.request.session?.previous, work.execution!.charge!.kind, work.budget!.recoveries.consumed],
+    ['continue', leftSession, 'none', 0],
+  );
+  const prompt = h.current().doubles.prompts.at(-1)!.prompt;
+  assert.match(prompt, /^continue\nFactory resumption of the SAME session/m);
+  assert.match(prompt, /ADMINISTRATIVE_STOP:ADMINISTRATIVE_STOP/);
+});
+
+test('a forced administrative stop records the session too; the operational recovery resumes it and still charges one recovery', async t => {
+  const h = await harness(t);
+  await h.start([{ kind: 'hang' }], 'empty', { leftSession });
+  await h.until(async () => (await h.work()).execution?.state === 'started', 'started');
+  updateHost(h.dir, state => {
+    state.forced = true;
+  });
+  assert.deepEqual(await h.halt(), { kind: 'uncertain' });
+  updateHost(h.dir, state => {
+    state.forced = false;
+  });
+  await h.start([{ kind: 'complete' }], 'empty', { observeSession: true });
+  const forcedEnd = (await h.work()).execution!.end!;
+  assert.deepEqual([forcedEnd.code, forcedEnd.session], ['ADMINISTRATIVE_STOP_FORCED', leftSession]);
+  h.current().doubles.jumpCalendar(60000);
+  await h.until(async () => (await h.work()).execution?.end?.outcome === 'completed', 'recovered');
+  const work = await h.work();
+  assert.deepEqual(
+    [work.execution!.request.session?.mode, work.execution!.interruption?.reason, work.execution!.charge!.kind, work.budget!.recoveries.consumed],
+    ['continue', 'OPERATIONAL_RECOVERY', 'recovery', 1],
+  );
+  assert.match(h.current().doubles.prompts.at(-1)!.prompt, /^continue\n[\s\S]*OPERATIONAL_RECOVERY:ADMINISTRATIVE_STOP_FORCED/m);
+});
+
+test('a stop whose left session is not found, or whose lookup never answers, ends within its bound without a session: a new session', async t => {
+  for (const found of [null, 'hang'] as const) {
+    const h = await harness(t);
+    await h.start([{ kind: 'hang' }], 'empty', { leftSession: found });
+    await h.until(async () => (await h.work()).execution?.state === 'started', 'started');
+    assert.deepEqual(await h.halt(), { kind: 'clean' }, String(found));
+    await h.start([{ kind: 'complete' }], 'empty', { observeSession: true });
+    await idle(h, 2);
+    const work = await h.work();
+    assert.equal(work.previousExecutions.at(-1)!.end!.session ?? null, null);
+    assert.deepEqual([work.execution!.request.session?.mode, work.execution!.request.session?.reason], ['replace', 'SESSION_NOT_RECORDED'], String(found));
+  }
 });
 
 test('AC7: a stop whose cessation is unconfirmed is `uncertain`, never clean; the next boot treats it as an interruption (failure treatment, recovery charge)', async t => {

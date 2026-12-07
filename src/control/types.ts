@@ -528,6 +528,15 @@ export type ExecutionPorts = {
       session: WorkerSessionRef;
       next: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
     }): Promise<{ session: SessionObservation; limitations: string[] }>;
+    /** `observe`, left-session facet: the session a Builder invocation left in `boot` when an administrative stop ended it without
+     * its completion, with the profile of `launch`; null when none can be attributed to that invocation (never a guess). */
+    observeLeftSession?(input: {
+      workId: string;
+      boot: string;
+      executionId: string;
+      invocationId: string;
+      launch: Pick<Invocation, 'skillPack' | 'copyOutput' | 'editSourceMaxBytes'> & { handoff: boolean };
+    }): Promise<WorkerSessionRef | null>;
     /** Ticket 26 (Q6 `observe`, receipt facet): the protected start receipt of an invocation, without notification and without rerunning. */
     observeStart?(input: { workId: string; executionId: string; invocationId: string }): Promise<StartObservation>;
     /** Ticket 28 — Q6 `observe`, opinion facet: the complete opinion record a reviewer invocation preserved before its notification.
