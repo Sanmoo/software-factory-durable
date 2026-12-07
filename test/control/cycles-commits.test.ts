@@ -313,7 +313,10 @@ test('two complete reads in a row that find sub-issues on the Ticket cancel the 
   await h.cycles.cycle();
   work = await h.work();
   assert.deepEqual([work.result, work.authorization.withdrawal?.codes], ['cancelled', ['TICKET_HAS_SUB_ISSUES']]);
-  assert.match(work.impediments.find(item => item.code === 'WORK_CANCELLED')?.nextStep ?? '', /closed, with sub-issues or without its label \(TICKET_HAS_SUB_ISSUES\)/);
+  assert.match(
+    work.impediments.find(item => item.code === 'WORK_CANCELLED')?.nextStep ?? '',
+    /closed, with sub-issues or without its label \(TICKET_HAS_SUB_ISSUES\)/,
+  );
   assert.deepEqual(h.cancelled, [h.work_id]);
   assert.equal(await recordNotices(h.session, h.work_id), 1);
   assert.match((await h.work()).notices?.at(-1)?.body ?? '', /cancelled its Work on this issue: the issue has sub-issues/);
