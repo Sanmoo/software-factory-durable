@@ -96,7 +96,7 @@ export type { ArtifactSeed } from './artifact-seeds.js';
 // Ticket 26: read-only host inventory of own runtime resources for the controller boot (composition only, never a worker tool).
 export { inventoryRuntime, type RuntimeListing } from './inventory.js';
 export { reconcileInterruptedCaches, type CacheReconciliation } from './checkout.js';
-import type { CheckoutFingerprint, CheckpointOutcome, PreservationObservation, ProposalIdentity } from '../contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation, ProposalIdentity } from '../contracts/index.js';
 export type PreparedWork =
   | PrepareResult
   | {
@@ -515,12 +515,6 @@ export function createSandbox({
       } catch {
         return { status: 'unavailable', code: 'CHECKPOINT_FAILED' };
       }
-    },
-    /** Ticket 48: Host fingerprint of the Work's checkout. */
-    async observeCheckout({ environment }: { environment: EnvironmentRef }): Promise<CheckoutFingerprint> {
-      if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
-      // v2 ticket 06 (decisions 2a/2d): there is no host checkout to fingerprint; progress is the Work branch on `origin` (Control's read).
-      return { status: 'unavailable', code: 'CHECKOUT_NOT_ON_HOST' };
     },
     /**
      * Host confirmation of a preserved-source authorization: the referenced file must exist under
