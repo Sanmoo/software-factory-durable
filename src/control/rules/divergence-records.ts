@@ -4,7 +4,7 @@
 import type { DivergenceView, PublicationView, QuestionView, WorkView } from '../types.js';
 import { workOneToTwo, workTwoToThree } from './dependency-records.js';
 import { answerAuthorLabel } from './questions.js';
-import { blockLostCommit, queueIncorporation, reconciliationImpediment } from './reconciliation.js';
+import { blockLostCommit, latest, queueIncorporation, reconciliationImpediment } from './reconciliation.js';
 
 export const divergenceMigration = 'factory-storage-7-to-8';
 
@@ -66,7 +66,7 @@ function honourDiscard(work: Work, publication: Publication, divergence: Diverge
   const nextStep = lost
     ? `Loss of ${divergence.current} explicitly authorized: the own head is evaluated again.`
     : `Discard authorized: the verified result is published with a lease on exactly ${divergence.current}; a later remote change is incorporated.`;
-  Object.assign(publication, { state: 'awaiting-discovery', updatedAt: at > publication.updatedAt ? at : publication.updatedAt, nextStep });
+  Object.assign(publication, { state: 'awaiting-discovery', updatedAt: latest(at, publication.updatedAt), nextStep });
   const detail = `${lost ? 'discard-lost' : 'discard'}:${divergence.current}`;
   work.history.push({ at, event: 'reconciliation-authorized', origin: 'controller-publication', executionId: null, detail });
 }

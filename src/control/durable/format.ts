@@ -419,7 +419,6 @@ export async function examine(
   };
 }
 
-/** The keys of the stored documents of one family kind, read-only: what a migration that rewrites each of them must read. */
 /** The stored documents of one kind, each at its stored version (read-only; the caller holds the flock). */
 export async function storedDocuments(storagePath: string, kind: string): Promise<{ key: string; version: number; value: JsonObject }[]> {
   const storage = await SqliteStorage.open(await openNodeSqliteDatabase(storagePath));
@@ -439,6 +438,7 @@ export async function storedDocuments(storagePath: string, kind: string): Promis
     await storage.close(BACKGROUND_CONTEXT);
   }
 }
+/** The keys of the stored documents of one family kind, read-only: what a migration that rewrites each of them must read. */
 export const storedKeys = async (storagePath: string, kind: string) => (await storedDocuments(storagePath, kind)).map(item => item.key);
 
 /**
