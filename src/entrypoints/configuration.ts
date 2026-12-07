@@ -9,6 +9,7 @@ import {
   type InvestigationHostProbe,
   type InvestigationPrerequisite,
   type LambdaServiceFactory,
+  type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
 import { configurationDocument, parseConfiguration } from './configuration-schema.js';
@@ -63,9 +64,13 @@ export function triageSources<Source extends { triage?: unknown }>(effective: {
  * Each adapter of the list validated by the Sandbox with its own Slots (the Lambda adapter compares them with its account quota). A refused
  * list is still diagnosed by the adapters it names, each once, and never by the host checks of an adapter it does not name.
  */
-async function validateSandboxes(input: unknown, selection: ReturnType<typeof selectSandboxAdapters>, sandbox: () => ReturnType<typeof createSandbox>) {
+async function validateSandboxes(
+  input: unknown,
+  selection: ReturnType<typeof selectSandboxAdapters>,
+  sandbox: (adapter: SandboxAdapter) => ReturnType<typeof createSandbox>,
+) {
   const validated = await Promise.all(
-    (selection.status === 'selected' ? selection.adapters : listedAdapters(input)).map(adapter => sandbox().validate(adapter.configuration, adapter)),
+    (selection.status === 'selected' ? selection.adapters : listedAdapters(input)).map(entry => sandbox(entry.adapter).validate(entry.configuration, entry)),
   );
   const errors: { code: string; path: string; message?: string }[] =
     selection.status === 'selected' ? validated.flatMap(item => (item.configuration.valid ? [] : [...item.configuration.errors])) : selection.errors;
@@ -76,14 +81,15 @@ async function validateSandboxes(input: unknown, selection: ReturnType<typeof se
   };
 }
 /** The entries of a refused list that name a Sandbox adapter, the first of each type: its profile and its Slots when they are a number. */
-function listedAdapters(input: unknown): { configuration: unknown; concurrency?: number }[] {
+function listedAdapters(input: unknown): { adapter: SandboxAdapter; configuration: unknown; concurrency?: number }[] {
   const list = isRecord(input) && Array.isArray(input['sandboxes']) ? input['sandboxes'] : [];
   const named = new Set<unknown>();
   return list.flatMap(entry => {
-    if (!isRecord(entry) || !(sandboxAdapters as readonly unknown[]).includes(entry['adapter']) || named.has(entry['adapter'])) return [];
-    named.add(entry['adapter']);
+    const adapter = isRecord(entry) ? sandboxAdapters.find(item => item === entry['adapter']) : undefined;
+    if (!isRecord(entry) || !adapter || named.has(adapter)) return [];
+    named.add(adapter);
     const { concurrency, ...configuration } = entry;
-    return [{ configuration, ...(typeof concurrency === 'number' ? { concurrency } : {}) }];
+    return [{ adapter, configuration, ...(typeof concurrency === 'number' ? { concurrency } : {}) }];
   });
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -99,9 +105,10 @@ export async function readConfiguration(
     triageHost,
   }: { lambdaService?: LambdaServiceFactory; lambdaHostTool?: HostToolProbe; triageHost?: InvestigationHostProbe } = {},
 ) {
-  const composeSandbox = () =>
+  const composeSandbox = (adapter: SandboxAdapter) =>
     createSandbox({
       root,
+      adapter,
       ...(lambdaService ? { lambdaService } : {}),
       ...(lambdaHostTool ? { lambdaHostTool } : {}),
     });

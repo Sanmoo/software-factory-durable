@@ -15,7 +15,16 @@ import { readWorkImage } from './image.js';
 import { installationTagKey, workTagKey } from './installation.js';
 import { lambdaBootSize, type LambdaProfile } from './profile.js';
 import type { LambdaMicrovm, LambdaService, LambdaServiceFactory, LambdaServiceFailure } from './service.js';
-import { generateSessionKey, guestKeepaliveSeconds, guestSshPort, openChannel, type GuestTransport, type GuestUser, type LambdaChannel } from './transport.js';
+import {
+  generateSessionKey,
+  guestKeepaliveSeconds,
+  guestSshPort,
+  lambdaIngressToken,
+  openChannel,
+  type GuestTransport,
+  type GuestUser,
+  type LambdaChannel,
+} from './transport.js';
 
 import { lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
 export { defaultLambdaBootClock, lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
@@ -458,7 +467,7 @@ export async function startLambdaBoot(
   }
   if (hostKey === null || !bootRecordSchema.shape.hostKey.safeParse(hostKey).success) return fail('CHANNEL_HOST_KEY_UNREADABLE');
   await save({ ...record, hostKey });
-  channel = openChannel({ service, transport, microvmId, endpoint, identityFile, hostKey, now: clock.now });
+  channel = openChannel({ ingressToken: lambdaIngressToken(service, microvmId), transport, endpoint, identityFile, hostKey, now: clock.now });
   const channelCode = (result: Exclude<Awaited<ReturnType<LambdaChannel['exec']>>, { status: 'exited' }>) =>
     result.status === 'refused' ? `CHANNEL_${result.code}` : result.status === 'lost' ? 'CHANNEL_LOST' : 'CHANNEL_CLOSED';
 
@@ -607,7 +616,14 @@ export async function stopLambdaBoot(
     () => false,
   );
   if (record.hostKey && identity) {
-    const channel = openChannel({ service, transport: dependencies.transport, microvmId, endpoint, identityFile, hostKey: record.hostKey, now: clock.now });
+    const channel = openChannel({
+      ingressToken: lambdaIngressToken(service, microvmId),
+      transport: dependencies.transport,
+      endpoint,
+      identityFile,
+      hostKey: record.hostKey,
+      now: clock.now,
+    });
     const collected = await collectEvidence(dependencies, record, channel, 'stop').catch(() => null);
     // Decision 2c: review captures and the preserved request/instruction versions leave the guest NOW or never (V2-34).
     const artifacts = await collectArtifacts(dependencies, record, channel);
@@ -671,9 +687,8 @@ export async function openLambdaBootChannel(
   return {
     status: 'open',
     channel: openChannel({
-      service: serviceOf(dependencies, record),
+      ingressToken: lambdaIngressToken(serviceOf(dependencies, record), record.microvmId),
       transport: dependencies.transport,
-      microvmId: record.microvmId,
       endpoint: record.endpoint,
       identityFile,
       hostKey: record.hostKey,

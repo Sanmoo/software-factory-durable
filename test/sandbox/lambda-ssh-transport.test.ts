@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSshTransport, sessionPublicKey, type GuestTarget, type SshRunner } from '../../src/sandbox/index.js';
 import { bootReady, bootReadyProgram, clonedHead, cloneProgram } from '../../src/sandbox/lambda/guest-programs.js';
-import { remoteCommand, sshArguments } from '../../src/sandbox/lambda/ssh-transport.js';
+import { lambdaIngress, remoteCommand, sshArguments } from '../../src/sandbox/lambda/ssh-transport.js';
 import { generateSessionKey } from '../../src/sandbox/lambda/transport.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -68,7 +68,7 @@ test('the remote command line carries the script and no environment value: the e
 });
 
 test('every ssh connection goes through websocat to the ingress endpoint with keepalive, the session key only and the token out of the argument list', () => {
-  const argv = sshArguments(target, '/tmp/known', 'pinned', 'true')!;
+  const argv = sshArguments(target, '/tmp/known', 'pinned', 'true', lambdaIngress)!;
   const options = argv.flatMap((value, index) => (argv[index - 1] === '-o' ? [value] : []));
   assert.deepEqual(argv.slice(0, 3), ['-F', 'none', '-T']);
   assert.deepEqual(argv.slice(-3), ['builder@factory-microvm', '--', 'true']);
@@ -92,8 +92,8 @@ test('every ssh connection goes through websocat to the ingress endpoint with ke
   );
   assert.doesNotMatch(argv.join(' '), /secret-proxy-token/);
   // Only the first contact of a boot records the key it sees; every other connection accepts the pinned key alone.
-  assert.ok(sshArguments(target, '/tmp/known', 'first-contact', 'true')!.includes('StrictHostKeyChecking=accept-new'));
-  assert.equal(sshArguments({ ...target, endpoint: 'evil.example/$(id)' }, '/tmp/known', 'pinned', 'true'), null);
+  assert.ok(sshArguments(target, '/tmp/known', 'first-contact', 'true', lambdaIngress)!.includes('StrictHostKeyChecking=accept-new'));
+  assert.equal(sshArguments({ ...target, endpoint: 'evil.example/$(id)' }, '/tmp/known', 'pinned', 'true', lambdaIngress), null);
 });
 
 function scripted(answer: (argv: readonly string[], knownHostsFile: string) => Promise<Awaited<ReturnType<SshRunner>>> | Awaited<ReturnType<SshRunner>>) {
@@ -108,7 +108,7 @@ function scripted(answer: (argv: readonly string[], knownHostsFile: string) => P
     });
     return answer(argv, file);
   };
-  return { runs, transport: createSshTransport({ run }) };
+  return { runs, transport: createSshTransport({ ingress: lambdaIngress, run }) };
 }
 
 test('a program runs over a connection that accepts only the pinned host key, with the token in the client environment', async () => {
@@ -229,6 +229,7 @@ test("the contract report of a verification boot is a plain GET of the agent's /
   const asked: { url: string; headers: Record<string, string> }[] = [];
   const answers = [new Response('', { status: 403 }), new Response('', { status: 502 }), new Response('', { status: 202 }), new Response('{"contract":"met"}')];
   const transport = createSshTransport({
+    ingress: lambdaIngress,
     fetch: async (url, init) => {
       asked.push({ url: String(url), headers: Object.fromEntries(new Headers(init?.headers).entries()) });
       return answers.shift()!;
@@ -243,7 +244,7 @@ test("the contract report of a verification boot is a plain GET of the agent's /
     url: `https://${target.endpoint}/doctor`,
     headers: { 'x-aws-proxy-auth': target.token, 'x-aws-proxy-port': '8022' },
   });
-  const failing = createSshTransport({ fetch: () => Promise.reject(new Error('getaddrinfo ENOTFOUND')) });
+  const failing = createSshTransport({ ingress: lambdaIngress, fetch: () => Promise.reject(new Error('getaddrinfo ENOTFOUND')) });
   assert.deepEqual(await failing.readDoctor({ endpoint: target.endpoint, port: target.port, token: target.token }), {
     status: 'refused',
     code: 'UNREACHABLE',

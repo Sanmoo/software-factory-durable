@@ -3,7 +3,7 @@ import { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome } f
 import type { BootRef } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
 import { serveReadTools } from '../read-tools.js';
-import { contextSchema, type GuestOwner, type QualifiedProfileOrigin, type ReadBinding, type ToolContext } from '../tool-binding.js';
+import { adapterToolBoundaries, contextSchema, type GuestOwner, type QualifiedProfileOrigin, type ReadBinding, type ToolContext } from '../tool-binding.js';
 import {
   defaultLambdaObservationTimer,
   observeLambdaBoot,
@@ -29,7 +29,7 @@ import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from
  * Residual risk, documented: the `reviewer` user can reach the guest's local ports over loopback (the hook agent on 9000, `sshd`,
  * the WebSocket listener, anything a container publishes) and the network of the Sandbox, because its `bash` is an ordinary command of that
  * user. It cannot write, use Docker or reach a credential; it can read whatever the user can read, the Builder's output copies included. */
-export const lambdaToolOrigin: QualifiedProfileOrigin = 'factory-lambda-ssh-channel-v1';
+export const lambdaToolOrigin: QualifiedProfileOrigin = adapterToolBoundaries.lambda.profileOrigin;
 /** The guest Unix user of a role. Reviewers of either kind share the one read-only user. */
 export const guestUserOfRole = (role: ToolContext['role']): GuestUser => (role === 'builder' ? 'builder' : 'reviewer');
 
@@ -451,7 +451,7 @@ export async function serveLambdaTools(
             context: context.data,
             vm,
             profileOrigin: lambdaToolOrigin,
-            guestConventions: 'ssh-channel',
+            guestConventions: adapterToolBoundaries.lambda.guestConventions,
             uncertainEffect,
             environmentEnded: () => gone.signal.aborted,
           });

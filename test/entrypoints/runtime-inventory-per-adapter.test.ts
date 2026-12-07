@@ -73,3 +73,14 @@ test('#464: an adapter whose inventory is unknown is named, and with Lambda the 
     [['lambda', 'MICROVM_INVENTORY_UNAVAILABLE']],
   );
 });
+
+test("each configured adapter is reconciled with its own entry's profile", async t => {
+  const h = await installation(t);
+  await h.lambdaBoot();
+
+  // The same account under another installation's profile holds nothing of it: the entry's profile is what reaches the adapter.
+  const other = await h.inventory([{ ...lambda, configuration: { ...lambdaProfile, installation: 'other' } }]);
+  assert.deepEqual(typeof other.runtimeInventory === 'object' && other.runtimeInventory.environments, []);
+  const own = await h.inventory([lambda]);
+  assert.deepEqual(typeof own.runtimeInventory === 'object' && own.runtimeInventory.environments, [{ environment, workId, adapter: 'lambda' }]);
+});

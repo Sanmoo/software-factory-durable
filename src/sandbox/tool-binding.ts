@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { createRecords } from '../records/index.js';
 import type { ChannelDropOutcome, IndeterminateEffect } from '../contracts/index.js';
+import type { SandboxAdapter } from './configuration.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 export const contextSchema = z.strictObject({
@@ -53,12 +54,16 @@ export const readResultSchema = z.union([
   z.strictObject({ status: z.literal('failure'), code: z.string().min(1).max(128) }),
 ]);
 export type ReadResult = z.infer<typeof readResultSchema>;
-/** Adapter origins whose exec boundary is accepted for Builder output copies and the Builder Read: the Lambda SSH channel (never
- * exercised against a real guest). */
-export const qualifiedProfileOrigins = ['factory-lambda-ssh-channel-v1'] as const;
-export type QualifiedProfileOrigin = (typeof qualifiedProfileOrigins)[number];
+/**
+ * The tool boundary of each adapter: the origin of its exec boundary, accepted for Builder output copies and the Builder Read (the Lambda
+ * SSH channel, never exercised against a real guest), and its guest conventions (`ReadBinding.guestConventions`).
+ */
+export const adapterToolBoundaries = {
+  lambda: { profileOrigin: 'factory-lambda-ssh-channel-v1', guestConventions: 'ssh-channel' },
+} as const satisfies Record<SandboxAdapter, { profileOrigin: string; guestConventions: 'ssh-channel' }>;
+export type QualifiedProfileOrigin = (typeof adapterToolBoundaries)[SandboxAdapter]['profileOrigin'];
 export const profileQualified = (origin: string | undefined): boolean =>
-  origin !== undefined && (qualifiedProfileOrigins as readonly string[]).includes(origin);
+  Object.values(adapterToolBoundaries).some(boundary => boundary.profileOrigin === origin);
 // Structural external VM boundary; the production supplier is the Lambda channel of the boot.
 export type GuestOwner = {
   exec(
@@ -110,7 +115,7 @@ export type ReadBinding = {
    * ambient environment contract (tests). `ssh-channel` (Lambda): commands run as distinct Unix users over a channel with no ambient environment contract, so the Builder credential is the
    * command's explicit process environment (V2-24), Bash merges stderr inside the guest, and files the Builder tools create stay
    * readable by the reviewer's own read-only user (V2-23). */
-  guestConventions?: 'ssh-channel';
+  guestConventions?: (typeof adapterToolBoundaries)[SandboxAdapter]['guestConventions'];
   /** Trusted host precondition: selected native truncated Bash output. Default deny. */
   copyOutput?: boolean;
   /** Exact Host-selected reviewer copies; absent is empty, never Builder authority. */

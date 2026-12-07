@@ -70,16 +70,36 @@ export function remoteCommand(request: GuestExecRequest): { command: string; std
   };
 }
 
+/**
+ * Where a connection to the guest's bridge enters: the WebSocket URL, the header that carries the token and the fixed headers, for one
+ * target (`null`: not a target the host connects to). Each adapter gives its own; the rest of the transport is the same for all.
+ */
+export type GuestIngress = (
+  target: Pick<GuestTarget, 'endpoint' | 'port'>,
+) => { url: string; tokenHeader: string; headers: Readonly<Record<string, string>> } | null;
+
+const ingressHost = /^[a-z0-9][a-z0-9.-]{0,252}$/;
+/** The Lambda ingress: the MicroVM's `HTTP_INGRESS` endpoint, the service token of the port in `X-aws-proxy-auth`, the port in `X-aws-proxy-port`. */
+export const lambdaIngress: GuestIngress = ({ endpoint, port }) =>
+  ingressHost.test(endpoint) && Number.isInteger(port)
+    ? { url: `wss://${endpoint}/`, tokenHeader: 'X-aws-proxy-auth', headers: { 'X-aws-proxy-port': String(port) } }
+    : null;
+// A header name or value goes inside a double-quoted word of the proxy command: nothing the shell expands.
+const headerWord = /^[A-Za-z0-9._:/ -]+$/;
+
 /** The `ssh` argument list of one connection. `hostKeys`: `pinned` accepts only the key in `knownHostsFile`; `first-contact` records the key presented. */
 export function sshArguments(
   target: Omit<GuestTarget, 'token'>,
   knownHostsFile: string,
   hostKeys: 'pinned' | 'first-contact',
   command: string,
+  ingress: GuestIngress,
   websocat = 'websocat',
 ): string[] | null {
-  if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(target.endpoint) || !Number.isInteger(target.port)) return null;
-  const proxy = `${quote(websocat)} --binary "--header=X-aws-proxy-auth: $${tokenVariable}" "--header=X-aws-proxy-port: ${target.port}" - ${quote(`wss://${target.endpoint}/`)}`;
+  const entry = ingress(target);
+  if (!entry || ![entry.tokenHeader, ...Object.entries(entry.headers).flat()].every(word => headerWord.test(word))) return null;
+  const headers = [[entry.tokenHeader, `$${tokenVariable}`], ...Object.entries(entry.headers)].map(([name, value]) => `"--header=${name}: ${value}"`);
+  const proxy = `${quote(websocat)} --binary ${headers.join(' ')} - ${quote(entry.url)}`;
   const options = [
     'BatchMode=yes',
     'IdentitiesOnly=yes',
@@ -125,11 +145,18 @@ function classify(stderr: string): GuestRefusal | { status: 'lost'; detail?: str
 }
 
 const reportLimit = 64 * 1024;
+/** `ingress`: where the adapter's connections enter (`lambdaIngress` for the Lambda adapter). */
 export function createSshTransport({
+  ingress,
   run = createSshRunner(),
   websocat = 'websocat',
   fetch: get = fetch,
-}: { run?: SshRunner; websocat?: string; fetch?: typeof fetch } = {}): GuestTransport {
+}: {
+  ingress: GuestIngress;
+  run?: SshRunner;
+  websocat?: string;
+  fetch?: typeof fetch;
+}): GuestTransport {
   async function connect(
     target: GuestTarget,
     hostKeys: 'pinned' | 'first-contact',
@@ -142,7 +169,7 @@ export function createSshTransport({
     try {
       const file = join(directory, 'known_hosts');
       await writeFile(file, knownHosts, { mode: 0o600 });
-      const argv = remote ? sshArguments(target, file, hostKeys, remote.command, websocat) : null;
+      const argv = remote ? sshArguments(target, file, hostKeys, remote.command, ingress, websocat) : null;
       if (!remote || !argv)
         return { result: { status: 'refused', code: 'UNREACHABLE', detail: 'The connection request is not one the host makes' }, knownHosts };
       const ran = await run(argv, {
@@ -171,12 +198,12 @@ export function createSshTransport({
       return { status: 'read', hostKey };
     },
     async readDoctor({ endpoint, port, token }) {
-      if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(endpoint) || !Number.isInteger(port))
-        return { status: 'refused', code: 'UNREACHABLE', detail: 'The request is not one the host makes' };
+      const entry = ingress({ endpoint, port });
+      if (!entry) return { status: 'refused', code: 'UNREACHABLE', detail: 'The request is not one the host makes' };
       let response: Response;
       try {
-        response = await get(`https://${endpoint}/doctor`, {
-          headers: { 'X-aws-proxy-auth': token, 'X-aws-proxy-port': String(port) },
+        response = await get(new URL('doctor', entry.url.replace(/^ws/, 'http')), {
+          headers: { [entry.tokenHeader]: token, ...entry.headers },
           redirect: 'error',
           signal: AbortSignal.timeout(30_000),
         });
