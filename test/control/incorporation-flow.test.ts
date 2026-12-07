@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openControl } from '../../src/control/index.js';
+import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
+import { untilHolds } from '../runner/budget.js';
+import { app, executionDoubles, humanPush, leasedPublish, pushAs, type Activation, type Script } from './publication-doubles.js';
+
+// Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds, verification, publication and discovery. Doubled:
+// GitHub (with Git lease semantics on the own branch), clock, the Lambda Sandbox, Workers (scripted Builder whose Host capture reports the
+// ancestry check), credentials. A change someone else pushes to the Work branch is incorporated by the Factory, without a Question.
+const factory = 'd'.repeat(40);
+const updated = 'e'.repeat(40);
+const reconciled = 'f'.repeat(40);
+const human = '1'.repeat(40);
+const skew = { ms: 0 };
+
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[]) {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-incorporation-'));
+  const github = githubDoubles(remote);
+  const execution = executionDoubles(remote, scripts);
+  // Calendar of the persisted recovery waits: advanced by the test, never slept.
+  execution.ports.calendar = { now: () => Date.now() + skew.ms };
+  const time = manualClock();
+  const control = await openControl({
+    storagePath: join(dir, 'control.sqlite'),
+    runtimeInventory: 'empty',
+    execution: execution.ports,
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      factoryApp: async () => app,
+    },
+    polling: { intervalSeconds: 60, clock: time.clock },
+  });
+  const stop = new AbortController();
+  const current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } = {
+    control,
+    stop,
+    running: control.run(stop.signal),
+    time,
+  };
+  await time.sleeping();
+  // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
+  t.after(async () => {
+    if (!current!.stop.signal.aborted) {
+      current!.stop.abort();
+      await current!.running;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
+  // Bounded by the runner budget, never an iteration count.
+  const settle = async (predicate: () => Promise<boolean>, label: string) => {
+    await untilHolds(
+      label,
+      async () => {
+        if (await predicate()) return true;
+        if (current!.time.isSleeping()) current!.time.advance();
+        return false;
+      },
+      5,
+    );
+  };
+  const cycles = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      current!.time.advance();
+      await current!.time.sleeping();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
+  /** First publication, then a scope update produces a NEW verified basis whose publication is an UPDATE of the own branch. */
+  async function publishedThenUpdated(beforeUpdate: (branch: string) => void) {
+    await settle(async () => (await work())?.publication?.state === 'published', 'first publication');
+    const { work_id, branch } = await work();
+    beforeUpdate(branch!);
+    const accepted = await current!.control.accept({
+      request_id: 'scope-1',
+      operation: 'update-scope',
+      work_id,
+      reason: 'Also mention the rollback owner in the smoke page (only that).',
+      origin: 'local-cli',
+    });
+    assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
+    return { work_id, branch: branch! };
+  }
+  return { github, execution, work, settle, cycles, activations, publishedThenUpdated, control: () => current!.control };
+}
+const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
+const lastDivergence = (work: WorkView) => work.publication!.divergences!.at(-1)!;
+const ofPhase = (activations: Activation[], phaseId: string) => activations.filter(item => item.phaseId === phaseId);
+/**
+ * The Builder's answer to the preservation gate's refusal: under the one push its correction allows (a lease on exactly the tip Control
+ * read), it publishes `head` as the Factory App, and GitHub moves the own pull request with the branch.
+ */
+const wipCorrection = (head: string): Script => ({
+  kind: 'publish',
+  publish: (remote, activation) => {
+    const policy = activation.pushPolicy as { branch: string; expected: string };
+    if (remote.refs?.[policy.branch] !== policy.expected) return;
+    pushAs(remote, policy.branch, head, app);
+    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === policy.branch) pull.headSha = head;
+  },
+  end: 'success',
+});
+
+test('a human push before the update is incorporated without a Question: the gate publishes over exactly the human tip, the reconciliation keeps it as an ancestor and nothing is superseded', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: factory },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    // The update's boot clones the human tip; its gate correction publishes the update on top of it, as the Factory App.
+    { kind: 'implement', head: updated },
+    wipCorrection(updated),
+    { kind: 'implement', head: reconciled },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+  ]);
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  const { branch } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
+  await h.settle(
+    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === reconciled,
+    'incorporated and published',
+  );
+  const work = await h.work();
+  const divergence = lastDivergence(work);
+  assert.deepEqual(
+    [divergence.trigger, divergence.current, divergence.expected, divergence.local, divergence.questionId, divergence.state],
+    ['update', human, { state: 'present', sha: factory }, updated, null, 'resolved'],
+  );
+  assert.ok(divergence.comparison.state === 'complete' && divergence.comparison.commits[0]!.author?.login === 'operator-one', 'authorship as GitHub links it');
+  assert.deepEqual(work.questions ?? [], [], 'no Question');
+  assert.equal((remote.comments?.[3] ?? []).length, 0, 'nothing written on the Ticket');
+  const events = work.history.map(item => item.event);
+  assert.ok(events.includes('publication-diverged') && events.includes('reconciliation-queued'), events.join(','));
+  assert.ok(!events.includes('reconciliation-superseded') && !events.includes('question-recorded'), events.join(','));
+  assert.equal(work.publication!.divergences!.length, 1, "the Factory's own pushes are never another change");
+  // The update's gate correction publishes over exactly the human tip, which its result must contain.
+  const [correction] = ofPhase(h.activations(), 'builder-preservation');
+  assert.deepEqual(correction!.pushPolicy, {
+    branch,
+    head: updated,
+    expected: human,
+    remote: 'https://github.com/acme/project.git',
+    wip: true,
+    ancestor: human,
+  });
+  const reconciliation = executionsOf(work).find(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION')!;
+  assert.deepEqual(reconciliation.request.reconciliation, {
+    divergenceId: divergence.divergenceId,
+    expected: { state: 'present', sha: factory },
+    authorizedRemote: human,
+    localHead: updated,
+    strategy: 'rebase-unless-agents-documents-another',
+  });
+  assert.deepEqual(reconciliation.request.scopeUpdateIds, [], 'the reconciliation is not a scope update');
+  const [reconcile] = ofPhase(h.activations(), 'builder-reconciliation');
+  assert.deepEqual(
+    reconcile!.handoff,
+    { baseCommit: 'b'.repeat(40), rounds: { first: 5, max: 4 }, preserve: human },
+    'every capture checks the human tip as an ancestor',
+  );
+  assert.match(reconcile!.prompt, /Never push, force-push, open or edit a pull request/, 'publication is a separate activation');
+  assert.ok(reconcile!.prompt.includes('\nFactory reconciliation instruction (new session, reason: HUMAN_CHANGE_INCORPORATION)'));
+  assert.ok(reconcile!.prompt.includes(`rev-parse FETCH_HEAD prints exactly ${updated}`), 'origin holds the Factory work in progress on top of the human tip');
+  assert.ok(reconcile!.prompt.includes(`git merge-base --is-ancestor ${human} HEAD`));
+  assert.ok(!/Question|answer|authoriz/i.test(reconcile!.prompt), 'no Question, answer or authorization');
+  const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  assert.deepEqual(publish.pushPolicy, { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git' });
+  assert.equal(remote.refs![branch], reconciled);
+  assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published tip has the human commit as an ancestor');
+  assert.equal(work.publication!.reconciliation!.state, 'consumed');
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+  const before = h.activations().length;
+  await h.cycles(3);
+  assert.equal(h.activations().length, before, 'nothing repeated');
+});
+
+test('the reconciliation takes precedence over a scope update accepted after the human change, which stays pending (never delivered to it)', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: factory },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: updated },
+    wipCorrection(updated),
+    { kind: 'implement', head: reconciled },
+  ]);
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  const { work_id } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
+  await h.settle(async () => (await h.work()).publication?.state === 'reconciling', 'reconciliation queued');
+  const accepted = await h.control().accept({
+    request_id: 'scope-2',
+    operation: 'update-scope',
+    work_id,
+    reason: 'Also add a one-line changelog note for the smoke page (only that).',
+    origin: 'local-cli',
+  });
+  assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
+  await h.settle(async () => h.activations().some(item => item.phaseId === 'builder-reconciliation'), 'reconciliation first');
+  const work = await h.work();
+  const reconciliation = executionsOf(work).find(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION')!;
+  assert.deepEqual([reconciliation.request.scopeUpdateIds, reconciliation.request.resume!.scopeUpdateIds], [[], []]);
+  assert.equal(work.scopeUpdates!.find(item => item.reason.startsWith('Also add a one-line'))!.state, 'pending');
+});

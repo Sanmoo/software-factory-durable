@@ -1,5 +1,13 @@
 import { publicationMarkerPrefix } from '../../contracts/index.js';
-import type { BranchObservation, DivergenceComparison, ExecutionView, FactoryAppIdentity, PublicationDiscovery, PublicationView } from '../types.js';
+import type {
+  BranchObservation,
+  DivergenceComparison,
+  DivergenceView,
+  ExecutionView,
+  FactoryAppIdentity,
+  PublicationDiscovery,
+  PublicationView,
+} from '../types.js';
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
@@ -153,17 +161,17 @@ export type KnownRemote = {
   pullRequestId: number | null;
   expected: BranchObservation | null;
   authorized: { remote: string; mode: 'incorporate' | 'discard'; preserved: boolean } | null;
-  /** Review HIGH: commits others pushed that Control observed (with the paths they changed, when known) and that no answer waived: every
-   * one must stay an ancestor of a new own head, with those paths untouched, before it is linked. */
-  required?: readonly { tip: string; paths: readonly string[] | null }[];
+  /** Commits others pushed that Control observed and that no answer waived: every one must stay an ancestor of a new own head before it is
+   * linked (the Factory may change their files, resolving conflicts or fixing findings, in commits of its own on top of them). */
+  required?: readonly { tip: string }[];
   waived?: readonly string[];
 };
 const zero = /^0{40}$/;
 /**
- * Review HIGH (Control-side, never the prompt): before a NEW own head is linked, every commit someone else pushed — observed by Control
- * (divergences, discoveries) or reported by the branch's push activity, including a tip a Factory push replaced — must be an ancestor of
- * that head (comparison `ahead`/`identical`) and the paths its change touched must be unchanged since it (ancestry alone does not exclude a
- * revert). Unknown activity/comparison decides nothing.
+ * Control-side, never the prompt: before a NEW own head is linked, every commit someone else pushed — observed by Control (divergences,
+ * discoveries) or reported by the branch's push activity, including a tip a Factory push replaced — must be an ancestor of that head
+ * (comparison `ahead`/`identical`). Its files may differ in the head: the Factory changes them in its own commits when it resolves conflicts
+ * and fixes findings, and the reviews cover those changes. Unknown activity/comparison decides nothing.
  */
 export function preservationCheck(
   head: string,
@@ -177,25 +185,21 @@ export function preservationCheck(
   if (activity.state !== 'complete') return { kind: 'incomplete', code: `ACTIVITY_UNKNOWN:${activity.code}` };
   if (activity.truncated) return { kind: 'incomplete', code: 'ACTIVITY_TRUNCATED' };
   const waived = new Set(known.waived);
-  const required = new Map<string, readonly string[] | null>();
-  const add = (tip: string, paths: readonly string[] | null) => {
-    if (zero.test(tip) || tip === head || attributable(tip) || waived.has(tip)) return;
-    const earlier = required.get(tip);
-    required.set(tip, earlier === undefined ? paths : earlier === null ? paths : paths === null ? earlier : [...new Set([...earlier, ...paths])]);
+  const required = new Set<string>();
+  const add = (tip: string) => {
+    if (!zero.test(tip) && tip !== head && !attributable(tip) && !waived.has(tip)) required.add(tip);
   };
-  for (const item of known.required ?? []) add(item.tip, item.paths);
+  for (const item of known.required ?? []) add(item.tip);
   const bySelf = (actor: { login: string; id: number } | null) =>
     Boolean(actor && actor.id === app.id && actor.login.toLowerCase() === app.login.toLowerCase());
   // A push by someone else leaves its tip; a Factory push that REPLACED a tip it never made (a recaptured lease) leaves the replaced one.
-  for (const entry of activity.entries) add(bySelf(entry.actor) ? entry.before : entry.after, null);
-  for (const [tip, paths] of required) {
+  for (const entry of activity.entries) add(bySelf(entry.actor) ? entry.before : entry.after);
+  for (const tip of required) {
     const compared = observation.ancestry?.[tip];
     if (!compared) return { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${tip}` };
     if (compared.state !== 'complete') return { kind: 'incomplete', code: `PRESERVATION_UNKNOWN:${tip}:${compared.code}` };
     if (compared.status !== 'ahead' && compared.status !== 'identical')
       return { kind: 'lost', tip, reason: `NOT_AN_ANCESTOR:${compared.status}`, comparison: compared };
-    const touched = paths ? compared.files.filter(path => paths.includes(path)) : [];
-    if (touched.length) return { kind: 'lost', tip, reason: `HUMAN_CONTENT_CHANGED:${touched.slice(0, 4).join(',')}`, comparison: compared };
   }
   return { kind: 'preserved' };
 }
@@ -217,7 +221,7 @@ export type DiscoveryDecision =
   | { outcome: 'held'; reasons: string[]; candidates: Summary }
   | { outcome: 'incomplete'; reasons: string[]; candidates: Summary }
   | { outcome: 'blocked'; reasons: string[]; pullRequest: CandidateFacts | null; candidates: Summary }
-  /** Ticket 21: the own branch/PR holds a head the Factory never linked or pushed: the next write is blocked and the operator is asked. */
+  /** The own branch/PR holds a head the Factory never linked or pushed: a `change` is incorporated by the Factory, a `lost` one is asked. */
   | {
       outcome: 'diverged';
       reasons: string[];
@@ -597,25 +601,33 @@ export function decideDiscovery(input: {
     const known = input.known ?? null;
     const live = pull.state === 'open' && !pull.merged;
     const heads = new Set([...(known?.heads ?? []), ...(input.previousHeads ?? [])]);
-    const attributable = (sha: string) => sha === expect.head || heads.has(sha);
+    // The Factory's own pushes are never a human change: the heads it linked, pushed or confirmed, and, where the Builder publishes work in
+    // progress, a tip GitHub's push activity shows the Factory App moved the branch to (also on top of a human tip it incorporates).
+    const appPushed = (sha: string) => ownWipPush(input.wipPushes, observation.activity, sha, expect.app);
+    const attributable = (sha: string) => sha === expect.head || heads.has(sha) || appPushed(sha);
     // The remote tip of the own branch (its ref when read, else the PR head).
     const current = tip.state === 'present' ? tip.sha : pull.headSha;
     const authorized = known?.authorized ?? null;
-    // Ticket 21: the ONE concrete divergence the operator authorized: the next write leases exactly that remote tip (never a recapture).
+    // The ONE concrete divergence in reconciliation (incorporated, or a discard an answer authorized): the next write leases exactly that remote tip.
     if (live && authorized && !input.attempted && pull.headSha === authorized.remote && current === authorized.remote && pull.headSha !== expect.head) {
       if (authorized.mode === 'incorporate' && !authorized.preserved) return blocked(['HUMAN_CHANGE_NOT_PRESERVED'], pull);
       if (!pull.draft) return blocked(['PULL_REQUEST_NOT_DRAFT'], pull);
       return request({ state: 'present', sha: authorized.remote }, pull);
     }
-    const updatable = !input.attempted && input.previousHeads?.includes(pull.headSha) && tip.state === 'present' && tip.sha === pull.headSha && pull.draft;
-    // Ticket 21 (spec §10.1): a head the Factory never linked or pushed — a human push, or a push that raced our lease — blocks the next
-    // write. Never a recapture of the tip as a new lease: the operator is asked with the concrete divergence.
+    // The Factory's own push on top of the human tip it incorporates, while GitHub has not moved the pull request with the branch yet: read
+    // again later, never a new change.
+    if (live && pullRequestLags(authorized, pull.headSha, current, attributable))
+      return { outcome: 'incomplete', reasons: [`PULL_REQUEST_HEAD_UNSETTLED:${current}`], candidates };
+    const updatable =
+      !input.attempted && ownHead(input.previousHeads, pull.headSha, appPushed) && tip.state === 'present' && tip.sha === pull.headSha && pull.draft;
+    // A head the Factory never linked or pushed — a human push, or a push that raced our lease — is a divergence the Factory incorporates
+    // before its next write. Never a recapture of the tip as a new lease.
     if (
       live &&
       !updatable &&
       tip.state !== 'unknown' &&
       (!attributable(pull.headSha) || !attributable(current)) &&
-      !(authorized && current === authorized.remote && pull.headSha === current)
+      !atReconciledTip(authorized, pull.headSha, current)
     ) {
       const divergent = !attributable(current) ? current : pull.headSha;
       const expected = known?.expected ?? { state: 'present' as const, sha: [...heads].at(-1) ?? pull.headSha };
@@ -704,6 +716,23 @@ export function decideDiscovery(input: {
   // The verified commit already on the own branch is a compatible push (only reachable from this Work's workspace); only the PR is missing.
   return request(tip.state === 'absent' ? { state: 'absent' } : { state: 'present', sha: tip.sha }, null);
 }
+
+/** A push of the Factory App, where the Builder publishes work in progress: the Factory's own, never a human change. */
+const ownWipPush = (
+  wipPushes: boolean | undefined,
+  activity: Extract<DiscoveryObservation, { kind: 'observed' }>['activity'],
+  sha: string,
+  app: FactoryAppIdentity | null,
+) => wipPushes === true && app !== null && pushedByApp(activity, sha, app);
+/** A head the Factory linked or confirmed before, or pushed itself. */
+const ownHead = (previousHeads: readonly string[] | undefined, sha: string, appPushed: (sha: string) => boolean) =>
+  Boolean(previousHeads?.includes(sha)) || appPushed(sha);
+/** The pull request and the branch are both at the remote tip of the reconciliation in force. */
+const atReconciledTip = (authorized: KnownRemote['authorized'], pullHead: string, current: string) =>
+  authorized !== null && current === authorized.remote && pullHead === current;
+/** The Factory's own push on top of the human tip it incorporates, while the pull request still shows that tip (GitHub moves it later). */
+const pullRequestLags = (authorized: KnownRemote['authorized'], pullHead: string, current: string, attributable: (sha: string) => boolean) =>
+  authorized?.mode === 'incorporate' && pullHead === authorized.remote && current !== pullHead && attributable(current);
 
 /** What a comparison of the divergent tip leaves unproven (a comparison not read proves nothing). */
 function comparisonUncertainties(comparison: DivergenceComparison, divergent: string): string[] {
@@ -953,9 +982,7 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   if (publication?.state === 'blocked' && !newBasis) return blockedStep(work, publication);
   if (publication?.state === 'diverged') {
     const divergence = publication.divergences?.at(-1);
-    return divergence && divergence.state === 'awaiting-answer'
-      ? { kind: 'resolve', divergenceId: divergence.divergenceId, questionId: divergence.questionId }
-      : { kind: 'none' };
+    return divergenceAsked(divergence) ? { kind: 'resolve', divergenceId: divergence.divergenceId, questionId: divergence.questionId } : { kind: 'none' };
   }
   // A changed base is re-read every cycle until restored (spec §10.1: no continuation before that).
   if (publication?.state === 'base-changed') return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
@@ -966,6 +993,10 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   }
   return { kind: 'none' };
 }
+
+/** A divergence whose Question waits for its answer (a human change incorporated without a Question has none). */
+const divergenceAsked = (divergence: DivergenceView | undefined): divergence is DivergenceView & { questionId: string } =>
+  divergence?.state === 'awaiting-answer' && typeof divergence.questionId === 'string';
 
 /** A completed implementation Execution the publication was not evaluated for. */
 const isNewBasis = (last: ExecutionView, publication: PublicationView | null) =>

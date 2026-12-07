@@ -219,9 +219,8 @@ test('every resume prompt of this profile starts with the notice and no longer c
         pullRequest: null,
         expected: { state: 'present', sha: confirmed },
         authorizedRemote: third,
+        originTip: third,
         localHead: confirmed,
-        questionId: 'q1',
-        answer: { author: 'operator-one', note: '' },
         commits: [],
         ...(value ? { recreated: value } : {}),
       });

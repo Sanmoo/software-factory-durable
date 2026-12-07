@@ -128,6 +128,7 @@ export function recoveryContext(input: {
     scopeUpdates: number;
     publication?: boolean;
     /** Ticket 22: an open correction with effective impediments of the own PR. */ repair?: boolean;
+    /** A human change on the Work branch that the reconciliation in force incorporates. */ reconciliation?: boolean;
   };
 }): { sufficient: true } | { sufficient: false; reasons: string[] } {
   const reasons: string[] = [];
@@ -142,7 +143,8 @@ export function recoveryContext(input: {
   else if (input.prepared.recreated) {
     if (input.prepared.recreated.continuity === 'unconfirmed' && !input.prepared.recreated.interruption) reasons.push('PRESERVED_COMMIT_NOT_RECORDED');
   } else if (!input.prepared.reused) reasons.push('PREVIOUS_ENVIRONMENT_NOT_REUSED');
-  if (!input.trigger.answer && input.trigger.scopeUpdates === 0 && !input.trigger.publication && !input.trigger.repair) reasons.push('RESUME_TRIGGER_MISSING');
+  // Some trigger must hold: an answer, a scope update, a publication, a repair or a reconciliation.
+  if (!Object.values(input.trigger).some(Boolean)) reasons.push('RESUME_TRIGGER_MISSING');
   return reasons.length ? { sufficient: false, reasons } : { sufficient: true };
 }
 

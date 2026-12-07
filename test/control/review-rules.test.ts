@@ -416,25 +416,23 @@ test('the commits note says "more" when the total is unknown and nothing when th
   );
 });
 
-test('authorized preserved changes quote only exact commit ids and plain paths, bounded, or say none is listed', () => {
+test('incorporated human changes quote only exact commit ids and plain paths, bounded, or say none is listed', () => {
   const hex = (i: number) => i.toString(16).padStart(40, '0');
   const commits = ['z' + hex(1), hex(2) + 'z', ...Array.from({ length: 21 }, (_, i) => hex(i + 10))];
   const files = ['!a.md', 'a.md!', ...Array.from({ length: 31 }, (_, i) => `docs/f${i}.md`)];
   const tail =
-    "These remote commits were made by someone else and the operator authorized keeping them on this branch: they are not the Builder's work and not a finding " +
-    "(neither scope nor requirement). Judge only the Builder's own changes on top of them; a Builder change that alters those files is still reviewed normally.";
-  const note = (changes: { questionId: string; commits: string[]; files: string[] }) => {
-    const paragraphs = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: summary(2), authorizedChanges: changes })[1]!.prompt.split('\n\n');
+    "These remote commits were pushed to this branch by someone else and the Factory incorporated them: they are not the Builder's work. Judge the " +
+    "Builder's own changes on top of them; a Builder change that alters those files is reviewed normally. A finding about them is reported like any other: " +
+    'the Builder fixes it in a new commit of its own, never by rewriting them.';
+  const note = (changes: { commits: string[]; files: string[] }) => {
+    const paragraphs = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: summary(2), incorporatedChanges: changes })[1]!.prompt.split('\n\n');
     return paragraphs[paragraphs.indexOf(notFound) + 1];
   };
   assert.equal(
-    note({ questionId: 'q9', commits, files }),
-    `Operator-authorized preserved changes (Question q9): commits ${commits.slice(2, 22).join(', ')}; files ${files.slice(2, 32).join(', ')}. ${tail}`,
+    note({ commits, files }),
+    `Incorporated human changes: commits ${commits.slice(2, 22).join(', ')}; files ${files.slice(2, 32).join(', ')}. ${tail}`,
   );
-  assert.equal(
-    note({ questionId: 'q9', commits: ['nope'], files: ['bad!'] }),
-    `Operator-authorized preserved changes (Question q9): commits none listed; files none listed. ${tail}`,
-  );
+  assert.equal(note({ commits: ['nope'], files: ['bad!'] }), `Incorporated human changes: commits none listed; files none listed. ${tail}`);
 });
 
 test('operator requests are the latest ten, each fenced, bounded and never empty', () => {
@@ -454,7 +452,7 @@ test('operator requests are the latest ten, each fenced, bounded and never empty
   assert.ok(standards!.prompt.includes(`\n\n${notFound}\n\n${note}\n\n${reviewVerdictFormat('standards')}`), standards!.prompt);
 });
 
-test("a reconciliation reviews the Builder's own patch and own changed files only when the authorized tip is an ancestor of HEAD", () => {
+test("a reconciliation reviews the Builder's own patch and own changed files only when the incorporated tip is an ancestor of HEAD", () => {
   const f40 = 'f'.repeat(40);
   const own = { path: '/artifacts/review/r2/own.patch', bytes: 4, sha256: 'c'.repeat(64) };
   const base = summary(2);
@@ -480,9 +478,9 @@ test("a reconciliation reviews the Builder's own patch and own changed files onl
   const paragraphs = standards!.prompt.split('\n\n');
   assert.equal(
     paragraphs[3],
-    `Review subject: /artifacts/review/r2/own.patch (the Builder's own changes from the authorized remote tip ${f40} to HEAD), plus the staged/unstaged ` +
+    `Review subject: /artifacts/review/r2/own.patch (the Builder's own changes from the incorporated remote tip ${f40} to HEAD), plus the staged/unstaged ` +
       'patches and the own changed files listed below. /artifacts/review/r2/committed.patch is base-relative and CONTEXT ONLY: it also contains the ' +
-      'operator-authorized remote commits, which you do not judge; a file that appears only there is not a change to review.',
+      'incorporated remote commits, which you do not judge; a file that appears only there is not a change to review.',
   );
   assert.equal(paragraphs[6], requiredLine(required, ['/workspace/checkout/src/own.ts'], true), "the own changed files' truncation counts");
   const untruncated = planReviews({ executionId: 'e', round: 2, attempt: 1, handoff: reconciliation({ changedTruncated: true }) })[0]!;
