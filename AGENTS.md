@@ -18,6 +18,10 @@ Software Factory: fábrica local que transforma tickets autorizados em PRs revis
 Antes de consultar ou alterar specs, tickets ou mapas, ler `docs/agents/issue-tracker.md`.
 Antes de classificar tickets, ler `docs/agents/triage-labels.md`.
 
+Resultados e evidências de pesquisa, de ticket do Wayfinder ou de ensaio ficam em comentários da issue
+correspondente, nunca em arquivo do repositório nem em branch de pesquisa, mesmo que uma skill peça
+isso. O repositório só recebe o que vira produto.
+
 ## Provas e ensaios
 
 Antes de preparar ou executar provas com modelos ou infraestrutura, ler os [guardrails de ensaios](docs/agents/experiment-proofs.md).
