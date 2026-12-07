@@ -17,7 +17,7 @@ export async function readOriginOf(
   baseBranch: string,
 ): Promise<
   | { kind: 'observed'; base: string; branch: BranchObservation; comparison: OriginComparison | null }
-  | { kind: 'unavailable'; code: string; waitSeconds?: number }
+  | { kind: 'unavailable'; code: string; cause?: string; waitSeconds?: number }
 > {
   const configured = access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
   if (!configured) return { kind: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
@@ -29,7 +29,7 @@ export async function readOriginOf(
       knownBranches: [branch, baseBranch],
       ...(compareFrom ? { compareFrom } : {}),
     });
-    if (read.kind !== 'observed') return { kind: 'unavailable', code: `ORIGIN_NOT_READ_${read.code}`.slice(0, 64), ...windowOf(read) };
+    if (read.kind !== 'observed') return { kind: 'unavailable', code: `ORIGIN_NOT_READ_${read.code}`.slice(0, 64), ...githubCause(read) };
     const base = read.branches[baseBranch],
       tip = read.branches[branch];
     if (!base || base.state !== 'present') return { kind: 'unavailable', code: base?.state === 'absent' ? 'ORIGIN_BASE_ABSENT' : 'ORIGIN_BASE_NOT_READ' };
@@ -45,8 +45,11 @@ export async function readOriginOf(
   }
 }
 
-/** The window GitHub gave a read its rate limit refused, when it gave one. */
-export const windowOf = (read: { waitSeconds?: number | undefined }) => (read.waitSeconds === undefined ? {} : { waitSeconds: read.waitSeconds });
+/** The GitHub failure behind a read that did not conclude, and the window GitHub gave when its rate limit refused it. */
+export const githubCause = (read: { code: string; waitSeconds?: number | undefined }) => ({
+  cause: read.code,
+  ...(read.waitSeconds === undefined ? {} : { waitSeconds: read.waitSeconds }),
+});
 
 /** A concluded read of the branch tip, reduced to what Control records. */
 const presentOrAbsent = (tip: { state: 'present'; sha: string } | { state: 'absent' }): BranchObservation =>

@@ -147,7 +147,7 @@ import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation
 import { bootSchedule, noProgressCode, swapContinuationPrompt, swapNoticePrompt } from '../rules/boot-rotation.js';
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
-import { readOriginOf, windowOf } from './origin-read.js';
+import { readOriginOf } from './origin-read.js';
 import {
   channelWorkspaceNote,
   checkpointLease,
@@ -237,6 +237,11 @@ const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['build
 };
 /** The Reviewer budget adjustment reserved with an Execution, for each of its Reviewer attempts (absent: the release's). */
 const recordedReviewerBudget = (request: ExecutionView['request']) => (request.reviewerBudget ? { reviewerBudget: { ...request.reviewerBudget } } : {});
+/** The GitHub failure behind an origin read that did not conclude, and the window GitHub gave, as the read carries them. */
+const causeOf = ({ cause, waitSeconds }: { cause?: string; waitSeconds?: number }) => ({
+  ...(cause === undefined ? {} : { cause }),
+  ...(waitSeconds === undefined ? {} : { waitSeconds }),
+});
 /** The concrete error a refused activation threw (its code, when it names one) and the window a GitHub rate limit gave with it. */
 function launchError(error: unknown): [code: string | null, waitSeconds?: number] {
   const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : null;
@@ -711,7 +716,7 @@ export function createDispatcher(deps: {
     if (unread.outcome === 'accepted' || (unread.code !== 'REMOTE_UNCONFIRMED' && unread.code !== 'HEAD_NOT_PUBLISHED'))
       return { observation, decision: unread, origin: null };
     const origin: OriginObservation = await readOrigin(work, at.branch).then(
-      read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code, ...windowOf(read) }),
+      read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code, ...causeOf(read) }),
       () => ({ state: 'unknown' as const, code: 'ORIGIN_NOT_READ' }),
     );
     return { observation, decision: leaseDivergence(gateDecision({ observation, origin }), origin, lease), origin };

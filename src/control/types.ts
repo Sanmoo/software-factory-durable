@@ -931,8 +931,8 @@ export type PreservationView = {
   /** The confirmed commit is the Factory's own automatic checkpoint of work the Builder left uncommitted: possibly incomplete. */
   checkpoint?: true;
 };
-/** `waitSeconds`: the window GitHub gave when its rate limit refused the read. */
-export type OriginObservation = BranchObservation | { state: 'unknown'; code: string; waitSeconds?: number };
+/** `cause`: the GitHub failure behind a read that did not conclude; `waitSeconds`: the window GitHub gave when its rate limit refused it. */
+export type OriginObservation = BranchObservation | { state: 'unknown'; code: string; cause?: string; waitSeconds?: number };
 /**
  * v2 ticket 09 (V2-10, V2-14): one ended boot of a Work on a sandbox without a persistent disk, as Control recorded it: why it began and
  * ended, and the Work branch tip on `origin` (Control's own reads) when it started and when it ended. `end`: `planned-swap`, `loss`, or

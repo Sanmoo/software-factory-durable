@@ -219,16 +219,18 @@ test('a refusal is corrected while the workspace was observed, and ends the boot
 });
 
 test("an origin Control could not read under GitHub's rate limit waits the window and reads again: never a refusal counted toward the loss", () => {
-  const limited = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_RATE_LIMITED', waitSeconds: 420 };
+  const limited = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_RATE_LIMITED', cause: 'GITHUB_RATE_LIMITED', waitSeconds: 420 };
   const refused = gateDecision({ observation: guest(), origin: limited });
   assert.deepEqual([refused.outcome, refused.outcome === 'refused' && refused.code], ['refused', 'REMOTE_UNCONFIRMED']);
   assert.equal(gateWaitSeconds(refused, limited), 420, 'the window GitHub gave');
-  const transport = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_TRANSPORT_UNAVAILABLE' };
+  const transport = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_TRANSPORT_UNAVAILABLE', cause: 'GITHUB_TRANSPORT_UNAVAILABLE' };
   assert.equal(gateWaitSeconds(gateDecision({ observation: guest(), origin: transport }), transport), 60, 'a minute when it gave none');
   // Even at the last refusal the wait is no refusal of the Builder's work: the boot does not end on it.
   assert.equal(gateNext(gateRefusalLimit, guest(), refused, limited), 'wait');
-  // Any other unread origin, or a refusal of the workspace itself, is no wait.
+  // Any other unread origin (a code that only names GitHub is not its cause), or a refusal of the workspace itself, is no wait.
   const unread = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ' };
+  const named = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_RATE_LIMITED' };
+  assert.equal(gateWaitSeconds(gateDecision({ observation: guest(), origin: named }), named), null);
   assert.equal(gateWaitSeconds(gateDecision({ observation: guest(), origin: unread }), unread), null);
   assert.equal(gateNext(gateRefusalLimit, guest(), gateDecision({ observation: guest(), origin: unread }), unread), 'end');
   const dirty = gateDecision({ observation: guest({ modified: 1 }), origin: limited });
