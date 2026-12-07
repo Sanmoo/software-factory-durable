@@ -258,6 +258,37 @@ test('a retry after a verdict refused for a field over its limit names the field
   assert.match(spec!.prompt, /verdict was refused \(REVIEW_VERDICT_INVALID\)\. .* Fields over their limit: findings\[0\]\.summary: 1302 > 800 characters\./);
 });
 
+test('a refused verdict note names each field over its limit, and nothing more when none was', () => {
+  const refused =
+    "The previous attempt's verdict was refused (REVIEW_VERDICT_INVALID). Your final message was not exactly one valid JSON verdict object of the schema below: send only that object, nothing else.";
+  const note = (overLimit?: NonNullable<ReviewOpinion['overLimit']>) =>
+    planReviews({
+      executionId: 'x',
+      round: 1,
+      attempt: 2,
+      handoff,
+      previousFailures: { spec: { code: 'REVIEW_VERDICT_INVALID', ...(overLimit ? { overLimit } : {}) } },
+    })[1]!
+      .prompt.split('\n\n')
+      .find(paragraph => paragraph.startsWith("The previous attempt's verdict was refused"));
+  assert.equal(note(), refused);
+  assert.equal(
+    note([
+      { path: 'findings[0].summary', limit: 800, size: 1302, unit: 'characters' },
+      { path: 'findings', limit: 20, size: 25, unit: 'items' },
+    ]),
+    `${refused} Fields over their limit: findings[0].summary: 1302 > 800 characters; findings: 25 > 20 items. Shorten them; the limits are listed below.`,
+  );
+});
+
+test('a proposal without changed files lists none beside the required inputs', () => {
+  const [standards] = planReviews({ executionId: 'x', round: 1, attempt: 1, handoff });
+  assert.match(
+    standards!.prompt,
+    /never count\): \/artifacts\/review\/r1\/index\.json, \/artifacts\/instructions\/v2\/sources\.json\.\n\nRead the index first/,
+  );
+});
+
 // The exact texts the review rules hand out and the edges of every decision they take.
 
 const b40 = 'b'.repeat(40);
