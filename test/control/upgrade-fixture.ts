@@ -264,12 +264,29 @@ const withPrincipals = (value: JsonObject): JsonObject => {
 };
 type OlderFormat = 1 | 2 | 3 | 4 | 5 | 6;
 /**
+ * Before format 3 there is no Jira comment record, where the short references of Questions (`Q-17`) are numbered: a GitHub Question
+ * written then has none.
+ */
+function beforeJira<T extends { kind: string; value: JsonObject }>(documents: T[], format: OlderFormat): T[] {
+  if (format >= 3) return documents;
+  return documents
+    .filter(item => item.kind !== 'factory.jira-comment')
+    .map(item => {
+      const question = item.kind === 'factory.question' ? (item.value.question as JsonObject | null) : null;
+      if (!question || !('github' in question)) return item;
+      const { github: _github, ...rest } = question;
+      return { ...item, value: { ...item.value, question: rest } };
+    });
+}
+/**
  * Before format 7 a Work records GitHub's principals; format 6 stores it as version 2, and before format 6 a Work is version 1 (its value is
  * then a valid version-1 one). Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together.
  */
 function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[], format: OlderFormat) {
   const work = (value: JsonObject) => withPrincipals(format < 5 ? olderWork(value) : value);
-  const older = documents.map(item => (item.kind === 'factory.work' ? { ...item, version: format === 6 ? 2 : 1, value: work(item.value) } : item));
+  const older = beforeJira(documents, format).map(item =>
+    item.kind === 'factory.work' ? { ...item, version: format === 6 ? 2 : 1, value: work(item.value) } : item,
+  );
   if (format >= 5) return older;
   const held = Object.assign({}, ...documents.filter(item => item.kind === 'factory.slots').map(item => item.value.held as JsonObject)) as JsonObject;
   return [...older.filter(item => item.kind !== 'factory.slots'), { kind: 'factory.slots', version: 1, value: { held } as JsonObject }];
