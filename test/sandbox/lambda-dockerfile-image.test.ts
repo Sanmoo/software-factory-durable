@@ -224,5 +224,10 @@ test('a .factory/ pin that does not hold is refused before the account is touche
     const result = await prepare(works.first, environment);
     assert.ok(result.status === 'failure' && result.code === 'ENVIRONMENT_DECLARATION_INVALID', JSON.stringify(result));
   }
+  // A Work pinned to the former .factory/environment.yaml is told why, never built.
+  const former = { ...pinned(), path: '.factory/environment.yaml', declaration: { schemaVersion: 1, apk: [], images: [] } };
+  const refused = await prepare(works.first, former);
+  assert.ok(refused.status === 'failure' && refused.code === 'ENVIRONMENT_DECLARATION_INVALID');
+  assert.match(refused.detail!, /\.factory\/environment\.yaml: no longer read: the environment is \.factory\/Dockerfile/);
   assert.equal(fake.calls.length, 0);
 });

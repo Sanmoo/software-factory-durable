@@ -1,7 +1,7 @@
 /**
  * Every configured repository declares the environment its Work runs in: the `.factory/` directory on its base branch, with a `Dockerfile`
- * of the development environment and the files it COPYs (ADR 0015). The Dockerfile is free and never interpreted on the host: the host only
- * reads the directory and checks its shape (spec §7.3); the Sandbox builds it isolated and verifies the Environment contract (spec §7.4).
+ * of the development environment and the files it COPYs. The Dockerfile is free and never interpreted on the host: the host only reads the
+ * directory and checks its shape; the Sandbox builds it isolated and verifies the Environment contract.
  */
 export const factoryDirectoryPath = '.factory';
 export const factoryDockerfilePath = '.factory/Dockerfile';
@@ -54,5 +54,6 @@ export type EnvironmentBaseIdentity = {
   reused: boolean;
   packages: Record<string, string>;
   images: { reference: string; digest: string }[];
+  /** Absent in the identity an Execution recorded before `.factory/Dockerfile`. */
   imageDigest?: string | null;
 };

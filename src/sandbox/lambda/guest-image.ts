@@ -55,6 +55,9 @@ export type FactoryDirectoryContext = { ok: true; dockerfile: Buffer; files: Dir
 export function readFactoryDirectory(pinned: { sha256: string; declaration: unknown }): FactoryDirectoryContext {
   const files = (pinned.declaration as { files?: unknown } | null)?.files;
   const error = (path: string, message: string) => ({ ok: false as const, errors: [{ path, message }] });
+  // A Work pinned before `.factory/Dockerfile` keeps its `.factory/environment.yaml` pin in Control's records; it is never built.
+  if (files === undefined && (pinned.declaration as { schemaVersion?: unknown } | null)?.schemaVersion !== undefined)
+    return error('.factory/environment.yaml', 'no longer read: the environment is .factory/Dockerfile; start a new cycle of this Work');
   if (!Array.isArray(files) || files.length > factoryDirectoryLimits.files) return error('.factory', `at most ${factoryDirectoryLimits.files} files`);
   const decoded: DirectoryFile[] = [];
   for (const file of files) {

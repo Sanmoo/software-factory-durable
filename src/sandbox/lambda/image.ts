@@ -58,6 +58,7 @@ const workImageSchema = z.strictObject({
   artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
   packages: z.record(z.string(), z.string()),
   images: z.array(z.strictObject({ reference: z.string(), digest: z.string() })),
+  /** Absent in the record of a Work prepared from `.factory/environment.yaml`, before `.factory/Dockerfile`. */
   imageDigest: z.string().nullable().optional(),
 });
 export type WorkImage = z.infer<typeof workImageSchema>;
