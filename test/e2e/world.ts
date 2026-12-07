@@ -9,7 +9,16 @@ import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
-import { combinedWorld, daytonaWorld, effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
+import {
+  combinedWorld,
+  daytonaWorld,
+  effective,
+  lambdaWorld,
+  remoteUrl,
+  runComposedControl,
+  tip,
+  type RepositoryChange,
+} from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
