@@ -100,6 +100,25 @@ test('a file listed without its content (beyond the bounds) is never declared', 
   assert.deepEqual(errorsOf(observation), [{ path: '.factory/Dockerfile', message: 'its content was not read' }]);
 });
 
+test('only a regular file with both its hash and its content is hashed into the manifest', () => {
+  const sha = (entry: FactoryDirectoryEntry) => {
+    const observation = evaluateFactoryDirectory(listed(file('Dockerfile', '1'.repeat(64)), entry), hash);
+    return observation.kind === 'invalid' ? observation.sha256 : 'declared';
+  };
+  assert.equal(sha({ path: 'a.sh', type: 'file', size: 3, sha256: '2'.repeat(64) }), null, 'a hash without content');
+  assert.equal(sha({ path: 'a.sh', type: 'symlink', size: 3, sha256: '2'.repeat(64), content: 'Zm9v' }), null, 'a symlink');
+});
+
+test('a regular file read without its hash is never declared', () => {
+  const observation = evaluateFactoryDirectory(listed({ path: 'Dockerfile', type: 'file', size: 3, content: 'Zm9v' }), hash);
+  assert.deepEqual([observation.kind, observation.kind === 'invalid' && observation.sha256], ['invalid', null]);
+});
+
+test('an invalid directory reports at most 32 errors', () => {
+  const links = Array.from({ length: 40 }, (_, index) => ({ path: `l${index}`, type: 'symlink' as const, size: 0 }));
+  assert.equal(errorsOf(evaluateFactoryDirectory(listed(...links), hash)).length, 32);
+});
+
 test('a declared directory pins the Work at .factory by commit and manifest hash, with the content', () => {
   const declaration = { files: [{ path: 'Dockerfile', sha256: '1'.repeat(64), content: 'RlJPTQ==' }] };
   assert.deepEqual(environmentOutcome(notEvaluated, { kind: 'declared', observedAt, commit, sha256: 'e'.repeat(64), declaration }, context), {
