@@ -7,7 +7,15 @@ import type { ControlReceipt, QuestionView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import type { BudgetCounterName } from '../rules/budget.js';
 import type { StopCode } from '../rules/stop-question.js';
-import { answerDecision, questionDestination, questionDiscoveryNext, questionNeedsDiscovery, validateQuestionRequest } from '../rules/questions.js';
+import {
+  answerDecision,
+  questionDestination,
+  questionDiscoveryNext,
+  questionNeedsDiscovery,
+  validateQuestionRequest,
+  withShortCommands,
+} from '../rules/questions.js';
+import { nextSequencedRef } from './jira-comments.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
 
@@ -389,6 +397,26 @@ export async function recordPublication(
       } else publication.state = next;
     }
     return publication.state;
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The short reference of an open Question of an open GitHub Work, fixed in ONE commit before its publication: the next number of the
+ * installation-wide `Q` sequence (the one Jira Questions take theirs from), and its impediment's next step in the short form. Returns the
+ * reference (the one already fixed, if any), or null when the Question is not to be published on GitHub.
+ */
+export async function fixGitHubQuestionRef(session: Session, questionId: string): Promise<string | null> {
+  return session.commit(async tx => {
+    const question = (await tx.doc(questions, questionId, null)).question;
+    if (!question || question.destination.ticket.tracker !== 'github') return null;
+    if (question.github) return question.github.ref;
+    const work = (await tx.doc(works, question.workId, null)).work;
+    if (question.state !== 'open' || work?.result !== 'open') return null;
+    const ref = await nextSequencedRef(tx, 'Q');
+    question.github = { ref };
+    for (const item of work.impediments)
+      if (item.code === 'QUESTION_PENDING' && item.questionId === questionId) item.nextStep = withShortCommands(item.nextStep, questionId, ref);
+    return ref;
   }, BACKGROUND_CONTEXT);
 }
 

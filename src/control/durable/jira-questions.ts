@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { QuestionView } from '../types.js';
 import { jiraQuestionComment } from '../rules/jira-conversation.js';
+import { withShortCommands } from '../rules/questions.js';
 import { works, type WorkRecord } from './admission.js';
 import { intendJiraComment, type JiraCommentEffect, type JiraCommentOwner } from './jira-comments.js';
 import { questions, readQuestions } from './questions.js';
@@ -13,9 +14,7 @@ import type { Session } from './store.js';
 
 /** The impediment's next step in the Card's syntax: every `/factory answer <uuid>` becomes `/factory q<n>:` (keywords of divergence Questions kept). */
 const cardStep = (nextStep: string, ref: string, questionId: string) =>
-  nextStep
-    .split(`/factory answer ${questionId}`)
-    .join(`/factory q${ref.slice(2)}:`)
+  withShortCommands(nextStep, questionId, ref)
     .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')
     .replace(' on the Ticket,', ' on the Jira Card,');
 

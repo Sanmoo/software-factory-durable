@@ -516,3 +516,14 @@ test('the human prompt section lists each human request with its feedback, numbe
     Array.from({ length: 12 }, (_, n) => `H${n + 1}`),
   );
 });
+
+test('a short answer `/factory q<n>:` passes like a long one: a developer names the reference, anyone else is ignored', () => {
+  const admittedAt = 1_000_000;
+  const stranger = { id: 9, login: 'stranger', type: 'User' };
+  const command = (author: typeof developer, association: string, createdAt = admittedAt + 5, updatedAt = createdAt) =>
+    commentCommand({ body: '/factory q17: yes', author, authorAssociation: association, viaApp: null, createdAt, updatedAt }, { admittedAt });
+  assert.deepEqual(command(developer, 'MEMBER'), { kind: 'answer-ref', ref: 'Q-17', text: 'yes' });
+  assert.deepEqual(command(developer, 'MEMBER', admittedAt - 5, admittedAt + 9), { kind: 'answer-ref', ref: 'Q-17', text: 'yes' }, 'timing is the Question’s');
+  assert.deepEqual(command(stranger, 'NONE'), { kind: 'ignored', code: 'AUTHOR_NOT_DEVELOPER' });
+  assert.deepEqual(command({ id: 10, login: 'helper[bot]', type: 'Bot' }, 'MEMBER'), { kind: 'ignored', code: 'AUTHOR_IS_BOT' });
+});

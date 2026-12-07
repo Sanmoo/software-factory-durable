@@ -1395,6 +1395,8 @@ export type QuestionView = {
   /** Jira ticket 06: a Question of a Jira Work has a short installation-wide reference (`Q-17`) and its Jira comment effect; `publishedAt` is
    * Jira's creation instant of the published comment (only later comments may answer it). Absent until the Jira publication is intended. */
   jira?: { ref: string; effectId: string; publishedAt: string | null };
+  /** A Question of a GitHub Work: its short reference (`Q-17`), from the same installation-wide sequence, fixed before its publication. */
+  github?: { ref: string };
   /** Bounded record of answers/commands that did not apply (duplicate, unauthorized, other Work...). */
   ignored: { at: string; origin: string; code: string }[];
 };

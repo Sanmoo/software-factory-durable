@@ -15,11 +15,17 @@ export const questionLimits = Object.freeze({ question: 2000, context: 4000, ans
 const promptBudgetBytes = 15000;
 
 export type FactoryCommand =
-  { kind: 'answer'; questionId: string; text: string } | { kind: 'repair'; reason: string } | { kind: 'prose' } | { kind: 'invalid'; code: string };
+  | { kind: 'answer'; questionId: string; text: string }
+  | { kind: 'answer-ref'; ref: string; text: string }
+  | { kind: 'repair'; reason: string }
+  | { kind: 'prose' }
+  | { kind: 'invalid'; code: string };
 /**
  * Strict prefix: the comment body must START with `/factory ` (no leading space, quote or prose). Anything else is prose and grants nothing.
  * `/factory answer <question-id> <text>`: the text is the rest of the body (multi-line allowed), trailing whitespace trimmed.
  * Ticket 23: `/factory repair <reason>`: the reason is the rest of the body (its concreteness is decided by the repair commit).
+ * `/factory q<n>: <text>` (the Jira form, `q-<n>` too): the Question's short reference `Q-<n>`, then the answer. A comment without a reference
+ * never answers, not even when a single Question is open.
  */
 export function parseFactoryCommand(body: string): FactoryCommand {
   const normalized = body.replace(/\r\n?/g, '\n');
@@ -31,16 +37,26 @@ export function parseFactoryCommand(body: string): FactoryCommand {
     if (reason.length > questionLimits.answer || control.test(reason)) return { kind: 'invalid', code: 'REPAIR_REASON_INVALID' };
     return { kind: 'repair', reason };
   }
+  const short = /^\/factory q-?(\d{1,9}):([\s\S]*)$/i.exec(normalized.trimEnd());
+  if (short) {
+    const invalid = answerTextInvalid(short[2]!.trim());
+    return invalid ? { kind: 'invalid', code: invalid } : { kind: 'answer-ref', ref: questionRef(Number(short[1])), text: short[2]!.trim() };
+  }
   const match = /^\/factory answer(?:[ \t]+(\S+))?(?:[ \t]+([\s\S]*))?$/.exec(normalized.trimEnd());
   if (!match) return { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' };
   if (!match[1] || !uuid.test(match[1])) return { kind: 'invalid', code: 'QUESTION_ID_INVALID' };
   const text = (match[2] ?? '').trim();
-  if (!text) return { kind: 'invalid', code: 'ANSWER_TEXT_MISSING' };
-  if (text.length > questionLimits.answer) return { kind: 'invalid', code: 'ANSWER_TOO_LONG' };
-  // Same rule as the local CLI: no control characters except tab/newline.
-  if (control.test(text)) return { kind: 'invalid', code: 'ANSWER_TEXT_INVALID' };
-  return { kind: 'answer', questionId: match[1], text };
+  const invalid = answerTextInvalid(text);
+  return invalid ? { kind: 'invalid', code: invalid } : { kind: 'answer', questionId: match[1], text };
 }
+/** Why an answer text cannot be accepted, or null. Same rule as the local CLI: no control characters except tab/newline. */
+function answerTextInvalid(text: string): string | null {
+  if (!text) return 'ANSWER_TEXT_MISSING';
+  if (text.length > questionLimits.answer) return 'ANSWER_TOO_LONG';
+  return control.test(text) ? 'ANSWER_TEXT_INVALID' : null;
+}
+/** The short reference of a Question (`Q-17`), from the installation-wide sequence the Jira Questions also take theirs from. */
+export const questionRef = (n: number) => `Q-${n}`;
 
 export type CommentAuthor = { id: number; login: string; type: string };
 /** A developer's human account (see `isDeveloperAssociation`). Bots and App-performed comments never authorize, whatever their association. */
@@ -217,8 +233,26 @@ export function questionDestination<T>(work: { ticket: T; pullRequest: { number:
   return { kind: 'issue', ticket: work.ticket };
 }
 
-/** Visible body of a published Question. Model text is fenced (no mentions, markup or line that could look like a command). */
-export function questionCommentBody(input: { questionId: string; workId: string; executionId: string; question: string; context: string }): string {
+/** The short answer command of a Question (`/factory q17:`), to which its text is appended. */
+export const shortAnswerCommand = (ref: string) => `/factory q${ref.slice('Q-'.length)}:`;
+/** A text that quotes the Question's own `/factory answer <uuid>` commands, with each of them in the short form (keywords kept). */
+export const withShortCommands = (text: string, questionId: string, ref: string) => text.split(`/factory answer ${questionId}`).join(shortAnswerCommand(ref));
+
+/**
+ * Visible body of a published Question. Model text is fenced (no mentions, markup or line that could look like a command). With its short
+ * reference, the command to copy is the short one, and the Question's own long commands it quotes read in the short form.
+ */
+export function questionCommentBody(input: {
+  questionId: string;
+  workId: string;
+  executionId: string;
+  question: string;
+  context: string;
+  ref?: string | null;
+}): string {
+  const ref = input.ref ?? null;
+  const question = ref ? withShortCommands(input.question, input.questionId, ref) : input.question;
+  const longForm = `/factory answer ${input.questionId} <your answer>`;
   return [
     `**Software Factory question** \`${input.questionId}\``,
     '',
@@ -226,17 +260,34 @@ export function questionCommentBody(input: { questionId: string; workId: string;
     '',
     'Question:',
     '',
-    fenced(input.question),
+    fenced(question),
     '',
     ...(input.context ? ['Context:', '', fenced(input.context), ''] : []),
     'Reply in a new comment that starts exactly with:',
     '',
     '```',
-    `/factory answer ${input.questionId} <your answer>`,
+    ref ? `${shortAnswerCommand(ref)} <your answer>` : longForm,
     '```',
     '',
+    ...(ref ? [`The long form \`${longForm}\` is accepted too.`, ''] : []),
     'Only developers of the repository (owners, members and collaborators) can answer. Prose, bots and other accounts are ignored. The first valid answer recorded by the Factory is final; ' +
       'a correction needs a new question. Answering does not start an agent directly: the Work returns to its queue position.',
+  ].join('\n');
+}
+
+/**
+ * The visible reply to a developer's short answer whose reference is not a Question of the Work: it names the comment by its link, never
+ * quotes its text, and shows the command of each open Question.
+ */
+export function questionRefReplyBody(input: { workId: string; source: string; ref: string; open: readonly string[] }): string {
+  return [
+    `**Software Factory** — answer ${input.source}`,
+    '',
+    `Work \`${input.workId}\`: \`${input.ref}\` is not a question of this Ticket; nothing changed.`,
+    '',
+    input.open.length
+      ? `Open questions of this Ticket: ${input.open.map(ref => `\`${shortAnswerCommand(ref)} <your answer>\``).join(', ')}.`
+      : 'Open questions of this Ticket: none.',
   ].join('\n');
 }
 
