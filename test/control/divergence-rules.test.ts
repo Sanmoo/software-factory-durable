@@ -11,7 +11,7 @@ import {
   type DiscoveryObservation,
 } from '../../src/control/rules/publication.js';
 import {
-  authorizationInForce,
+  reconciliationInForce,
   comparisonBase,
   divergenceQuestion,
   incorporatedChanges,
@@ -1044,12 +1044,14 @@ const divergence = (current: string, kind: DivergenceView['kind'], divergenceCom
   answer: null,
 });
 
-test('only an authorized or executing reconciliation is the authorization in force', () => {
-  assert.deepEqual(authorizationInForce({ reconciliation: reconciliation('authorized') }), reconciliation('authorized'));
-  assert.deepEqual(authorizationInForce({ reconciliation: reconciliation('executing') }), reconciliation('executing'));
-  for (const state of ['consumed', 'superseded', 'failed'] as const) assert.equal(authorizationInForce({ reconciliation: reconciliation(state) }), null, state);
-  assert.equal(authorizationInForce({ reconciliation: null }), null);
-  assert.equal(authorizationInForce({}), null);
+test('only a queued, authorized or executing reconciliation is the reconciliation in force', () => {
+  assert.deepEqual(reconciliationInForce({ reconciliation: reconciliation('queued') }), reconciliation('queued'));
+  assert.deepEqual(reconciliationInForce({ reconciliation: reconciliation('authorized') }), reconciliation('authorized'));
+  assert.deepEqual(reconciliationInForce({ reconciliation: reconciliation('executing') }), reconciliation('executing'));
+  for (const state of ['consumed', 'superseded', 'failed'] as const)
+    assert.equal(reconciliationInForce({ reconciliation: reconciliation(state) }), null, state);
+  assert.equal(reconciliationInForce({ reconciliation: null }), null);
+  assert.equal(reconciliationInForce({}), null);
 });
 
 test('the known remote of a bare publication is empty: no heads, no expectation, nothing required or waived', () => {

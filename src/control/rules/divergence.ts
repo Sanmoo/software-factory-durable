@@ -1,5 +1,13 @@
 import { factoryCommitIdentity, questionMarkerPrefix } from '../../contracts/index.js';
-import type { BranchObservation, DivergenceComparison, DivergenceView, PreservationView, PublicationView, ReconciliationRequest } from '../types.js';
+import type {
+  BranchObservation,
+  DivergenceComparison,
+  DivergenceView,
+  PreservationView,
+  PublicationView,
+  ReconciliationRequest,
+  ReconciliationView,
+} from '../types.js';
 import { fenced, ticketBriefSection, type TicketBrief } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { KnownRemote } from './publication.js';
@@ -14,10 +22,13 @@ const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const line = (text: string, max: number) => text.replace(control, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const sha = (observation: BranchObservation | null) => (observation?.state === 'present' ? observation.sha : null);
 
+/** A reconciliation not started yet: an incorporation the Factory queued by itself, or one an operator's answer authorized. */
+export const awaitingExecution = (reconciliation: Pick<ReconciliationView, 'state'>) =>
+  reconciliation.state === 'queued' || reconciliation.state === 'authorized';
 /** The reconciliation in force (one concrete divergence: an incorporation, or an authorized discard), if any. */
-export const authorizationInForce = (publication: Pick<PublicationView, 'reconciliation'>) => {
+export const reconciliationInForce = (publication: Pick<PublicationView, 'reconciliation'>) => {
   const reconciliation = publication.reconciliation ?? null;
-  return reconciliation && (reconciliation.state === 'authorized' || reconciliation.state === 'executing') ? reconciliation : null;
+  return reconciliation && (awaitingExecution(reconciliation) || reconciliation.state === 'executing') ? reconciliation : null;
 };
 
 /**
@@ -32,7 +43,7 @@ export function knownRemote(
   preserved: readonly string[] = [],
 ): KnownRemote {
   const heads = [...new Set([...(publication.linkedHeads ?? []), ...(publication.attempts ?? []).map(item => item.head), ...preserved])];
-  const authorization = authorizationInForce(publication);
+  const authorization = reconciliationInForce(publication);
   const lastAttempt = (publication.attempts ?? []).filter(item => item.head === publication.verified?.head).at(-1) ?? null;
   // The expectation of the next write: the lease the last attempt used, else the authorized remote, else the last linked head.
   const expected: BranchObservation | null =

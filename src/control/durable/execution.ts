@@ -24,7 +24,7 @@ import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
 import { markPublicationAttempt, markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
-import { authorizationInForce } from '../rules/divergence.js';
+import { awaitingExecution, reconciliationInForce } from '../rules/divergence.js';
 import type { Session } from './store.js';
 import {
   blockedFailureImpediment,
@@ -230,7 +230,7 @@ export async function admitExecution(
         reasons.push('RESUME_BASIS_CHANGED');
     } else if (previous && work.publication?.state === 'reconciling' && !input.resume && input.interruption && input.request.reconciliation) {
       // Real run q21-human-v4: ticket 26's recovery of the interrupted reconciliation carries exactly its reconciliation request, bound to it.
-      const authorization = authorizationInForce(work.publication);
+      const authorization = reconciliationInForce(work.publication);
       if (
         !authorization ||
         authorization.state !== 'executing' ||
@@ -241,7 +241,7 @@ export async function admitExecution(
         reasons.push('RESUME_BASIS_CHANGED');
     } else if (previous && work.publication?.state === 'reconciling') {
       // Exactly the ONE divergence the reconciliation in force incorporates (its expectation and remote tip), with no scope update.
-      const authorization = authorizationInForce(work.publication);
+      const authorization = reconciliationInForce(work.publication);
       const asked = input.request.reconciliation;
       if (
         !input.resume ||
@@ -249,7 +249,7 @@ export async function admitExecution(
         input.resume.previousExecutionId !== previous.executionId ||
         !authorization ||
         authorization.mode !== 'incorporate' ||
-        authorization.state !== 'authorized' ||
+        !awaitingExecution(authorization) ||
         !asked ||
         asked.divergenceId !== authorization.divergenceId ||
         asked.authorizedRemote !== authorization.authorizedRemote ||

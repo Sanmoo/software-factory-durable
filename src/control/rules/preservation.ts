@@ -75,9 +75,7 @@ export function humanTips(publication: Pick<PublicationView, 'divergences' | 're
   const detected = (publication?.divergences ?? []).filter(item => item.state !== 'discard-authorized').map(item => item.current);
   const reconciliation = publication?.reconciliation;
   const pending =
-    reconciliation?.mode === 'incorporate' && (reconciliation.state === 'authorized' || reconciliation.state === 'executing')
-      ? [reconciliation.authorizedRemote]
-      : [];
+    reconciliation?.mode === 'incorporate' && ['queued', 'authorized', 'executing'].includes(reconciliation.state) ? [reconciliation.authorizedRemote] : [];
   return [...new Set([...detected, ...pending])];
 }
 /**
