@@ -27,7 +27,7 @@ async function readApiKey(root: string, file: string): Promise<string | null> {
 }
 
 /** The region of new Sandboxes: the first region whose default architecture is amd64, else the first that runs amd64. */
-export function amd64Region(catalog: DaytonaCpuCatalog): string | null {
+function amd64Region(catalog: DaytonaCpuCatalog): string | null {
   const amd64 = catalog.arches.find(arch => arch.id === 'amd64')?.regionIds ?? [];
   return catalog.regions.find(region => region.defaultArch === 'amd64' && amd64.includes(region.id))?.id ?? amd64[0] ?? null;
 }

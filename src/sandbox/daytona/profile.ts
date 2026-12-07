@@ -14,9 +14,9 @@ export const daytonaProfileSchema = z
     /** Labels each Sandbox and prefixes each image, so the Factory recognizes only its own in a shared Daytona organization. */
     installation: installationName,
     apiKeyFile: z.string().regex(/^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/),
-    cpu: z.number().int().positive().max(64).default(2),
-    memoryGiB: z.number().int().positive().max(256).default(4),
-    diskGiB: z.number().int().positive().max(1024).default(10),
+    cpu: z.number().int().positive().safe().default(2),
+    memoryGiB: z.number().int().positive().safe().default(4),
+    diskGiB: z.number().int().positive().safe().default(10),
     ...bootFields,
   })
   .refine(marginLeavesABoot, marginIssue);
@@ -30,9 +30,9 @@ const nextSteps: Record<string, string> = {
   schemaVersion: 'Set `schemaVersion: 1`.',
   installation: 'Name the installation with 1 to 20 lowercase letters, digits or hyphens, starting and ending with a letter or digit.',
   apiKeyFile: `Name a file under \`credentials/\`, for example \`credentials/daytona-api-key\`: ${keyStep}`,
-  cpu: 'Give the vCPUs of each Sandbox as a whole number from 1 to 64 (default 2).',
-  memoryGiB: 'Give the memory of each Sandbox in GiB as a whole number from 1 to 256 (default 4).',
-  diskGiB: 'Give the disk of each Sandbox in GiB as a whole number from 1 to 1024 (default 10).',
+  cpu: 'Give the vCPUs of each Sandbox as a positive whole number (default 2).',
+  memoryGiB: 'Give the memory of each Sandbox in GiB as a positive whole number (default 4).',
+  diskGiB: 'Give the disk of each Sandbox in GiB as a positive whole number (default 10).',
   maxBootSeconds: 'Give the maximum duration of one boot in whole seconds from 1 to 28800 (default 28200).',
   rotationMarginSeconds: 'Give whole seconds below `maxBootSeconds` (default 1800).',
   observationIntervalSeconds: 'Give whole seconds from 1 to 3600 (default 30).',
