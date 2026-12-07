@@ -29,7 +29,6 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 ## Comments
 
 - 2026-11-05 — Incremento local implementado em `implement/software-factory-mvp-04`:
-  [evidência e lacunas explícitas](../../../docs/evidence/04-github-app-access-diagnostics.md).
   `checkAccess` distintos, emissor/transporte privados e `doctor --authenticated`
   pelo controlador; fixture local/sintético não comprova gh/GitHub real.
   **BLOCKED para aceite autenticado**: faltam autorização/configuração próprias
@@ -44,7 +43,6 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
   campo no emissor. Validação do escopo devolvido preservada e coberta também para
   lista ausente/múltiplos repos. `npm run typecheck`, `npm test` (62/62, arquitetura
   e build inclusos) e `git diff --check` passaram com Node `24.21.0` no PATH.
-  [Comandos, fonte, limites e resultados exatos](../../../docs/evidence/04-github-app-access-diagnostics.md#correção-local-f1p1--seletor-rest-de-repositório).
   Consulta apenas à documentação pública; sem credenciais, `gh api`, emissão real
   ou mutação remota. **BLOCKED para aceite autenticado permanece**; critérios e
   resolução inalterados.
@@ -57,7 +55,7 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
   transporte novo. App/instalação, escopo, direitos e validade continuam não
   verificados, sem inferir ou ampliar permissões. Correção pré-requisito do
   flock/Btrfs em `76ff8f1` aprovada separadamente; gate final typecheck + suíte
-  completa **63/63 duas vezes**. [Evidência real e lacunas](../../../docs/evidence/04-github-app-access-diagnostics.md#ensaio-real-autorizado-de-2026-11-05--blocked-em-app-jwt--gh).
+  completa **63/63 duas vezes**.
   Critérios não marcados; ticket não resolvido. Decisão de transporte retorna ao
   operador, sem certificação de escrita/barreiras de merge/base/CI.
 - 2026-11-05 — **Nova aprovação explícita do operador**, continuação de `d54b95f`:
@@ -75,8 +73,7 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
   administration R** no teto observado. Sem ampliar grants automaticamente; base
   não consultada. Doctor exit 3, histórico 0, proprietário encerra 0. Sem mutações,
   push, modelos/VM/sandbox03 ou prova de barreiras. Token opaco real exigiu correção
-  token68 com RED/GREEN; ensaios anteriores e limitações preservados na
-  [evidência](../../../docs/evidence/04-github-app-access-diagnostics.md#continuação-com-https-app-explicitamente-aprovado--2026-11-05).
+  token68 com RED/GREEN; ensaios anteriores e limitações preservados.
   **BLOCKED/PARTIAL; ticket não resolvido, critérios sem marcação** até prova de
   todos os critérios com permissões mínimas corrigidas pelo operador.
 - Revisão local do HTTPS sobre `c05977f`: **F1/P2 corrigido**, preservando a espera
@@ -89,7 +86,7 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
   TAB/NUL/DEL. Regex preservado por decisão de supervisão; sem alegar RED/fix de
   P3. Pontuação token68/padding legítimos continuam aceitos. Gate nesta worktree
   04: foco **35/35**, `npm test` **81/81** + arquitetura/lint/build,
-  `npm run typecheck`, `git diff --check` passam. [Evidência precisa e limites](../../../docs/evidence/04-github-app-access-diagnostics.md#revisão-https-local--f1p2-corrigido-p3-não-reproduzido).
+  `npm run typecheck`, `git diff --check` passam.
   Nenhum GitHub/credencial/chave/modelo/VM real nem suite de outra worktree.
   **BLOCKED/PARTIAL permanece**, direitos mínimos pendentes do operador e repo/base
   não verificados; sem resolução, integração ou publicação. Revisão independente
@@ -108,7 +105,6 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
   modelos/VM/sandbox03, merge ou integração. Gate Node24.21.0/npm11.19.0:
   `npm ci`, `npm test` **81/81** + arquitetura/lint/build e `npm run typecheck`
   passam. Sem correção de código necessária; somente evidência adicionada.
-  [Observações, escopo, negativos sintéticos e lacunas](../../../docs/evidence/04-github-app-access-diagnostics.md#revalidação-real-após-confirmação-dos-quatro-reads--2026-11-06-utc).
   Critérios permanecem desmarcados, **sem Answer/resolução**; próximo passo do
   operador é salvar/aprovar somente administration R efetiva na App/instalação,
   sem recriar chave/reinstalar nem elevar direitos. Nenhum novo ensaio real até
@@ -116,4 +112,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: revalidação real com `administration:read` concedido; doctor autenticado `ok/complete` para tracker e repository. Evidência: `docs/evidence/04-github-app-access-diagnostics.md` (seção 2026-11-14) e `docs/evidence/04-administration-read-real-github-access-2026-11-14.json`.
+Resolvido em 2026-11-14: revalidação real com `administration:read` concedido; doctor autenticado `ok/complete` para tracker e repository.

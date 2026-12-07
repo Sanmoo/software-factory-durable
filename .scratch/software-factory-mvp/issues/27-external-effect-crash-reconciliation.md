@@ -9,7 +9,7 @@
 ## Acceptance criteria
 
 - [x] Bateria corta antes/depois de chamada/observação/commit de criação/publicação e conversão de PR, comentário de Pergunta e remoção de recursos próprios, preservando correlações esperadas.
-  - Evidência: Pergunta `question-rules` "cut battery" (R), `effects27-crash` "POST landed … killed before the result commit" (S+K, SIGKILL real); publicação `publication-flow` AC6/HIGH 2/"ticket 27 AC2" (S); conversão `readiness-flow` LOW/V-12/MED 2 (S); remoção `delivery-flow` AC5 crash e `github-delivery` DELETE perdido (S, I). Real: cortes A (Pergunta) e B (push) do ensaio `q27-crashfx-v2` (A); conversão e remoção não foram cortadas no real. [evidência](../../../docs/evidence/27-external-effect-crash-reconciliation.md).
+  - Evidência: Pergunta `question-rules` "cut battery" (R), `effects27-crash` "POST landed … killed before the result commit" (S+K, SIGKILL real); publicação `publication-flow` AC6/HIGH 2/"ticket 27 AC2" (S); conversão `readiness-flow` LOW/V-12/MED 2 (S); remoção `delivery-flow` AC5 crash e `github-delivery` DELETE perdido (S, I). Real: cortes A (Pergunta) e B (push) do ensaio `q27-crashfx-v2` (A); conversão e remoção não foram cortadas no real.
 - [x] Push/criação direta pelo Builder usa registros normais e descoberta Git/PR após cessação, sem inserir intenção/ACK específico obrigatório por publicação ou transformar Builder em operação replay-safe.
   - Evidência: `publication-flow` "ticket 27 AC2", AC6 (S); real `q27-crashfx-v2` corte B: SIGKILL depois do push observado, Execução reconciliada (`sandbox-stop`), PR #37 vinculado no head verificado, 1 PR próprio, ≤ 1 push do head, leases exatos (`pushCut`, `publicationReconciled`, `publicationLinked`, `singleOwnPullRequest`, `atMostOnePushOfHead`, `explicitLeases`) (A).
 - [x] Efeitos do controlador preservam intenção durável e resultado conhecido/indeterminado; perda de transporte não comprova ausência, leitura parcial não autoriza repetir POST.
@@ -37,7 +37,7 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-16 ([evidência](../../../docs/evidence/27-external-effect-crash-reconciliation.md)). Inventário de todos os efeitos externos
+Resolvido em 2026-11-16. Inventário de todos os efeitos externos
 (Pergunta, registro/ACK, push/PR do Builder, lease, draft/ready, cleanup, tokens, VM): duas lacunas corrigidas. (1) Uma listagem completa vazia
 depois de um POST de Pergunta possivelmente enviado não republica mais: estado `unconfirmed`, nova descoberta a cada ciclo, resposta local.
 (2) Um ACK/notificação perdido por crash é recuperado de Records no boot, com a mesma identidade e conteúdo; um registro perdido bloqueia.

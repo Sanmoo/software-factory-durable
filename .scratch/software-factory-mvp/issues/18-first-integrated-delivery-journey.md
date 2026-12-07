@@ -43,7 +43,6 @@ com autorização do operador, na composição de produção (`composeProduction
 - Tentativas anteriores, todas com causa e correção registradas: v1 (preflight: label listava #1 e #7), v2 (#7: gate inventado
   `typecheck-lint` → `HANDOFF_GATE_NOT_DOCUMENTED`), v3 (#10: checkout reutilizado sem `origin` → instrução com a URL configurada).
 - Não é bateria de adversidades nem utilidade de piloto (tickets 34/35).
-- Evidência: `docs/evidence/18-first-integrated-delivery-journey.md` e `docs/evidence/18-real-journey-v4-*`.
 
 ## Comments
 
@@ -53,6 +52,6 @@ owner, pelo teste composto e pela receita. Teste composto `test/entrypoints/jour
 produção sobre o fixture gh leva um Ticket da admissão ao cleanup (pergunta, retomada, rodadas com achado tratado, publicação, checks,
 parada explicada por `update`, ready, merge humano, entrega, deleção atômica da branch própria). Receita one-shot
 `test/entrypoints/journey18-qualification.ts` (namespace `y5/q18-journey-v1`; issue sintética a fixar pelo supervisor; fases preflight, run,
-ready, deliver, inspect, stop-environment). Evidência: `docs/evidence/18-first-integrated-delivery-journey.md`. Checkboxes não marcados até
+ready, deliver, inspect, stop-environment). Checkboxes não marcados até
 o ensaio real.
 

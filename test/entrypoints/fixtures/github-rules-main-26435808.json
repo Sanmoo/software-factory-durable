@@ -1,5 +1,5 @@
 {
- "provenance": "VERBATIM value of GET /repos/Sanmoo/java-springboot-event-sourcing/rules/branches/main from the real q39-mergeblock-v1 preflight (2026-11-15T15:49:06Z, GET only, operator-authorized; docs/evidence/39-real-mergeblock-preflight-2026-11-15.json). Ruleset 26435808 with update re-enabled.",
+ "provenance": "VERBATIM value of GET /repos/Sanmoo/java-springboot-event-sourcing/rules/branches/main from the real q39-mergeblock-v1 preflight (2026-11-15T15:49:06Z, GET only, operator-authorized). Ruleset 26435808 with update re-enabled.",
  "rules": [
   {
    "type": "pull_request",

@@ -23,5 +23,5 @@ restrições parecem rígidas demais. Auditar cada restrição do Controller e p
 - Candidatos observados no piloto 2: orçamento do revisor (48 requisições) esgotado repetidamente; `not-publishable` sem próximo passo (58);
   achado só heurístico do Standards impede verificação até o operador pedir `not-adopted`; o guest não enxerga a base atualizada fora da
   correção de conflito (Pergunta do #126); recuperações operacionais consumidas por defeitos do Host.
-- Evidência: `docs/evidence/54-pilot-2-authorization-request.md` §11–13; `/home/sanmoo/software-factory-test/pl2-pilot-evidence/findings.md`
+- Evidência: `/home/sanmoo/software-factory-test/pl2-pilot-evidence/findings.md`
   item 14; `/home/sanmoo/software-factory-test/pl1-pilot-evidence/`.

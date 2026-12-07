@@ -28,4 +28,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: perguntas duráveis ao operador, publicação única por marcador, cessação com liberação do Slot e retirada de credencial, resposta autorizada do GitHub, retomada pela fila com Execution de recuperação. Gate local 859/0; ensaio real (issue #3) com pergunta → resposta → recuperação → nova pergunta. Evidência: `docs/evidence/10-durable-questions-and-queued-resumption.md`.
+Resolvido em 2026-11-14: perguntas duráveis ao operador, publicação única por marcador, cessação com liberação do Slot e retirada de credencial, resposta autorizada do GitHub, retomada pela fila com Execution de recuperação. Gate local 859/0; ensaio real (issue #3) com pergunta → resposta → recuperação → nova pergunta.

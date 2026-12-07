@@ -29,4 +29,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: despacho real de um Builder (VM própria, modelo real, checkout próprio de cache bare exclusivo, credencial só leitura transitória) que preservou pedido e instruções e commitou a mudança pedida na branch própria, sem push. Gate local 779/0. Evidência: `docs/evidence/09-builder-start-and-preserved-request.md`.
+Resolvido em 2026-11-14: despacho real de um Builder (VM própria, modelo real, checkout próprio de cache bare exclusivo, credencial só leitura transitória) que preservou pedido e instruções e commitou a mudança pedida na branch própria, sem push. Gate local 779/0.

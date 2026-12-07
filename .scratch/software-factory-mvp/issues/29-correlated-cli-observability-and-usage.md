@@ -31,10 +31,9 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 - 2026-11-15 (implement/software-factory-mvp-29, on top of the ticket 23 branch): `history`/`logs`/`log`/`usage` inspect kinds and CLI commands,
   `show.chain`, and status impediments/consumption. Usage comes from preserved Pi sessions (deduplicated; complete/partial/unavailable, never a
-  false zero); evidence states are distinct; views fit one frame; stable error codes. Evidence and AC→test map:
-  [docs/evidence/29-correlated-cli-observability-and-usage.md](../../../docs/evidence/29-correlated-cli-observability-and-usage.md).
+  false zero); evidence states are distinct; views fit one frame; stable error codes.
   Local recipe `inspect29-qualification` is written, not run (after rebase). Proposal for the `RECOVERY_BLOCKED` unblock (via `resume`, tickets
-  26/27) is recorded in the evidence. Not resolved until the review.
+  26/27) was recorded. Not resolved until the review.
 - 2026-11-16 (rebase onto 19c2327, review fixes): list/show/usage paging, Records-level logs paging, sessions bound to their boot, ticket 30
   session copies and `expired` details, ticket 31 forgotten Works, recipe hardening; `test:ci` green on 6715178. The `RECOVERY_BLOCKED`
   override is ticket 41 (ticket 29 stays observation-only).
@@ -52,5 +51,4 @@ Correlated inspection and consumption delivered through Control and the CLI:
 - Evidence states are distinct, views fit one frame, error codes are stable, and everything is read-only.
 
 Tests are storage-real with real Records and sessions and the real CLI over the socket. The local run `q29-inspect-v1` over copies of
-q18-journey-v4 and q25-cancel-v1 was met. Evidence:
-[docs/evidence/29-correlated-cli-observability-and-usage.md](../../../docs/evidence/29-correlated-cli-observability-and-usage.md).
+q18-journey-v4 and q25-cancel-v1 was met.

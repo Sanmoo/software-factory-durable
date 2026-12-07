@@ -406,9 +406,8 @@ cópia. Configuração com provider/modelo diferente do perfil único distribuí
 
 O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não**
 qualificação funcional: boot de MicroVM, Docker/TLS, GitHub/modelos reais, jornada e piloto continuam provas
-separadas. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`. A receita
-one-shot real e seus limites estão em
-[evidence/32-self-contained-release.md](evidence/32-self-contained-release.md). O restante da atualização
+separadas. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`.
+O restante da atualização
 (release nova com perguntas pendentes, migração interrompida) permanece nos tickets seguintes.
 
 `run`, status operacional e demais comandos da spec ainda não são implementados
@@ -604,4 +603,4 @@ Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 Esse caminho lê a chave protegida e emite concessões somente no controlador;
 usá-lo com recursos reais requer autorização e configuração explícitas.
 A implementação foi validada apenas com fronteira gh/GitHub substituída por
-fixture local e segredos sintéticos; o [aceite real permanece bloqueado](evidence/04-github-app-access-diagnostics.md).
+fixture local e segredos sintéticos; o aceite real permanece bloqueado.

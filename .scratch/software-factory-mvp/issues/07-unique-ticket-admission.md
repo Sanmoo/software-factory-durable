@@ -28,4 +28,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: admissão única durável com polling, list/status/show e associação nativa de PR; gate local 719/0; dois ensaios reais no GitHub (Sanmoo/java-springboot-event-sourcing, issues #1 e #3) sem mutações. Evidência: `docs/evidence/07-unique-ticket-admission.md`.
+Resolvido em 2026-11-14: admissão única durável com polling, list/status/show e associação nativa de PR; gate local 719/0; dois ensaios reais no GitHub (Sanmoo/java-springboot-event-sourcing, issues #1 e #3) sem mutações.

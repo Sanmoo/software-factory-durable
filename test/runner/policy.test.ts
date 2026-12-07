@@ -68,7 +68,7 @@ test('a GLOSSARY.md-only change runs Avoided terms over the whole tree and no te
 });
 
 test('any file under docs/, whatever its extension, is documentation and never widens the validation', () => {
-  const files = ['docs/evidence/proof/dockerfiles/debian/Dockerfile', 'docs/evidence/proof/run.sh', 'docs/evidence/sdk/provenance.data'];
+  const files = ['docs/proof/dockerfiles/debian/Dockerfile', 'docs/proof/run.sh', 'docs/sdk/provenance.data'];
   const plan = planValidation('change', policy, { files, deleted: [] }, undefined, ['test/runner/runner.test.ts'], undefined);
   assert.equal(plan.widened, undefined);
   assert.deepEqual(

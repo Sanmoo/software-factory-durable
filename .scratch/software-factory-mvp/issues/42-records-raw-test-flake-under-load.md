@@ -24,5 +24,4 @@ de recurso que só aparece sob carga, mas a causa não foi confirmada.
 
 ## Referências
 
-- [Registro dos ensaios pré-piloto](../../../docs/evidence/34-prepilot-results.md) (contexto da carga).
 - `docs/agents/testing.md` (flake, quarentena, orçamento do runner).

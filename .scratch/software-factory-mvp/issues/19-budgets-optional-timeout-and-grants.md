@@ -29,4 +29,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: limites separados de correção/retomada com reserva atômica e consumo único, concessão explícita, timeout opcional por repo/Execução com relógio monotônico, reconciliação após crash e visão de limites na CLI; sem corte implícito de relógio em produção. Gate local 931/0; ensaio real com timeout em 90 s, interrupção, revogação e bloqueio sem loop. Evidência: `docs/evidence/19-budgets-optional-timeout-and-grants.md`.
+Resolvido em 2026-11-14: limites separados de correção/retomada com reserva atômica e consumo único, concessão explícita, timeout opcional por repo/Execução com relógio monotônico, reconciliação após crash e visão de limites na CLI; sem corte implícito de relógio em produção. Gate local 931/0; ensaio real com timeout em 90 s, interrupção, revogação e bloqueio sem loop.

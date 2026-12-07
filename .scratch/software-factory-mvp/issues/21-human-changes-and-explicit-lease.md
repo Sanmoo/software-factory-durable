@@ -39,14 +39,13 @@ ticket 14). Troca de base bloqueia até restaurar; avanço da base não dispara 
 `140a1ba`): push humano concorrente, lease falho, Pergunta 1 respondida, reconciliação, nova mudança humana após a resposta (Pergunta 2),
 reconciliação e publicação com lease na segunda ponta humana; ambos os commits humanos preservados (compare ahead, arquivos intactos);
 veredito `success`. v1–v8 encontraram e corrigiram defeitos de receita e produto (evidência 21). Limites do MVP aceitos pelo operador
-registrados. Gate `test:ci` verde. Evidência: `docs/evidence/21-human-changes-and-explicit-lease.md` e `docs/evidence/21-real-human-v9-*.json`.
+registrados. Gate `test:ci` verde.
 
 ## Comments
 
 - 2026-11-15 (implementation, branch `implement/software-factory-mvp-21`): local increment and one-shot recipe
   `test/entrypoints/humanchanges21-qualification.ts` (namespace `y5/q21-human-v1`) ready; `test:ci` PASS. Real run NOT executed: needs operator
-  authorization, the NEW synthetic issue pinned in the recipe, and the operator's human pushes/answers. See
-  [evidence 21](../../../docs/evidence/21-human-changes-and-explicit-lease.md).
+  authorization, the NEW synthetic issue pinned in the recipe, and the operator's human pushes/answers.
 - 2026-11-15: operator accepted the 5 open points of evidence 21 as MVP limits (different compatible base not authorizable; divergence
   detected only when a write is pending; reconciliation interrupted before start is fail-closed; no rebase onto a newer base with human
   commits; Questions on the issue). Static-review fixes in a follow-up commit (Control-side preservation check before linking, Builder push

@@ -51,7 +51,7 @@ checagens juntas (o reinício do piloto). O `execFile` mata o convert no meio, o
 incompleto: o "dano" lido nele é só o fim que falta (as tabelas de inode dos flex groups 288/304, onde ficam `/data` e `/workspace`, estão em
 ~36/38 GiB).
 
-**Evidência** (`docs/evidence/55-guest-stop-disk-check-2026-11-20.json`, só leitura sobre `pl2/`):
+**Evidência** (só leitura sobre `pl2/`):
 - Os quatro `filesystem-check-*/snapshot.ext4` do pl2 têm mtime = birth + 30,0 s. O de `env-9a1…` é idêntico à conversão completa nos
   primeiros 11,0 GiB e não tem nada depois; a conversão completa tem dados até 38,0 GiB.
 - A conversão completa (`qemu-img convert -U`) dos três `root.qcow2` do pl2 passa no `e2fsck -f -n` (exit 0), com journal vazio (start 0).

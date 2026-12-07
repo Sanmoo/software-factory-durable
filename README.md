@@ -28,7 +28,5 @@ GitHub/modelos reais, jornada e piloto continuam provas futuras da spec e do pla
 
 - [Comandos de desenvolvimento e arquitetura executável](docs/development.md).
 - [Preparação/configuração e diagnóstico offline](docs/local-installation.md).
-- [Evidências do ticket 01 e limites de V-16](docs/evidence/01-local-setup-and-development-gate.md).
-- [Release autocontida e composição de produção (ticket 32)](docs/evidence/32-self-contained-release.md).
 
 [Proveniência, escopo e verificações da migração](docs/migrations/software-factory-from-pkm.md).

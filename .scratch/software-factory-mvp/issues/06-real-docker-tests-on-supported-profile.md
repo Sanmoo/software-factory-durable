@@ -26,7 +26,7 @@
 
 - Implementação06 parcial em `implement/software-factory-mvp-06`, baseada na
   integração03 `4e085bff`, destino `integration/software-factory-mvp` no checkout
-  irmão. [Preparação local, fixtures e matriz de lacunas](../../../docs/evidence/06-local-preparation-and-qualification-gap.md).
+  irmão.
 - Diagnóstico público `Sandbox.validate` cobre falta do canal de ferramentas e
   rede mediada nesta base; fixtures guest Testcontainers/Ryuk/TLS/Git-FUSE foram
   preparadas e somente parseadas. Local142casos/141pass/1VMskip/0fail não prova
@@ -39,7 +39,7 @@
 - Autorizações03/X3 consumidas; zero execução06 física autorizada. Sem mudança
   de assets, boot/rede/pull/install/credenciais/hostDocker ou piloto nesta rodada.
 
-- Recorte local subsequente: [HTTP(S) público nativo e CA privada por boot](../../../docs/evidence/06-native-public-http-local-partial.md).
+- Recorte local subsequente: HTTP(S) público nativo e CA privada por boot.
   Adapter configura Gondolin0.14 com fetch nativo, DNS sintético e exclusões de
   endereços locais conhecidas compostas à política vendor; diagnóstico muda
   somente rede de ausente/bloqueada para configurada/não verificada. Testes
@@ -52,4 +52,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: bateria física v3 completa no perfil assets34 (adequações aprovadas pelo operador: userland-proxy, bridge padrão sem NAT, safe.directory do workspace). Evidência: `docs/evidence/06-physical-docker-qualification.md`.
+Resolvido em 2026-11-14: bateria física v3 completa no perfil assets34 (adequações aprovadas pelo operador: userland-proxy, bridge padrão sem NAT, safe.directory do workspace).

@@ -30,10 +30,8 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 ## Answer
 
 Resolvido em 2026-11-16 como qualificação documental do candidato `integration/software-factory-mvp` @ `b30e2bd` (tickets 01–33, 36–40;
-29 integrado em `0d343d6`; 41 como capacidade extra fora da spec). Relatório:
-[docs/evidence/34-candidate-qualification.md](../../../docs/evidence/34-candidate-qualification.md); matriz:
-[docs/evidence/34-qualification-matrix.json](../../../docs/evidence/34-qualification-matrix.json), mantida honesta por
-`test/architecture/qualification-matrix.test.ts` (V-01–V-17 e os 31 RF/RNF/CA do plano, níveis por cenário, rastreio requisito↔cenário,
+29 integrado em `0d343d6`; 41 como capacidade extra fora da spec). Matriz mantida honesta, até #542, por
+um teste de arquitetura (V-01–V-17 e os 31 RF/RNF/CA do plano, níveis por cenário, rastreio requisito↔cenário,
 estados permitidos, evidência existente e nível real exigido para aprovar, agregados pelo pior estado, gate e encaminhamento para cada
 obrigação aberta).
 
@@ -77,8 +75,7 @@ do piloto).
 
 ## Comments
 
-- 2026-11-17 (supervisor, operator-authorized pre-pilot runs): results recorded in
-  [docs/evidence/34-prepilot-results.md](../../../docs/evidence/34-prepilot-results.md).
+- 2026-11-17 (supervisor, operator-authorized pre-pilot runs): results:
   - R-INSPECT `qinspect34-v1`: V-15.c approved.
   - R-GH-DEP `q34-ghdep-v1`: V-05.c, V-05.e and V-14.f approved.
   - R-CAND `qcand34-v9` (release mvp-34.4, PR #69 merged by the operator): V-06.h, V-10.d and V-16.d approved; V-08.g approved by

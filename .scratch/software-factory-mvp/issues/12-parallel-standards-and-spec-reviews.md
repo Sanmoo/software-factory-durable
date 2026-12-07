@@ -28,4 +28,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: handoff com Builder suspenso, captura confinada da proposta, Standards+Spec paralelos com só leitura, opiniões duráveis, conclusão só com identidade inalterada e entrega após ambos. Gate local 902/0; ensaio real v4 com dois revisores reais concluindo `clean`. Evidência: `docs/evidence/12-parallel-standards-and-spec-reviews.md`.
+Resolvido em 2026-11-14: handoff com Builder suspenso, captura confinada da proposta, Standards+Spec paralelos com só leitura, opiniões duráveis, conclusão só com identidade inalterada e entrega após ambos. Gate local 902/0; ensaio real v4 com dois revisores reais concluindo `clean`.

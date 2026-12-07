@@ -47,6 +47,3 @@ diferentes) e `JdbcOutboxEventAdapterIT` falharam no guest. A causa é **hipóte
 VMs, ou bug real do repositório. Esses testes nunca rodaram no host nem numa VM sozinha. Se um diagnóstico posterior mostrar que falham
 também no host, isso será registrado como limite do repositório, sem mudança no repo de teste. Fica também como lacuna "repos diferentes
 em paralelo", provado só localmente.
-
-Evidência: `docs/evidence/24-three-builders-fifo-and-isolation.md` e `docs/evidence/24-real-q24-three-v{1,2,3}-summary.json`.
-

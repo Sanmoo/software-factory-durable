@@ -29,4 +29,4 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 
 ## Answer
 
-Resolvido em 2026-11-14: gating por `blocked_by` nativo com avaliação durável e reavaliada por round; satisfação só direta (decisão do operador); gate local 743/0; ensaio real (Sanmoo/java-springboot-event-sourcing #1/#3/#4) cobrindo próprio, externo open/not_planned/reopened/completed, ciclo recusado pelo GitHub e restart. Cenários cross-repo/cross-owner/visibilidade não exercitáveis com um repo, declarados. Evidência: `docs/evidence/08-native-dependency-gating.md`.
+Resolvido em 2026-11-14: gating por `blocked_by` nativo com avaliação durável e reavaliada por round; satisfação só direta (decisão do operador); gate local 743/0; ensaio real (Sanmoo/java-springboot-event-sourcing #1/#3/#4) cobrindo próprio, externo open/not_planned/reopened/completed, ciclo recusado pelo GitHub e restart. Cenários cross-repo/cross-owner/visibilidade não exercitáveis com um repo, declarados.

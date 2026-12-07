@@ -239,5 +239,4 @@ antes do uso. **Todas as demais operações conservam gh api com installation
 tokens reduzidos**, inclusive leituras dos adapters distintos Tracker e
 CodeRepository. Não é substituição global de transporte nem serviço emissor
 novo. Workflows permanece explicitamente proibido no ensaio autorizado.
-Fixture da fronteira HTTPS não comprova GitHub real; evidência real e lacunas
-ficam em `docs/evidence/04-github-app-access-diagnostics.md`.
+Fixture da fronteira HTTPS não comprova GitHub real.

@@ -39,15 +39,13 @@ já atendido/inaplicável ou pergunta (`ask_user`) em discordância. `repair` re
 sem PR próprio aponta `update-scope`) e responde no Ticket por comentário do controlador; `resume` é o do ticket 25. Ensaio real
 `q23-feedback-v3` (issue #47, PR #48): review do operador → uma correção cobrada, publicada no mesmo PR, tratada sem nova cobrança após o push;
 `/factory repair` + segunda review durante o reparo → mesma correção continuada (cobrança preservada), resposta publicada no Ticket; pedido em
-pausa + APPROVE → correção retirada sem cobrança; consumo total 2; veredito 11/11 calculado offline dos resultados salvos. Evidência:
-`docs/evidence/23-human-feedback-and-explicit-repairs.md` e `docs/evidence/23-real-feedback-v{2,3}-*.json`.
+pausa + APPROVE → correção retirada sem cobrança; consumo total 2; veredito 11/11 calculado offline dos resultados salvos.
 
 ## Comments
 
 - 2026-11-15 (implementation, branch `implement/software-factory-mvp-23`, on ticket 22's `84ef010`): local increment and one-shot recipe
   `test/entrypoints/feedback23-qualification.ts` (namespace `y5/q23-feedback-v1`) ready. Real run NOT executed: needs operator authorization,
-  the NEW synthetic issue pinned in the recipe and the operator's human reviews/comment/approval. See
-  [evidence 23](../../../docs/evidence/23-human-feedback-and-explicit-repairs.md).
+  the NEW synthetic issue pinned in the recipe and the operator's human reviews/comment/approval.
 - 2026-11-16 (supervisor-authorized real runs): `q23-feedback-v1` (issue #38) held in `run` (Builder read denial, fixed in integration
   `994c326`); `q23-feedback-v2` (issue #42) held in `command` (reviewers lacked the accepted operator requests; recipe ended on a Builder
   Question — both fixed); `q23-feedback-v3` (issue #47, PR #48) all phases exit 0, verdict 11/11 offline. PR #48/issue #47 cleanup is the supervisor's.

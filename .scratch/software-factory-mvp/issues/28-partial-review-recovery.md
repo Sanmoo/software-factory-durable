@@ -36,4 +36,3 @@ novos pareceres dos dois. Composição com 26: reservas de retry liquidadas na r
 leva os pareceres válidos (gravados ou descobertos) da rodada interrompida sobre a mesma proposta/contexto (nunca após parada administrativa);
 a sessão substituta recebe o estado de revisão preservado como contexto (entrega ≠ consumo). Gate `npm run test:ci` verde; ensaio real
 `q28-partial-v2` no issue #6 com veredito 7/7 (`inspect-2`); o corte no handoff foi provado com processos reais em nível I-local (sem VM/modelo).
-Evidência: `docs/evidence/28-partial-review-recovery.md`.
