@@ -21,7 +21,7 @@ type Publication = Pick<PublicationView, 'state' | 'nextStep' | 'updatedAt' | 'r
 type Work = Pick<WorkView, 'queue' | 'impediments' | 'history'>;
 type Detected = Pick<DivergenceView, 'divergenceId' | 'current' | 'expected'>;
 /** The later of two instants (ISO): a record dated by an earlier fact never moves its last update back. */
-const latest = (at: string, updatedAt: string) => (at > updatedAt ? at : updatedAt);
+export const latest = (at: string, updatedAt: string) => (at > updatedAt ? at : updatedAt);
 
 /**
  * The incorporation of one human change, recorded with its detection: the reconciliation in force for exactly that remote tip and a
