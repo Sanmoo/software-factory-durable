@@ -1,6 +1,8 @@
 import type { ChannelReport, CheckpointOutcome, PreservationObservation, ProposalIdentity, RepositoryFetchCredentials } from '../../contracts/index.js';
 import type { WorkerLaunch } from '../../platform/host/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
+import type { HostToolProbe } from '../host-tools.js';
+import type { GuestTransport } from '../lambda/transport.js';
 import { cleanupAuthorizationSchema } from '../cleanup-records.js';
 import type { EvidenceExport } from '../evidence-export.js';
 import type { BootRef, Observation as LifecycleObservation } from '../lifecycle.js';
@@ -24,11 +26,41 @@ import {
   type BootDependencies,
   type BootCheckout,
   type BootObservation,
+  type BootClock,
+  type ObservationTimer,
 } from './life.js';
 import { runLambdaCheckpoint } from '../lambda/checkpoint.js';
 import { bootOwnerEndpoint, removeBootEnvironment, serveChannelBootOwner, type BootWorkerLauncher } from './owner.js';
 import { observeLambdaPreservation } from '../lambda/preservation.js';
 import { serveBootTools, type BootEnvironmentEnd } from './tools.js';
+
+/** What every adapter whose boots live here is composed with, beside its own service. */
+type BootSandboxCommon = {
+  root: string;
+  repositoryFetch?: RepositoryFetchCredentials;
+  remoteUrl?: (scope: { repository: string }) => string;
+  artifactSeeds?: readonly ArtifactSeed[];
+  /** Whether a host tool of the channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */
+  hostTool?: HostToolProbe;
+};
+/** How the boots of one adapter are composed; each option carries the adapter's prefix (`lambdaTransport`, `daytonaBootClock`). */
+type BootComposition = {
+  /** The transport to the guest: SSH over WebSocket with the host's `ssh` and `websocat` by default. */
+  transport: GuestTransport;
+  /** The clock of the boot waits (tests move a fake one). */
+  bootClock: BootClock;
+  /** How the watch of a boot's environment waits between observations (tests move it by hand). */
+  observationTimer: ObservationTimer;
+  /**
+   * THIS process is the one that launches the workers of the boots it starts (the controller owner): each started boot gets its boot
+   * owner here (owner endpoint, tool bindings, worker processes), closed by `stop`. Absent: boots are started without one.
+   */
+  bootOwner: boolean;
+  /** How a worker process is launched under a boot owner (the fixed worker executable by default; tests script it). */
+  workerLauncher: BootWorkerLauncher;
+};
+/** The options of an adapter whose boots live here, under its prefix `P`, so one options object can compose several adapters. */
+export type BootSandboxOptions<P extends string> = BootSandboxCommon & { [K in keyof BootComposition as `${P}${Capitalize<K>}`]?: BootComposition[K] };
 
 /** What a boot sandbox observes of a boot: the condition and what the adapter's service said about it. */
 type Observation = LifecycleObservation & { lifecycle?: BootObservation['lifecycle'] };
