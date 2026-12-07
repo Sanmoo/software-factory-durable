@@ -18,7 +18,7 @@ base exige pull request (senão bloqueia com `BASE_PROTECTION_NOT_VERIFIED`) e c
 branch no `origin` antes de vincular o PR. (Decisão 10 do Operador, 2026-11-21.) O `doctor` não
 confere a proteção da base.
 
-O `lambda` é o único adapter de Sandbox ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)); a release se
+O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a release se
 constrói e se instala como descrito em [release](local-installation.md#release-incremento-32).
 
 ## 1. Preparar a conta (uma vez por instalação)

@@ -6,7 +6,6 @@ import { cleanupLambdaImages, createLambdaSandbox, liveLambdaEnvironments, recon
 import { createDaytonaSandbox, type DaytonaSandboxOptions } from './daytona/adapter.js';
 // The Daytona adapter's profile and the narrow port to the Daytona organization (the SDK in production; tests compose the in-memory
 // account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
-export { daytonaNotRunnable } from './daytona/adapter.js';
 export type { DaytonaProfile } from './daytona/profile.js';
 export type { DaytonaImageWait } from './daytona/image.js';
 export type {
@@ -149,10 +148,10 @@ const sandboxAdapterImplementations = {
     reconcileRuntime: reconcileLambdaRuntime,
     cleanupImages: cleanupLambdaImages,
   },
-  // No Work runs on Daytona yet: no boot of it can be live, and it has no runtime or images of the installation.
+  // shortcut: Daytona's controller-start inventory and image cleanup are not there yet; its boots are reconciled only by Control's records.
   daytona: {
     sandbox: createDaytonaSandbox,
-    liveEnvironments: async (_root: string): Promise<EnvironmentRef[]> => [],
+    liveEnvironments: (root: string) => liveLambdaEnvironments(root, 'daytona'),
     reconcileRuntime: async (_input: { root: string; configuration: unknown }) => ({ status: 'not-applicable' as const }),
     cleanupImages: async (_input: { root: string; configuration: unknown; image?: string | undefined; confirm: boolean }) => null,
   },
@@ -190,20 +189,20 @@ export async function cleanupImages({
  * One Sandbox port: every operation on an environment goes to the implementation of `adapter` (Lambda when none is named), never to
  * another adapter's storage. The tool calls of a worker go to the owner endpoint, whatever the adapter.
  */
-export function createSandbox({
-  adapter = 'lambda',
+export function createSandbox<A extends SandboxAdapter = 'lambda'>({
+  adapter = 'lambda' as A,
   toolEndpoint,
   ...options
 }: LambdaSandboxOptions &
   DaytonaSandboxOptions & {
     /** The adapter whose environments this port serves. */
-    adapter?: SandboxAdapter;
+    adapter?: A;
     toolEndpoint?: string;
   }) {
   const projections = new Map<string, Promise<Awaited<ReturnType<typeof connectReadTools>>>>();
   const bindings = new Map<string, string>();
   return {
-    ...sandboxAdapterImplementations[adapter].sandbox(options),
+    ...(sandboxAdapterImplementations[adapter].sandbox(options) as ReturnType<(typeof sandboxAdapterImplementations)[A]['sandbox']>),
     async executeTool(context: ToolContext, call: ToolCall, onData?: (data: Buffer) => void, signal?: AbortSignal): Promise<ReadResult> {
       const key = JSON.stringify(context);
       const previous = bindings.get(context.invocationId);

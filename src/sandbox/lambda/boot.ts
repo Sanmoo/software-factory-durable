@@ -11,29 +11,63 @@ import { bootReady, bootReadyProgram, clonedHead, cloneProgram, evidenceProgram 
 import { collectLambdaArtifacts, restoreLambdaArtifacts, uploadLambdaSeeds } from './artifacts.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import { preserveEvidence } from '../../records/index.js';
-import { readWorkImage } from './image.js';
-import { installationTagKey, workTagKey } from './installation.js';
-import { lambdaBootSize, type LambdaProfile } from './profile.js';
-import type { LambdaMicrovm, LambdaService, LambdaServiceFactory, LambdaServiceFailure } from './service.js';
 import {
   generateSessionKey,
   guestKeepaliveSeconds,
   guestSshPort,
-  lambdaIngressToken,
   openChannel,
   type GuestTransport,
   type GuestUser,
+  type IngressToken,
   type LambdaChannel,
 } from './transport.js';
 
-import { lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
+import { lambdaBootWaits, type LambdaBootClock } from './cessation.js';
 export { defaultLambdaBootClock, lambdaBootWaits, terminateAndConfirm, type LambdaBootClock } from './cessation.js';
 
 /**
- * v2 ticket 04 (V2-02 Iniciar/Observar/Parar, V2-09, V2-10, V2-22, V2-24, V2-28, V2-34): the life of ONE boot under the Lambda adapter.
- * Start is always a new MicroVM (never the adoption of a survivor), Observe is the service's own answer and Stop is confirmed only by
- * the service. Everything a later process needs is in the boot's record on the host, so nothing depends on the process that started it.
+ * v2 ticket 04 (V2-02 Iniciar/Observar/Parar, V2-09, V2-10, V2-22, V2-24, V2-28, V2-34): the life of ONE boot, under every adapter whose
+ * guest runs the Factory agent behind the SSH channel (Lambda MicroVMs, Daytona Sandboxes). Start is always a new machine (never the
+ * adoption of a survivor), Observe is the service's own answer and Stop is confirmed only by the service. Everything a later process needs
+ * is in the boot's record on the host, so nothing depends on the process that started it. What differs per adapter is only its machine
+ * (`BootMachine`: create, read, end, ingress) and the fields of its record.
  */
+
+/** The adapters whose boots live here; each keeps its records under `<root>/<adapter>/works`. */
+export type BootAdapter = 'lambda' | 'daytona';
+
+/**
+ * What the adapter's service says of the machine of one boot. `condition` is what the boot life decides on: `running`; `pending` (the
+ * service is bringing it up and counts it alive); `transition` (anything in between); `ending` (its end is under way); `ended` (it no longer
+ * exists); `failed` (it exists but will never run again, so the Factory ends it). `state` is the service's own word.
+ */
+export type BootMachineView = {
+  condition: 'running' | 'pending' | 'transition' | 'ending' | 'ended' | 'failed';
+  state: string;
+  stateReason?: string;
+  /** ISO instants as the service gave them. */ startedAt?: string;
+  terminatedAt?: string;
+};
+/** The machine of one recorded boot, as its adapter reaches it. */
+export type BootMachine = {
+  read(): Promise<{ ok: true; value: BootMachineView } | { ok: false; detail?: string }>;
+  /** Only ASKS the end (idempotent); cessation is what a later `read` says. */
+  end(): Promise<void>;
+  ingressToken: IngressToken;
+};
+/**
+ * How the adapter starts the machine of a new boot: its own fields of the record, the codes of a machine that never runs, and the run
+ * itself with the boot's public payload (never a secret). A run whose answer could not be read is `unconfirmed`: a machine may exist.
+ */
+export type BootLaunch = {
+  workId: string;
+  fields: object;
+  codes: { died: string; notRunning: string };
+  run(payload: {
+    builder: string;
+    boot: BootRef;
+  }): Promise<{ ok: true; fields: object; endpoint: string | null } | { ok: false; code: string; detail: string; unconfirmed: boolean }>;
+};
 
 /**
  * v2 ticket 10 (V2-15): the wait between two observations of a boot's environment. It resolves when the interval elapsed OR `signal`
@@ -59,7 +93,8 @@ export const defaultLambdaObservationTimer: LambdaObservationTimer = (millisecon
 
 export type LambdaBootDependencies = {
   root: string;
-  service: LambdaServiceFactory;
+  /** Whose boots these are: where their records are. */ adapter: BootAdapter;
+  /** The machine a record names; `null` when it names none (the run was never answered). */ machine: (record: BootRecord) => BootMachine | null;
   transport: GuestTransport;
   clock: LambdaBootClock;
   /** v2 ticket 10: how the watch of a boot's environment waits between observations (default: a real, unreferenced timer). */
@@ -72,26 +107,20 @@ export type BootBeginReason = 'start' | 'planned-swap';
 export type BootEndReason = 'planned-swap' | 'loss' | 'end';
 
 const instant = z.string().min(1);
-const bootRecordSchema = z.strictObject({
+/** The fields of a boot record every adapter has; each adapter adds where its service is reached, its image, its size and its machine. */
+const bootFields = {
   version: z.literal(1),
   boot: z.string().regex(/^boot-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/),
   environment: z.string().regex(/^env-[a-f0-9]{64}$/),
   workId: z.string().min(1),
-  /** How any process reaches the account again: the profile NAME and region, never a credential. */
-  awsProfile: z.string().min(1),
-  region: z.string().min(1),
   installation: z.string().min(1),
-  imageArn: z.string().min(1),
-  imageVersion: z.string().min(1),
-  /** The size of the boot comes from the profile the image was built with: GetMicrovm reports none. */
-  size: z.strictObject({ baselineMemoryMiB: z.number(), peakMemoryMiB: z.number(), peakVcpus: z.number() }),
   maxBootSeconds: z.number().int().positive(),
   /** v2 ticket 10 (V2-15): the profile's observation interval, kept here so the watch of this boot never needs the profile again. */
   observationIntervalSeconds: z.number().int().positive().optional(),
   begin: z.strictObject({ reason: z.enum(['start', 'planned-swap']), requestedAt: instant }),
   /** `requested`: RunMicrovm not answered yet; `running`: a MicroVM exists; `active`: channel up and commit cloned; `ending`: stop requested. */
   phase: z.enum(['requested', 'running', 'active', 'ending', 'ended']),
-  microvmId: z.string().min(1).optional(),
+  /** Where the guest's bridge is reached (for Daytona, the host of the preview URL of its port). */
   endpoint: z.string().min(1).optional(),
   /** The guest's SSH host key, pinned by the host at first contact; every later connection accepts only this key. */
   hostKey: z
@@ -133,12 +162,42 @@ const bootRecordSchema = z.strictObject({
     .optional(),
   /** v2 ticket 08 (decision 3D): the `spec/`/`instructions/` versions the host re-sent into this boot at its start, their source boot and the boots whose versions were lost. */
   restored: z.strictObject({ restored: z.array(z.string()), from: z.string().nullable(), lost: z.array(z.string()) }).optional(),
+};
+const lambdaBootRecordSchema = z.strictObject({
+  ...bootFields,
+  /** How any process reaches the account again: the profile NAME and region, never a credential. */
+  awsProfile: z.string().min(1),
+  region: z.string().min(1),
+  imageArn: z.string().min(1),
+  imageVersion: z.string().min(1),
+  /** The size of the boot comes from the profile the image was built with: GetMicrovm reports none. */
+  size: z.strictObject({ baselineMemoryMiB: z.number(), peakMemoryMiB: z.number(), peakVcpus: z.number() }),
+  microvmId: z.string().min(1).optional(),
 });
-export type LambdaBootRecord = z.infer<typeof bootRecordSchema>;
-const currentSchema = z.strictObject({ version: z.literal(1), environment: z.string(), boot: bootRecordSchema.shape.boot });
+const daytonaBootRecordSchema = z.strictObject({
+  ...bootFields,
+  adapter: z.literal('daytona'),
+  /** How any process reaches the organization again: the key FILE, never the key. */
+  apiKeyFile: z.string().min(1),
+  /** The region of the image, where the Sandbox runs. */
+  region: z.string().min(1),
+  imageId: z.string().min(1),
+  imageName: z.string().min(1),
+  size: z.strictObject({ cpu: z.number(), memoryGiB: z.number(), diskGiB: z.number() }),
+  sandboxId: z.string().min(1).optional(),
+});
+export type LambdaBootRecord = z.infer<typeof lambdaBootRecordSchema>;
+export type DaytonaBootRecord = z.infer<typeof daytonaBootRecordSchema>;
+export type BootRecord = LambdaBootRecord | DaytonaBootRecord;
+type BootRecordOf = { lambda: LambdaBootRecord; daytona: DaytonaBootRecord };
+const bootRecordSchemas = { lambda: lambdaBootRecordSchema, daytona: daytonaBootRecordSchema } satisfies Record<BootAdapter, z.ZodType>;
+const bootRef = bootFields.boot;
+const currentSchema = z.strictObject({ version: z.literal(1), environment: z.string(), boot: bootRef });
 
-const workDirectory = async (root: string, environment: string) => join(await realpath(root), 'lambda', 'works', environment);
-const bootDirectory = async (root: string, environment: string, boot: string) => join(await workDirectory(root, environment), 'boots', boot);
+const adapterOf = (record: BootRecord): BootAdapter => ('adapter' in record ? record.adapter : 'lambda');
+const workDirectory = async (root: string, environment: string, adapter: BootAdapter = 'lambda') => join(await realpath(root), adapter, 'works', environment);
+const bootDirectory = async (root: string, environment: string, boot: string, adapter: BootAdapter = 'lambda') =>
+  join(await workDirectory(root, environment, adapter), 'boots', boot);
 const identityName = 'session_ed25519';
 const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
@@ -157,39 +216,51 @@ async function readJson<T>(path: string, schema: z.ZodType<T>): Promise<T | null
   }
   return schema.parse(JSON.parse(text));
 }
-const saveRecord = async (root: string, record: LambdaBootRecord) =>
-  writeJson(join(await bootDirectory(root, record.environment, record.boot), 'boot.json'), record);
+const saveRecord = async (root: string, record: BootRecord) =>
+  writeJson(join(await bootDirectory(root, record.environment, record.boot, adapterOf(record)), 'boot.json'), record);
 
 /** The record of one boot; `null` when this installation has none under that reference. An unreadable record throws (never guessed). */
-export async function readLambdaBoot(root: string, environment: EnvironmentRef, boot: BootRef): Promise<LambdaBootRecord | null> {
-  if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRecordSchema.shape.boot.safeParse(boot).success) return null;
-  return readJson(join(await bootDirectory(root, environment, boot), 'boot.json'), bootRecordSchema);
+export async function readLambdaBoot<A extends BootAdapter = 'lambda'>(
+  root: string,
+  environment: EnvironmentRef,
+  boot: BootRef,
+  adapter: A = 'lambda' as A,
+): Promise<BootRecordOf[A] | null> {
+  if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRef.safeParse(boot).success) return null;
+  return readJson(
+    join(await bootDirectory(root, environment, boot, adapter), 'boot.json'),
+    bootRecordSchemas[adapter] as unknown as z.ZodType<BootRecordOf[A]>,
+  );
 }
 /** The latest boot of the environment (the one an observation without an explicit boot means); `null` when it never booted. */
-export async function currentLambdaBoot(root: string, environment: EnvironmentRef): Promise<BootRef | null> {
+export async function currentLambdaBoot(root: string, environment: EnvironmentRef, adapter: BootAdapter = 'lambda'): Promise<BootRef | null> {
   if (!/^env-[a-f0-9]{64}$/.test(environment)) return null;
-  return ((await readJson(join(await workDirectory(root, environment), 'current.json'), currentSchema))?.boot ?? null) as BootRef | null;
+  return ((await readJson(join(await workDirectory(root, environment, adapter), 'current.json'), currentSchema))?.boot ?? null) as BootRef | null;
 }
 /** Every boot recorded for the environment, oldest first: identity, reasons, size, start and end (V2-10; consumption is ticket 14). */
-export async function listLambdaBoots(root: string, environment: EnvironmentRef): Promise<LambdaBootRecord[]> {
+export async function listLambdaBoots<A extends BootAdapter = 'lambda'>(
+  root: string,
+  environment: EnvironmentRef,
+  adapter: A = 'lambda' as A,
+): Promise<BootRecordOf[A][]> {
   let names: string[];
   try {
-    names = await readdir(join(await workDirectory(root, environment), 'boots'));
+    names = await readdir(join(await workDirectory(root, environment, adapter), 'boots'));
   } catch (error) {
     if (missing(error)) return [];
     throw error;
   }
-  const records = await Promise.all(names.map(name => readLambdaBoot(root, environment, name as BootRef)));
+  const records = await Promise.all(names.map(name => readLambdaBoot(root, environment, name as BootRef, adapter)));
   return records
-    .filter((record): record is LambdaBootRecord => record !== null)
+    .filter((record): record is Awaited<typeof record> & BootRecord => record !== null)
     .sort((left, right) => left.begin.requestedAt.localeCompare(right.begin.requestedAt));
 }
 
-/** Ticket 15: every environment the Lambda adapter has host records for in this installation (an image record or boots). */
-export async function listLambdaEnvironments(root: string): Promise<EnvironmentRef[]> {
+/** Ticket 15: every environment the adapter has host records for in this installation (an image record or boots). */
+export async function listLambdaEnvironments(root: string, adapter: BootAdapter = 'lambda'): Promise<EnvironmentRef[]> {
   let names: string[];
   try {
-    names = await readdir(join(await realpath(root), 'lambda', 'works'));
+    names = await readdir(join(await realpath(root), adapter, 'works'));
   } catch (error) {
     if (missing(error)) return [];
     throw error;
@@ -205,11 +276,21 @@ export function serviceSeconds(startedAt: string | undefined, terminatedAt: stri
   const milliseconds = Date.parse(terminatedAt) - Date.parse(startedAt);
   return Number.isFinite(milliseconds) && milliseconds >= 0 ? milliseconds / 1000 : null;
 }
-const failureDetail = (failure: LambdaServiceFailure) => [failure.kind, failure.action, failure.detail].filter(Boolean).join(': ').slice(0, 400);
-const serviceOf = (dependencies: LambdaBootDependencies, record: Pick<LambdaBootRecord, 'awsProfile' | 'region'>): LambdaService =>
-  dependencies.service({ awsProfile: record.awsProfile, region: record.region });
+/**
+ * Asks the end of a machine and confirms it ONLY when a later read says it no longer exists. Not seen within the wait: NOT confirmed.
+ */
+async function endAndConfirm(machine: BootMachine, clock: LambdaBootClock): Promise<{ confirmed: true; view: BootMachineView } | { confirmed: false }> {
+  await machine.end();
+  const deadline = clock.now() + lambdaBootWaits.cessationSeconds * 1000;
+  for (;;) {
+    const read = await machine.read();
+    if (read.ok && read.value.condition === 'ended') return { confirmed: true, view: read.value };
+    if (clock.now() >= deadline) return { confirmed: false };
+    await clock.sleep(lambdaBootWaits.intervalSeconds * 1000);
+  }
+}
 
-function ended(record: LambdaBootRecord, reason: BootEndReason, clock: LambdaBootClock, microvm?: LambdaMicrovm, code?: string): LambdaBootRecord {
+function ended<R extends BootRecord>(record: R, reason: BootEndReason, clock: LambdaBootClock, microvm?: BootMachineView, code?: string): R {
   const last = record.evidence.collected.at(-1);
   // What the host did not read before a death no longer exists anywhere: there are no runtime logs without an execution role (V2-34).
   const lost =
@@ -235,20 +316,15 @@ function ended(record: LambdaBootRecord, reason: BootEndReason, clock: LambdaBoo
       ...(code ? { code } : {}),
       ...(seconds === null ? {} : { seconds }),
     },
-  };
+  } as R;
 }
 
 const evidenceLimit = 512 * 1024;
 /** Reads the guest's boot logs over the channel into the boot's private directory. `false`: nothing was collected this time. */
-async function collectEvidence(
-  dependencies: LambdaBootDependencies,
-  record: LambdaBootRecord,
-  channel: LambdaChannel,
-  label: string,
-): Promise<LambdaBootRecord | null> {
+async function collectEvidence(dependencies: LambdaBootDependencies, record: BootRecord, channel: LambdaChannel, label: string): Promise<BootRecord | null> {
   const result = await channel.exec(evidenceProgram());
   if (result.status !== 'exited' || result.exitCode !== 0) return null;
-  const directory = join(await bootDirectory(dependencies.root, record.environment, record.boot), 'evidence');
+  const directory = join(await bootDirectory(dependencies.root, record.environment, record.boot, adapterOf(record)), 'evidence');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const text = Buffer.from(result.stdout, 'utf8').subarray(0, evidenceLimit);
   await writeFile(join(directory, `${label}.log`), text, { mode: 0o600 });
@@ -267,9 +343,9 @@ async function collectEvidence(
  */
 async function collectArtifacts(
   dependencies: LambdaBootDependencies,
-  record: LambdaBootRecord,
+  record: BootRecord,
   channel: LambdaChannel,
-): Promise<NonNullable<LambdaBootRecord['artifacts']>> {
+): Promise<NonNullable<BootRecord['artifacts']>> {
   const at = iso(dependencies.clock);
   const earlier = record.artifacts?.status === 'preserved' ? record.artifacts : null;
   // An empty or missing tree leaves no empty Records entry behind: the stage refuses and the incomplete directory is removed.
@@ -298,8 +374,9 @@ export async function previousLambdaArtifacts(
   root: string,
   environment: EnvironmentRef,
   boot: BootRef,
+  adapter: BootAdapter = 'lambda',
 ): Promise<{ from: BootRef | null; source: string | null; lost: BootRef[] } | null> {
-  const earlier = (await listLambdaBoots(root, environment)).filter(record => record.boot !== boot && record.checkout).reverse();
+  const earlier = (await listLambdaBoots(root, environment, adapter)).filter(record => record.boot !== boot && record.checkout).reverse();
   if (!earlier.length) return null;
   const lost: BootRef[] = [];
   for (const record of earlier) {
@@ -325,133 +402,128 @@ export type LambdaCheckout = {
   credential: { readonly token: string };
 };
 
-/**
- * Iniciar: RunMicrovm of the Work's image (no tags: the service takes none; no execution role, no idle suspension, `INTERNET_EGRESS`), then
- * the channel (session key delivered in the run hook payload, host key pinned at first contact), then the clone of the starting commit
- * from `origin` in the guest. Success only with all three. Any failure after a MicroVM exists terminates it; an end the service does not
- * confirm is `indeterminate`, never a plain failure.
- */
-export async function startLambdaBoot(
-  dependencies: LambdaBootDependencies,
-  {
-    environment,
-    profile,
-    checkout,
-    reason = 'start',
-    remoteUrl,
-    seeds = [],
-  }: {
-    environment: EnvironmentRef;
-    profile: LambdaProfile;
-    checkout?: LambdaCheckout;
-    reason?: BootBeginReason;
-    remoteUrl: (scope: { repository: string }) => string;
-    /** v2 ticket 06: Factory material written into the guest of this boot (a boot starts empty, so it is sent at every start). */ seeds?: readonly ArtifactSeed[];
-  },
-): Promise<LambdaStartResult> {
-  const { root, clock, transport } = dependencies;
-  if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'failure', code: 'ENVIRONMENT_REF_INVALID' };
-  const image = await readWorkImage(root, environment);
-  if (!image) return { status: 'failure', code: 'ENVIRONMENT_NOT_PREPARED' };
-  if (!checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
+/** The clone program of a checkout; `null` when the checkout is not a valid one. */
+function checkoutClone(checkout: LambdaCheckout, remoteUrl: (scope: { repository: string }) => string) {
   const clone = cloneProgram({
     remote: remoteUrl({ repository: checkout.repository }),
     commit: checkout.commit,
     token: checkout.credential.token,
     ...(checkout.branch === undefined ? {} : { branch: checkout.branch }),
   });
-  if (!clone || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(checkout.repository)) return { status: 'failure', code: 'CHECKOUT_INVALID' };
+  return clone && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(checkout.repository) ? clone : null;
+}
+
+/**
+ * Iniciar: the adapter runs a new machine of the Work's image (`launch`), then the channel (session key delivered in the run payload, host
+ * key pinned at first contact), then the clone of the starting commit from `origin` in the guest. Success only with all three. Any failure
+ * after a machine exists ends it; an end the service does not confirm is `indeterminate`, never a plain failure. `launch` is `null` when
+ * the Work's image was never prepared.
+ */
+export async function startLambdaBoot(
+  dependencies: LambdaBootDependencies,
+  {
+    environment,
+    launch: prepareLaunch,
+    checkout,
+    reason = 'start',
+    remoteUrl,
+    seeds = [],
+  }: {
+    environment: EnvironmentRef;
+    launch: () => Promise<(BootLaunch & { maxBootSeconds: number; observationIntervalSeconds: number }) | null>;
+    checkout?: LambdaCheckout;
+    reason?: BootBeginReason;
+    remoteUrl: (scope: { repository: string }) => string;
+    /** v2 ticket 06: Factory material written into the guest of this boot (a boot starts empty, so it is sent at every start). */ seeds?: readonly ArtifactSeed[];
+  },
+): Promise<LambdaStartResult> {
+  const { root, clock, transport, adapter } = dependencies;
+  if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'failure', code: 'ENVIRONMENT_REF_INVALID' };
+  const launch = await prepareLaunch();
+  if (!launch) return { status: 'failure', code: 'ENVIRONMENT_NOT_PREPARED' };
+  if (!checkout) return { status: 'failure', code: 'CHECKOUT_REQUIRED' };
+  const clone = checkoutClone(checkout, remoteUrl);
+  if (!clone) return { status: 'failure', code: 'CHECKOUT_INVALID' };
   // Never adopt a survivor: a previous boot that the service does not report ended must be stopped first, not reused.
-  const previous = await currentLambdaBoot(root, environment);
+  const previous = await currentLambdaBoot(root, environment, adapter);
   if (previous) {
     const observed = await observeLambdaBoot(dependencies, { environment, boot: previous });
     if (!observed.cessationConfirmed) return { status: 'failure', code: 'PREVIOUS_BOOT_NOT_CEASED', boot: previous };
   }
-  const service = dependencies.service({ awsProfile: profile.awsProfile, region: profile.region });
   const boot = `boot-${randomUUID()}` as BootRef;
-  const directory = await bootDirectory(root, environment, boot);
+  const directory = await bootDirectory(root, environment, boot, adapter);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const key = generateSessionKey();
   const identityFile = join(directory, identityName);
   await writeFile(identityFile, key.privateKey, { mode: 0o600, flag: 'wx' });
-  const size = lambdaBootSize(profile);
-  let record: LambdaBootRecord = {
+  let record = {
     version: 1,
     boot,
     environment,
-    workId: image.workId,
-    awsProfile: profile.awsProfile,
-    region: profile.region,
-    installation: profile.installation,
-    imageArn: image.imageArn,
-    imageVersion: image.imageVersion,
-    size: { baselineMemoryMiB: size.baselineMemoryMiB, peakMemoryMiB: size.peakMemoryMiB, peakVcpus: size.peakVcpus },
-    maxBootSeconds: profile.maxBootSeconds,
-    observationIntervalSeconds: profile.observationIntervalSeconds,
+    workId: launch.workId,
+    ...launch.fields,
+    maxBootSeconds: launch.maxBootSeconds,
+    observationIntervalSeconds: launch.observationIntervalSeconds,
     begin: { reason, requestedAt: iso(clock) },
     phase: 'requested',
     evidence: { collected: [], lost: null },
-  };
-  const save = async (next: LambdaBootRecord) => {
+  } as unknown as BootRecord;
+  const save = async (next: BootRecord) => {
     record = next;
     await saveRecord(root, record);
   };
   await save(record);
-  await writeJson(join(await workDirectory(root, environment), 'current.json'), { version: 1, environment, boot });
+  await writeJson(join(await workDirectory(root, environment, adapter), 'current.json'), { version: 1, environment, boot });
 
-  // The payload is public material only: the session PUBLIC key the guest authorizes for `builder`.
-  const run = await service.runMicrovm({
-    imageArn: image.imageArn,
-    maximumDurationSeconds: profile.maxBootSeconds,
-    runHookPayload: JSON.stringify({ builder: key.publicKey }),
-    tags: { [installationTagKey]: profile.installation, [workTagKey]: image.workId },
-  });
+  // The payload is public material only: the session PUBLIC key the guest authorizes for `builder`, and the boot's identity.
+  const run = await launch.run({ builder: key.publicKey, boot });
   if (!run.ok) {
     await rm(identityFile, { force: true });
-    // An unreadable answer does not prove that no MicroVM was created: the record stays open for the inventory. A CLI usage error sent nothing.
-    if (run.failure.kind === 'unknown') return { status: 'indeterminate', code: 'MICROVM_START_UNCONFIRMED', boot, detail: failureDetail(run.failure) };
-    const code = run.failure.kind === 'capacity' ? 'SERVICE_CAPACITY_REFUSED' : 'MICROVM_START_REFUSED';
-    await save(ended(record, 'end', clock, undefined, code));
-    return { status: 'failure', code, boot, detail: failureDetail(run.failure) };
+    // An unreadable answer does not prove that no machine was created: the record stays open for the inventory.
+    if (run.unconfirmed) return { status: 'indeterminate', code: run.code, boot, detail: run.detail };
+    await save(ended(record, 'end', clock, undefined, run.code));
+    return { status: 'failure', code: run.code, boot, detail: run.detail };
   }
-  await save({ ...record, phase: 'running', microvmId: run.value.microvmId, endpoint: run.value.endpoint });
-  const { microvmId, endpoint } = run.value;
+  await save({ ...record, phase: 'running', ...run.fields, ...(run.endpoint ? { endpoint: run.endpoint } : {}) } as BootRecord);
+  const machine = dependencies.machine(record)!;
   let channel: LambdaChannel | null = null;
   const fail = async (code: string, detail?: string): Promise<StartResult> => {
     if (channel) await save((await collectEvidence(dependencies, record, channel, 'start-failure').catch(() => null)) ?? record);
     channel?.close();
     await rm(identityFile, { force: true });
-    const cessation = await terminateAndConfirm(service, microvmId, clock);
+    const cessation = await endAndConfirm(machine, clock);
     if (!cessation.confirmed) {
       await save({ ...record, phase: 'ending', stop: { reason: 'end', requestedAt: iso(clock), detail: code } });
       return { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', boot, detail: [code, detail].filter(Boolean).join(': ') };
     }
-    await save(ended(record, 'end', clock, cessation.microvm, code));
+    await save(ended(record, 'end', clock, cessation.view, code));
     return { status: 'failure', code, boot, ...(detail ? { detail } : {}) };
   };
+  const endpoint = run.endpoint;
+  if (!endpoint) return fail('CHANNEL_ENDPOINT_UNKNOWN');
 
   const interval = lambdaBootWaits.intervalSeconds * 1000;
   for (const deadline = clock.now() + lambdaBootWaits.runningSeconds * 1000; ;) {
-    const read = await service.microvm(microvmId);
-    if (read.ok && read.value.state === 'RUNNING') {
+    const read = await machine.read();
+    if (read.ok && read.value.condition === 'running') {
       await save({ ...record, ...(read.value.startedAt ? { startedAt: read.value.startedAt } : {}) });
       break;
     }
-    // A failed run hook takes the MicroVM straight to its end without ever running.
-    if (read.ok && (read.value.state === 'TERMINATING' || read.value.state === 'TERMINATED')) return fail('MICROVM_RUN_HOOK_FAILED', read.value.stateReason);
-    if (clock.now() >= deadline) return fail('MICROVM_NOT_RUNNING', read.ok ? read.value.state : failureDetail(read.failure));
+    // A machine whose start failed goes straight to its end (or stops) without ever running.
+    if (read.ok && ['ending', 'ended', 'failed'].includes(read.value.condition)) return fail(launch.codes.died, read.value.stateReason);
+    if (clock.now() >= deadline) return fail(launch.codes.notRunning, read.ok ? read.value.state : read.detail);
     await clock.sleep(interval);
   }
 
   // First contact: the guest generated its host key in this boot; the host pins what the token-authenticated tunnel shows.
   let hostKey: string | null = null;
   for (const deadline = clock.now() + lambdaBootWaits.channelSeconds * 1000; hostKey === null;) {
-    const token = await service.createAuthToken({ microvmId, port: guestSshPort, expirationMinutes: 60 });
-    if (!token.ok) return fail('CHANNEL_TOKEN_REFUSED', failureDetail(token.failure));
+    const token = await machine.ingressToken.issue();
+    if (token === null) return fail('CHANNEL_TOKEN_REFUSED');
     const contact = await transport.readHostKey({
       endpoint,
       port: guestSshPort,
-      token: token.value.token,
+      token,
       user: 'builder',
       identityFile,
       keepaliveSeconds: guestKeepaliveSeconds,
@@ -465,9 +537,9 @@ export async function startLambdaBoot(
     if (clock.now() >= deadline) return fail('CHANNEL_UNREACHABLE', contact.detail);
     await clock.sleep(interval);
   }
-  if (hostKey === null || !bootRecordSchema.shape.hostKey.safeParse(hostKey).success) return fail('CHANNEL_HOST_KEY_UNREADABLE');
+  if (hostKey === null || !bootFields.hostKey.safeParse(hostKey).success) return fail('CHANNEL_HOST_KEY_UNREADABLE');
   await save({ ...record, hostKey });
-  channel = openChannel({ ingressToken: lambdaIngressToken(service, microvmId), transport, endpoint, identityFile, hostKey, now: clock.now });
+  channel = openChannel({ ingressToken: machine.ingressToken, transport, endpoint, identityFile, hostKey, now: clock.now });
   const channelCode = (result: Exclude<Awaited<ReturnType<LambdaChannel['exec']>>, { status: 'exited' }>) =>
     result.status === 'refused' ? `CHANNEL_${result.code}` : result.status === 'lost' ? 'CHANNEL_LOST' : 'CHANNEL_CLOSED';
 
@@ -487,7 +559,7 @@ export async function startLambdaBoot(
   if (seeded.status !== 'success') return fail('ARTIFACT_SEED_UPLOAD_FAILED', seeded.code);
   // v2 ticket 08 (decision 3D): only `spec/` and `instructions/` of the latest collection come back; a failed re-send never starts a
   // boot that would silently miss them.
-  const previous3d = await previousLambdaArtifacts(root, environment, boot).catch(() => 'unreadable' as const);
+  const previous3d = await previousLambdaArtifacts(root, environment, boot, adapter).catch(() => 'unreadable' as const);
   if (previous3d === 'unreadable') return fail('ARTIFACT_RESTORE_FAILED', 'ARTIFACT_RESTORE_RECORDS_UNREADABLE');
   let artifacts: { restored: string[]; from: BootRef | null; lost: BootRef[] } | null = null;
   if (previous3d) {
@@ -508,23 +580,24 @@ export async function startLambdaBoot(
 }
 
 export type LambdaObservation = Observation & {
-  /** What the service said about the MicroVM in this observation (absent: the service was not, or could not be, read). */
+  /** What the service said about the machine in this observation (absent: the service was not, or could not be, read). */
   lifecycle?: { state: string; stateReason?: string; startedAt?: string; terminatedAt?: string };
 };
 
 /**
- * Observar: the condition is the service's (GetMicrovm), read with the boot's record by ANY process. A MicroVM found terminated that no
- * stop was asked for is recorded as a loss, with its uncollected evidence declared lost. An unreadable or in-between answer is
- * `indeterminate`: cessation is never inferred.
+ * Observar: the condition is the service's, read with the boot's record by ANY process. A machine found ended that no stop was asked for
+ * is recorded as a loss, with its uncollected evidence declared lost; one found `failed` (it will never run again) is a loss too, and is
+ * ended and confirmed before the observation says so. An unreadable or in-between answer is `indeterminate`: cessation is never inferred.
  */
 export async function observeLambdaBoot(
   dependencies: LambdaBootDependencies,
   { environment, boot }: { environment: EnvironmentRef; boot?: BootRef },
 ): Promise<LambdaObservation> {
-  const reference = boot ?? (await currentLambdaBoot(dependencies.root, environment));
+  const { root, adapter } = dependencies;
+  const reference = boot ?? (await currentLambdaBoot(root, environment, adapter));
   const correlated = boot === undefined ? { boot: reference } : {};
   if (!reference) return { condition: 'not-booted', cessationConfirmed: true, consumption: 'unavailable', boot: null };
-  const record = await readLambdaBoot(dependencies.root, environment, reference);
+  const record = await readLambdaBoot(root, environment, reference, adapter);
   if (!record) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
   const stopped = (lifecycle?: LambdaObservation['lifecycle']): LambdaObservation => ({
     condition: 'stopped',
@@ -544,20 +617,39 @@ export async function observeLambdaBoot(
           }
         : undefined,
     );
-  // RunMicrovm was never answered for this record: whether a MicroVM exists is unknown to the host until the account inventory.
-  if (!record.microvmId) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
-  const read = await serviceOf(dependencies, record).microvm(record.microvmId);
+  // The run was never answered for this record: whether a machine exists is unknown to the host until the account inventory.
+  const machine = dependencies.machine(record);
+  if (!machine) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
+  const read = await machine.read();
   if (!read.ok) return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated };
-  const { state, stateReason, startedAt, terminatedAt } = read.value;
+  const { condition, state, stateReason, startedAt, terminatedAt } = read.value;
   const lifecycle = { state, ...(stateReason ? { stateReason } : {}), ...(startedAt ? { startedAt } : {}), ...(terminatedAt ? { terminatedAt } : {}) };
-  if (state === 'TERMINATED') {
-    await rm(join(await bootDirectory(dependencies.root, environment, reference), identityName), { force: true });
-    await saveRecord(dependencies.root, ended(record, record.stop?.reason ?? 'loss', dependencies.clock, read.value));
-    return stopped(lifecycle);
-  }
-  if (state === 'RUNNING' || state === 'PENDING')
+  const indeterminate: LambdaObservation = { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
+  if (condition === 'ended' || condition === 'failed')
+    return (await endUnasked(dependencies, record, machine, read.value)) ? stopped(lifecycle) : indeterminate;
+  if (condition === 'running' || condition === 'pending')
     return { condition: 'active', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
-  return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable', ...correlated, lifecycle };
+  return indeterminate;
+}
+
+/**
+ * The record of a machine found ended, or `failed` (it will never run again), whatever stop was or was not asked: without one it is a loss.
+ * A `failed` machine is ended first; `false`: its end was not confirmed and nothing is recorded as ended.
+ */
+async function endUnasked(dependencies: LambdaBootDependencies, record: BootRecord, machine: BootMachine, view: BootMachineView): Promise<boolean> {
+  const { root, clock } = dependencies;
+  await rm(join(await bootDirectory(root, record.environment, record.boot, dependencies.adapter), identityName), { force: true });
+  let last = view;
+  let ending = record;
+  if (view.condition === 'failed') {
+    ending = { ...record, phase: 'ending', stop: record.stop ?? { reason: 'loss', requestedAt: iso(clock) } };
+    await saveRecord(root, ending);
+    const cessation = await endAndConfirm(machine, clock);
+    if (!cessation.confirmed) return false;
+    last = cessation.view;
+  }
+  await saveRecord(root, ended(ending, ending.stop?.reason ?? 'loss', clock, last));
+  return true;
 }
 
 /**
@@ -580,24 +672,24 @@ const stopReason = (reason: string): BootEndReason => (reason === 'planned-swap'
 
 /**
  * Parar: collects the guest evidence over the channel, withdraws access (the session key is deleted; no token expiry is awaited), asks
- * TerminateMicrovm and confirms cessation ONLY when the service reports `TERMINATED`. Nothing of the disk is kept. `reason` is
+ * the end of the machine and confirms cessation ONLY when the service reports it ended. Nothing of the disk is kept. `reason` is
  * `planned-swap`, `loss` or anything else for the end of the boot's use.
  */
 export async function stopLambdaBoot(
   dependencies: LambdaBootDependencies,
   { environment, boot, reason }: { environment: EnvironmentRef; boot: BootRef; reason: string },
 ): Promise<StopResult> {
-  const { root, clock } = dependencies;
-  let record = await readLambdaBoot(root, environment, boot);
+  const { root, clock, adapter } = dependencies;
+  let record: BootRecord | null = await readLambdaBoot(root, environment, boot, adapter);
   if (!record) return { status: 'failure', code: 'BOOT_NOT_FOUND', cessationConfirmed: false };
   const confirmed: StopResult = { status: 'success', cessationConfirmed: true, termination: 'forced', guestFinalization: 'unavailable' };
   if (record.phase === 'ended') return confirmed;
-  const { microvmId, endpoint } = record;
-  if (!microvmId || !endpoint) return { status: 'indeterminate', code: 'BOOT_IDENTITY_UNKNOWN', cessationConfirmed: false };
-  const service = serviceOf(dependencies, record);
-  const identityFile = join(await bootDirectory(root, environment, boot), identityName);
-  const before = await service.microvm(microvmId);
-  if (before.ok && before.value.state === 'TERMINATED') {
+  const { endpoint } = record;
+  const machine = dependencies.machine(record);
+  if (!machine || !endpoint) return { status: 'indeterminate', code: 'BOOT_IDENTITY_UNKNOWN', cessationConfirmed: false };
+  const identityFile = join(await bootDirectory(root, environment, boot, adapter), identityName);
+  const before = await machine.read();
+  if (before.ok && before.value.condition === 'ended') {
     // It was already dead when the stop arrived: a loss unless a stop had been asked before, and nothing more can be collected.
     await rm(identityFile, { force: true });
     await saveRecord(root, ended(record, record.stop?.reason ?? 'loss', clock, before.value));
@@ -617,7 +709,7 @@ export async function stopLambdaBoot(
   );
   if (record.hostKey && identity) {
     const channel = openChannel({
-      ingressToken: lambdaIngressToken(service, microvmId),
+      ingressToken: machine.ingressToken,
       transport: dependencies.transport,
       endpoint,
       identityFile,
@@ -647,12 +739,12 @@ export async function stopLambdaBoot(
         lost: record.evidence.lost ?? 'The channel was never established or access was already withdrawn: no final guest evidence was collected.',
       },
     };
-  // Access is withdrawn by removing the session key and ending the MicroVM; a still-valid token alone opens nothing without the key.
+  // Access is withdrawn by removing the session key and ending the machine; a still-valid token alone opens nothing without the key.
   await rm(identityFile, { force: true });
   await saveRecord(root, record);
-  const cessation = await terminateAndConfirm(service, microvmId, clock);
+  const cessation = await endAndConfirm(machine, clock);
   if (!cessation.confirmed) return { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', cessationConfirmed: false };
-  await saveRecord(root, ended(record, record.stop?.reason ?? requested, clock, cessation.microvm));
+  await saveRecord(root, ended(record, record.stop?.reason ?? requested, clock, cessation.view));
   // The end was asked and confirmed, with no grace period to expire: not a forced termination, so an administrative stop over it is clean.
   return { ...confirmed, termination: 'unconfirmed' };
 }
@@ -673,10 +765,12 @@ export async function openLambdaBootChannel(
     /** The guest Unix user every program of this channel runs as (ticket 05: chosen by the host from the bound role). */ user?: GuestUser;
   },
 ): Promise<{ status: 'open'; channel: LambdaChannel } | { status: 'unavailable'; code: string }> {
-  const record = await readLambdaBoot(dependencies.root, environment, boot);
+  const { adapter } = dependencies;
+  const record = await readLambdaBoot(dependencies.root, environment, boot, adapter);
   if (!record) return { status: 'unavailable', code: 'BOOT_NOT_FOUND' };
-  if (record.phase !== 'active' || !record.microvmId || !record.endpoint || !record.hostKey) return { status: 'unavailable', code: 'BOOT_NOT_ACTIVE' };
-  const identityFile = join(await bootDirectory(dependencies.root, environment, boot), identityName);
+  const machine = dependencies.machine(record);
+  if (record.phase !== 'active' || !machine || !record.endpoint || !record.hostKey) return { status: 'unavailable', code: 'BOOT_NOT_ACTIVE' };
+  const identityFile = join(await bootDirectory(dependencies.root, environment, boot, adapter), identityName);
   if (
     !(await stat(identityFile).then(
       () => true,
@@ -687,7 +781,7 @@ export async function openLambdaBootChannel(
   return {
     status: 'open',
     channel: openChannel({
-      ingressToken: lambdaIngressToken(serviceOf(dependencies, record), record.microvmId),
+      ingressToken: machine.ingressToken,
       transport: dependencies.transport,
       endpoint: record.endpoint,
       identityFile,
@@ -737,15 +831,28 @@ export type LambdaChannelEntry = z.infer<typeof channelEntrySchema>;
  * v2 ticket 11 (V2-21): the boot's durable record of what a dropped channel left unconfirmed, one JSON line per fact, written on the
  * host BEFORE the tool call answers. It outlives the boot and the process that served its tools; Control reads it (`readLambdaChannelReport`).
  */
-export async function recordLambdaChannelEntry(root: string, environment: EnvironmentRef, boot: BootRef, entry: LambdaChannelEntry): Promise<void> {
-  await appendFile(join(await bootDirectory(root, environment, boot), channelFile), `${JSON.stringify(channelEntrySchema.parse(entry))}\n`, { mode: 0o600 });
+export async function recordLambdaChannelEntry(
+  root: string,
+  environment: EnvironmentRef,
+  boot: BootRef,
+  entry: LambdaChannelEntry,
+  adapter: BootAdapter = 'lambda',
+): Promise<void> {
+  await appendFile(join(await bootDirectory(root, environment, boot, adapter), channelFile), `${JSON.stringify(channelEntrySchema.parse(entry))}\n`, {
+    mode: 0o600,
+  });
 }
 /** Every line of the boot's channel record, in order; empty when nothing was recorded. A line that cannot be read throws. */
-export async function readLambdaChannelLog(root: string, environment: EnvironmentRef, boot: BootRef): Promise<LambdaChannelEntry[]> {
-  if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRecordSchema.shape.boot.safeParse(boot).success) return [];
+export async function readLambdaChannelLog(
+  root: string,
+  environment: EnvironmentRef,
+  boot: BootRef,
+  adapter: BootAdapter = 'lambda',
+): Promise<LambdaChannelEntry[]> {
+  if (!/^env-[a-f0-9]{64}$/.test(environment) || !bootRef.safeParse(boot).success) return [];
   let text: string;
   try {
-    text = await readFile(join(await bootDirectory(root, environment, boot), channelFile), 'utf8');
+    text = await readFile(join(await bootDirectory(root, environment, boot, adapter), channelFile), 'utf8');
   } catch (error) {
     if (missing(error)) return [];
     throw error;
@@ -756,9 +863,14 @@ export async function readLambdaChannelLog(root: string, environment: Environmen
     .map(line => channelEntrySchema.parse(JSON.parse(line)));
 }
 /** The channel report of one boot; empty when nothing was recorded. A line that cannot be read throws: an uncertain effect is never dropped silently. */
-export async function readLambdaChannelReport(root: string, environment: EnvironmentRef, boot: BootRef): Promise<ChannelReport> {
+export async function readLambdaChannelReport(
+  root: string,
+  environment: EnvironmentRef,
+  boot: BootRef,
+  adapter: BootAdapter = 'lambda',
+): Promise<ChannelReport> {
   const report: ChannelReport = { indeterminateEffects: [], unrecoverable: null };
-  for (const entry of await readLambdaChannelLog(root, environment, boot)) {
+  for (const entry of await readLambdaChannelLog(root, environment, boot, adapter)) {
     if (entry.kind === 'effect') {
       const { kind: _kind, ...effect } = entry;
       report.indeterminateEffects.push(effect satisfies IndeterminateEffect);

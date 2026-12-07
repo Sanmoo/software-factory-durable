@@ -30,8 +30,10 @@ import {
   readLambdaChannelReport,
   startLambdaBoot,
   stopLambdaBoot,
+  type BootAdapter,
   type BootBeginReason,
   type LambdaBootClock,
+  type LambdaBootDependencies,
   type LambdaCheckout,
   type LambdaObservation,
   type LambdaObservationTimer,
@@ -42,6 +44,7 @@ import type { GuestAgentSource } from './guest-image.js';
 import { createHostToolProbe, type HostToolProbe } from './host-tools.js';
 import { cleanupInstallationImages, type ImageCleanupResult } from './image-cleanup.js';
 import { prepareLambdaImage, type LambdaImageWait } from './image.js';
+import { lambdaLaunch, lambdaMachine } from './machine.js';
 import { lambdaOwnerEndpoint, removeLambdaEnvironment, serveLambdaOwner, type LambdaWorkerLauncher } from './owner.js';
 import { observeLambdaPreservation } from './preservation.js';
 import { reconcileLambdaInstallation, type LambdaRuntimeReconciliation } from './reconciliation.js';
@@ -78,15 +81,13 @@ export type LambdaSandboxOptions = {
 /** What the Lambda adapter observes of a boot: the condition and what the service said about it. */
 type Observation = LifecycleObservation & { lifecycle?: LambdaObservation['lifecycle'] };
 
-/** Whether the adapter's storage has the environment at all: the Lambda Work's host records. */
-const holds = async (root: string, environment: EnvironmentRef) => (await listLambdaEnvironments(root)).includes(environment);
 const neverHeld: ResourceRemoval[] = (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: 'absent' }));
 
-/** The Lambda environments where a boot may still run: a boot record that has not ended. */
-export async function liveLambdaEnvironments(root: string): Promise<EnvironmentRef[]> {
+/** The environments of an adapter where a boot may still run: a boot record that has not ended. */
+export async function liveLambdaEnvironments(root: string, adapter: BootAdapter = 'lambda'): Promise<EnvironmentRef[]> {
   const live: EnvironmentRef[] = [];
-  for (const environment of await listLambdaEnvironments(root))
-    if ((await listLambdaBoots(root, environment)).some(record => record.phase !== 'ended')) live.push(environment);
+  for (const environment of await listLambdaEnvironments(root, adapter))
+    if ((await listLambdaBoots(root, environment, adapter)).some(record => record.phase !== 'ended')) live.push(environment);
   return live;
 }
 
@@ -139,30 +140,40 @@ export async function reconcileLambdaRuntime({
   }
 }
 
-/** The operations of a Sandbox port on the Lambda adapter's environments (the tool calls of a worker are the port's, not the adapter's). */
-export function createLambdaSandbox({
+/**
+ * What the boot operations of a Sandbox port are composed with, whatever the adapter: where its records are, how it reaches the machine of
+ * a boot (`boots`), how it starts a new one from its own configuration (`launch`: `null` when the configuration is not this adapter's),
+ * whether THIS process hosts the boot owners and whether the guest pushes a loss marker when it ends.
+ */
+export type BootSandboxParts<A extends BootAdapter> = {
+  root: string;
+  adapter: A;
+  repositoryFetch?: RepositoryFetchCredentials | undefined;
+  remoteUrl?: ((scope: { repository: string }) => string) | undefined;
+  artifactSeeds: readonly ArtifactSeed[];
+  boots: () => LambdaBootDependencies;
+  launch: (configuration: unknown, environment: EnvironmentRef) => Parameters<typeof startLambdaBoot>[1]['launch'] | null;
+  bootOwner: boolean;
+  workerLauncher?: LambdaWorkerLauncher | undefined;
+  lossMarker: boolean;
+};
+
+/**
+ * The operations of a Sandbox port on the boots of an adapter whose guest runs the Factory agent behind the SSH channel (the tool calls of
+ * a worker are the port's, not the adapter's). The adapter adds its own Prepare, validation and usage.
+ */
+export function createBootSandbox<A extends BootAdapter>({
   root,
+  adapter,
   repositoryFetch,
   remoteUrl,
-  artifactSeeds = [],
-  lambdaService = createLambdaCliService,
-  lambdaHostTool = createHostToolProbe(),
-  lambdaImageWait,
-  lambdaAgent,
-  lambdaTransport,
-  lambdaBootClock = defaultLambdaBootClock,
-  lambdaObservationTimer,
-  lambdaBootOwner = false,
-  lambdaWorkerLauncher,
-}: LambdaSandboxOptions) {
-  let sshTransport: GuestTransport | undefined;
-  const lambdaBoots = () => ({
-    root,
-    service: lambdaService,
-    transport: lambdaTransport ?? (sshTransport ??= createSshTransport({ ingress: lambdaIngress })),
-    clock: lambdaBootClock,
-    ...(lambdaObservationTimer ? { observationTimer: lambdaObservationTimer } : {}),
-  });
+  artifactSeeds,
+  boots: lambdaBoots,
+  launch,
+  bootOwner: lambdaBootOwner,
+  workerLauncher: lambdaWorkerLauncher,
+  lossMarker,
+}: BootSandboxParts<A>) {
   // v2 ticket 06: the boot owners THIS process serves (owner endpoint, tool bindings and workers of each active Lambda boot).
   const lambdaOwners = new Map<
     string,
@@ -175,7 +186,7 @@ export function createLambdaSandbox({
     read: (channel: Awaited<ReturnType<typeof openLambdaBootChannel>> & { status: 'open' }) => Promise<T>,
   ): Promise<T> => {
     try {
-      const boot = await currentLambdaBoot(root, environment);
+      const boot = await currentLambdaBoot(root, environment, adapter);
       const opened = boot ? await openLambdaBootChannel(lambdaBoots(), { environment, boot }) : null;
       if (!opened || opened.status !== 'open') return unavailable;
       try {
@@ -190,25 +201,14 @@ export function createLambdaSandbox({
   return {
     /** Where the workers of a boot connect (the boot owner's private endpoint), served by this process. */
     async workerOwnerEndpoint(context: WorkerLaunch['context']): Promise<string> {
-      return lambdaOwnerEndpoint(root, context);
+      return lambdaOwnerEndpoint(root, context, adapter);
     },
     /** v2 ticket 04: the boots recorded for a Lambda environment (identity, reasons, size, start and end) and one of them; read-only. */
     async boots({ environment }: { environment: EnvironmentRef }) {
-      return listLambdaBoots(root, environment);
+      return listLambdaBoots(root, environment, adapter);
     },
     async bootRecord({ environment, boot }: { environment: EnvironmentRef; boot: BootRef }) {
-      return readLambdaBoot(root, environment, boot);
-    },
-    /**
-     * v2 ticket 14 (V2-32): what the boots of one environment consumed, in adapter-neutral terms (seconds, size label, reasons), read from
-     * the host records of every boot of the Work. An environment whose adapter does not measure boots is `unavailable`, never empty.
-     */
-    async usage({ environment }: { environment: EnvironmentRef }): Promise<BootUsageReport> {
-      return lambdaEnvironmentUsage(root, environment);
-    },
-    /** v2 ticket 14 (V2-32): builds of the environment base per environment key, as this installation recorded them. */
-    async environmentBuilds(): Promise<EnvironmentBuildReport> {
-      return lambdaImageBuilds(root);
+      return readLambdaBoot(root, environment, boot, adapter);
     },
     /** v2 ticket 04: the channel to an active Lambda boot, for trusted host composition only (tool calls bind a role on top of it, ticket 05). */
     async openChannel({ environment, boot }: { environment: EnvironmentRef; boot: BootRef }) {
@@ -279,7 +279,7 @@ export function createLambdaSandbox({
      * a record.
      */
     async channelReport({ environment, boot }: { environment: EnvironmentRef; boot: BootRef }): Promise<ChannelReport> {
-      return readLambdaChannelReport(root, environment, boot);
+      return readLambdaChannelReport(root, environment, boot, adapter);
     },
     /** Host-side identity of the handed-off proposal of `round` (confined reads; no host git, no guest command). */
     async observeProposal({ environment, round }: { environment: EnvironmentRef; round: number }) {
@@ -389,7 +389,8 @@ export function createLambdaSandbox({
     },
     async remove({ environment, cleanup }: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> {
       // The Limpeza goes to every adapter; one that never held the Work's environment has nothing of it to remove.
-      if (cleanupAuthorizationSchema.safeParse(cleanup).success && !(await holds(root, environment))) return { status: 'success', resources: neverHeld };
+      if (cleanupAuthorizationSchema.safeParse(cleanup).success && !(await listLambdaEnvironments(root, adapter)).includes(environment))
+        return { status: 'success', resources: neverHeld };
       for (const [key, owner] of lambdaOwners)
         if (key.startsWith(`${environment}/`)) {
           lambdaOwners.delete(key);
@@ -429,8 +430,8 @@ export function createLambdaSandbox({
       checkout?: Omit<LambdaCheckout, 'credential'> & { credential?: LambdaCheckout['credential']; installationId?: number };
       reason?: BootBeginReason;
     }): Promise<StartResult> {
-      const selection = selectSandboxAdapter(configuration);
-      if (selection.status !== 'selected' || selection.adapter !== 'lambda') return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
+      const launching = launch(configuration, environment);
+      if (!launching) return { status: 'failure', code: 'SANDBOX_CONFIGURATION_INVALID' };
       // v2 ticket 06 (V2-24): without a credential given, the clone uses the host's one-fetch reduced credential (Contents:read), delivered
       // as process environment of that one `git` in the guest and revoked right after (one attempt), never kept anywhere.
       let fetched: { readonly token: string } | null = null;
@@ -447,7 +448,7 @@ export function createLambdaSandbox({
         const credential = checkout?.credential ?? fetched;
         started = await startLambdaBoot(lambdaBoots(), {
           environment,
-          profile: selection.configuration,
+          launch: launching,
           seeds: artifactSeeds,
           ...(checkout && credential
             ? {
@@ -473,6 +474,7 @@ export function createLambdaSandbox({
         {
           ...lambdaBoots(),
           ...(lambdaWorkerLauncher ? { launcher: lambdaWorkerLauncher } : {}),
+          lossMarker,
           remoteUrl: remoteUrl ?? (scope => `https://github.com/${scope.repository}.git`),
         },
         { environment, boot: started.boot },
@@ -493,6 +495,63 @@ export function createLambdaSandbox({
       } catch {
         return { condition: 'indeterminate', cessationConfirmed: false, consumption: 'unavailable' };
       }
+    },
+  };
+}
+
+/** The operations of a Sandbox port on the Lambda adapter's environments (the tool calls of a worker are the port's, not the adapter's). */
+export function createLambdaSandbox({
+  root,
+  repositoryFetch,
+  remoteUrl,
+  artifactSeeds = [],
+  lambdaService = createLambdaCliService,
+  lambdaHostTool = createHostToolProbe(),
+  lambdaImageWait,
+  lambdaAgent,
+  lambdaTransport,
+  lambdaBootClock = defaultLambdaBootClock,
+  lambdaObservationTimer,
+  lambdaBootOwner = false,
+  lambdaWorkerLauncher,
+}: LambdaSandboxOptions) {
+  let sshTransport: GuestTransport | undefined;
+  const lambdaBoots = (): LambdaBootDependencies => ({
+    root,
+    adapter: 'lambda',
+    machine: lambdaMachine(lambdaService),
+    transport: lambdaTransport ?? (sshTransport ??= createSshTransport({ ingress: lambdaIngress })),
+    clock: lambdaBootClock,
+    ...(lambdaObservationTimer ? { observationTimer: lambdaObservationTimer } : {}),
+  });
+  return {
+    ...createBootSandbox({
+      root,
+      adapter: 'lambda',
+      repositoryFetch,
+      remoteUrl,
+      artifactSeeds,
+      boots: lambdaBoots,
+      launch: (configuration, environment) => {
+        const selection = selectSandboxAdapter(configuration);
+        if (selection.status !== 'selected' || selection.adapter !== 'lambda') return null;
+        return () => lambdaLaunch(root, environment, selection.configuration, lambdaService);
+      },
+      bootOwner: lambdaBootOwner,
+      workerLauncher: lambdaWorkerLauncher,
+      // v2 ticket 12: the guest's terminate hook pushes the loss marker of a boot that dies.
+      lossMarker: true,
+    }),
+    /**
+     * v2 ticket 14 (V2-32): what the boots of one environment consumed, in adapter-neutral terms (seconds, size label, reasons), read from
+     * the host records of every boot of the Work. An environment whose adapter does not measure boots is `unavailable`, never empty.
+     */
+    async usage({ environment }: { environment: EnvironmentRef }): Promise<BootUsageReport> {
+      return lambdaEnvironmentUsage(root, environment);
+    },
+    /** v2 ticket 14 (V2-32): builds of the environment base per environment key, as this installation recorded them. */
+    async environmentBuilds(): Promise<EnvironmentBuildReport> {
+      return lambdaImageBuilds(root);
     },
     /** `environment`/`retryEnvironmentBase` (ticket 44): the Work's pinned declaration and the operator's retry of a failed base preparation. */
     async prepare({

@@ -37,8 +37,9 @@ Issues: #257 (Revisores, primeiro passo) e #40 (acessos do Builder).
 
 ## 4. Sandboxes combinados
 
-**Hoje:** a configuração já lista adapters em `sandboxes`, cada um com seus Slots ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)),
-mas o `lambda` é o único adapter ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)): a combinação espera o Daytona.
+**Hoje:** a configuração lista adapters em `sandboxes`, cada um com seus Slots ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)),
+e há dois: `lambda` e `daytona` ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md)). Um Trabalho roda de ponta a ponta
+em cada um; a combinação dos dois na mesma instalação, com Migração, ainda não foi exercitada (#609).
 
 **Desejado:** uma instalação combina adapters, cada um com seus Slots (por exemplo, 2 no Lambda e 2 no Daytona). Um Trabalho
 prefere o adapter onde já rodou e migra para outro com Slot livre em vez de esperar; a migração custa um cold start.
@@ -57,9 +58,11 @@ Issue: #258.
 
 ## 6. Novos adapters de Sandbox
 
-**Hoje:** só há o adapter `lambda` (Lambda MicroVMs na conta AWS do Operador). O próximo é o Daytona.
+**Hoje:** há o adapter `lambda` (Lambda MicroVMs na conta AWS do Operador) e o `daytona` (Sandboxes do Daytona com a API key do
+Operador; [instalação Daytona](daytona-installation.md)), este ainda sem reconciliação na partida, limpeza de imagens e relato de uso
+(#608) e sem aceite real (#612).
 
-**Desejado:** o Daytona; depois, outros providers em nuvem quando servirem, a começar pela investigação do lizard.build. Um adapter
+**Desejado:** o Daytona completo; depois, outros providers em nuvem quando servirem, a começar pela investigação do lizard.build. Um adapter
 Docker local está fora do escopo ([.out-of-scope/local-docker-sandbox-adapter.md](../.out-of-scope/local-docker-sandbox-adapter.md)).
 
 Issue: #256 (lizard.build).

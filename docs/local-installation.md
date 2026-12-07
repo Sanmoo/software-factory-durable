@@ -75,13 +75,13 @@ redução silenciosa.
 existente continua válida sem edição. `claude-code` é aceito em qualquer papel: ver
 [Claude Code no Builder, nos Revisores e no Triager](#claude-code-no-builder-nos-revisores-e-no-triager).
 
-`sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Hoje o único
-adapter é o `lambda` ([ADR 0017](adr/0017-gondolin-removed-lambda-only-adapter.md)): cada entrada tem `adapter: lambda`,
-`concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o perfil do adapter, com conta AWS preparada pelo
-Operador: ver [instalação Lambda](lambda-installation.md). A capacidade da instalação é a soma dos Slots. São recusados,
-com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
-(`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou diferente de `lambda` e perfil
-inválido (`SANDBOX_CONFIGURATION_INVALID`).
+`sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Os adapters são
+`lambda` e `daytona`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o
+perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
+[instalação Daytona](daytona-installation.md) (API key do Operador). A capacidade da instalação é a soma dos Slots. São
+recusados, com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
+(`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou desconhecido e perfil inválido
+(`SANDBOX_CONFIGURATION_INVALID`).
 A forma anterior, o bloco `sandbox` e `concurrency` no topo, é recusada com
 `SANDBOX_CONFIGURATION_FORM_REPLACED` e uma mensagem que nomeia `sandboxes`, sem conversão: mova o perfil para
 uma entrada da lista, com `adapter` e `concurrency`. Não há escolha por repositório ou por Trabalho. Os Revisores

@@ -195,6 +195,8 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}) 
     account,
     calls,
     service,
+    /** Applies what account time has made happen (a Sandbox started or deleted at its limit, a build ended). */
+    settle,
     /** Moves account time. */
     advance(seconds: number) {
       account.clock.now += seconds * 1000;

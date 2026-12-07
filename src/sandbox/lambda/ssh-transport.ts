@@ -84,6 +84,14 @@ export const lambdaIngress: GuestIngress = ({ endpoint, port }) =>
   ingressHost.test(endpoint) && Number.isInteger(port)
     ? { url: `wss://${endpoint}/`, tokenHeader: 'X-aws-proxy-auth', headers: { 'X-aws-proxy-port': String(port) } }
     : null;
+/**
+ * The Daytona ingress: the preview URL of the bridge port (its host names the port and the Sandbox), the short preview token of that port in
+ * `X-Daytona-Preview-Token`, and the header that skips Daytona's browser warning page. NOT PROVEN against Daytona.
+ */
+export const daytonaIngress: GuestIngress = ({ endpoint }) =>
+  ingressHost.test(endpoint)
+    ? { url: `wss://${endpoint}/`, tokenHeader: 'X-Daytona-Preview-Token', headers: { 'X-Daytona-Skip-Preview-Warning': 'true' } }
+    : null;
 // A header name or value goes inside a double-quoted word of the proxy command: nothing the shell expands.
 const headerWord = /^[A-Za-z0-9._:/ -]+$/;
 
