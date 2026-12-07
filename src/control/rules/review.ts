@@ -144,7 +144,7 @@ export function planReviews(input: {
     )
       .filter(patch => patch.bytes > 0)
       .map(patch => patch.path);
-    const required = [handoff.index, ...(preserved ? [preserved.sources] : []), ...patches].slice(0, 32);
+    const required = [handoff.index, ...(preserved ? [preserved.sources] : []), ...patches];
     const changed = own ? { paths: own.changed, truncated: own.truncated } : { paths: handoff.changed, truncated: handoff.changedTruncated };
     const sources = preserved
       ? `${preserved.sources} (version ${preserved.version}, sha256 ${preserved.sha256}) and the preserved copies it lists in the same directory`
