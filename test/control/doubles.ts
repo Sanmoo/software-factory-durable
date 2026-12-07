@@ -586,7 +586,8 @@ export function githubDoubles(remote: Remote) {
                   : `software-factory:claim:${posted.claimId}`;
           const created = comment(`<!-- ${marker} -->\n${posted.body}`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, ref.number, factoryAppId);
           const kept = posted.kind === 'claim' ? (remote.claims ??= {}) : (remote.comments ??= {});
-          if (outcome !== 'unknown-not-created' && outcome !== 'failed' && outcome !== 'rate-limited') kept[ref.number] = [...(kept[ref.number] ?? []), created];
+          if (outcome !== 'unknown-not-created' && outcome !== 'failed' && outcome !== 'rate-limited')
+            kept[ref.number] = [...(kept[ref.number] ?? []), created];
           if (outcome === 'failed') return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
           if (outcome === 'rate-limited')
             return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_RATE_LIMITED', waitSeconds: 120, nextStep: 'synthetic' };
