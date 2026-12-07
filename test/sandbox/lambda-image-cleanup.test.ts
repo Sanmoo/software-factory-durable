@@ -10,7 +10,6 @@ import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '.
 // v2 ticket 15 (V2-33): MicroVM images stay while a Work holds them and leave only by the explicit cleanup, which refuses an image in
 // use. Over the in-memory account; no AWS call.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
-const sha = (letter: string) => letter.repeat(64);
 const declaration = (version: string) =>
   pinnedFactoryDirectory({
     Dockerfile: `FROM docker.io/library/debian:trixie-slim
