@@ -124,6 +124,25 @@ async function rendered(pages: (cursor: number | null) => unknown, at: ControlSt
 
 const section = (text: string, group: string) => text.split(`<h2>${group}`)[1]!.split('<h2>')[0]!;
 
+const refusedTicket = {
+  ticket: { number: 41, url: 'https://github.com/acme/app/issues/41' },
+  code: 'FOREIGN_PULL_REQUEST',
+  nextStep: 'Close or merge the pull requests that hold it, or remove the label.',
+  pullRequests: [
+    { number: 7, url: 'https://github.com/acme/app/pull/7', state: 'open', merged: false },
+    { number: 8, url: 'https://github.com/acme/app/pull/8', state: 'closed', merged: true },
+  ],
+  morePullRequests: 2,
+  since: '2026-12-06T20:00:00.000Z',
+  observedAt: '2026-12-06T22:00:00.000Z',
+  notice: { state: 'published', url: 'https://github.com/acme/app/issues/41#issuecomment-9' },
+};
+const refusing = (refusals: object) =>
+  ({
+    ...status,
+    polling: { state: 'sleeping', repositories: [{ repository: 'acme/app', state: 'observed', refusals }] },
+  }) as unknown as ControlStatus;
+
 test('the main screen shows the Works by whose turn it is, titled by the next step or a label of the phase', async () => {
   const { text } = await rendered(() => list([blocked, queued, delivered]));
   const yours = section(text, 'Sua vez');
@@ -165,17 +184,18 @@ test('the Installation block carries the rest of status and of list', async () =
 });
 
 test('no text of status or list reaches the page unescaped', async () => {
-  const hostileStatus = hostileView(status);
+  const hostileStatus = hostileView(refusing({ total: 3, tickets: [refusedTicket] }));
   const { text } = await rendered(() => ({ ...hostileView(list([blocked, queued, delivered])), kind: 'list' }), hostileStatus);
   assert.ok(!text.includes(hostile) && !/<script/i.test(text));
 });
 
 test('every field of status and list appears on the main screen, except the other fields of a Work and the list header', async () => {
-  const marked = markedView({ status, list: list([blocked, queued, delivered]) });
+  const marked = markedView({ status: refusing({ total: 3, tickets: [refusedTicket] }), list: list([blocked, queued, delivered]) });
   const { text } = await rendered(() => ({ ...marked.view.list, kind: 'list' }), marked.view.status);
   // A Work's other fields belong to its detail; the list header repeats status; the page shows only as the incomplete-list warning;
-  // the strip translates `status.dispatch` into words.
-  const left = /^status\.dispatch$|^list\.(kind|paused|dispatch|dispatchReason|slots|queues|page)(\.|$)|^list\.works\.\d+\.(?!work_id|ticket|phase)/;
+  // the strip translates `status.dispatch` into words; a marker is no https address, so a refusal's links show only their text.
+  const left =
+    /^status\.dispatch$|^status\.polling\.repositories\.\d+\.refusals\..*\.url$|^list\.(kind|paused|dispatch|dispatchReason|slots|queues|page)(\.|$)|^list\.works\.\d+\.(?!work_id|ticket|phase)/;
   const missing = [...marked.markers].filter(([marker, path]) => !left.test(path) && !text.includes(marker));
   assert.deepEqual(missing, []);
 });
@@ -197,4 +217,53 @@ test('the GitHub section shows the requests by origin and, per installation, the
   assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('status.github'), 'shown in its place, not again in the Installation block');
   const without = await rendered(() => list([blocked]), { ...status, github: undefined } as unknown as ControlStatus);
   assert.ok(!without.text.includes('<h2>GitHub'), 'an installation that does not measure it shows no section');
+});
+
+test('a Ticket whose admission is refused waits on the operator, with its code, next step, pull requests and Notice', async () => {
+  const { text } = await rendered(() => list([blocked]), refusing({ total: 1, tickets: [refusedTicket] }));
+  const yours = section(text, 'Sua vez');
+  for (const shown of [
+    'href="https://github.com/acme/app/issues/41"',
+    'acme/app#41',
+    'FOREIGN_PULL_REQUEST',
+    'Close or merge the pull requests that hold it, or remove the label.',
+    'href="https://github.com/acme/app/pull/7"',
+    '#7',
+    'href="https://github.com/acme/app/pull/8"',
+    '#8',
+    'mais 2',
+    'Aviso',
+    'published',
+    'href="https://github.com/acme/app/issues/41#issuecomment-9"',
+  ])
+    assert.ok(yours.includes(shown), shown);
+  assert.ok(!yours.includes('ficaram de fora'), 'a complete list says nothing is left out');
+  assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('refusals'), 'shown in its place, not again in the Installation block');
+});
+
+test('a refused Ticket whose Notice is not recorded yet says so', async () => {
+  const { text } = await rendered(() => list([]), refusing({ total: 1, tickets: [{ ...refusedTicket, notice: null }] }));
+  assert.ok(section(text, 'Sua vez').includes('Aviso <b>não registrado</b>'), section(text, 'Sua vez'));
+});
+
+test('a truncated list of refusals counts the Tickets left out and points to status for the whole list', async () => {
+  const { text } = await rendered(() => list([]), refusing({ total: 5, tickets: [refusedTicket] }));
+  const yours = section(text, 'Sua vez');
+  assert.ok(yours.includes('acme/app#41'), yours);
+  assert.ok(yours.includes('1 de 5 Tickets recusados de acme/app') && yours.includes('4 ficaram de fora') && yours.includes('factory status --json'), yours);
+});
+
+test('without refusals the main screen shows only the Works', async () => {
+  const before = await rendered(() => list([blocked]));
+  const after = await rendered(() => list([blocked]), {
+    ...status,
+    polling: { state: 'sleeping', repositories: [{ repository: 'acme/app', state: 'observed' }] },
+  } as unknown as ControlStatus);
+  assert.equal(section(after.text, 'Sua vez'), section(before.text, 'Sua vez'));
+});
+
+test('a link to GitHub that is not https is shown as text', async () => {
+  const { text } = await rendered(() => list([]), refusing({ total: 1, tickets: [{ ...refusedTicket, ticket: { number: 41, url: 'javascript:alert(1)' } }] }));
+  assert.ok(!text.includes('href="javascript:'), text);
+  assert.ok(section(text, 'Sua vez').includes('acme/app#41'));
 });

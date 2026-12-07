@@ -4,6 +4,7 @@ import { fullData } from './full-data.js';
 import { githubUsage } from './github.js';
 import { html, type Html } from './html.js';
 import { otherAnswer, unpublishedClaim, workPath } from './inspection.js';
+import { refusedTickets } from './refusals.js';
 import type { Screen } from './screen.js';
 
 type ListWork = ListView<ListWorkSummary>['works'][number];
@@ -48,11 +49,16 @@ export const maxPages = 10;
 
 /** What the main screen shows of `status` and `list` in its designed place; everything else goes to "Instalação". */
 const placed = new Set([
-  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending', 'github'].map(path => `status.${path}`),
+  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending', 'github', 'polling.repositories.*.refusals'].map(
+    path => `status.${path}`,
+  ),
   ...['kind', 'paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'works', 'page'].map(path => `list.${path}`),
 ]);
 
-/** `/`: the Works by whose turn it is, from `list` followed up to ten pages, then the "Instalação" block. */
+/**
+ * `/`: the Works by whose turn it is, from `list` followed up to ten pages, with the Tickets whose admission `status` lists as refused in the
+ * operator's turn, then the "Instalação" block.
+ */
 export const home: Screen = {
   title: 'De quem é a vez',
   refresh: 'on',
@@ -79,7 +85,7 @@ export const home: Screen = {
       group =>
         html`<h2>${group}</h2>
           <ul>
-            ${works.filter(work => turn(work) === group).map(row)}
+            ${works.filter(work => turn(work) === group).map(row)} ${group === 'Sua vez' ? refusedTickets(status) : null}
           </ul>`,
     )}
     ${githubUsage(status.github)} ${fullData({ status, list: first }, placed, 'Instalação')}`;
