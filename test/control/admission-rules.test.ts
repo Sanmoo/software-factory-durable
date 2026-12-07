@@ -337,6 +337,32 @@ test('only a refusal a person lifts on GitHub is told: an unreadable association
   );
 });
 
+test('a label with a backtick is told with the backtick as an apostrophe, so it cannot close the inline code', () => {
+  const notice = refusalNotice({ holds: [claimHold(foreignPull())], label: 'ready`agent' });
+  assert.match(notice!.body, /The label `ready'agent` is on this issue/);
+});
+
+test('a refusal is told only when the claiming pull requests are listed under the claim reason', () => {
+  const listed = claimHold(foreignPull()).pullRequests!;
+  const untold: Hold[] = [
+    { code: 'FOREIGN_PULL_REQUEST', nextStep: 'n' },
+    { code: 'FOREIGN_PULL_REQUEST', nextStep: 'n', pullRequests: [] },
+    { code: 'PREDECESSOR_PULL_REQUEST_OPEN', nextStep: 'n', pullRequests: listed },
+  ];
+  for (const hold of untold) {
+    assert.equal(refusalNotice({ holds: [hold], label: 'x' }), null);
+    assert.deepEqual(refusalVerdict({ outcome: 'held', holds: [hold] }, 'x'), { kind: 'gone' });
+  }
+});
+
+test('a round that read some of what holds the Ticket but not all of it decides nothing about its refusal', () => {
+  const holds: Hold[] = [
+    { code: 'LABEL_NOT_PRESENT', nextStep: 'n' },
+    { code: 'PUBLICATION_UNKNOWN', nextStep: 'n' },
+  ];
+  assert.deepEqual(refusalVerdict({ outcome: 'held', holds }, 'x'), { kind: 'undecided' });
+});
+
 test('a round says a refusal stands when it holds the Ticket for a told reason, and gone when it reads the Ticket without one', () => {
   const hold = claimHold(foreignPull({ number: 41 }));
   const refused = refusalVerdict({ outcome: 'held', holds: [hold] }, 'ready-for-agent');
