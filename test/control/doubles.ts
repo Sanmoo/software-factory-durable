@@ -168,6 +168,8 @@ export type Remote = {
   /** Review HIGH: commit graph (sha -> parents) for ancestry comparisons, and the files changed between two commits (`from...to`). */
   graph?: Record<string, string[]>;
   changes?: Record<string, string[]>;
+  /** Commits GitHub no longer serves by their SHA (no ref holds them and they are gone): a comparison of one answers not found. */
+  unserved?: string[];
   /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails; `throws`: it throws). */
   pullBodies?: Record<number, string | null | 'unavailable' | 'throws'>;
   /** Human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
@@ -1112,6 +1114,10 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
   const ancestry: Record<string, BranchComparison> = {};
   for (const tip of new Set([...preserve, ...entries.flatMap(item => [item.before, item.after])])) {
     if (/^0{40}$/.test(tip) || tip === head) continue;
+    if (remote.unserved?.includes(tip)) {
+      ancestry[tip] = { state: 'unknown', code: 'GITHUB_NOT_FOUND_OR_HIDDEN' };
+      continue;
+    }
     const status = tip === head ? 'identical' : reachable(remote, tip, head) ? 'ahead' : 'diverged';
     ancestry[tip] = {
       state: 'complete',

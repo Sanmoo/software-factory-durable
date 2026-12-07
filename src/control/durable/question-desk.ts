@@ -14,6 +14,7 @@ import { fixGitHubQuestionRef, readQuestions, recordInputsCursor, recordPublicat
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
 import { recordClaimPublication } from './claims.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
+import { noticeDestination } from '../rules/notices.js';
 import { readRefusals, recordRefusalPublication } from './refusals.js';
 import { githubReportTarget } from './incorporation-reports.js';
 import { recordReportPublication } from './incorporation-report-publication.js';
@@ -221,18 +222,23 @@ export function createQuestionDesk(deps: {
     }
   }
 
-  /** The Notices of GitHub Works, on their Tickets: the intent of each one owed is recorded first, then each is published as a reply. */
+  /**
+   * The Notices on GitHub: those of GitHub Works on their Tickets, and those told on a Work's own pull request, of any Work. The intent of
+   * each one owed is recorded first, then each is published as a reply.
+   */
   async function publishNotices() {
     await recordOwedNotices();
     for (const work of await deps.readWorks()) {
-      if (!githubWork(work)) continue;
-      for (const { noticeId: id, body, publication } of work.notices ?? []) {
+      for (const notice of work.notices ?? []) {
         if (deps.stopped()) return;
+        const { noticeId: id, body, publication } = notice;
+        const destination = noticeDestination(work, notice);
+        if (!destination) continue;
         await publishOwn({
           publication,
           record: update => recordNoticePublication(session, work.work_id, id, update),
-          ...(tracker.findNotice ? { find: () => tracker.findNotice!(work.ticket, id) } : {}),
-          post: () => tracker.postComment(work.ticket, { kind: 'notice', noticeId: id, body }, { effectId: publication.effectId, noticeId: id }),
+          ...(tracker.findNotice ? { find: () => tracker.findNotice!(destination, id) } : {}),
+          post: () => tracker.postComment(destination, { kind: 'notice', noticeId: id, body }, { effectId: publication.effectId, noticeId: id }),
         });
       }
     }

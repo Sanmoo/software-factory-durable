@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { impediment } from '../../src/control/rules/impediment-owner.js';
-import { noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js';
+import { noticeDestination, noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js';
 import { blockedFailureImpediment, blockedStartImpediment } from '../../src/control/rules/recovery.js';
 import type { WorkEnvironment } from '../../src/control/types.js';
 import type { NewCycleRefusalCode } from '../../src/control/rules/new-cycle.js';
@@ -317,6 +317,35 @@ test('a publication blocked by a pull request or a branch the Factory does not e
   assert.deepEqual(noticesDue(work({ impediments: [blocked], publication: other })), []);
 });
 
+test('a lost human commit the Factory cannot fetch is noticed on the pull request, naming the commit, with pushing it again as the act; also for a Jira Card', () => {
+  const blocked = impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: '' });
+  const lost = '1'.repeat(40);
+  const facts = { impediments: [blocked], publication: { state: 'blocked', reasons: [`HUMAN_COMMIT_UNFETCHABLE:${lost}`], marker: 'factory-work: w' } };
+  const [notice, ...rest] = noticesDue(work(facts));
+  assert.deepEqual(rest, []);
+  assert.deepEqual([notice!.key, notice!.onPullRequest], [`PUBLICATION_BLOCKED:HUMAN_COMMIT_UNFETCHABLE:${lost}`, true]);
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      `The Software Factory lost the commit \`${lost}\` of this pull request, pushed by someone else (its own head no longer contains it), and ` +
+        'cannot fetch it by its SHA to incorporate it again. This Work stopped: nothing is published until that commit is back.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      `Push the commit \`${lost}\` to the branch of this pull request again. The Software Factory reads it again on each pass and incorporates it, ` +
+        'keeping it in the pull request.',
+    ].join('\n'),
+  );
+  // A Jira Work is told on the same GitHub pull request, with the same text.
+  const jira = { ticket: { tracker: 'jira' as const }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never };
+  assert.deepEqual(noticesDue(work({ ...facts, ...jira })), [notice]);
+  // Other blocks are told on the Ticket, as before.
+  const other = noticesDue(work({ impediments: [blocked], publication: { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'], marker: 'factory-work: w' } }));
+  assert.equal(other[0]!.onPullRequest, undefined);
+});
+
 test('an invalid declaration lists at most its first eight errors', () => {
   const errors = Array.from({ length: 9 }, (_, index) => ({ path: `p${index}`, message: 'bad' }));
   const [notice] = noticesDue(work({ impediments: [invalid], environment: { ...environment('s1'), errors } as never }));
@@ -395,4 +424,40 @@ test('the label back on a delivered cycle is noticed too, naming the admission l
   assert.deepEqual(rest, []);
   assert.equal(notice!.key, 'NEW_CYCLE_REFUSED:PREDECESSOR_PULL_REQUEST_OPEN');
   assert.match(notice!.body, /^The admission label is back on this issue, but a new cycle cannot start yet:$/m);
+});
+
+// The GitHub conversation a Notice of a Work is published on: its Ticket issue, or its own pull request when the Notice is told there.
+const destinationTicket = {
+  tracker: 'github' as const,
+  repository: 'acme/project',
+  repositoryId: 3,
+  issueId: 7003,
+  nodeId: 'I_node3',
+  number: 3,
+  url: 'https://github.com/acme/project/issues/3',
+};
+const destinationPull = { pullRequestId: 9004, nodeId: 'PR_node4', number: 4, url: 'https://github.com/acme/project/pull/4' };
+const destinationWork = (facts: { ticket?: unknown; pullRequest?: typeof destinationPull | null }) =>
+  ({
+    ticket: facts.ticket ?? destinationTicket,
+    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    publication: { pullRequest: facts.pullRequest ?? null },
+  }) as unknown as Parameters<typeof noticeDestination>[0];
+const pullConversation = {
+  tracker: 'github',
+  repository: 'acme/project',
+  repositoryId: 3,
+  issueId: 9004,
+  nodeId: 'PR_node4',
+  number: 4,
+  url: 'https://github.com/acme/project/pull/4',
+};
+
+test("a Notice told on the pull request goes to the Work's own pull request conversation, for a GitHub and a Jira Work alike; any other to the GitHub Ticket", () => {
+  const jira = { tracker: 'jira', siteId: 's', issueId: '10001', key: 'PAG-1', url: 'https://acme.atlassian.net/browse/PAG-1' };
+  assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), { onPullRequest: true }), pullConversation);
+  assert.deepEqual(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), { onPullRequest: true }), pullConversation);
+  assert.equal(noticeDestination(destinationWork({}), { onPullRequest: true }), null, 'no pull request yet: nothing to post on');
+  assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), {}), destinationTicket);
+  assert.equal(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), {}), null, "a Jira Card's Notice is the Jira desk's");
 });

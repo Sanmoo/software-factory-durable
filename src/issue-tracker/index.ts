@@ -64,7 +64,15 @@ const reportMarker = (reportId: string) => `<!-- ${reportMarkerPrefix}${reportId
 const markerPrefixes = [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix, claimMarkerPrefix, reportMarkerPrefix];
 /** The issue (a Ticket) or pull request whose conversation a comment is on: its repository identity and the path of its GitHub URL. */
 type Conversation = { number: number; repositoryId: number; path: 'issues' | 'pull' };
-const conversationOf = (ticket: GitHubTicketRef): Conversation => ({ number: ticket.number, repositoryId: ticket.repositoryId, path: 'issues' });
+/**
+ * The conversation a ref names: a Ticket issue or, when its URL is a pull request's, that pull request, whose conversation comments GitHub
+ * serves on the same issue comments endpoint (with the pull request's URL).
+ */
+const conversationOf = (ticket: GitHubTicketRef): Conversation => ({
+  number: ticket.number,
+  repositoryId: ticket.repositoryId,
+  path: ticket.url.toLowerCase() === `https://github.com/${ticket.repository}/pull/${ticket.number}`.toLowerCase() ? 'pull' : 'issues',
+});
 /**
  * Each comment kind: its identity, whether the effect correlates to it, its marker and its write grant (a Notice and a Claim go under the
  * Notice's; a Question and a reply under the Question's).

@@ -154,6 +154,7 @@ import {
   reconciliationPrompt,
   incorporatedChanges,
   reconciliationTip,
+  lostCommit,
 } from '../rules/divergence.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
@@ -291,12 +292,12 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
     previous.request.reconciliation?.divergenceId === inForce.divergenceId,
   );
 };
+/** The divergence a reconciliation incorporates, as the Work records it. */
+const divergenceOf = (work: WorkRecord | null | undefined, request: NonNullable<ExecutionView['request']['reconciliation']>) =>
+  work?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId);
 /** The tip a reconciliation finds on origin (`reconciliationTip`); the human tip itself when the Work does not record its divergence. */
 const originTipOf = (work: WorkRecord | null | undefined, request: NonNullable<ExecutionView['request']['reconciliation']>) =>
-  reconciliationTip(
-    work?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId),
-    work?.preservation,
-  ) ?? request.authorizedRemote;
+  reconciliationTip(divergenceOf(work, request), work?.preservation) ?? request.authorizedRemote;
 /** The session of each role's opinion in the last reviewed round, which a later round prefers to continue (null: none). */
 /** The calendar's now (ISO), as the persisted waits record it. */
 const nowOf = (ports: Pick<ExecutionPorts, 'calendar'>) => new Date((ports.calendar ?? Date).now()).toISOString();
@@ -1381,6 +1382,7 @@ export function createDispatcher(deps: {
             execution.request.branch,
             prepared.checkout.path,
             publicationRemote(work.repository.repository),
+            lostCommit(divergenceOf(current, execution.request.reconciliation)),
           )
         : null;
       // Ticket 48: a continuation after a budget end gets the bounded state summary (last phase, gates, answered Questions); an operational
@@ -1817,9 +1819,10 @@ export function createDispatcher(deps: {
       trigger: { answer: false, scopeUpdates: 0, reconciliation: true },
     });
     if (!context.sufficient) return { kind: 'insufficient', reasons: context.reasons };
-    const divergence = current?.publication?.divergences?.find(item => item.divergenceId === request.divergenceId) ?? null;
+    const divergence = divergenceOf(current, request) ?? null;
+    // A lost commit's comparison lists the Factory's own commits that replaced it; the prompt names the lost commit itself.
     const commits =
-      divergence?.comparison.state === 'complete'
+      divergence?.comparison.state === 'complete' && !lostCommit(divergence)
         ? divergence.comparison.commits.map(commit => ({
             sha: commit.sha,
             label: `${commit.author ? `@${commit.author.login}` : 'account unproven'} ${commit.subject}`.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 140),
@@ -1847,6 +1850,7 @@ export function createDispatcher(deps: {
       expected: request.expected,
       humanTip: request.authorizedRemote,
       originTip: originTipOf(current, request),
+      lost: lostCommit(divergence),
       localHead: request.localHead,
       commits,
       recreated: prepared.recreated?.notice ?? null,

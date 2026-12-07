@@ -12,14 +12,7 @@ import type {
   StackStop,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import {
-  awaitingExecution,
-  blockLostCommit,
-  lostCommitBlock,
-  queueIncorporation,
-  reconciliationImpediment,
-  reconciliationInForce,
-} from '../rules/reconciliation.js';
+import { failingReconciliation, lostCommitBlock, queueIncorporation, reconciliationImpediment, reconciliationInForce } from '../rules/reconciliation.js';
 import {
   descriptionCheck,
   type DescriptionTicket,
@@ -31,6 +24,8 @@ import {
   liveBasisRecoverable,
   correctableOnGitHub,
   reevaluableReasons,
+  unfetchableCommits,
+  unincorporableLostCommit,
   liveBlockUnread,
   reevaluationEligibility,
   reevaluationGuidance,
@@ -129,13 +124,41 @@ function liftLostBlock(work: WorkRecord, publication: Publication, lost: Diverge
   publication.state = 'awaiting-discovery';
   history(work, 'publication-block-lifted', executionId, `lost:${lost.current}`);
 }
+/**
+ * The reconciliation in force covered exactly the publication of `head`: it is consumed and its divergence resolved (a later change needs a
+ * new evaluation). A human commit the Factory's own head had lost is back in `head`, as Control's preservation check established. Null when
+ * no reconciliation was in force.
+ */
+function concludeReconciliation(work: WorkRecord, publication: Publication, head: string, at: string, executionId: string | null) {
+  const inForce = reconciliationInForce(publication);
+  if (!inForce) return null;
+  inForce.state = 'consumed';
+  const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
+  if (divergence) Object.assign(divergence, { state: 'resolved', resolvedAt: divergence.resolvedAt ?? at });
+  if (divergence?.kind === 'lost') history(work, 'human-commit-reincorporated', executionId, `${divergence.current}->${head}`);
+  return inForce;
+}
+/** The history of a block: the block itself (a re-evaluation records its own), and each lost human commit it names as impossible to fetch. */
+function blockHistory(work: WorkRecord, reevaluated: boolean, reasons: readonly string[], executionId: string | null) {
+  if (!reevaluated) history(work, 'publication-blocked', executionId, reasons.join(','));
+  for (const commit of unfetchableCommits(reasons)) history(work, 'human-commit-unfetchable', executionId, commit);
+}
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
-const blockedNextStep = (reasons: readonly string[], work: { workId: string; marker: string }) =>
-  `Publication is not repeated or adopted automatically (${reasons.join(', ')})` +
-  (reevaluableReasons(reasons)
-    ? ': the developer corrects it on GitHub.'
-    : '. Operator must inspect the branch and pull requests on GitHub and decide explicitly.') +
-  reevaluationGuidance(reasons, work);
+function blockedNextStep(reasons: readonly string[], work: { workId: string; marker: string }) {
+  const unfetchable = unfetchableCommits(reasons);
+  if (unfetchable.length)
+    return (
+      `The Factory lost the human commit ${unfetchable.join(', ')} (its own head no longer contains it) and cannot fetch it by its SHA to ` +
+      'incorporate it again: the developer pushes that commit to the Work branch again, and the Factory incorporates it (the remote is read again on each pass).'
+    );
+  return (
+    `Publication is not repeated or adopted automatically (${reasons.join(', ')})` +
+    (reevaluableReasons(reasons)
+      ? ': the developer corrects it on GitHub.'
+      : '. Operator must inspect the branch and pull requests on GitHub and decide explicitly.') +
+    reevaluationGuidance(reasons, work)
+  );
+}
 /** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
 function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
@@ -297,6 +320,37 @@ export async function adoptBaseMerge(session: Session, work_id: string, adoption
 }
 
 /**
+ * A reconciliation that produced nothing publishable (e.g. FETCH_HEAD was another tip, the tip was not preserved) settles its authorization
+ * as FAILED with the reasons; the earlier verified result and expectation stay, and the branch is evaluated again — a new divergence when
+ * it still diverges, a Block when the commit it incorporated again was lost. Never a stalled `executing` authorization. Null when the basis is
+ * not such a reconciliation.
+ */
+function settleFailedReconciliation(
+  work: WorkRecord,
+  basis: ExecutionView,
+  decision: ReturnType<typeof publishableContent>,
+  basisExecutionId: string,
+  lostOnly = false,
+): PublicationView | null {
+  if (decision.ok) return null;
+  const earlier = work.publication;
+  const reconciliation = failingReconciliation(earlier, basis.request.reconciliation?.divergenceId, lostOnly);
+  if (!earlier || !reconciliation) return null;
+  Object.assign(reconciliation, { state: 'failed', failure: decision.reasons.slice(0, 16) });
+  Object.assign(earlier, {
+    state: 'awaiting-discovery',
+    basisExecutionId,
+    reasons: ['RECONCILIATION_FAILED', ...decision.reasons.slice(0, 15)],
+    updatedAt: new Date().toISOString(),
+    nextStep:
+      `The reconciliation Execution ${basisExecutionId} produced nothing publishable (${decision.reasons.join(', ')}); the earlier verified result is kept and the ` +
+      'branch is evaluated again (a new divergence when it still diverges).',
+  });
+  history(work, 'reconciliation-failed', basisExecutionId, decision.reasons.join(',').slice(0, 400));
+  return copy(earlier);
+}
+
+/**
  * Records the publication basis of a NEW completed implementation Execution: `awaiting-discovery` with the verified content (ticket 13's
  * verification) or `not-publishable` with its reasons. Never requests anything by itself: the discovery decides.
  */
@@ -308,31 +362,8 @@ export async function evaluatePublication(session: Session, work_id: string, bas
     const decision = publishableContent(basis);
     const now = new Date().toISOString();
     const earlier = work.publication ?? null;
-    // A reconciliation that produced nothing publishable (e.g. FETCH_HEAD was another tip, the tip was not preserved)
-    // settles its authorization as FAILED with the reasons; the earlier verified result and expectation stay, and the branch is evaluated
-    // again — a new divergence when it still diverges. Never a stalled `executing` authorization.
-    const reconciliation = earlier?.reconciliation ?? null;
-    if (
-      !decision.ok &&
-      basis.request.reconciliation &&
-      earlier?.verified &&
-      reconciliation &&
-      reconciliation.divergenceId === basis.request.reconciliation.divergenceId &&
-      (reconciliation.state === 'executing' || awaitingExecution(reconciliation))
-    ) {
-      Object.assign(reconciliation, { state: 'failed', failure: decision.reasons.slice(0, 16) });
-      Object.assign(earlier, {
-        state: 'awaiting-discovery',
-        basisExecutionId,
-        reasons: ['RECONCILIATION_FAILED', ...decision.reasons.slice(0, 15)],
-        updatedAt: now,
-        nextStep:
-          `The reconciliation Execution ${basisExecutionId} produced nothing publishable (${decision.reasons.join(', ')}); the earlier verified result is kept and the ` +
-          'branch is evaluated again (a new divergence when it still diverges).',
-      });
-      history(work, 'reconciliation-failed', basisExecutionId, decision.reasons.join(',').slice(0, 400));
-      return copy(earlier);
-    }
+    const failed = settleFailedReconciliation(work, basis, decision, basisExecutionId);
+    if (failed) return failed;
     // Attempts, linked heads and the linked own PR survive a new basis: an attempted head is never requested again, and a later verified
     // head updates the same own PR instead of creating another.
     work.publication = {
@@ -390,8 +421,12 @@ export async function evaluateLivePublication(session: Session, work_id: string,
     )
       return 'stale' as const;
     const decision = publishableContent(basis, { live: true });
+    // A lost human commit its reconciliation could not bring back is settled as a failed reconciliation: the discovery in this boot then
+    // blocks the Work, instead of a not-publishable basis whose recoveries would run the same reconciliation again.
+    const failed = settleFailedReconciliation(work, basis, decision, executionId, true);
+    if (failed) return failed;
     const now = new Date().toISOString();
-    const earlier = work.publication ?? null;
+    const earlier = work.publication;
     work.publication = {
       state: decision.ok ? 'awaiting-discovery' : 'not-publishable',
       basisExecutionId: executionId,
@@ -647,7 +682,8 @@ export async function recordDiscovery(
         (!input.live && publicationStep(work).kind !== 'discover')
       )
         return 'stale' as const;
-      const { decision } = input;
+      // A lost commit whose reincorporation already failed is not queued again: the Work is blocked until the developer pushes it again.
+      const decision = unincorporableLostCommit(input.decision, publication);
       if (blockAsItWas(correcting, decision, publication) || lostAsItWas(lost, decision)) return copy(publication);
       const at = new Date().toISOString();
       if (lost) liftLostBlock(work, publication, lost, at, input.executionId);
@@ -705,15 +741,9 @@ export async function recordDiscovery(
         publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), decision.pullRequest.headSha])].slice(-20);
         publication.nextStep = 'Own draft pull request linked. Opening it does not end the Ticket or the Work; readiness and human merge are separate.';
         history(work, 'publication-linked', input.executionId, `#${decision.pullRequest.number}:${decision.pullRequest.headSha}`);
-        // Ticket 21: the authorization covered exactly this publication; it is consumed (a later change needs a new evaluation).
-        const inForce = reconciliationInForce(publication);
-        if (inForce) {
-          inForce.state = 'consumed';
-          const divergence = publication.divergences?.find(item => item.divergenceId === inForce.divergenceId);
-          if (divergence) Object.assign(divergence, { state: 'resolved', resolvedAt: divergence.resolvedAt ?? at });
-          // The developer is told what happened to their push: recorded with the link, published once after it.
-          await intendIncorporationReport(tx, work, inForce, decision.pullRequest.headSha);
-        }
+        const concluded = concludeReconciliation(work, publication, decision.pullRequest.headSha, at, input.executionId);
+        // The developer is told what happened to their push: recorded with the link, published once after it.
+        if (concluded) await intendIncorporationReport(tx, work, concluded, decision.pullRequest.headSha);
       } else if (decision.outcome === 'absent' && work.result !== 'open') {
         // Cancelled / closed-unmerged: the attempted effect is reconciled, nothing is requested again.
         const code = work.result === 'cancelled' ? 'WORK_CANCELLED' : 'PULL_REQUEST_CLOSED_UNMERGED';
@@ -763,7 +793,7 @@ export async function recordDiscovery(
                 'verified it after the activation. Nothing is repaired or repeated; operator must inspect the repository (refs, pull requests) and decide explicitly.',
             }),
           );
-        if (!reevaluation) history(work, 'publication-blocked', input.executionId, decision.reasons.join(','));
+        blockHistory(work, reevaluation !== null, decision.reasons, input.executionId);
         recoverUndecided(work, reevaluation, decision.reasons, outOfScope, at);
       } else if (decision.outcome === 'diverged') {
         // Never a recapture of the remote tip as a new lease: the local result and the earlier expectation stay as they are. A reconciliation
@@ -792,14 +822,12 @@ export async function recordDiscovery(
           input.executionId,
           `${decision.trigger}:${decision.expected.state === 'present' ? decision.expected.sha : 'absent'}->${decision.current}`,
         );
-        // A human change is incorporated by the Factory without a Question: a reconciliation Execution is queued at once for this tip. A
-        // lost commit blocks the Work, without a Question, until someone pushes it back onto the branch.
+        // Incorporated by the Factory without a Question: a reconciliation Execution is queued at once for a human change, and for a human
+        // commit the Factory's own head lost, which it fetches by its SHA.
         const detected: DivergenceView = { ...facts, questionId: null, state: 'incorporating', resolvedAt: null, answer: null };
         publication.divergences = [...(publication.divergences ?? []), detected].slice(-10);
         // The recorded divergence (the document holds a copy of the detected one).
-        const divergence = publication.divergences.at(-1)!;
-        if (facts.kind === 'lost') blockLostCommit(work, publication, divergence, at, input.executionId);
-        else queueIncorporation(work, publication, divergence, at, input.executionId);
+        queueIncorporation(work, publication, publication.divergences.at(-1)!, at, input.executionId);
       } else if (decision.outcome === 'base-changed') {
         if (publication.state !== 'base-changed') history(work, 'publication-base-changed', input.executionId, `${decision.from}->${decision.to}`);
         publication.state = 'base-changed';

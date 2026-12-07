@@ -213,3 +213,26 @@ test("an Incorporation report is ONE comment led by its marker on the own pull r
   assert.deepEqual(found.kind === 'observed' && found.candidates.map(item => item.commentId), [result.commentId]);
   await assert.rejects(world.tracker.findReport!(own, 'not-an-id'), /INVALID_REPORT_ID/);
 });
+
+test("a Notice on a pull request's conversation is ONE issue comment there, verified by the pull request's URL; findNotice reads that conversation", async t => {
+  const nid = '7d3f2a10-1b2c-4d5e-8f90-a1b2c3d4e5f7';
+  const world = await compose(t, { issues: [issue(3)], pulls: [pull(4)] });
+  const conversation: TicketRef = { ...ticket, issueId: 9004, nodeId: 'PR_node4', number: 4, url: 'https://github.com/acme/project/pull/4' };
+  const result = await world.tracker.postComment(
+    conversation,
+    { kind: 'notice', noticeId: nid, body: 'Push the commit again.' },
+    { effectId: effect.effectId, noticeId: nid },
+  );
+  assert.equal(result.kind, 'published');
+  assert.match(result.kind === 'published' ? result.url : '', /^https:\/\/github\.com\/acme\/project\/pull\/4#issuecomment-\d+$/);
+  const posts = (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/comments'));
+  assert.deepEqual(
+    posts.map(entry => entry.endpoint),
+    ['/repos/acme/project/issues/4/comments'],
+  );
+  const found = await world.tracker.findNotice!(conversation, nid);
+  assert.deepEqual(found.kind === 'observed' && found.candidates.map(item => item.commentId), [result.kind === 'published' && result.commentId]);
+  // The Ticket's conversation is an issue's: a comment there with a pull request's URL is not its own.
+  const onTicket = await world.tracker.findNotice!({ ...conversation, url: 'https://github.com/acme/project/issues/4' }, nid);
+  assert.equal(onTicket.kind, 'unavailable');
+});
