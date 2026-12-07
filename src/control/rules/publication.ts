@@ -23,14 +23,14 @@ const markerLine = new RegExp(`^<!-- ${publicationMarkerPrefix}([0-9a-f-]{36}) -
 const verificationOf = (execution: ExecutionView) => execution.review?.verification ?? null;
 const finalSummary = (execution: ExecutionView) => execution.review?.rounds.at(-1)?.handoff.summary ?? null;
 
-/**
- * Spec §9.1/§9.3: only the content the end-of-Execution verification established may be published, and only as the commit that holds it
- * (clean tree, HEAD holding exactly that content). A COMPLETED Execution is never success by itself; absence of evidence is never success.
- */
 /** The commit someone else pushed that every capture of the Execution must keep as an ancestor of HEAD: a reconciliation's authorized remote
  * tip, or the human tip a repair updates the branch over. Null when there is none. */
 export const preservedTip = (request: Pick<ExecutionView['request'], 'reconciliation' | 'repair'>): string | null =>
   request.reconciliation?.authorizedRemote ?? request.repair?.humanTip ?? null;
+/**
+ * Spec §9.1/§9.3: only the content the end-of-Execution verification established may be published, and only as the commit that holds it
+ * (clean tree, HEAD holding exactly that content). A COMPLETED Execution is never success by itself; absence of evidence is never success.
+ */
 /**
  * `live` (v2 ticket 06, decision 1A): the Execution is still running in the boot that produced the content — its Builder activation
  * completed and the verification is recorded, but no end and no cessation exist yet. Every other requirement is the same.
@@ -60,7 +60,7 @@ export function publishableContent(
     else if (verification.contentSha256 !== content.sha256) reasons.push('VERIFICATION_CONTENT_MISMATCH');
     else if (!/^[0-9a-f]{40}$/.test(summary.head)) reasons.push('VERIFIED_HEAD_UNKNOWN');
     else if (summary.branch !== execution.request.branch) reasons.push('VERIFIED_BRANCH_MISMATCH');
-    // Ticket 21: a reconciliation Execution, and a repair over a commit someone else pushed, publish only a head that still contains that
+    // A reconciliation Execution, and a repair over a commit someone else pushed, publish only a head that still contains that
     // remote tip (human commits preserved), as the Host capture established it (never the model's word).
     const preserve = preservedTip(execution.request);
     if (preserve && summary) {
