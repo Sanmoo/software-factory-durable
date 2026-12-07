@@ -112,7 +112,7 @@ async function harness(
   const stopReasons = () => execution.calls.filter(call => call.kind === 'stop').map(call => call.detail as string);
   const gates = () => execution.calls.filter(call => call.kind === 'gate').length;
   const checkpoints = () =>
-    execution.calls.filter(call => call.kind === 'checkpoint').map(call => call.detail as Parameters<NonNullable<typeof execution.sandbox.checkpoint>>[0]);
+    execution.calls.filter(call => call.kind === 'checkpoint').map(call => call.detail as Parameters<typeof execution.sandbox.checkpoint>[0]);
   return { remote, queue, mono, stops, open, halt, work, settle, executions, activations, stopReasons, gates, checkpoints, guest: execution.guest };
 }
 type Harness = Awaited<ReturnType<typeof harness>>;

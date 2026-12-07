@@ -2338,15 +2338,17 @@ export function createDispatcher(deps: {
             () => null,
           )
         : null;
-      return ports.sandbox.checkpoint!({
-        environment: environment!,
-        boot: boot!,
-        repository: work.repository.repository,
-        branch,
-        lease: checkpointLease(observation, origin),
-        published: checkpointPublished(observation, origin),
-        credential: grant.delivery,
-      }).catch(() => ({ status: 'unavailable' as const, code: 'CHECKPOINT_FAILED' }));
+      return ports.sandbox
+        .checkpoint({
+          environment: environment!,
+          boot: boot!,
+          repository: work.repository.repository,
+          branch,
+          lease: checkpointLease(observation, origin),
+          published: checkpointPublished(observation, origin),
+          credential: grant.delivery,
+        })
+        .catch(() => ({ status: 'unavailable' as const, code: 'CHECKPOINT_FAILED' }));
     };
     /** The gate again, after the checkpoint published `commit`: an acceptance of that commit is recorded on the Work as the checkpoint it is. */
     const recheck = async (occasion: PreservationOccasion, commit: string): Promise<GateRefusal | null> => {
@@ -2365,13 +2367,13 @@ export function createDispatcher(deps: {
      * No Builder session is left to be asked to correct a refusal: Control is about to end the boot itself. Work that nobody committed
      * is not lost for that, with the environment still alive: the Factory commits and publishes it, and the gate runs again. What it
      * cannot save stays refused, with why, for the loss to record; so does what a published checkpoint left out (a stash entry that did
-     * not apply on top of it), while the checkpoint stays the Work's preservation. A sandbox that composes no checkpoint refuses as it always did.
+     * not apply on top of it), while the checkpoint stays the Work's preservation.
      */
     const checkpointed = async (occasion: PreservationOccasion, checked: Awaited<ReturnType<typeof checkPreservation>>): Promise<GateRefusal | null> => {
       const { observation, decision } = checked;
       if (decision.outcome !== 'refused') return null;
       const refusal = { code: decision.code, detail: decision.detail };
-      if (!checkpointable(decision) || !ports.sandbox.checkpoint) return refusal;
+      if (!checkpointable(decision)) return refusal;
       const outcome = await makeCheckpoint(observation);
       await recordGateCheckpoint(session, work.work_id, executionId, outcome).catch(() => 'stale' as const);
       observe(work.work_id, 'preservation-checkpoint', [outcome.status === 'pushed' ? outcome.commit : outcome.code]);

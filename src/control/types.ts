@@ -446,9 +446,9 @@ export type SandboxPort = {
    * Builder's grant in force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A
    * secret in the content, or in the commits of HEAD that `published` (a commit known on origin; null: none) does not contain, refuses
    * the checkpoint before anything is committed; a stash entry that does not apply on top of it is left out of it and named in the
-   * outcome (`unkept`). Absent = nothing is ever checkpointed.
+   * outcome (`unkept`).
    */
-  checkpoint?(input: {
+  checkpoint(input: {
     environment: EnvironmentRef;
     boot: BootRef;
     repository: string;
