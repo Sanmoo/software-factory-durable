@@ -1586,6 +1586,16 @@ export type WorkNotice = {
   recordedAt: string;
   publication: Omit<FeedbackReply['publication'], 'state'> & { state: FeedbackReply['publication']['state'] | 'withdrawn' };
 };
+/**
+ * The Claim on the Work's Ticket: one per Work, recorded at its admission and published as a Notice is (intent before the effect, discovery
+ * after doubt), but retried on each pass while the Work exists; `withdrawn` when the Work ended or its label left before anything was sent.
+ */
+export type WorkClaim = {
+  claimId: string;
+  body: string;
+  recordedAt: string;
+  publication: WorkNotice['publication'];
+};
 /** The correction under way (identity kept across its activations, charged once at its confirmed start). Ticket 22 fields are absent on
  * corrections opened before it (seams of ticket 19). */
 export type WorkCorrection = {
@@ -1960,6 +1970,8 @@ export type WorkView = {
   feedback?: FeedbackView | null;
   /** The Notices of the Work's Impediments on its Ticket (absent on earlier records), most recent last. */
   notices?: WorkNotice[];
+  /** The Claim the Work's admission recorded for its Ticket (absent on Works admitted before Claims existed: none is owed). */
+  claim?: WorkClaim | null;
   /** A pending operational recovery (ticket 26 decides it); consumed by the start of the recovery Execution. */
   /** v2 ticket 07: absent until a preservation gate accepted (only on a sandbox without a persistent disk). */
   preservation?: PreservationView;

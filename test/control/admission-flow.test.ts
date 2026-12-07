@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, withoutClaims, type Remote } from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, polling: Partial<PollingOptions> = {}) {
@@ -261,7 +261,7 @@ test('a refused admission is told once on its Ticket, with the reason, the pull 
   ({ time } = await h.start());
   await time.sleeping();
   assert.equal(notices(remote, 1).length, 1);
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1);
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
   assert.equal((await refusalsOf(h))?.tickets[0]?.notice?.state, 'published');
 });
 
@@ -299,7 +299,11 @@ test('a Notice whose reason went before it could be sent is withdrawn and never 
   );
   assert.equal(await refusalsOf(h), undefined);
   assert.deepEqual(notices(remote, 1), []);
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1, 'the failed Notice is not tried again once its reason is gone');
+  assert.equal(
+    withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length,
+    1,
+    'the failed Notice is not tried again once its reason is gone',
+  );
 });
 
 test('another set of claiming pull requests is another reason, told on its own', async t => {
@@ -370,7 +374,7 @@ test('the store holds the refusal document only once a Ticket was refused, and a
 
 /** The posts of Notices the Control sent to the Ticket, and what the refusal says of its Notice. */
 const toldState = async (h: { status(): Promise<ControlStatus> }) => (await refusalsOf(h))?.tickets[0]?.notice?.state;
-const posts = (h: { github: { calls: { method: string }[] } }) => h.github.calls.filter(call => call.method === 'postComment').length;
+const posts = (h: { github: { calls: { method: string }[] } }) => withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length;
 
 test('a refusal Notice whose outcome was unknown is found on the Ticket by its marker and never sent twice', async t => {
   const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['unknown-created'] };
@@ -405,7 +409,7 @@ test('an association that could not be read admits nothing and is not told as a 
   assert.deepEqual((await h.list()).works, []);
   assert.deepEqual(notices(remote, 1), []);
   assert.equal(await refusalsOf(h), undefined);
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 0);
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 0);
 });
 
 test('a refusal ends with its Ticket leaving the label, and a refusal kept by the pause is not decided by it', async t => {
@@ -537,7 +541,13 @@ test('AC6/AC7: only read operations are used and dispatch stays held behind the 
   const h = await harness(t, remote);
   const { time } = await h.start();
   await time.sleeping();
-  assert.deepEqual([...new Set(h.github.calls.map(c => c.method))].sort(), ['findPublication', 'listCandidates', 'readDependencyGraph', 'readTicket']);
+  // Besides the Claim of each admitted Ticket.
+  assert.deepEqual([...new Set(withoutClaims(h.github.calls).map(c => c.method))].sort(), [
+    'findPublication',
+    'listCandidates',
+    'readDependencyGraph',
+    'readTicket',
+  ]);
   const [work] = (await h.list()).works;
   assert.deepEqual(work!.dispatch, { state: 'held', reasons: ['EXECUTION_NOT_ENABLED'] });
   assert.equal((await h.status()).dispatch, 'closed');

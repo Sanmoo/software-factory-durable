@@ -1,3 +1,5 @@
+import { claimMarkerPrefix } from '../../contracts/index.js';
+
 // The comments of a Ticket as the Builder receives them. Pure selection, bound and presentation; the Control
 // reads the facts through the tracker adapters and persists the result with the Work's first Execution (version v1 of the Ticket).
 
@@ -23,11 +25,16 @@ export type BoundedComments = { comments: SelectedComment[]; selected: number; o
 export const isDeveloperAssociation = (association: string) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association);
 
 type GitHubCommentFact = { commentId: number; author: { login: string }; authorAssociation: string; ownApp: boolean; body: string; createdAt: string };
-/** GitHub: the Factory's own comments and those of authors with write access; every other author is left out (ascending comment id). */
+/** The Factory's own Claim: published for people and other agents, never read back. */
+const ownClaim = (comment: GitHubCommentFact) => comment.ownApp && comment.body.startsWith(`<!-- ${claimMarkerPrefix}`);
+/**
+ * GitHub: the Factory's own comments (but its Claim) and those of authors with write access; every other author is left out (ascending
+ * comment id).
+ */
 export function githubTicketComments(comments: readonly GitHubCommentFact[]): SelectedComment[] {
   return [...comments]
     .sort((a, b) => a.commentId - b.commentId)
-    .filter(comment => comment.ownApp || isDeveloperAssociation(comment.authorAssociation))
+    .filter(comment => (comment.ownApp || isDeveloperAssociation(comment.authorAssociation)) && !ownClaim(comment))
     .map(comment => ({
       id: String(comment.commentId),
       author: comment.author.login,

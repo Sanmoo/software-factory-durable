@@ -24,6 +24,8 @@ const github = githubDoubles(remote);
 if (mode === 'question-post') {
   const post = github.tracker.postComment.bind(github.tracker);
   github.tracker.postComment = async (...args) => {
+    // The Claim of the admission is published as usual: the cut is at the Question's POST.
+    if (args[1].kind !== 'question') return post(...args);
     await post(...args);
     // The POST landed: GitHub keeps the comment whatever happens to this process. The answer is never returned to the desk.
     writeFileSync(`${dir}/github.json`, JSON.stringify({ comments: remote.comments ?? {}, posts: 1 }));

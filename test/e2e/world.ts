@@ -654,6 +654,15 @@ export class FactoryWorld {
     });
   }
 
+  /** GitHub refuses every comment the factory posts (a known failure: nothing is created), until it accepts them again. */
+  async githubRefusesComments(refused = true) {
+    const { world } = await this.factory();
+    await world.update(state => {
+      if (refused) state.postFault = { status: 403, created: false };
+      else delete state.postFault;
+    });
+  }
+
   /** The developer asks for the Triage of the Ticket `name` (or of the Card): the Ticket source's triage label goes on it. */
   async developerRequestsTriage(name?: string) {
     if (this.tracker === 'jira') {

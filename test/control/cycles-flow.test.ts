@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, AdapterExecutionPorts, ListView } from '../../src/control/types.js';
-import { lambdaConfiguration, lambdaSandbox, applyLabel, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, applyLabel, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Cycle flow level: real Control (poller, cycle desk, dispatcher, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle, Workers
@@ -223,7 +223,7 @@ test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, t
   assert.deepEqual([status.works.open, status.works.cancelled, status.delivery.delivered, status.slots.held], [0, 1, 0, 0]);
   // GitHub was only read, but for the admission label leaving the issue: no comment, PR or branch change by the cancellation.
   assert.deepEqual(
-    [...new Set(h.github.calls.map(call => call.method))].filter(
+    [...new Set(withoutClaims(h.github.calls).map(call => call.method))].filter(
       method =>
         !['listCandidates', 'readTicket', 'readDependencyGraph', 'readInputs', 'readTicketComments', 'readTicketText', 'findPublication'].includes(method),
     ),
@@ -247,6 +247,8 @@ test('AC2/AC3/AC7 (flow): cancel during a command withdraws credentials first, t
   const successor = list.works.find(item => item.work_id === created.created)!;
   assert.deepEqual([successor.cycle, successor.predecessor], [2, work_id]);
   assert.notEqual(successor.execution?.request.branch, work.execution?.request.branch, 'own branch');
+  await h.until(async () => (remote.claims?.[3] ?? []).length === 2, 'the new cycle claims the Ticket');
+  assert.equal(remote.claims![3]!.length, 2, 'one Claim per Work: the cycle requested by `new` has its own');
 });
 
 test('review MED (flow): cancel BEFORE activation stops the own boot and releases the Slot only after confirmed cessation; no credential, no Builder', async t => {

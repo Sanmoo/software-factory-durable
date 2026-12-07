@@ -75,6 +75,11 @@ export const terms = {
   // The factory's Notice on the Ticket (its marker first) that names the operator as who resolves it.
   'Aviso para o operador': (comment: string) =>
     /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment) && comment.includes('Who resolves it: the operator of the Software Factory installation.'),
+  // The factory's Claim on the Ticket (its marker first): it works on the Ticket while the admission label is on it, and removing it takes it away.
+  Reivindicação: (comment: string) =>
+    /^<!-- software-factory:claim:[0-9a-f-]+ -->\n/.test(comment) &&
+    comment.includes('The Software Factory took this Ticket and works on it while it has the label `ready-for-agent`.') &&
+    comment.includes('To take it away from the Software Factory, remove the label.'),
   // Any Notice of the factory on the Ticket (its marker first).
   'Aviso da fábrica': (comment: string) => /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment),
   // The factory's Notice on the Ticket that tells why it was not admitted: the PR that claims it, with its link, and who resolves it.
@@ -590,6 +595,50 @@ Then('a CLI continua sem mostrar Trabalho', async function (this: FactoryWorld) 
     [],
     'a CLI mostra Trabalho',
   );
+});
+/** The Claims on the Ticket `name` (without a name, the scenario's only Ticket). */
+const claimsOf = async (world: FactoryWorld, name?: string) => (await world.ticketComments(name)).filter(terms.Reivindicação);
+/** The Works the CLI shows for the Ticket `name` (without a name, the scenario's only Ticket). */
+const cyclesOf = async (world: FactoryWorld, name?: string) => {
+  const number = world.ticketNumber(name);
+  return (await world.works()).filter(work => work.ticket.number === number);
+};
+const ticketGetsClaim = (world: FactoryWorld, name?: string) =>
+  world.until(
+    () => `o Ticket${name === undefined ? '' : ` "${name}"`} não recebeu um comentário com a Reivindicação`,
+    async () => ((await claimsOf(world, name)).length > 0 ? true : undefined),
+  );
+Given('o GitHub recusa os comentários da fábrica', function (this: FactoryWorld) {
+  return this.githubRefusesComments();
+});
+When('o GitHub volta a aceitar os comentários da fábrica', function (this: FactoryWorld) {
+  return this.githubRefusesComments(false);
+});
+Then('o Ticket recebe um comentário com a Reivindicação', function (this: FactoryWorld) {
+  return ticketGetsClaim(this);
+});
+Then('o Ticket {string} recebe um comentário com a Reivindicação', function (this: FactoryWorld, name: string) {
+  return ticketGetsClaim(this, name);
+});
+Then('o Ticket recebe uma Reivindicação para cada Trabalho', function (this: FactoryWorld) {
+  let last = { claims: 0, works: 0 };
+  return this.until(
+    () => `o Ticket não recebeu uma Reivindicação para cada Trabalho: ${JSON.stringify(last)}`,
+    async () => {
+      last = { claims: (await claimsOf(this)).length, works: (await cyclesOf(this)).length };
+      return last.works > 0 && last.claims === last.works ? true : undefined;
+    },
+  );
+});
+Then('o Ticket continua com uma Reivindicação para cada Trabalho', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const claims = (await claimsOf(this)).length;
+  const works = (await cyclesOf(this)).length;
+  assert.equal(claims, works, `o Ticket tem ${claims} Reivindicações para ${works} Trabalhos`);
+});
+Then('o Ticket continua sem Reivindicação', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual(await claimsOf(this), [], 'o Ticket recebeu uma Reivindicação');
 });
 Then('o Ticket {string} continua sem Aviso da fábrica', async function (this: FactoryWorld, name: string) {
   await this.fullCycle();

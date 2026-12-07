@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, SourceTriage, TicketSource, TriageCandidateView, TriageRequestsView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { transitionTriageRequest } from '../../src/control/durable/triage-requests.js';
-import { applyLabel, githubDoubles, manualClock, remoteIssue, removeLabel, scope, type Remote, type RemoteIssue } from './doubles.js';
+import { applyLabel, githubDoubles, manualClock, remoteIssue, removeLabel, scope, withoutClaims, type Remote, type RemoteIssue } from './doubles.js';
 import { card, jiraDoubles, jiraSource, relabel, type JiraRemote } from './jira-doubles.js';
 
 // Triage requests from `needs-triage` up to `queued`. Real Control + Pi Durable + SQLite; GitHub and Jira are
@@ -84,7 +84,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { g
 /** Every call that would write to a tracker (a comment, a label, a link) or that the doubles do not model. */
 const writes = (methods: string[]) => methods.filter(method => method.startsWith('unexpected:') || /post|publish|upsert|write|label(?!History)/i.test(method));
 const githubWrites = (h: Awaited<ReturnType<typeof harness>>) =>
-  writes(h.github.calls.map(call => call.method).filter(method => method !== 'readLabelHistory'));
+  // The Claim of an admitted Ticket is the admission's write, not the Triage's.
+  writes(
+    withoutClaims(h.github.calls)
+      .map(call => call.method)
+      .filter(method => method !== 'readLabelHistory'),
+  );
 const holds = (candidate: TriageCandidateView | undefined) => (candidate?.outcome === 'held' ? candidate.holds.map(hold => hold.code) : candidate?.outcome);
 const summary = (items: { state: string; ordinal: number; end: { code: string } | null }[]) =>
   items.map(item => [item.state, item.ordinal, item.end?.code ?? null]);

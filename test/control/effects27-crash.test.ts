@@ -8,7 +8,7 @@ import { untilHolds } from '../runner/budget.js';
 import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Ticket 27, REAL crash cuts at the controller's external effects (one representative scenario per mechanism; the variations are rule tests
@@ -102,7 +102,7 @@ test('AC5 lost ACK: the request the Builder preserved before the controller died
     [questionId, 'records-recovery', 'Which port should the service use?', 'Checked the docs.', execution.executionId],
     'same identity and complete content, never invented',
   );
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 1);
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
   assert.ok(work.impediments.some(item => item.code === 'QUESTION_PENDING' && item.questionId === questionId));
   // One answer is accepted; a second one never replaces it.
   const first = (await h.control.accept({
@@ -146,7 +146,7 @@ test('AC1/AC3/AC4 Question POST landed, controller killed before the result comm
     'the crash-left attempt was discovered, not resent',
   );
   assert.equal(question!.publication.comment!.commentId, persisted.comments![3]![0]!.commentId);
-  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length, 0, 'no second POST after the restart');
+  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 0, 'no second POST after the restart');
   assert.equal(remote.comments![3]!.length, 1, 'no duplicate comment');
   assert.deepEqual([work.execution!.end!.outcome, work.execution!.end!.questionId, question!.questionId], ['question', questionId, questionId]);
 });

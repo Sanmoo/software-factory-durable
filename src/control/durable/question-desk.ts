@@ -3,6 +3,7 @@ import { questionCommentBody, questionNeedsDiscovery, questionPublishAllowed } f
 import type { WorkRecord } from './admission.js';
 import { readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
+import { claimPending, recordClaimPublication } from './claims.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
 import { readRefusals, recordRefusalPublication } from './refusals.js';
 import type { Session } from './store.js';
@@ -13,9 +14,11 @@ type QuestionSearch = Awaited<ReturnType<IssueTracker['findQuestion']>> | undefi
 type ReplySearch = Awaited<ReturnType<NonNullable<IssueTracker['findReply']>>> | undefined;
 type PostResult = Awaited<ReturnType<IssueTracker['postComment']>> | undefined;
 type PublicationUpdate = Parameters<typeof recordPublication>[2];
-/** A reply or a Notice to publish: its publication and the operations on it. */
+/** A reply, a Notice or a Claim to publish: its publication and the operations on it. */
 type OwnComment = {
   publication: { state: string; failures: number };
+  /** Known failures after which it is no longer attempted (a Claim is attempted on each pass while its Work exists). */
+  maxFailures?: number;
   record(update: ReplyUpdate): Promise<string>;
   find?(): Promise<ReplySearch>;
   post(): Promise<PostResult>;
@@ -130,7 +133,8 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
       if (!comment.find) return; // no discovery composed: never republish blindly
       state = await comment.record(replyDiscoveryUpdate(await comment.find().catch(unexpected)));
     }
-    if (!(state === 'intended' || (state === 'failed' && comment.publication.failures < maxKnownFailures)) || deps.stopped()) return;
+    const maxFailures = comment.maxFailures ?? maxKnownFailures;
+    if (!(state === 'intended' || (state === 'failed' && comment.publication.failures < maxFailures)) || deps.stopped()) return;
     if ((await comment.record({ kind: 'begin' })) !== 'attempting') return;
     await comment.record(replyPublicationResult(await comment.post().catch(unexpected)));
   }
@@ -148,6 +152,26 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
           post: () => tracker.postComment(work.ticket, { kind: 'reply', replyId: id, body }, { effectId: publication.effectId, replyId: id }),
         });
       }
+    }
+  }
+
+  /**
+   * The Claim of each GitHub Work on its Ticket, recorded at admission: published once, withdrawn when no longer owed, and a failure does not
+   * stop the Work nor become an Impediment: it is attempted again on each pass.
+   */
+  async function publishClaims() {
+    for (const work of await deps.readWorks()) {
+      if (deps.stopped()) return;
+      const claim = work.claim;
+      if (!githubWork(work) || !claimPending(claim)) continue;
+      const { claimId, body, publication } = claim;
+      await publishOwn({
+        publication,
+        maxFailures: Infinity,
+        record: update => recordClaimPublication(session, work.work_id, update),
+        ...(tracker.findClaim ? { find: () => tracker.findClaim!(work.ticket, claimId) } : {}),
+        post: () => tracker.postComment(work.ticket, { kind: 'claim', claimId, body }, { effectId: publication.effectId, claimId }),
+      });
     }
   }
 
@@ -222,6 +246,7 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
     /** Publication then ingestion; persistence failures propagate (the owner fails), adapter failures stay observations. */
     cycle: () =>
       serial(async () => {
+        await publishClaims();
         await publishPending();
         await ingestAnswers();
         await publishReplies();

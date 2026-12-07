@@ -86,6 +86,59 @@ Funcionalidade: Admissão de Ticket (GitHub e Jira)
     E a CLI deixa de mostrar a admissão do Ticket "B" recusada
     E o Ticket "B" continua com um único Aviso da recusa
 
+  Cenário: O desenvolvedor autoriza o Ticket, e a fábrica o reivindica no Ticket
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então o Ticket recebe um comentário com a Reivindicação
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o Ticket continua com uma Reivindicação para cada Trabalho
+
+  Cenário: O Trabalho que espera a Dependência também reivindica o Ticket
+    Dado um Ticket "A" no GitHub
+    E um Ticket "B" no GitHub, com o Ticket "A" como Dependência
+    Quando o desenvolvedor marca o Ticket "B" como pronto para agente
+    Então a CLI mostra o Trabalho do Ticket "B" esperando a Dependência
+    E o Ticket "B" recebe um comentário com a Reivindicação
+
+  Cenário: O Ticket readmitido recebe uma Reivindicação nova
+    Dado um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket
+    Então o Ticket recebe uma Reivindicação para cada Trabalho
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então a CLI mostra dois Trabalhos para o Ticket, o novo em execução
+    E o Ticket recebe uma Reivindicação para cada Trabalho
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o novo Trabalho como Pronto para revisão humana
+    E o Ticket continua com uma Reivindicação para cada Trabalho
+
+  Cenário: A Reivindicação que o GitHub recusou é publicada depois, sem parar o Trabalho
+    Dado um Ticket no GitHub
+    E o GitHub recusa os comentários da fábrica
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o Ticket
+    E o Ticket continua sem Reivindicação
+    Quando o GitHub volta a aceitar os comentários da fábrica
+    Então o Ticket recebe um comentário com a Reivindicação
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o Ticket continua com uma Reivindicação para cada Trabalho
+
+  Cenário: A label tirada antes da publicação não deixa Reivindicação no Ticket
+    Dado um Ticket no GitHub
+    E o GitHub recusa os comentários da fábrica
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o Ticket
+    Quando o desenvolvedor tira a label do Ticket
+    Então a CLI mostra o Trabalho como Cancelado
+    Quando o GitHub volta a aceitar os comentários da fábrica
+    Então o Ticket continua sem Reivindicação
+
   Cenário: Um card do Jira vira um Trabalho
     Dado um repositório cuja Ticket source é um projeto do Jira
     E um card nesse projeto

@@ -654,16 +654,24 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   assert.equal(shown.work.pullRequest?.number, 4);
   assert.ok(shown.work.history.length > 0);
 
-  // The only GitHub writes: the Question comment, the Builder's push + draft PR, ONE controller ready conversion, ONE own-branch atomic deletion.
+  // The only GitHub writes: the Claim and the Question comments, the Builder's push + draft PR, ONE controller ready conversion, ONE own-branch
+  // atomic deletion.
   const trace = await world.trace();
   const writes = trace.filter(entry => entry.method !== 'GET' && !entry.endpoint.includes('access_tokens') && entry.endpoint !== '/installation/token');
   assert.deepEqual(
     writes.map(entry => entry.endpoint),
-    // The work in progress is pushed before the Question; the publication then only opens the pull request.
-    ['/repos/acme/project/git/refs', '/repos/acme/project/issues/3/comments', '/repos/acme/project/pulls', 'graphql', '/graphql'],
+    // The Claim is posted at admission; the work in progress is pushed before the Question; the publication then only opens the pull request.
+    [
+      '/repos/acme/project/issues/3/comments',
+      '/repos/acme/project/git/refs',
+      '/repos/acme/project/issues/3/comments',
+      '/repos/acme/project/pulls',
+      'graphql',
+      '/graphql',
+    ],
   );
-  assert.match(writes[3]!.body!, /markPullRequestReadyForReview/);
-  assert.match(writes[4]!.body!, /updateRefs/);
+  assert.match(writes[4]!.body!, /markPullRequestReadyForReview/);
+  assert.match(writes[5]!.body!, /updateRefs/);
   assert.doesNotMatch(JSON.stringify(trace), /merge"|\/merge|approve|addPullRequestReview/i, 'the Factory never merges or approves');
   const finalWorld = JSON.parse(
     JSON.stringify(

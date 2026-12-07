@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { noticeMarkerPrefix, questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
+import { claimMarkerPrefix, noticeMarkerPrefix, questionMarkerPrefix, replyMarkerPrefix, type GitHubScope } from '../contracts/index.js';
 import {
   InvalidGitHubObservation,
   UnverifiedGitHubAccess,
@@ -54,13 +54,22 @@ const maxCommentPages = 10;
 const questionMarker = (questionId: string) => `<!-- ${questionMarkerPrefix}${questionId} -->`;
 const replyMarker = (replyId: string) => `<!-- ${replyMarkerPrefix}${replyId} -->`;
 const noticeMarker = (noticeId: string) => `<!-- ${noticeMarkerPrefix}${noticeId} -->`;
-/** Each comment kind: its identity, whether the effect correlates to it, and its marker. */
+const claimMarker = (claimId: string) => `<!-- ${claimMarkerPrefix}${claimId} -->`;
+/**
+ * Each comment kind: its identity, whether the effect correlates to it, its marker and its write grant (a Notice and a Claim go under the
+ * Notice's; a Question and a reply under the Question's).
+ */
 function commentIdentity(comment: QuestionComment, effect: CommentEffect) {
+  const question = 'question-publish' as const;
+  const notice = 'notice-publish' as const;
   if (comment.kind === 'question')
-    return { id: comment.questionId, correlated: 'questionId' in effect && effect.questionId === comment.questionId, marker: questionMarker };
-  if (comment.kind === 'reply') return { id: comment.replyId, correlated: 'replyId' in effect && effect.replyId === comment.replyId, marker: replyMarker };
+    return { id: comment.questionId, correlated: 'questionId' in effect && effect.questionId === comment.questionId, marker: questionMarker, grant: question };
+  if (comment.kind === 'reply')
+    return { id: comment.replyId, correlated: 'replyId' in effect && effect.replyId === comment.replyId, marker: replyMarker, grant: question };
   if (comment.kind === 'notice')
-    return { id: comment.noticeId, correlated: 'noticeId' in effect && effect.noticeId === comment.noticeId, marker: noticeMarker };
+    return { id: comment.noticeId, correlated: 'noticeId' in effect && effect.noticeId === comment.noticeId, marker: noticeMarker, grant: notice };
+  if (comment.kind === 'claim')
+    return { id: comment.claimId, correlated: 'claimId' in effect && effect.claimId === comment.claimId, marker: claimMarker, grant: notice };
   return null;
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -385,6 +394,7 @@ export function createIssueTracker(options: {
     },
     findReply: (ticket, replyId) => findMarked(ticket, replyId, replyMarker(replyId), 'INVALID_REPLY_ID'),
     findNotice: (ticket, noticeId) => findMarked(ticket, noticeId, noticeMarker(noticeId), 'INVALID_NOTICE_ID'),
+    findClaim: (ticket, claimId) => findMarked(ticket, claimId, claimMarker(claimId), 'INVALID_CLAIM_ID'),
     async postComment(ticket, comment, effect) {
       const scope = executableScope(ticket);
       const observedAt = new Date().toISOString();
@@ -394,18 +404,12 @@ export function createIssueTracker(options: {
         !identity ||
         !uuid.test(identity.id) ||
         !identity.correlated ||
-        [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix].some(prefix => comment.body.includes(prefix))
+        [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix, claimMarkerPrefix].some(prefix => comment.body.includes(prefix))
       ) {
         return { kind: 'failed', observedAt, code: 'INVALID_QUESTION_COMMENT', nextStep: 'Rejected locally; nothing was sent.' };
       }
       const marker = identity.marker(identity.id);
-      // A Notice goes under its own write grant; a Question and a reply under the Question's.
-      const written = await options.github.comment(
-        scope,
-        ticket.number,
-        `${marker}\n${comment.body}`,
-        comment.kind === 'notice' ? 'notice-publish' : 'question-publish',
-      );
+      const written = await options.github.comment(scope, ticket.number, `${marker}\n${comment.body}`, identity.grant);
       const revocation = written.revocation;
       if (!written.ok)
         return written.outcome === 'unknown'

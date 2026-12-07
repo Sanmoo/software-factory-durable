@@ -116,21 +116,24 @@ test('the production access admits one durable Work per eligible Ticket across r
   await running.stop();
 
   const trace = await world.trace();
-  // Admission reads. Its one write is the Notice that tells the refused Ticket why, on that Ticket, once however many rounds read it.
-  const notices = trace.filter(entry => entry.method === 'POST' && /\/issues\/\d+\/comments$/.test(entry.endpoint));
+  // Admission reads. Its writes are the Notice that tells the refused Ticket why, on that Ticket, once however many rounds read it, and the
+  // Claim of each admitted Ticket, once per Work.
+  const comments = trace.filter(entry => entry.method === 'POST' && /\/issues\/\d+\/comments$/.test(entry.endpoint));
+  const notices = comments.filter(entry => entry.body!.startsWith('<!-- software-factory:notice:'));
+  const claims = comments.filter(entry => entry.body!.startsWith('<!-- software-factory:claim:'));
   assert.deepEqual(
-    notices.map(entry => entry.endpoint),
-    ['/repos/acme/project/issues/2/comments'],
+    [notices.map(entry => entry.endpoint), claims.map(entry => entry.endpoint).sort(), comments.length],
+    [['/repos/acme/project/issues/2/comments'], ['/repos/acme/project/issues/1/comments', '/repos/acme/project/issues/2/comments'], 3],
   );
   assert.match(notices[0]!.body!, /Software Factory notice[\s\S]*pull request #20 \(open\): https:\/\/github\.com\/acme\/project\/pull\/20/);
-  const reads = trace.filter(entry => !notices.includes(entry));
+  const reads = trace.filter(entry => !comments.includes(entry));
   assert.ok(reads.filter(entry => entry.credential === 'installation' && entry.endpoint !== '/installation/token').every(entry => entry.method === 'GET'));
   assert.ok(reads.filter(entry => entry.method === 'POST').every(entry => entry.endpoint === '/app/installations/2/access_tokens'));
   const writeGrants = trace.filter(entry => entry.method === 'POST' && Object.values(entry.permissions ?? {}).includes('write'));
   assert.deepEqual(
-    writeGrants.map(entry => [entry.permissions, entry.sequence]),
-    [[{ metadata: 'read', issues: 'write' }, notices[0]!.grant]],
-    "the only grant that writes is the Notice's; polling grants are read-only",
+    writeGrants.map(entry => [entry.permissions, entry.sequence]).sort(),
+    comments.map(entry => [{ metadata: 'read', issues: 'write' }, entry.grant]).sort(),
+    "the only grants that write are the Notice's and the Claims'; polling grants are read-only",
   );
   assert.ok(
     trace.some(entry => entry.method === 'DELETE' && entry.endpoint === '/installation/token' && entry.grant === notices[0]!.grant),
@@ -138,7 +141,8 @@ test('the production access admits one durable Work per eligible Ticket across r
   );
   assert.ok(!trace.some(entry => /\/(labels|assignees|projects)\b/.test(entry.endpoint.split('?')[0]!)));
   assert.ok(
-    trace.filter(entry => entry.method === 'POST').length <= 10,
+    // Each Claim takes its own single-use write grant: neither counts.
+    trace.filter(entry => entry.method === 'POST' && !claims.some(claim => claim === entry || claim.grant === entry.sequence)).length <= 10,
     'grants are reused across polls of one owner (tracker, repository, association, dependency and environment reads per owner)',
   );
   // The environment declaration is read at the base tip commit, never at a moving branch name.

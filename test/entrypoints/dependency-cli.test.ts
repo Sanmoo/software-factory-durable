@@ -137,10 +137,15 @@ test(
     owner.child.kill('SIGTERM');
     assert.equal((await owner.result).code, 0);
 
-    const trace = await world.trace();
+    // The Claim of each admitted Work is the admission's own write, with its own grant: everything else only reads.
+    const traced = await world.trace();
+    const claimGrants = new Set(
+      traced.filter(entry => entry.method === 'POST' && entry.body?.startsWith('<!-- software-factory:claim:')).map(entry => entry.grant),
+    );
+    const trace = traced.filter(entry => !claimGrants.has(entry.grant) && !claimGrants.has(entry.sequence));
     assert.ok(
       trace.filter(entry => entry.credential === 'installation').every(entry => entry.method === 'GET'),
-      'no issue, relation, label or comment is created',
+      'no issue, relation, label or comment is created besides the Claims',
     );
     assert.ok(!trace.some(entry => /installations\/6|other\/lib|repositories\/5/.test(entry.endpoint)), 'unconfigured repository never read');
     const grants = trace
