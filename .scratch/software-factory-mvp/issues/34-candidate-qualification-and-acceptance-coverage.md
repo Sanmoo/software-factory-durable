@@ -30,8 +30,8 @@ Publicação é planejamento aprovado, não autorização de construção, uso d
 ## Answer
 
 Resolvido em 2026-11-16 como qualificação documental do candidato `integration/software-factory-mvp` @ `b30e2bd` (tickets 01–33, 36–40;
-29 integrado em `0d343d6`; 41 como capacidade extra fora da spec). Matriz mantida honesta, até #542, por
-um teste de arquitetura (V-01–V-17 e os 31 RF/RNF/CA do plano, níveis por cenário, rastreio requisito↔cenário,
+29 integrado em `0d343d6`; 41 como capacidade extra fora da spec). Matriz mantida honesta por
+um teste de arquitetura, removido com o registro (V-01–V-17 e os 31 RF/RNF/CA do plano, níveis por cenário, rastreio requisito↔cenário,
 estados permitidos, evidência existente e nível real exigido para aprovar, agregados pelo pior estado, gate e encaminhamento para cada
 obrigação aberta).
 
