@@ -42,6 +42,18 @@ function reviews(execution: Execution): Html {
   )}`;
 }
 
+/** #636: the gates the Builder declared, for the human review; nothing before the verification, and an explicit line when none was declared. */
+function gates(execution: Execution): Html | null {
+  if (!execution.gates) return null;
+  if (!execution.gates.length) return html`<p>Gates declarados: nenhum gate declarado</p>`;
+  return html`<p>
+    Gates declarados:
+    ${execution.gates.map(
+      (gate, index) => html`${index ? ' · ' : ''}<code>${gate.id}</code> ${gate.outcome}${gate.reason === null ? '' : html` (${gate.reason})`}`,
+    )}
+  </p>`;
+}
+
 function entry(base: string, execution: Execution, usage: WorkUsage | undefined, logs: LogsView | undefined): Html {
   const captures = logs?.captures.filter(capture => capture.executionId === execution.executionId) ?? [];
   return html`<li>
@@ -52,7 +64,7 @@ function entry(base: string, execution: Execution, usage: WorkUsage | undefined,
         <span class="chip">${execution.state}</span> resultado ${execution.outcome ?? '—'} · duração ${duration(execution)} · tokens ${tokens(execution, usage)}
         · boot ${boot(execution, usage)}
       </p>
-      ${reviews(execution)}
+      ${reviews(execution)} ${gates(execution)}
       <p>
         ${captures.map(
           capture =>
@@ -107,6 +119,7 @@ const placed = new Set([
   'chain.phase.code',
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
   ...['round', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
+  ...['id', 'outcome', 'reason'].map(path => `${executionPath}gates.*.${path}`),
   ...['questionId', 'state', 'publication.state', 'publication.comment.url', 'content.question'].map(path => `questions.*.${path}`),
   ...['history', 'previousExecutions', 'questions', 'nextSteps'].map(path => `omitted.${path}`),
 ]);

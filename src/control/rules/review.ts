@@ -577,8 +577,8 @@ const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundV
   rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
 /**
  * Pure end-of-Execution verification (spec §6.4/§9.3): presence and correlation of the two current opinions, the treatment of every
- * finding, the gates and the waivers, over the FINAL captured content. Control never interprets the documents or certifies the sources;
- * absence of evidence is never success; a human waiver never satisfies a GitHub required check.
+ * finding, the declared gates and the waivers, over the FINAL captured content. Control never interprets the documents or certifies the
+ * sources; absence of evidence is never success; a human waiver never satisfies a GitHub required check. Declaring no gate is allowed (#636).
  */
 export function verifyExecution(input: {
   at: string;
@@ -657,11 +657,12 @@ export function verifyExecution(input: {
         reasons.push(`TREATMENT_UNKNOWN_FINDING:${item.round}/${item.role}/${item.findingId}`);
     }
   // Gates: the latest declaration, bound to the content it was captured with; only a passed and current real result satisfies a gate.
+  // No declared gate is no reason (#636): the project's own quality gate (CI, PR checks) and the human review of the PR own quality, and
+  // the empty list stays visible as "no gate declared".
   const declaring = [...rounds].reverse().find(item => (item.declarations?.gates.length ?? 0) > 0);
   const boundContent = declaring?.handoff.summary?.content?.sha256 ?? null;
   const bound = boundContent !== null && boundContent === finalContent;
-  if (!declaring) reasons.push('GATES_NOT_DECLARED');
-  else if (!bound) reasons.push('GATES_NOT_BOUND_TO_FINAL_CONTENT');
+  if (declaring && !bound) reasons.push('GATES_NOT_BOUND_TO_FINAL_CONTENT');
   const gates = (declaring?.declarations?.gates ?? []).map(gate => {
     if (gate.outcome === 'passed' && !gate.current) reasons.push(`GATE_NOT_CURRENT:${gate.id}`);
     else if (gate.outcome === 'failed') reasons.push(`GATE_FAILED:${gate.id}`);

@@ -82,7 +82,7 @@ function basisExecution(executionId: string, overrides: Record<string, unknown> 
     start: { receiptId: 'r', confirmedAt: at },
     end: { at, outcome: 'completed', code: null, cessation: 'confirmed' },
     held: null,
-    review: { rounds: [{ round: 1, attempt: 1, state: 'delivered', reviewers: {}, conclusion: 'clean' }], verification: { status: 'verified' } },
+    review: { rounds: [{ round: 1, attempt: 1, state: 'delivered', reviewers: {}, conclusion: 'clean' }], verification: { status: 'verified', gates: [] } },
     ...overrides,
   } as unknown as ExecutionView;
 }
@@ -594,7 +594,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', override: { request_id: 'o-1', at, operator: 'op', extra: 'x' } },
     blockedStart: { code: 'START_REFUSED', detail: 'd', retry: { request_id: 'r-1', at, remedy: 'rebuild', extra: 'x' } },
     review: {
-      verification: { status: 'refused' },
+      verification: { status: 'refused', gates: [] },
       rounds: [
         {
           round: 1,
@@ -649,6 +649,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
       duration: 'measured',
       verification: 'refused',
       treatments: [],
+      gates: [],
       recoveries: 2,
       mcp: { active: null, calls: {} },
       blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'overridden', override: { request_id: 'o-1', at, operator: 'op' } },
@@ -725,6 +726,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
     duration: 'not-started',
     verification: null,
     treatments: [],
+    gates: null,
     recoveries: 0,
     mcp: { active: ['erros', 'traces'], calls: { fonte: 2 } },
     blockedRequest: { reference: 'ref', code: 'REQUEST_LOST', state: 'blocking', override: null },
@@ -765,7 +767,7 @@ test('a chained Execution lists each finding of its verification with its treatm
     { round: 2, role: 'standards', findingId: 'H2', outcome: 'missing', basis: 'rule', summary: 's', justification: null, divergences: [] },
     { round: 1, role: 'spec', findingId: 'S2', outcome: 'missing' },
   ];
-  const execution = basisExecution('e-1', { review: { rounds: [], verification: { status: 'not-verified', treatments } } });
+  const execution = basisExecution('e-1', { review: { rounds: [], verification: { status: 'not-verified', gates: [], treatments } } });
   const chain = chainOf(work({ execution }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
   assert.deepEqual(chain.executions[0]!.treatments, [
     { ...treatments[0], unknown: [] },
@@ -785,6 +787,43 @@ test('a chained Execution lists each finding of its verification with its treatm
   ]);
   const compacted = compactWork({ ...work({ execution }), dispatch: null, limits: null } as unknown as WorkView);
   assert.deepEqual(compacted.execution!.review!.verification!.treatments, [], 'the compacted Work leaves them to the chain');
+});
+
+test('a chained Execution shows its declared gates with result and reason, an empty list when none was declared, nothing before its verification (#636)', () => {
+  const chained = (review: unknown) =>
+    chainOf(work({ execution: basisExecution('e-1', { review }) }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null }).executions[0]!
+      .gates;
+  const round = (number: number, gates: { id: string; outcome: string; reason: string | null }[]) => ({
+    round: number,
+    attempt: 1,
+    conclusion: 'clean',
+    reviewers: {},
+    declarations: { treatments: [], gates },
+  });
+  assert.deepEqual(chained({ rounds: [round(1, [])], verification: { status: 'verified', reasons: [], gates: [] } }), [], 'no gate declared');
+  assert.equal(chained({ rounds: [round(1, [])] }), null, 'not verified yet: nothing to say about gates');
+  const declared = {
+    rounds: [
+      round(1, [{ id: 'old', outcome: 'passed', reason: null }]),
+      round(2, [
+        { id: 'test', outcome: 'passed', reason: null },
+        { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
+      ]),
+      round(3, []),
+    ],
+    verification: {
+      status: 'verified',
+      reasons: [],
+      gates: [
+        { id: 'test', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null },
+        { id: 'bench', outcome: 'waived', current: false, boundToFinalContent: true, requiredCheck: null },
+      ],
+    },
+  };
+  assert.deepEqual(chained(declared), [
+    { id: 'test', outcome: 'passed', reason: null },
+    { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
+  ]);
 });
 
 test('the chain of a Jira Work correlates its questions, sessions, models, evidence and every side dimension with its freshness', () => {
@@ -1509,7 +1548,7 @@ test('a compacted Work keeps the current Execution without rounds, the last disc
       },
     },
   );
-  assert.deepEqual(compacted.execution, { ...basisExecution('e-1'), review: { rounds: [], verification: { status: 'verified', treatments: [] } } });
+  assert.deepEqual(compacted.execution, { ...basisExecution('e-1'), review: { rounds: [], verification: { status: 'verified', gates: [], treatments: [] } } });
   const bare = { ...work({ execution: basisExecution('e-1', { review: undefined }) }), dispatch: null, limits: null } as unknown as WorkView;
   const compactBare = compactWork(bare);
   assert.equal(compactBare.execution, bare.execution);

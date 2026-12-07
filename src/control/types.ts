@@ -2981,6 +2981,11 @@ export type ChainExecutionView = {
   verification: string | null;
   /** Each finding of the Execution's verification with what the Builder declared about it (`missing`: no treatment declared). */
   treatments: ChainTreatmentView[];
+  /**
+   * #636: the gates the Builder declared, as the verification evaluated them, with the reason it gave (what was not run or waived and
+   * why): information for the human review, never a condition to publish. Empty = no gate declared; null = no verification yet.
+   */
+  gates: { id: string; outcome: string; reason: string | null }[] | null;
   recoveries: number;
   /** As in a Triage attempt: `active`, the Profiles of the Execution (null: none); `calls`, per MCP server (a Profile with no call was not used). */
   mcp: { active: string[] | null; calls: Record<string, number> };

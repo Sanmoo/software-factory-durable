@@ -21,6 +21,7 @@ const execution = (executionId: string, extra: object) => ({
   charge: null,
   duration: 'measured',
   verification: null,
+  gates: null,
   recoveries: 0,
   reviews: [],
   ...extra,
@@ -63,6 +64,11 @@ const show = {
     lastActivity: null,
     executions: [
       execution('e-1', {
+        verification: 'verified',
+        gates: [
+          { id: 'test', outcome: 'passed', reason: null },
+          { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
+        ],
         reviews: [
           {
             round: 1,
@@ -233,6 +239,17 @@ test('each Execution has its adapter, state, result, duration, reviews, tokens, 
     assert.ok(second.includes(shown), shown);
   for (const link of ['href="/works/w-1/history"', 'href="/works/w-1/logs"', 'href="/works/w-1/usage"']) assert.ok(text.includes(link), link);
   assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');
+});
+
+test('each verified Execution shows its declared gates with result and reason, or that no gate was declared (#636)', async () => {
+  const { text } = await rendered('/works/w-1', { show });
+  const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
+  assert.match(first, /Gates declarados:\s*<code>test<\/code> passed · <code>bench<\/code> waived \(no GPU in the guest\)/);
+  assert.ok(!second.includes('Gates declarados'), 'an Execution not verified yet says nothing about gates');
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const none = { ...work, chain: { ...work.chain, executions: [execution('e-1', { verification: 'verified', gates: [] })] } };
+  const undeclared = (await rendered('/works/w-1', { show: none })).text;
+  assert.ok(undeclared.includes('nenhum gate declarado'), 'the absence of declared gates is visible');
 });
 
 test('without usage the tokens and the boot time are unavailable, never zero', async () => {
