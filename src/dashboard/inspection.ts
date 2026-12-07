@@ -1,3 +1,4 @@
+import type { WorkView } from '../control/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { html, type Html } from './html.js';
 
@@ -72,3 +73,7 @@ export function otherAnswer(response: Envelope): Html {
 }
 
 export const limitations = (items: string[]) => html`<footer>${items.map(item => html`<p class="note">${item}</p>`)}</footer>`;
+
+/** The Claim the factory could not publish on the Ticket, with its code and the operator as owner. */
+export const unpublishedClaim = (claim: NonNullable<WorkView['unpublishedClaim']>): Html =>
+  html`Reivindicação não publicada <b>${claim.code}</b> · dono <b>operador</b>`;

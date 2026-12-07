@@ -115,14 +115,21 @@ Funcionalidade: Admissão de Ticket (GitHub e Jira)
     Então a CLI mostra o novo Trabalho como Pronto para revisão humana
     E o Ticket continua com uma Reivindicação para cada Trabalho
 
-  Cenário: A Reivindicação que o GitHub recusou é publicada depois, sem parar o Trabalho
+  Cenário: A Reivindicação que o GitHub recusou aparece para o operador e é publicada depois, sem parar o Trabalho
     Dado um Ticket no GitHub
     E o GitHub recusa os comentários da fábrica
     Quando o desenvolvedor marca o Ticket como pronto para agente
     Então a CLI mostra um Trabalho em execução para o Ticket
+    E a CLI mostra o Trabalho com a Reivindicação não publicada, com o código da recusa do GitHub e o operador como dono
     E o Ticket continua sem Reivindicação
+    Quando o operador abre o Painel
+    Então o Painel mostra a Reivindicação não publicada no Trabalho, com o código da recusa do GitHub e o operador como dono
+    Quando o operador abre o Trabalho no Painel
+    Então o Painel mostra a Reivindicação não publicada no Trabalho, com o código da recusa do GitHub e o operador como dono
     Quando o GitHub volta a aceitar os comentários da fábrica
     Então o Ticket recebe um comentário com a Reivindicação
+    E a CLI deixa de mostrar a Reivindicação não publicada
+    E o Painel deixa de mostrar a Reivindicação não publicada
     Quando o Builder entrega uma proposta
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho

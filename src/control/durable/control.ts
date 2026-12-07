@@ -100,6 +100,7 @@ import { defaultRetentionDays, retentionProtections, type PlanFacts } from '../r
 import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
 import { queueOrder } from '../rules/repair.js';
+import { unpublishedClaim } from '../rules/claims.js';
 import { chainOf, compactWork, executionsOf, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
 import { inspectHistory, inspectLog, inspectLogs, inspectUsage, viewBudgetBytes } from './inspection.js';
 
@@ -750,6 +751,7 @@ export async function openControl(input: {
         ...quotaWaitView(reasons, quota),
       },
       limits: limitsOf(work, impediments),
+      unpublishedClaim: unpublishedClaim(work.claim),
     };
   };
   // Presentation of limits/reservations/consumption, timeout, duration (live monotonic when THIS process runs it) and the action required.

@@ -85,6 +85,11 @@ export const terms = {
     /^\[Software Factory · Reivindicação [^\]]+\]\n/.test(comment) &&
     comment.includes('The Software Factory took this Ticket and works on it while it has the label `factory-ready`.') &&
     comment.includes('To take it away from the Software Factory, remove the label.'),
+  // The Claim the factory could not publish, as the operator's to resolve, with the code of the failure (the GitHub that refuses the
+  // factory's comments answers 403: access denied).
+  'Reivindicação não publicada': (work: ListedWork) => work.unpublishedClaim?.owner === 'operator' && work.unpublishedClaim.code === 'GITHUB_ACCESS_DENIED',
+  // The same on the Painel, on the list of Works or on the page of the Work.
+  'Reivindicação não publicada no Painel': (page: string) => page.includes('Reivindicação não publicada <b>GITHUB_ACCESS_DENIED</b> · dono <b>operador</b>'),
   // Any Notice of the factory on the Ticket (its marker first).
   'Aviso da fábrica': (comment: string) => /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment),
   // The factory's Notice on the Ticket that tells why it was not admitted: the PR that claims it, with its link, and who resolves it.
@@ -651,6 +656,19 @@ Then('o Ticket/card continua com uma Reivindicação para cada Trabalho', async 
   const works = (await cyclesOf(this)).length;
   assert.equal(claims, works, `o Ticket tem ${claims} Reivindicações para ${works} Trabalhos`);
 });
+Then('a CLI mostra o Trabalho com a Reivindicação não publicada, com o código da recusa do GitHub e o operador como dono', function (this: FactoryWorld) {
+  return shown(this, 'com a Reivindicação não publicada', terms['Reivindicação não publicada']);
+});
+Then('a CLI deixa de mostrar a Reivindicação não publicada', function (this: FactoryWorld) {
+  let last: ListedWork['unpublishedClaim'][] = [];
+  return this.until(
+    () => `a CLI continua mostrando a Reivindicação não publicada: ${JSON.stringify(last)}`,
+    async () => {
+      last = (await this.works()).map(work => work.unpublishedClaim);
+      return last.length > 0 && last.every(claim => !claim) ? true : undefined;
+    },
+  );
+});
 Then('o Ticket/card continua sem Reivindicação', async function (this: FactoryWorld) {
   await this.fullCycle();
   assert.deepEqual(await claimsOf(this), [], 'o Ticket recebeu uma Reivindicação');
@@ -1072,6 +1090,14 @@ Then('o Painel pede a credencial e não mostra nenhum Trabalho', async function 
   assert.equal(response.status, 401, `o Painel respondeu ${response.status} sem a credencial`);
   assert.match(response.headers.get('www-authenticate') ?? '', /^Basic /, 'o Painel não pede a credencial');
   assert.ok(!body.includes('acme/project#3'), `o Painel mostrou o Ticket do Trabalho sem a credencial: ${body}`);
+});
+Then('o Painel mostra a Reivindicação não publicada no Trabalho, com o código da recusa do GitHub e o operador como dono', function (this: FactoryWorld) {
+  return onPage(this, 'o Painel não mostra a Reivindicação não publicada no Trabalho', page =>
+    terms['Reivindicação não publicada no Painel'](page) ? true : undefined,
+  );
+});
+Then('o Painel deixa de mostrar a Reivindicação não publicada', function (this: FactoryWorld) {
+  return onPage(this, 'o Painel continua mostrando a Reivindicação não publicada', page => (page.includes('Reivindicação não publicada') ? undefined : true));
 });
 Then('o Painel mostra {string}', function (this: FactoryWorld, text: string) {
   return onPage(this, `o aviso do Painel não mostra "${text}"`, page => (freshness(page).includes(text) ? true : undefined));

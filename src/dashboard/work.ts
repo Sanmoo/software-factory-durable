@@ -2,7 +2,7 @@ import type { LogsView, ShowView, UsageView } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { decoded, otherAnswer, readable, view, workPath } from './inspection.js';
+import { decoded, otherAnswer, readable, unpublishedClaim, view, workPath } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type WorkShow = Extract<ShowView, { kind: 'work' }>;
@@ -94,7 +94,7 @@ const reviewPath = `${executionPath}reviews.*.`;
 const placed = new Set([
   'kind',
   'work.history',
-  ...['work_id', 'cycle', 'admittedAt', 'repository.repository'].map(path => `work.${path}`),
+  ...['work_id', 'cycle', 'admittedAt', 'repository.repository', 'unpublishedClaim.code', 'unpublishedClaim.nextStep'].map(path => `work.${path}`),
   'chain.ticket.url',
   'chain.phase.code',
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
@@ -116,6 +116,7 @@ function detail(base: string, show: WorkShow, usage: UsageView | undefined, logs
             <dd><b>${dimension.value}</b> <small>${dimension.note}</small></dd>`,
       )}
     </dl>
+    ${work.unpublishedClaim ? html`<p class="note warn">${unpublishedClaim(work.unpublishedClaim)} <small>${work.unpublishedClaim.nextStep}</small></p>` : null}
     ${omitted(base, show.omitted)}
     <ol>
       <li><time>${work.admittedAt}</time> Admitido · ${work.repository.repository} ciclo ${work.cycle}</li>

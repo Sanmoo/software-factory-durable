@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claimBody, claimOwed, type ClaimFacts } from '../../src/control/rules/claims.js';
+import { claimBody, claimOwed, unpublishedClaim, type ClaimFacts } from '../../src/control/rules/claims.js';
+import type { WorkClaim } from '../../src/control/types.js';
 
 const at = '2026-12-06T10:00:00.000Z';
 const github = (facts: Partial<ClaimFacts> = {}): ClaimFacts => ({
@@ -54,4 +55,34 @@ test('the Claim is withdrawn once a read found the Ticket without its label, or 
     cancellation: { request_id: 'r', requestedAt: at, state: 'stopping', ceasedAt: null, executionId: null, nextStep: '' },
   });
   assert.equal(claimOwed(cancelling), false);
+});
+
+const claim = (publication: Partial<WorkClaim['publication']>): WorkClaim => ({
+  claimId: 'c-1',
+  body: 'b',
+  recordedAt: at,
+  publication: { effectId: 'e-1', state: 'intended', failures: 0, comment: null, code: null, updatedAt: at, ...publication },
+});
+
+test('a Claim that failed to publish is shown as unpublished, with its code and the operator as owner', () => {
+  const shown = unpublishedClaim(claim({ state: 'failed', failures: 2, code: 'GITHUB_ACCESS_DENIED' }));
+  assert.deepEqual({ ...shown, nextStep: undefined }, { code: 'GITHUB_ACCESS_DENIED', owner: 'operator', failures: 2, nextStep: undefined });
+  assert.match(shown!.nextStep, /GITHUB_ACCESS_DENIED/);
+});
+
+test('a failed Claim whose tracker does not count failures (Jira) is shown as unpublished', () => {
+  assert.equal(unpublishedClaim(claim({ state: 'failed', failures: 0, code: 'JIRA_FORBIDDEN' }))?.code, 'JIRA_FORBIDDEN');
+});
+
+test('a Claim retried after a failure stays unpublished until it is published', () => {
+  assert.equal(unpublishedClaim(claim({ state: 'attempting', failures: 1, code: 'GITHUB_ACCESS_DENIED' }))?.code, 'GITHUB_ACCESS_DENIED');
+  assert.equal(unpublishedClaim(claim({ state: 'published', failures: 1, comment: { commentId: 1, url: 'u' } })), null);
+  assert.equal(unpublishedClaim(claim({ state: 'withdrawn', failures: 1, code: 'GITHUB_ACCESS_DENIED' })), null);
+});
+
+test('a Claim not yet attempted, or none at all, is not shown as unpublished', () => {
+  assert.equal(unpublishedClaim(claim({})), null);
+  assert.equal(unpublishedClaim(claim({ state: 'attempting' })), null);
+  assert.equal(unpublishedClaim(undefined), null);
+  assert.equal(unpublishedClaim(null), null);
 });

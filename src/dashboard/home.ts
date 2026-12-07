@@ -2,7 +2,7 @@ import type { ListView } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
-import { otherAnswer, workPath } from './inspection.js';
+import { otherAnswer, unpublishedClaim, workPath } from './inspection.js';
 import type { Screen } from './screen.js';
 
 type ListWork = ListView['works'][number];
@@ -39,6 +39,7 @@ function row(work: ListWork): Html {
     ${dimensions(work, work.phase)
       .filter(dimension => !dimension.neutral)
       .map(dimension => html` · ${dimension.name} <b>${dimension.value}</b>`)}
+    ${work.unpublishedClaim ? html` · ${unpublishedClaim(work.unpublishedClaim)}` : null}
   </li>`;
 }
 
