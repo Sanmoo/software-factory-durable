@@ -85,7 +85,7 @@ async function recordWorkImage(root: string, record: WorkImage) {
   await rename(temporary, path);
 }
 
-async function writeRecord(path: string, value: unknown) {
+export async function writeRecord(path: string, value: unknown) {
   await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
@@ -104,11 +104,13 @@ const verificationSchema = z.strictObject({
   imageDigest: z.string().nullable(),
   bases: z.array(z.strictObject({ reference: z.string(), digest: z.string() })),
 });
-type Verification = z.infer<typeof verificationSchema>;
-const verificationPath = async (root: string, key: string) => join(await realpath(root), 'lambda', 'images', key, 'verification.json');
-async function readVerification(root: string, key: string): Promise<Verification | null> {
+export type Verification = z.infer<typeof verificationSchema>;
+/** `adapter`: the directory of the adapter whose images the key names. */
+export const verificationPath = async (root: string, key: string, adapter = 'lambda') =>
+  join(await realpath(root), adapter, 'images', key, 'verification.json');
+export async function readVerification(root: string, key: string, adapter = 'lambda'): Promise<Verification | null> {
   try {
-    return verificationSchema.parse(JSON.parse(await readFile(await verificationPath(root, key), 'utf8')));
+    return verificationSchema.parse(JSON.parse(await readFile(await verificationPath(root, key, adapter), 'utf8')));
   } catch {
     // Absent or unreadable: the image is verified again (a verification only reads the image, it changes nothing).
     return null;
@@ -147,7 +149,7 @@ export function builtDigests(lines: readonly string[]): { imageDigest: string | 
 }
 
 /** Every item of a report that is not `ok`, in one line: `missing: git, sshd; outdated: gh 1.9.0 < 2.0.0; failed: dockerd-starts`. */
-function unmetItems(items: Verification['items']): string {
+export function unmetItems(items: Verification['items']): string {
   const groups = new Map<string, string[]>();
   for (const item of items.filter(entry => entry.status !== 'ok'))
     groups.set(item.status, [
@@ -160,7 +162,7 @@ function unmetItems(items: Verification['items']): string {
 /** A verification boot: start, report and end, all bounded; the MicroVM ends at `maximumDurationSeconds` whatever happens to this host. */
 const verificationWaits = Object.freeze({ maximumDurationSeconds: 600, reportSeconds: 300, intervalSeconds: 5 });
 
-const causeLimit = 400;
+export const causeLimit = 400;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
@@ -188,9 +190,9 @@ export function buildFailureCause(lines: readonly string[]): string | null {
 
 const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.action, failure.detail].filter(Boolean).join(' ');
 
-type CheckedDeclaration = Extract<FactoryDirectoryContext, { ok: true }>;
+export type CheckedDeclaration = Extract<FactoryDirectoryContext, { ok: true }>;
 /** The pinned `.factory/` directory re-checked before anything is built from it, and its identity; anything else is refused with the cause. */
-function checkDeclaration(environment: EnvironmentRequest): { valid: true; checked: CheckedDeclaration } | { valid: false; refusal: PrepareResult } {
+export function checkDeclaration(environment: EnvironmentRequest): { valid: true; checked: CheckedDeclaration } | { valid: false; refusal: PrepareResult } {
   const refuse = (detail: string) => ({ valid: false as const, refusal: { status: 'failure' as const, code: 'ENVIRONMENT_DECLARATION_INVALID', detail } });
   const context = readFactoryDirectory(environment);
   if (!context.ok)
@@ -538,7 +540,7 @@ async function askDoctor(
   return { waiting: read.status === 'pending' ? 'the doctor is still running' : ('detail' in read && read.detail) || read.status };
 }
 
-function parseReport(text: string): Pick<Verification, 'contract' | 'items'> | null {
+export function parseReport(text: string): Pick<Verification, 'contract' | 'items'> | null {
   let parsed: z.infer<typeof doctorReportSchema>;
   try {
     parsed = doctorReportSchema.parse(JSON.parse(text));
@@ -562,7 +564,11 @@ async function failureCause(service: LambdaService, image: LambdaImage): Promise
   return cause ? `MicroVM image build failed: ${cause}` : `MicroVM image build failed: ${reason} The build log ${logGroup} names no failing step.`;
 }
 
-const identityOf = (record: WorkImage, reused: boolean): EnvironmentBaseIdentity => ({
+/** The environment base a Work's image record gives Control (the same for every adapter's record). */
+export const identityOf = (
+  record: Pick<WorkImage, 'key' | 'declarationSha256' | 'artifactSha256' | 'packages' | 'images' | 'imageDigest'>,
+  reused: boolean,
+): EnvironmentBaseIdentity => ({
   base: record.key,
   declarationSha256: record.declarationSha256,
   manifestSha256: record.artifactSha256,

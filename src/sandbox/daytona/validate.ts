@@ -12,7 +12,7 @@ const describe = (failure: DaytonaServiceFailure) => (failure.detail ? ` (${fail
  * The key in `apiKeyFile`, read only from a private regular file of this account under a private `credentials/` (the rule of every
  * credential file); `null` when it is missing, unreadable, empty or not private. The value never leaves the adapter.
  */
-async function readApiKey(root: string, file: string): Promise<string | null> {
+export async function readApiKey(root: string, file: string): Promise<string | null> {
   try {
     const path = join(root, file);
     const [info, parent] = [await lstat(path), await lstat(join(root, 'credentials'))];
@@ -27,7 +27,7 @@ async function readApiKey(root: string, file: string): Promise<string | null> {
 }
 
 /** The region of new Sandboxes: the first region whose default architecture is amd64, else the first that runs amd64. */
-function amd64Region(catalog: DaytonaCpuCatalog): string | null {
+export function amd64Region(catalog: DaytonaCpuCatalog): string | null {
   const amd64 = catalog.arches.find(arch => arch.id === 'amd64')?.regionIds ?? [];
   return catalog.regions.find(region => region.defaultArch === 'amd64' && amd64.includes(region.id))?.id ?? amd64[0] ?? null;
 }
