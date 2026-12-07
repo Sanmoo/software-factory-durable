@@ -45,7 +45,7 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     /^dist\/test\//,
     /^dist\/.*\.(ts|map)$/,
     /^src\//,
-    /^node_modules\/(typescript|eslint|dependency-cruiser|@typescript-eslint|@types\/(?!node\/|retry\/)[^/]+)/,
+    /^node_modules\/(typescript|eslint|dependency-cruiser|@typescript-eslint|@types\/(?!node\/|retry\/|ws\/)[^/]+)/,
     /^test\//,
     /^\.scratch\/factory-development-sdk/,
     // Nothing of Gondolin: its package, its SDK profile and the guest profile its assets were built from.
