@@ -26,14 +26,18 @@ ${sandboxes.map(entry => `  - ${entry}\n`).join('')}repositories:
 ticketSources:
   - {tracker: github, repository: owner/project, discover: true}
 `;
-async function diagnose(t: { after(fn: () => unknown): void }, yaml: string, { key = true } = {}) {
+async function diagnose(t: { after(fn: () => unknown): void }, yaml: string, { key = true, hostTools = ['ssh', 'websocat'] } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-daytona-doctor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'config.yaml'), yaml, { mode: 0o600 });
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   if (key) await writeFile(join(root, 'credentials', 'daytona-api-key'), 'dtn_' + 'test-key', { mode: 0o600 });
   const fake = daytonaAccountFake();
-  const report = await doctor(root, { lambdaService: lambdaAccountFake().service, lambdaHostTool: async () => true, daytonaService: fake.service });
+  const report = await doctor(root, {
+    lambdaService: lambdaAccountFake().service,
+    hostTool: async executable => hostTools.includes(executable),
+    daytonaService: fake.service,
+  });
   return { report, fake, check: (id: string) => report.checks.find(item => item.id === id) };
 }
 
@@ -49,6 +53,22 @@ test('doctor accepts Lambda and Daytona together, each with its own Slots and it
     ],
   );
   for (const id of ['lambda-identity', 'daytona-api-key-file', 'daytona-api', 'daytona-region']) assert.equal(check(id)?.status, 'ok', id);
+  // Both adapters reach their guests over the same SSH channel: its host tools are checked once.
+  assert.deepEqual(
+    report.checks.filter(item => item.id.startsWith('host-')).map(item => [item.id, item.status]),
+    [
+      ['host-ssh', 'ok'],
+      ['host-websocat', 'ok'],
+    ],
+  );
+});
+
+test('doctor of a Daytona-only installation checks the host tools of the SSH channel', async t => {
+  const { report, check } = await diagnose(t, configuration(daytona), { hostTools: ['ssh'] });
+  assert.equal(report.code, 'PREREQUISITES_MISSING');
+  assert.equal(check('host-ssh')?.status, 'ok');
+  assert.equal(check('host-websocat')?.status, 'blocked');
+  assert.match(check('host-websocat')?.message ?? '', /`websocat`/);
 });
 
 test('doctor blocks a Daytona entry without its key file and says where to write the key', async t => {

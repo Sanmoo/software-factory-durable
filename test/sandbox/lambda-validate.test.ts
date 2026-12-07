@@ -19,7 +19,7 @@ async function validate(
 ) {
   const root = await mkdtemp(join(tmpdir(), 'factory-lambda-validate-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const report = await createSandbox({ root, lambdaService: fake.service, lambdaHostTool: async executable => hostTools.includes(executable) }).validate(
+  const report = await createSandbox({ root, lambdaService: fake.service, hostTool: async executable => hostTools.includes(executable) }).validate(
     { ...configuration, ...extra },
     { concurrency },
   );
@@ -33,8 +33,8 @@ test('a correctly installed account validates: identity, operation role, region,
   const { report, check, blocked } = await validate(t, fake);
   assert.equal(report.configuration.valid, true);
   for (const id of [
-    'lambda-ssh',
-    'lambda-websocat',
+    'host-ssh',
+    'host-websocat',
     'lambda-aws-profile',
     'lambda-identity',
     'lambda-operation-role',
@@ -93,19 +93,19 @@ test('a missing AWS profile, a profile without identity and a missing aws CLI ar
 
 test('a host without the `ssh` or the `websocat` the channel runs is blocked, each with its own cause, whatever the account answers', async t => {
   const bare = await validate(t, lambdaAccountFake(), {}, 1, []);
-  assert.deepEqual(bare.blocked, ['lambda-ssh', 'lambda-websocat']);
-  assert.match(bare.check('lambda-ssh')!.message, /`ssh`/);
-  assert.match(bare.check('lambda-websocat')!.message, /`websocat`/);
-  assert.match(bare.check('lambda-websocat')!.nextStep, /never installs/);
+  assert.deepEqual(bare.blocked, ['host-ssh', 'host-websocat']);
+  assert.match(bare.check('host-ssh')!.message, /`ssh`/);
+  assert.match(bare.check('host-websocat')!.message, /`websocat`/);
+  assert.match(bare.check('host-websocat')!.nextStep, /never installs/);
 
   const half = await validate(t, lambdaAccountFake(), {}, 1, ['ssh']);
-  assert.deepEqual(half.blocked, ['lambda-websocat']);
-  assert.equal(half.check('lambda-ssh')?.status, 'ok');
+  assert.deepEqual(half.blocked, ['host-websocat']);
+  assert.equal(half.check('host-ssh')?.status, 'ok');
 
   // The host tools are checked even when there is no identity to check the account with.
   const anonymous = lambdaAccountFake();
   delete anonymous.account.profiles.factory;
-  assert.deepEqual((await validate(t, anonymous, {}, 1, ['websocat'])).blocked, ['lambda-ssh', 'lambda-aws-profile']);
+  assert.deepEqual((await validate(t, anonymous, {}, 1, ['websocat'])).blocked, ['host-ssh', 'lambda-aws-profile']);
 });
 
 test('a profile that is not the installation operation role is diagnosed and its permissions are not presumed', async t => {

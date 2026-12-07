@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHostToolProbe } from '../../src/sandbox/lambda/host-tools.js';
+import { createHostToolProbe } from '../../src/sandbox/host-tools.js';
 
-// The probe behind `lambda-ssh` and `lambda-websocat`, against stand-in files in a private PATH. The host's real tools are never run.
+// The probe behind `host-ssh` and `host-websocat`, against stand-in files in a private PATH. The host's real tools are never run.
 test('a host tool is available when it can be run from the PATH of the process, whatever it exits with; absent or not executable is unavailable', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'factory-lambda-host-tools-'));
+  const directory = await mkdtemp(join(tmpdir(), 'factory-host-tools-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const invoked = join(directory, 'invoked');
   await writeFile(join(directory, 'ssh'), `#!/bin/sh\nprintf '%s' "$*" > '${invoked}'\nexit 1\n`);

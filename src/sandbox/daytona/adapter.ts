@@ -4,6 +4,7 @@ import { selectSandboxAdapter } from '../configuration.js';
 import { createBootSandbox } from '../lambda/adapter.js';
 import { defaultLambdaBootClock, type LambdaBootClock, type LambdaBootDependencies, type LambdaObservationTimer } from '../lambda/boot.js';
 import type { GuestAgentSource } from '../lambda/guest-image.js';
+import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
 import type { LambdaWorkerLauncher } from '../lambda/owner.js';
 import { createSshTransport, daytonaIngress } from '../lambda/ssh-transport.js';
 import type { GuestTransport } from '../lambda/transport.js';
@@ -74,6 +75,7 @@ export type DaytonaSandboxOptions = {
   remoteUrl?: (scope: { repository: string }) => string;
   artifactSeeds?: readonly ArtifactSeed[];
   daytonaService?: DaytonaServiceFactory;
+  /** Whether a host tool of the channel (`ssh`, `websocat`) can be run, for `validate`; the real PATH of the process by default. */ hostTool?: HostToolProbe;
   daytonaAgent?: GuestAgentSource;
   daytonaImageWait?: DaytonaImageWait;
   daytonaTransport?: GuestTransport;
@@ -90,6 +92,7 @@ export function createDaytonaSandbox({
   remoteUrl,
   artifactSeeds = [],
   daytonaService = createDaytonaSdkService,
+  hostTool = createHostToolProbe(),
   daytonaAgent,
   daytonaImageWait,
   daytonaTransport,
@@ -178,7 +181,7 @@ export function createDaytonaSandbox({
       return {
         configuration: { valid: true as const, effective: profile },
         versions: {} as Record<string, string | null>,
-        checks: await validateDaytonaInstallation({ root, profile, service: daytonaService }),
+        checks: await validateDaytonaInstallation({ root, profile, service: daytonaService, hostTool }),
       };
     },
   };
