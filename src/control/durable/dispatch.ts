@@ -3382,7 +3382,7 @@ export function createDispatcher(deps: {
                 baseCommit:
                   (execution.request.repair && updateTarget(execution.request.repair.reasons, execution.request.repair.baseTip)?.tip) || checkout.baseCommit,
                 ...(ports.reviews.rounds ? { rounds: { first, max: ports.reviews.rounds.max, ...(findings.length ? { delivered: findings } : {}) } } : {}),
-                // Ticket 21: every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD;
+                // Every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD;
                 // so does every capture of a repair over a commit someone else pushed (the repair merges the base, never rewrites it).
                 ...(preserve ? { preserve } : {}),
               },
