@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
-import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite, with ticket 13's REAL review rounds and end-of-Execution verification.
@@ -276,4 +276,52 @@ test('a discovery of the own publication that keeps ending the same is read agai
   // Once GitHub answers, the next read (at most 16 cycles later) goes on with the publication.
   delete remote.publicationFailure;
   await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published after the failures');
+});
+
+test('a Work held by a denied base protection read publishes after a restart that stops requiring it, never reading the protection again', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], baseProtection: { state: 'unknown', code: 'GITHUB_ACCESS_DENIED' } };
+  const options: { repository: ConfiguredRepository } = { repository: scope };
+  const h = await harness(
+    t,
+    remote,
+    [
+      // The verified commit reaches the Work branch with the boot (pushed with the App identity): only the protection read holds it.
+      {
+        kind: 'implement',
+        head: 'd'.repeat(40),
+        during: (world, activation) => pushAs(world, /branch=(\S+)/.exec(activation.prompt)![1]!, 'd'.repeat(40), app),
+      },
+      { kind: 'publish', publish: publishOwn(), end: 'success' },
+    ],
+    options,
+  );
+  const { work_id } = await h.implemented();
+  await h.cycles(2);
+  let work = await h.work();
+  assert.deepEqual(
+    [publicationOf(work).state, publicationOf(work).reasons, work.pullRequest],
+    ['awaiting-discovery', ['BASE_PROTECTION_UNKNOWN:GITHUB_ACCESS_DENIED'], null],
+  );
+  const shown = async () => ((await h.control().inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  assert.equal((await shown()).unverifiedBase, undefined, 'the protection is required: nothing to say');
+  await h.stop();
+  // The Operator accepts the risk for this repository; the configuration in force applies from the restart on.
+  options.repository = { ...scope, requireBaseProtection: false };
+  const before = h.github.calls.length;
+  await h.start();
+  await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published without the protection');
+  work = await h.work();
+  assert.equal(work.pullRequest?.number, 4);
+  const reads = h.github.calls.slice(before).filter(call => call.method === 'findPublication');
+  assert.ok(reads.length > 0);
+  assert.ok(
+    reads.every(call => (call.args as { base?: string }).base === undefined),
+    'the protection of the base branch is not read',
+  );
+  assert.deepEqual((await shown()).unverifiedBase, {
+    code: 'BASE_PROTECTION_NOT_REQUIRED',
+    branch: 'main',
+    message:
+      "The repository's base branch `main` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it.",
+  });
 });

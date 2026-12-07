@@ -18,6 +18,12 @@ base exige pull request (senão bloqueia com `BASE_PROTECTION_NOT_VERIFIED`) e c
 branch no `origin` antes de vincular o PR. (Decisão 10 do Operador, 2026-11-21.) O `doctor` não
 confere a proteção da base.
 
+Onde a proteção não existe (um repositório privado de conta gratuita do GitHub, por exemplo), o Operador pode
+desligar essa exigência só naquele repositório com `requireBaseProtection: false`
+([configuração](local-installation.md)), aceitando o risco: a branch base fica sem barreira, e o token de publicação
+da App e o Builder, com o token de escrita da Execução, conseguem fazer push ou merge direto nela. O `doctor` avisa
+esse repositório, e o `show` e o Painel do Trabalho dizem que a branch base não foi verificada.
+
 O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a release se
 constrói e se instala como descrito em [release](local-installation.md#release-incremento-32).
 A unidade de serviço do controlador é a mesma; como a Instalação avisa o time e como alertar sobre o controlador

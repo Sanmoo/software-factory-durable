@@ -114,6 +114,8 @@ export type ConfiguredRepository = GitHubScope & {
   stackedPullRequests?: boolean | undefined;
   /** How a repair updates the branch with the base on a conflict or a strict rule (`rebase` by default); a Stacked Work's Base update always rebases. */
   repairUpdate?: RepairUpdate | undefined;
+  /** Whether publication requires the base branch to require a pull request without App bypass (true when absent); false is the Operator's accepted risk. */
+  requireBaseProtection?: boolean | undefined;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
 export type AccessDependencies = {
@@ -1635,6 +1637,8 @@ export type WorkClaim = {
 };
 /** The Claim shown as not published ("Reivindicação não publicada"): the operator resolves it, and it is not an Impediment. */
 export type UnpublishedClaimView = { code: string; owner: 'operator'; failures: number; nextStep: string };
+/** The base branch publication does not verify, because the Operator turned `requireBaseProtection` off for the Work's repository. */
+export type UnverifiedBaseView = { code: 'BASE_PROTECTION_NOT_REQUIRED'; branch: string; message: string };
 /** The correction under way (identity kept across its activations, charged once at its confirmed start). Ticket 22 fields are absent on
  * corrections opened before it (seams of ticket 19). */
 export type WorkCorrection = {
@@ -2013,6 +2017,8 @@ export type WorkView = {
   claim?: WorkClaim | null;
   /** Presentation only, derived on each read (never stored): the Claim the factory could not publish yet, while it retries. */
   unpublishedClaim?: UnpublishedClaimView | null;
+  /** Presentation only, derived on each read from the configuration in force (never stored): present only when the base branch is not verified. */
+  unverifiedBase?: UnverifiedBaseView;
   /** A pending operational recovery (ticket 26 decides it); consumed by the start of the recovery Execution. */
   /** v2 ticket 07: absent until a preservation gate accepted (only on a sandbox without a persistent disk). */
   preservation?: PreservationView;

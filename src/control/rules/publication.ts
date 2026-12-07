@@ -7,6 +7,7 @@ import type {
   FactoryAppIdentity,
   PublicationDiscovery,
   PublicationView,
+  UnverifiedBaseView,
 } from '../types.js';
 import { fenced } from './continuation.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
@@ -497,6 +498,19 @@ export function reevaluationGuidance(reasons: readonly string[], work: { workId:
 }
 
 /**
+ * What a Work of a repository whose configuration in force does not require base protection says of its base branch: publication neither
+ * reads nor requires that protection, by the Operator's decision. Null while the protection is required (absent or true).
+ */
+export function unverifiedBaseOf(branch: string, requireBaseProtection: boolean | undefined): UnverifiedBaseView | null {
+  if (requireBaseProtection !== false) return null;
+  return {
+    code: 'BASE_PROTECTION_NOT_REQUIRED',
+    branch,
+    message: `The repository's base branch \`${branch}\` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it.`,
+  };
+}
+
+/**
  * Spec §9.1 recovery: a correlated own publication is linked, never recreated. A publication is requested only from a COMPLETE read, when
  * the verified head was never attempted, with a complete refs snapshot and a base that requires pull requests without App bypass. Several
  * own candidates, an unknown change of the own branch, an unexpected ref change during the publication window, an own PR that cannot be
@@ -521,6 +535,8 @@ export function decideDiscovery(input: {
   preservedHeads?: readonly string[];
   /** V2-07: the working Builder may publish work in progress at any time (a sandbox without a persistent disk), so a tip the Factory App pushed is its own. */
   wipPushes?: boolean;
+  /** The repository's configuration in force: false when the Operator accepted a base branch without a pull request rule (absent: required). */
+  requireBaseProtection?: boolean;
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
   const { expect, observation } = input;
@@ -590,12 +606,14 @@ export function decideDiscovery(input: {
   if (unknownPulls.length) return { outcome: 'held', reasons: unknownPulls, candidates };
   const tip = observation.branch;
   const pull = own[0];
-  /** A request needs a complete refs snapshot and a base that forbids non-PR updates without App bypass. */
+  /** A request needs a complete refs snapshot and, unless the Operator turned the requirement off, a base that forbids non-PR updates without App bypass. */
   const request = (expectedRemote: BranchObservation, update: CandidateFacts | null): DiscoveryDecision => {
     if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
     const protection = observation.baseProtection;
-    if (protection.state === 'unknown') return { outcome: 'incomplete', reasons: [`BASE_PROTECTION_UNKNOWN:${protection.code}`], candidates };
-    if (protection.state !== 'pull-request-required') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.reason}`], update);
+    if (input.requireBaseProtection !== false) {
+      if (protection.state === 'unknown') return { outcome: 'incomplete', reasons: [`BASE_PROTECTION_UNKNOWN:${protection.code}`], candidates };
+      if (protection.state !== 'pull-request-required') return blocked([`BASE_PROTECTION_NOT_VERIFIED:${protection.reason}`], update);
+    }
     return { outcome: 'absent', expectedRemote, update, refs: { ...observation.refs.refs }, reasons: [], candidates };
   };
   if (pull) {

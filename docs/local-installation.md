@@ -101,6 +101,7 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
 | `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
 | `repositories[].repairUpdate`                                     | `rebase` (ou `merge`; método do Reparo)         |
+| `repositories[].requireBaseProtection`                            | `true` (booleano; `false` aceita o risco)       |
 | `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
 | `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
 | `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
@@ -124,6 +125,23 @@ conflitos no commit de merge, sem reescrever commit nenhum. Qualquer outro valor
 gravado no pedido de Reparo quando ele começa. A atualização de um Trabalho empilhado sobre a nova ponta da Base é
 sempre por rebase. Uma release anterior a este campo recusa uma configuração que o declare: antes de um `upgrade
 rollback` para ela, remova `repairUpdate`.
+
+`requireBaseProtection` diz se a publicação exige que a branch base do repositório exija pull request por uma
+regra (branch protection ou ruleset) que a GitHub App da Factory não contorna. Ausente ou `true`, nada muda: o
+Controle lê a proteção da branch `base` antes de cada pedido de publicação, espera enquanto a leitura não se completa
+(`BASE_PROTECTION_UNKNOWN`) e bloqueia quando a regra falta (`BASE_PROTECTION_NOT_VERIFIED`). Com `false`, o Operador
+aceita o risco naquele repositório, e só nele: a proteção da branch `base` não é lida nem verificada, e o PR é aberto
+mesmo sem regra de PR e mesmo quando a leitura seria negada com 403, como num repositório privado de uma conta
+gratuita do GitHub, que não tem rulesets nem branch protection. O risco é que a branch `base` fica sem barreira: o
+token de publicação da App **e o Builder**, que tem o token de escrita durante a Execução em qualquer adapter de
+Sandbox (`lambda` e `daytona`), conseguem fazer push ou merge direto nela. A fábrica continua sem fazer merge, e a
+conferência depois de cada ativação (`REFS_UNKNOWN`, `UNEXPECTED_REF_CHANGE`, `GUEST_EFFECT_OUT_OF_SCOPE`) continua
+bloqueando o Trabalho quando uma ref muda, a branch `base` inclusive, sem que nada da fábrica explique; ela vê o push,
+mas não o desfaz. O `doctor` avisa, sem mudar o código de saída, cada repositório com `false`
+(`base-protection:<repositório>`), e o `show` e o Painel do Trabalho dizem que a branch `base` não foi verificada por
+decisão do Operador (`unverifiedBase`). O valor é lido da configuração em vigor a cada decisão de publicação: vale a
+partir do primeiro ciclo depois de reiniciar o controlador, inclusive para um Trabalho que já esperava a leitura da
+proteção em `awaiting-discovery`, e voltar a `true` (ou remover o campo) e reiniciar volta a exigir a proteção.
 
 Model/provider por papel, operadores (inclusive lista vazia explícita), repo/base, App/installation e Workflows
 não têm fallback.

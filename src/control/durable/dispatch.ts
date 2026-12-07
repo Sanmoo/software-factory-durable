@@ -583,6 +583,11 @@ function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'
   return { kind: 'observed', repositoryId: read.repositoryId, candidates: issue.candidates, ...observedRemoteFacts(read, branch) };
 }
 
+/** Whether the repository's configuration in force requires base protection for publication (absent: required). */
+const requiresBaseProtection = (configured: ConfiguredRepository | undefined) => configured?.requireBaseProtection !== false;
+/** The base whose protection a discovery reads: none where the Operator turned the requirement off (no call, no denied read on each pass). */
+const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiresBaseProtection(configured) ? { base } : {});
+
 /** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
 const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
 
@@ -1926,7 +1931,7 @@ export function createDispatcher(deps: {
           knownBranches: [publication.branch],
           refs: true,
           // A stacked pull request targets its Base's branch, but its protection is the trunk's: GitHub evaluates rules against the trunk.
-          base: work.repository.base,
+          ...baseProtectionRead(configured, work.repository.base),
           ...(compareFrom ? { compareFrom } : {}),
           preserve: preservationTips(known),
           // Who moved each ref changed since the request's snapshot: only a change the guest may have made blocks.
@@ -1960,6 +1965,8 @@ export function createDispatcher(deps: {
       others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       baseMerge: baseMergeRefs(publication.baseMerge),
+      // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
+      requireBaseProtection: requiresBaseProtection(configured),
     });
     return { observation, observedAt, decision };
   }

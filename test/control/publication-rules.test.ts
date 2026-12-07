@@ -12,6 +12,7 @@ import {
   publicationResumes,
   publicationStep,
   publishableContent,
+  unverifiedBaseOf,
   type CandidateFacts,
 } from '../../src/control/rules/publication.js';
 import type { ExecutionView, PublicationView } from '../../src/control/types.js';
@@ -1095,6 +1096,61 @@ test('discovery names every unknown PR and changed ref, keeps the own PR on a bl
     [changed.outcome, changed.reasons, changed.outcome === 'blocked' && changed.pullRequest?.number],
     ['blocked', ['UNEXPECTED_REF_CHANGE:refs/heads/main,refs/tags/v1'], 4],
   );
+});
+
+test('a repository that does not require base protection publishes whatever its protection read says; refs and ref changes still decide', () => {
+  const decided = (input: Parameters<typeof decideDiscovery>[0]) => {
+    const value = decideDiscovery(input);
+    return [value.outcome, value.reasons];
+  };
+  const optOut = { expect, attempted: false, requireBaseProtection: false } as const;
+  for (const baseProtection of [
+    { state: 'unknown' as const, code: 'GITHUB_ACCESS_DENIED' },
+    { state: 'unknown' as const, code: 'BASE_PROTECTION_NOT_REPORTED' },
+    { state: 'not-required' as const, reason: 'NO_PULL_REQUEST_RULE_WITHOUT_APP_BYPASS' },
+  ])
+    assert.deepEqual(
+      decided({ ...optOut, observation: observed([], { state: 'absent' }, { baseProtection }) }),
+      ['absent', []],
+      JSON.stringify(baseProtection),
+    );
+  assert.deepEqual(
+    decided({
+      expect,
+      attempted: false,
+      requireBaseProtection: true,
+      observation: observed([], { state: 'absent' }, { baseProtection: { state: 'unknown', code: 'GITHUB_ACCESS_DENIED' } }),
+    }),
+    ['incomplete', ['BASE_PROTECTION_UNKNOWN:GITHUB_ACCESS_DENIED']],
+    'required explicitly, as when absent',
+  );
+  const unread = { state: 'unknown' as const, code: 'BASE_PROTECTION_NOT_REPORTED' };
+  assert.deepEqual(decided({ ...optOut, observation: observed([], { state: 'absent' }, { refs: 'unknown', baseProtection: unread }) }), [
+    'incomplete',
+    ['REFS_UNKNOWN:GITHUB_QUERY_FAILED'],
+  ]);
+  const after = { ...refs, [`refs/heads/${branch}`]: head, 'refs/heads/main': 'e'.repeat(40) };
+  assert.deepEqual(
+    decided({
+      expect,
+      attempted: true,
+      requireBaseProtection: false,
+      refsBefore: refs,
+      observation: observed([own()], { state: 'present', sha: head }, { refs: after, baseProtection: unread }),
+    }),
+    ['blocked', ['UNEXPECTED_REF_CHANGE:refs/heads/main']],
+  );
+});
+
+test('a Work says its base branch was not verified only where the Operator turned the requirement off', () => {
+  assert.equal(unverifiedBaseOf('main', undefined), null);
+  assert.equal(unverifiedBaseOf('main', true), null);
+  assert.deepEqual(unverifiedBaseOf('release/2', false), {
+    code: 'BASE_PROTECTION_NOT_REQUIRED',
+    branch: 'release/2',
+    message:
+      "The repository's base branch `release/2` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it.",
+  });
 });
 
 test('a PR-only continuation is requested only as an actual request; an undecided base protection keeps it undecided', () => {

@@ -58,6 +58,7 @@ test('a complete document takes only the approved defaults and the explicit role
       mcpProfiles: [],
       stackedPullRequests: false,
       repairUpdate: 'rebase',
+      requireBaseProtection: true,
     },
   ]);
   assert.deepEqual(
@@ -151,6 +152,7 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     mcpProfiles: [],
     stackedPullRequests: false,
     repairUpdate: 'rebase',
+    requireBaseProtection: true,
   });
 });
 
@@ -164,6 +166,18 @@ test('a repository turns stackedPullRequests on with a boolean; absent is false 
       errorsOf(configuration.replace('workflows: false', `workflows: false\n    stackedPullRequests: ${value}`)).some(error =>
         JSON.stringify(error).includes('stackedPullRequests'),
       ),
+      value,
+    );
+});
+
+test('a repository requires base protection unless it sets requireBaseProtection to false; any other value is refused', () => {
+  const set = (value: string) => configuration.replace('workflows: false', `workflows: false\n    requireBaseProtection: ${value}`);
+  assert.equal(effectiveOf(configuration).repositories[0]?.requireBaseProtection, true);
+  assert.equal(effectiveOf(set('true')).repositories[0]?.requireBaseProtection, true);
+  assert.equal(effectiveOf(set('false')).repositories[0]?.requireBaseProtection, false);
+  for (const value of ['"false"', '0', 'no-thanks', '{}', 'null'])
+    assert.ok(
+      errorsOf(set(value)).some(error => JSON.stringify(error).includes('requireBaseProtection')),
       value,
     );
 });
