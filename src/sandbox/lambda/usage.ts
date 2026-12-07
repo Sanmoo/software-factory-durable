@@ -2,7 +2,7 @@ import { readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from '../../contracts/index.js';
 import type { EnvironmentRef } from '../prepare.js';
-import { isLambdaEnvironment, listLambdaBoots, serviceSeconds, type LambdaBootRecord } from './boot.js';
+import { isLambdaEnvironment, listLambdaBoots, serviceSeconds, type BootAdapter, type LambdaBootRecord } from './boot.js';
 import { readWorkImage } from './image.js';
 import { readLambdaImageBuilds, type LambdaImageBuildEntry } from './image-ledger.js';
 
@@ -56,20 +56,22 @@ export async function lambdaEnvironmentUsage(root: string, environment: Environm
 }
 
 /** Image builds per environment key, in the order the keys were first built, with how many Works of this installation use each key. */
-export async function lambdaImageBuilds(root: string): Promise<EnvironmentBuildReport> {
+export const lambdaImageBuilds = (root: string) => imageBuilds(root, 'lambda', environment => readWorkImage(root, environment));
+
+/** The same report from an adapter's own build ledger; `workImage`: the image record of a Work's environment (its key), `null` if none. */
+export async function imageBuilds(
+  root: string,
+  adapter: BootAdapter,
+  workImage: (environment: EnvironmentRef) => Promise<{ key: string } | null>,
+): Promise<EnvironmentBuildReport> {
   let ledger: LambdaImageBuildEntry[] | null;
   try {
-    ledger = await readLambdaImageBuilds(root);
+    ledger = await readLambdaImageBuilds(root, adapter);
   } catch {
     return { status: 'unavailable', code: 'ENVIRONMENT_BUILD_RECORDS_UNREADABLE' };
   }
   if (ledger === null) return { status: 'unavailable', code: 'ENVIRONMENT_BUILDS_NOT_RECORDED' };
-  const works = new Map<string, number>();
-  const environments = await readdir(join(await realpath(root), 'lambda', 'works')).catch(() => [] as string[]);
-  for (const environment of environments) {
-    const image = await readWorkImage(root, environment as EnvironmentRef).catch(() => null);
-    if (image) works.set(image.key, (works.get(image.key) ?? 0) + 1);
-  }
+  const works = await worksPerKey(root, adapter, workImage);
   const keys = new Map<string, EnvironmentBuilds>();
   for (const entry of ledger) {
     const known = keys.get(entry.key);
@@ -84,4 +86,15 @@ export async function lambdaImageBuilds(root: string): Promise<EnvironmentBuildR
     else if (known?.last.outcome === 'requested') keys.set(entry.key, { ...known, last: { ...known.last, settledAt: entry.at, outcome: entry.event } });
   }
   return { status: 'reported', keys: [...keys.values()] };
+}
+
+/** How many Works of the adapter record an image of each key. */
+async function worksPerKey(root: string, adapter: BootAdapter, workImage: (environment: EnvironmentRef) => Promise<{ key: string } | null>) {
+  const works = new Map<string, number>();
+  const environments = await readdir(join(await realpath(root), adapter, 'works')).catch(() => [] as string[]);
+  for (const environment of environments) {
+    const image = await workImage(environment as EnvironmentRef).catch(() => null);
+    if (image) works.set(image.key, (works.get(image.key) ?? 0) + 1);
+  }
+  return works;
 }

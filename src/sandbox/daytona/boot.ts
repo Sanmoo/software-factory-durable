@@ -74,7 +74,9 @@ export const daytonaMachine =
           return read.failure.kind === 'not-found'
             ? { ok: true, value: { condition: 'ended', state: 'destroyed' } }
             : { ok: false, detail: describe(read.failure) };
-        return { ok: true, value: { condition: conditions[read.value.state] ?? 'transition', state: read.value.state } };
+        // Daytona's creation instant is the start of the boot's Sandbox-seconds (`usage.ts`).
+        const { state, createdAt } = read.value;
+        return { ok: true, value: { condition: conditions[state] ?? 'transition', state, ...(createdAt ? { startedAt: createdAt } : {}) } };
       },
       async end() {
         await (await service())?.deleteSandbox(sandboxId);

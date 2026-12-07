@@ -3,7 +3,7 @@ import type { SandboxAdapter } from './configuration.js';
 import type { EnvironmentRef, PrepareResult } from './prepare.js';
 import type { RemoveResult, ResourceRemoval } from './remove.js';
 import { cleanupLambdaImages, createLambdaSandbox, liveLambdaEnvironments, reconcileLambdaRuntime, type LambdaSandboxOptions } from './lambda/adapter.js';
-import { createDaytonaSandbox, type DaytonaSandboxOptions } from './daytona/adapter.js';
+import { cleanupDaytonaImages, createDaytonaSandbox, reconcileDaytonaRuntime, type DaytonaSandboxOptions } from './daytona/adapter.js';
 // The Daytona adapter's profile and the narrow port to the Daytona organization (the SDK in production; tests compose the in-memory
 // account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
 export type { DaytonaProfile } from './daytona/profile.js';
@@ -148,12 +148,11 @@ const sandboxAdapterImplementations = {
     reconcileRuntime: reconcileLambdaRuntime,
     cleanupImages: cleanupLambdaImages,
   },
-  // shortcut: Daytona's controller-start inventory and image cleanup are not there yet; its boots are reconciled only by Control's records.
   daytona: {
     sandbox: createDaytonaSandbox,
     liveEnvironments: (root: string) => liveLambdaEnvironments(root, 'daytona'),
-    reconcileRuntime: async (_input: { root: string; configuration: unknown }) => ({ status: 'not-applicable' as const }),
-    cleanupImages: async (_input: { root: string; configuration: unknown; image?: string | undefined; confirm: boolean }) => null,
+    reconcileRuntime: reconcileDaytonaRuntime,
+    cleanupImages: cleanupDaytonaImages,
   },
 } satisfies Record<SandboxAdapter, unknown>;
 
@@ -173,7 +172,7 @@ export async function retiredAdapterActivity(root: string, adapter: SandboxAdapt
 export async function reconcileRuntime({
   adapter,
   ...input
-}: { adapter: SandboxAdapter } & Parameters<(typeof sandboxAdapterImplementations)[SandboxAdapter]['reconcileRuntime']>[0]) {
+}: { adapter: SandboxAdapter } & Parameters<typeof reconcileLambdaRuntime>[0] & Parameters<typeof reconcileDaytonaRuntime>[0]) {
   return sandboxAdapterImplementations[adapter].reconcileRuntime(input);
 }
 
@@ -181,7 +180,7 @@ export async function reconcileRuntime({
 export async function cleanupImages({
   adapter,
   ...input
-}: { adapter: SandboxAdapter } & Parameters<(typeof sandboxAdapterImplementations)[SandboxAdapter]['cleanupImages']>[0]) {
+}: { adapter: SandboxAdapter } & Parameters<typeof cleanupLambdaImages>[0] & Parameters<typeof cleanupDaytonaImages>[0]) {
   return sandboxAdapterImplementations[adapter].cleanupImages(input);
 }
 

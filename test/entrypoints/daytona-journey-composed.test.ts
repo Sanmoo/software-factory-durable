@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { UsageView } from '../../src/control/index.js';
 import type { DaytonaSandboxRequest } from '../../src/sandbox/index.js';
 import { childProcesses, daytonaWorld, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
 import { head, scriptedWorkers } from './journey-workers.js';
@@ -28,7 +29,7 @@ test('with the Daytona adapter, a Work without external waits goes from the Tick
     tip: daytona.branchTip,
   };
   const workers = scriptedWorkers({ root: world.root, gh: daytona.gh, guests });
-  const { ports, running, stop, time, settle } = await runComposedControl(t, daytona, {
+  const { ports, control, running, stop, time, settle } = await runComposedControl(t, daytona, {
     launcher: workers.launcher,
     describe: value => ({
       held: value?.execution?.held,
@@ -113,6 +114,27 @@ test('with the Daytona adapter, a Work without external waits goes from the Tick
   });
   const removal = JSON.parse(await readFile(join(world.root, 'daytona', 'works', environment, 'removal.json'), 'utf8')) as { boots: string[] };
   assert.deepEqual(removal.boots, [boot]);
+  // The Work's consumption is in Sandbox-seconds, from Daytona's creation of its Sandbox to the end the Factory confirmed, still shown after
+  // Remove; the build of the key stays counted, and no Work holds the key any more. No spending API, no price.
+  const usage = (await control.inspect({ kind: 'usage' })) as UsageView;
+  const consumed = usage.works[0]!.boots![0]!;
+  const endedAt = (JSON.parse(await readFile(join(world.root, 'daytona', 'works', environment, 'boots', boot, 'boot.json'), 'utf8')) as { end: { at: string } })
+    .end.at;
+  assert.deepEqual(
+    [consumed.adapter, consumed.unit, consumed.seconds, consumed.measured, consumed.unknown, consumed.measurement],
+    ['daytona', 'sandbox-seconds', (Date.parse(endedAt) - Date.parse(sandbox.createdAt!)) / 1000, 1, 0, 'complete'],
+  );
+  assert.deepEqual(
+    consumed.items.map(item => [item.boot, item.size, item.startedAt, item.endedAt]),
+    [[boot, '2 vCPU / 4 GiB / 10 GiB disk', sandbox.createdAt, endedAt]],
+  );
+  const [builds] = usage.environmentBuilds ?? [];
+  assert.ok(builds?.status === 'reported' && builds.adapter === 'daytona');
+  assert.deepEqual(
+    builds.keys.map(entry => [entry.name, entry.builds, entry.works, entry.last.outcome]),
+    [[fake.account.images[0]!.name, 1, 0, 'created']],
+  );
+  assert.doesNotMatch(JSON.stringify(usage.works[0]!.boots) + JSON.stringify(usage.environmentBuilds), /usd|dollar|price|cost/i);
   stop.abort();
   assert.deepEqual(await running, { kind: 'clean' });
   assert.deepEqual(processes, [], 'the journey created no process');
