@@ -7,8 +7,8 @@ import { dirname, join } from 'node:path';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type BootRef, type EnvironmentRef, type ReadResult, type ToolCall, type ToolContext } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgent, testGuestAgentSource } from './lambda-guest-fake.js';
-import { renderGuestImage } from '../../src/sandbox/lambda/guest-image.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgent, testGuestAgentSource } from './lambda-guest-fake.js';
+import { readFactoryDirectory, renderFactoryDirectoryImage } from '../../src/sandbox/lambda/guest-image.js';
 import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
 import { channelPrelude, commitIdentityEnv, guestPath } from '../../src/sandbox/bash-tools.js';
 import { spawnSync } from 'node:child_process';
@@ -18,14 +18,7 @@ import { remainingMs } from '../runner/budget.js';
 // owner transport and tool programs, with an in-process guest behind the channel. No AWS call, no ssh, no VM.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const sha = (letter: string) => letter.repeat(64);
-const pinned = {
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: sha('d'),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [], images: [] },
-};
+const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const remote = 'https://github.com/acme/shop.git';
 const startingCommit = '1'.repeat(40);
@@ -418,11 +411,11 @@ test('second layer: inside the guest, the reviewer user can neither write in the
 
   // The image hands that account to the agent: its command is the agent, and nothing of the image writes a user (the agent's own tests fix
   // what it writes: the reviewer in no group, without forwarding or terminal).
-  const image = renderGuestImage({ schemaVersion: 1, apk: [], images: [] }, testGuestAgent);
-  assert.equal(image.ok, true);
-  const dockerfile = image.ok ? String(image.files.find(file => file.name === 'Dockerfile')!.content) : '';
+  const context = readFactoryDirectory(pinned);
+  assert.ok(context.ok);
+  const dockerfile = String(renderFactoryDirectoryImage(context, testGuestAgent).find(file => file.name === 'Dockerfile')!.content);
   assert.match(dockerfile, /^CMD \["\/opt\/factory\/factory-agent", "hooks"\]$/m);
-  assert.doesNotMatch(dockerfile, /adduser|addgroup|chown|^USER /m);
+  assert.doesNotMatch(dockerfile, /adduser|addgroup|chown/m);
 });
 
 test('a call whose connection ends because the environment died is never reported as a result: it answers "environment ended" and the boot serves nothing more', async t => {

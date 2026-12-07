@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type BootRef, type EnvironmentRef, type ReadResult, type ToolCall, type ToolContext } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 import { manualObservationTimer } from './lambda-observation-timer.js';
 import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
 
@@ -16,14 +16,7 @@ import { readLambdaChannelLog } from '../../src/sandbox/lambda/boot.js';
 // cover: worker processes and Control (see `test/entrypoints/lambda-environment-loss-composed.test.ts`).
 const interval = 45;
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme', observationIntervalSeconds: interval };
-const pinned = {
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: 'd'.repeat(64),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [], images: [] },
-};
+const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a10';
 const remote = 'https://github.com/acme/shop.git';
 const startingCommit = '1'.repeat(40);
@@ -149,7 +142,7 @@ test('V2-15: confirmed cessation cancels the call in flight as "environment ende
   await h.watch.tick();
   assert.deepEqual(await call, ended, 'the call in flight is cancelled and answered as environment ended');
   assert.deepEqual(h.endings, [
-    { reason: 'MicroVM exceeded maximum lifetime.', terminatedAt: new Date(h.fake.account.microvms[0]!.terminatedAt!).toISOString() },
+    { reason: 'MicroVM exceeded maximum lifetime.', terminatedAt: new Date(h.fake.account.microvms.at(-1)!.terminatedAt!).toISOString() },
   ]);
   const programs = h.guest.executions.length;
   // Every new call is denied, on the binding that had the call and on one that had none; nothing reaches the channel.
@@ -162,7 +155,7 @@ test('V2-15: confirmed cessation cancels the call in flight as "environment ende
   const record = await h.sandbox.bootRecord({ environment: h.environment, boot: h.boot });
   assert.deepEqual(
     [record?.phase, record?.end?.reason, record?.end?.stateReason, record?.end?.terminatedAt],
-    ['ended', 'loss', 'MicroVM exceeded maximum lifetime.', new Date(h.fake.account.microvms[0]!.terminatedAt!).toISOString()],
+    ['ended', 'loss', 'MicroVM exceeded maximum lifetime.', new Date(h.fake.account.microvms.at(-1)!.terminatedAt!).toISOString()],
   );
   // The cancelled call had started: its effect is recorded as uncertain (ticket 13 gives it to the substitute session).
   const report = await h.sandbox.channelReport({ environment: h.environment, boot: h.boot });

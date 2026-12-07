@@ -17,8 +17,8 @@ export const branchPattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]
 export const gitCredentialHelper = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FACTORY_GIT_TOKEN"; }; f';
 
 /**
- * Waits for the boot the agent starts at the run hook to finish: `dockerd` up and the declared Docker images pulled by digest. Prints
- * the marker line `boot-done pull=<0|1>`; exit 3 when the marker never appeared.
+ * Waits for the boot the agent starts at the run hook to finish (`dockerd` up). Prints the marker line `boot-done`; exit 3 when the
+ * marker never appeared.
  */
 export const bootReadyProgram = (waitSeconds = 180): GuestExecRequest => ({
   program: 'boot-ready',
@@ -28,10 +28,7 @@ export const bootReadyProgram = (waitSeconds = 180): GuestExecRequest => ({
     'cat /var/log/factory-done',
   ].join('\n'),
 });
-export const bootReady = (stdout: string): { pulled: boolean } | null => {
-  const match = /^boot-done pull=([01])$/m.exec(stdout);
-  return match ? { pulled: match[1] === '0' } : null;
-};
+export const bootReady = (stdout: string): boolean => /^boot-done$/m.test(stdout);
 
 export type CloneRequest = { remote: string; commit: string; branch?: string; token: string; directory?: string };
 /**
@@ -94,13 +91,7 @@ export function checkoutSyncProgram({
 }
 
 /** The guest's own boot logs, bounded: the only guest evidence of a boot is what the host reads over the channel while it lives (V2-34). */
-export const evidenceFiles = [
-  '/var/log/factory-done',
-  '/var/log/factory-start.log',
-  '/var/log/factory-pull.log',
-  '/var/log/factory-dockerd.log',
-  '/var/log/factory-sshd.log',
-] as const;
+export const evidenceFiles = ['/var/log/factory-done', '/var/log/factory-start.log', '/var/log/factory-dockerd.log', '/var/log/factory-sshd.log'] as const;
 export const evidenceProgram = (): GuestExecRequest => ({
   program: 'evidence',
   script: `for file in ${evidenceFiles.join(' ')}; do printf '===== %s\\n' "$file"; tail -c 65536 "$file" 2>&1 || true; printf '\\n'; done`,

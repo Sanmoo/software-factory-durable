@@ -31,8 +31,8 @@ const environment = (sha256: string): WorkEnvironment => ({
   commit: 'c'.repeat(40),
   sha256,
   errors: [
-    { path: 'apk[0].version', message: 'must be exact' },
-    { path: 'images', message: 'must be a list' },
+    { path: '.factory/setup.sh', message: 'a symlink; only regular files are allowed' },
+    { path: '.factory/Dockerfile', message: 'required: a regular file describing the development environment the Work runs in' },
   ] as never,
   observedAt: at,
 });
@@ -48,16 +48,16 @@ test('a missing environment declaration is noticed to the developer with the com
     body: [
       '**Software Factory notice**',
       '',
-      'This Work cannot start: `acme/project` has no `.factory/environment.yaml` on `main`.',
+      'This Work cannot start: `acme/project` has no `.factory/Dockerfile` on `main`.',
       '',
       'Who resolves it: you, on GitHub.',
       '',
-      'Commit `.factory/environment.yaml`, declaring the environment the Work runs in, to `main`. The Software Factory reads it again on each pass and starts the Work.',
+      'Commit `.factory/Dockerfile`, a Dockerfile of the development environment the Work runs in (the files it COPYs go in `.factory/` too), to `main`. The Software Factory reads it again on each pass and starts the Work.',
     ].join('\n'),
   });
 });
 
-test('an invalid declaration is noticed with its errors; another content of the file is another Notice', () => {
+test('an invalid declaration is noticed with its errors; another content of the directory is another Notice', () => {
   const facts = work({ impediments: [invalid], environment: environment('s1') });
   const [notice] = noticesDue(facts);
   assert.equal(notice!.key, 'ENVIRONMENT_DECLARATION_INVALID:s1');
@@ -67,13 +67,13 @@ test('an invalid declaration is noticed with its errors; another content of the 
     [
       '**Software Factory notice**',
       '',
-      'This Work cannot start: `.factory/environment.yaml` on `main` is invalid:',
+      'This Work cannot start: `.factory/` on `main` is invalid:',
       '',
-      '```\napk[0].version: must be exact\nimages: must be a list\n```',
+      '```\n.factory/setup.sh: a symlink; only regular files are allowed\n.factory/Dockerfile: required: a regular file describing the development environment the Work runs in\n```',
       '',
       'Who resolves it: you, on GitHub.',
       '',
-      'Commit a fix of `.factory/environment.yaml` to `main`. The Software Factory reads it again on each pass and starts the Work.',
+      'Commit a fix of `.factory/` to `main`. The Software Factory reads it again on each pass and starts the Work.',
     ].join('\n'),
   );
   assert.deepEqual(noticesDue({ ...facts, told: ['ENVIRONMENT_DECLARATION_INVALID:s1'] }), [], 'the same Impediment is never told again');

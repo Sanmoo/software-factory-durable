@@ -64,13 +64,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Part
   return { github, doubles, work, works, until, accept, time };
 }
 
-test('AC2/AC3: a repository without .factory/environment.yaml never starts its Work (ENVIRONMENT_NOT_DECLARED says what to create); once merged, polling pins it and the Work starts with it', async t => {
+test('a repository without .factory/Dockerfile never starts its Work (ENVIRONMENT_NOT_DECLARED says what to create); once merged, polling pins it and the Work starts with it', async t => {
   const h = await harness(t, { environment: { kind: 'missing', commit: 'b'.repeat(40) } });
   await h.until(async () => (await h.work())?.impediments.some(item => item.code === 'ENVIRONMENT_NOT_DECLARED') ?? false, 'not declared');
   let work = await h.work();
   const impediment = work.impediments.find(item => item.code === 'ENVIRONMENT_NOT_DECLARED')!;
-  assert.match(impediment.nextStep, /\.factory\/environment\.yaml/);
-  assert.match(impediment.nextStep, /schemaVersion: 1/);
+  assert.match(impediment.nextStep, /\.factory\/Dockerfile/);
   assert.match(impediment.nextStep, /no fallback to the generic guest/);
   assert.equal(work.environment?.state, 'not-declared');
   assert.ok(work.dispatch.reasons.includes('ENVIRONMENT_NOT_DECLARED'));
@@ -89,18 +88,18 @@ test('AC2/AC3: a repository without .factory/environment.yaml never starts its W
   if (work.environment?.state !== 'pinned') return;
   assert.deepEqual(
     [work.environment.pin.commit, work.environment.pin.sha256, work.environment.pin.path],
-    ['a'.repeat(40), declaredEnvironmentSha256, '.factory/environment.yaml'],
+    ['a'.repeat(40), declaredEnvironmentSha256, '.factory'],
   );
   assert.equal(
     work.impediments.some(item => item.code.startsWith('ENVIRONMENT_')),
     false,
   );
-  const prepared = h.doubles.calls('prepare')[0]!.detail as { declaration: { sha256: string; commit: string; repositoryId: number; packages: string[] } };
+  const prepared = h.doubles.calls('prepare')[0]!.detail as { declaration: { sha256: string; commit: string; repositoryId: number; files: unknown } };
   assert.deepEqual(prepared.declaration, {
     sha256: declaredEnvironmentSha256,
     commit: 'a'.repeat(40),
     repositoryId: 3,
-    packages: ['openjdk25-jdk=25.0.5.1_p2-r0'],
+    files: declaredEnvironment.files,
   });
   assert.deepEqual(
     work.execution!.request.environment,
@@ -109,7 +108,7 @@ test('AC2/AC3: a repository without .factory/environment.yaml never starts its W
       declarationSha256: declaredEnvironmentSha256,
       manifestSha256: 'd'.repeat(64),
       reused: false,
-      packages: { 'openjdk25-jdk': '25.0.5.1_p2-r0' },
+      packages: {},
       images: [],
     },
     'environment identity recorded with the Execution',
@@ -190,7 +189,7 @@ test('a .factory/ directory listed at the base tip pins the Work with the conten
 });
 
 test('a repository without .factory/ never starts its Work: the impediment and the Notice on its Ticket say to create .factory/Dockerfile', async t => {
-  const h = await harness(t, { environment: { kind: 'missing', commit: 'b'.repeat(40), layout: 'directory' } });
+  const h = await harness(t, { environment: { kind: 'missing', commit: 'b'.repeat(40) } });
   const notice = () => (h.github.remote.comments?.[3] ?? []).find(item => item.body.startsWith('<!-- software-factory:notice:'));
   await h.until(async () => notice() !== undefined, 'the Notice is published');
   const work = await h.work();
@@ -202,8 +201,8 @@ test('a repository without .factory/ never starts its Work: the impediment and t
 });
 
 // A sandbox that starts every boot from origin (no persistent disk): prepare receives the declaration, start clones the commit Control names.
-const old = { schemaVersion: 1 as const, apk: [{ name: 'libstdc++', version: '15.2.0-r2' }], images: [] };
-const fresh = { schemaVersion: 1 as const, apk: [...old.apk, { name: 'flock', version: '2.41.6-r1' }], images: [] };
+const old = { files: [{ path: 'Dockerfile', sha256: '3'.repeat(64), content: Buffer.from('FROM debian:trixie-slim\n').toString('base64') }] };
+const fresh = { files: [...old.files, { path: 'setup.sh', sha256: '4'.repeat(64), content: Buffer.from('apt-get install -y flock\n').toString('base64') }] };
 const [admitted, moved, wip] = ['b'.repeat(40), 'c'.repeat(40), 'e'.repeat(40)];
 const [oldSha256, freshSha256] = ['1'.repeat(64), '2'.repeat(64)];
 const questionId = '11111111-2222-4333-8444-000000000489';
@@ -355,7 +354,7 @@ test('an invalid declaration merged into the base blocks the Work with the envir
   ]);
   await h.settle('admitted while blocked', value => value?.environment?.state === 'pinned' && value.dependencies.latest?.conclusion === 'pending');
   remote.refs!.main = moved;
-  remote.environment = { kind: 'invalid', commit: moved, sha256: '3'.repeat(64), errors: [{ path: 'apk[0].version', message: 'inexact version' }] };
+  remote.environment = { kind: 'invalid', commit: moved, sha256: '3'.repeat(64), errors: [{ path: '.factory/Dockerfile', message: 'required' }] };
   remote.issues[1] = remoteIssue(9, { labels: [], state: 'closed', stateReason: 'completed' });
   await h.settle('blocked by the new declaration', value => value?.dependencies.latest?.conclusion === 'satisfied' && value.environment?.state === 'invalid');
   for (let round = 0; round < 3; round++) {
@@ -367,7 +366,7 @@ test('an invalid declaration merged into the base blocks the Work with the envir
     blocked.impediments.map(item => item.code),
     ['ENVIRONMENT_DECLARATION_INVALID'],
   );
-  assert.match(blocked.impediments[0]!.nextStep, /apk\[0\]\.version: inexact version/);
+  assert.match(blocked.impediments[0]!.nextStep, /\.factory\/Dockerfile: required/);
   assert.deepEqual([blocked.execution, h.prepared()], [null, []], 'nothing is prepared, with the old declaration or any other');
   // Fixed on the base: the Work starts with the fixed declaration.
   remote.environment = declaredAt(moved, freshSha256, fresh);

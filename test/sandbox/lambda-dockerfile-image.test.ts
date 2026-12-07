@@ -1,18 +1,16 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSandbox } from '../../src/sandbox/index.js';
-import { lambdaGuestFake, testGuestAgent, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgent, testGuestAgentSource } from './lambda-guest-fake.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 
 // Prepare under the Lambda adapter from the pinned `.factory/` directory: the image is built by the service from the repository's
 // Dockerfile plus the Factory agent, and verified once per key by the agent's doctor in a MicroVM of it. In-memory account and guest.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const works = { first: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1b01', second: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1b02', third: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1b03' };
-const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const dockerfile = [
   'FROM docker.io/library/debian:bookworm-slim',
   'RUN apt-get update && apt-get install -y git openssh-server docker.io',
@@ -23,20 +21,7 @@ const dockerfile = [
   'ENTRYPOINT ["/bin/bash"]',
   'CMD ["-l"]',
 ].join('\n');
-/** A `.factory/` directory pinned the way Control pins it: files sorted by path, content in base64, hash of the canonical manifest. */
-const pinned = (files: Record<string, string> = { Dockerfile: dockerfile, 'setup/install.sh': 'echo installing\n' }, repositoryId = 42) => {
-  const list = Object.entries(files)
-    .sort(([left], [right]) => (left < right ? -1 : 1))
-    .map(([path, text]) => ({ path, sha256: sha(text), content: Buffer.from(text).toString('base64') }));
-  return {
-    path: '.factory',
-    commit: 'c'.repeat(40),
-    sha256: sha(list.map(file => `${file.sha256}  ${file.path}\n`).join('')),
-    repository: 'acme/shop',
-    repositoryId,
-    declaration: { files: list },
-  };
-};
+const pinned = (files: Record<string, string> = { Dockerfile: dockerfile, 'setup/install.sh': 'echo installing\n' }) => pinnedFactoryDirectory(files);
 const baseDigest = `sha256:${'b'.repeat(64)}`;
 const imageDigest = `sha256:${'e'.repeat(64)}`;
 const successfulBuildLog = [
@@ -225,26 +210,6 @@ test('a verification MicroVM that never reports leaves Prepare incomplete, never
   const next = await prepare(works.first);
   assert.ok(next.status === 'success');
   assert.equal(verifications().length, 2);
-});
-
-test('an environment already prepared keeps the base it came from when its Work is prepared again with a .factory/ directory', async t => {
-  const { fake, prepare, operations } = await installation(t);
-  const legacy = {
-    path: '.factory/environment.yaml',
-    commit: 'c'.repeat(40),
-    sha256: 'd'.repeat(64),
-    repository: 'acme/shop',
-    repositoryId: 42,
-    declaration: { schemaVersion: 1, apk: [{ name: 'maven', version: '3.9.11-r0' }] },
-  };
-  const before = await prepare(works.first, legacy);
-  assert.ok(before.status === 'success');
-  const after = await prepare(works.first, pinned());
-  assert.ok(after.status === 'success');
-  assert.equal(after.base!.base, before.base!.base);
-  assert.deepEqual(after.base!.packages, { maven: '3.9.11-r0' });
-  assert.equal(fake.account.images.length, 1);
-  assert.deepEqual(operations(), ['putBuildArtifact', 'createImage']);
 });
 
 test('a .factory/ pin that does not hold is refused before the account is touched', async t => {

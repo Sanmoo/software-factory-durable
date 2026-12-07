@@ -22,8 +22,7 @@ export function fileDeadlineMs(recordedMs: number | undefined, remainingMs: numb
 }
 
 /**
- * What a test may need from the host and some supported hosts lack: the systemd user manager (the Factory's Lambda guest, Alpine, has
- * none).
+ * What a test may need from the host and some supported hosts lack: the systemd user manager (the Factory's Lambda guest has none).
  */
 export const capabilities = ['systemd-user'] as const;
 export type Capability = (typeof capabilities)[number];

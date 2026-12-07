@@ -2,19 +2,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { imageReferenceParts, validateEnvironmentDeclaration, type EnvironmentBaseIdentity, type EnvironmentFileDeclaration } from '../../contracts/index.js';
+import type { EnvironmentBaseIdentity } from '../../contracts/index.js';
 import { terminateAndConfirm, type LambdaBootClock } from './cessation.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
 import {
   directoryPinSha256,
-  guestPinSha256,
   lambdaGuestPin,
   lambdaImageKey,
   lambdaImageName,
   managedBaseImageArn,
   readFactoryDirectory,
   renderFactoryDirectoryImage,
-  renderGuestImage,
   type FactoryDirectoryContext,
   type GuestAgentSource,
 } from './guest-image.js';
@@ -60,7 +58,6 @@ const workImageSchema = z.strictObject({
   artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
   packages: z.record(z.string(), z.string()),
   images: z.array(z.strictObject({ reference: z.string(), digest: z.string() })),
-  /** Only for an image built from `.factory/Dockerfile` (see `EnvironmentBaseIdentity`). */
   imageDigest: z.string().nullable().optional(),
 });
 export type WorkImage = z.infer<typeof workImageSchema>;
@@ -95,8 +92,7 @@ async function writeRecord(path: string, value: unknown) {
 }
 
 /**
- * What the build and the doctor said about the image of one key built from `.factory/Dockerfile`
- * (`<root>/lambda/images/<key>/verification.json`): the contract report of its verification boot and the digests its build log named. Works
+ * What the build and the doctor said about the image of one key (`<root>/lambda/images/<key>/verification.json`): the contract report of its verification boot and the digests its build log named. Works
  * that reuse the image get the same identity, or the same refusal, without another verification. Discarded whenever the key is built again.
  */
 const verificationSchema = z.strictObject({
@@ -164,13 +160,12 @@ function unmetItems(items: Verification['items']): string {
 const verificationWaits = Object.freeze({ maximumDurationSeconds: 600, reportSeconds: 300, intervalSeconds: 5 });
 
 const causeLimit = 400;
-const buildFailedCode = { file: 'ENVIRONMENT_BASE_PREPARATION_FAILED', directory: 'ENVIRONMENT_BUILD_FAILED' } as const;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
  * The cause of a failed build, from its log (BuildKit output). The API only says "The container image build failed."; the log ends with
- * a block ` > [n/m] RUN ...:` followed by the output of the failing step, which is what the Operator needs (the package and version apk
- * refused). Without such a block, the last `error:`/`ERROR:` line. `null` when the log names no failure. One bounded line.
+ * a block ` > [n/m] RUN ...:` followed by the output of the failing step, which is what the Developer needs (the step that
+ * failed and why). Without such a block, the last `error:`/`ERROR:` line. `null` when the log names no failure. One bounded line.
  */
 export function buildFailureCause(lines: readonly string[]): string | null {
   const text = lines.flatMap(line => line.split('\n')).map(line => line.trimEnd());
@@ -192,41 +187,27 @@ export function buildFailureCause(lines: readonly string[]): string | null {
 
 const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.action, failure.detail].filter(Boolean).join(' ');
 
-/** The pinned declaration re-validated with the production validator, and its identity; anything else is refused with the cause. */
-type CheckedDeclaration =
-  { kind: 'file'; declaration: EnvironmentFileDeclaration } | { kind: 'directory'; context: Extract<FactoryDirectoryContext, { ok: true }> };
+type CheckedDeclaration = Extract<FactoryDirectoryContext, { ok: true }>;
+/** The pinned `.factory/` directory re-checked before anything is built from it, and its identity; anything else is refused with the cause. */
 function checkDeclaration(environment: EnvironmentRequest): { valid: true; checked: CheckedDeclaration } | { valid: false; refusal: PrepareResult } {
-  const declaration: unknown = environment.declaration;
   const refuse = (detail: string) => ({ valid: false as const, refusal: { status: 'failure' as const, code: 'ENVIRONMENT_DECLARATION_INVALID', detail } });
-  const errors = (list: { path: string; message: string }[]) =>
-    refuse(
-      list
+  const context = readFactoryDirectory(environment);
+  if (!context.ok)
+    return refuse(
+      context.errors
         .map(error => `${error.path}: ${error.message}`)
         .join('; ')
         .slice(0, causeLimit),
     );
-  let checked: CheckedDeclaration;
-  // A `.factory/` directory pin exists only where Control read the directory (the cutover switch on); the file pin otherwise.
-  if (declaration && typeof declaration === 'object' && 'files' in declaration) {
-    const context = readFactoryDirectory(environment);
-    if (!context.ok) return errors(context.errors);
-    checked = { kind: 'directory', context };
-  } else {
-    const validated = validateEnvironmentDeclaration(declaration);
-    if (!validated.valid) return errors(validated.errors);
-    checked = { kind: 'file', declaration: validated.declaration };
-  }
   if (!/^[a-f0-9]{64}$/.test(environment.sha256) || !Number.isSafeInteger(environment.repositoryId)) return refuse('declaration identity invalid');
-  return { valid: true, checked };
+  return { valid: true, checked: context };
 }
 
 /** The build context with the release's agent for `architecture` (the running release's by default); `null` when there is none. */
 async function buildContext(source: GuestAgentSource = releaseGuestAgent, architecture: LambdaProfile['architecture'], checked: CheckedDeclaration) {
   const agent = await source(architecture);
   if (!agent) return null;
-  if (checked.kind === 'directory') return { agent, files: renderFactoryDirectoryImage(checked.context, agent), pinSha256: directoryPinSha256(agent.sha256) };
-  const rendered = renderGuestImage(checked.declaration, agent);
-  return rendered.ok ? { agent, files: rendered.files, pinSha256: guestPinSha256(agent.sha256) } : null;
+  return { agent, files: renderFactoryDirectoryImage(checked, agent), pinSha256: directoryPinSha256(agent.sha256) };
 }
 
 /**
@@ -240,14 +221,14 @@ async function buildContext(source: GuestAgentSource = releaseGuestAgent, archit
  *   only `retry` (the Operator's explicit retry) deletes the failed image and builds the same key again.
  * - The build artifact and the image carry the installation tag and the tag of the Work whose Prepare created them. Later Works with the
  *   same key share the image; which Works use an image is on the host, in their records.
- * - An image built from `.factory/Dockerfile` is verified once per key before any Work uses it: one MicroVM of it runs the Factory
+ * - An image is verified once per key before any Work uses it: one MicroVM of it runs the Factory
  *   agent's doctor over the Environment contract (`verifyContract`). An unmet contract refuses every Work of the key until the Operator's
  *   retry builds it again; the build's digests and the versions the doctor found are the environment's identity.
  *
  * Refusal codes are the environment-preparation ones Control already treats (the adapter is not named to Control):
  * `ENVIRONMENT_BASE_PREPARATION_FAILED` (definitive for this key), `ENVIRONMENT_BASE_PREPARATION_INCOMPLETE` (not concluded: the
- * account could not be read or changed, or the build is still running), and for `.factory/Dockerfile` `ENVIRONMENT_BUILD_FAILED` (the
- * failing step and its bounded output) and `ENVIRONMENT_CONTRACT_UNMET` (every item not met). All return after every local step ended.
+ * account could not be read or changed, or the build is still running), `ENVIRONMENT_BUILD_FAILED` (the failing step and its bounded
+ * output) and `ENVIRONMENT_CONTRACT_UNMET` (every item not met). All return after every local step ended.
  */
 export async function prepareLambdaImage({
   root,
@@ -271,7 +252,7 @@ export async function prepareLambdaImage({
   wait?: LambdaImageWait | undefined;
   /** v2 ticket 14: the instant written in the build ledger (tests give the fake clock). */ now?: (() => number) | undefined;
   /** The Factory agent copied into a new image (the release's by default). */ agent?: GuestAgentSource | undefined;
-  /** How a verification boot reads the doctor's report, and its clock (only images built from `.factory/Dockerfile` need them). */
+  /** How a verification boot reads the doctor's report, and its clock. */
   transport?: GuestTransport | undefined;
   clock?: LambdaBootClock | undefined;
 }): Promise<PrepareResult> {
@@ -280,7 +261,7 @@ export async function prepareLambdaImage({
     return {
       status: 'failure',
       code: 'ENVIRONMENT_NOT_PINNED',
-      detail: 'The Lambda adapter builds the MicroVM image from the pinned .factory/environment.yaml; this Work has none.',
+      detail: 'The Lambda adapter builds the MicroVM image from the pinned .factory/ directory; this Work has none.',
     };
   const declared = checkDeclaration(environment);
   if (!declared.valid) return declared.refusal;
@@ -335,7 +316,7 @@ export async function prepareLambdaImage({
   const imageArn = `arn:aws:lambda:${profile.region}:${identity.value.account}:microvm-image:${name}`;
   const artifact = storedZip(rendered.files);
   const tags = { [installationTagKey]: profile.installation, [workTagKey]: workId };
-  const record = (image: LambdaImage, verification: Verification | null): WorkImage => ({
+  const record = (image: LambdaImage, verification: Verification): WorkImage => ({
     version: 1,
     workId,
     environment: environmentRef,
@@ -347,7 +328,9 @@ export async function prepareLambdaImage({
     declarationSha256: environment.sha256,
     pinSha256,
     artifactSha256: createHash('sha256').update(artifact).digest('hex'),
-    ...contents(checked, verification),
+    packages: Object.fromEntries(verification.items.flatMap(item => (item.found ? [[item.id, item.found]] : []))),
+    images: verification.bases,
+    imageDigest: verification.imageDigest,
   });
 
   // The ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build.
@@ -356,7 +339,7 @@ export async function prepareLambdaImage({
   /** Uploads the artifact and asks for ONE build. `conflict`: another Prepare created the image meanwhile, which is then simply read. */
   const build = async (): Promise<PrepareResult | null> => {
     // What was verified of an earlier image of this key says nothing about the one built now.
-    if (checked.kind === 'directory') await rm(await verificationPath(root, key), { force: true });
+    await rm(await verificationPath(root, key), { force: true });
     const uploaded = await service.putBuildArtifact({ bucket: resources.artifactBucket, key: `${name}.zip`, body: artifact, tags });
     if (!uploaded.ok) return unreachable('uploading the build artifact', uploaded.failure);
     const created = await service.createImage({
@@ -387,7 +370,7 @@ export async function prepareLambdaImage({
     }
     return current;
   };
-  /** The verification of a CREATED image built from `.factory/Dockerfile`: the one recorded for its key, or a new verification boot. */
+  /** The verification of a CREATED image: the one recorded for its key, or a new verification boot. */
   const verified = async (image: LambdaImage): Promise<Verification | PrepareResult> => {
     const known = await readVerification(root, key);
     if (known) return known;
@@ -404,12 +387,12 @@ export async function prepareLambdaImage({
     return verification;
   };
 
-  /** A CREATED image: verified when built from `.factory/`, then recorded for this Work. */
+  /** A CREATED image: verified, then recorded for this Work. */
   const created = async (image: LambdaImage, builtHere: boolean): Promise<PrepareResult> => {
     await ledger('created');
-    const verification = checked.kind === 'directory' ? await verified(image) : null;
-    if (verification && 'status' in verification) return verification;
-    if (verification?.contract === 'unmet')
+    const verification = await verified(image);
+    if ('status' in verification) return verification;
+    if (verification.contract === 'unmet')
       return failed(`The image does not meet the Environment contract: ${unmetItems(verification.items)}`, 'ENVIRONMENT_CONTRACT_UNMET');
     const own = record(image, verification);
     try {
@@ -456,7 +439,7 @@ export async function prepareLambdaImage({
       if (!retrying || settled.status !== 'failure' || settled.code !== 'ENVIRONMENT_CONTRACT_UNMET') return settled;
     } else if (image.state === 'CREATE_FAILED') {
       await ledger('failed');
-      if (!retrying) return failed(await failureCause(service, image), buildFailedCode[checked.kind]);
+      if (!retrying) return failed(await failureCause(service, image), 'ENVIRONMENT_BUILD_FAILED');
     } else return incomplete(`The image ${name} is ${image.state}; Prepare again once the service settles it.`);
     // The Operator's explicit retry: the refused image is replaced under the same key (the service keeps one image per name).
     retried = true;
@@ -578,20 +561,6 @@ async function failureCause(service: LambdaService, image: LambdaImage): Promise
   return cause ? `MicroVM image build failed: ${cause}` : `MicroVM image build failed: ${reason} The build log ${logGroup} names no failing step.`;
 }
 
-/** What an image was made of: the declared packages and images of the file declaration; for `.factory/`, what its build and doctor said. */
-function contents(checked: CheckedDeclaration, verification: Verification | null): Pick<WorkImage, 'packages' | 'images' | 'imageDigest'> {
-  if (checked.kind === 'file')
-    return {
-      packages: Object.fromEntries(checked.declaration.apk.map(entry => [entry.name, entry.version])),
-      images: checked.declaration.images.map(image => ({ reference: image.reference, digest: imageReferenceParts(image.reference)?.digest ?? '' })),
-    };
-  return {
-    packages: Object.fromEntries((verification?.items ?? []).flatMap(item => (item.found ? [[item.id, item.found]] : []))),
-    images: verification?.bases ?? [],
-    imageDigest: verification?.imageDigest ?? null,
-  };
-}
-
 const identityOf = (record: WorkImage, reused: boolean): EnvironmentBaseIdentity => ({
   base: record.key,
   declarationSha256: record.declarationSha256,
@@ -599,5 +568,5 @@ const identityOf = (record: WorkImage, reused: boolean): EnvironmentBaseIdentity
   reused,
   packages: record.packages,
   images: record.images,
-  ...(record.imageDigest === undefined ? {} : { imageDigest: record.imageDigest }),
+  imageDigest: record.imageDigest ?? null,
 });

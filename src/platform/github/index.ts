@@ -86,8 +86,8 @@ const permissions = {
   // Ticket 17 (spec §8: "cleanup de branch remota própria recebe token próprio com Contents W"): ONE single-use grant per cleanup attempt,
   // never reused for tracking; the session can send only the closed DELETE of the selected own branch ref.
   'branch-cleanup': { metadata: 'read', contents: 'write', pull_requests: 'read' },
-  // Ticket 44: the base branch tip and the `.factory/environment.yaml` file at that commit (Contents R), read by the controller host when a
-  // Work is created; the file is only parsed and validated, never executed on the host.
+  // The base branch tip and the `.factory/` directory at that commit (Contents R), read by the controller host when a Work is created;
+  // the directory is only listed and checked, never executed on the host.
   'environment-read': { metadata: 'read', contents: 'read' },
 } as const;
 /** The only two GraphQL documents the controller sends (ticket 16): the draft flag of one pull request, correlated by the effect identity.

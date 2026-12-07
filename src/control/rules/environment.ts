@@ -1,32 +1,19 @@
 import { impediment } from './impediment-owner.js';
 import {
-  environmentDeclarationPath,
   factoryDirectoryLimits,
   factoryDirectoryPath,
   factoryDirectoryReservedName,
   factoryDockerfilePath,
-  isFactoryDirectoryDeclaration,
-  type EnvironmentDeclaration,
   type EnvironmentDeclarationError,
   type EnvironmentDeclarationObservation,
   type FactoryDirectoryListing,
 } from '../../contracts/index.js';
 import type { Impediment, OriginDivergenceView, WorkEnvironment } from '../types.js';
 
-/** Ticket 44: the Work-scoped impediments of the environment declaration (any of them keeps the Work from starting). */
+/** The Work-scoped impediments of the environment declaration (any of them keeps the Work from starting). */
 export const environmentImpedimentCodes = ['ENVIRONMENT_NOT_EVALUATED', 'ENVIRONMENT_NOT_DECLARED', 'ENVIRONMENT_DECLARATION_INVALID'] as const;
 
-export const environmentExample =
-  'schemaVersion: 1 / apk: [{ name: <alpine package>, version: <exact version with -rN> }] / ' +
-  'images (optional): [{ reference: <registry>/<path>@sha256:<digest> }]';
-
-const directoryExample = 'a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too';
-
-/** What the texts of a read name (the declaration, the file to create when it is absent, an example) and the layout its state keeps. */
-const declarationTexts = (observation: EnvironmentDeclarationObservation) =>
-  'layout' in observation && observation.layout === 'directory'
-    ? { declaration: `${factoryDirectoryPath}/`, create: factoryDockerfilePath, example: directoryExample, marked: { layout: observation.layout } }
-    : { declaration: environmentDeclarationPath, create: environmentDeclarationPath, example: environmentExample, marked: {} };
+const example = 'a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too';
 
 function entryError(entry: FactoryDirectoryListing['entries'][number]): string | null {
   if (entry.type === 'symlink') return 'a symlink; only regular files are allowed';
@@ -67,7 +54,7 @@ export function evaluateFactoryDirectory(
   const files = entries.flatMap(({ path, type, sha256, content }) => (type === 'file' && sha256 && content !== undefined ? [{ path, sha256, content }] : []));
   const hash = files.length === entries.length ? sha256(files.map(file => `${file.sha256}  ${file.path}\n`).join('')) : null;
   const errors = factoryDirectoryErrors(entries);
-  if (errors.length || hash === null) return { kind: 'invalid', observedAt, commit, layout: 'directory', sha256: hash, errors };
+  if (errors.length || hash === null) return { kind: 'invalid', observedAt, commit, sha256: hash, errors };
   return { kind: 'declared', observedAt, commit, sha256: hash, declaration: { files } };
 }
 
@@ -82,7 +69,7 @@ function pinnedOutcome(current: WorkEnvironment, observation: Extract<Environmen
       state: 'pinned' as const,
       pinnedAt: current.state === 'pinned' && same ? current.pinnedAt : at,
       observedAt: observation.observedAt,
-      pin: { path: pinPath(declaration), commit, sha256, declaration },
+      pin: { path: factoryDirectoryPath, commit, sha256, declaration },
     },
     impediment: null,
     event: !before ? `environment-pinned:${commit}:${sha256}` : same ? null : `environment-changed:${before.commit}:${before.sha256}->${commit}:${sha256}`,
@@ -128,8 +115,6 @@ export function environmentCommit(work: {
   return restartPending(executions, work.originDivergence) ? null : startedBase(executions);
 }
 
-const pinPath = (declaration: EnvironmentDeclaration) => (isFactoryDirectoryDeclaration(declaration) ? factoryDirectoryPath : environmentDeclarationPath);
-
 /** The state of a Work created by this release before its first read (admission or `factory new`). */
 export function environmentNotEvaluated(since: string): { environment: WorkEnvironment; impediment: Impediment } {
   return {
@@ -138,7 +123,7 @@ export function environmentNotEvaluated(since: string): { environment: WorkEnvir
       code: 'ENVIRONMENT_NOT_EVALUATED',
       scope: 'work',
       since,
-      nextStep: `The environment declaration (${environmentDeclarationPath} at the base commit) has not been read yet; polling reads it before any start.`,
+      nextStep: `The environment declaration (${factoryDirectoryPath}/ at the base commit) has not been read yet; polling reads it before any start.`,
     }),
   };
 }
@@ -158,18 +143,17 @@ export function environmentOutcome(
   if (!current) return null;
   const where = `${context.repository} (${context.base}`;
   if (observation.kind === 'declared') return pinnedOutcome(current, observation, context.at);
-  const texts = declarationTexts(observation);
   if (observation.kind === 'missing') {
     return {
-      environment: { state: 'not-declared', commit: observation.commit, observedAt: observation.observedAt, ...texts.marked },
+      environment: { state: 'not-declared', commit: observation.commit, observedAt: observation.observedAt },
       event: current.state === 'not-declared' ? null : `environment-not-declared:${observation.commit}`,
       impediment: impediment({
         code: 'ENVIRONMENT_NOT_DECLARED',
         scope: 'work',
         since: context.at,
         nextStep:
-          `${where} at ${observation.commit.slice(0, 12)}) has no ${texts.create}; every repository declares the environment its Work runs in. ` +
-          `Merge that file into ${context.base} (${texts.example}); polling re-reads it and this Work starts with the declared environment. ` +
+          `${where} at ${observation.commit.slice(0, 12)}) has no ${factoryDockerfilePath}; every repository declares the environment its Work runs in. ` +
+          `Merge that file into ${context.base} (${example}); polling re-reads it and this Work starts with the declared environment. ` +
           'There is no fallback to the generic guest.',
       }),
     };
@@ -186,7 +170,6 @@ export function environmentOutcome(
         sha256: observation.sha256,
         errors: observation.errors.slice(0, 32),
         observedAt: observation.observedAt,
-        ...texts.marked,
       },
       event:
         current.state === 'invalid' && current.sha256 === observation.sha256
@@ -197,8 +180,8 @@ export function environmentOutcome(
         scope: 'work',
         since: context.at,
         nextStep:
-          `${texts.declaration} of ${where} at ${observation.commit.slice(0, 12)}) is invalid: ${errors}${observation.errors.length > 8 ? '; …' : ''}. ` +
-          `Fix it on ${context.base} (${texts.example}); polling re-reads it. There is no fallback to the generic guest.`,
+          `${factoryDirectoryPath}/ of ${where} at ${observation.commit.slice(0, 12)}) is invalid: ${errors}${observation.errors.length > 8 ? '; …' : ''}. ` +
+          `Fix it on ${context.base} (${example}); polling re-reads it. There is no fallback to the generic guest.`,
       }),
     };
   }

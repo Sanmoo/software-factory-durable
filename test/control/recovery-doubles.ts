@@ -269,9 +269,7 @@ export function recoveryDoubles(
                     sha256: input.environment.sha256,
                     commit: input.environment.commit,
                     repositoryId: input.environment.repositoryId,
-                    ...('files' in input.environment.declaration
-                      ? { files: input.environment.declaration.files }
-                      : { packages: input.environment.declaration.apk.map(item => `${item.name}=${item.version}`) }),
+                    files: input.environment.declaration.files,
                   }
                 : null,
               retryEnvironmentBase: input.retryEnvironmentBase ?? false,
@@ -292,8 +290,7 @@ export function recoveryDoubles(
                   declarationSha256: input.environment.sha256,
                   manifestSha256: 'd'.repeat(64),
                   reused,
-                  packages:
-                    'apk' in input.environment.declaration ? Object.fromEntries(input.environment.declaration.apk.map(item => [item.name, item.version])) : {},
+                  packages: {},
                   images: [],
                 }
               : undefined;

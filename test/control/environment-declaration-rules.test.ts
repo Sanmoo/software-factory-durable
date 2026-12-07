@@ -1,20 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { environmentExample, environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome } from '../../src/control/rules/environment.js';
+import { environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome } from '../../src/control/rules/environment.js';
 import type { WorkEnvironment } from '../../src/control/types.js';
 
 const at = '2026-11-19T10:00:00.000Z';
 const observedAt = '2026-11-19T09:59:00.000Z';
 const context = { workId: 'w', repository: 'acme/project', base: 'main', at };
 const commit = 'b'.repeat(40);
-const example =
-  'schemaVersion: 1 / apk: [{ name: <alpine package>, version: <exact version with -rN> }] / ' +
-  'images (optional): [{ reference: <registry>/<path>@sha256:<digest> }]';
+const example = 'a Dockerfile of the development environment the Work runs in; the files it COPYs go in .factory/ too';
 const notEvaluated: WorkEnvironment = { state: 'not-evaluated', since: '2026-11-18T00:00:00.000Z', code: null };
 
-test('the environment impediments and the example shown in them', () => {
+test('the environment impediments', () => {
   assert.deepEqual(environmentImpedimentCodes, ['ENVIRONMENT_NOT_EVALUATED', 'ENVIRONMENT_NOT_DECLARED', 'ENVIRONMENT_DECLARATION_INVALID']);
-  assert.equal(environmentExample, example);
 });
 
 test('a new Work starts not evaluated, with the impediment that says the declaration is read before any start', () => {
@@ -25,7 +22,7 @@ test('a new Work starts not evaluated, with the impediment that says the declara
       scope: 'work',
       owner: 'none',
       since: at,
-      nextStep: 'The environment declaration (.factory/environment.yaml at the base commit) has not been read yet; polling reads it before any start.',
+      nextStep: 'The environment declaration (.factory/ at the base commit) has not been read yet; polling reads it before any start.',
     },
   });
 });
@@ -34,21 +31,21 @@ test('a Work without an environment is never changed by a read', () => {
   assert.equal(environmentOutcome(undefined, { kind: 'missing' as const, observedAt, commit }, context), null);
 });
 
-test('a declared file pins the environment by commit and hash and lifts the impediment', () => {
-  const declaration = { schemaVersion: 1 as const, apk: [{ name: 'openjdk25-jdk', version: '25.0.5.1_p2-r0' }], images: [] };
+test('a declared directory pins the environment by commit and hash and lifts the impediment', () => {
+  const declaration = { files: [{ path: 'Dockerfile', sha256: 'd'.repeat(64), content: Buffer.from('FROM eclipse-temurin:25-jdk\n').toString('base64') }] };
   assert.deepEqual(environmentOutcome(notEvaluated, { kind: 'declared', observedAt, commit, sha256: 'e'.repeat(64), declaration }, context), {
     environment: {
       state: 'pinned',
       pinnedAt: at,
       observedAt,
-      pin: { path: '.factory/environment.yaml', commit, sha256: 'e'.repeat(64), declaration },
+      pin: { path: '.factory', commit, sha256: 'e'.repeat(64), declaration },
     },
     impediment: null,
     event: `environment-pinned:${commit}:${'e'.repeat(64)}`,
   });
 });
 
-test('a missing file keeps the Work from starting and records the event only on a change', () => {
+test('a missing Dockerfile keeps the Work from starting and records the event only on a change', () => {
   const expected = {
     environment: { state: 'not-declared', commit, observedAt },
     event: `environment-not-declared:${commit}`,
@@ -58,7 +55,7 @@ test('a missing file keeps the Work from starting and records the event only on 
       owner: 'developer',
       since: at,
       nextStep:
-        'acme/project (main at bbbbbbbbbbbb) has no .factory/environment.yaml; every repository declares the environment its Work runs in. ' +
+        'acme/project (main at bbbbbbbbbbbb) has no .factory/Dockerfile; every repository declares the environment its Work runs in. ' +
         `Merge that file into main (${example}); polling re-reads it and this Work starts with the declared environment. ` +
         'There is no fallback to the generic guest.',
     },
@@ -70,12 +67,12 @@ test('a missing file keeps the Work from starting and records the event only on 
   });
 });
 
-test('an invalid file keeps the Work from starting, shows at most 8 errors and keeps at most 32', () => {
-  const errors = Array.from({ length: 40 }, (_, index) => ({ path: `apk[${index}].version`, message: 'inexact' }));
+test('an invalid directory keeps the Work from starting, shows at most 8 errors and keeps at most 32', () => {
+  const errors = Array.from({ length: 40 }, (_, index) => ({ path: `.factory/s${index}`, message: 'a symlink' }));
   const outcome = environmentOutcome(notEvaluated, { kind: 'invalid', observedAt, commit, sha256: '1'.repeat(64), errors }, context);
   const shown = errors
     .slice(0, 8)
-    .map(error => `${error.path}: inexact`)
+    .map(error => `${error.path}: a symlink`)
     .join('; ');
   assert.deepEqual(outcome, {
     environment: { state: 'invalid', commit, sha256: '1'.repeat(64), errors: errors.slice(0, 32), observedAt },
@@ -86,14 +83,14 @@ test('an invalid file keeps the Work from starting, shows at most 8 errors and k
       owner: 'developer',
       since: at,
       nextStep:
-        `.factory/environment.yaml of acme/project (main at bbbbbbbbbbbb) is invalid: ${shown}; …. ` +
+        `.factory/ of acme/project (main at bbbbbbbbbbbb) is invalid: ${shown}; …. ` +
         `Fix it on main (${example}); polling re-reads it. There is no fallback to the generic guest.`,
     },
   });
-  assert.match(outcome!.impediment!.nextStep, /apk\[7\]\.version: inexact; …\. Fix/);
+  assert.match(outcome!.impediment!.nextStep, /\.factory\/s7: a symlink; …\. Fix/);
 });
 
-test('an invalid file with up to 8 errors lists them all, and the event repeats only for another hash', () => {
+test('an invalid directory with up to 8 errors lists them all, and the event repeats only for another hash', () => {
   const errors = Array.from({ length: 8 }, (_, index) => ({ path: `p${index}`, message: 'm' }));
   const invalid = (sha256: string | null) => ({ kind: 'invalid' as const, observedAt, commit, sha256, errors });
   const first = environmentOutcome(notEvaluated, invalid(null), context)!;

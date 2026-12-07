@@ -8,16 +8,7 @@ import { serveDashboard } from '../../src/dashboard/index.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
-import {
-  checkRun,
-  crossReferenced,
-  defaultEnvironmentFile,
-  issue,
-  pull,
-  type World,
-  type WorldIssue,
-  type WorldPull,
-} from '../entrypoints/github-world-fixture.js';
+import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from '../entrypoints/jira-http-world.js';
 import { effective, lambdaWorld, remoteUrl, runComposedControl, tip, type RepositoryChange } from '../entrypoints/lambda-composed-fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
@@ -904,18 +895,19 @@ export class FactoryWorld {
   }
 
   /**
-   * The developer merges another PR that changes the Declaração de ambiente: the base moves to a commit whose `.factory/environment.yaml`
-   * declares one package more, and that commit can be cloned from `origin`. Returns the commit and the hash of the new declaration.
+   * The developer merges another PR that changes the Declaração de ambiente: the base moves to a commit whose `.factory/Dockerfile`
+   * installs one package more, and that commit can be cloned from `origin`. Returns the commit and the hash of the new declaration.
    */
   async mergesEnvironmentChange() {
     const { world, guests } = await this.factory();
-    const declaration = `${defaultEnvironmentFile}  - name: flock\n    version: 2.41.6-r1\n`;
-    this.environmentChange = { commit: environmentBase, sha256: createHash('sha256').update(declaration).digest('hex') };
+    const dockerfile = 'FROM docker.io/library/eclipse-temurin:25-jdk\nRUN apt-get update && apt-get install -y util-linux\n';
+    const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+    this.environmentChange = { commit: environmentBase, sha256: sha256(`${sha256(dockerfile)}  Dockerfile\n`) };
     guests.world.origins[remoteUrl]!.commits.push(environmentBase);
     await world.update(state => {
       state.checks!.branches!.main!.sha = environmentBase;
       (state.refs ??= {}).main = environmentBase;
-      ((state.environmentFilesAt ??= {})['acme/project'] ??= {})[environmentBase] = declaration;
+      ((state.factoryDirectoriesAt ??= {})['acme/project'] ??= {})[environmentBase] = { Dockerfile: dockerfile };
       this.follow(state);
     });
   }

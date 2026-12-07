@@ -462,12 +462,10 @@ export async function startLambdaBoot(
   const channelCode = (result: Exclude<Awaited<ReturnType<LambdaChannel['exec']>>, { status: 'exited' }>) =>
     result.status === 'refused' ? `CHANNEL_${result.code}` : result.status === 'lost' ? 'CHANNEL_LOST' : 'CHANNEL_CLOSED';
 
-  // Nothing comes from the snapshot: `dockerd` starts and the declared images are pulled by digest in this boot, before any work.
+  // Nothing comes from the snapshot: `dockerd` starts in this boot, before any work.
   const ready = await channel.exec(bootReadyProgram());
   if (ready.status !== 'exited') return fail(channelCode(ready), 'detail' in ready ? ready.detail : undefined);
-  const state = ready.exitCode === 0 ? bootReady(ready.stdout) : null;
-  if (!state) return fail('GUEST_START_INCOMPLETE');
-  if (!state.pulled) return fail('DECLARED_IMAGE_PULL_FAILED');
+  if (ready.exitCode !== 0 || !bootReady(ready.stdout)) return fail('GUEST_START_INCOMPLETE');
 
   const cloned = await channel.exec(clone);
   if (cloned.status !== 'exited') return fail(channelCode(cloned), 'detail' in cloned ? cloned.detail : undefined);

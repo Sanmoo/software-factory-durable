@@ -211,14 +211,13 @@ func TestAnImageWithoutADockerGroupGetsOneForTheBuilderAlone(t *testing.T) {
 
 func TestRunBootsSshdAndDockerdOnceWithTheFactoryConfiguration(t *testing.T) {
 	g := newGuest(t)
-	g.write(t, "opt/factory/declared-images", "docker.io/library/a@sha256:"+strings.Repeat("a", 64)+"\n\n", 0o644)
 	g.start(t)
 	g.post(t, "run", runPayload(sessionKey))
 	other := strings.Replace(sessionKey, "session", "other", 1)
 	if entry := g.post(t, "run", runPayload(other)); entry["ignored"] == nil {
 		t.Errorf("a second run is ignored: %v", entry)
 	}
-	if done := g.booted(t); done != "boot-done pull=0\n" {
+	if done := g.booted(t); done != "boot-done\n" {
 		t.Errorf("marker %q", done)
 	}
 	if got := g.read(t, "etc/ssh/authorized/builder"); got != sessionKey+"\n" {
@@ -229,9 +228,6 @@ func TestRunBootsSshdAndDockerdOnceWithTheFactoryConfiguration(t *testing.T) {
 	}
 	if calls := lines(g.read(t, "usr/bin/dockerd.calls")); len(calls) != 1 || calls[0] != "" {
 		t.Errorf("dockerd calls %q", calls)
-	}
-	if calls := lines(g.read(t, "usr/bin/docker.calls")); calls[len(calls)-1] != "pull docker.io/library/a@sha256:"+strings.Repeat("a", 64) {
-		t.Errorf("docker calls %q", calls)
 	}
 	config := g.read(t, "etc/ssh/factory_sshd_config")
 	for _, line := range []string{
@@ -273,19 +269,6 @@ func (g *guest) checkHostKey(t *testing.T) {
 	}
 	if public := g.read(t, "etc/ssh/factory_host_ed25519.pub"); strings.TrimSpace(string(derived)) != strings.TrimSpace(public) {
 		t.Errorf("public %q, derived %q", public, derived)
-	}
-}
-
-func TestAFailedPullIsReportedInTheBootMarkerAndTheBootStillEnds(t *testing.T) {
-	g := newGuest(t)
-	g.write(t, "opt/factory/declared-images", "docker.io/library/fail@sha256:"+strings.Repeat("b", 64)+"\n", 0o644)
-	g.start(t)
-	g.post(t, "run", runPayload(sessionKey))
-	if done := g.booted(t); done != "boot-done pull=1\n" {
-		t.Errorf("marker %q", done)
-	}
-	if log := g.read(t, "var/log/factory-pull.log"); !strings.Contains(log, "refused") {
-		t.Errorf("pull log %q", log)
 	}
 }
 

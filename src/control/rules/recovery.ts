@@ -554,10 +554,9 @@ export function blockedStartImpediment(workId: string, code: string, detail: str
         'contract; the cause is above. Fix .factory/ on the base branch and start a NEW cycle (this Work stays pinned to its declaration), or ' +
         'retry if the cause was transient (e.g. a moving base tag): the retry builds the same declaration again.'
       : retriesEnvironmentBase(code)
-        ? " The environment base (the base disk of the repository's declared .factory/environment.yaml) could not be prepared; the cause is above. " +
-          'Nothing else was installed instead (no other version or image). Fix the cause (e.g. a version no longer in the Alpine mirror: update the ' +
-          'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
-          'retry sets the failed attempt aside and prepares the base again.'
+        ? " The environment of the Work's pinned .factory/ could not be prepared; the cause is above. Nothing else was used instead (no other " +
+          'image). Fix the cause (on the base branch, then start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was ' +
+          'transient: the retry sets the failed attempt aside and prepares the environment again.'
         : '';
   return impediment(
     {

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { UsageView, WorkView } from '../../src/control/index.js';
 import { recordWorkerLaunch, workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import { createSandbox, type LambdaServiceFactory, type LambdaWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
-import type { FakeGuest } from '../sandbox/lambda-guest-fake.js';
+import { bootMicrovms, type FakeGuest } from '../sandbox/lambda-guest-fake.js';
 import { builderGh, executionsOf, lambdaWorld, observationIntervalSeconds, remoteUrl, runComposedControl, tip } from './lambda-composed-fixture.js';
 
 // The loss of a Lambda boot, over the shared composed setup (`lambda-composed-fixture.ts`; the journey without loss is
@@ -73,7 +73,9 @@ test('the environment dies under a running Builder: nothing of the agent happens
       ...real,
       microvm: async id => {
         const read = await real.microvm(id);
-        if (read.ok && read.value.state === 'TERMINATED' && !log.includes('cessation-confirmed')) log.push('cessation-confirmed');
+        // The cessation of a boot's MicroVM, not that of the verification MicroVM of the image.
+        const boot = bootMicrovms(fake).some(microvm => microvm.microvmId === id);
+        if (boot && read.ok && read.value.state === 'TERMINATED' && !log.includes('cessation-confirmed')) log.push('cessation-confirmed');
         return read;
       },
     };
@@ -229,7 +231,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
   const workId = (await work())!.work_id;
   const environment = first.dispatch.environment!,
     boot = first.dispatch.boot!;
-  const guest = guests.guestOf(fake.account.microvms[0]!.microvmId)!;
+  const guest = guests.guestOf(bootMicrovms(fake)[0]!.microvmId)!;
   const reads = () => fake.calls.filter(call => call.operation === 'microvm').length;
   const before = reads();
   for (let round = 0; round < 3; round += 1) await watch.tick();
@@ -307,7 +309,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
   assert.deepEqual([record.phase, record.end.reason, record.end.stateReason], ['ended', 'loss', 'MicroVM exceeded maximum lifetime.']);
   assert.equal(typeof record.end.terminatedAt, 'string');
   assert.deepEqual(
-    fake.mutations.filter(mutation => mutation.operation === 'terminateMicrovm'),
+    fake.mutations.filter(mutation => mutation.operation === 'terminateMicrovm' && mutation.input === guest.microvmId),
     [],
   );
   assert.equal(watch.pending(), 0, 'the watch of the dead boot is over');
@@ -349,7 +351,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
   );
   const substitute = asked.execution!;
   assert.notEqual(substitute.dispatch.boot, boot);
-  assert.equal(fake.account.microvms.length, 2);
+  assert.equal(bootMicrovms(fake).length, 2);
   // The package, from Control's records. The notice first; then the loss, the boots with their reasons, the marker Control read on origin,
   // the consumption, and the conduct.
   const package_ = launched[1]!;
@@ -398,7 +400,7 @@ test('the environment dies under a running Builder: nothing of the agent happens
     ['QUESTION_PENDING'],
   );
   assert.deepEqual(
-    fake.account.microvms.map(item => item.state),
+    bootMicrovms(fake).map(item => item.state),
     ['TERMINATED', 'TERMINATED'],
   );
 

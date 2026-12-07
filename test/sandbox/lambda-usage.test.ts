@@ -5,20 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from './lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 
 // v2 ticket 14 (V2-32): what each boot and each image build consumed, as the Lambda adapter reports it in adapter-neutral terms. The
 // instants are the service's own (GetMicrovm) on the account's fake clock; no AWS call, no ssh, no socket.
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const sha = (letter: string) => letter.repeat(64);
-const pinned = {
-  path: '.factory/environment.yaml',
-  commit: 'c'.repeat(40),
-  sha256: sha('d'),
-  repository: 'acme/shop',
-  repositoryId: 42,
-  declaration: { schemaVersion: 1 as const, apk: [{ name: 'maven', version: '3.9.11-r0' }], images: [] },
-};
+const pinned = pinnedFactoryDirectory();
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const remote = 'https://github.com/acme/shop.git';
 const startingCommit = '1'.repeat(40);
@@ -153,11 +146,7 @@ test('image builds are recorded per environment key: one build serves every Work
   assert.equal((await prepare()).status, 'success');
   const other = await prepare('7c0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a02');
   assert.equal(other.status, 'success');
-  const changed = await prepare('8d0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a03', {
-    ...pinned,
-    sha256: sha('e'),
-    declaration: { ...pinned.declaration, apk: [{ name: 'maven', version: '3.9.12-r0' }] },
-  });
+  const changed = await prepare('8d0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a03', pinnedFactoryDirectory({ Dockerfile: 'FROM docker.io/library/debian:trixie\n' }));
   assert.equal(changed.status, 'success', JSON.stringify(changed));
   const report = await sandbox.environmentBuilds();
   assert.ok(report.status === 'reported');
@@ -178,10 +167,10 @@ test('image builds are recorded per environment key: one build serves every Work
 
 test('a failed build is recorded as failed, and the Operator retry of the same key is a second build of that key', async t => {
   const { fake, sandbox } = await installation(t);
-  const failing = { ...pinned, sha256: sha('f'), declaration: { ...pinned.declaration, apk: [{ name: 'maven', version: '0.0.0-r0' }] } };
-  fake.account.buildFailure = [' > [2/5] RUN apk add maven=0.0.0-r0:\n', '0.1 ERROR: unable to select packages\n', '------\n'];
+  const failing = pinnedFactoryDirectory({ Dockerfile: 'FROM docker.io/library/debian:trixie-slim\nRUN apt-get install -y nothing\n' });
+  fake.account.buildFailure = [' > [2/2] RUN apt-get install -y nothing:\n', '0.1 E: Unable to locate package nothing\n', '------\n'];
   const failed = await sandbox.prepare({ workId: '9e0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a04', configuration, environment: failing });
-  assert.deepEqual([failed.status, failed.status !== 'success' && failed.code], ['failure', 'ENVIRONMENT_BASE_PREPARATION_FAILED']);
+  assert.deepEqual([failed.status, failed.status !== 'success' && failed.code], ['failure', 'ENVIRONMENT_BUILD_FAILED']);
   const after = await sandbox.environmentBuilds();
   assert.ok(after.status === 'reported');
   assert.deepEqual(

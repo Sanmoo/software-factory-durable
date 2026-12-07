@@ -19,15 +19,34 @@ export const testGuestAgent: GuestAgent = Object.freeze({
 });
 export const testGuestAgentSource = async () => testGuestAgent;
 
+/** The MicroVMs that served boots: every one but the verification MicroVM of each new image, which only runs the doctor. */
+export const bootMicrovms = (fake: Pick<ReturnType<typeof lambdaAccountFake>, 'account'>) =>
+  fake.account.microvms.filter(microvm => (JSON.parse(microvm.request.runHookPayload) as { doctor?: boolean }).doctor !== true);
+
+/** A `.factory/` directory pinned the way Control pins it: files sorted by path, content in base64, hash of the canonical manifest. */
+export function pinnedFactoryDirectory(files: Record<string, string> = { Dockerfile: 'FROM docker.io/library/debian:trixie-slim\n' }, repositoryId = 42) {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const list = Object.entries(files)
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([path, text]) => ({ path, sha256: sha(text), content: Buffer.from(text).toString('base64') }));
+  return {
+    path: '.factory',
+    commit: 'c'.repeat(40),
+    sha256: sha(list.map(file => `${file.sha256}  ${file.path}\n`).join('')),
+    repository: 'acme/shop',
+    repositoryId,
+    declaration: { files: list },
+  };
+}
+
 /**
  * v2 Lambda tickets (04 onwards): the in-process guest and channel behind the `GuestTransport` seam, bound to the MicroVMs of the fake
  * account (`lambda-service-fake.ts`). No `ssh`, no `websocat`, no socket, no port: a connection is a function call that is admitted or
  * refused the way the real layers do it (service token of the port, pinned host key, session key), and a program is a handler.
  *
  * It models a GUEST, not call scripts. Each MicroVM gets its own guest when it runs: a fresh host key, the session key authorized by the
- * run hook payload, an EMPTY disk (no repository, no caches, no Docker data) and the Docker images its MicroVM image declares, pulled by
- * digest at that boot. Tests change the world (`origins`, `pullFailures`, `sshReadySeconds`, a guest's `hostKey`/`files`) and add
- * programs with `programs`.
+ * run hook payload and an EMPTY disk (no repository, no caches, no Docker data). Tests change the world (`origins`, `sshReadySeconds`, a
+ * guest's `hostKey`/`files`) and add programs with `programs`.
  *
  * Ticket 11: a tool program that registers itself (`echo $$ > <marker>`) is a PROCESS of the guest (`processes`). It outlives its connection:
  * `drop()` cuts open connections the way a network failure does (the client gets no exit status, the program keeps running), `end-call`
@@ -48,8 +67,6 @@ export type FakeGuest = {
   /** Unix users of the image: `login` (sshd admits it), `docker` (member of the group that owns the Docker socket). */
   users: Record<string, { login: boolean; docker: boolean }>;
   /** The user that owns `/workspace` and `/artifacts`: the only one that writes there. */ owner: string;
-  /** What `docker pull` fetched in THIS boot. */ dockerImages: string[];
-  pullFailed: boolean;
   /** `/workspace/checkout` once cloned. */ repository: { remote: string; commit: string; branch: string | null } | null;
   /** v2 ticket 07: what `git status` and `git stash list` would count in the checkout (tests set it; a fresh clone is clean). */
   worktree: { modified: number; untracked: number; stashes: number };
@@ -238,8 +255,6 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
       ],
     } as { contract: string; root: string; items: { id: string; status: string; found?: string; minimum?: string; detail?: string }[] },
     doctorSeconds: 5,
-    /** Image references whose pull by digest fails at boot. */
-    pullFailures: [] as string[],
     /** Ticket 11: while set, no NEW connection reaches a guest although its MicroVM runs (a network failure between host and service). */
     channelDown: false,
     /** Programs beyond the adapter's fixed ones, by `program` name; they also override a built-in. */
@@ -261,7 +276,7 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
   const connections: FakeConnection[] = [];
 
   const builtIn: Record<string, FakeProgram> = {
-    'boot-ready': guest => ({ exitCode: 0, stdout: `boot-done pull=${guest.pullFailed ? 1 : 0}\n` }),
+    'boot-ready': () => ({ exitCode: 0, stdout: 'boot-done\n' }),
     clone: (guest, request) => {
       const remote = /clone --quiet --no-checkout -- '([^']+)'/.exec(request.script)?.[1];
       const checkout = /git checkout --quiet (?:--detach|-B '([^']+)') '([0-9a-f]+)'/.exec(request.script);
@@ -439,13 +454,10 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
     if (existing) return existing;
     const payload = JSON.parse(microvm.request.runHookPayload) as { builder?: string };
     const artifact = artifactOf(microvm.imageArn);
-    const declared = artifactFile(artifact, 'declared-images').split('\n').filter(Boolean);
     // The users are the agent's: written at the run hook, admitted by its sshd configuration, authorized with the session key.
     const agent = agentIsCommand(artifact);
     const users: FakeGuest['users'] = agent ? { builder: { login: true, docker: true }, reviewer: { login: true, docker: false } } : {};
     const owner = agent ? 'builder' : 'root';
-    const dockerImages = declared.filter(reference => !world.pullFailures.includes(reference));
-    const pullFailed = dockerImages.length !== declared.length;
     const guest: FakeGuest = {
       microvmId: microvm.microvmId,
       hostKey: generateSessionKey().publicKey,
@@ -461,8 +473,6 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
       directories: new Set(),
       users,
       owner,
-      dockerImages,
-      pullFailed,
       repository: null,
       worktree: { modified: 0, untracked: 0, stashes: 0 },
       lossMarker: null,
@@ -470,8 +480,7 @@ export function lambdaGuestFake(fake: ReturnType<typeof lambdaAccountFake>) {
       executions: [],
       processes: [],
       logs: {
-        '/var/log/factory-done': `boot-done pull=${pullFailed ? 1 : 0}`,
-        '/var/log/factory-pull.log': declared.map(reference => `pull ${reference}`).join('\n'),
+        '/var/log/factory-done': 'boot-done',
       },
     };
     guests.set(microvm.microvmId, guest);

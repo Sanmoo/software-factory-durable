@@ -166,13 +166,11 @@ export interface CodeRepository {
   reopenPullRequest?(pr: { repo: GitHubScope; number: number; nodeId: string }, effect: { effectId: string }): Promise<PullRequestReopen>;
   /** Ticket 23: human feedback facts (reviews, inline review comments, PR conversation) of a KNOWN own pull request; GET only, never a decision. */
   readFeedback?(query: FeedbackQuery): Promise<FeedbackObservation>;
-  /** `.factory/environment.yaml` at the CURRENT tip of `base` (commit + sha256 of its bytes + the validated declaration), or with the
-   * directory switch on the `.factory/` directory listed with its contents, GET only.
+  /** The `.factory/` directory at the CURRENT tip of `base`, listed with its contents, GET only.
    * With `commit`, the same read at that commit instead of the tip of `base`.
    * Absent = no environment is ever pinned: the Works of a repository whose port cannot read it never start (no fallback to the generic guest). */
   readEnvironmentDeclaration?(input: { repo: GitHubScope; base: string; commit?: string }): Promise<EnvironmentDeclarationRead>;
 }
-export { parseEnvironmentDeclaration } from './environment.js';
 export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, FeedbackQuery, ReviewCommentFact, ReviewFact } from './feedback.js';
 export type { LostMarker, LostMarkerCleanupResult, LostMarkerSelection, LostMarkersObservation } from './loss-markers.js';
 export type {
@@ -192,8 +190,7 @@ function preservedTips(preserve: readonly string[], activity: BranchActivity, ti
   );
 }
 
-/** `factoryDirectory`: the internal switch that reads the `.factory/` directory as the environment declaration (off when absent). */
-export function createCodeRepository(options: { github: GitHubAccess; factoryDirectory?: boolean }): CodeRepository {
+export function createCodeRepository(options: { github: GitHubAccess }): CodeRepository {
   async function associate(repo: GitHubScope, issueNumber: number, pulls: Pull[], repositoryId: number, knownBranches: string[]): Promise<IssuePublication> {
     const timeline = await options.github.read(repo, 'association-read', async session => {
       const parsed = timelineSchema.safeParse(await session.list(`/repos/${repo.repository}/issues/${issueNumber}/timeline`));

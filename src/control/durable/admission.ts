@@ -205,7 +205,7 @@ export type GitHubAdmissionEvidence = {
   observedAt: string;
   label: { id: number; name: string };
   publication: { observedAt: string; limitations: string[] };
-  /** Ticket 44: the read of `.factory/environment.yaml` at the base tip made by the polling round that admits the Work (always present there).
+  /** The read of the `.factory/` directory at the base tip made by the polling round that admits the Work (always present there).
    * Absent only for callers predating ticket 44 (tests); such a Work has no `environment` and is never gated by it. */
   environment?: EnvironmentDeclarationObservation;
 };

@@ -56,7 +56,7 @@ export const bashResultIndeterminate = 'BASH_RESULT_INDETERMINATE';
 /** The command outlived its timeout and the guest confirmed the end of its process group: nothing of it runs any more, the binding stays. */
 export const bashTimeoutTerminated = 'BASH_TIMEOUT_TERMINATED';
 
-/** Fixed guest PATH exported to every Builder/guest command (Alpine guest profile directories). */
+/** Fixed guest PATH exported to every Builder/guest command: the directories the doctor searches for the Environment contract. */
 export const guestPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 /** Fixed guest HOME of every Builder command: tools derive their caches from it (Go: GOPATH, GOCACHE). Outside the checkout, so it is in no
  * content snapshot or publication, and on the workspace disk, so it lasts between the commands of an Execution. */

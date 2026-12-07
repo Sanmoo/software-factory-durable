@@ -709,10 +709,9 @@ test('a refused boot or preparation names its cause, the exact retry command and
   assert.equal(
     step('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE'),
     `${head('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE')}; nothing started and nothing is retried automatically.` +
-      " The environment base (the base disk of the repository's declared .factory/environment.yaml) could not be prepared; the cause is above. " +
-      'Nothing else was installed instead (no other version or image). Fix the cause (e.g. a version no longer in the Alpine mirror: update the ' +
-      'declaration on the base branch and start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was transient: the ' +
-      `retry sets the failed attempt aside and prepares the base again.${retry('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE')}${end}`,
+      " The environment of the Work's pinned .factory/ could not be prepared; the cause is above. Nothing else was used instead (no other " +
+      'image). Fix the cause (on the base branch, then start a NEW cycle, since this Work stays pinned to its declaration), or retry if it was ' +
+      `transient: the retry sets the failed attempt aside and prepares the environment again.${retry('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE')}${end}`,
   );
   assert.equal(
     step('PREPARE_ARTIFACT_SEED_VERSION_CONFLICT', 'SKILL.md'),

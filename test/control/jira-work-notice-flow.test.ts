@@ -87,7 +87,7 @@ test('a Jira Work without its environment declaration gets one Notice on its Car
   const [notice, ...more] = h.notices();
   assert.deepEqual(more, []);
   assert.match(notice!, /^\[Software Factory · Aviso A-1\]\n/);
-  assert.match(notice!, /has no `\.factory\/environment\.yaml` on `main`/);
+  assert.match(notice!, /has no `\.factory\/Dockerfile` on `main`/);
   assert.match(notice!, /Who resolves it: you, on GitHub\./);
   assert.doesNotMatch(notice!, noFactoryCommand, 'only an act on GitHub is named');
 

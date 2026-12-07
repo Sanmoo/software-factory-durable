@@ -74,15 +74,7 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import {
-  factoryDirectoryDeclarationSwitch,
-  factorySkillPackIds,
-  runtimeProfileOf,
-  sessionFormats,
-  type GitHubScope,
-  type Harness,
-  type WorkerThinkingLevel,
-} from '../../contracts/index.js';
+import { factorySkillPackIds, runtimeProfileOf, sessionFormats, type GitHubScope, type Harness, type WorkerThinkingLevel } from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };
@@ -317,7 +309,7 @@ export function composeProductionAccess(input: {
     : undefined;
   return {
     tracker: createIssueTracker({ github, scopes: repositories, dependencyScopes }),
-    repository: createCodeRepository({ github, factoryDirectory: factoryDirectoryDeclarationSwitch }),
+    repository: createCodeRepository({ github }),
     repositories,
     dependencyRepositories: dependencyScopes,
     sources,

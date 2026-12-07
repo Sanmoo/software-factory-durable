@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { composeRuntimeInventory } from '../../src/entrypoints/controller/composition.js';
 import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { lambdaGuestFake, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
+import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 
 // ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter (ADR 0017: only Lambda), over the in-memory
 // Lambda account. No AWS call, no VM.
@@ -35,11 +35,10 @@ async function installation(t: TestContext) {
       lambdaBootClock: clock,
       lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
     });
-    const pinned = { path: '.factory/environment.yaml', commit: 'c'.repeat(40), sha256: 'd'.repeat(64), repository: 'acme/shop', repositoryId: 42 };
     const prepared = await sandbox.prepare({
       workId,
       configuration: lambdaProfile,
-      environment: { ...pinned, declaration: { schemaVersion: 1, apk: [], images: [] } },
+      environment: pinnedFactoryDirectory(),
     });
     assert.equal(prepared.status, 'success', JSON.stringify(prepared));
     const started = await sandbox.start({

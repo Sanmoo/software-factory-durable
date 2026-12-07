@@ -1469,14 +1469,14 @@ export type PollingView = {
 };
 
 /**
- * The Work's environment declaration (`.factory/environment.yaml`, or the `.factory/` directory behind the switch, at the base commit;
- * `layout: 'directory'` marks the latter). Only `pinned` lets the Work start. It is read again at the base the checkout of the next
- * Execution is built on, and a change re-pins it (ADR 0017); the other states keep an impediment and are re-read.
+ * The Work's environment declaration (the `.factory/` directory at the base commit). Only `pinned` lets the Work start. It is read again
+ * at the base the checkout of the next Execution is built on, and a change re-pins it (ADR 0017); the other states keep an impediment and
+ * are re-read.
  */
 export type WorkEnvironment =
   | { state: 'not-evaluated'; since: string; code: string | null }
-  | { state: 'not-declared'; commit: string; observedAt: string; layout?: 'directory' }
-  | { state: 'invalid'; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[]; observedAt: string; layout?: 'directory' }
+  | { state: 'not-declared'; commit: string; observedAt: string }
+  | { state: 'invalid'; commit: string; sha256: string | null; errors: EnvironmentDeclarationError[]; observedAt: string }
   | { state: 'pinned'; pin: PinnedEnvironment; pinnedAt: string; observedAt: string };
 export type { ImpedimentOwner } from '../contracts/index.js';
 export type Impediment = {
