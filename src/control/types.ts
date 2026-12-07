@@ -1727,6 +1727,8 @@ export type RepairRequest = {
   baseTip: string | null;
   /** The repository's configured update method when the repair started (absent: `rebase`). */
   update?: RepairUpdate;
+  /** The latest commit someone else pushed to the Work branch (`humanTips`), when it holds one: the repair merges the base and keeps it. */
+  humanTip?: string;
 };
 export type RepairUpdate = 'rebase' | 'merge';
 /** The recorded comparison of a Stacked Work's Base head with its own head: `contained` when the first is an ancestor of the second. */

@@ -8,7 +8,6 @@ import {
   observationDriven,
   queueOrder,
   repairDecision,
-  rebasedRepairWaiver,
   repairSection,
   repairTriggers,
   repeatedImpediment,
@@ -21,7 +20,7 @@ import { knownRemote } from '../../src/control/rules/divergence.js';
 import { factoryCommitIdentity } from '../../src/contracts/index.js';
 import { fenced } from '../../src/control/rules/continuation.js';
 import { feedbackSection } from '../../src/control/rules/feedback.js';
-import type { ClosedCorrection, DivergenceCommit, PublicationView, RepairReason, RepairUpdate, WorkCorrection } from '../../src/control/types.js';
+import type { ClosedCorrection, DivergenceCommit, PublicationView, RepairReason, WorkCorrection } from '../../src/control/types.js';
 import { basisExecution, observedPull, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 22 pure rules (R, controlled data): effective impediments of the own PR versus non-triggers, consolidation/withdrawal/repeated
@@ -450,34 +449,36 @@ test('the linking keeps no SHA of commits the Factory authored, whoever pushed t
   }
 });
 
-test('a rebasing repair may rewrite the commits a linked own head already incorporated, never a lost commit', () => {
-  const conflict = [reason('MERGE_CONFLICT', 'main')];
-  const branch = {
-    ...publication,
-    divergences: [
-      { current: '5'.repeat(40), state: 'resolved', comparison: { state: 'unknown', code: 'x' } },
-      { current: '6'.repeat(40), state: 'blocked', comparison: { state: 'unknown', code: 'x' } },
-    ],
-  } as unknown as PublicationView;
-  const known = knownRemote(branch, false, false);
-  const repair = (update?: RepairUpdate) => ({
-    request: { repair: { correctionId: 'c1', reasons: conflict, headSha: head, baseTip: newer, ...(update ? { update } : {}) } },
-  });
-  assert.deepEqual(rebasedRepairWaiver(known, branch, repair()).waived, [...(known.waived ?? []), '5'.repeat(40)]);
-  assert.deepEqual(rebasedRepairWaiver(known, branch, repair('rebase')).waived, [...(known.waived ?? []), '5'.repeat(40)]);
-  assert.equal(rebasedRepairWaiver(known, branch, repair('merge')), known, 'a merge keeps every SHA');
-  assert.equal(rebasedRepairWaiver(known, branch, { request: {} }), known, 'not a repair');
-  assert.equal(rebasedRepairWaiver(known, branch, undefined), known);
-  const checkOnly = { request: { repair: { ...repair().request.repair, reasons: [reason('REQUIRED_CHECK_FAILED', 'ci')] } } };
-  assert.equal(rebasedRepairWaiver(known, branch, checkOnly), known, 'no base update, no rewrite');
-  assert.deepEqual(
-    rebasedRepairWaiver({ ...known, waived: ['7'.repeat(40)] }, branch, repair()).waived,
-    ['7'.repeat(40), '5'.repeat(40)],
-    'the SHAs waived before stay',
-  );
-  const unwaived = { ...known };
-  delete unwaived.waived;
-  assert.deepEqual(rebasedRepairWaiver(unwaived, branch, repair()).waived, ['5'.repeat(40)], 'nothing waived before');
+test('a repair over a commit someone else pushed always merges the base, whatever is configured, and names that commit', () => {
+  const conflict = [{ ...reason('MERGE_CONFLICT', 'main', head, newer), evidence: [] }];
+  const base = { ...reason('BASE_UPDATE_REQUIRED', 'factory/1-a', head, newer), evidence: [] };
+  assert.equal(updateStrategy(conflict, 'rebase', true), 'merge');
+  assert.equal(updateStrategy(conflict, undefined, true), 'merge');
+  assert.equal(updateStrategy([base], 'rebase', true), 'merge', 'a rebase onto the Base would rewrite the human commit too');
+  assert.equal(updateStrategy([reason('REQUIRED_CHECK_FAILED', 'ci')], 'rebase', true), null, 'no base update at all');
+  const human = '5'.repeat(40);
+  const context = { correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons: conflict, humanTip: human };
+  for (const text of [repairSection(context).join('\n'), repairSection({ ...context, repairUpdate: 'merge' }).join('\n')]) {
+    assert.ok(text.includes(`your branch holds ${human}, a commit someone else pushed to this branch, and it is never rewritten`), text);
+    assert.ok(text.includes(`git -C /workspace/checkout merge --no-ff ${newer}`) && text.includes('NEVER rebase, amend, reset or squash any commit.'));
+    assert.ok(text.includes(`git -C /workspace/checkout merge-base --is-ancestor ${human} HEAD must succeed`));
+    assert.doesNotMatch(text, /rebase every commit|this repository updates a repair by merge|preservation gate gives you/);
+  }
+});
+
+test('a repair over a commit someone else pushed is publishable only when its capture shows that commit an ancestor of HEAD', () => {
+  const human = '5'.repeat(40);
+  const withCapture = (preserved?: { commit: string; ancestor: boolean }) => {
+    const execution = basisExecution('r1', newer);
+    execution.request.repair = { correctionId: 'c1', reasons: [reason('MERGE_CONFLICT', 'main')], headSha: head, baseTip: newer, humanTip: human };
+    const summary = execution.review!.rounds.at(-1)!.handoff.summary!;
+    if (preserved) summary.preserved = preserved;
+    return publishableContent(execution);
+  };
+  assert.deepEqual(withCapture(), { ok: false, reasons: ['HUMAN_CHANGE_PRESERVATION_UNKNOWN'] });
+  assert.deepEqual(withCapture({ commit: human, ancestor: false }), { ok: false, reasons: ['HUMAN_CHANGE_NOT_PRESERVED'] });
+  assert.deepEqual(withCapture({ commit: '6'.repeat(40), ancestor: true }), { ok: false, reasons: ['HUMAN_CHANGE_PRESERVATION_UNKNOWN'] });
+  assert.equal(withCapture({ commit: human, ancestor: true }).ok, true);
 });
 
 test('a repair is publishable without proving any earlier commit an ancestor of its new head', () => {

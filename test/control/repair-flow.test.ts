@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, RepairUpdate, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, leasedPublish, type Activation, type Script } from './publication-doubles.js';
+import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
+import { app, executionDoubles, humanPush, leasedPublish, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -292,6 +292,114 @@ test('AC4: reasons that disappear before the start withdraw the correction witho
   await h.cycles(3);
   assert.equal(h.activations().length, 2, 'nothing launched');
   assert.deepEqual([work.budget!.corrections.consumed, events(work, 'repair-revalidated')], [0, 0]);
+});
+
+const human = '1'.repeat(40);
+const updated = '2'.repeat(40),
+  reconciled = '3'.repeat(40),
+  merged = '4'.repeat(40);
+/**
+ * The Builder's answer to the preservation gate's refusal: under the one push its correction allows (a lease on exactly the tip Control
+ * read), it publishes `head` as the Factory App, and GitHub moves the own pull request with the branch.
+ */
+const wipCorrection = (head: string): Script => ({
+  kind: 'publish',
+  publish: (remote, activation) => {
+    const policy = activation.pushPolicy as { branch: string; expected: string };
+    if (remote.refs?.[policy.branch] !== policy.expected) return;
+    pushAs(remote, policy.branch, head, app);
+    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === policy.branch) pull.headSha = head;
+  },
+  end: 'success',
+});
+/**
+ * Published, then someone else pushes a commit to the Work branch; the Factory incorporates it (reconciliation published on top of it),
+ * and the base then advances with a conflicting change. The repair merges the base: every commit, the human one included, stays.
+ */
+async function overHumanCommit(t: { after(fn: () => Promise<void>): void }, repository: { repairUpdate?: RepairUpdate } = {}) {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, merged, { mergeable: null, baseTip: advanced });
+  };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: updated },
+      wipCorrection(updated),
+      { kind: 'implement', head: reconciled },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: merged },
+      { kind: 'publish', publish: publishRepair, end: 'success' },
+    ],
+    repository,
+  );
+  // Ancestry as GitHub compares it: the update and the reconciliation sit on the human commit; the repair merges the base into it.
+  remote.graph = { [updated]: [human], [reconciled]: [updated], [merged]: [reconciled, advanced] };
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  const { work_id, branch } = await h.work();
+  humanPush(remote, branch!, human);
+  await h.control.accept({
+    request_id: 'scope-1',
+    operation: 'update-scope',
+    work_id,
+    reason: 'Also mention the rollback owner in the smoke page (only that).',
+    origin: 'local-cli',
+  });
+  await h.settle(work => work.publication?.state === 'published' && work.publication.verified?.head === reconciled, 'incorporated and published');
+  remote.main = advanced;
+  observe(remote, reconciled, { mergeable: false, baseTip: advanced });
+  await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'repair closed');
+  return { h, remote, branch: branch! };
+}
+/** What both update methods prove over a human commit: merged, captured with the human tip as an ancestor, published with the lease, gated. */
+async function assertHumanCommitKept(h: Awaited<ReturnType<typeof harness>>, remote: Remote, branch: string) {
+  const work = await h.work();
+  assert.deepEqual([work.corrections![0]!.outcome, work.corrections![0]!.head, work.questions.length], ['published', merged, 0]);
+  const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  assert.equal(repair.request.repair!.humanTip, human, 'the repair records the commit someone else pushed');
+  const builder = h.activations().find(item => item.executionId === repair.executionId && item.prompt.includes('Factory repair (correction'))!;
+  assert.ok(builder.prompt.includes(`git -C /workspace/checkout merge --no-ff ${advanced}`), builder.prompt);
+  assert.ok(
+    builder.prompt.includes(`${human}, a commit someone else pushed to this branch`) && builder.prompt.includes('NEVER rebase, amend, reset or squash'),
+  );
+  assert.doesNotMatch(builder.prompt, /rebase every commit/);
+  assert.equal((builder.handoff as { preserve?: string }).preserve, human, 'every capture checks the human tip as an ancestor');
+  assert.equal((builder.handoff as { baseCommit: string }).baseCommit, advanced);
+  const publish = h
+    .activations()
+    .filter(item => item.executionId === repair.executionId && item.phaseId === 'builder-publication')
+    .at(-1)!;
+  assert.deepEqual(
+    publish.pushPolicy,
+    { branch, head: merged, expected: reconciled, remote: 'https://github.com/acme/project.git' },
+    'published in its own boot, leased',
+  );
+  assert.ok(
+    publish.prompt.includes(`--force-with-lease=refs/heads/${branch}:${reconciled} https://github.com/acme/project.git ${merged}:refs/heads/${branch}`),
+  );
+  const gate = executionsOf(work).find(item => item.executionId === repair.executionId)!.preservationGate!;
+  assert.deepEqual([gate.attempts.at(-1)!.outcome, gate.attempts.at(-1)!.commit], ['accepted', merged], 'the gate confirms the published head');
+  assert.equal(remote.refs![branch], merged);
+  assert.ok(reachable(remote, human, remote.refs![branch]!), 'the human commit is an ancestor of the published tip');
+  assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
+}
+
+test('a conflict repair over a human commit, by default, merges the base instead of rebasing: the human commit stays an ancestor of the head published with the lease', async t => {
+  const { h, remote, branch } = await overHumanCommit(t);
+  await assertHumanCommitKept(h, remote, branch);
+  const repair = executionsOf(await h.work()).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  assert.equal(repair.request.repair!.update, undefined, 'nothing configured: rebase by default, except over a human commit');
+});
+
+test('a repository configured to update repairs by merge merges the base over a human commit too, and publishes it with the lease', async t => {
+  const { h, remote, branch } = await overHumanCommit(t, { repairUpdate: 'merge' });
+  await assertHumanCommitKept(h, remote, branch);
+  const repair = executionsOf(await h.work()).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  assert.equal(repair.request.repair!.update, 'merge');
 });
 
 test('review HIGH/MED: an unreadable PR keeps the uncharged correction and its position, and an impeded repair never stalls the dispatch of the next Work', async t => {

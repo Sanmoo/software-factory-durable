@@ -119,12 +119,14 @@ gravados na Execução quando ela é reservada: mudar a configuração não alte
 Execução em andamento.
 
 `repairUpdate` escolhe como um Reparo atualiza a branch do Trabalho com a base num conflito ou numa regra
-strict. `rebase` reaplica todos os commits da branch sobre a base atual, humanos inclusive, e publica pelo push
-com lease; use-o num repositório que integra por rebase-merge. `merge` faz `merge --no-ff` da base e resolve os
-conflitos no commit de merge, sem reescrever commit nenhum. Qualquer outro valor recusa a configuração. O método é
-gravado no pedido de Reparo quando ele começa. A atualização de um Trabalho empilhado sobre a nova ponta da Base é
-sempre por rebase. Uma release anterior a este campo recusa uma configuração que o declare: antes de um `upgrade
-rollback` para ela, remova `repairUpdate`.
+strict. `rebase` reaplica os commits da branch sobre a base atual e publica pelo push com lease; use-o num
+repositório que integra por rebase-merge. `merge` faz `merge --no-ff` da base e resolve os conflitos no commit de
+merge, sem reescrever commit nenhum. Qualquer outro valor recusa a configuração. O método é gravado no pedido de
+Reparo quando ele começa. Quando a branch tem um commit que outra pessoa enviou (incorporado pela fábrica), o Reparo
+sempre atualiza por `merge`, qualquer que seja `repairUpdate`: o commit humano nunca é reescrito, a captura da proposta
+confere que ele segue ancestral do HEAD e a publicação com lease só sai assim. Sem commit humano, a atualização de um
+Trabalho empilhado sobre a nova ponta da Base é sempre por rebase. Uma release anterior a este campo recusa uma
+configuração que o declare: antes de um `upgrade rollback` para ela, remova `repairUpdate`.
 
 `requireBaseProtection` diz se a publicação exige que a branch base do repositório exija pull request por uma
 regra (branch protection ou ruleset) que a GitHub App da Factory não contorna. Ausente ou `true`, nada muda: o
@@ -717,7 +719,7 @@ o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, 
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
 Quando a Base volta a ficar Pronta com um head que não é ascendente do Trabalho empilhado (o GitHub recusa o merge
 com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara os dois heads (`compare`, leitura de
-conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base, sempre por rebase, qualquer que seja `repairUpdate`. Esse Reparo
+conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base, por rebase, qualquer que seja `repairUpdate` (por merge quando a branch tem um commit humano). Esse Reparo
 não gasta o orçamento de correções. Commits da Base enquanto ela não está Pronta não disparam nada; numa pilha alta o
 rebase sobe um nível de cada vez.
 Cards do Jira seguem as mesmas regras: um Card ligado por "is blocked by" e fora de Done é Dependência, e conta como

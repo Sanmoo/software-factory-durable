@@ -6,11 +6,9 @@ import type {
   PublicationView,
   ReadinessView,
   RepairReason,
-  RepairRequest,
   RepairUpdate,
   WorkCorrection,
 } from '../types.js';
-import type { KnownRemote } from './publication.js';
 import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
@@ -260,28 +258,16 @@ export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_UPDATE_REQUIRED');
 
 /**
- * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule, whoever authored
- * the commits; always a rebase onto a Stacked Work's Base, as GitHub's native stack requires. Null: no base update needed.
+ * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule; always a rebase
+ * onto a Stacked Work's Base, as GitHub's native stack requires. A branch holding a commit someone else pushed (`human`) is always updated
+ * by merge: a rebase would rewrite that commit. Null: no base update needed.
  */
-export const updateStrategy = (reasons: readonly RepairReason[], configured: RepairUpdate = 'rebase'): RepairUpdate | null => {
+export const updateStrategy = (reasons: readonly RepairReason[], configured: RepairUpdate = 'rebase', human = false): RepairUpdate | null => {
   const target = updateTarget(reasons);
   if (!target) return null;
+  if (human) return 'merge';
   return target.branch ? 'rebase' : configured;
 };
-/**
- * A repair that rebased the branch may rewrite the commits a linked own head already incorporated (resolved divergences): the lease still
- * refuses any commit the Factory never saw, and a divergence not resolved (a lost commit, a change still being incorporated) stays required.
- */
-export function rebasedRepairWaiver(
-  known: KnownRemote,
-  publication: PublicationView,
-  basis: { request: { repair?: RepairRequest | null } } | undefined,
-): KnownRemote {
-  const repair = basis?.request.repair;
-  if (!repair || updateStrategy(repair.reasons, repair.update) !== 'rebase') return known;
-  const incorporated = (publication.divergences ?? []).filter(item => item.state === 'resolved').map(item => item.current);
-  return { ...known, waived: [...new Set([...(known.waived ?? []), ...incorporated])] };
-}
 const available = (counter: BudgetCounter) => Math.max(0, counter.limit + counter.granted - counter.consumed - (counter.reserved ? 1 : 0));
 /** The Work's next step for its correction; under strict (supervisor decision) it states that every base advance costs a correction. */
 export function correctionNextStep(reasons: readonly RepairReason[], counter: BudgetCounter | null | undefined): string {
@@ -338,6 +324,8 @@ export function repairSection(input: {
   repairUpdate?: RepairUpdate | undefined;
   /** The base tip the Factory read when the repair started (`RepairRequest.baseTip`). */
   baseTip?: string | null | undefined;
+  /** The latest commit someone else pushed to the branch (`RepairRequest.humanTip`): it must stay an ancestor of HEAD. */
+  humanTip?: string | undefined;
 }): string[] {
   const update = updateTarget(input.reasons, input.baseTip ?? null);
   const onto = update?.tip ?? 'FETCH_HEAD';
@@ -345,10 +333,15 @@ export function repairSection(input: {
   const unresolvable = 'a conflict you cannot resolve without changing the request goes to ask_user.';
   const strategy = !update
     ? []
-    : updateStrategy(input.reasons, input.repairUpdate) === 'merge'
+    : updateStrategy(input.reasons, input.repairUpdate, Boolean(input.humanTip)) === 'merge'
       ? [
-          `${fetch}this repository updates a repair by merge: MERGE the base into your branch with git -C ${input.checkout} merge --no-ff ${onto} and ` +
-            `resolve the conflicts in that merge commit keeping the intent of both sides; ${unresolvable} NEVER rebase, amend, reset or squash any commit.`,
+          `${fetch}${
+            input.humanTip
+              ? `your branch holds ${input.humanTip}, a commit someone else pushed to this branch, and it is never rewritten: `
+              : 'this repository updates a repair by merge: '
+          }MERGE the base into your branch with git -C ${input.checkout} merge --no-ff ${onto} and ` +
+            `resolve the conflicts in that merge commit keeping the intent of both sides; ${unresolvable} NEVER rebase, amend, reset or squash any commit.` +
+            (input.humanTip ? ` git -C ${input.checkout} merge-base --is-ancestor ${input.humanTip} HEAD must succeed (the Factory checks it).` : ''),
         ]
       : [
           `${fetch}rebase every commit of your branch onto ${update.tip ?? 'it'}, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
