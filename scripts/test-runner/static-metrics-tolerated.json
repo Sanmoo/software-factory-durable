@@ -155,7 +155,7 @@
     {
       "file": "src/control/durable/control.ts",
       "function": "openControl > present",
-      "complexity": 15,
+      "complexity": 14,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
     },
     {
@@ -263,7 +263,7 @@
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > execute",
-      "complexity": 296,
+      "complexity": 268,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 312."
     },
     {
@@ -274,14 +274,14 @@
     },
     {
       "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > execute > arrow#8",
-      "complexity": 12,
+      "function": "createDispatcher > execute > arrow#7",
+      "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
     },
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > execute > checkBeforeStop",
-      "complexity": 18,
+      "complexity": 17,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19. Baixou para 18 com a conferência antes da parada também depois de um canal de ferramentas irrecuperável, que deixou de ser uma exceção do guarda."
     },
     {
@@ -449,8 +449,8 @@
     {
       "file": "src/control/durable/execution.ts",
       "function": "releaseAfterCessation > arrow#1",
-      "complexity": 26,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 26."
+      "complexity": 25,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 26. Baixou para 25 quando a parada do guest saiu do fim de orçamento."
     },
     {
       "file": "src/control/durable/feedback.ts",
@@ -1259,7 +1259,7 @@
     {
       "file": "src/entrypoints/controller/upgrade.ts",
       "function": "main",
-      "complexity": 12,
+      "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
     },
     {
@@ -1289,7 +1289,7 @@
     {
       "file": "src/entrypoints/release-build.ts",
       "function": "buildRelease",
-      "complexity": 28,
+      "complexity": 26,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 50."
     },
     {
@@ -1313,7 +1313,7 @@
     {
       "file": "src/entrypoints/release.ts",
       "function": "inspectRelease",
-      "complexity": 18,
+      "complexity": 16,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 24."
     },
     {
@@ -1577,8 +1577,8 @@
     {
       "file": "src/sandbox/bash-tools.ts",
       "function": "boundBashTools > arrow#1",
-      "complexity": 40,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 48. Baixou para 40 com a captura da saída do comando em `drainOutput`."
+      "complexity": 39,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 48. Baixou para 40 com a captura da saída do comando em `drainOutput`, e para 39 quando a recusa do Bash ao Revisor saiu."
     },
     {
       "file": "src/sandbox/checkout.ts",
