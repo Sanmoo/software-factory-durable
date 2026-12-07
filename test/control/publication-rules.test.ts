@@ -402,6 +402,16 @@ test('review MED 4: a request needs a complete refs snapshot and a base requirin
       observation: observed([], { state: 'absent' }, { baseProtection: { state: 'unknown', code: 'GITHUB_ACCESS_DENIED' } }),
     }),
     ['incomplete', ['BASE_PROTECTION_UNKNOWN:GITHUB_ACCESS_DENIED']],
+    'a denied read is read again on the next cycle',
+  );
+  assert.deepEqual(
+    blocked({
+      expect,
+      attempted: false,
+      observation: observed([], { state: 'absent' }, { baseProtection: { state: 'unavailable-on-plan', code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' } }),
+    }),
+    ['blocked', ['BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN']],
+    "a protection GitHub's plan does not offer is never read again by itself: the publication is blocked",
   );
   const after = { ...refs, [`refs/heads/${branch}`]: head };
   assert.deepEqual(

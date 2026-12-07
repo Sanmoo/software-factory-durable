@@ -19,6 +19,7 @@ import type {
 } from '../../src/issue-tracker/index.js';
 import type {
   BaseMergeObservation,
+  BaseProtection,
   BranchComparison,
   OwnPullRequestObservation,
   CodeRepository,
@@ -106,7 +107,7 @@ export type Remote = {
   tags?: Record<string, string>;
   refsUnknown?: boolean;
   /** Ticket 14: base protection as the adapter reports it (default: pull requests required by a ruleset the App cannot bypass). */
-  baseProtection?: { state: 'pull-request-required'; sources: string[] } | { state: 'not-required'; reason: string } | { state: 'unknown'; code: string };
+  baseProtection?: BaseProtection;
   listFailure?: Unavailable;
   readFailure?: Unavailable;
   /** readLabelHistory answers unavailable while set. */

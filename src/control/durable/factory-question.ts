@@ -221,7 +221,14 @@ function questionOf(work: WorkRecord, subject: Subject, questionId: string, limi
   }
   const detail = detailOf[subject.stop]?.(work) ?? null;
   return {
-    text: stopQuestion({ questionId, workId: work.work_id, code: subject.stop, detail, publication: Boolean(work.execution?.request.publication) }),
+    text: stopQuestion({
+      questionId,
+      workId: work.work_id,
+      code: subject.stop,
+      detail,
+      publication: Boolean(work.execution?.request.publication),
+      repository: work.repository.repository,
+    }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,
     detail: `stopped:${subject.stop}`,
     about: { stop: { code: subject.stop, decision: null } },

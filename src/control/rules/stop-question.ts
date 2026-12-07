@@ -92,6 +92,13 @@ export function continueStop(code: StopCode, recoveries: BudgetCounter) {
   };
 }
 
+/** A publication GitHub's plan blocks: only the Operator's act on the repository's configuration lets a new read decide it. */
+const unavailableOnPlan = 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN';
+const planBlock = (detail: string, repository: string) =>
+  `GitHub does not offer, on the plan of ${repository}, the protection of the branch \`base\` that the publication requires (${detail}), so ` +
+  `nothing was published. The Operator sets \`requireBaseProtection: false\` in the \`repositories[]\` entry of ${repository} and restarts ` +
+  'the controller, accepting that the branch `base` is not verified there; then you reply continue.';
+
 const why: Record<StopCode, (detail: string, publication: boolean) => string> = {
   RECOVERY_BLOCKED: (failure, publication) =>
     publication
@@ -125,14 +132,22 @@ const continues: Record<ContinueThen, (code: StopCode) => string> = {
   'repeat-conversion': () => 'tries the conversion once more.',
 };
 
-/** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`). */
-export function stopQuestion(input: { questionId: string; workId: string; code: StopCode; detail: string | null; publication: boolean }): {
+/** Why the Work stopped: a publication GitHub's plan blocks names the Operator's act first, every other stop its own reason. */
+function reasonOf(input: { code: StopCode; detail: string | null; publication: boolean; repository?: string }) {
+  if (input.code === 'PUBLICATION_BLOCKED' && input.detail?.includes(unavailableOnPlan))
+    return planBlock(input.detail, input.repository ?? "this Work's repository");
+  return why[input.code](input.detail ?? 'a failure', input.publication);
+}
+
+/** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`).
+ * `repository`: the Work's repository, named where the answer needs an act on its configuration. */
+export function stopQuestion(input: { questionId: string; workId: string; code: StopCode; detail: string | null; publication: boolean; repository?: string }): {
   question: string;
   context: string;
 } {
   const command = (word: string) => `/factory answer ${input.questionId} ${word}`;
   const question = [
-    `Work ${input.workId} stopped: ${why[input.code](input.detail ?? 'a failure', input.publication)} Nothing runs until you decide.`,
+    `Work ${input.workId} stopped: ${reasonOf(input)} Nothing runs until you decide.`,
     'Reply with a new comment, exactly one of:',
     command(budgetAnswerKeywords.continue),
     `  ${continues[thenOf[input.code] ?? 'recover'](input.code)}`,

@@ -6,16 +6,16 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, publishOwn, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds; GitHub, Sandbox, Workers and credentials doubled.
 // A publication stop is asked about on the Ticket and the developer's `continue` decides it. Not evidence of a real VM, worker or GitHub.
 const developer = { id: 501, login: 'operator-one', type: 'User' };
 
-async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[]) {
+async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[], initial: Partial<Remote> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-question-'));
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] }, ...initial };
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts);
   // The calendar of the persisted recovery waits, moved forward while the test waits.
@@ -136,5 +136,37 @@ test('a publication session that did more than publish is asked about with what 
     [work.publication!.reevaluation!.state, work.publication!.reevaluation!.outcome, work.impediments, h.activations()],
     ['accepted', 'linked', [], 2],
     'nothing is published again',
+  );
+});
+
+const head = 'd'.repeat(40);
+test("a protection of the branch `base` GitHub's plan does not offer blocks the publication with the Operator's act; continue after it reads the repository again and publishes", async t => {
+  const h = await harness(
+    t,
+    [
+      // The verified commit reaches the Work branch in its boot, so the boot ends with the publication blocked.
+      { kind: 'implement', head, during: (remote, activation) => pushAs(remote, /branch=(\S+)/.exec(activation.prompt)![1]!, head, app) },
+      { kind: 'publish', publish: publishOwn(), end: 'success' },
+    ],
+    { refs: { main: 'b'.repeat(40) }, baseProtection: { state: 'unavailable-on-plan', code: 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN' } },
+  );
+  const { question, posted } = await h.asked('PUBLICATION_BLOCKED');
+  assert.match(posted, /GitHub does not offer, on the plan of acme\/project, the protection of the branch `base`/);
+  assert.match(posted, /The Operator sets `requireBaseProtection: false` in the `repositories\[\]` entry of acme\/project and restarts the controller/);
+  let work = await h.work();
+  assert.deepEqual(
+    [work.publication!.state, work.publication!.reasons, h.remote.pulls],
+    ['blocked', ['BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN'], {}],
+    'blocked, never read again by itself as an incomplete read would be',
+  );
+  // What the Operator's act changes for the publication: the next read no longer stops at the protection of the branch `base`.
+  h.remote.baseProtection = { state: 'pull-request-required', sources: ['ruleset:1'] };
+  h.answer(question.questionId, 'continue');
+  await h.settle(async () => (await h.work()).publication?.state === 'published', 'published after the read');
+  work = await h.work();
+  assert.deepEqual([work.impediments, h.remote.pulls[3]?.length], [[], 1]);
+  assert.deepEqual(
+    (await h.questions()).map(item => [item.state, item.stop!.decision]),
+    [['answered', 'continue']],
   );
 });

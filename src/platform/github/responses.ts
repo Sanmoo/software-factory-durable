@@ -14,10 +14,27 @@ export class AccessFailure extends Error {
     readonly waitSeconds?: number,
     readonly nextStep?: string,
     readonly status?: number,
+    /** GitHub's own `message` of a 403 (at most 512 characters): the read that knows the endpoint may tell a plan limit from a denial. */
+    readonly githubMessage?: string,
   ) {
     super(code);
   }
 }
+
+/** GitHub's `message` of an answer, bounded; undefined when the body is not GitHub's JSON error. */
+function githubMessageOf(body: string): string | undefined {
+  try {
+    const parsed = z.object({ message: z.string() }).safeParse(JSON.parse(body));
+    return parsed.success ? parsed.data.message.slice(0, 512) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A 403 whose message asks to upgrade to GitHub Pro: the feature the request reads is not offered on the owner's plan for this repository
+ * (a private repository of a free account). Only the read that asked for such a feature may conclude it; any other text is a denial. */
+export const planUnavailable = (error: unknown): boolean =>
+  error instanceof AccessFailure && error.status === 403 && (error.githubMessage ?? '').includes('Upgrade to GitHub Pro');
 
 /** A GitHub payload that does not have the shape the read expects. */
 export class InvalidGitHubObservation extends Error {
@@ -83,7 +100,7 @@ export function responseDeferral(response: HttpResponse, failed: boolean, graphq
   // A conditional request (If-None-Match) answered 304: the payload the caller holds is still current (the CLI exits non-zero on it).
   if (conditional && status === 304) return exhaustedWait(headers, now);
   const failure = statusFailure(status, failed, graphql);
-  if (failure) throw new AccessFailure(failure, undefined, undefined, status);
+  if (failure) throw new AccessFailure(failure, undefined, undefined, status, status === 403 ? githubMessageOf(response.body) : undefined);
   const selected = headers.get('x-github-api-version-selected');
   if (selected !== version && !(graphql && selected === undefined)) throw new AccessFailure('GITHUB_API_VERSION_MISMATCH');
   return exhaustedWait(headers, now);
