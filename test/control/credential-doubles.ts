@@ -1,7 +1,7 @@
 // Execution boundary doubles for the active credential lifecycle (ticket 20). Control, Pi Durable and SQLite stay real; Sandbox lifecycle,
 // Workers activation/delivery and the Builder credential projection are doubled. Synthetic secrets only; not evidence of GitHub/VM/worker.
 import type { BuilderGrant, RevocationResult } from '../../src/contracts/index.js';
-import { lambdaSandbox, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, type Remote } from './doubles.js';
 import type { AdapterExecutionPorts } from '../../src/control/types.js';
 
 export type LifecycleCall = {
@@ -58,7 +58,7 @@ export function lifecycleDoubles(world: Remote, options: LifecycleOptions = {}) 
       {
         adapter: 'sandbox',
         capacity: 1,
-        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        configuration: lambdaConfiguration,
         sandbox: {
           ...lambdaSandbox(world),
           async prepare(input) {

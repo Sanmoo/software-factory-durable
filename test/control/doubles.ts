@@ -50,6 +50,8 @@ export const publishedGate =
     const tip = (refs[branch] ??= refs.main ?? world.main ?? 'b'.repeat(40));
     return { status: 'observed', head: tip, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present', sha: tip } };
   };
+/** The Sandbox configuration of the doubles: a Lambda profile whose AWS profile cannot exist, so nothing reaches an account. */
+export const lambdaConfiguration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory-test-absent', installation: 'factory-test' };
 /** The channel report of a Sandbox double: no tool channel dropped, so nothing was left unconfirmed. */
 export const emptyChannelReport = async (): Promise<ChannelReport> => ({ indeterminateEffects: [], unrecoverable: null });
 /** The environment watch of a Sandbox double: the environment never ends on its own, so the watch answers `null` once it is aborted. */

@@ -7,7 +7,7 @@ import { hostile, hostileView, markedView } from './leaf-walk.js';
 
 const execution = (executionId: string, extra: object) => ({
   executionId,
-  adapter: 'gondolin',
+  adapter: 'lambda',
   mode: 'initial',
   state: 'ended',
   phase: 'completed',
@@ -73,7 +73,7 @@ const show = {
           },
         ],
       }),
-      execution('e-2', { mode: 'recovery', purpose: 'recovery', outcome: null, state: 'started', endedAt: null, duration: 'running', adapter: 'lambda' }),
+      execution('e-2', { mode: 'recovery', purpose: 'recovery', outcome: null, state: 'started', endedAt: null, duration: 'running' }),
     ],
     questions: [],
     references: [],
@@ -93,8 +93,13 @@ const usage = {
         { executionId: 'e-2', role: 'builder', measurement: 'partial', tokens: { total: 300 } },
       ],
       boots: [
-        { adapter: 'gondolin', items: [{ boot: 'boot-e-1', state: 'measured', seconds: 3960 }] },
-        { adapter: 'lambda', items: [{ boot: 'boot-e-2', state: 'running', seconds: null }] },
+        {
+          adapter: 'lambda',
+          items: [
+            { boot: 'boot-e-1', state: 'measured', seconds: 3960 },
+            { boot: 'boot-e-2', state: 'running', seconds: null },
+          ],
+        },
       ],
     },
   ],
@@ -214,7 +219,7 @@ test('each Execution has its adapter, state, result, duration, reviews, tokens, 
     'approved',
     'tokens 1200',
     'boot 1h 6min',
-    'adapter <b>gondolin</b>',
+    'adapter <b>lambda</b>',
     'href="/works/w-1/logs/c-1"',
     'call-9',
     'href="/works/w-1/history?execution=e-1"',

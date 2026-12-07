@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { CleanupPorts, Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/admission.js';
-import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { deliveryRepository, headSha, merged, ownFacts, ownPublication } from './delivery-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -23,7 +23,7 @@ function ports(world: Remote, calls: string[]): AdapterExecutionPorts & { cleanu
       {
         adapter: 'sandbox',
         capacity: 1,
-        configuration: { schemaVersion: 1, profile: 'gondolin-qemu-alpine-dev-v1' },
+        configuration: lambdaConfiguration,
         sandbox: {
           ...lambdaSandbox(world),
           async prepare(input) {
