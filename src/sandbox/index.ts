@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { Diagnostic } from '../contracts/index.js';
 import { selectSandboxAdapter, type SandboxAdapter } from './configuration.js';
-// v2 ticket 01: the installation's single adapter selection and its boot duration (pure; composition and diagnostics).
+// The installation's single adapter selection and its boot duration (pure; composition and diagnostics).
 export {
   selectSandboxAdapter,
   selectSandboxAdapters,
@@ -302,7 +302,7 @@ export function createSandbox({
     }
   };
   return {
-    /** v2 ticket 06: where the workers of a boot connect (the boot owner's private endpoint), served by this process. */
+    /** Where the workers of a boot connect (the boot owner's private endpoint), served by this process. */
     async workerOwnerEndpoint(context: WorkerLaunch['context']): Promise<string> {
       return lambdaOwnerEndpoint(root, context);
     },
@@ -523,12 +523,12 @@ export function createSandbox({
       return { status: 'unavailable', code: 'CHECKOUT_NOT_ON_HOST' };
     },
     /**
-     * Ticket 13 (review fix 3): Host confirmation of a preserved-source authorization: the referenced file must exist under
+     * Host confirmation of a preserved-source authorization: the referenced file must exist under
      * /artifacts/<kind>/<version>/ AND be listed in that version's sources.json. Control never trusts a path prefix.
      */
     async verifyPreservedSource({ environment, reference }: { environment: EnvironmentRef; reference: string }) {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'invalid' as const, code: 'ENVIRONMENT_REF_INVALID' };
-      // v2 ticket 06 (decision 2b-A): the two facts, read over the channel while the boot lives.
+      // The two facts, read over the channel while the boot lives.
       return onCurrentBoot<{ status: 'verified' | 'invalid'; code: string }>(environment, { status: 'invalid', code: 'PRESERVED_SOURCE_UNAVAILABLE' }, opened =>
         verifyLambdaPreservedSource(opened.channel, reference),
       );
@@ -565,7 +565,7 @@ export function createSandbox({
         return { status: 'indeterminate', code: 'STOP_UNAVAILABLE', cessationConfirmed: false };
       }
     },
-    /** `pass`: the dispatch pass that reserved this boot (ticket 24; correlation only). */
+    /** `pass`: the dispatch pass that reserved this boot (correlation only). */
     /** `checkout`/`reason`: the starting commit is cloned from `origin` INSIDE the guest with the given in-memory credential, and the
      * boot is recorded as a first start or a planned swap. */
     async start({
@@ -683,7 +683,7 @@ export function createSandbox({
     /** `concurrency` (V2-30): the installation's Builder concurrency, for the adapter's own capacity diagnostic. */
     async validate(configuration: unknown, { concurrency }: { concurrency?: number } = {}) {
       const selection = selectSandboxAdapter(configuration);
-      // v2 ticket 02 (V2-02 Validar): a Lambda installation is diagnosed against its AWS account. An
+      // A Lambda installation is diagnosed against its AWS account. An
       // invalid profile names no account, so nothing is contacted. Nothing is created or started.
       if (selection.status !== 'selected')
         return {

@@ -42,7 +42,7 @@ export const provenMaxBootSeconds = 3600;
 /** The acceptance profile (V2-29): the only region/architecture/size the proofs exercised. */
 export const acceptanceProfile = Object.freeze({ region: 'us-east-1', architecture: 'arm64', baselineMemoryMiB: 1024 });
 
-/** V2-12: the boot duration of the profile, the only part of it that reaches Control. */
+/** The boot duration of the profile, the only part of it that reaches Control. */
 export function lambdaBootDuration(profile: LambdaProfile): { maxSeconds: number; rotationMarginSeconds: number } {
   return Object.freeze({ maxSeconds: profile.maxBootSeconds, rotationMarginSeconds: profile.rotationMarginSeconds });
 }

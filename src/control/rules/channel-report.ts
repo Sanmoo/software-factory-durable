@@ -2,7 +2,7 @@ import type { ChannelReport } from '../../contracts/index.js';
 import type { IndeterminateEffectRecord } from '../types.js';
 
 /**
- * v2 ticket 11 (V2-21), pure: what Control keeps of a sandbox's channel report. Control decides from the report only; it never learns
+ * Pure: what Control keeps of a sandbox's channel report. Control decides from the report only; it never learns
  * which sandbox is behind it.
  */
 /** The Work-scoped reason of an Execution whose tool channel could not be re-established while its environment was alive. */

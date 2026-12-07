@@ -14,5 +14,5 @@ export type StartResult =
        */
       artifacts?: { restored: string[]; from: BootRef | null; lost: BootRef[] };
     }
-  /** `detail` (ticket 50): what the operator must see to decide. */
+  /** `detail`: what the operator must see to decide. */
   | { status: 'failure' | 'indeterminate'; code: string; boot?: BootRef; detail?: string };

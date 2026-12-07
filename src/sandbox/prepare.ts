@@ -7,8 +7,8 @@ export type PrepareResult =
   | {
       status: 'success';
       environment: EnvironmentRef;
-      /** Ticket 44: the environment base the environment was prepared from. */
+      /** The environment base the environment was prepared from. */
       base?: EnvironmentBaseIdentity;
     }
-  /** `detail` (ticket 50): what the operator must see to decide (e.g. the divergent image record). */
+  /** `detail`: what the operator must see to decide (e.g. the divergent image record). */
   | { status: 'failure' | 'indeterminate'; code: string; detail?: string };
