@@ -48,9 +48,12 @@ sandboxes:
 
 | Campo | Default | Observação |
 | --- | --- | --- |
-| `cpu` | 2 | vCPUs de cada Sandbox. |
+| `cpu` | 2 | vCPUs de cada Sandbox (o Daytona conta núcleos de 2 vCPUs: 2 vCPUs são 1 núcleo). |
 | `memoryGiB` | 4 | |
 | `diskGiB` | 10 | |
+
+O tamanho é fixo: a Factory pede ao Daytona cada limite (`cpuMax`, `memoryMax`, `diskMax`) igual ao pedido, porque o
+Sandbox sobe com os limites, e não com os pedidos.
 | `maxBootSeconds` | 28200 (7 h 50 min) | 1 a 28800. Acima de 3600 é aceito e marcado como **não provado**. |
 | `rotationMarginSeconds` | 1800 (30 min) | Menor que a duração; a rotação é igual à do Lambda. |
 | `observationIntervalSeconds` | 30 | |
