@@ -20,7 +20,7 @@ import {
   startBranch,
   type DependencyConclusion,
   type OwnCycleFacts,
-  type StackBase,
+  type StackPlace,
   type StackDependencies,
 } from '../rules/dependencies.js';
 import { suspendsAdmission } from '../rules/triage.js';
@@ -58,8 +58,8 @@ export async function evaluateWorkDependencies(
   ownCycles: (tickets: string[]) => Promise<Record<string, OwnCycleFacts>>,
   ticket: TicketRef,
   attemptId: string,
-  /** The Base the Work may stack over, given this evaluation (absent: nothing stacks). */
-  stackBase?: (result: DependencyConclusion) => Promise<StackBase | null>,
+  /** The Base the Work may stack over, or the delivered Base that released it, given this evaluation (absent: nothing stacks). */
+  stackBase?: (result: DependencyConclusion) => Promise<StackPlace | null>,
 ): Promise<{ evaluation: DependencyEvaluation; observation: DependencyObservation }> {
   const observation = await readDependencies(access, ticket).catch(() =>
     unreadObservation(
@@ -70,7 +70,7 @@ export async function evaluateWorkDependencies(
   );
   const own = await ownCycles(observation.dependencies.flatMap(item => (item.ticket === null ? [] : [item.ticket])));
   const result = evaluateDependencies({ observation, own });
-  const stackedOn = (await stackBase?.(result)) ?? null;
+  const place = (await stackBase?.(result)) ?? null;
   return {
     observation,
     evaluation: {
@@ -85,7 +85,7 @@ export async function evaluateWorkDependencies(
       blockers: result.blockers,
       reasons: result.reasons,
       limitations: observation.limitations,
-      ...(stackedOn ? { stackedOn } : {}),
+      ...place,
     },
   };
 }
@@ -175,7 +175,7 @@ export function createPoller(deps: {
   recordEnvironment?(work_id: string, observation: EnvironmentDeclarationObservation): Promise<unknown>;
   ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
   /** The Base a Work may stack over, given its pending Dependencies. */
-  stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
+  stackBase?(work_id: string, result: StackDependencies): Promise<StackPlace | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   /**
    * The views of one repository's round, once its listing was observed: the admission refusals they show are recorded durably (and told on

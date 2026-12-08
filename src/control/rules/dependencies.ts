@@ -58,53 +58,91 @@ export type DependencyConclusion = {
   reasons: DependencyReason[];
   /** Set when the Work may start stacked over this Base's open pull request: the Dependency itself stays pending. */
   stackedOn?: StackBase;
+  /** Set when the delivery of the Base the Work started stacked over released it: the Dependencies of its pile stay pending. */
+  released?: StackRelease;
 };
 /** The Base a Stacked Work starts over: how its Ticket is named (`#12`, `PAG-1`), its URL and the branch of its open pull request. */
 export type StackBase = { work_id: string; label: string; url: string; pullRequest: number; branch: string };
+/**
+ * The Delivered Base a Work started stacked over, how its Ticket is named and its URL, and the pending Dependencies of its pile (by index key)
+ * that hold the Work no longer: they stay pending, without satisfying anything.
+ */
+export type StackRelease = { work_id: string; label: string; url: string; tickets: string[] };
+/** Where the stack rule places a Work: stacked over an open Base, or released by the delivery of the Base it started over. */
+export type StackPlace = { stackedOn: StackBase } | { released: StackRelease };
 /** What the stack rule reads of one Dependency, whatever its tracker; an own one not linked to its Work yet is found by its index key. */
 export type StackBlocker = Pick<BlockerView, 'ticket' | 'url' | 'label' | 'classification' | 'work_id' | 'satisfied'>;
 /** The Dependencies the stack rule judges: an evaluation's conclusion and its blockers. */
 export type StackDependencies = { conclusion: DependencyConclusion['conclusion']; blockers: readonly StackBlocker[] };
 /**
- * What the Factory knows of a Base candidate's Work: its destination, whether it is open, its own pull request, its readiness and the
- * Work right below it in its pile (null: at the bottom, over the trunk).
+ * What the Factory knows of a Base candidate's Work: its destination, whether it is open or Delivered (merge confirmed), its branch, its own
+ * pull request, its readiness and the Work right below it in its pile (null: at the bottom, over the trunk).
  */
 export type BaseFacts = {
   repositoryId: number;
   open: boolean;
+  delivered: boolean;
+  branch: string | null;
   pullRequest: { number: number; branch: string } | null;
   ready: boolean;
   below: string | null;
 };
 
-/**
- * Whether a Work (in a repository with `stackedPullRequests` on) may start over the open pull request of its Dependency: every pending direct
- * Dependency an own Work, all in the same pile, and the highest of them (which contains the others) of the same destination with its own
- * pull request open and ready for human review. Ready decides only the start: once the Work started stacked (`started`), it stays stacked.
- */
-export function stackBase(input: {
+type StackInput = {
   result: StackDependencies;
   repositoryId: number;
   bases: Record<string, BaseFacts | undefined>;
+  /** Whether the Work's last Execution started over another branch than the trunk. */
   started: boolean;
-}): StackBase | null {
+  /** The branches, other than the trunk, any Execution of the Work started over. */
+  startedOver: readonly string[];
+};
+/** The Works of a pile from this one down, each once. */
+const pileOf = (bases: StackInput['bases'], work_id: string) => {
+  const ids: string[] = [];
+  for (let at: string | null = work_id; at && !ids.includes(at); at = bases[at]?.below ?? null) ids.push(at);
+  return ids;
+};
+
+/**
+ * Where a Work (in a repository with `stackedPullRequests` on) stands on a stack. It may start over the open pull request of its Dependency:
+ * every pending direct Dependency an own Work, all in the same pile, and the highest of them (which contains the others) of the same
+ * destination with its own pull request open and ready for human review. Ready decides only the start: once the Work started stacked
+ * (`started`), it stays stacked. A Work that started stacked over a Base now Delivered is released instead (`release`).
+ */
+export function stackBase(input: StackInput): StackPlace | null {
   const pending = pendingOwn(input.result);
-  const pile = (work_id: string) => {
-    const ids: string[] = [];
-    for (let at: string | null = work_id; at && !ids.includes(at); at = input.bases[at]?.below ?? null) ids.push(at);
-    return ids;
-  };
-  const blocker = pending.find(item => pending.every(other => pile(item.work_id!).includes(other.work_id!)));
+  const blocker = pending.find(item => pending.every(other => pileOf(input.bases, item.work_id!).includes(other.work_id!)));
   const base = blocker ? input.bases[blocker.work_id!] : undefined;
-  if (!blocker || !base?.open || !base.pullRequest || base.repositoryId !== input.repositoryId) return null;
+  if (!blocker || !base?.open || !base.pullRequest || base.repositoryId !== input.repositoryId) return release(input);
   if (!base.ready && !input.started) return null;
   return {
-    work_id: blocker.work_id!,
-    label: blocker.label,
-    url: blocker.url,
-    pullRequest: base.pullRequest.number,
-    branch: base.pullRequest.branch,
+    stackedOn: {
+      work_id: blocker.work_id!,
+      label: blocker.label,
+      url: blocker.url,
+      pullRequest: base.pullRequest.number,
+      branch: base.pullRequest.branch,
+    },
   };
+}
+/**
+ * The delivery of the Base frees the Work that started stacked over it, without satisfying the Dependency: a pending own Dependency of the
+ * same destination, Delivered, whose branch an Execution of the Work started over, releases the pending Dependencies of its pile. Those stay
+ * pending (their Tickets still not Done) but hold the Work no longer; a pending Dependency out of that pile still holds it, and a Work that
+ * never started over it waits for the Done (ADR 0020).
+ */
+function release(input: StackInput): StackPlace | null {
+  if (input.result.conclusion !== 'pending') return null;
+  const pending = input.result.blockers.filter(item => !item.satisfied && item.classification === 'own');
+  const delivered = pending.find(item => {
+    const base = input.bases[item.work_id!];
+    return base?.delivered && base.repositoryId === input.repositoryId && input.startedOver.some(branch => branch === base.branch);
+  });
+  if (!delivered) return null;
+  const pile = pileOf(input.bases, delivered.work_id!);
+  const tickets = pending.flatMap(item => (item.ticket && pile.includes(item.work_id!) ? [item.ticket] : []));
+  return { released: { work_id: delivered.work_id!, label: delivered.label, url: delivered.url, tickets } };
 }
 /** The pending Dependencies of a pending evaluation when every one is an own Work; otherwise none. */
 function pendingOwn(result: StackDependencies): StackBlocker[] {
@@ -126,9 +164,10 @@ export const startBranch = (work: {
   publication?: { base: string } | null;
   dependencies?: { latest: { stackedOn?: StackBase | undefined } | null } | null | undefined;
 }) => (work.stack && work.publication ? work.publication.base : (work.dependencies?.latest?.stackedOn?.branch ?? work.repository.base));
-/** Whether an evaluation lets the Work start: its Dependencies satisfied, or pending with a Base to stack on. */
-export const startable = (evaluation: { conclusion: DependencyConclusion['conclusion']; stackedOn?: StackBase | undefined }) =>
-  evaluation.conclusion === 'satisfied' || (evaluation.conclusion === 'pending' && Boolean(evaluation.stackedOn));
+/** Whether an evaluation lets the Work start: its Dependencies satisfied, or pending with a Base to stack on or with none left holding it. */
+export const startable = (evaluation: Holding & { conclusion: DependencyConclusion['conclusion'] }) =>
+  evaluation.conclusion === 'satisfied' ||
+  (evaluation.conclusion === 'pending' && (Boolean(evaluation.stackedOn) || (Boolean(evaluation.released) && !holding(evaluation).length)));
 
 const doneStep = 'Done on its tracker (on GitHub, closed as completed; on Jira, in the Done category)';
 /**
@@ -223,6 +262,19 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);
+type Holding<T = Pick<DependencyReason, 'code' | 'ticket'>> = {
+  reasons: readonly T[];
+  stackedOn?: StackBase | undefined;
+  released?: StackRelease | undefined;
+};
+/**
+ * The pending reasons that hold the Work: none while it is stacked (it starts over its Base), and none of the Dependencies the delivery of
+ * its Base released.
+ */
+function holding<T extends Pick<DependencyReason, 'code' | 'ticket'>>(result: Holding<T>): T[] {
+  if (result.stackedOn) return [];
+  return result.reasons.filter(reason => satisfactionCodes.has(reason.code) && !(reason.ticket && result.released?.tickets.includes(reason.ticket)));
+}
 /** A pending reason only the operator can clear: an own blocker without cycle memory still holds, and the controller state must be inspected. */
 const operatorPendingCodes = new Set(['OWN_CYCLE_MEMORY_MISSING']);
 
@@ -246,11 +298,10 @@ export function inconclusiveOwner(causes: readonly (DependencyProblemCause | und
  * Dependency waits for nobody, unless one of its reasons is an own blocker without cycle memory: then it belongs to the operator.
  */
 export function dependencyImpediments(
-  result: Pick<DependencyConclusion, 'reasons' | 'stackedOn'>,
+  result: Pick<DependencyConclusion, 'reasons' | 'stackedOn' | 'released'>,
   since: string,
 ): { code: (typeof dependencyImpedimentCodes)[number]; scope: 'work'; since: string; nextStep: string; owner: ImpedimentOwner }[] {
-  // A stacked Work is not held by its pending Dependency: it starts over its Base.
-  const pending = result.stackedOn ? [] : result.reasons.filter(reason => satisfactionCodes.has(reason.code));
+  const pending = holding(result);
   const structural = result.reasons.filter(reason => !satisfactionCodes.has(reason.code));
   return [
     ...(pending.length

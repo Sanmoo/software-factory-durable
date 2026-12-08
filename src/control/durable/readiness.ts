@@ -6,7 +6,7 @@ import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
 import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
-import type { OwnCycleFacts, StackBase, StackDependencies } from '../rules/dependencies.js';
+import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { withdrawFactoryQuestion } from './questions.js';
@@ -323,7 +323,7 @@ export type ReadinessDeskOptions = {
   /** Fresh native dependency evaluation before every recheck (spec §9.3: no dependency impediment, as of NOW). */
   dependencies: {
     ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
-    stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
+    stackBase?(work_id: string, result: StackDependencies): Promise<StackPlace | null>;
     record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   };
   clock?: { monotonic(): number };
