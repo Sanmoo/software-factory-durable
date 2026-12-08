@@ -20,6 +20,7 @@ import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback
 import { readyForHumanReview } from '../rules/readiness.js';
 import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../rules/stack-rebase.js';
 import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
+import { executionsOf } from '../rules/inspection.js';
 import type { CodeRepository } from '../../code-repository/index.js';
 import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';
@@ -210,8 +211,6 @@ function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: re
   return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
 }
 
-/** The Work's Executions, oldest first. */
-export const executionsOf = (work: WorkRecord) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 /**
  * Whether the Work is due a Repair onto the trunk: its verified content, never published and without its own pull request, targets the
  * branch of a Base Delivered among `listing`.
