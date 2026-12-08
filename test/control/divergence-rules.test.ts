@@ -1039,7 +1039,7 @@ test('the preservation tips are the distinct required tips nobody waived, at mos
 
 const dutyLines = [
   'Gates: re-run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation (the reconciled content needs its own passed gate; an earlier result never counts).',
-  "Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit. You decide whether to adopt each finding: a treatment with its justification is recommended, goes to the pull request and does not block; you may still ask_user for the operator's opinion on a finding.",
+  'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit. You decide whether to adopt each finding: a treatment with its justification is recommended, goes to the pull request and does not block.',
   'Incorporation report: declare `incorporation` with your handoff: the strategy you used (rebase or merge), each conflict you resolved and how, and every human file you changed (empty lists when there were none). The Factory tells it to the developer on the pull request once it publishes your result.',
 ];
 const reconcile = (overrides: Partial<Parameters<typeof reconciliationPrompt>[0]> = {}) =>
@@ -1200,9 +1200,9 @@ test('a reconciliation prompt over its byte budget drops commits to five, then a
   const none = reconcile({ commits: commits(3000) });
   assert.equal(listed(none), 0);
   assert.ok(none.kind === 'prompt' && !none.prompt.includes('Remote commits to preserve'));
-  const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(11873)}` });
+  const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(11803)}` });
   assert.ok(atBudget.kind === 'prompt' && new TextEncoder().encode(atBudget.prompt).length === reconciliationPromptBudgetBytes);
-  assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 23116 });
+  assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 23186 });
 });
 
 test('a human change detected now queues its incorporation; a lost commit blocks the Work, which waits for nothing else', () => {

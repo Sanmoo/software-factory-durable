@@ -103,7 +103,7 @@ export const productionProfile = Object.freeze({
       'preserved instructions document; never declare a gate to say that none exists. When your proposal is ' +
       'complete, call the handoff tool (alone) for the Factory Standards and Spec reviews and stop; when the results arrive, treat ONLY the findings the results list ' +
       'and follow the skill pack for further rounds (hand off again with your treatments and gates) until the Factory says no new round is needed. You ' +
-      'decide whether to adopt each finding: declaring a treatment for each one is recommended, goes to the pull request and does not block the publication.',
+      'decide whether to adopt each finding: declaring a treatment for each one is recommended, goes to the pull request and does not block.',
     // Publish-only session Control requests (ticket 14): write, bash, read, ask_user — no content change tool beyond those, no review round.
     builderPublication:
       'You are the Software Factory Builder in a publish-only session the Factory requested. Follow the Factory publication instruction and ' +
