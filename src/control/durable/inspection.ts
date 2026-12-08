@@ -26,7 +26,6 @@ import {
   bootConsumption,
   captureState,
   combineAggregates,
-  executionsOf,
   fitPage,
   historyEntries,
   inspectionLimits,
@@ -39,6 +38,7 @@ import {
   usageActivity,
   usageSubjects,
 } from '../rules/inspection.js';
+import { executionsOf } from '../rules/executions.js';
 import { counterView, defaultLimits } from '../rules/budget.js';
 import type { WorkRecord } from './admission.js';
 import { unrecordedUsage } from './adapters.js';

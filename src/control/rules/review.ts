@@ -11,7 +11,7 @@ import {
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
 import { freeCorrection } from './repair.js';
-import { executionsOf } from './inspection.js';
+import { executionsOf } from './executions.js';
 import { reviewContextLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
