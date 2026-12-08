@@ -1,17 +1,17 @@
 // Ticket 29 (spec §12.1): model usage of ONE preserved Pi session (JSONL v3), as the SDK itself recorded it per assistant message, usage
 // entry, compaction or branch summary. Read-only; the SDK's cost is its catalog-price estimate, never an invoice; no price is computed here.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
+import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
-  claudeCodeUsageFile,
   readConfinedFile,
   readSessionFile,
   sessionFileLimits,
   sessionRefOfInvocation,
   usageRefOfInvocation,
+  usageRefOfSession,
   workerRuntimeDirectory,
 } from '../platform/host/index.js';
 
@@ -166,8 +166,7 @@ async function claudeCodeRecordUsage(root: string, ref: string, integrity: 'veri
  * a Pi session.
  */
 async function claudeCodeSessionUsage(root: string, ref: string, sha256: string | undefined): Promise<SessionUsage | undefined> {
-  const record = `${ref.split('/').slice(0, 4).join('/')}/${claudeCodeUsageFile}`;
-  const usage = await claudeCodeRecordUsage(root, record, sha256 === undefined ? 'unverified' : 'verified');
+  const usage = await claudeCodeRecordUsage(root, usageRefOfSession(ref), sha256 === undefined ? 'unverified' : 'verified');
   if (usage.state === 'lost') return undefined;
   if (sha256 === undefined) return usage;
   const session = await readConfinedFile(root, ref);
@@ -193,50 +192,77 @@ function sessionHeader(data: Buffer): { id: string } | null {
   }
 }
 
-/**
- * Ticket 30: usage of a Records session copy `<root>/<workId>/sessions/<name>.jsonl` (preserved before its environment was removed), read
- * confined (private directories, no-follow, regular single-link file of this uid, bounded) and verified against the hash retention recorded.
- */
-export async function observeSessionCopyUsage(root: string, copy: { workId: string; name: string; sha256: string }): Promise<SessionUsage> {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(copy.workId) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--rv-[0-9a-f]{16})?$/.test(copy.name)) {
-    return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
-  }
-  let file;
+type CopyFailure = Exclude<SessionUsage, { state: 'read' }>;
+const copyCodes = {
+  session: { missing: 'SESSION_COPY_MISSING', mismatch: 'SESSION_COPY_HASH_MISMATCH' },
+  usage: { missing: 'USAGE_RECORD_COPY_MISSING', mismatch: 'USAGE_RECORD_COPY_HASH_MISMATCH' },
+};
+const privateCopyDirectory = async (path: string) => {
+  const info = await lstat(path);
+  return info.isDirectory() && info.uid === process.getuid?.() && !(info.mode & 0o077);
+};
+/** A regular single-link file of this uid, not writable by others, bounded; empty only for a usage record. */
+const safeCopy = (info: Stats, kind: keyof typeof copyCodes) =>
+  info.isFile() &&
+  info.nlink === 1 &&
+  info.uid === process.getuid?.() &&
+  !(info.mode & 0o022) &&
+  (info.size > 0 || kind === 'usage') &&
+  info.size <= sessionFileLimits.maxBytes;
+/** Opens `<root>/<workId>/sessions/<file>` confined: canonical root, private directories, no-follow. */
+async function openCopy(root: string, workId: string, file: string, kind: keyof typeof copyCodes): Promise<FileHandle | CopyFailure> {
   try {
     if ((await realpath(root)) !== root) return { state: 'unavailable', code: 'SESSION_ROOT_NOT_CANONICAL' };
-    for (const directory of [join(root, copy.workId), join(root, copy.workId, 'sessions')]) {
-      const info = await lstat(directory);
-      if (!info.isDirectory() || info.uid !== process.getuid?.() || info.mode & 0o077) return { state: 'unavailable', code: 'SESSION_COPY_PATH_UNSAFE' };
-    }
-    file = await open(join(root, copy.workId, 'sessions', `${copy.name}.jsonl`), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    for (const directory of [join(root, workId), join(root, workId, 'sessions')])
+      if (!(await privateCopyDirectory(directory))) return { state: 'unavailable', code: 'SESSION_COPY_PATH_UNSAFE' };
+    return await open(join(root, workId, 'sessions', file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    return error instanceof Error && 'code' in error && error.code === 'ENOENT'
-      ? { state: 'lost', code: 'SESSION_COPY_MISSING' }
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { state: 'lost', code: copyCodes[kind].missing }
       : { state: 'unavailable', code: 'SESSION_COPY_PATH_UNSAFE' };
   }
+}
+/** One file of a Records copy, read confined and checked against `sha256`; or why it cannot be measured. */
+async function readCopy(root: string, workId: string, file: string, sha256: string, kind: keyof typeof copyCodes): Promise<Buffer | CopyFailure> {
+  const handle = await openCopy(root, workId, file, kind);
+  if ('state' in handle) return handle;
   try {
-    const info = await file.stat();
-    if (
-      !info.isFile() ||
-      info.nlink !== 1 ||
-      info.uid !== process.getuid?.() ||
-      info.mode & 0o022 ||
-      info.size === 0 ||
-      info.size > sessionFileLimits.maxBytes
-    ) {
-      return { state: 'unavailable', code: 'SESSION_COPY_UNSAFE' };
-    }
-    const data = await file.readFile();
-    if (data.length !== info.size || createHash('sha256').update(data).digest('hex') !== copy.sha256)
-      return { state: 'altered', code: 'SESSION_COPY_HASH_MISMATCH' };
-    const header = sessionHeader(data);
-    if (!header) return { state: 'unavailable', code: 'SESSION_HEADER_INVALID' };
-    return { ...sessionUsage(data, header.id), integrity: 'verified' };
+    const info = await handle.stat();
+    if (!safeCopy(info, kind)) return { state: 'unavailable', code: 'SESSION_COPY_UNSAFE' };
+    const data = await handle.readFile();
+    if (data.length !== info.size || createHash('sha256').update(data).digest('hex') !== sha256) return { state: 'altered', code: copyCodes[kind].mismatch };
+    return data;
   } catch {
     return { state: 'unavailable', code: 'SESSION_COPY_UNREADABLE' };
   } finally {
-    await file.close().catch(() => {});
+    await handle.close().catch(() => {});
   }
+}
+
+/**
+ * Ticket 30: usage of a Records session copy `<root>/<workId>/sessions/<name>.jsonl` (preserved before its environment was removed), read
+ * confined (private directories, no-follow, regular single-link file of this uid, bounded) and verified against the hash retention recorded.
+ * #584: a copy preserved with the usage record of its Claude Code worker (`usage`, its recorded hash) is measured by that record, with the
+ * integrity its runtime gave: a Reviewer's (`--rv-` copy) has no recorded session hash, so it stays `unverified`.
+ */
+export async function observeSessionCopyUsage(
+  root: string,
+  copy: { workId: string; name: string; sha256: string; usage?: { sha256: string } },
+): Promise<SessionUsage> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(copy.workId) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--rv-[0-9a-f]{16})?$/.test(copy.name)) {
+    return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
+  }
+  const data = await readCopy(root, copy.workId, `${copy.name}.jsonl`, copy.sha256, 'session');
+  if (!Buffer.isBuffer(data)) return data;
+  if (copy.usage) {
+    const record = await readCopy(root, copy.workId, `${copy.name}.usage.jsonl`, copy.usage.sha256, 'usage');
+    if (!Buffer.isBuffer(record)) return record;
+    const usage = claudeCodeUsage(record);
+    return usage.state === 'read' ? { ...usage, integrity: copy.name.includes('--rv-') ? 'unverified' : 'verified' } : usage;
+  }
+  const header = sessionHeader(data);
+  if (!header) return { state: 'unavailable', code: 'SESSION_HEADER_INVALID' };
+  return { ...sessionUsage(data, header.id), integrity: 'verified' };
 }
 
 /** Cache of hash-verified observations keyed by the file identity (ref, recorded hash, inode, size, mtime): a changed file is read again. */

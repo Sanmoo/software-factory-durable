@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, link, lstat, mkdir, mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRecords, listDetails, preserveEvidence, preserveSessionCopy, removeRecordsDetail } from '../../src/records/index.js';
+import { createRecords, listDetails, preserveEvidence, preserveSessionCopy, preserveSessionWithUsage, removeRecordsDetail } from '../../src/records/index.js';
 
 // Ticket 30: inventory, session preservation and confined removal over a REAL private Records area, with the capture shape of the real
 // q17-delivery-v4 run (records written by Records itself): raw tool outputs (UUID call ids), Host probe/handoff outputs, and Records event
@@ -167,4 +167,44 @@ test('a session copy interrupted between link and unlink (nlink 2 + temporary) o
   await link(join(sessions, 'e-2.jsonl'), join(sessions, '.e-2.11111111-2222-4333-8444-777777777777.tmp'));
   assert.deepEqual(await removeRecordsDetail(root, workId, { id: 'session:e-2', kind: 'session' }, sha(session)), { outcome: 'removed', code: null });
   assert.equal(await exists(join(sessions, '.e-2.11111111-2222-4333-8444-777777777777.tmp')), false);
+});
+
+test('#584: the usage record of a Claude Code session is copied beside it, is part of the same detail and goes with it', async t => {
+  const { root, session } = await area(t);
+  const sessions = join(root, workId, 'sessions');
+  const usage = Buffer.from('{"type":"session","id":"cc-1"}\n');
+  const record = { data: usage, sha256: sha(usage) };
+  const name = 'e-1--rv-0123456789abcdef';
+  assert.deepEqual(await preserveSessionWithUsage(root, workId, name, { data: session, sha256: sha(session) }, record), {
+    status: 'preserved',
+    sha256: sha(session),
+    bytes: session.length,
+    usage: { sha256: sha(usage), bytes: usage.length },
+  });
+  assert.deepEqual(await preserveSessionWithUsage(root, workId, name, { data: session, sha256: sha(session) }, record), {
+    status: 'already',
+    sha256: sha(session),
+    bytes: session.length,
+    usage: { sha256: sha(usage), bytes: usage.length },
+  });
+  const other = Buffer.from('{"type":"session","id":"s-2"}\n');
+  assert.deepEqual(await preserveSessionWithUsage(root, workId, name, { data: session, sha256: sha(session) }, { data: other, sha256: sha(other) }), {
+    status: 'failed',
+    code: 'SESSION_COPY_CONFLICT',
+  });
+  // A copy of the record interrupted between link and unlink is its own leftover, never an unknown entry.
+  await link(join(sessions, `${name}.usage.jsonl`), join(sessions, `.${name}.usage.11111111-2222-4333-8444-555555555555.tmp`));
+  const listed = await listDetails(root, workId);
+  assert.equal(listed.completeness, 'complete');
+  assert.deepEqual(listed.unknown, []);
+  assert.deepEqual(
+    listed.items.filter(item => item.kind === 'session').map(item => [item.id, item.bytes, item.sha256]),
+    [[`session:${name}`, session.length + usage.length, sha(session)]],
+  );
+  assert.deepEqual(await removeRecordsDetail(root, workId, { id: `session:${name}`, kind: 'session' }, sha(session)), { outcome: 'removed', code: null });
+  assert.deepEqual(await readdir(sessions), [], 'the record and its leftover went with the session');
+  // A record without its session copy is not a detail of any session: unknown, never removed.
+  await writeFile(join(sessions, 'e-9.usage.jsonl'), usage, { mode: 0o600 });
+  const orphan = await listDetails(root, workId);
+  assert.deepEqual([orphan.completeness, orphan.unknown], ['incomplete', ['sessions/e-9.usage.jsonl']]);
 });

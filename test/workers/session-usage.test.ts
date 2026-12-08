@@ -1,10 +1,13 @@
 // Ticket 29: usage entries of a Pi JSONL v3 session as the SDK recorded them (assistant messages, usage/compaction entries), gaps counted.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeCodeUsage, createWorkers, sessionUsage } from '../../src/workers/index.js';
+import { observeSessionCopyUsage } from '../../src/workers/session-usage.js';
+import { preserveSessionWithUsage } from '../../src/records/index.js';
 import { claudeCodeUsageFile, recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
 
 const line = (value: unknown) => JSON.stringify(value);
@@ -210,4 +213,51 @@ test("a Claude Code usage record: each turn's cost on its last response, a turn 
     ],
   );
   assert.deepEqual(claudeCodeUsage(Buffer.from(line({ type: 'turn', id: 't', cost: 1 }))), { state: 'unavailable', code: 'USAGE_RECORD_INVALID' });
+});
+
+test('#584: a Records copy of a Claude Code session is measured by the copy of its usage record, both hash-checked', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-usage-copy-')));
+  await chmod(root, 0o700);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+  const session = Buffer.from(`${line({ type: 'user', sessionId: 'cc-1' })}\n`);
+  const record = Buffer.from(
+    [
+      line({ type: 'session', id: 'cc-1' }),
+      line({ type: 'response', id: 'msg_1', model: 'claude-x', tokens: { input: 4, output: 3, cacheRead: 2, cacheWrite: 1 } }),
+    ].join('\n'),
+  );
+  const usage = { sha256: sha(record) };
+  for (const name of ['e-1', 'e-1--rv-0123456789abcdef'])
+    assert.equal(
+      (await preserveSessionWithUsage(root, 'w-1', name, { data: session, sha256: sha(session) }, { data: record, sha256: sha(record) })).status,
+      'preserved',
+    );
+  const builder = await observeSessionCopyUsage(root, { workId: 'w-1', name: 'e-1', sha256: sha(session), usage });
+  assert.ok(builder.state === 'read');
+  assert.deepEqual([builder.sessionId, builder.integrity, builder.entries.map(entry => entry.tokens.total)], ['cc-1', 'verified', [10]]);
+  const reviewer = await observeSessionCopyUsage(root, { workId: 'w-1', name: 'e-1--rv-0123456789abcdef', sha256: sha(session), usage });
+  assert.ok(reviewer.state === 'read');
+  assert.equal(reviewer.integrity, 'unverified', 'a Reviewer session has no recorded hash, as in its runtime');
+  assert.deepEqual(await observeSessionCopyUsage(root, { workId: 'w-1', name: 'e-1', sha256: sha(session), usage: { sha256: 'f'.repeat(64) } }), {
+    state: 'altered',
+    code: 'USAGE_RECORD_COPY_HASH_MISMATCH',
+  });
+  assert.deepEqual(await observeSessionCopyUsage(root, { workId: 'w-1', name: 'e-1', sha256: 'f'.repeat(64), usage }), {
+    state: 'altered',
+    code: 'SESSION_COPY_HASH_MISMATCH',
+  });
+  await unlink(join(root, 'w-1', 'sessions', 'e-1.usage.jsonl'));
+  assert.deepEqual(await observeSessionCopyUsage(root, { workId: 'w-1', name: 'e-1', sha256: sha(session), usage }), {
+    state: 'lost',
+    code: 'USAGE_RECORD_COPY_MISSING',
+  });
+  assert.deepEqual(
+    await observeSessionCopyUsage(root, { workId: 'w-1', name: 'e-1', sha256: sha(session) }),
+    {
+      state: 'unavailable',
+      code: 'SESSION_HEADER_INVALID',
+    },
+    'without a recorded usage copy the copy is read as a Pi session, as before',
+  );
 });
