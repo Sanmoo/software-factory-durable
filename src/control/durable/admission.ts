@@ -507,16 +507,15 @@ const baseFactsOf = (base: WorkRecord): BaseFacts => {
     below: stackedBase(base),
   };
 };
-/** The branches, other than the trunk, the Work's Executions started over, oldest first: it started stacked over each. */
-const startedOver = (work: WorkRecord): string[] =>
-  [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])]
-    .map(execution => execution.request.base)
-    .filter(base => base !== work.repository.base);
+/** The branch each of the Work's Executions started over, oldest first, or null where it started over the trunk. */
+const startedOver = (work: WorkRecord): (string | null)[] =>
+  [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].map(execution =>
+    execution.request.base === work.repository.base ? null : execution.request.base,
+  );
+/** The branches, other than the trunk, the Work's Executions started over: it started stacked over each. */
+const stackedStarts = (work: WorkRecord): string[] => startedOver(work).filter(base => base !== null);
 /** Whether the Work's last Execution started over another branch than the trunk: it started stacked. */
-function startedStacked(work: WorkRecord): boolean {
-  const started = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].at(-1)?.request.base ?? null;
-  return started !== null && started !== work.repository.base;
-}
+const startedStacked = (work: WorkRecord): boolean => (startedOver(work).at(-1) ?? null) !== null;
 
 /**
  * The Base a Work may start stacked over now, or the delivered Base that released it, or null (the pure `stackBase` over the Work records),
@@ -531,7 +530,7 @@ export async function stackBaseFor(
 ): Promise<StackPlace | null> {
   const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
   if (!work) return null;
-  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: startedOver(work) }, result, supported);
+  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: stackedStarts(work) }, result, supported);
 }
 /** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
 async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
