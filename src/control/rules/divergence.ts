@@ -88,7 +88,7 @@ export function reconciliationDuties() {
       'its own passed gate; an earlier result never counts).',
     'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your ' +
       'own on top of them, never by rewriting, reordering, squashing or removing a remote commit. You decide whether to adopt each finding: a treatment with its ' +
-      "justification is recommended, goes to the pull request and does not block; you may still ask_user for the operator's opinion on a finding.",
+      'justification is recommended, goes to the pull request and does not block.',
     'Incorporation report: declare `incorporation` with your handoff: the strategy you used (rebase or merge), each conflict you resolved and how, and every human ' +
       'file you changed (empty lists when there were none). The Factory tells it to the developer on the pull request once it publishes your result.',
   ];
