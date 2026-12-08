@@ -1,3 +1,4 @@
+import { treatmentMarks, unknownTreatmentDetail } from '../contracts/index.js';
 import type { LogsView, ShowView, UsageView } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
@@ -54,18 +55,14 @@ function gates(execution: Execution): Html | null {
   </p>`;
 }
 
-/** The marks of a treatment, as the publication request gives them to the description of the pull request. */
-const treatmentMarks = { fixed: 'corrigido', 'not-adopted': 'não adotado', missing: 'sem tratamento declarado' } as const;
-/** A detail the verification recorded before it existed. */
-const unknownDetail = 'desconhecido';
-
 function finding(item: Execution['treatments'][number]): Html {
   const unknown = (detail: (typeof item.unknown)[number]) => item.unknown.includes(detail);
-  const justification = unknown('justification') ? unknownDetail : item.justification;
-  const divergences = unknown('divergences') ? unknownDetail : item.divergences?.join(', ');
+  const justification = unknown('justification') ? unknownTreatmentDetail : item.justification;
+  const divergences = unknown('divergences') ? unknownTreatmentDetail : item.divergences?.join(', ');
   return html`<li>
-    rodada ${item.round} · ${item.role} · <code>${item.findingId}</code> · base ${item.basis ?? unknownDetail} · <b>${treatmentMarks[item.outcome]}</b> ·
-    ${item.summary ?? `resumo ${unknownDetail}`}${justification === null ? null : html` · justificativa: ${justification}`}${
+    rodada ${item.round} · ${item.role} · <code>${item.findingId}</code> · base ${item.basis ?? unknownTreatmentDetail} ·
+    <b>${treatmentMarks[item.outcome]}</b> ·
+    ${item.summary ?? `resumo ${unknownTreatmentDetail}`}${justification === null ? null : html` · justificativa: ${justification}`}${
       divergences ? html` · divergências: ${divergences}` : null
     }
   </li>`;
