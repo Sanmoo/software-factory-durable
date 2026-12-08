@@ -146,13 +146,16 @@ type UnpublishedWork = {
     review?: { rounds: readonly { versions: { base: string | null } }[] } | null;
   }[];
 };
-/** States of a publication not attempted yet: nothing of it reached GitHub. */
-const notAttempted = ['awaiting-discovery', 'requested'];
+/**
+ * A publication of verified content of which nothing reached GitHub yet: no own pull request, its discovery or its activation still ahead.
+ */
+export const notYetPublished = (publication: { state: string; pullRequest: unknown } | null | undefined) =>
+  !publication?.pullRequest && ['awaiting-discovery', 'requested'].includes(publication?.state ?? '');
 /** The open Work's verified publication without its own pull request, never attempted; null otherwise. */
 function unpublished(work: UnpublishedWork) {
   const publication = work.publication;
   const head = publication?.verified?.head;
-  if (work.result !== 'open' || !publication || !head || publication.pullRequest || !notAttempted.includes(publication.state)) return null;
+  if (work.result !== 'open' || !publication || !head || !notYetPublished(publication)) return null;
   return (publication.attempts ?? []).some(item => item.head === head) ? null : { publication, head };
 }
 /** The base the basis Execution's content was last reviewed on, else the one that Execution started on. */
@@ -162,20 +165,32 @@ function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | n
 }
 
 /**
- * The Repair reason that rebases a Work onto the trunk once the Base its publication targets is Delivered, before its own pull request
- * exists: onto the Base's merge commit (`baseTip`), replaying only what lies over `upstream`, the base its verified content was reviewed on
- * (else the one its Execution started on). Null with its own pull request (GitHub's rebase is adopted), without verified content, or once a
- * publication of that content was attempted.
+ * Where the Repair onto the trunk takes a Work once the Base its publication targets is Delivered, before its own pull request exists: its
+ * verified head, the Delivered Base and `upstream`, the base its verified content was reviewed on (else the one its Execution started on).
+ * Null with its own pull request (GitHub's rebase is adopted), without verified content, or once a publication of that content was attempted.
  */
-export function baseMergedReason(work: UnpublishedWork, bases: readonly DeliveredCandidate[], at: string): RepairReason | null {
+export function baseMergedTarget(
+  work: UnpublishedWork,
+  bases: readonly DeliveredCandidate[],
+): { head: string; delivered: DeliveredBase; upstream: string } | null {
   const found = unpublished(work);
   const delivered = found ? deliveredBaseOf(found.publication.base, work.repository, bases) : null;
   const upstream = delivered ? upstreamOf(work, found!.publication.basisExecutionId) : null;
-  if (!delivered || !upstream) return null;
+  return delivered && upstream ? { head: found!.head, delivered, upstream } : null;
+}
+
+/**
+ * The Repair reason, observed `at`, that rebases a Work onto the trunk ({@link baseMergedTarget}): onto the Base's merge commit (`baseTip`),
+ * replaying only what lies over `upstream`. Null when no Repair onto the trunk is due.
+ */
+export function baseMergedReason(work: UnpublishedWork, bases: readonly DeliveredCandidate[], at: string): RepairReason | null {
+  const target = baseMergedTarget(work, bases);
+  if (!target) return null;
+  const { delivered, upstream } = target;
   return {
     code: 'BASE_MERGED',
     subject: work.repository.base,
-    headSha: found!.head,
+    headSha: target.head,
     baseTip: delivered.mergeCommit,
     upstream,
     observedAt: at,

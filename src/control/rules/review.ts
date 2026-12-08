@@ -393,19 +393,20 @@ export const exemptionBasis = <T extends Pick<ReviewRoundView, 'kind'>>(
 ): T | undefined => (!exemption ? undefined : exemption.kind === 'rebased' ? (rebased ?? undefined) : lastReviewed(rounds));
 /**
  * The reviewed round a Repair that only moves a Stacked Work ({@link freeCorrection}: onto its Base's head, or onto the trunk once that Base
- * was delivered) may stand on: the verified reviewed round of the Execution whose content the Work's publication carries. Null for any other
- * Execution.
+ * was delivered) may stand on: the verified reviewed round of the Execution whose content the Work's publication carries, among its earlier
+ * Executions and the one it still records as current (a record read before the Repair's admission). Null for any other Execution.
  */
 export function rebaseBasis(
-  work: { publication?: { basisExecutionId: string } | null; previousExecutions?: readonly ExecutionView[] | null },
+  work: { publication?: { basisExecutionId: string } | null; previousExecutions?: readonly ExecutionView[] | null; execution?: ExecutionView | null },
   execution: Pick<ExecutionView, 'request'>,
 ): ReviewRoundView | null {
   if (!freeCorrection(execution.request.repair?.reasons)) return null;
-  const basis = (work.previousExecutions ?? []).find(item => item.executionId === work.publication?.basisExecutionId);
+  const executions = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])];
+  const basis = executions.find(item => item.executionId === work.publication?.basisExecutionId);
   const verification = basis?.review?.verification;
   if (verification?.status !== 'verified') return null;
   // A basis verified by its own `rebased` exemption stands on a round of an earlier Execution: round numbers continue across Executions.
-  const rounds = (work.previousExecutions ?? []).flatMap(item => item.review?.rounds ?? []);
+  const rounds = executions.flatMap(item => item.review?.rounds ?? []);
   return rounds.find(item => item.round === verification.reviewedRound && (item.kind ?? 'review') === 'review') ?? null;
 }
 

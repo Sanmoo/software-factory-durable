@@ -19,7 +19,7 @@ import {
 import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../rules/stack-rebase.js';
-import { baseMergedReason } from '../rules/base-merge.js';
+import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
 import type { CodeRepository } from '../../code-repository/index.js';
 import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';
@@ -212,6 +212,12 @@ function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: re
 
 /** The Work's Executions, oldest first. */
 export const executionsOf = (work: WorkRecord) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
+/**
+ * Whether the Work is due a Repair onto the trunk: its verified content, never published and without its own pull request, targets the
+ * branch of a Base Delivered among `listing`.
+ */
+export const ontoTrunkDue = (work: WorkRecord, listing: readonly WorkRecord[]) =>
+  baseMergedTarget({ ...work, executions: executionsOf(work) }, listing) !== null;
 
 /** Ticket 23: human reasons folded into an INTERNAL correction make it observation-driven (mixed): its Builder receives them like any repair. */
 function adoptHuman(work: WorkRecord) {
@@ -291,7 +297,7 @@ export const recordRepairRevalidation = (session: Session, work_id: string, corr
 function repairDue(work: WorkRecord, listing: readonly WorkRecord[]): boolean {
   const pending = (work.feedback?.requests ?? []).some(item => item.state === 'pending') || Boolean(work.feedback?.waiting);
   if (work.correction || work.publication?.state === 'published' || pending) return true;
-  return baseMergedReason({ ...work, executions: executionsOf(work) }, listing, '') !== null;
+  return ontoTrunkDue(work, listing);
 }
 /** The repair pass of the owner loop (after checks and readiness): one observation per open published Work not running in this owner. */
 export function createRepairDesk(deps: {

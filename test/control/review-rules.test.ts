@@ -694,6 +694,11 @@ test('a base update Repair stands on the verified reviewed round of the Executio
   assert.equal(rebaseBasis(work, repair('BASE_UPDATE_REQUIRED')), reviewed);
   assert.equal(rebaseBasis(work, repair('BASE_MERGED')), reviewed, 'so does the Repair onto the trunk after the delivery of the Base');
   assert.equal(rebaseBasis(work, repair('MERGE_CONFLICT')), null, 'a conflict Repair is reviewed');
+  assert.equal(
+    rebaseBasis({ publication: work.publication, previousExecutions: [], execution: basis as unknown as ExecutionView }, repair('BASE_MERGED')),
+    reviewed,
+    "a record read before the Repair's admission still holds its basis as the current Execution",
+  );
   const chained = {
     publication: { basisExecutionId: 'e-2' },
     previousExecutions: [basis, { executionId: 'e-2', review: { rounds: [exempt(4, 'rebased', 3)], verification: { status: 'verified', reviewedRound: 3 } } }],

@@ -11,7 +11,7 @@ import { baseHeadOf } from '../../src/control/durable/repair.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
-import { executionDoubles } from './publication-doubles.js';
+import { app, executionDoubles, facts, ownPull, type Activation, type Script } from './publication-doubles.js';
 import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull, removeLabel, scope, setPullState, unstack, type Remote } from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
@@ -20,6 +20,8 @@ async function harness(
   remote: Remote,
   configured: typeof scope & { stackedPullRequests?: boolean; correctionLimit?: number } = scope,
   execution?: AdapterExecutionPorts,
+  /** The Factory App's identity, which the publication's discovery recognizes as its own. */
+  factoryApp?: typeof app,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-dependencies-'));
   const github = githubDoubles(remote);
@@ -36,6 +38,7 @@ async function harness(
         repository: github.repository,
         repositories: [configured],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        ...(factoryApp ? { factoryApp: async () => factoryApp } : {}),
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -1216,4 +1219,146 @@ test('a Work whose Base was taken off the stack it joined is refused rather than
   remote.nativeStacks!.push([7, 8]);
   await until(h, works => !works[2]!.stackStop && !works[3]!.stackStop, '#2 back on its stack: both resume');
   assert.deepEqual(remote.nativeStacks, [[], [7, 8, 9]]);
+});
+
+const reviewedPatch = 'f'.repeat(40);
+const trunkHead = 'e'.repeat(40);
+/**
+ * #1 published with pull request #7 on the trunk and ready for human review; #2, blocked by #1, stacks over it and its first Execution, over
+ * #1's branch at `reviewedOn`, implements `ownHead` with `reviewedPatch` as its patch identity and pushes it. While that Builder works, the
+ * developer merges #7 at `mergeCommitSha` (how, as GitHub reports it) and the Factory sees #1 Delivered; then the Builder hands off.
+ * `scripts`: what the Builder does afterwards. Cycles until #2 is published.
+ */
+async function mergedDuringExecution(t: { after(fn: () => Promise<void>): void }, mergeCommitSha: string, scripts: Script[]) {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
+    pullRequests: { 7: { ...observedPull(), pullRequest: { ...observedPull().pullRequest, headRef: 'factory/1-a' } } },
+    refs: { 'factory/1-a': reviewedOn },
+    ownMerges: { mergedAt: {} },
+  };
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => (release = resolve));
+  const queue: Script[] = [];
+  const doubles = executionDoubles(remote, queue);
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 0 }, doubles.ports, app);
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[1]!, work => {
+    Object.assign(work.publication!, { branch: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { headRef: 'factory/1-a' });
+    work.branch = 'factory/1-a';
+  });
+  await opened.close();
+  queue.push({ kind: 'implement', head: ownHead, patchId: reviewedPatch, hold, pushes: true }, ...scripts);
+  await (await h.start()).time.sleeping();
+  const activated = () => doubles.calls.some(call => call.kind === 'activate' && (call.detail as Activation).prompt.includes(ids[2]!));
+  for (let round = 0; round < 10 && !activated(); round++) await h.cycle();
+  assert.ok(activated(), "#2's Execution started over #1's branch");
+  mergePullRequest(remote, 7, 'merge');
+  const merged = remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>;
+  merged.pullRequest = { ...merged.pullRequest, mergeCommitSha };
+  Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
+  for (let round = 0; round < 10 && (await h.byNumber())[1]!.result !== 'delivered'; round++) await h.cycle();
+  assert.equal((await h.byNumber())[1]!.result, 'delivered', '#1 Delivered while #2 runs');
+  release();
+  const show = async () => ((await h.control().inspect({ kind: 'show', work_id: ids[2]! })) as Extract<ShowView, { kind: 'work' }>).work;
+  for (let round = 0; round < 20 && (await show()).publication?.state !== 'published'; round++) await h.cycle();
+  const work = await show();
+  const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
+  const own = new Set(executions.map(item => item.executionId));
+  const activations = doubles.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
+  return {
+    h,
+    remote,
+    work,
+    executions,
+    activations: activations.filter(item => own.has(item.executionId)),
+    reviewers: doubles.calls.filter(call => call.kind === 'activate-spec').length,
+  };
+}
+/** The Builder's publication as GitHub sees it: its own branch at the verified commit and one draft pull request against the `--base` it was told. */
+const publishOver = (remote: Remote, activation: Activation) => {
+  const { workId, branch, head } = facts(activation.prompt);
+  const base = /--base (\S+)/.exec(activation.prompt)![1]!;
+  (remote.refs ??= {})[branch] = head;
+  const own = ownPull(workId, branch, head, { baseRef: base, number: 11, pullRequestId: 9011, url: 'https://github.com/acme/project/pull/11' });
+  remote.pulls[2] = [...(remote.pulls[2] ?? []), { ...own, body: own.body!.replace('Closes #3', 'Closes #2') }];
+};
+/** Its pull request opened once, against the trunk, at the rebased head; nothing charged, asked or said on the Ticket. */
+function assertPublishedOnTrunk(flow: Awaited<ReturnType<typeof mergedDuringExecution>>, label: string) {
+  const { work, remote } = flow;
+  assert.deepEqual(
+    remote.pulls[2]!.map(item => [item.baseRef, item.headSha]),
+    [['main', trunkHead]],
+    `${label}: one pull request, against the trunk, at the rebased head`,
+  );
+  assert.deepEqual([work.publication?.state, work.publication?.base, work.pullRequest?.number], ['published', 'main', 11], label);
+  assert.equal(work.budget?.corrections.consumed, 0, `${label}: nothing charged`);
+  assert.deepEqual([work.questions, work.impediments], [[], []], `${label}: no Question, no block`);
+  assert.deepEqual(remote.comments?.[2] ?? [], [], `${label}: nothing said on the Ticket`);
+  assert.ok(
+    work.history.some(item => item.event === 'stack-left' && item.detail === 'factory/1-a->main'),
+    `${label}: the switch is in the history`,
+  );
+}
+
+test('a Stacked Work whose Base is merged during its Execution finishes it, then is rebased onto the trunk and opens its pull request there, with no new review round', async t => {
+  for (const [label, mergeCommitSha] of [
+    ["the Base's rebase-merge", '6'.repeat(40)],
+    ["the Base's squash-merge", '7'.repeat(40)],
+    ["the Base's merge commit", '8'.repeat(40)],
+  ] as const) {
+    const flow = await mergedDuringExecution(t, mergeCommitSha, [
+      { kind: 'implement', head: trunkHead, patchId: reviewedPatch },
+      { kind: 'publish', publish: publishOver, end: 'success' },
+    ]);
+    const [first, repair] = flow.executions;
+    assert.equal(flow.executions.length, 2, `${label}: the Execution, then its Repair`);
+    assert.deepEqual(
+      [first!.request.base, first!.end?.outcome],
+      ['factory/1-a', 'completed'],
+      `${label}: the Execution over the Base's branch ends uninterrupted`,
+    );
+    assert.deepEqual(
+      [repair!.request.base, repair!.request.repair?.reasons.map(item => [item.code, item.baseTip, item.upstream]), repair!.charge?.counter],
+      ['main', [['BASE_MERGED', mergeCommitSha, 'a'.repeat(40)]], null],
+      `${label}: the Repair onto the trunk after it, free`,
+    );
+    const builder = flow.activations.find(item => item.executionId === repair!.executionId && item.phaseId === 'builder-continuation')!;
+    assert.ok(builder.prompt.includes(`rebase --onto ${mergeCommitSha} ${'a'.repeat(40)}`), `${label}: only the Work's own commits are replayed`);
+    assert.equal(flow.reviewers, 1, `${label}: one review round, before the merge; none for the same patch rebased onto the trunk`);
+    assert.deepEqual(
+      repair!.review?.rounds.map(item => item.exemption?.kind),
+      ['rebased', 'rebased'],
+      label,
+    );
+    assertPublishedOnTrunk(flow, label);
+    await flow.h.stop();
+  }
+});
+
+test('a Repair onto the trunk whose rebase met a conflict, resolved by the Builder, gets a normal review round before its pull request opens on the trunk', async t => {
+  const flow = await mergedDuringExecution(t, '6'.repeat(40), [
+    { kind: 'implement', head: trunkHead, patchId: '0'.repeat(40) },
+    { kind: 'publish', publish: publishOver, end: 'success' },
+  ]);
+  const repair = flow.executions.at(-1)!;
+  assert.deepEqual(
+    repair.request.repair?.reasons.map(item => item.code),
+    ['BASE_MERGED'],
+  );
+  const builder = flow.activations.find(item => item.executionId === repair.executionId && item.phaseId === 'builder-continuation')!;
+  assert.match(builder.prompt, /Resolve conflicts keeping the intent of both sides/);
+  assert.equal(flow.reviewers, 2, 'the changed patch is reviewed again');
+  assert.deepEqual(
+    repair.review?.rounds.map(item => [item.kind ?? 'review', item.conclusion]),
+    [
+      ['review', 'clean'],
+      ['exemption', 'clean'],
+    ],
+  );
+  assertPublishedOnTrunk(flow, 'conflict');
 });
