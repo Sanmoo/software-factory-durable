@@ -128,8 +128,8 @@ export function evaluateReadiness(input: {
       add('publication', 'confirmed', 'PUBLICATION_BASIS_PENDING');
     }
   }
-  // 4. Content/spec/instructions/two current opinions/gates: ticket 13's verification of the basis Execution, as ticket 14 recorded it (its
-  // treatments are informative since #646).
+  // 4. Content/spec/instructions/two current opinions/gates: the end-of-Execution verification of the basis Execution, as its publication
+  // recorded it. The treatments in it are informative: the Builder decides whether to adopt each finding.
   const verified = publication?.verified ?? null;
   if (!verified) add('content', 'confirmed', 'CONTENT_NOT_VERIFIED');
   else {
