@@ -1,4 +1,5 @@
 # Ambiente lean mais dockerd, exigido pelo adapter daytona (que o constrói em linux/amd64).
+# procps: o check de mutação chama `ps` (sem ele, `mutation-unavailable` com `spawn ps ENOENT`).
 # No daytona, / é overlayfs, e o Sandbox.remove recusa árvores nele (st_dev de diretório e arquivo diferem): o TMPDIR é /t,
 # um bind mount do ext4 de /var/lib/docker. Precisa ser curto (SANDBOX_RUNTIME_PATH_TOO_LONG) e canônico (um symlink falha com
 # SESSION_ROOT_NOT_CANONICAL). O disco só existe com o Sandbox de pé, então o mount é refeito a cada boot por dockerd-with-tmp.
@@ -6,7 +7,7 @@ FROM node:24.21.0-bookworm-slim
 ARG GITLEAKS_VERSION=8.30.1
 ARG RTK_VERSION=0.51.0
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git gh ripgrep fd-find bubblewrap python3 strace openssh-client patch docker.io \
+ && apt-get install -y --no-install-recommends ca-certificates curl git gh ripgrep fd-find bubblewrap python3 strace openssh-client patch procps docker.io \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && npm install -g npm@11.19.0
