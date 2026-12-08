@@ -102,7 +102,7 @@ export function sessionDecision(input: {
 /** The guest path of the Work's checkout (MVP §7.3): where a sandbox without a host workspace clones it. */
 export const guestCheckoutPath = '/workspace/checkout';
 type Git = { baseCommit: string | null; branch: string | null; checkout: string | null };
-/** A Work restarted from the base by the Operator's answer (decision 8), or moved onto the trunk, has a new base commit by definition. */
+/** A Work restarted from the base by the Operator's answer, or moved onto the trunk, has a new base commit by definition. */
 const newBase = (prepared: { recreated?: { continuity: string } | undefined; movedOntoTrunk?: boolean | undefined }) =>
   prepared.recreated?.continuity === 'restarted' || Boolean(prepared.movedOntoTrunk);
 /**
