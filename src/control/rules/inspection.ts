@@ -105,7 +105,8 @@ export function fitPage<T, Trimmed = T>(
   return { items: kept, page: { ...pageView, returned: kept.length, nextCursor: next < pageView.filtered ? next : null, fitted: true } };
 }
 
-export function executionsOf(work: Work): ExecutionView[] {
+/** The Work's Executions, oldest first: the earlier ones, then the current one when it is not among them. */
+export function executionsOf(work: { previousExecutions: readonly ExecutionView[]; execution: ExecutionView | null }): ExecutionView[] {
   return [
     ...work.previousExecutions,
     ...(work.execution && !work.previousExecutions.some(item => item.executionId === work.execution!.executionId) ? [work.execution] : []),

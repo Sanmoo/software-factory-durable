@@ -11,6 +11,7 @@ import {
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
 import { fenced } from './continuation.js';
 import { freeCorrection } from './repair.js';
+import { executionsOf } from './inspection.js';
 import { reviewContextLines, type ReviewPullRequest, type ReviewTicket } from './review-context.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
@@ -401,7 +402,7 @@ export function rebaseBasis(
   execution: Pick<ExecutionView, 'request'>,
 ): ReviewRoundView | null {
   if (!freeCorrection(execution.request.repair?.reasons)) return null;
-  const executions = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])];
+  const executions = executionsOf({ previousExecutions: work.previousExecutions ?? [], execution: work.execution ?? null });
   const basis = executions.find(item => item.executionId === work.publication?.basisExecutionId);
   const verification = basis?.review?.verification;
   if (verification?.status !== 'verified') return null;
