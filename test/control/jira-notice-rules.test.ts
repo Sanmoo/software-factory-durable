@@ -6,6 +6,7 @@ import {
   deliveryComment,
   impedimentComment,
   impedimentNotice,
+  incorporationReportComment,
   workNoticeComment,
 } from '../../src/control/rules/jira-notices.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
@@ -87,6 +88,13 @@ test("a Work's Claim on the Card is its reserved header followed by the Claim's 
   assert.deepEqual(claimComment({ ref: 'R-3', body: 'The Software Factory took this Ticket.' }), {
     header: '[Software Factory · Reivindicação R-3]',
     lines: ['[Software Factory · Reivindicação R-3]', 'The Software Factory took this Ticket.'],
+  });
+});
+
+test("a Work's Incorporation report on the Card is its reserved header followed by each line of the report's text", () => {
+  assert.deepEqual(incorporationReportComment({ ref: 'P-5', body: 'What was incorporated.\n\nWhat remains.' }), {
+    header: '[Software Factory · Relato de incorporação P-5]',
+    lines: ['[Software Factory · Relato de incorporação P-5]', 'What was incorporated.', '', 'What remains.'],
   });
 });
 

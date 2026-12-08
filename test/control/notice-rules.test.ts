@@ -259,6 +259,19 @@ test('a Work cancelled because its Ticket has sub-issues is noticed once: the Fa
     "the operator's cancellation is not noticed, whatever a read counted before it",
   );
   assert.deepEqual(noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), result: 'open' }), [], 'an open cycle is not cancelled yet');
+  assert.deepEqual(noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), result: 'delivered' }), [], 'a delivered cycle was not cancelled');
+  const { withdrawal: _, ...unexplained } = withdrawn([]).authorization as { withdrawal?: unknown };
+  assert.deepEqual(
+    noticesDue({ ...withdrawn([]), authorization: unexplained as never }),
+    [],
+    'a withdrawal that recorded no reasons is not one for sub-issues',
+  );
+  const unlabelled = { ...withdrawn(['TICKET_HAS_SUB_ISSUES']).authorization, basis: { repositoryConfigured: true, issueState: 'open' } } as never;
+  assert.match(
+    noticesDue({ ...withdrawn(['TICKET_HAS_SUB_ISSUES']), authorization: unlabelled })[0]!.body,
+    /\nPut the admission label on the sub-issues to be worked on; .* put the admission label back on it\.$/,
+    'without a known label, the admission label',
+  );
 });
 
 const closed = impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: 'run `factory reopen`' });
@@ -344,6 +357,15 @@ test('a lost human commit the Factory cannot fetch is noticed on the pull reques
   // Other blocks are told on the Ticket, as before.
   const other = noticesDue(work({ impediments: [blocked], publication: { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'], marker: 'factory-work: w' } }));
   assert.equal(other[0]!.onPullRequest, undefined);
+  const second = '2'.repeat(40);
+  const both = noticesDue(
+    work({
+      impediments: [blocked],
+      publication: { ...facts.publication, reasons: [`HUMAN_COMMIT_UNFETCHABLE:${lost}`, `HUMAN_COMMIT_UNFETCHABLE:${second}`] },
+    }),
+  );
+  assert.match(both[0]!.body, new RegExp(`Push the commit \`${lost}\`, \`${second}\` to the branch`), 'every lost commit is named');
+  assert.deepEqual(noticesDue(work({ ...facts, publication: { ...facts.publication, state: 'diverged' } })), [], 'only a blocked publication is told');
 });
 
 test('an invalid declaration lists at most its first eight errors', () => {
@@ -458,6 +480,9 @@ test("a Notice told on the pull request goes to the Work's own pull request conv
   assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), { onPullRequest: true }), pullConversation);
   assert.deepEqual(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), { onPullRequest: true }), pullConversation);
   assert.equal(noticeDestination(destinationWork({}), { onPullRequest: true }), null, 'no pull request yet: nothing to post on');
+  const { publication: _, ...unpublished } = destinationWork({}) as unknown as Record<string, unknown>;
+  const neverPublished = unpublished as unknown as Parameters<typeof noticeDestination>[0];
+  assert.equal(noticeDestination(neverPublished, { onPullRequest: true }), null, 'no publication at all: nothing to post on');
   assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), {}), destinationTicket);
   assert.equal(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), {}), null, "a Jira Card's Notice is the Jira desk's");
 });

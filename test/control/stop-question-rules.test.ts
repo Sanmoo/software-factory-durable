@@ -179,8 +179,21 @@ test("a publication blocked because GitHub's plan does not offer the protection 
   );
   assert.match(
     ask('VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP', 'BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN').question,
-    /^Work w1 stopped: GitHub does not offer, on the plan of acme\/project,/,
-    'among other reasons of the block',
+    /^Work w1 stopped: GitHub does not offer, on the plan of acme\/project, the protection of the branch `base` that the publication requires \(VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP, BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN\), /,
+    'among other reasons of the block, named by its detail',
+  );
+  assert.match(
+    stopQuestion({
+      questionId,
+      workId: 'w1',
+      code: 'PUBLICATION_BLOCKED',
+      detail: null,
+      publication: false,
+      reasons: ['BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN'],
+      repository,
+    }).question,
+    /^Work w1 stopped: GitHub does not offer, on the plan of acme\/project, the protection of the branch `base` that the publication requires \(BASE_PROTECTION_NOT_VERIFIED:BASE_PROTECTION_UNAVAILABLE_ON_PLAN\), /,
+    'without a detail, the reason of the block',
   );
   assert.match(
     stopQuestion({

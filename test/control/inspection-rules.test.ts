@@ -824,6 +824,14 @@ test('a chained Execution shows its declared gates with result and reason, an em
     { id: 'test', outcome: 'passed', reason: null },
     { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
   ]);
+  const undeclared = {
+    ...declared,
+    verification: {
+      ...declared.verification,
+      gates: [...declared.verification.gates, { id: 'lint', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }],
+    },
+  };
+  assert.deepEqual(chained(undeclared)?.at(-1), { id: 'lint', outcome: 'passed', reason: null }, 'a verified gate the latest declaration lacks has no reason');
 });
 
 test('the chain of a Jira Work correlates its questions, sessions, models, evidence and every side dimension with its freshness', () => {

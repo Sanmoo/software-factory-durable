@@ -128,6 +128,9 @@ test("a Work without its own pull request, published over a delivered Base's bra
     ['Base still open', 'factory/1-a', [{ ...deliveredBase, result: 'open' }]],
     ['merge commit unknown', 'factory/1-a', [{ ...deliveredBase, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } }]],
     ['Base of another repository', 'factory/1-a', [{ ...deliveredBase, repository: { repositoryId: 4 } }]],
+    ['Base of no known repository', 'factory/1-a', [base]],
+    ['delivery without merge', 'factory/1-a', [{ ...deliveredBase, delivery: { merge: null } }]],
+    ['delivery unknown', 'factory/1-a', [{ ...deliveredBase, delivery: null }]],
   ] as const)
     assert.equal(deliveredBaseOf(branch, unpublished.repository, bases), null, label);
 });
@@ -159,6 +162,13 @@ test('the Repair onto the trunk replays only the reviewed commits of the Work: o
     executions: [{ ...unpublished.executions[0]!, review: { rounds: [{ versions: { base: '9'.repeat(40) } }, { versions: { base: reviewedBase } }] } }],
   };
   assert.equal(baseMergedReason(twice, [deliveredBase], at)?.upstream, reviewedBase, 'the last round reviewed it');
+  const noRound = { ...unpublished, executions: [{ ...unpublished.executions[0]!, review: { rounds: [] } }] };
+  assert.equal(baseMergedReason(noRound, [deliveredBase], at)?.upstream, '8'.repeat(40), 'a review without rounds, the base it started on');
+  const basisLater = {
+    ...unpublished,
+    executions: [{ executionId: 'e-0', request: { baseCommit: '9'.repeat(40) } }, ...unpublished.executions],
+  };
+  assert.equal(baseMergedReason(basisLater, [deliveredBase], at)?.upstream, reviewedBase, 'the basis Execution, not an earlier one');
   const earlier = { ...unpublished, publication: { ...unpublished.publication, attempts: [{ head: '9'.repeat(40) }] } };
   assert.equal(baseMergedReason(earlier, [deliveredBase], at)?.code, 'BASE_MERGED', 'an attempt of an earlier head');
   const requested = { ...unpublished, publication: { ...unpublished.publication, state: 'requested' } };
@@ -201,6 +211,8 @@ test("a Work leaves its stack when an Execution starts over the trunk after the 
   assert.equal(leftStack([over('factory/1-a')], 'factory/1-a', 'main'), null, 'still over its Base');
   assert.equal(leftStack([over('factory/1-a'), over('main')], 'main', 'main'), null, 'already over the trunk');
   assert.equal(leftStack([], 'main', 'main'), null, 'a first Execution');
+  assert.equal(leftStack([over('factory/1-a')], 'main', 'main'), 'factory/1-a', 'after a single Execution over the Base');
+  assert.equal(leftStack([over('factory/1-a'), over('factory/1-a'), over('main')], 'main', 'main'), null, 'the last Execution decides');
 });
 
 test("a Work continuing its branch over the trunk after the delivery of the Base it started over moves onto that Base's merge commit", () => {
