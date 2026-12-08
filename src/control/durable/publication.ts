@@ -845,6 +845,13 @@ export async function recordDiscovery(
           `continues until its base is restored to ${decision.from} on GitHub (re-read every cycle); a different base needs a configuration decision of the operator.`;
         if (!work.impediments.some(item => item.code === baseChangeImpediment))
           work.impediments.push(impediment({ code: baseChangeImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
+      } else if (decision.outcome === 'base-delivered') {
+        // The attempt stays in `attempts` and in the history; nothing is requested again against the deleted branch.
+        publication.baseDelivered = { head: publication.verified!.head, branch: publication.base, at };
+        publication.nextStep =
+          `The publication attempt left no pull request: the Base was delivered and its branch ${publication.base} deleted meanwhile. ` +
+          'The Repair onto the trunk takes its place; nothing is asked.';
+        history(work, 'publication-base-delivered', input.executionId, decision.reasons.join(','));
       } else if (decision.outcome === 'held') {
         publication.nextStep =
           "A pull request associated with this Ticket is not recognised as the Factory's own: it is neither adopted nor ignored, and nothing is " +

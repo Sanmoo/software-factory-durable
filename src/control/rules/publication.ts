@@ -266,7 +266,24 @@ export type DiscoveryDecision =
       kind?: 'change' | 'lost';
     }
   /** Ticket 21: the linked own PR now targets another base (changed outside the Factory): nothing continues until it is restored. */
-  | { outcome: 'base-changed'; reasons: string[]; pullRequest: CandidateFacts; from: string; to: string; candidates: Summary };
+  | { outcome: 'base-changed'; reasons: string[]; pullRequest: CandidateFacts; from: string; to: string; candidates: Summary }
+  /** The attempt left no pull request because the delivery of the Base deleted the branch it targeted: the Repair onto the trunk follows. */
+  | { outcome: 'base-delivered'; reasons: string[]; candidates: Summary };
+
+/**
+ * Why an attempt that left no own pull request is released to the Repair onto the trunk, or null when it is not: the Base the publication
+ * targets is Delivered, its branch is gone, the own branch is absent or at the verified head, and no ref changed since the request but the
+ * trunk, moved to the Base's merge commit, and the Base's deleted branch. The Base's merge raced the activation; any other signal blocks.
+ */
+function deliveredRelease(input: Parameters<typeof decideDiscovery>[0]): string[] | null {
+  const { expect, observation, refsBefore, deliveredBase } = input;
+  if (!input.attempted || !refsBefore || !deliveredBase || deliveredBase.baseBranch !== expect.base || observation.kind !== 'observed') return null;
+  if (observation.refs.state !== 'complete' || observation.refs.refs[`refs/heads/${expect.base}`] !== undefined) return null;
+  const tip = observation.branch;
+  const where = tip.state === 'absent' ? 'REMOTE_BRANCH_ABSENT' : tip.state === 'present' && tip.sha === expect.head ? 'REMOTE_BRANCH_AT_VERIFIED_HEAD' : null;
+  const changed = changedRefs(refsBefore, observation.refs.refs, expect.branch, input.others ?? [], deliveredBase);
+  return where && !changed.length ? [`BASE_DELIVERED:${expect.base}`, where] : null;
+}
 
 /**
  * Ticket 61: the own publication Control recorded for ANOTHER Work of this installation in the same repository — its own branch and the heads
@@ -562,6 +579,8 @@ export function decideDiscovery(input: {
   others?: readonly OtherPublication[];
   /** The adopted merge of the Base, whose ref changes are expected. */
   baseMerge?: BaseMergeRefs | null;
+  /** The Delivered Base whose branch the publication targets (Control state): its merge may have raced the attempt. */
+  deliveredBase?: BaseMergeRefs | null;
   /** The own branches of the other Works of this installation in this repository (Control state). */
   otherBranches?: readonly string[];
   /** The only attempt of this head expected the own branch ABSENT (it pushed); no PR-only continuation ran yet. */
@@ -624,6 +643,8 @@ export function decideDiscovery(input: {
       ]
     : [];
   if (unknownPulls.length && input.attempted) return blocked(unknownPulls, own[0] ?? null);
+  const delivered = own.length ? null : deliveredRelease(input);
+  if (delivered) return { outcome: 'base-delivered', reasons: delivered, candidates };
   // Contents W is repository-wide: after an attempt, another branch/tag changed since the request's snapshot blocks (explicit refs) unless
   // its push activity shows it is not the guest's effect.
   if (input.attempted && input.refsBefore) {
