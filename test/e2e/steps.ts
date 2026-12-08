@@ -54,6 +54,8 @@ export const terms = {
   // `factory show` lists, on an Execution of the Work, the finding with what the Builder declared about it.
   'achado não adotado, com a justificativa': (treatment: ShownTreatment, finding: string, justification: string) =>
     treatment.summary === finding && treatment.outcome === 'not-adopted' && treatment.justification === justification,
+  // `factory show` lists the finding the Builder declared nothing about.
+  'achado sem tratamento declarado': (treatment: ShownTreatment, finding: string) => treatment.summary === finding && treatment.outcome === 'missing',
   // The Work's open correction and its reason, not the phase of the queue: with a free Slot the repair queue lasts less than a polling cycle.
   'em Reparo por': (work: ListedWork, reason: Pick<RepairReason, 'code' | 'subject'>) =>
     work.result === 'open' &&
@@ -891,6 +893,22 @@ Then('a CLI mostra o achado {string} não adotado, com a justificativa {string}'
     },
   );
 });
+Then('a CLI mostra o achado {string} sem tratamento declarado', function (this: FactoryWorld, finding: string) {
+  let last: unknown;
+  return this.until(
+    () => `a CLI não mostra o achado "${finding}" sem tratamento declarado: ${JSON.stringify(last)}`,
+    async () => {
+      const treatments = (await this.show()).chain.executions.flatMap(execution => execution.treatments);
+      last = treatments;
+      return treatments.some(item => terms['achado sem tratamento declarado'](item, finding)) ? true : undefined;
+    },
+  );
+});
+Then('o Ticket não recebe Pergunta da fábrica', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const questions = (await this.ticketComments()).filter(comment => comment.startsWith('<!-- software-factory:question:'));
+  assert.deepEqual(questions, [], 'o Ticket recebeu uma Pergunta da fábrica');
+});
 Then('a CLI mostra a resposta como ignorada', function (this: FactoryWorld) {
   return this.until(
     () => 'a CLI não mostra a resposta como ignorada',
@@ -1117,6 +1135,9 @@ When('o Builder corrige o achado e entrega outra proposta', function (this: Fact
 });
 When('o Builder não adota o achado, com a justificativa {string}', function (this: FactoryWorld, justification: string) {
   return builderTreats({ outcome: 'not-adopted', justification })(this);
+});
+When('o Builder encerra o turno sem tratar o achado', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderEndsWithoutTreating(this.until.bind(this));
 });
 When('o Builder entrega uma proposta com uma validação que falhou', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderProposes(this.until.bind(this), { validation: 'failed' });

@@ -115,7 +115,8 @@ export function builderHandoff(
       'Factory review handoff. Call it alone, when your proposal is complete in /workspace/checkout (committed or not) and after re-running the ' +
       'documented gates as your LAST commands, each ALONE as its own bash call (never inside a compound command; a `run` gate whose last exact call failed or never happened is refused). Arguments: `gates` (ONLY gates whose exact command the Ticket or preserved instructions document — never one to say none exists: id, source document#section, the EXACT bash command you ran, ' +
       'its documented cwd, status run|not-run|waived, a reason when not run/waived, a waiver references its concrete prior authorization, requiredCheck when ' +
-      'it is a GitHub required check) and `treatments` (only for every finding the delivered results listed, never a placeholder for a reviewer without findings: round, role, findingId, outcome fixed|not-adopted, justification, ' +
+      'it is a GitHub required check) and `treatments` (recommended for every finding the delivered results listed: they go to the pull request and never block the publication; ' +
+      'not adopting a requirement needs no question; only for listed findings, never a placeholder for a reviewer without findings: round, role, findingId, outcome fixed|not-adopted, justification, ' +
       'optional evidence/authorization) and, only in a Factory reconciliation, `incorporation` (strategy rebase|merge, conflictsResolved: what you decided for each ' +
       'conflict, humanFilesChanged: the paths of human files you changed), told to the developer in the Incorporation report. The Factory takes gate results only from its own record of your Bash calls, suspends ALL your tools and turns, ' +
       'records the proposal and decides whether Standards and Spec review it again (any change of content or context) or whether no new round is needed ' +

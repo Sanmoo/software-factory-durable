@@ -131,7 +131,7 @@ test('a fixed finding reviewed again, a non-adopted one justified, gates passed 
   assert.deepEqual(result.gates, [{ id: 'docs', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }]);
 });
 
-test('untreated findings, a fix never reviewed, unknown findings and uncorrelated authorizations are explicit reasons', () => {
+test('untreated findings, a fix never reviewed and uncorrelated authorizations are recorded in the items; only an unknown finding is a reason', () => {
   const declared = (treatments: HandoffDeclarations['treatments']) => ({ treatments, gates: [gate('docs', 'passed')] });
   const fix = (findingId: string, extra: object = {}) => ({
     round: 1,
@@ -155,15 +155,29 @@ test('untreated findings, a fix never reviewed, unknown findings and uncorrelate
     exempt(3, 'unchanged', 1, { closing: true }),
   ]);
   assert.equal(result.status, 'not-verified');
-  assert.deepEqual(result.reasons.sort(), [
-    'AUTHORIZATION_NOT_CORRELATED:1/spec/S3',
-    'FINDING_UNTREATED:1/spec/S2',
-    'FIX_NOT_REVIEWED:1/spec/S1',
-    'TREATMENT_UNKNOWN_FINDING:1/spec/S9',
+  assert.deepEqual(result.reasons, ['TREATMENT_UNKNOWN_FINDING:1/spec/S9']);
+  assert.deepEqual(
+    result.treatments.map(item => [item.findingId, item.outcome, item.divergences]),
+    [
+      ['S1', 'fixed', ['fix-not-reviewed']],
+      ['S2', 'missing', []],
+      ['S3', 'not-adopted', ['authorization-not-correlated']],
+    ],
+  );
+  const withoutUnknown = verify([
+    round(1, { findings: { spec: ['S1', 'S2', 'S3'] } }),
+    exempt(2, 'unchanged', 1, {
+      declarations: declared([
+        fix('S1'),
+        { ...fix('S3'), outcome: 'not-adopted', authorization: { kind: 'question', questionId: '33333333-2222-4333-8444-555555555555' } },
+      ]),
+    }),
+    exempt(3, 'unchanged', 1, { closing: true }),
   ]);
+  assert.deepEqual([withoutUnknown.status, withoutUnknown.reasons], ['verified', []], 'the divergences alone never block');
 });
 
-test("a requirement-basis non-adoption needs the operator's answered Question; a heuristic one may stand on its justification alone", () => {
+test('the Builder decides alone not to adopt a finding of any basis; a cited authorization that does not match is a divergence', () => {
   const declared = (treatments: HandoffDeclarations['treatments']) => ({ treatments, gates: [gate('docs', 'passed')] });
   const finding = (id: string) => ({
     round: 1,
@@ -174,14 +188,14 @@ test("a requirement-basis non-adoption needs the operator's answered Question; a
     evidence: null,
     authorization: null,
   });
-  // Requirement finding, no authorization: not verified, even with an identical commit and passing gates.
+  // Requirement finding, no authorization: verified, the justification alone stands, without a Question.
   let result = verify([
     round(1, { findings: { spec: ['S1'] } }),
     exempt(2, 'unchanged', 1, { declarations: declared([finding('S1')]) }),
     exempt(3, 'unchanged', 1, { closing: true }),
   ]);
-  assert.deepEqual([result.status, result.reasons], ['not-verified', ['REQUIREMENT_NON_ADOPTION_NOT_AUTHORIZED:1/spec/S1']]);
-  // The answered Question of THIS Work authorizes it; a preserved source alone does not for a requirement finding.
+  assert.deepEqual([result.status, result.reasons, result.treatments[0]!.divergences], ['verified', [], []]);
+  // An answered Question of THIS Work, when the Builder chose to consult the operator, and a listed preserved source both correlate.
   result = verify([
     round(1, { findings: { spec: ['S1'] } }),
     exempt(2, 'unchanged', 1, {
@@ -197,7 +211,7 @@ test("a requirement-basis non-adoption needs the operator's answered Question; a
     }),
     exempt(3, 'unchanged', 1, { closing: true }),
   ]);
-  assert.deepEqual(result.reasons, ['AUTHORIZATION_NOT_CORRELATED:1/spec/S1']);
+  assert.deepEqual([result.status, result.reasons, result.treatments[0]!.divergences], ['verified', [], []]);
   // A heuristic finding (Standards) keeps justification-only.
   result = verify([
     round(1, { findings: { standards: ['H1'] } }),
@@ -221,7 +235,7 @@ test("a preserved-source authorization only counts when the file exists and is l
     }),
     exempt(3, 'unchanged', 1, { closing: true }),
   ]);
-  assert.deepEqual(result.reasons, ['AUTHORIZATION_NOT_CORRELATED:1/standards/H1']);
+  assert.deepEqual([result.status, result.reasons, result.treatments[0]!.divergences], ['verified', [], ['authorization-not-correlated']]);
 });
 
 test('a fix is only reviewed by a different-content round AFTER its treatment was declared', () => {
@@ -233,7 +247,7 @@ test('a fix is only reviewed by a different-content round AFTER its treatment wa
     exempt(3, 'unchanged', 2, { declarations: { treatments: [fix], gates: [gate('docs', 'passed')] } }),
     exempt(4, 'unchanged', 2, { closing: true }),
   ]);
-  assert.ok(result.reasons.includes('FIX_NOT_REVIEWED:1/spec/S1'), result.reasons.join(','));
+  assert.deepEqual([result.reasons, result.treatments[0]!.divergences], [[], ['fix-not-reviewed']]);
   // A review of the changed content AFTER the treatment declaration satisfies it.
   result = verify([
     round(1, { findings: { spec: ['S1'] } }),
@@ -241,7 +255,7 @@ test('a fix is only reviewed by a different-content round AFTER its treatment wa
     round(3, { content: '8' }),
     exempt(4, 'unchanged', 2, { closing: true }),
   ]);
-  assert.equal(result.reasons.includes('FIX_NOT_REVIEWED:1/spec/S1'), false, result.reasons.join(','));
+  assert.deepEqual(result.treatments[0]!.divergences, []);
 });
 
 test('a fix declared and reviewed by the SAME capture is reviewed after the declaration; a later restatement does not move it', () => {
@@ -252,7 +266,7 @@ test('a fix declared and reviewed by the SAME capture is reviewed after the decl
     round(2, { content: '8', declarations: { treatments: [fix], gates: [gate('docs', 'passed')] } }),
     exempt(3, 'unchanged', 2, { content: '8', closing: true }),
   ]);
-  assert.deepEqual([result.status, result.reasons], ['verified', []], 'the review of the declaring capture qualifies');
+  assert.deepEqual([result.status, result.treatments[0]!.divergences], ['verified', []], 'the review of the declaring capture qualifies');
   // Round 2 declares the fix; round 3 is a later different-content review. A restatement in round 4 must not delay the declaration.
   result = verify([
     round(1, { findings: { spec: ['S1'] } }),
@@ -260,7 +274,7 @@ test('a fix declared and reviewed by the SAME capture is reviewed after the decl
     round(3, { content: '9' }),
     exempt(4, 'unchanged', 3, { content: '9', declarations: { treatments: [fix], gates: [gate('docs', 'passed')] }, closing: true }),
   ]);
-  assert.deepEqual([result.status, result.reasons], ['verified', []], 'the first declaration fixes when the treatment happened');
+  assert.deepEqual([result.status, result.treatments[0]!.divergences], ['verified', []], 'the first declaration fixes when the treatment happened');
 });
 
 test('failed, lost, unverified, stale, not run and unauthorized gates are distinct and never success; a waiver never satisfies a required check', () => {
@@ -450,10 +464,11 @@ test('a declared treatment of an inherited finding is known and validated; an un
     'without the inherited round the treatment is unknown (the defect)',
   );
   assert.deepEqual([run(own([]), inherited).status, run(own([]), inherited).treatments], ['verified', []], 'not owed: round 5 reviewed the content again');
+  const unauthorized = run(own([{ ...authorized, authorization: { kind: 'question', questionId: 'unknown' } }]), inherited);
   assert.deepEqual(
-    run(own([{ ...authorized, authorization: null }]), inherited).reasons,
-    ['REQUIREMENT_NON_ADOPTION_NOT_AUTHORIZED:4/spec/S1'],
-    'still validated',
+    [unauthorized.status, unauthorized.reasons, unauthorized.treatments[0]!.divergences],
+    ['verified', [], ['authorization-not-correlated']],
+    'still judged: its divergence is recorded',
   );
   assert.deepEqual(run(own([{ ...authorized, findingId: 'S2' }]), inherited).reasons, ['TREATMENT_UNKNOWN_FINDING:4/spec/S2']);
 });

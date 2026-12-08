@@ -282,12 +282,14 @@ export function deliveryPrompt(
   const head =
     `FACTORY REVIEW RESULTS — round ${input.round}. Round conclusion: ${input.conclusion}; applicability: ${input.applicability}` +
     `${input.reasons.length ? ` (${input.reasons.join(', ')})` : ''}. Your tools are available again.\n` +
-    'Treat every finding: fix it, or justify why you do not adopt it (with evidence). A failed, cancelled or incomplete review is NOT zero findings and ' +
+    'Treat every finding: fix it, or justify why you do not adopt it (with evidence). You decide whether to adopt each finding, whatever its basis: ' +
+    'declaring a treatment is recommended, goes to the pull request and never blocks the publication. A failed, cancelled or incomplete review is NOT zero findings and ' +
     'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. ' +
     (input.multi
       ? `Then call handoff again, alone, with \`treatments\` for EVERY finding listed above for round ${input.round} (round, role, findingId, outcome ` +
         'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your documented `gates` re-run as your LAST commands. The Factory decides whether Standards and Spec review again: any ' +
-        'change of content or context gets a new round; unchanged content or a commit holding exactly the reviewed content does not. A requirement doubt, a ' +
+        'change of content or context gets a new round; unchanged content or a commit holding exactly the reviewed content does not. Not adopting a ' +
+        'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. A ' +
         'waiver or an approval required by a skill without a concrete prior authorization is a question for the operator (ask_user), never a guess.\n'
       : 'Do not call handoff again in this Factory version; end with your final message listing each finding id with "fixed" or "not adopted: <justification>".\n');
   // Bounded as ENCODED in the protocol frame (quotes/newlines escape again), not only as raw text.
@@ -518,19 +520,15 @@ const fixReviewed = (all: readonly ReviewRoundView[], round: ReviewRoundView, de
   );
 };
 
-/** Why a declared treatment's authorization does not hold: a requirement not adopted always needs the operator's answered Question (a
- * preserved source is not an approval of a requirement); any other cited authorization must match. Null when it holds or none is needed. */
-function authorizationReason(treatment: FindingTreatment, basis: ReviewFinding['basis'], facts: AuthorizationFacts) {
-  const authorization = treatment.authorization;
-  const requirement = treatment.outcome === 'not-adopted' && basis === 'requirement';
-  if (requirement && authorization === null) return 'REQUIREMENT_NON_ADOPTION_NOT_AUTHORIZED';
-  if (authorization === null) return null;
-  return authorizationOk(authorization, facts) && (!requirement || authorization.kind === 'question') ? null : 'AUTHORIZATION_NOT_CORRELATED';
-}
+/** True when the declared treatment cites an authorization that Control cannot correlate. The Builder decides alone whether to adopt a
+ * finding of any basis, so citing none never diverges. */
+const authorizationDiverges = (treatment: FindingTreatment, facts: AuthorizationFacts) =>
+  treatment.authorization !== null && !authorizationOk(treatment.authorization, facts);
 
 /**
- * One finding's item of the verification (its basis, bounded summary, the declared outcome and justification, and the divergences of that
- * declaration) and the reasons it makes the verification `not-verified`.
+ * One finding's item of the verification: its basis, bounded summary, the declared outcome and justification, and the divergences of that
+ * declaration. The item is informative: the Builder decides whether to adopt each finding, so neither a missing treatment nor a divergence
+ * makes the verification `not-verified`; the human review of the PR judges them.
  */
 function judgeTreatment(input: {
   round: ReviewRoundView;
@@ -539,9 +537,8 @@ function judgeTreatment(input: {
   declared: { declaration: ReviewRoundView; treatment: FindingTreatment } | null;
   all: readonly ReviewRoundView[];
   facts: AuthorizationFacts;
-}): { item: VerificationTreatment; reasons: string[] } {
+}): VerificationTreatment {
   const { round, role, finding, declared } = input;
-  const key = `${round.round}/${role}/${finding.id}`;
   const divergences: TreatmentDivergence[] = [];
   const item: VerificationTreatment = {
     round: round.round,
@@ -553,17 +550,11 @@ function judgeTreatment(input: {
     justification: declared ? bounded(declared.treatment.justification) : null,
     divergences,
   };
-  if (!declared) return { item, reasons: [`FINDING_UNTREATED:${key}`] };
+  if (!declared) return item;
   const { declaration, treatment } = declared;
-  const reasons: string[] = [];
-  const authorization = authorizationReason(treatment, finding.basis, input.facts);
-  if (authorization) reasons.push(`${authorization}:${key}`);
-  if (authorization === 'AUTHORIZATION_NOT_CORRELATED') divergences.push('authorization-not-correlated');
-  if (treatment.outcome === 'fixed' && !fixReviewed(input.all, round, declaration)) {
-    reasons.push(`FIX_NOT_REVIEWED:${key}`);
-    divergences.push('fix-not-reviewed');
-  }
-  return { item, reasons };
+  if (authorizationDiverges(treatment, input.facts)) divergences.push('authorization-not-correlated');
+  if (treatment.outcome === 'fixed' && !fixReviewed(input.all, round, declaration)) divergences.push('fix-not-reviewed');
+  return item;
 }
 
 /** Pure: the finding ids each role listed in the inherited rounds, as the handoff of the continuing Builder must know them (≤ 16 rounds). */
@@ -581,8 +572,9 @@ export const latestGateDeclaration = (rounds: readonly ReviewRoundView[]) => [..
 const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundView | null | undefined) =>
   rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
 /**
- * Pure end-of-Execution verification: presence and correlation of the two current opinions, the treatment of every
- * finding, the declared gates and the waivers, over the FINAL captured content. Control never interprets the documents or certifies the
+ * Pure end-of-Execution verification: presence and correlation of the two current opinions, the declared gates and the waivers, over the
+ * FINAL captured content, and the record of what the Builder declared about every finding. A missing or divergent treatment is recorded in
+ * its item and never blocks (the Builder decides whether to adopt each finding); a treatment of an unknown finding does. Control never interprets the documents or certifies the
  * sources; absence of evidence is never success; a human waiver never satisfies a GitHub required check. Declaring no gate is allowed.
  */
 export function verifyExecution(input: {
@@ -637,7 +629,8 @@ export function verifyExecution(input: {
     applicability = { kind: last.exemption.kind, head: last.exemption.head, reviewedHead: last.exemption.reviewedHead };
   else reasons.push('REVIEW_NOT_CURRENT');
   const finalContent = last.handoff.summary?.content?.sha256 ?? null;
-  // Every finding of every review round is treated in a LATER capture; the latest treatment counts.
+  // Every finding of every review round gets an item with the treatment a LATER capture declared for it (the first declaration counts), or
+  // `missing`. Informative only: no item is a reason.
   const treatments: VerificationView['treatments'] = [];
   const facts = { workId: input.workId, question: input.question, source: input.source };
   const all = [...(input.inherited ?? []), ...rounds];
@@ -650,9 +643,7 @@ export function verifyExecution(input: {
         // An inherited finding is not owed here: the continuation's first capture is always reviewed again, and that new round re-raises
         // it if it still applies. A DECLARED treatment of it is still validated like any other.
         if (position < inheritedCount && !declared) continue;
-        const judged = judgeTreatment({ round, role, finding, declared, all, facts });
-        treatments.push(judged.item);
-        reasons.push(...judged.reasons);
+        treatments.push(judgeTreatment({ round, role, finding, declared, all, facts }));
       }
   });
   for (const round of all)

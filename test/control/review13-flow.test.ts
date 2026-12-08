@@ -591,7 +591,7 @@ test('AC6/AC7: a failed closing capture ends the activation and never verifies: 
   ]);
 });
 
-test('AC1/AC6 review fix 3: a preserved-source authorization is verified by the Host (exists + listed) before Control counts it', async t => {
+test('AC1/AC6 review fix 3: a preserved-source authorization is verified by the Host (exists + listed) before Control correlates it', async t => {
   const treatment = (reference: string) => ({
     round: 1,
     role: 'standards' as const,
@@ -620,7 +620,12 @@ test('AC1/AC6 review fix 3: a preserved-source authorization is verified by the 
     verdicts: role => (role === 'standards' ? ['H1'] : 'clean'),
   });
   assert.deepEqual(
-    [bad.work.execution!.review!.verification!.status, bad.work.execution!.review!.verification!.reasons],
-    ['not-verified', ['AUTHORIZATION_NOT_CORRELATED:1/standards/H1']],
+    [
+      bad.work.execution!.review!.verification!.status,
+      bad.work.execution!.review!.verification!.reasons,
+      bad.work.execution!.review!.verification!.treatments.map(item => item.divergences),
+    ],
+    ['verified', [], [['authorization-not-correlated']]],
+    'an authorization the Host does not confirm is a divergence the PR shows, never a block',
   );
 });

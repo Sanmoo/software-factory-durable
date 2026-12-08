@@ -409,6 +409,21 @@ export function narratedAgents(input: {
       });
     },
 
+    /**
+     * The Builder ends its turn after a review with findings without declaring any treatment: the end-of-turn capture holds the same
+     * content. The step fails when the factory did not call the Builder to treat findings.
+     */
+    async builderEndsWithoutTreating(until: Until) {
+      const call = await take(until, 'o Builder');
+      const reviewed = toTreat.get(call);
+      if (!reviewed) throw new Error(`o Builder foi chamado para ${call.phaseId}, não para tratar achados`);
+      await call.act(async tools => {
+        await tools.capture(reviewed.round + 1, { closing: true });
+        endedAlone.add(call.request.context.workId);
+        return { status: 'success', receipt: tools.receipt };
+      });
+    },
+
     /** The Builder's call ends with a failure its Harness reported: the code the worker gives it, and the quota's reset when there is one. */
     async builderFails(until: Until, code: string, quotaResetsAt?: string, workId?: string) {
       const call = await take(until, 'o Builder', workId);
