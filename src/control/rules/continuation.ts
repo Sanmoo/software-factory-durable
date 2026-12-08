@@ -102,15 +102,15 @@ export function sessionDecision(input: {
 /** The guest path of the Work's checkout (MVP §7.3): where a sandbox without a host workspace clones it. */
 export const guestCheckoutPath = '/workspace/checkout';
 type Git = { baseCommit: string | null; branch: string | null; checkout: string | null };
+/** A Work restarted from the base by the Operator's answer (decision 8), or moved onto the trunk, has a new base commit by definition. */
+const newBase = (prepared: { recreated?: { continuity: string } | undefined; movedOntoTrunk?: boolean | undefined }) =>
+  prepared.recreated?.continuity === 'restarted' || Boolean(prepared.movedOntoTrunk);
 /**
  * Spec §5.5/§6.1: a resumption must reference the SAME Work context (base commit, own branch, checkout) that was actually PRESERVED — the
  * prepare must have reused the previous environment/checkout, not created a fresh clone that merely happens to sit at the same commit — and
  * carry what authorizes it (an accepted answer or a concrete scope update). Otherwise the context is insufficient: block, never an empty
  * continue/recovery that claims preservation it cannot prove.
  */
-/** A Work restarted from the base by the Operator's answer (decision 8), or moved onto the trunk, has a new base commit by definition. */
-const newBase = (prepared: { recreated?: { continuity: string } | undefined; movedOntoTrunk?: boolean | undefined }) =>
-  prepared.recreated?.continuity === 'restarted' || Boolean(prepared.movedOntoTrunk);
 export function recoveryContext(input: {
   previous: Git;
   prepared: Git & {
