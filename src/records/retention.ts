@@ -6,7 +6,8 @@ import { z } from 'zod';
 
 // Ticket 30 (spec §12.1/§12.3/§12.4): the OPERATIONAL details of a Work in the host-only Records area `<root>/<work>/`, which alone expire:
 // - logs: tool/command output captures in `evidence/<uuid>/` — a raw capture (not a Records event envelope) whose call id is a tool call id;
-// - sessions: agent session copies `sessions/<execution>[--rv-<16 hex>].jsonl`.
+// - sessions: agent session copies `sessions/<execution>[--rv-<16 hex>].jsonl`, each with the usage record of its Claude Code worker, if
+//   any, beside it as `<same name>.usage.jsonl` (#584): part of the same detail, listed, expired and removed with it.
 // Everything else history needs is KEPT until explicit history deletion (ticket 31) and never listed as a target (supervisor decision): Records
 // event envelopes (start receipts, review opinions and their forwards, mutation intents/results, Question requests…), Host gate evidence
 // (`probe-*`/`handoff-*` outputs), ticket 17's preserved evidence (`manifest.json`) and any capture of unknown kind (fail-closed). Nothing is
@@ -44,7 +45,13 @@ const captureMeta = z.object({
 /** Tool call ids of agent tool executions (the SDK's UUIDs); reserved Records/Host call ids never match. */
 const toolCallId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const envelopeLimit = 65536;
-const temporarySession = /^\.([a-zA-Z0-9][a-zA-Z0-9_-]{0,160})\.[0-9a-f-]{36}\.tmp$/;
+const temporarySession = /^\.([a-zA-Z0-9][a-zA-Z0-9_-]{0,160}(?:\.usage)?)\.[0-9a-f-]{36}\.tmp$/;
+const usageSuffix = '.usage.jsonl';
+/** The session copy name (without `.jsonl`) a usage record copy `<name>.usage.jsonl` belongs to, or null. */
+const usageOwner = (name: string) => {
+  const owner = name.endsWith(usageSuffix) ? name.slice(0, -usageSuffix.length) : '';
+  return owner && sessionName.test(`${owner}.jsonl`) ? owner : null;
+};
 
 /**
  * Class of one capture (fail-closed): `log` only for a raw tool-call output; a Records event envelope (`{version, context, recordedAt, event}`
@@ -210,7 +217,7 @@ async function listSessions(path: string, result: RecordsInventory) {
     result.completeness = 'incomplete';
     return;
   }
-  for (const name of names) {
+  for (const name of names.filter(entry => !usageOwner(entry))) {
     const match = sessionName.exec(name);
     try {
       // A temporary of an interrupted copy is the copy's own leftover (repaired by the next preservation), never a detail or unknown.
@@ -228,6 +235,20 @@ async function listSessions(path: string, result: RecordsInventory) {
         state: 'complete',
         sha256: await hashFile(join(path, name)),
       });
+    } catch {
+      result.unknown.push(`sessions/${name}`);
+      result.completeness = 'incomplete';
+    }
+  }
+  await listUsageCopies(path, names, result);
+}
+/** A usage record copy counts in its session's detail; one without its session copy belongs to none (unknown, never removed). */
+async function listUsageCopies(path: string, names: string[], result: RecordsInventory) {
+  for (const name of names.filter(usageOwner)) {
+    try {
+      const item = result.items.find(entry => entry.id === `session:${usageOwner(name)}`);
+      if (!item) throw new Unsafe();
+      item.bytes += (await sessionFile(path, name)).size;
     } catch {
       result.unknown.push(`sessions/${name}`);
       result.completeness = 'incomplete';
@@ -256,8 +277,9 @@ async function leftovers(directory: string, name: string, ino: number) {
 }
 
 /**
- * Copies a recorded session (bytes already verified against its recorded hash by the caller) into `<root>/<work>/sessions/<execution>.jsonl`:
- * a new private file, synced, published by an exclusive hard link (never overwriting). An existing identical copy is `already`.
+ * Copies a recorded session (bytes already verified against its recorded hash by the caller) into `<root>/<work>/sessions/<execution>.jsonl`,
+ * or, with `record`, the usage record of its Claude Code worker into `<execution>.usage.jsonl`: a new private file, synced, published by an
+ * exclusive hard link (never overwriting). An existing identical copy is `already`.
  */
 export async function preserveSessionCopy(
   root: string,
@@ -265,9 +287,11 @@ export async function preserveSessionCopy(
   executionId: string,
   data: Buffer,
   sha256: string,
+  record?: 'usage',
 ): Promise<{ status: 'preserved' | 'already'; sha256: string; bytes: number } | { status: 'failed'; code: string }> {
   if (!identifier.test(workId) || !identifier.test(executionId) || createHash('sha256').update(data).digest('hex') !== sha256)
     return { status: 'failed', code: 'SESSION_COPY_INVALID' };
+  const base = [executionId, record].filter(Boolean).join('.');
   let temporary: string | undefined;
   try {
     const canonical = await realpath(root);
@@ -281,20 +305,20 @@ export async function preserveSessionCopy(
       await privateDirectory(path);
     }
     const directory = join(canonical, workId, 'sessions');
-    const final = join(directory, `${executionId}.jsonl`);
+    const final = join(directory, `${base}.jsonl`);
     // Idempotent repair of an interrupted copy: a published copy still linked to its temporary (crash between link and unlink) is verified and
     // its temporary unlinked; an unpublished temporary (crash before link) is discarded. Never a reason to block forever.
     try {
-      const info = await sessionFile(directory, `${executionId}.jsonl`);
+      const info = await sessionFile(directory, `${base}.jsonl`);
       if ((await hashFile(final)) !== sha256) return { status: 'failed', code: 'SESSION_COPY_CONFLICT' };
-      for (const entry of info.nlink === 2 ? await leftovers(directory, `${executionId}.jsonl`, info.ino) : []) await unlink(join(directory, entry));
+      for (const entry of info.nlink === 2 ? await leftovers(directory, `${base}.jsonl`, info.ino) : []) await unlink(join(directory, entry));
       await syncDirectory(directory);
       return { status: 'already', sha256, bytes: data.length };
     } catch (error) {
       if (!missing(error)) throw error;
     }
-    for (const entry of await readdir(directory)) if (temporarySession.exec(entry)?.[1] === executionId) await unlink(join(directory, entry));
-    temporary = join(directory, `.${executionId}.${randomUUID()}.tmp`);
+    for (const entry of await readdir(directory)) if (temporarySession.exec(entry)?.[1] === base) await unlink(join(directory, entry));
+    temporary = join(directory, `.${base}.${randomUUID()}.tmp`);
     const handle = await open(temporary, 'wx', 0o600);
     try {
       await handle.writeFile(data);
@@ -311,6 +335,23 @@ export async function preserveSessionCopy(
     if (temporary) await unlink(temporary).catch(() => {});
     return { status: 'failed', code: 'SESSION_PRESERVATION_FAILED' };
   }
+}
+
+/**
+ * #584: a session copy with the usage record its Claude Code worker kept beside it, if any. The session goes first, so a record copy never
+ * lies without its session; a record that cannot be copied fails the whole preservation.
+ */
+export async function preserveSessionWithUsage(
+  root: string,
+  workId: string,
+  name: string,
+  session: { data: Buffer; sha256: string },
+  usage: { data: Buffer; sha256: string } | undefined,
+): Promise<{ status: 'preserved' | 'already'; sha256: string; bytes: number; usage?: { sha256: string; bytes: number } } | { status: 'failed'; code: string }> {
+  const copy = await preserveSessionCopy(root, workId, name, session.data, session.sha256);
+  if (copy.status === 'failed' || !usage) return copy;
+  const record = await preserveSessionCopy(root, workId, name, usage.data, usage.sha256, 'usage');
+  return record.status === 'failed' ? record : { ...copy, usage: { sha256: record.sha256, bytes: record.bytes } };
 }
 
 /**
@@ -385,6 +426,8 @@ export async function removeRecordsDetail(
       throw error;
     }
     if ((await hashFile(path)) !== expectedSha256) return { outcome: 'refused', code: 'SESSION_CHANGED' };
+    // The usage record first: an interrupted removal leaves the session (still listed and removable), never a record without it.
+    await removeUsageCopy(sessions, name);
     for (const entry of info.nlink === 2 ? await leftovers(sessions, `${name}.jsonl`, info.ino) : []) await unlink(join(sessions, entry));
     await unlink(path);
     await syncDirectory(sessions);
@@ -392,4 +435,17 @@ export async function removeRecordsDetail(
   } catch (error) {
     return error instanceof Unsafe ? { outcome: 'refused', code: 'SESSION_UNSAFE' } : { outcome: 'failed', code: 'SESSION_REMOVAL_FAILED' };
   }
+}
+/** The usage record copy of session copy `name`, with its leftover temporary; nothing when there is none. An unsafe one throws `Unsafe`. */
+async function removeUsageCopy(sessions: string, name: string) {
+  const record = `${name}${usageSuffix}`;
+  let info;
+  try {
+    info = await sessionFile(sessions, record);
+  } catch (error) {
+    if (missing(error)) return;
+    throw error;
+  }
+  for (const entry of info.nlink === 2 ? await leftovers(sessions, record, info.ino) : []) await unlink(join(sessions, entry));
+  await unlink(join(sessions, record));
 }

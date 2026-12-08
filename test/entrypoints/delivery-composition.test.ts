@@ -182,3 +182,78 @@ test('a recorded Builder session on the Claude Code Harness is preserved as its 
   assert.deepEqual(await details.preserveSession({ workId: 'work-cc', executionId: 'e-1', session }), { status: 'preserved', sha256, bytes: data.length });
   assert.deepEqual(await readFile(join(root, 'work-cc', 'sessions', 'e-1.jsonl')), data);
 });
+
+test('#584: the usage record of a Claude Code worker is preserved with its session and measures the copy once the environment is removed', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-claude-code-usage-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const composed = await composeProductionExecution({ root, effective, github });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  const details = composed.ports.cleanup!.details!;
+  const observeUsage = composed.ports.workers.observeUsage!;
+  const profile = join(root, 'r', 'seg', 'w-cc', 'profile');
+  await mkdir(join(profile, 'sessions'), { recursive: true, mode: 0o700 });
+  await mkdir(join(profile, 'usage'), { recursive: true, mode: 0o700 });
+  const sessionId = '4a0a2bcc-5fe5-4374-9096-2f73a841c752';
+  const data = Buffer.from(`${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: 'go' } })}\n`);
+  await writeFile(join(profile, 'sessions', `${sessionId}.jsonl`), data, { mode: 0o600 });
+  const tokens = { input: 100, output: 20, cacheRead: 5, cacheWrite: 1 };
+  const record = Buffer.from(
+    [
+      { type: 'session', id: sessionId },
+      { type: 'response', id: 'msg_1', model: 'claude-sonnet-5-5', tokens },
+      { type: 'turn', id: 't-1', cost: 0.5 },
+    ]
+      .map(line => JSON.stringify(line))
+      .join('\n'),
+  );
+  await writeFile(join(profile, 'usage', 'claude-code.jsonl'), record, { mode: 0o600 });
+  const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const ref = `r/seg/w-cc/profile/sessions/${sessionId}.jsonl`;
+  const session = { ref, sha256: sha(data), bytes: data.length, format: 'claude-code-native' as const };
+  const preserved = { status: 'preserved', sha256: sha(data), bytes: data.length, usage: { sha256: sha(record), bytes: record.length } };
+  assert.deepEqual(await details.preserveSession({ workId: 'work-cc', executionId: 'e-1', session }), preserved);
+  assert.deepEqual(await details.preserveSession({ workId: 'work-cc', executionId: 'e-1', name: 'e-1--rv-0123456789abcdef', session }), preserved);
+  const live = await observeUsage({ workId: 'work-cc', boot: null, session: { copy: { workId: 'work-cc', name: 'e-1', sha256: sha(data) } } });
+  assert.equal(live.state, 'unavailable', 'a copy read without its usage record is not a Pi session');
+  await rm(join(root, 'r'), { recursive: true });
+  const copy = (name: string) => ({ copy: { workId: 'work-cc', name, sha256: sha(data), usage: { sha256: sha(record) } } });
+  const builder = await observeUsage({ workId: 'work-cc', boot: null, session: copy('e-1') });
+  assert.ok(builder.state === 'read');
+  assert.deepEqual(
+    [builder.sessionId, builder.integrity, builder.entries.map(entry => [entry.tokens.total, entry.cost])],
+    [sessionId, 'verified', [[126, 0.5]]],
+  );
+  const reviewer = await observeUsage({ workId: 'work-cc', boot: null, session: copy('e-1--rv-0123456789abcdef') });
+  assert.ok(reviewer.state === 'read');
+  assert.equal(reviewer.integrity, 'unverified');
+  const inventory = await details.list({ workId: 'work-cc' });
+  assert.deepEqual([inventory.completeness, inventory.unknown, inventory.items.length], ['complete', [], 2]);
+  assert.deepEqual(await details.remove({ workId: 'work-cc', item: { id: 'session:e-1', kind: 'session', executionId: 'e-1' }, expectedSha256: sha(data) }), {
+    outcome: 'removed',
+    code: null,
+  });
+  assert.deepEqual(await observeUsage({ workId: 'work-cc', boot: null, session: copy('e-1') }), { state: 'lost', code: 'SESSION_COPY_MISSING' });
+  assert.equal((await details.inspectTree!({ workId: 'work-cc' })).files, 2, 'the Reviewer copy and its record');
+  assert.equal((await details.forget!({ workId: 'work-cc' })).files, 2);
+});
+
+test('#584: a usage record that cannot be read confined fails the preservation of its session (the environment is kept)', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-claude-code-usage-link-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const composed = await composeProductionExecution({ root, effective, github });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  const details = composed.ports.cleanup!.details!;
+  const profile = join(root, 'r', 'seg', 'w-cc', 'profile');
+  await mkdir(join(profile, 'sessions'), { recursive: true, mode: 0o700 });
+  await mkdir(join(profile, 'usage'), { recursive: true, mode: 0o700 });
+  const data = Buffer.from('{"type":"user"}\n');
+  await writeFile(join(profile, 'sessions', 's.jsonl'), data, { mode: 0o600 });
+  await symlink('/etc/hostname', join(profile, 'usage', 'claude-code.jsonl'));
+  const session = { ref: 'r/seg/w-cc/profile/sessions/s.jsonl', sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length };
+  assert.deepEqual(await details.preserveSession({ workId: 'work-cc', executionId: 'e-1', name: 'e-1--rv-0123456789abcdef', session }), {
+    status: 'failed',
+    code: 'USAGE_RECORD_SESSION_PATH_UNSAFE',
+  });
+});

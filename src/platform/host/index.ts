@@ -31,6 +31,7 @@ export {
   sessionRefOfInvocation,
   sessionRefSchema,
   usageRefOfInvocation,
+  usageRefOfSession,
   sessionFileLimits,
   type HostSessionRef,
   type WorkerLaunchRecord,

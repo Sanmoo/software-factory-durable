@@ -114,7 +114,13 @@ export async function recordSessionPreservation(session: Session, work_id: strin
   return onWork(session, work_id, work => {
     const view = retentionOf(work);
     const existing = view.sessions.find(item => item.id === entry.id);
-    if (existing?.state === 'preserved') return 'kept' as const;
+    if (existing?.state === 'preserved') {
+      // #584: a copy preserved before its usage record was gains it on a later preservation; nothing else of it changes.
+      if (existing.usage || entry.state !== 'preserved' || !entry.usage) return 'kept' as const;
+      existing.usage = { ...entry.usage };
+      history(work, 'details-preserved', `${entry.id}:usage`, entry.at);
+      return 'recorded' as const;
+    }
     view.sessions = [...view.sessions.filter(item => item.id !== entry.id), copy(entry)];
     history(work, 'details-preserved', `${entry.id}:${entry.state}${entry.code ? `:${entry.code}` : ''}`, entry.at);
     return 'recorded' as const;
@@ -159,7 +165,8 @@ async function builderSessionOf(
 export async function preserveSessions(session: Session, details: DetailPorts, work: WorkRecord, environment: string): Promise<'preserved' | 'failed'> {
   const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].filter(item => item.dispatch.environment === environment);
   type Result = Awaited<ReturnType<DetailPorts['preserveSession']>>;
-  const done = (id: string) => work.retention?.sessions.some(item => item.id === id && (item.state === 'preserved' || item.state === 'lost'));
+  // #584: a copy preserved without a usage record is copied again (`already`) while its environment exists, so a record beside it goes too.
+  const done = (id: string) => work.retention?.sessions.some(item => item.id === id && ((item.state === 'preserved' && item.usage) || item.state === 'lost'));
   const preserve = async (execution: { executionId: string }, role: 'builder' | 'reviewer', name: string, source: SessionSource) => {
     const id = `session:${name}`;
     if (done(id)) return 'preserved' as const;
@@ -171,7 +178,7 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
       session,
       work.work_id,
       result.status === 'preserved' || result.status === 'already'
-        ? { ...base, sha256: result.sha256, bytes: result.bytes, state: 'preserved', code: null }
+        ? { ...base, sha256: result.sha256, bytes: result.bytes, state: 'preserved', code: null, ...(result.usage ? { usage: result.usage } : {}) }
         : { ...base, sha256: source.sha256, bytes: source.bytes, state: result.status, code: 'code' in result ? result.code : null },
     );
     return result.status === 'failed' ? ('failed' as const) : ('preserved' as const);

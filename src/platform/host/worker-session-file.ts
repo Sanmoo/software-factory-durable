@@ -276,6 +276,8 @@ async function sessionRefsIn(root: string, sessions: string): Promise<string[]> 
 }
 /** Where a worker on Claude Code keeps its own usage record, under its profile directory. */
 export const claudeCodeUsageFile = 'usage/claude-code.jsonl';
+/** The `ref` of the usage record kept beside a session `ref` (`r/<boot>/w-<id>/profile/sessions/<file>`), in the same worker profile. */
+export const usageRefOfSession = (ref: string) => `${ref.split('/').slice(0, 4).join('/')}/${claudeCodeUsageFile}`;
 /** The `ref` of the usage record the Claude Code worker of an invocation (any role) kept in the runtime tree of its boot, found by its launch record; null without one. */
 export async function usageRefOfInvocation(
   root: string,

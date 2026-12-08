@@ -13,7 +13,7 @@ import { planCleanup } from '../../src/control/rules/delivery.js';
 import { retentionProtections, type PlanFacts } from '../../src/control/rules/retention.js';
 import { sessionCopy, sessionLocator, usageSubjects } from '../../src/control/rules/inspection.js';
 import type { DetailPorts, ExplicitCleanupSelection } from '../../src/control/types.js';
-import { createRecords, listDetails, preserveSessionCopy, removeRecordsDetail } from '../../src/records/index.js';
+import { createRecords, listDetails, preserveSessionWithUsage, removeRecordsDetail } from '../../src/records/index.js';
 import { scope } from './doubles.js';
 import { deliveryRepository, environment, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
 
@@ -128,7 +128,15 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
       const read = await readFile(join(root, recorded.ref)).catch(() => null);
       if (!read) return { status: 'lost', code: 'SESSION_FILE_MISSING' };
       if (createHash('sha256').update(read).digest('hex') !== recorded.sha256) return { status: 'failed', code: 'SESSION_ALTERED' };
-      return preserveSessionCopy(root, workId, name ?? executionId, read, recorded.sha256);
+      // #584: the usage record a Claude Code worker keeps beside its session goes with it (production reads it confined).
+      const usage = await readFile(join(root, recorded.ref, '..', '..', 'usage', 'claude-code.jsonl')).catch(() => null);
+      return preserveSessionWithUsage(
+        root,
+        workId,
+        name ?? executionId,
+        { data: read, sha256: recorded.sha256 },
+        usage ? { data: usage, sha256: createHash('sha256').update(usage).digest('hex') } : undefined,
+      );
     },
     async remove({ workId, item, expectedSha256 }) {
       log.push(`remove-detail:${item.id}`);
@@ -519,4 +527,30 @@ test('finding A7: the session a LOST Execution left in its boot is preserved as 
     copy: { name: before.execution!.executionId, sha256: lost.sha256 },
     removal: null,
   });
+});
+
+test('#584: a session copy preserved without its usage record gains it when its environment is still there on the next preservation', async t => {
+  const h = await harness(t);
+  // The first cleanup keeps the environment (an unsafe Reviewer file): the Builder copy is preserved, with no usage record yet.
+  await symlink('/etc/hostname', join(h.own.runtime, 'w-rev', 'profile', 'sessions', 'link.jsonl'));
+  await deliver(h);
+  const first = (await h.work()).retention!.sessions.find(item => item.id === 'session:e-1')!;
+  assert.deepEqual([first.state, first.usage], ['preserved', undefined]);
+  assert.ok(await exists(h.own.runtime));
+  // A Claude Code worker's usage record beside the Builder session; the unsafe file is gone, the retried cleanup removes the environment.
+  const record = Buffer.from(`${JSON.stringify({ type: 'session', id: 's-1' })}\n`);
+  await mkdir(join(h.sessions, '..', 'usage'), { mode: 0o700 });
+  await writeFile(join(h.sessions, '..', 'usage', 'claude-code.jsonl'), record, { mode: 0o600 });
+  await rm(join(h.own.runtime, 'w-rev', 'profile', 'sessions', 'link.jsonl'));
+  h.clock.now += 2 * day;
+  await h.delivery.cycle();
+  const work = await h.work();
+  assert.equal(await exists(h.own.runtime), false, JSON.stringify(work.cleanup?.resources.map(item => [item.id, item.state])));
+  const builder = work.retention!.sessions.find(item => item.id === 'session:e-1')!;
+  const usage = { sha256: createHash('sha256').update(record).digest('hex'), bytes: record.length };
+  assert.deepEqual([builder.state, builder.sha256, builder.usage], ['preserved', first.sha256, usage]);
+  assert.deepEqual(await readFile(join(h.root, h.work_id, 'sessions', 'e-1.usage.jsonl')), record);
+  const subject = usageSubjects(work).find(item => item.role === 'builder' && item.executionId === 'e-1')!;
+  assert.deepEqual(sessionCopy(work, subject, sessionLocator(work, subject)).copy, { name: 'e-1', sha256: first.sha256, usage: { sha256: usage.sha256 } });
+  assert.equal((await listDetails(h.root, h.work_id)).completeness, 'complete');
 });

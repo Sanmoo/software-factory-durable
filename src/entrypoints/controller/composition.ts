@@ -61,10 +61,17 @@ import {
   listDetails,
   createRecords,
   preserveEvidence,
-  preserveSessionCopy,
+  preserveSessionWithUsage,
   removeRecordsDetail,
 } from '../../records/index.js';
-import { readConfinedFile, readPreservedSession, readSessionFile, sessionRefOfInvocation, workerRuntimeDirectory } from '../../platform/host/index.js';
+import {
+  readConfinedFile,
+  readPreservedSession,
+  readSessionFile,
+  sessionRefOfInvocation,
+  usageRefOfSession,
+  workerRuntimeDirectory,
+} from '../../platform/host/index.js';
 import {
   activeMcpSources,
   createTriager,
@@ -390,13 +397,17 @@ export function detailPorts(root: string): DetailPorts {
     async preserveSession({ workId, executionId, name, session }) {
       // The recorded Builder session is read in its format (a Pi session keeps its header); another agent's session (named copy) is copied
       // as opaque bytes at its hash.
+      const canonical = await realpath(root);
       const read = name
-        ? await readConfinedFile(await realpath(root), session.ref, { allowEmpty: true })
-        : await readPreservedSession(await realpath(root), session.ref, session.format ?? sessionFormats.pi);
+        ? await readConfinedFile(canonical, session.ref, { allowEmpty: true })
+        : await readPreservedSession(canonical, session.ref, session.format ?? sessionFormats.pi);
       if (read.state === 'lost') return { status: 'lost', code: read.code };
       if (read.state !== 'read') return { status: 'failed', code: read.code };
       if (read.sha256 !== session.sha256) return { status: 'failed', code: 'SESSION_ALTERED' };
-      return preserveSessionCopy(root, workId, name ?? executionId, read.data, read.sha256);
+      // #584: a worker on Claude Code keeps its usage in its own record, not in the session: it goes with the session, or the copy fails.
+      const usage = await readConfinedFile(canonical, usageRefOfSession(session.ref), { allowEmpty: true });
+      if (usage.state !== 'read' && usage.state !== 'lost') return { status: 'failed', code: `USAGE_RECORD_${usage.code}` };
+      return preserveSessionWithUsage(root, workId, name ?? executionId, read, usage.state === 'read' ? usage : undefined);
     },
     remove: ({ workId, item, expectedSha256 }) => removeRecordsDetail(root, workId, item, expectedSha256),
     // Ticket 31: the Work's whole Records area for `forget` (inspection, then fail-closed deletion).

@@ -781,7 +781,7 @@ export function sessionCopy(
   work: Work,
   subject: UsageSubject,
   locator: { ref: string; sha256: string } | { file: string } | { invocation: object } | null,
-): { copy: { name: string; sha256: string } | null; removal: 'expired' | 'removed' | null } {
+): { copy: { name: string; sha256: string; usage?: { sha256: string } } | null; removal: 'expired' | 'removed' | null } {
   const sessions = work.retention?.sessions ?? [];
   const preserved = sessions.find(
     item =>
@@ -794,7 +794,9 @@ export function sessionCopy(
   if (!preserved) return { copy: null, removal: null };
   const removal = (work.retention?.removals ?? []).find(item => item.kind === 'session' && item.id === preserved.id && item.outcome === 'removed');
   return {
-    copy: removal ? null : { name: preserved.id.slice('session:'.length), sha256: preserved.sha256 },
+    copy: removal
+      ? null
+      : { name: preserved.id.slice('session:'.length), sha256: preserved.sha256, ...(preserved.usage ? { usage: { sha256: preserved.usage.sha256 } } : {}) },
     removal: removal ? (removal.origin === 'retention' ? 'expired' : 'removed') : null,
   };
 }

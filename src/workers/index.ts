@@ -401,7 +401,7 @@ export function createWorkers(configuration?: Configuration) {
       session:
         | { ref: string; sha256: string }
         | { file: string }
-        | { copy: { workId: string; name: string; sha256: string } }
+        | { copy: { workId: string; name: string; sha256: string; usage?: { sha256: string } } }
         /** The session an invocation of THIS Work left in `boot` without returning it (a lost boot, or a dead worker). */
         | { invocation: { executionId: string; invocationId: string } };
     }): Promise<SessionUsage> {

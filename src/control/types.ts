@@ -557,11 +557,12 @@ export type ExecutionPorts = {
     observeUsage?(input: {
       workId: string;
       /** The boot of the Execution the session belongs to (the session must lie in its runtime tree). */ boot: string | null;
-      /** Ticket 30: `copy` = the Work's Records session copy `sessions/<name>.jsonl`, verified against `sha256`. */
+      /** Ticket 30: `copy` = the Work's Records session copy `sessions/<name>.jsonl`, verified against `sha256`; #584: `usage` = the hash of
+       * the copy of its Claude Code worker's usage record, measured instead of the session. */
       session:
         | { ref: string; sha256: string }
         | { file: string }
-        | { copy: { workId: string; name: string; sha256: string } }
+        | { copy: { workId: string; name: string; sha256: string; usage?: { sha256: string } } }
         /** Acceptance finding A7: the session a Builder invocation left in `boot` without returning it (a lost boot); read unverified. */
         | { invocation: { executionId: string; invocationId: string } };
     }): Promise<UsageObservation>;
@@ -3136,13 +3137,16 @@ export type DetailPorts = {
     executionId: string;
     invocationId: string;
   }): Promise<{ ref: string; sha256: string; bytes: number } | null>;
-  /** Copies a session (verified by its hash) into the Work's Records `sessions/<name ?? executionId>.jsonl` BEFORE its environment is removed. */
+  /** Copies a session (verified by its hash) into the Work's Records `sessions/<name ?? executionId>.jsonl` BEFORE its environment is removed;
+   * #584: with the usage record its Claude Code worker kept beside it, if any (`usage`: the copy's hash and size). */
   preserveSession(input: {
     workId: string;
     executionId: string;
     name?: string;
     session: Pick<WorkerSessionRef, 'ref' | 'sha256' | 'bytes'> & Partial<Pick<WorkerSessionRef, 'format'>>;
-  }): Promise<{ status: 'preserved' | 'already'; sha256: string; bytes: number } | { status: 'lost' | 'failed'; code: string }>;
+  }): Promise<
+    { status: 'preserved' | 'already'; sha256: string; bytes: number; usage?: { sha256: string; bytes: number } } | { status: 'lost' | 'failed'; code: string }
+  >;
   /** Confined removal of ONE detail of this Work; a session is removed only while its content still has `expectedSha256`. */
   remove(input: { workId: string; item: Pick<DetailItem, 'id' | 'kind' | 'executionId'>; expectedSha256: string | null }): Promise<DetailRemoval>;
   /** Ticket 31: read-only inspection of the Work's WHOLE Records area (what `forget` deletes); `incomplete` (unsafe entry, unreadable) refuses it. */
@@ -3172,6 +3176,8 @@ export type PreservedSessionView = {
   at: string;
   state: 'preserved' | 'lost' | 'failed';
   code: string | null;
+  /** #584: the copy of the usage record of the session's Claude Code worker, preserved with it (absent: a Pi session, or recorded before). */
+  usage?: { sha256: string; bytes: number };
 };
 /** One detail removal: intent recorded BEFORE the effect, result after it; an intent without result (crash) becomes `indeterminate`. */
 export type DetailRemovalView = {
