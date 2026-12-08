@@ -232,3 +232,62 @@ test('only an open Question about a remote change of the publication is withdraw
   assert.deepEqual(currentQuestion(1, question({})), question({ state: 'withdrawn' }));
   assert.deepEqual(currentQuestion(2, question({})), question({}), 'version 2 is never converted again');
 });
+
+test('a discard honoured from an answer waives the compared commits too, keeps the last 100 waived, and leases exactly that tip', () => {
+  const commit = (n: number) => String(n).padStart(40, '3');
+  const comparison = {
+    state: 'complete',
+    from: factory,
+    to: human,
+    status: 'diverged',
+    aheadBy: 2,
+    behindBy: 1,
+    commits: [commit(1), commit(2)].map(sha => ({ sha, author: null, authorName: 'Dev', subject: 's' })),
+  };
+  const older = Array.from({ length: 100 }, (_, n) => String(n).padStart(40, 'f'));
+  const value = stored({ ...asked('change'), comparison });
+  (value.work.publication as { waived?: string[] }).waived = older;
+  const { work } = workThreeToFour(value, answered(`discard ${human}`)) as unknown as ReturnType<typeof stored>;
+  assert.deepEqual((work.publication as { waived?: string[] }).waived, [...older.slice(3), human, commit(1), commit(2)]);
+  assert.equal(
+    work.publication.nextStep,
+    `Discard authorized: the verified result is published with a lease on exactly ${human}; a later remote change is incorporated.`,
+  );
+});
+
+test('only the divergence Question goes from the Impediments: another Impediment of the same Question stays', () => {
+  const value = stored(asked('change'));
+  const other = { code: 'BUDGET_EXHAUSTED', scope: 'work', since: detectedAt, questionId, nextStep: 'Raise the budget.', owner: 'developer' };
+  value.work.impediments = [...value.work.impediments, other];
+  const { work } = workThreeToFour(value) as unknown as ReturnType<typeof stored>;
+  assert.deepEqual(work.impediments, [builderQuestion, other]);
+});
+
+test('a diverged publication without recorded divergences waits for nothing', () => {
+  const base = stored(asked('change')).work;
+  const value = { work: { ...base, publication: { state: 'diverged', updatedAt: detectedAt, nextStep: 'x', reconciliation: null } } };
+  assert.equal(workThreeToFour(value), value);
+});
+
+test('a Work runs exactly the conversions after its version', () => {
+  const principal = {
+    installationId: 41,
+    repository: 'acme/project',
+    repositoryId: 3,
+    role: 'executable',
+    purpose: 'dependency',
+    permissions: { issues: 'read' },
+  };
+  const access = [
+    { label: 'acme/project', description: 'GitHub App installation 41, executable repository (id 3); token-free dependency grant: issues read.' },
+  ];
+  const ticket = { tracker: 'github' } as const;
+  const evaluation = { evaluationId: 'e1', blockers: [], reasons: [], cycles: [], shared: [], principals: [principal] };
+  const work = () => ({ work: { work_id: 'w1', ticket, dependencies: { latest: structuredClone(evaluation), lastComplete: null } } });
+  const latestOf = (value: ReturnType<typeof work>) => value.work.dependencies.latest as unknown;
+  assert.deepEqual(latestOf(currentWork(1, work())), { evaluationId: 'e1', blockers: [], reasons: [], access });
+  const { principals: _principals, ...unconverted } = evaluation;
+  assert.deepEqual(latestOf(currentWork(2, work())), { ...unconverted, access }, 'version 2 is not rewritten as version 1');
+  const three = work();
+  assert.equal(currentWork(3, three), three, 'version 3 keeps its evaluation as it is');
+});

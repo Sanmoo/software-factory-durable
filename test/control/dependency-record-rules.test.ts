@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { currentDependencyEvaluation, workOneToTwo } from '../../src/control/rules/dependency-records.js';
+import { currentDependencyEvaluation, workOneToTwo, workTwoToThree } from '../../src/control/rules/dependency-records.js';
 
 // Rule level: the rewrite factory-storage-5-to-6 applies to a Dependency evaluation recorded before the neutral observation; no storage.
 const key = (n: number) => `github:repository:3:issue:${7000 + n}`;
@@ -185,4 +185,137 @@ test('factory.work v1 → v2 rewrites only the latest Dependency evaluation of t
       dependencies: { latest: { ...recorded, source: 'github-rest', conclusion: 'satisfied', blockers: [], reasons: [] }, lastComplete },
     },
   });
+});
+
+test('a GitHub node is done only when closed as completed', () => {
+  const old = {
+    ...recorded,
+    source: 'github-rest',
+    conclusion: 'pending',
+    blockers: [
+      graphNode(1, { state: 'closed', stateReason: 'not_planned' }),
+      graphNode(2, { state: 'open', stateReason: 'completed' }),
+      graphNode(3, { state: 'closed', stateReason: 'completed', satisfied: true }),
+    ],
+    reasons: [],
+  };
+  assert.deepEqual(
+    currentDependencyEvaluation(old, github).blockers.map(item => item.done),
+    [false, false, true],
+  );
+});
+
+test('each reason is named by the index key or Card of its own blocker, not of the first one', () => {
+  const graph = {
+    ...recorded,
+    source: 'github-rest',
+    conclusion: 'pending',
+    blockers: [graphNode(1, {}), graphNode(2, {})],
+    reasons: [{ code: 'EXTERNAL_BLOCKER_NOT_DONE', issueId: 7002, url: url(2), nextStep: 'Finish #2.' }],
+  };
+  assert.deepEqual(currentDependencyEvaluation(graph, github).reasons, [
+    { code: 'EXTERNAL_BLOCKER_NOT_DONE', ticket: key(2), url: url(2), nextStep: 'Finish #2.' },
+  ]);
+  const card = { tracker: 'jira', siteId: 'site:1', issueId: '10001', key: 'PAG-1', url: 'https://acme.atlassian.net/browse/PAG-1' } as const;
+  const browse = (key: string) => `https://acme.atlassian.net/browse/${key}`;
+  const jira = {
+    ...recorded,
+    source: 'jira-rest',
+    conclusion: 'pending',
+    blockers: [],
+    reasons: [{ code: 'JIRA_BLOCKER_NOT_DONE', url: browse('PAG-3'), nextStep: 'Finish it.' }],
+    jira: {
+      blockers: [
+        { issueId: '10002', key: 'PAG-2', statusCategory: 'indeterminate' },
+        { issueId: '10003', key: 'PAG-3', statusCategory: 'indeterminate' },
+      ],
+    },
+  };
+  const rewritten = currentDependencyEvaluation(jira, card);
+  assert.deepEqual(
+    rewritten.reasons.map(reason => reason.ticket),
+    ['jira:site:site%3A1:issue:10003'],
+  );
+  assert.deepEqual(
+    rewritten.blockers.map(item => [item.classification, item.work_id]),
+    [
+      ['external', null],
+      ['external', null],
+    ],
+    'without a Base, no visible blocker is own',
+  );
+  assert.equal('stackedOn' in rewritten, false);
+});
+
+test('factory.work v1 → v2 keeps a Work without Dependencies as it is', () => {
+  for (const value of [{ work: { work_id: 'w9', ticket: github } }, { work: { work_id: 'w9', ticket: github, dependencies: null } }]) {
+    assert.equal(workOneToTwo(value), value);
+  }
+});
+
+const principal = (fields: Record<string, unknown>) => ({
+  installationId: 41,
+  repository: 'acme/project',
+  repositoryId: 3,
+  role: 'executable',
+  purpose: 'dependency',
+  permissions: { issues: 'read', metadata: 'read' },
+  ...fields,
+});
+
+test('factory.work v2 → v3 turns the GitHub principals of the latest evaluation into neutral access text', () => {
+  const latest = { ...recorded, source: 'github-rest', conclusion: 'satisfied', blockers: [], reasons: [] };
+  const lastComplete = { evaluationId: 'e1', observedAt: 't', conclusion: 'satisfied' };
+  const work = {
+    work_id: 'w9',
+    queue: 3,
+    dependencies: {
+      latest: {
+        ...latest,
+        principals: [
+          principal({}),
+          principal({ installationId: 42, repository: 'acme/other', repositoryId: null, role: 'read-only', permissions: { issues: 'read' } }),
+        ],
+      },
+      lastComplete,
+    },
+  };
+  const { principals: _principals, ...rest } = latest;
+  assert.deepEqual(workTwoToThree({ id: 'w9', work }), {
+    id: 'w9',
+    work: {
+      work_id: 'w9',
+      queue: 3,
+      dependencies: {
+        latest: {
+          ...rest,
+          access: [
+            {
+              label: 'acme/project',
+              description: 'GitHub App installation 41, executable repository (id 3); token-free dependency grant: issues read, metadata read.',
+            },
+            {
+              label: 'acme/other',
+              description: 'GitHub App installation 42, read-only repository (id not read); token-free dependency grant: issues read.',
+            },
+          ],
+        },
+        lastComplete,
+      },
+    },
+  });
+});
+
+test('factory.work v2 → v3 keeps a Work without principals to convert as it is', () => {
+  const { principals: _principals, ...neutral } = recorded;
+  const current = { work: { work_id: 'w9', dependencies: { latest: { ...neutral, access: [] }, lastComplete: null } } };
+  for (const value of [
+    { work: null },
+    { work: { work_id: 'w9' } },
+    { work: { work_id: 'w9', dependencies: null } },
+    { work: { work_id: 'w9', dependencies: { latest: null, lastComplete: null } } },
+    current,
+  ]) {
+    assert.equal(workTwoToThree(value), value);
+  }
 });
