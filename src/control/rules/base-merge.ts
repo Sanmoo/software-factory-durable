@@ -1,5 +1,6 @@
 import type { RepairReason } from '../types.js';
 import { startedExecution } from './environment.js';
+import type { BaseMergeRefs } from './publication.js';
 
 // Pure rules of the adoption of GitHub's rebase after the merge of a Stacked Work's Base. GitHub retargets the stacked pull request to the
 // trunk and force-pushes it rebased as whoever asked for the merge, like a developer's push, so the push is recognized by its signals only:
@@ -137,7 +138,7 @@ export function deliveredBaseRefs(
   branch: string,
   repository: { base: string; repositoryId: number },
   bases: readonly DeliveredCandidate[],
-): { trunk: string; mergeCommit: string; baseBranch: string } | null {
+): BaseMergeRefs | null {
   const delivered = deliveredBaseOf(branch, repository, bases);
   return delivered ? { trunk: repository.base, mergeCommit: delivered.mergeCommit, baseBranch: branch } : null;
 }
