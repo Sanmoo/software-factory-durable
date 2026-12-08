@@ -117,8 +117,11 @@ const at = '2026-12-07T00:00:00.000Z';
 
 test("a Work without its own pull request, published over a delivered Base's branch, has that Base delivered", () => {
   assert.deepEqual(deliveredBaseOf('factory/1-a', unpublished.repository, [deliveredBase]), { work_id: 'w-base', branch: 'factory/1-a', mergeCommit });
+  const unlinked = { ...deliveredBase, publication: null, branch: 'factory/1-a' };
+  assert.equal(deliveredBaseOf('factory/1-a', unpublished.repository, [unlinked])?.work_id, 'w-base', 'by its own branch, without a publication');
   for (const [label, branch, bases] of [
     ['over the trunk', 'main', [deliveredBase]],
+    ['over the trunk, a Base published on the trunk itself', 'main', [{ ...deliveredBase, publication: { branch: 'main' } }]],
     ['over another branch', 'factory/9-z', [deliveredBase]],
     ['Base still open', 'factory/1-a', [{ ...deliveredBase, result: 'open' }]],
     ['merge commit unknown', 'factory/1-a', [{ ...deliveredBase, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } }]],
@@ -139,6 +142,13 @@ test('the Repair onto the trunk replays only the reviewed commits of the Work: o
   });
   const unreviewed = { ...unpublished, executions: [{ executionId: 'e-1', request: { baseCommit: '8'.repeat(40) } }] };
   assert.equal(baseMergedReason(unreviewed, [deliveredBase], at)?.upstream, '8'.repeat(40), 'without a reviewed round, the base it started on');
+  const twice = {
+    ...unpublished,
+    executions: [{ ...unpublished.executions[0]!, review: { rounds: [{ versions: { base: '9'.repeat(40) } }, { versions: { base: reviewedBase } }] } }],
+  };
+  assert.equal(baseMergedReason(twice, [deliveredBase], at)?.upstream, reviewedBase, 'the last round reviewed it');
+  const earlier = { ...unpublished, publication: { ...unpublished.publication, attempts: [{ head: '9'.repeat(40) }] } };
+  assert.equal(baseMergedReason(earlier, [deliveredBase], at)?.code, 'BASE_MERGED', 'an attempt of an earlier head');
   const requested = { ...unpublished, publication: { ...unpublished.publication, state: 'requested' } };
   assert.equal(baseMergedReason(requested, [deliveredBase], at)?.code, 'BASE_MERGED', 'a publication requested but never attempted');
 });

@@ -162,6 +162,15 @@ test("the Repair onto the trunk replays only the Work's own commits onto the Bas
   assert.match(section, /never rely on git skipping/);
   assert.doesNotMatch(section, /MERGE the base/);
   assert.match(section, /observed these EFFECTIVE impediments on your Work, whose pull request does not exist yet:/);
+  const untipped = repairSection({ correctionId: 'c', base: 'main', branch: 'factory/2-b', checkout: '/w', reasons: [{ ...merged, baseTip: null }] }).join(
+    '\n',
+  );
+  assert.match(untipped, /onto it: git -C \/w rebase --onto FETCH_HEAD 5{40}/, 'without a recorded tip, onto the fetched trunk');
+  assert.equal(
+    updateStrategy([{ code: merged.code, subject: 'main', headSha: head, baseTip: mergeCommit, observedAt: at, evidence: [] }], 'merge', true),
+    'merge',
+    'never a replay without the base it sits on',
+  );
   assert.match(section, /1\. BASE_MERGED \(main\): the Base your Work was stacked over was merged into the trunk before your pull request existed/);
 });
 
@@ -183,6 +192,7 @@ test('a Repair onto the trunk resumes from verified content never published, whi
   assert.equal(repairablePublication({ state: 'requested', pullRequest: { number: 8 } }, [merged]), false, 'with its own pull request');
   for (const state of ['blocked', 'not-publishable', 'diverged']) assert.equal(repairablePublication(unpublished(state), [merged]), false, state);
   assert.equal(repairablePublication(null, [merged]), false);
+  assert.equal(repairablePublication(unpublished('requested'), []), false, 'no reason at all');
   assert.equal(discoveryAhead(unpublished('awaiting-discovery'), { reasons: [merged] }), false, 'the Repair replaces the discovery');
   assert.equal(discoveryAhead(unpublished('awaiting-discovery'), { reasons: [reason('MERGE_CONFLICT')] }), true);
   assert.equal(discoveryAhead(unpublished('awaiting-discovery'), undefined), true);
