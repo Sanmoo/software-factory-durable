@@ -5,8 +5,11 @@ import {
   carryBasis,
   carryPlan,
   carrySource,
+  countedRetries,
+  failureLabel,
   identityChange,
   incorporable,
+  launchRefusal,
   notRetriedReasons,
   packIdentity,
   preservedReviewContext,
@@ -241,6 +244,57 @@ test('a review prompt over the launch bound is its own failure, whose next step 
   assert.match(oversized!.nextStep, /^The review prompt is too large for a launch \(16385 of 16384 characters\)/);
   assert.match(oversized!.nextStep, /reference and a summary/);
   assert.doesNotMatch(oversized!.nextStep, /Shorten the Ticket/);
+  assert.match(oversized!.nextStep, /retried\. Decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`\.$/);
+});
+
+test('a refused launch proves the reviewer never ran only for a worker refusal before any launch or a GitHub wait; the concrete error is kept', () => {
+  for (const code of ['WORKER_LAUNCH_INVALID', 'STALE_TOOL_CONTEXT', 'WORKER_EXECUTION_NOT_ENABLED', 'WORKER_PROFILE_NOT_CONFIGURED'])
+    assert.deepEqual(launchRefusal(code), { failure: 'REVIEWER_UNAVAILABLE', cessation: 'never-started', launch: { code } }, code);
+  assert.deepEqual(launchRefusal('GITHUB_RATE_LIMITED', 420), {
+    failure: 'REVIEWER_UNAVAILABLE',
+    cessation: 'never-started',
+    launch: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 },
+  });
+  assert.deepEqual(launchRefusal('GITHUB_RATE_LIMITED'), {
+    failure: 'REVIEWER_UNAVAILABLE',
+    cessation: 'never-started',
+    launch: { code: 'GITHUB_RATE_LIMITED' },
+  });
+  assert.deepEqual(
+    launchRefusal('GITHUB_TRANSPORT_UNAVAILABLE', 30),
+    { failure: 'REVIEWER_UNAVAILABLE', cessation: 'never-started', launch: { code: 'GITHUB_TRANSPORT_UNAVAILABLE' } },
+    'only the rate limit carries a window',
+  );
+  assert.deepEqual(launchRefusal('SPAWN_FAILED'), { failure: 'REVIEWER_LAUNCH_UNCERTAIN', cessation: 'unconfirmed', launch: { code: 'SPAWN_FAILED' } });
+  assert.deepEqual(launchRefusal(null), { failure: 'REVIEWER_LAUNCH_UNCERTAIN', cessation: 'unconfirmed' }, 'no named error: no launch');
+});
+
+test('a failure reads with its launch error; a launch GitHub refused waits without counting, also after a counted retry', () => {
+  assert.equal(failureLabel({ code: 'WORKER_INTERRUPTED' }), 'WORKER_INTERRUPTED');
+  assert.equal(failureLabel({ code: 'REVIEWER_UNAVAILABLE', launch: { code: 'GITHUB_RATE_LIMITED' } }), 'REVIEWER_UNAVAILABLE:GITHUB_RATE_LIMITED');
+  assert.equal(countedRetries(view('spec', 1)), 1, 'a concluded attempt has no failure to discount');
+  const model: ReviewerAttemptView = {
+    attempt: 1,
+    invocationId: 'spec-a1',
+    promptSha256: 'p',
+    state: 'failed',
+    receiptId: null,
+    requestedAt: 'now',
+    endedAt: 'now',
+    failure: { code: 'WORKER_INTERRUPTED' },
+    cessation: 'completion-observed',
+    opinion: null,
+    charge: null,
+  };
+  const refused: ReviewerView = {
+    ...view('spec', 1),
+    ...failed('REVIEWER_UNAVAILABLE', 'never-started'),
+    failure: { code: 'REVIEWER_UNAVAILABLE', launch: { code: 'GITHUB_TRANSPORT_UNAVAILABLE' } },
+    attempt: 2,
+    attempts: [model],
+  };
+  assert.equal(countedRetries(refused), 1);
+  assert.deepEqual(retryDecision({ reviewer: refused, before: observed(), now: observed() }), { kind: 'retry', attempt: 3, waitSeconds: 15 });
 });
 
 test('AC1/AC2: a discovered record is incorporated only as the complete opinion of exactly that request', () => {
