@@ -1,3 +1,5 @@
+import type { RepairReason } from '../types.js';
+
 // Pure rules of the adoption of GitHub's rebase after the merge of a Stacked Work's Base. GitHub retargets the stacked pull request to the
 // trunk and force-pushes it rebased as whoever asked for the merge, like a developer's push, so the push is recognized by its signals only:
 // the Base Delivered with its merge commit, `automatic_base_change_succeeded` before `head_ref_force_pushed`, the new head right on the
@@ -96,4 +98,96 @@ function contentReasons(mergeCommit: string, before: PatchFacts, after: PatchFac
 export function baseMergeReasons(adoption: BaseMergeAdoption, facts: BaseMergeFacts): string[] {
   if (facts.kind === 'unavailable') return [`BASE_MERGE_NOT_READ:${facts.code}`];
   return [...eventReasons(facts.events), ...contentReasons(adoption.mergeCommit, facts.before, facts.after)];
+}
+
+// The delivery of the Base before the Stacked Work's own pull request exists. GitHub rebases nothing then: the Work leaves the stack and
+// a Repair replays its own commits onto the trunk, over exactly the base they were reviewed on, so the Base's commits never come back,
+// whatever the method of the Base's merge (a squash leaves no commit of the same patch for `git rebase` to skip).
+
+/** The Delivered Base whose branch the Work is published over, with the commit that merged it into the trunk. */
+export type DeliveredBase = { work_id: string; branch: string; mergeCommit: string };
+type DeliveredCandidate = BaseWork & { repository?: { repositoryId: number }; branch?: string | null };
+
+/** The merge commit of a Work Delivered in the repository `repositoryId` whose own branch is `branch`; null otherwise. */
+function mergeCommitOf(base: DeliveredCandidate, branch: string, repositoryId: number): string | null {
+  const mergeCommit = base.result === 'delivered' ? base.delivery?.merge?.mergeCommitSha : null;
+  const own = base.publication?.branch ?? base.branch;
+  return own === branch && base.repository?.repositoryId === repositoryId ? (mergeCommit ?? null) : null;
+}
+/** The Work Delivered with a merge commit, in the same repository, whose own branch is `branch` (another than the trunk); null otherwise. */
+export function deliveredBaseOf(
+  branch: string,
+  repository: { base: string; repositoryId: number },
+  bases: readonly DeliveredCandidate[],
+): DeliveredBase | null {
+  if (branch === repository.base) return null;
+  for (const base of bases) {
+    const mergeCommit = mergeCommitOf(base, branch, repository.repositoryId);
+    if (mergeCommit) return { work_id: base.work_id, branch, mergeCommit };
+  }
+  return null;
+}
+
+type UnpublishedWork = {
+  result: string;
+  repository: { base: string; repositoryId: number };
+  publication?: {
+    state: string;
+    base: string;
+    basisExecutionId: string;
+    pullRequest: unknown;
+    verified: { head: string } | null;
+    attempts?: readonly { head: string }[];
+  } | null;
+  /** The Work's Executions, oldest first. */
+  executions: readonly {
+    executionId: string;
+    request: { baseCommit?: string | null };
+    review?: { rounds: readonly { versions: { base: string | null } }[] } | null;
+  }[];
+};
+/** States of a publication not attempted yet: nothing of it reached GitHub. */
+const notAttempted = ['awaiting-discovery', 'requested'];
+/** The open Work's verified publication without its own pull request, never attempted; null otherwise. */
+function unpublished(work: UnpublishedWork) {
+  const publication = work.publication;
+  const head = publication?.verified?.head;
+  if (work.result !== 'open' || !publication || !head || publication.pullRequest || !notAttempted.includes(publication.state)) return null;
+  return (publication.attempts ?? []).some(item => item.head === head) ? null : { publication, head };
+}
+/** The base the basis Execution's content was last reviewed on, else the one that Execution started on. */
+function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | null {
+  const basis = work.executions.find(item => item.executionId === basisExecutionId);
+  return basis?.review?.rounds.at(-1)?.versions.base ?? basis?.request.baseCommit ?? null;
+}
+
+/**
+ * The Repair reason that rebases a Work onto the trunk once the Base its publication targets is Delivered, before its own pull request
+ * exists: onto the Base's merge commit (`baseTip`), replaying only what lies over `upstream`, the base its verified content was reviewed on
+ * (else the one its Execution started on). Null with its own pull request (GitHub's rebase is adopted), without verified content, or once a
+ * publication of that content was attempted.
+ */
+export function baseMergedReason(work: UnpublishedWork, bases: readonly DeliveredCandidate[], at: string): RepairReason | null {
+  const found = unpublished(work);
+  const delivered = found ? deliveredBaseOf(found.publication.base, work.repository, bases) : null;
+  const upstream = delivered ? upstreamOf(work, found!.publication.basisExecutionId) : null;
+  if (!delivered || !upstream) return null;
+  return {
+    code: 'BASE_MERGED',
+    subject: work.repository.base,
+    headSha: found!.head,
+    baseTip: delivered.mergeCommit,
+    upstream,
+    observedAt: at,
+    evidence: [`base-work:${delivered.work_id}`, `merge-commit:${delivered.mergeCommit}`, `upstream:${upstream}`],
+  };
+}
+
+/**
+ * The branch of the Base a Work leaves for the trunk when an Execution starts over `base`: the base of its last earlier Execution, when that
+ * was another branch than the trunk and `base` is the trunk (the Base below it was delivered); null otherwise.
+ */
+export function leftStack(executions: readonly { request: { base: string } }[], base: string, trunk: string): string | null {
+  const before = executions.at(-1)?.request.base;
+  return base === trunk && before !== undefined && before !== trunk ? before : null;
 }

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { baseMergeCandidate, baseMergeQuery, baseMergeReasons, type BaseMergeFacts } from '../../src/control/rules/base-merge.js';
+import {
+  baseMergeCandidate,
+  baseMergeQuery,
+  baseMergeReasons,
+  baseMergedReason,
+  deliveredBaseOf,
+  leftStack,
+  type BaseMergeFacts,
+} from '../../src/control/rules/base-merge.js';
 
 // Rule level (Q11): GitHub's rebase of a stacked pull request after its Base's merge, told from a person's change by its signals only.
 const oldHead = '1'.repeat(40);
@@ -86,4 +94,75 @@ test('a missing signal is a reason, so the change stays what it is today', () =>
     [{ kind: 'unavailable', code: 'GITHUB_QUERY_FAILED' }, ['BASE_MERGE_NOT_READ:GITHUB_QUERY_FAILED']],
   ] as const)
     assert.deepEqual(baseMergeReasons(adoption, facts), reasons);
+});
+
+// The delivery of the Base before the Stacked Work's own pull request exists: the Work leaves the stack and is rebased onto the trunk.
+const verifiedHead = '6'.repeat(40);
+const reviewedBase = '7'.repeat(40);
+const unpublished = {
+  result: 'open',
+  repository: { base: 'main', repositoryId: 3 },
+  publication: {
+    state: 'awaiting-discovery',
+    base: 'factory/1-a',
+    basisExecutionId: 'e-1',
+    pullRequest: null,
+    verified: { head: verifiedHead },
+    attempts: [],
+  },
+  executions: [{ executionId: 'e-1', request: { baseCommit: '8'.repeat(40) }, review: { rounds: [{ versions: { base: reviewedBase } }] } }],
+};
+const deliveredBase = { ...base, repository: { repositoryId: 3 } };
+const at = '2026-12-07T00:00:00.000Z';
+
+test("a Work without its own pull request, published over a delivered Base's branch, has that Base delivered", () => {
+  assert.deepEqual(deliveredBaseOf('factory/1-a', unpublished.repository, [deliveredBase]), { work_id: 'w-base', branch: 'factory/1-a', mergeCommit });
+  for (const [label, branch, bases] of [
+    ['over the trunk', 'main', [deliveredBase]],
+    ['over another branch', 'factory/9-z', [deliveredBase]],
+    ['Base still open', 'factory/1-a', [{ ...deliveredBase, result: 'open' }]],
+    ['merge commit unknown', 'factory/1-a', [{ ...deliveredBase, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } }]],
+    ['Base of another repository', 'factory/1-a', [{ ...deliveredBase, repository: { repositoryId: 4 } }]],
+  ] as const)
+    assert.equal(deliveredBaseOf(branch, unpublished.repository, bases), null, label);
+});
+
+test('the Repair onto the trunk replays only the reviewed commits of the Work: over the base they were reviewed on, onto the merge commit', () => {
+  assert.deepEqual(baseMergedReason(unpublished, [deliveredBase], at), {
+    code: 'BASE_MERGED',
+    subject: 'main',
+    headSha: verifiedHead,
+    baseTip: mergeCommit,
+    upstream: reviewedBase,
+    observedAt: at,
+    evidence: ['base-work:w-base', `merge-commit:${mergeCommit}`, `upstream:${reviewedBase}`],
+  });
+  const unreviewed = { ...unpublished, executions: [{ executionId: 'e-1', request: { baseCommit: '8'.repeat(40) } }] };
+  assert.equal(baseMergedReason(unreviewed, [deliveredBase], at)?.upstream, '8'.repeat(40), 'without a reviewed round, the base it started on');
+  const requested = { ...unpublished, publication: { ...unpublished.publication, state: 'requested' } };
+  assert.equal(baseMergedReason(requested, [deliveredBase], at)?.code, 'BASE_MERGED', 'a publication requested but never attempted');
+});
+
+test('no Repair onto the trunk with an own pull request, nothing verified, an attempted publication or no delivered Base', () => {
+  const publication = unpublished.publication;
+  for (const [label, work, bases] of [
+    ['Base still open', unpublished, [{ ...deliveredBase, result: 'open' }]],
+    ['own pull request', { ...unpublished, publication: { ...publication, pullRequest: { number: 8 } } }, [deliveredBase]],
+    ['nothing verified', { ...unpublished, publication: { ...publication, verified: null } }, [deliveredBase]],
+    ['no publication', { ...unpublished, publication: null }, [deliveredBase]],
+    ['published over the trunk', { ...unpublished, publication: { ...publication, base: 'main' } }, [deliveredBase]],
+    ['attempted', { ...unpublished, publication: { ...publication, state: 'requested', attempts: [{ head: verifiedHead }] } }, [deliveredBase]],
+    ['blocked', { ...unpublished, publication: { ...publication, state: 'blocked' } }, [deliveredBase]],
+    ['Work not open', { ...unpublished, result: 'cancelled' }, [deliveredBase]],
+    ['basis Execution unknown', { ...unpublished, executions: [] }, [deliveredBase]],
+  ] as const)
+    assert.equal(baseMergedReason(work, bases, at), null, label);
+});
+
+test("a Work leaves its stack when an Execution starts over the trunk after the last one started over a Base's branch", () => {
+  const over = (base: string) => ({ request: { base } });
+  assert.equal(leftStack([over('main'), over('factory/1-a')], 'main', 'main'), 'factory/1-a');
+  assert.equal(leftStack([over('factory/1-a')], 'factory/1-a', 'main'), null, 'still over its Base');
+  assert.equal(leftStack([over('factory/1-a'), over('main')], 'main', 'main'), null, 'already over the trunk');
+  assert.equal(leftStack([], 'main', 'main'), null, 'a first Execution');
 });

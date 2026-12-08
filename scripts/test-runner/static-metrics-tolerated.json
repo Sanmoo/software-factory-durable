@@ -359,7 +359,7 @@
     {
       "file": "src/control/durable/execution.ts",
       "function": "admitExecution > arrow#1",
-      "complexity": 168,
+      "complexity": 166,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 183."
     },
     {
@@ -673,12 +673,6 @@
       "function": "unconfirmedBoot",
       "complexity": 19,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
-    },
-    {
-      "file": "src/control/durable/repair.ts",
-      "function": "createRepairDesk > pass",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
     },
     {
       "file": "src/control/durable/repair.ts",

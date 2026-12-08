@@ -731,6 +731,16 @@ Depois do merge da Base, o Trabalho empilhado não espera o Done dela, com ou se
 satisfazer a Dependência ([ADR 0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md)).
 Ela continua pendente em `status` e no Painel, com o próximo passo de mover o Ticket para Done, mas não segura mais os
 Reparos dele. Uma Dependência pendente fora da pilha continua segurando, e um Trabalho que ainda não começou espera o Done.
+Se a Base é mergeada antes de o PR do Trabalho empilhado existir, o Trabalho sai da pilha e é publicado sobre o tronco,
+sem Pergunta, sem Aviso e sem `PUBLICATION_BLOCKED`. Uma Execução em curso sobre a branch da Base termina normalmente,
+mas a fábrica não pede PR contra essa branch. Se o Trabalho já tem commits, ela abre um Reparo `BASE_MERGED`: o Builder
+rebaseia com `git rebase --onto <commit de merge da Base> <base revisada>`, sempre por rebase, qualquer que seja `repairUpdate`.
+Só os commits do próprio Trabalho são reaplicados, inclusive os humanos, seja qual for o método de merge da Base
+(rebase-merge, squash ou merge commit). Esse Reparo não gasta o orçamento de correções. Com o mesmo patch
+(`git patch-id --stable`), ele não gera nova rodada dos Revisores; se um conflito mudou o patch, a rodada é normal.
+Depois o PR é aberto contra o tronco por uma publicação normal. Sem commit nenhum, não há Reparo: a próxima Execução,
+uma Recuperação inclusive, parte do tronco. O histórico do Trabalho registra a troca (`stack-left`), e o Painel deixa de
+mostrá-lo sobre a Base.
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
 Quando a Base volta a ficar Pronta com um head que não é ascendente do Trabalho empilhado (o GitHub recusa o merge
 com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara os dois heads (`compare`, leitura de

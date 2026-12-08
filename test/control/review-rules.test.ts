@@ -695,6 +695,7 @@ test('a base update Repair stands on the verified reviewed round of the Executio
   const work = { publication: { basisExecutionId: 'e-1' }, previousExecutions: [basis] as unknown as ExecutionView[] };
   const repair = (code: string) => ({ request: { repair: { reasons: [{ code }] } } }) as unknown as ExecutionView;
   assert.equal(rebaseBasis(work, repair('BASE_UPDATE_REQUIRED')), reviewed);
+  assert.equal(rebaseBasis(work, repair('BASE_MERGED')), reviewed, 'so does the Repair onto the trunk after the delivery of the Base');
   assert.equal(rebaseBasis(work, repair('MERGE_CONFLICT')), null, 'a conflict Repair is reviewed');
   const chained = {
     publication: { basisExecutionId: 'e-2' },
@@ -759,7 +760,7 @@ test('the exemption notice names why no new round is needed', () => {
   assert.equal(
     exemptionPrompt({ round: 3, conclusion: 'findings', exemption: { kind: 'rebased', ...exemption } }),
     `FACTORY REVIEW — capture 3: no new reviewer round is needed: commit ${'d'.repeat(40)} carries exactly the patch reviewed in round 1, ` +
-      `rebased onto the Base's head (clean tree). ${tail}`,
+      `rebased onto its new base (clean tree). ${tail}`,
   );
 });
 

@@ -85,7 +85,7 @@ Work cujo merge foi confirmado no GitHub.
 Work encerrado sem entrega por decisão de uma pessoa: o desenvolvedor tirou a label de admissão, fechou o Ticket ou respondeu `end`, ou o operador o cancelou na instalação.
 
 **Stacked Work** (Trabalho empilhado):
-Work que começou sobre o PR aberto da sua Dependency pendente, em vez de esperar o merge dela, e entra na pilha dela pelo topo. Empilhar não satisfaz a Dependency.
+Work que começou sobre o PR aberto da sua Dependency pendente, em vez de esperar o merge dela, e entra na pilha dela pelo topo. Empilhar não satisfaz a Dependency. Se a Base é entregue antes de o seu PR existir, ele sai da pilha e é publicado sobre o tronco.
 _Avoid_: stacked PR, que é só o efeito visível no GitHub
 
 **Base**:

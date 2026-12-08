@@ -364,7 +364,8 @@ export function classifyCapture(input: { summary: ProposalHandoff; identity: Pro
 }
 /**
  * {@link classifyCapture}, and before any reviewed round of the Execution, a base update Repair's capture that commits exactly the patch
- * the published round reviewed (`rebased`, {@link rebaseBasis}), rebased onto the Base's head, needs no reviewer either.
+ * the published round reviewed (`rebased`, {@link rebaseBasis}), rebased onto its new base (its Base's head, or the trunk once that Base was
+ * delivered), needs no reviewer either.
  */
 export function classifyRepairCapture(input: Parameters<typeof classifyCapture>[0] & { rebased: Reviewed | null }): CaptureClass {
   return !lastReviewed(input.rounds) && input.rebased ? rebasedCapture(input.summary, input.rebased) : classifyCapture(input);
@@ -393,8 +394,9 @@ export const exemptionBasis = <T extends Pick<ReviewRoundView, 'kind'>>(
   rebased: T | null,
 ): T | undefined => (!exemption ? undefined : exemption.kind === 'rebased' ? (rebased ?? undefined) : lastReviewed(rounds));
 /**
- * The reviewed round a base update Repair (only `BASE_UPDATE_REQUIRED` reasons) may stand on: the verified reviewed round of the Execution
- * whose content the Work's pull request carries. Null for any other Execution.
+ * The reviewed round a Repair that only moves a Stacked Work ({@link freeCorrection}: onto its Base's head, or onto the trunk once that Base
+ * was delivered) may stand on: the verified reviewed round of the Execution whose content the Work's publication carries. Null for any other
+ * Execution.
  */
 export function rebaseBasis(
   work: { publication?: { basisExecutionId: string } | null; previousExecutions?: readonly ExecutionView[] | null },
@@ -415,7 +417,7 @@ export function exemptionPrompt(input: { round: number; exemption: NonNullable<R
     input.exemption.kind === 'identical-commit'
       ? `commit ${input.exemption.head} holds exactly the content reviewed in round ${input.exemption.reviewedRound} (clean tree, same content identity ${input.exemption.contentSha256})`
       : input.exemption.kind === 'rebased'
-        ? `commit ${input.exemption.head} carries exactly the patch reviewed in round ${input.exemption.reviewedRound}, rebased onto the Base's head (clean tree)`
+        ? `commit ${input.exemption.head} carries exactly the patch reviewed in round ${input.exemption.reviewedRound}, rebased onto its new base (clean tree)`
         : `the content and context are unchanged since review round ${input.exemption.reviewedRound}`;
   return (
     `FACTORY REVIEW — capture ${input.round}: no new reviewer round is needed: ${why}. The round ${input.exemption.reviewedRound} opinions (conclusion ` +

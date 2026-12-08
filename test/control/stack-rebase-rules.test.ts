@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { retargetedJoin, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../../src/control/rules/stack-rebase.js';
 import type { StackAncestry } from '../../src/control/types.js';
-import { correctionNextStep, freeCorrection, repairSection, updateStrategy, updateTarget } from '../../src/control/rules/repair.js';
+import {
+  correctionNextStep,
+  discoveryAhead,
+  freeCorrection,
+  repairablePublication,
+  repairSection,
+  updateStrategy,
+  updateTarget,
+} from '../../src/control/rules/repair.js';
 import { chargeDecision } from '../../src/control/rules/budget.js';
 import { initialBudget } from '../../src/control/rules/budget.js';
 
@@ -134,4 +142,49 @@ test('a correction of base updates only is free: it reserves no corrections budg
   assert.deepEqual(chargeDecision(budget, { kind: 'correction', correctionId: 'c', consumed: false, free: true }), { kind: 'free', correctionId: 'c' });
   assert.equal(chargeDecision(budget, { kind: 'correction', correctionId: 'c', consumed: false }).kind, 'exhausted');
   assert.match(correctionNextStep([reason('BASE_UPDATE_REQUIRED')], budget.corrections), /not charged to the corrections budget/);
+});
+
+const mergeCommit = '4'.repeat(40);
+const upstream = '5'.repeat(40);
+const merged = { code: 'BASE_MERGED' as const, subject: 'main', headSha: head, baseTip: mergeCommit, upstream, observedAt: at, evidence: [] };
+
+test("the Repair onto the trunk replays only the Work's own commits onto the Base's merge commit, always by rebase, human commits included", () => {
+  assert.deepEqual(updateTarget([merged]), { tip: mergeCommit, branch: null, ancestors: [mergeCommit] });
+  for (const configured of ['rebase', 'merge'] as const) {
+    assert.equal(updateStrategy([merged], configured), 'rebase', configured);
+    assert.equal(updateStrategy([merged], configured, true), 'rebase', `${configured}, over a commit someone else pushed`);
+  }
+  const section = repairSection({ correctionId: 'c', base: 'main', branch: 'factory/2-b', checkout: '/w', reasons: [merged], repairUpdate: 'merge' }).join(
+    '\n',
+  );
+  assert.match(section, /git -C \/w fetch origin main and check that git -C \/w merge-base --is-ancestor <tip> FETCH_HEAD succeeds for 4{40}\./);
+  assert.match(section, /git -C \/w rebase --onto 4{40} 5{40}/);
+  assert.match(section, /never rely on git skipping/);
+  assert.doesNotMatch(section, /MERGE the base/);
+  assert.match(section, /observed these EFFECTIVE impediments on your Work, whose pull request does not exist yet:/);
+  assert.match(section, /1\. BASE_MERGED \(main\): the Base your Work was stacked over was merged into the trunk before your pull request existed/);
+});
+
+test('a Repair onto the trunk after the delivery of the Base is free, and says so', () => {
+  assert.equal(freeCorrection([merged]), true);
+  assert.equal(freeCorrection([merged, reason('MERGE_CONFLICT')]), false);
+  const budget = initialBudget({ correctionLimit: 0 }, 'acme/project', at);
+  assert.match(correctionNextStep([merged], budget.corrections), /onto the trunk.*not charged to the corrections budget/);
+});
+
+test('a Repair onto the trunk resumes from verified content never published, which it replaces; any other Repair needs the own pull request', () => {
+  const unpublished = (state: string) => ({ state, pullRequest: null });
+  for (const state of ['awaiting-discovery', 'requested']) {
+    assert.equal(repairablePublication(unpublished(state), [merged]), true, state);
+    assert.equal(repairablePublication(unpublished(state), [reason('MERGE_CONFLICT')]), false, `${state}: a conflict Repair`);
+    assert.equal(repairablePublication(unpublished(state), [merged, reason('MERGE_CONFLICT')]), false, `${state}: mixed`);
+  }
+  assert.equal(repairablePublication({ state: 'published', pullRequest: { number: 8 } }, [reason('MERGE_CONFLICT')]), true);
+  assert.equal(repairablePublication({ state: 'requested', pullRequest: { number: 8 } }, [merged]), false, 'with its own pull request');
+  for (const state of ['blocked', 'not-publishable', 'diverged']) assert.equal(repairablePublication(unpublished(state), [merged]), false, state);
+  assert.equal(repairablePublication(null, [merged]), false);
+  assert.equal(discoveryAhead(unpublished('awaiting-discovery'), { reasons: [merged] }), false, 'the Repair replaces the discovery');
+  assert.equal(discoveryAhead(unpublished('awaiting-discovery'), { reasons: [reason('MERGE_CONFLICT')] }), true);
+  assert.equal(discoveryAhead(unpublished('awaiting-discovery'), undefined), true);
+  assert.equal(discoveryAhead(unpublished('requested'), undefined), false);
 });
