@@ -20,7 +20,7 @@ import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback
 import { readyForHumanReview } from '../rules/readiness.js';
 import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../rules/stack-rebase.js';
 import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
-import { executionsOf } from '../rules/inspection.js';
+import { executionsOf } from '../rules/executions.js';
 import type { CodeRepository } from '../../code-repository/index.js';
 import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';

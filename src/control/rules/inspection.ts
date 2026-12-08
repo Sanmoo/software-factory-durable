@@ -6,6 +6,7 @@ import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
 import { readyForHumanReview } from './readiness.js';
 import { latestGateDeclaration } from './review.js';
+import { executionsOf } from './executions.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -103,14 +104,6 @@ export function fitPage<T, Trimmed = T>(
   if (kept.length === items.length && !trimmed) return { items, page: pageView };
   const next = pageView.cursor + kept.length;
   return { items: kept, page: { ...pageView, returned: kept.length, nextCursor: next < pageView.filtered ? next : null, fitted: true } };
-}
-
-/** The Work's Executions, oldest first: the earlier ones, then the current one when it is not among them. */
-export function executionsOf(work: { previousExecutions: readonly ExecutionView[]; execution: ExecutionView | null }): ExecutionView[] {
-  return [
-    ...work.previousExecutions,
-    ...(work.execution && !work.previousExecutions.some(item => item.executionId === work.execution!.executionId) ? [work.execution] : []),
-  ];
 }
 
 /**

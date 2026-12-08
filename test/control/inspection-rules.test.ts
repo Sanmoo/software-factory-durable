@@ -9,7 +9,6 @@ import {
   captureState,
   compactWork,
   entryLinks,
-  executionsOf,
   inspectionLimits,
   sessionCopy,
   trimEntry,
@@ -30,6 +29,7 @@ import {
   usageSubjects,
   type UsageSubject,
 } from '../../src/control/rules/inspection.js';
+import { executionsOf } from '../../src/control/rules/executions.js';
 import type { ExecutionView, UsageObservation, WorkView } from '../../src/control/types.js';
 
 type Work = Omit<WorkView, 'dispatch' | 'limits'>;
