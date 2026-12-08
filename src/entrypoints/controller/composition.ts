@@ -404,7 +404,7 @@ export function detailPorts(root: string): DetailPorts {
       if (read.state === 'lost') return { status: 'lost', code: read.code };
       if (read.state !== 'read') return { status: 'failed', code: read.code };
       if (read.sha256 !== session.sha256) return { status: 'failed', code: 'SESSION_ALTERED' };
-      // #584: a worker on Claude Code keeps its usage in its own record, not in the session: it goes with the session, or the copy fails.
+      // A worker on Claude Code keeps its usage in its own record, not in the session: it goes with the session, or the copy fails.
       const usage = await readConfinedFile(canonical, usageRefOfSession(session.ref), { allowEmpty: true });
       if (usage.state !== 'read' && usage.state !== 'lost') return { status: 'failed', code: `USAGE_RECORD_${usage.code}` };
       return preserveSessionWithUsage(root, workId, name ?? executionId, read, usage.state === 'read' ? usage : undefined);

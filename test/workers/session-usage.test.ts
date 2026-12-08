@@ -215,7 +215,7 @@ test("a Claude Code usage record: each turn's cost on its last response, a turn 
   assert.deepEqual(claudeCodeUsage(Buffer.from(line({ type: 'turn', id: 't', cost: 1 }))), { state: 'unavailable', code: 'USAGE_RECORD_INVALID' });
 });
 
-test('#584: a Records copy of a Claude Code session is measured by the copy of its usage record, both hash-checked', async t => {
+test('a Records copy of a Claude Code session is measured by the copy of its usage record, both hash-checked', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-usage-copy-')));
   await chmod(root, 0o700);
   t.after(() => rm(root, { recursive: true, force: true }));

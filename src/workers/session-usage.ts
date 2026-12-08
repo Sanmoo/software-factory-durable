@@ -240,9 +240,9 @@ async function readCopy(root: string, workId: string, file: string, sha256: stri
 }
 
 /**
- * Ticket 30: usage of a Records session copy `<root>/<workId>/sessions/<name>.jsonl` (preserved before its environment was removed), read
+ * Usage of a Records session copy `<root>/<workId>/sessions/<name>.jsonl` (preserved before its environment was removed), read
  * confined (private directories, no-follow, regular single-link file of this uid, bounded) and verified against the hash retention recorded.
- * #584: a copy preserved with the usage record of its Claude Code worker (`usage`, its recorded hash) is measured by that record, with the
+ * A copy preserved with the usage record of its Claude Code worker (`usage`, its recorded hash) is measured by that record, with the
  * integrity its runtime gave: a Reviewer's (`--rv-` copy) has no recorded session hash, so it stays `unverified`.
  */
 export async function observeSessionCopyUsage(

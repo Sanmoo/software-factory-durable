@@ -115,7 +115,7 @@ export async function recordSessionPreservation(session: Session, work_id: strin
     const view = retentionOf(work);
     const existing = view.sessions.find(item => item.id === entry.id);
     if (existing?.state === 'preserved') {
-      // #584: a copy preserved before its usage record was gains it on a later preservation; nothing else of it changes.
+      // A copy preserved before its usage record was gains it on a later preservation; nothing else of it changes.
       if (existing.usage || entry.state !== 'preserved' || !entry.usage) return 'kept' as const;
       existing.usage = { ...entry.usage };
       history(work, 'details-preserved', `${entry.id}:usage`, entry.at);
@@ -157,6 +157,12 @@ async function builderSessionOf(
   }
 }
 
+/** A failed copy keeps its environment; one already preserved keeps it only when its usage record cannot follow it. */
+function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<DetailPorts['preserveSession']>>) {
+  if (result.status !== 'failed') return false;
+  return !work.retention?.sessions.some(item => item.id === id && item.state === 'preserved') || result.code.startsWith('USAGE_RECORD_');
+}
+
 /**
  * Before an environment is removed (spec §12.1 "antes de remover ambiente preservar o que sustenta registros retidos"): every recorded Builder
  * session of the Work's Executions in that environment is copied to the Records area. `lost` (already gone) is recorded and does not block;
@@ -165,7 +171,8 @@ async function builderSessionOf(
 export async function preserveSessions(session: Session, details: DetailPorts, work: WorkRecord, environment: string): Promise<'preserved' | 'failed'> {
   const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].filter(item => item.dispatch.environment === environment);
   type Result = Awaited<ReturnType<DetailPorts['preserveSession']>>;
-  // #584: a copy preserved without a usage record is copied again (`already`) while its environment exists, so a record beside it goes too.
+  // Settled: preserved with its usage record, or lost. A copy preserved without one is copied again (`already`) while its environment exists,
+  // so a usage record beside it goes too.
   const done = (id: string) => work.retention?.sessions.some(item => item.id === id && ((item.state === 'preserved' && item.usage) || item.state === 'lost'));
   const preserve = async (execution: { executionId: string }, role: 'builder' | 'reviewer', name: string, source: SessionSource) => {
     const id = `session:${name}`;
@@ -181,7 +188,7 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
         ? { ...base, sha256: result.sha256, bytes: result.bytes, state: 'preserved', code: null, ...(result.usage ? { usage: result.usage } : {}) }
         : { ...base, sha256: source.sha256, bytes: source.bytes, state: result.status, code: 'code' in result ? result.code : null },
     );
-    return result.status === 'failed' ? ('failed' as const) : ('preserved' as const);
+    return blocksRemoval(work, id, result) ? ('failed' as const) : ('preserved' as const);
   };
   for (const execution of executions) {
     const recorded = await builderSessionOf(details, work, execution);
