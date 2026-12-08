@@ -371,15 +371,29 @@ const own = (work_id: string): OwnCycleFacts => ({
   applicable: { work_id, cycle: 1, result: 'open', mergeConfirmed: false },
   previousCycles: [],
 });
-const ready: BaseFacts = { repositoryId: 3, open: true, pullRequest: { number: 310, branch: 'factory/299-base' }, ready: true, below: null };
-const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
+const ready: BaseFacts = {
+  repositoryId: 3,
+  open: true,
+  delivered: false,
+  branch: 'factory/299-base',
+  pullRequest: { number: 310, branch: 'factory/299-base' },
+  ready: true,
+  below: null,
+};
+const placing = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
   stackBase({
     result: evaluate(observe([dependency(299)]), { [key(299)]: own('w-299') }),
     repositoryId: 3,
     bases: { 'w-299': ready },
     started: false,
+    startedOver: [],
     ...overrides,
   });
+/** The Base the Work stacks over, if the rule stacks it. */
+const stacking = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) => {
+  const place = placing(overrides);
+  return place && 'stackedOn' in place ? place.stackedOn : null;
+};
 
 test('a Work stacks on its pending direct Dependency when it is an own Work of the same repository with an open pull request ready for human review', () => {
   const base = stacking();
@@ -394,13 +408,13 @@ test('a Work stacks on its pending direct Dependency when it is an own Work of t
   assert.equal(result.conclusion, 'pending', 'stacking never satisfies the Dependency');
   assert.deepEqual(dependencyImpediments(result, 'now'), [], 'a stacked Work is not held by its pending Dependency');
   assert.equal(startable(result), true);
-  assert.equal(startable({ conclusion: 'pending' }), false);
+  assert.equal(startable({ conclusion: 'pending', reasons: [] }), false);
   assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: result } }), 'factory/299-base', 'it starts over its Base');
   assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: { stackedOn: undefined } } }), 'main');
   const retargeted = { repository: { base: 'main' }, dependencies: { latest: result }, stack: { base: 'w-300' }, publication: { base: 'factory/300-top' } };
   assert.equal(startBranch(retargeted), 'factory/300-top', 'on a stack, over the branch its pull request targets');
-  assert.equal(startable({ conclusion: 'satisfied' }), true);
-  assert.equal(startable({ conclusion: 'inconclusive', stackedOn: base! }), false);
+  assert.equal(startable({ conclusion: 'satisfied', reasons: [] }), true);
+  assert.equal(startable({ conclusion: 'inconclusive', stackedOn: base!, reasons: [] }), false);
 });
 
 test('a Work waits for the merge when its Dependencies do not allow stacking', () => {
@@ -473,4 +487,109 @@ test('with several pending Dependencies in the same pile, a Work stacks over the
   assert.equal(stacking({ result, bases: { ...bases, 'w-299': { ...bases['w-299'], ready: false } } }), null, 'the highest not ready: it waits');
   const between = { ...bases, 'w-299': { ...ready, below: 'w-300' }, 'w-300': { ...ready, below: 'w-298' } };
   assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
+});
+
+const delivered: BaseFacts = { ...ready, open: false, delivered: true };
+/** #300 started stacked over #299, now Delivered with its Ticket not Done; #299 itself was stacked over #298. */
+const releasing = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) =>
+  placing({
+    bases: { 'w-299': delivered },
+    started: true,
+    startedOver: ['factory/299-base'],
+    ...overrides,
+  });
+
+test('the delivery of the Base releases the Work that started stacked over it, without satisfying the Dependency', () => {
+  const place = releasing();
+  assert.deepEqual(place, { released: { work_id: 'w-299', label: '#299', url: url(299), tickets: [key(299)] } });
+  const result = { ...evaluate(observe([dependency(299)]), { [key(299)]: own('w-299') }), ...place };
+  assert.deepEqual([result.conclusion, codes(result)], ['pending', ['OWN_TICKET_NOT_DONE']], 'the Dependency stays pending, with its next step');
+  assert.deepEqual(dependencyImpediments(result, 'now'), [], 'it holds the Work no longer');
+  assert.equal(startable(result), true);
+  assert.equal(startBranch({ repository: { base: 'main' }, dependencies: { latest: result } }), 'main', 'it starts over the trunk');
+  assert.deepEqual(
+    releasing({ startedOver: ['factory/1-other', 'factory/299-base'], started: false }),
+    place,
+    'an earlier Execution started over the Base: later ones over the trunk keep it released',
+  );
+});
+
+test('the delivery of the Base releases the pending Dependencies of its whole pile, and only those', () => {
+  const two = evaluate(observe([dependency(298), dependency(299)]), { [key(298)]: own('w-298'), [key(299)]: own('w-299') });
+  const pile = { 'w-299': { ...delivered, below: 'w-298' }, 'w-298': { ...delivered, branch: 'factory/298-base' } };
+  const place = releasing({ result: two, bases: pile });
+  assert.deepEqual(place, { released: { work_id: 'w-299', label: '#299', url: url(299), tickets: [key(298), key(299)] } }, 'the one below too');
+  assert.deepEqual(dependencyImpediments({ ...two, ...place }, 'now'), []);
+  // A Dependency linked after the start, out of the pile, still holds the Work: an own one and an external one.
+  for (const [label, result, bases] of [
+    ['own, out of the pile', two, { 'w-299': delivered, 'w-298': { ...delivered, branch: 'factory/298-base' } }],
+    ['external', evaluate(observe([dependency(298), dependency(299)]), { [key(299)]: own('w-299') }), { 'w-299': delivered }],
+  ] as const) {
+    const outside = releasing({ result, bases });
+    assert.deepEqual(outside, { released: { work_id: 'w-299', label: '#299', url: url(299), tickets: [key(299)] } }, label);
+    const evaluation = { ...result, ...outside };
+    const impediments = dependencyImpediments(evaluation, 'now');
+    assert.deepEqual(
+      impediments.map(item => item.code),
+      ['DEPENDENCY_PENDING'],
+      label,
+    );
+    assert.match(impediments[0]!.nextStep, /issues\/298 /, label);
+    assert.doesNotMatch(impediments[0]!.nextStep, /issues\/299 /, label);
+    assert.equal(startable(evaluation), false, label);
+  }
+});
+
+test('a Work that did not start stacked over the delivered Base waits for its Done', () => {
+  for (const [label, overrides] of [
+    ['never started', { started: false, startedOver: [] }],
+    ['started over another branch', { startedOver: ['factory/1-other'] }],
+    ['a Base closed without merge', { bases: { 'w-299': { ...delivered, delivered: false } } }],
+    ['a Base without a branch', { bases: { 'w-299': { ...delivered, branch: null } } }],
+    ['a Base of another repository', { bases: { 'w-299': { ...delivered, repositoryId: 4 } } }],
+    ['a Base whose record is missing', { bases: {} }],
+    ['an external Dependency', { result: evaluate(observe([dependency(299)])) }],
+    [
+      'an external Dependency that names a Work',
+      {
+        result: {
+          conclusion: 'pending',
+          blockers: [{ ticket: key(299), url: url(299), label: '#299', classification: 'external', work_id: 'w-299', satisfied: false }],
+        },
+      },
+    ],
+    [
+      'a satisfied own Dependency, beside a pending one out of its pile',
+      {
+        result: {
+          conclusion: 'pending',
+          blockers: [
+            { ticket: key(299), url: url(299), label: '#299', classification: 'own', work_id: 'w-299', satisfied: true },
+            { ticket: key(298), url: url(298), label: '#298', classification: 'own', work_id: 'w-298', satisfied: false },
+          ],
+        },
+        bases: { 'w-299': delivered, 'w-298': { ...ready, open: false } },
+      },
+    ],
+    ['a satisfied evaluation', { result: evaluate(observe([])) }],
+    ['an inconclusive evaluation', { result: evaluate(observe([dependency(299)], [problem('read')]), { [key(299)]: own('w-299') }) }],
+  ] as const)
+    assert.equal(releasing(overrides), null, label);
+  const waiting = evaluate(observe([dependency(299)]), { [key(299)]: own('w-299') });
+  assert.deepEqual(
+    dependencyImpediments(waiting, 'now').map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+    'neither stacked nor released, it is held',
+  );
+  assert.equal(startable(waiting), false);
+});
+
+test('a release without a holding reason left lets the Work start; one with any, or another conclusion, does not', () => {
+  const released = { work_id: 'w-299', label: '#299', url: url(299), tickets: [key(299)] };
+  assert.equal(startable({ conclusion: 'pending', released, reasons: [] }), true);
+  assert.equal(startable({ conclusion: 'pending', released, reasons: [{ code: 'OWN_TICKET_NOT_DONE', ticket: null }] }), false, 'a reason without a ticket');
+  assert.equal(startable({ conclusion: 'pending', released, reasons: [{ code: 'OWN_TICKET_NOT_DONE', ticket: key(298) }] }), false);
+  assert.equal(startable({ conclusion: 'pending', released, reasons: [{ code: 'OTHER', ticket: key(298) }] }), true, 'only satisfaction codes hold');
+  assert.equal(startable({ conclusion: 'inconclusive', released, reasons: [] }), false);
+  assert.equal(startable({ conclusion: 'pending', reasons: [] }), false, 'pending with no Base at all');
 });

@@ -532,7 +532,12 @@ const samePatch = (from: string, to: string, mergeBase: string) => ({ state: 'co
 async function mergedBase(
   t: { after(fn: () => Promise<void>): void },
   facts: NonNullable<Remote['baseMerges']>[number],
-  rebased: { mergeable?: boolean } = {},
+  rebased: {
+    mergeable?: boolean;
+    baseDone?: boolean;
+    /** What else changes on GitHub with the merge, before the controller sees it. */
+    meanwhile?: (remote: Remote) => void;
+  } = {},
 ) {
   let shared: Remote | undefined;
   const { h, ids } = await publishedPair(t, { execution: remote => ((shared = remote), executionDoubles(remote, []).ports) });
@@ -569,12 +574,13 @@ async function mergedBase(
     };
   }, BACKGROUND_CONTEXT);
   await opened.close();
-  // The merge closes the Base's Ticket as completed (Done), as GitHub does for a pull request that closes it.
-  Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
+  // The merge closes the Base's Ticket as completed (Done), as GitHub does for a pull request that closes it; on Jira it may stay not Done.
+  if (rebased.baseDone !== false) Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
   const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
   observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
   if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: rebasedHead };
   remote.baseMerges = { 8: facts };
+  rebased.meanwhile?.(remote);
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 6; round++) await h.cycle();
   return { h, ids, remote };
@@ -627,6 +633,58 @@ test("a conflict with the trunk after GitHub's rebase opens the conflict repair 
     show.work.correction?.reasons?.map(item => [item.code, item.subject, item.headSha]),
     [['MERGE_CONFLICT', 'main', rebasedHead]],
   );
+});
+
+test("the Base's delivery releases the Stacked Work without satisfying the Dependency: its Repair runs while the Base's Ticket is not Done", async t => {
+  const { h } = await mergedBase(t, githubRebase, { mergeable: false, baseDone: false });
+  const stacked = (await h.byNumber())[2]!;
+  const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  assert.deepEqual(
+    show.correction?.reasons?.map(item => item.code),
+    ['MERGE_CONFLICT'],
+  );
+  // The seeded Work has no session to resume: that is what stops the dispatched Repair, never its Dependency.
+  assert.ok(!stacked.impediments.some(item => item.code === 'DEPENDENCY_PENDING'), 'not held by its Dependency');
+  const executions = [...show.previousExecutions, ...(show.execution ? [show.execution] : [])];
+  assert.equal(executions.at(-1)?.charge?.correctionId, show.correction?.correctionId, 'the Repair is dispatched');
+  const latest = stacked.dependencies.latest!;
+  assert.deepEqual([latest.conclusion, reasons(stacked)], ['pending', ['OWN_TICKET_NOT_DONE']], 'the Dependency stays pending');
+  const status = (await h.control().inspect({ kind: 'status' })) as ControlStatus;
+  assert.equal(status.dependencies.pending, 1, 'and visible in status');
+});
+
+test('a Work that has not started waits for the Done of its delivered Dependency, which never stacks nor releases it', async t => {
+  const { h } = await mergedBase(t, githubRebase, { baseDone: false, meanwhile: remote => remote.issues.push(remoteIssue(3, { blockedBy: [1] })) });
+  const waiting = (await h.byNumber())[3]!;
+  assert.deepEqual(
+    [waiting.dependencies.latest?.conclusion, reasons(waiting), waiting.dependencies.latest?.stackedOn],
+    ['pending', ['OWN_TICKET_NOT_DONE'], undefined],
+  );
+  assert.deepEqual(
+    waiting.impediments.map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+  );
+  assert.equal(waiting.execution, null, 'never dispatched');
+});
+
+test('a Stacked Work with a pending Dependency out of its pile stays held by it, though its Base was delivered', async t => {
+  const { h } = await mergedBase(t, githubRebase, {
+    mergeable: false,
+    baseDone: false,
+    // A blocker linked after the start, out of the pile.
+    meanwhile: remote => {
+      remote.issues.push(remoteIssue(5, { labels: [] }));
+      remote.issues[1]!.blockedBy = [1, 5];
+    },
+  });
+  const stacked = (await h.byNumber())[2]!;
+  const pending = stacked.impediments.filter(item => item.code === 'DEPENDENCY_PENDING');
+  assert.equal(pending.length, 1);
+  assert.match(pending[0]!.nextStep, /issues\/5 \(EXTERNAL_BLOCKER_NOT_DONE\)/);
+  assert.doesNotMatch(pending[0]!.nextStep, /issues\/1 /, 'the Dependency of its pile holds it no longer');
+  const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  assert.equal(show.correction?.reasons?.[0]?.code, 'MERGE_CONFLICT');
+  assert.equal(show.previousExecutions.length + (show.execution ? 1 : 0), 1, 'its Repair is not dispatched');
 });
 
 test("the merge of the stack's top pull request by merge-async (the synchronous merge answers 403) delivers the Base and the Stacked Work in one cycle", async t => {

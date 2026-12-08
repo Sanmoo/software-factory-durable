@@ -84,7 +84,7 @@ export type { BranchCleanupResult, OwnPullRequestFacts } from '../code-repositor
 export type { ConversationCommentFact, FeedbackObservation, ReviewCommentFact, ReviewFact } from '../code-repository/index.js';
 import type { Hold, HoldCode } from './rules/admission.js';
 import type { BoundedComments } from './rules/ticket-comments.js';
-import type { BlockerView, DependencyReason, StackBase } from './rules/dependencies.js';
+import type { BlockerView, DependencyReason, StackBase, StackRelease } from './rules/dependencies.js';
 
 /** `dependencyResults`: preflight of repositories accessible only for dependency reads (no issue/relation is created). */
 export type AccessView = {
@@ -1554,6 +1554,8 @@ export type DependencyEvaluation = {
   limitations: string[];
   /** The Base this Work may start stacked over (the conclusion stays `pending`). */
   stackedOn?: StackBase;
+  /** The delivered Base that released this Work, which started stacked over it (the conclusion stays `pending`). */
+  released?: StackRelease;
 };
 export type DependencyState = {
   latest: DependencyEvaluation | null;

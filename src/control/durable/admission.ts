@@ -31,7 +31,7 @@ import {
   type BaseFacts,
   type OwnCycle,
   type OwnCycleFacts,
-  type StackBase,
+  type StackPlace,
   type StackDependencies,
 } from '../rules/dependencies.js';
 import { readyForHumanReview } from '../rules/readiness.js';
@@ -500,11 +500,18 @@ const baseFactsOf = (base: WorkRecord): BaseFacts => {
   return {
     repositoryId: base.repository.repositoryId,
     open: base.result === 'open',
+    delivered: base.result === 'delivered' && Boolean(base.delivery?.merge),
+    branch: base.branch ?? null,
     pullRequest: pull ? { number: pull.number, branch: pull.headRef } : null,
     ready: Boolean(base.readiness && readyForHumanReview(base.readiness)),
     below: stackedBase(base),
   };
 };
+/** The branches, other than the trunk, the Work's Executions started over, oldest first: it started stacked over each. */
+const startedOver = (work: WorkRecord): string[] =>
+  [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])]
+    .map(execution => execution.request.base)
+    .filter(base => base !== work.repository.base);
 /** Whether the Work's last Execution started over another branch than the trunk: it started stacked. */
 function startedStacked(work: WorkRecord): boolean {
   const started = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].at(-1)?.request.base ?? null;
@@ -512,14 +519,19 @@ function startedStacked(work: WorkRecord): boolean {
 }
 
 /**
- * The Base a Work may start stacked over now, or null (the pure `stackBase` over the Work records), in a repository with
- * `stackedPullRequests` on. Before the Work's first start stacked, GitHub must offer native stacks in the repository (`supported`, read
- * only then): without them the Work waits for the merge.
+ * The Base a Work may start stacked over now, or the delivered Base that released it, or null (the pure `stackBase` over the Work records),
+ * in a repository with `stackedPullRequests` on. Before the Work's first start stacked, GitHub must offer native stacks in the repository
+ * (`supported`, read only then): without them the Work waits for the merge.
  */
-export async function stackBaseFor(session: Session, work_id: string, result: StackDependencies, supported: () => Promise<boolean>): Promise<StackBase | null> {
+export async function stackBaseFor(
+  session: Session,
+  work_id: string,
+  result: StackDependencies,
+  supported: () => Promise<boolean>,
+): Promise<StackPlace | null> {
   const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
   if (!work) return null;
-  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work) }, result, supported);
+  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: startedOver(work) }, result, supported);
 }
 /** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
 async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
@@ -532,14 +544,15 @@ async function withOwnWorks(session: Session, blockers: StackDependencies['block
 }
 async function stackOver(
   session: Session,
-  target: { repositoryId: number; started: boolean },
+  target: { repositoryId: number; started: boolean; startedOver: readonly string[] },
   result: StackDependencies,
   supported: () => Promise<boolean>,
-): Promise<StackBase | null> {
+): Promise<StackPlace | null> {
   if (result.conclusion !== 'pending') return null;
   const blockers = await withOwnWorks(session, result.blockers);
   const found = stackBase({ result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) });
-  return found && (target.started || (await supported())) ? found : null;
+  // A release follows a start stacked: native stacks were read before it.
+  return found && ('released' in found || target.started || (await supported())) ? found : null;
 }
 
 /** The last complete evaluation after `evaluation`: itself when complete and conclusive, otherwise the previous one. */

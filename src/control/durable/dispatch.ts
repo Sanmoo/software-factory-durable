@@ -67,7 +67,7 @@ import {
   startBranch,
   type StackDependencies,
   type OwnCycleFacts,
-  type StackBase,
+  type StackPlace,
 } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { readWork, recordEnvironment, recordTicketPresentation, type WorkRecord } from './admission.js';
@@ -627,7 +627,7 @@ export function createDispatcher(deps: {
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
   ownCycles(tickets: string[]): Promise<Record<string, OwnCycleFacts>>;
-  stackBase?(work_id: string, result: StackDependencies): Promise<StackBase | null>;
+  stackBase?(work_id: string, result: StackDependencies): Promise<StackPlace | null>;
   record(work_id: string, evaluation: DependencyEvaluation): Promise<unknown>;
   paused(): Promise<boolean>;
   heldSlots(): Promise<number>;

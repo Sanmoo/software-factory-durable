@@ -727,6 +727,10 @@ registrada, e mostrada no Painel, passa a ser esse Trabalho logo abaixo. Um reba
 Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o rebaseia. A fábrica adota esse
 novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
 o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.
+Depois do merge da Base, o Trabalho empilhado não espera o Done dela, com ou sem PR: a entrega da Base o libera sem
+satisfazer a Dependência ([ADR 0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md)).
+Ela continua pendente em `status` e no Painel, com o próximo passo de mover o Ticket para Done, mas não segura mais os
+Reparos dele. Uma Dependência pendente fora da pilha continua segurando, e um Trabalho que ainda não começou espera o Done.
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
 Quando a Base volta a ficar Pronta com um head que não é ascendente do Trabalho empilhado (o GitHub recusa o merge
 com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara os dois heads (`compare`, leitura de
