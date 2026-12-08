@@ -40,6 +40,7 @@ import {
   readClaudeCodeCredential,
   type ClaudeCodeCredential,
 } from './claude-code.js';
+import { builderMcp, mcpCallsOf, type BuilderMcp } from './builder-mcp.js';
 import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { invocationBudget, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
@@ -248,9 +249,6 @@ export function quotaOf(message: SDKMessage): { resetsAt?: string; overage?: tru
 /** The credential of the role, read from its file and registered as a secret here and with the boot owner before any use. */
 async function registeredCredential(options: Options, invocation: Invocation) {
   if (invocation.handoff !== undefined && !options.onHandoff) throw new Error('WORKER_HANDOFF_UNAVAILABLE');
-  // shortcut: the MCP Profiles are not on this Harness yet (the configuration refuses it); they get their own path here before the
-  // configuration accepts them.
-  if (invocation.mcp !== undefined) throw new Error('WORKER_MCP_UNAVAILABLE');
   const credential = await readClaudeCodeCredential(options.profile.credentialFile);
   options.records.registerSecret(credential.value);
   options.oauth.registerSecret(credential.value);
@@ -329,10 +327,17 @@ function interruption(invocation: Invocation, records: Options['records']) {
 }
 
 /**
- * The Builder's tools for its Host policies, by logical name: the Pi's definitions, executed in the Sandbox, with the Pi's Host rules.
+ * The Builder's tools for its Host policies, by logical name: the Pi's definitions, executed in the Sandbox, with the Pi's Host rules, and
+ * the selected tools of the repository's active MCP Profiles.
  * Once a Question is asked every other call is refused, and once the Builder hands off every call is refused until the results arrive.
  */
-function builderTools(options: Options, invocation: Invocation, signal: AbortSignal, critical: (cause?: InterruptionCause) => void) {
+function builderTools(
+  options: Options,
+  invocation: Invocation,
+  signal: AbortSignal,
+  critical: (cause?: InterruptionCause) => void,
+  mcp: readonly ToolDefinition[],
+) {
   // Set once the Builder stopped at a tool boundary for a boot swap; a call that had not started then is refused without effect. A
   // Builder suspended for review is left alone until its results arrive.
   let yielded = false;
@@ -364,7 +369,9 @@ function builderTools(options: Options, invocation: Invocation, signal: AbortSig
   // before it: here the handoff need not be alone in its batch.
   gate?.batch(1);
   const names = builderToolNames({ ...invocation, handoff: false, ticket: invocation.ticket !== undefined }).filter(name => name in definitions);
-  const tools = names.map(name => afterQuestion(definitions[name]!(), () => asked, ledger, swap));
+  // The tools of the active MCP Profiles follow the same rules as the Builder's own: refused after a Question, at a boot swap and while
+  // suspended for review, and entered in the Host ledger.
+  const tools = [...names.map(name => definitions[name]!()), ...mcp].map(tool => afterQuestion(tool, () => asked, ledger, swap));
   return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked, swap, yielded: () => yielded };
 }
 
@@ -712,8 +719,19 @@ export function harnessQuery(session: {
  * from the last assistant message streamed. Called only after the worker composition synced its start evidence.
  */
 export async function executeSession(options: Options, invocation: Invocation, receipt: OutputReference) {
-  const { profile } = options;
   const credential = await registeredCredential(options, invocation);
+  // The client of the active MCP Profiles, opened for this activation and closed at its end: a resumed session never keeps it.
+  const mcp = await builderMcp(options, invocation, invocation.signal);
+  try {
+    return await activation(options, invocation, receipt, credential, mcp);
+  } finally {
+    await mcp.close();
+  }
+}
+
+/** The activation of a session whose credential is registered, with the tools of its active MCP Profiles (a Builder's only). */
+async function activation(options: Options, invocation: Invocation, receipt: OutputReference, credential: ClaudeCodeCredential, mcp: BuilderMcp) {
+  const { profile } = options;
   const { systemPrompt, prompt } = await factoryPrompts(invocation, profile.systemPrompt);
   const resumed = await sessionToResume(profile, invocation);
   const directories = await privateDirectories(profile.directory);
@@ -724,7 +742,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const usage = usageRecord(profile.directory);
   const observer = createReadObserver({ bash: reviewerBashOffered(invocation) });
   const verdict = lastAssistantText();
-  const allowed = toolsOf(options, invocation, signal, observer, ending.critical);
+  const allowed = toolsOf(options, invocation, signal, observer, ending.critical, mcp.tools);
   const roleTools = { ...allowed, tools: allowed.tools.map(definition => ending.track(definition)) };
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
   const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
@@ -790,7 +808,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { turns } = opened.at(-1)!;
   const ends = outcome(roleTools.asked(), roleTools.yielded(), completedNormally(signal, ended), ending.cause(), failure, turns.quota(), budget.closure());
   const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), resumed.continued);
-  if (invocation.context.role === 'builder') return { ...ends, receipt, sessionFile, sessionTools: roleTools.tools.map(definition => definition.name).sort() };
+  if (invocation.context.role === 'builder') return { ...ends, receipt, sessionFile, ...builderFacts(roleTools.tools, mcp) };
   return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), { file: sessionFile, ...resumed.mode }, observer)), receipt };
 }
 
@@ -812,16 +830,27 @@ async function firstTurn<T extends { turns: { next(): Promise<unknown>; sessionI
   return { ...opened, resumed: { ...resumed, continued: undefined, mode } };
 }
 
-/** The tools of the session's role: the Builder's, or a Reviewer's observed read and its `bash` when offered. */
+/** The tools of the session's role: the Builder's with those of its MCP Profiles, or a Reviewer's observed read and its `bash` when offered. */
 function toolsOf(
   options: Options,
   invocation: Invocation,
   signal: AbortSignal,
   observer: ReturnType<typeof createReadObserver>,
   critical: (cause?: InterruptionCause) => void,
+  mcp: readonly ToolDefinition[],
 ) {
-  if (invocation.context.role === 'builder') return builderTools(options, invocation, signal, critical);
+  if (invocation.context.role === 'builder') return builderTools(options, invocation, signal, critical, mcp);
   return reviewerSessionTools(options, invocation, observer, () => critical());
+}
+
+/**
+ * What a Builder's result tells beside its end, as on the Pi: the tools a continuation is matched against, which leave out those of the MCP
+ * Profiles (activating a Profile does not void a preserved session), and the calls made to each MCP server, whatever the end.
+ */
+function builderFacts(tools: readonly ToolDefinition[], mcp: BuilderMcp) {
+  const mcpCalls = mcpCallsOf(mcp);
+  const sessionTools = tools.map(definition => definition.name).filter(name => !mcp.names.includes(name));
+  return { sessionTools: sessionTools.sort(), ...(mcpCalls && { mcpCalls }) };
 }
 
 /** The session ended by itself, after a turn that succeeded, and no review round interrupted it. */

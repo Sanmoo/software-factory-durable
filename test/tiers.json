@@ -45,6 +45,10 @@
       "slow": true,
       "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). Only the agent process boundary proves the binary never gets a server's address or token: the doubled Harness runs the MCP client and the tools in the test process."
     },
+    "test/workers/claude-code-builder-mcp.test.ts": {
+      "slow": true,
+      "reason": "Runs the real Claude Code binary by import against the scripted API, with a local MCP server double, in each of its 6 tests: 3.1-3.2 s alone (2026-12-08). The Builder's MCP rules without the binary are those of the Pi (builder-mcp-session.test.ts), whose shared code this file exercises on Claude Code."
+    },
     "test/workers/worker-image-process.test.ts": {
       "slow": true,
       "reason": "Two fixed-worker Node spawns (a clean and a secret image). ~4 s alone."

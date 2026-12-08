@@ -1,8 +1,7 @@
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { openMcpTools } from './mcp-client.js';
+import { builderMcp, mcpCallsOf, noMcp } from './builder-mcp.js';
 import { invocationBudget, oauthContextWindow, promptWithinLimits, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
 import { editOffered } from './session-ref.js';
 import {
@@ -18,11 +17,11 @@ import {
   type ToolDefinition,
 } from '#factory-pi';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
-import type { ToolContext, ToolProjection } from '../sandbox/index.js';
+import type { ToolProjection } from '../sandbox/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import { reviewerRead } from './read.js';
 import { builderWrite } from './write.js';
-import { builderBash, copyReceipt } from './bash.js';
+import { builderBash } from './bash.js';
 import { builderEdit } from './edit.js';
 import { bootSwapRefusal, startWorker, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
@@ -136,62 +135,6 @@ function builderClosure(
     // Set only by a critical tool failure, which always ends the session as interrupted.
     ...(cause ? { cause } : {}),
   };
-}
-
-/**
- * The copy of an MCP result: recorded whole in this worker's Records, then written by the Sandbox owner into a new file of the guest
- * through the tool projection (the Records root is the installation's, shared with the owner). The file's guest path and size.
- */
-async function copyMcpResult(options: Options, context: ToolContext, text: string, signal: AbortSignal) {
-  const { phaseId: _phase, ...captureContext } = context;
-  const callId = randomUUID();
-  try {
-    const output = await options.records.openOutput({ ...captureContext, callId });
-    let capture: Awaited<ReturnType<typeof output.finish>>;
-    try {
-      const bytes = Buffer.from(text);
-      for (let offset = 0; offset < bytes.length; offset += 65536) await output.write(bytes.subarray(offset, offset + 65536));
-      capture = await output.finish();
-    } catch (error) {
-      await output.abort().catch(() => {});
-      throw error;
-    }
-    const reply = await options.sandbox.executeTool(
-      context,
-      { name: 'mcp-result', operation: 'copy', capture: { reference: capture.reference, callId, bytes: capture.bytes }, callId: randomUUID() },
-      undefined,
-      signal,
-    );
-    const { path, bytes } = copyReceipt(reply, context.workId, 'factory-mcp');
-    return { path, bytes };
-  } catch {
-    throw new Error('MCP_RESULT_NOT_COPIED');
-  }
-}
-
-const noMcp = { tools: [] as ToolDefinition[], names: [] as string[], calls: undefined as Record<string, number> | undefined, close: async () => {} };
-/** What a Builder result tells of its MCP calls: per server, only when it had MCP Profiles active (undefined is dropped on the IPC). */
-const mcpCallsOf = (mcp: typeof noMcp) => (mcp.calls ? { ...mcp.calls } : undefined);
-/**
- * The tools of the repository's active MCP Profiles for a Builder session, none without them. Their client lives in this process: a source's
- * token is a secret of this worker from the moment it is read, never in the model, the guest or the Records.
- */
-async function builderMcp(options: Options, invocation: Invocation, signal: AbortSignal) {
-  if (!invocation.mcp) return noMcp;
-  if (invocation.context.role !== 'builder') throw new Error('WORKER_POLICY_ROLE_DENIED');
-  const tokens: string[] = [];
-  const mcp = await openMcpTools(
-    invocation.mcp,
-    signal,
-    text => tokens.some(token => text.includes(token)) || options.questions?.containsSecret(text) === true,
-    (text, callSignal) => copyMcpResult(options, invocation.context, text, callSignal),
-  );
-  for (const token of mcp.secrets) {
-    tokens.push(token);
-    options.records.registerSecret(token);
-    options.oauth?.registerSecret(token);
-  }
-  return { tools: mcp.tools, names: mcp.tools.map(tool => tool.name), calls: mcp.calls, close: mcp.close };
 }
 
 const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invocation) ? ['read', 'bash'] : ['read']);
