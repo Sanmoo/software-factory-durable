@@ -569,7 +569,11 @@ test('the reconciliation instructions carry the gate-declaration and findings-tr
   assert.match(duties, /declare EVERY documented Validation gate/);
   assert.match(duties, /fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit/);
   assert.doesNotMatch(duties, /not-adopted|authorization|Question/);
-  assert.match(duties, /never a silent non-adoption/);
+  assert.match(
+    duties,
+    /You decide whether to adopt each finding: a treatment with its justification is recommended, goes to the pull request and does not block/,
+  );
+  assert.doesNotMatch(duties, /never a silent non-adoption/);
   assert.match(
     duties,
     /declare `incorporation` with your handoff: the strategy you used \(rebase or merge\), each conflict you resolved and how, and every human file you changed/,
@@ -1035,7 +1039,7 @@ test('the preservation tips are the distinct required tips nobody waived, at mos
 
 const dutyLines = [
   'Gates: re-run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation (the reconciled content needs its own passed gate; an earlier result never counts).',
-  'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit; a finding you cannot fix: ask_user — never a silent non-adoption.',
+  "Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit. You decide whether to adopt each finding: a treatment with its justification is recommended, goes to the pull request and does not block; you may still ask_user for the operator's opinion on a finding.",
   'Incorporation report: declare `incorporation` with your handoff: the strategy you used (rebase or merge), each conflict you resolved and how, and every human file you changed (empty lists when there were none). The Factory tells it to the developer on the pull request once it publishes your result.',
 ];
 const reconcile = (overrides: Partial<Parameters<typeof reconciliationPrompt>[0]> = {}) =>

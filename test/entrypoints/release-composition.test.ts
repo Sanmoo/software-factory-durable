@@ -82,6 +82,10 @@ test('production composition: the release profile for all three roles, the deriv
   });
   assert.deepEqual(productionProfile.reviewRounds, { max: 4 });
   assert.match(productionProfile.prompts.builder, /treat ONLY the findings the results list/);
+  assert.match(
+    productionProfile.prompts.builder,
+    /You decide whether to adopt each finding: declaring a treatment for each one is recommended, goes to the pull request and does not block the publication/,
+  );
   assert.doesNotMatch(productionProfile.prompts.builder, /call the handoff tool once/, 'the multi-round pack hands off again');
   for (const name of ['prepare', 'start', 'stop', 'observeProposal', 'verifyPreservedSource'] as const)
     assert.equal(typeof ports.sandbox[name], 'function', name);

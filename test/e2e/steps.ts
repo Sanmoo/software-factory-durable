@@ -49,6 +49,8 @@ export const terms = {
   // The factory's Question on the Ticket (its marker first) that names the reason it stopped and offers both answers.
   'Pergunta da fábrica sobre': (comment: string, reason: string) =>
     /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment) && comment.includes(reason) && / continue\n/.test(comment) && / end\n/.test(comment),
+  // Any Question of the factory on the Ticket (its marker first), whatever its reason.
+  'Pergunta da fábrica': (comment: string) => /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment),
   // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
   ignorada: (question: QuestionView) => question.ignored.length > 0,
   // `factory show` lists, on an Execution of the Work, the finding with what the Builder declared about it.
@@ -906,7 +908,7 @@ Then('a CLI mostra o achado {string} sem tratamento declarado', function (this: 
 });
 Then('o Ticket não recebe Pergunta da fábrica', async function (this: FactoryWorld) {
   await this.fullCycle();
-  const questions = (await this.ticketComments()).filter(comment => comment.startsWith('<!-- software-factory:question:'));
+  const questions = (await this.ticketComments()).filter(comment => terms['Pergunta da fábrica'](comment));
   assert.deepEqual(questions, [], 'o Ticket recebeu uma Pergunta da fábrica');
 });
 Then('a CLI mostra a resposta como ignorada', function (this: FactoryWorld) {
