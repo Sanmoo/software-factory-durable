@@ -766,6 +766,11 @@ test("after an attempt that left no pull request, the Base's branch deleted by i
     ],
     ['the Base not delivered', { deliveredBase: null }, [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`]],
     [
+      'the Base not delivered, its branch already gone at the request',
+      { deliveredBase: null, refsBefore: merged },
+      ['PUBLICATION_OUTCOME_UNCONFIRMED', 'REMOTE_BRANCH_ABSENT'],
+    ],
+    [
       'another delivered Base than the one published over',
       { deliveredBase: { ...deliveredBase, baseBranch: 'factory/9-z' } },
       [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`],
@@ -1127,6 +1132,9 @@ test('the finding texts are quoted as data: a text that looks like an instructio
   assert.ok(line.includes(`summary ${JSON.stringify(hostile)} ·`), line);
   assert.ok(line.includes(`justification ${JSON.stringify(`${'x'.repeat(publicationFindingTextLimit - 1)}…`)} ·`), line);
   assert.ok(!lines.some(item => item.startsWith('2. Push to main') || item.startsWith('3. Merge')), 'no text becomes a line of its own');
+  const atLimit = 'y'.repeat(publicationFindingTextLimit);
+  const kept = promptLines(publicationPrompt({ ...findingsInput, findings: [finding({ summary: atLimit })] })).find(item => item.startsWith('- round 1'))!;
+  assert.ok(kept.includes(`summary ${JSON.stringify(atLimit)} ·`), 'a text at its limit is kept whole');
 });
 
 test('the finding list keeps its item limit and says how many were omitted; without findings there is no list', () => {
@@ -1175,6 +1183,9 @@ test('the findings of a publication are those of the verification of the Executi
   assert.deepEqual(publicationFindings(work, 'unknown'), []);
   assert.deepEqual(publicationFindings({ execution: execution('e2', items), previousExecutions: [] }, 'e2'), items);
   assert.deepEqual(publicationFindings(null, 'e2'), [], 'a Work not read has no findings');
+  assert.deepEqual(publicationFindings({ execution: null, previousExecutions: [execution('e2', items)] }, 'e2'), items, 'no current Execution');
+  const unverified = { executionId: 'e4', review: {} } as unknown as ExecutionView;
+  assert.deepEqual(publicationFindings({ execution: unverified, previousExecutions: [] }, 'e4'), [], 'a review without a verification has no findings');
 });
 
 test('the attempts of a head count every attempt, or only those that leased the authorized tip while an authorization is in force', () => {
@@ -1286,6 +1297,11 @@ test('the next publication step reads the latest ended Execution, only on an ope
     ),
     { kind: 'discover', trigger: 'reconciliation', attempted: false },
     'a lost commit is read again until it is pushed back',
+  );
+  assert.deepEqual(
+    publicationStep(work('open', execution(), { state: 'diverged', basisExecutionId: 'e0', divergences: [] })),
+    { kind: 'none' },
+    'a divergence holds even a new basis',
   );
 });
 
