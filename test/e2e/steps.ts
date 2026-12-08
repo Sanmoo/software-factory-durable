@@ -20,8 +20,11 @@ type TriageRequestShown = NonNullable<Awaited<ReturnType<FactoryWorld['triageReq
 /** A finding of an Execution of the Work with its treatment, as `factory show` lists it. */
 type ShownTreatment = Awaited<ReturnType<FactoryWorld['show']>>['chain']['executions'][number]['treatments'][number];
 
+/** A text as the Painel writes it in its HTML. */
+const escaped = (text: string) => text.replace(/[&<>"']/g, character => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot', "'": '#39' }[character]};`);
+
 /**
- * How each term reads: one condition per term, over a Work of `factory list`, a finding of `factory show`, a Triage request of `factory triage`
+ * How each term reads: one condition per term, over a Work of `factory list`, a finding of `factory show`, a page of the Painel, a Triage request of `factory triage`
  * or a comment on the Ticket.
  */
 export const terms = {
@@ -101,6 +104,9 @@ export const terms = {
   // factory's comments answers 403: access denied).
   'Reivindicação não publicada': (work: ListedWork) => work.unpublishedClaim?.owner === 'operator' && work.unpublishedClaim.code === 'GITHUB_ACCESS_DENIED',
   // The same on the Painel, on the list of Works or on the page of the Work.
+  // The page of the Work lists, among the findings of an Execution, the finding with its mark and the Builder's justification.
+  'achado não adotado no Painel, com a justificativa': (page: string, finding: string, justification: string) =>
+    page.split('<li>').some(item => item.replace(/\s+/g, ' ').includes(`<b>não adotado</b> · ${escaped(finding)} · justificativa: ${escaped(justification)}`)),
   'Reivindicação não publicada no Painel': (page: string) => page.includes('Reivindicação não publicada <b>GITHUB_ACCESS_DENIED</b> · dono <b>operador</b>'),
   // Any Notice of the factory on the Ticket (its marker first).
   'Aviso da fábrica': (comment: string) => /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment),
@@ -468,6 +474,9 @@ When('os Revisores não apontam achados', function (this: FactoryWorld) {
 });
 When('o Builder publica a proposta num PR rascunho', function (this: FactoryWorld) {
   return builderPublishes(this);
+});
+When('o Builder publica a proposta num PR rascunho, com os Achados dos Revisores', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { findings: true });
 });
 When('o Builder pergunta {string} e para', function (this: FactoryWorld, question: string) {
   return builderAsks(question)(this);
@@ -1183,6 +1192,11 @@ Then('o Painel mostra que o Trabalho aguarda a quota do Harness', function (this
   if (!opened.has(this)) opened.set(this, { path: '/', credential: true });
   return onPage(this, 'o Painel não mostra a quota do Harness na Espera do Trabalho', page =>
     /· Espera <b>quota do Harness até [^<]+<\/b>/.test(row(page) ?? '') ? true : undefined,
+  );
+});
+Then('o Painel mostra o achado {string} não adotado, com a justificativa {string}', function (this: FactoryWorld, finding: string, justification: string) {
+  return onPage(this, `a página do Trabalho não mostra o achado "${finding}" não adotado, com a justificativa "${justification}"`, page =>
+    terms['achado não adotado no Painel, com a justificativa'](page, finding, justification) ? true : undefined,
   );
 });
 Then('o Painel mostra a Pergunta {string}', function (this: FactoryWorld, question: string) {

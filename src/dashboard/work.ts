@@ -54,6 +54,32 @@ function gates(execution: Execution): Html | null {
   </p>`;
 }
 
+/** The marks of a treatment, as the publication request gives them to the description of the pull request. */
+const treatmentMarks = { fixed: 'corrigido', 'not-adopted': 'não adotado', missing: 'sem tratamento declarado' } as const;
+/** A detail the verification recorded before it existed. */
+const unknownDetail = 'desconhecido';
+
+function finding(item: Execution['treatments'][number]): Html {
+  const unknown = (detail: (typeof item.unknown)[number]) => item.unknown.includes(detail);
+  const justification = unknown('justification') ? unknownDetail : item.justification;
+  const divergences = unknown('divergences') ? unknownDetail : item.divergences?.join(', ');
+  return html`<li>
+    rodada ${item.round} · ${item.role} · <code>${item.findingId}</code> · base ${item.basis ?? unknownDetail} · <b>${treatmentMarks[item.outcome]}</b> ·
+    ${item.summary ?? `resumo ${unknownDetail}`}${justification === null ? null : html` · justificativa: ${justification}`}${
+      divergences ? html` · divergências: ${divergences}` : null
+    }
+  </li>`;
+}
+
+/** The findings of the Execution's verification and what the Builder declared about each, for the human review; nothing without findings. */
+function findings(execution: Execution): Html | null {
+  if (!execution.treatments.length) return null;
+  return html`<p>Achados dos Revisores:</p>
+    <ul>
+      ${execution.treatments.map(finding)}
+    </ul>`;
+}
+
 function entry(base: string, execution: Execution, usage: WorkUsage | undefined, logs: LogsView | undefined): Html {
   const captures = logs?.captures.filter(capture => capture.executionId === execution.executionId) ?? [];
   return html`<li>
@@ -64,7 +90,7 @@ function entry(base: string, execution: Execution, usage: WorkUsage | undefined,
         <span class="chip">${execution.state}</span> resultado ${execution.outcome ?? '—'} · duração ${duration(execution)} · tokens ${tokens(execution, usage)}
         · boot ${boot(execution, usage)}
       </p>
-      ${reviews(execution)} ${gates(execution)}
+      ${reviews(execution)} ${gates(execution)} ${findings(execution)}
       <p>
         ${captures.map(
           capture =>
@@ -120,6 +146,7 @@ const placed = new Set([
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
   ...['round', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
   ...['id', 'outcome', 'reason'].map(path => `${executionPath}gates.*.${path}`),
+  `${executionPath}treatments`,
   ...['questionId', 'state', 'publication.state', 'publication.comment.url', 'content.question'].map(path => `questions.*.${path}`),
   ...['history', 'previousExecutions', 'questions', 'nextSteps'].map(path => `omitted.${path}`),
 ]);

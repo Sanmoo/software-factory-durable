@@ -22,6 +22,7 @@ const execution = (executionId: string, extra: object) => ({
   duration: 'measured',
   verification: null,
   gates: null,
+  treatments: [],
   recoveries: 0,
   reviews: [],
   ...extra,
@@ -65,6 +66,41 @@ const show = {
     executions: [
       execution('e-1', {
         verification: 'verified',
+        treatments: [
+          {
+            round: 1,
+            role: 'standards',
+            findingId: 'S1',
+            outcome: 'not-adopted',
+            basis: 'heuristic',
+            summary: 'O título da página é longo',
+            justification: 'O título repete o do Ticket',
+            divergences: [],
+            unknown: [],
+          },
+          {
+            round: 1,
+            role: 'spec',
+            findingId: 'R1',
+            outcome: 'fixed',
+            basis: 'requirement',
+            summary: 'A página não cita o Ticket',
+            justification: 'Cita agora.',
+            divergences: ['fix-not-reviewed', 'authorization-not-correlated'],
+            unknown: [],
+          },
+          {
+            round: 1,
+            role: 'spec',
+            findingId: 'R2',
+            outcome: 'missing',
+            basis: 'rule',
+            summary: 'Falta um teste <b>',
+            justification: null,
+            divergences: [],
+            unknown: [],
+          },
+        ],
         gates: [
           { id: 'test', outcome: 'passed', reason: null },
           { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
@@ -253,6 +289,48 @@ test('each verified Execution shows its declared gates with result and reason, o
   assert.ok(undeclared.includes('nenhum gate declarado'), 'the absence of declared gates is visible');
 });
 
+test('each Execution lists the findings of its verification with their treatment marks, justification and divergences', async () => {
+  const { text } = await rendered('/works/w-1', { show });
+  const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
+  const items = first
+    .split('<li>')
+    .slice(1)
+    .map(item => item.replace(/\s+/g, ' '));
+  assert.ok(first.includes('Achados dos Revisores'), first);
+  assert.match(
+    items[0]!,
+    /rodada 1 · standards · <code>S1<\/code> · base heuristic · <b>não adotado<\/b> · O título da página é longo · justificativa: O título repete o do Ticket\s*<\/li>/,
+  );
+  assert.match(
+    items[1]!,
+    /rodada 1 · spec · <code>R1<\/code> · base requirement · <b>corrigido<\/b> · A página não cita o Ticket · justificativa: Cita agora\. · divergências: fix-not-reviewed, authorization-not-correlated\s*<\/li>/,
+  );
+  assert.match(items[2]!, /rodada 1 · spec · <code>R2<\/code> · base rule · <b>sem tratamento declarado<\/b> · Falta um teste &lt;b&gt;\s*<\/li>/);
+  assert.ok(!second.includes('Achados dos Revisores'), 'an Execution without findings has no list');
+  assert.doesNotMatch(text, /executions\.\d+\.treatments/, 'the findings are in their designed place, not in the full data');
+});
+
+test('a finding recorded before its details existed shows them as unknown', async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const legacy = {
+    round: 2,
+    role: 'spec',
+    findingId: 'R1',
+    outcome: 'missing',
+    basis: null,
+    summary: null,
+    justification: null,
+    divergences: null,
+    unknown: ['basis', 'summary', 'justification', 'divergences'],
+  };
+  const old = { ...work, chain: { ...work.chain, executions: [execution('e-1', { verification: 'verified', gates: [], treatments: [legacy] })] } };
+  const { text } = await rendered('/works/w-1', { show: old });
+  assert.match(
+    text.replace(/\s+/g, ' '),
+    /rodada 2 · spec · <code>R1<\/code> · base desconhecido · <b>sem tratamento declarado<\/b> · resumo desconhecido · justificativa: desconhecido · divergências: desconhecido\s*<\/li>/,
+  );
+});
+
 test('without usage the tokens and the boot time are unavailable, never zero', async () => {
   const { text } = await rendered('/works/w-1', { show });
   const first = text.split('Execução <b>')[1]!;
@@ -299,6 +377,10 @@ test('no text of the show view reaches the page unescaped', async () => {
 test('every field of the show view appears on the page, except the Work history that is its own screen', async () => {
   const { view, markers } = markedView(show);
   const { text } = await rendered('/works/w-1', { show: { ...view, kind: 'work' } });
-  const missing = [...markers].filter(([marker, path]) => path !== 'kind' && !path.startsWith('work.history.') && !text.includes(marker));
+  // A treatment's outcome is a closed vocabulary the page shows as its mark ("corrigido", "não adotado", "sem tratamento declarado").
+  const translated = /^chain\.executions\.\d+\.treatments\.\d+\.outcome$/;
+  const missing = [...markers].filter(
+    ([marker, path]) => path !== 'kind' && !path.startsWith('work.history.') && !translated.test(path) && !text.includes(marker),
+  );
   assert.deepEqual(missing, []);
 });
