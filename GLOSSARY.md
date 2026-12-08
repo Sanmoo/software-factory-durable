@@ -72,6 +72,10 @@ Registro que a fábrica publica no Ticket ao assumir um Work, dizendo que ela tr
 **Incorporation report** (Relato de incorporação):
 Comentário que a fábrica publica no PR do Work, ou no Ticket quando ainda não há PR, quando incorpora sozinha uma mudança humana feita na branch do Work: os commits humanos incorporados, a ponta publicada, a estratégia usada e os conflitos que ela resolveu. Sai uma vez por incorporação. Não é um Aviso, porque o Work não para, nem uma Pergunta, porque não espera resposta.
 
+**Visual evidence** (Evidência visual):
+Imagem ou vídeo que o Builder produz para mostrar o comportamento da sua Proposta e que a fábrica publica no PR do Work. Não é uma Validação: não impede a publicação.
+_Avoid_: evidência (sozinha), anexo
+
 **Admission refusal** (Recusa de admissão):
 A fábrica não admite um Ticket com a label de admissão enquanto um PR que não é dela o fecha por uma palavra de fechamento ou o vincula em Development e não foi abandonado (fechado sem merge; reaberto, volta a contar). Um PR que só cita o Ticket não recusa a admissão, em nenhum estado, porque a citação fica na timeline para sempre. Um PR mergeado que fecha ou vincula o Ticket continua recusando: o que fazer é decisão de uma pessoa. Também não admite um Ticket com sub-issues, abertas ou fechadas: a fábrica trabalha nas sub-issues, nunca na issue mãe, e um Work aberto cujo Ticket ganha sub-issues é cancelado como na retirada da label. A recusa é dita no Ticket por um Aviso e aparece em `status`, com o código e o próximo passo, enquanto durar; uma leitura incompleta das associações ou das sub-issues não admite nada e não é uma recusa dita.
 
