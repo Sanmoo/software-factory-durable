@@ -238,6 +238,8 @@ test('the expectation is the recorded one (linked head, the attempt lease or the
     required: [],
     waived: [],
   });
+  const withoutTip = publication({ reconciliation: { ...authorized.reconciliation!, authorizedRemote: '' } });
+  assert.equal(knownRemote(withoutTip, false, true).authorized, null, 'a reconciliation in force without a tip to lease authorizes nothing');
   const prompt = publicationPrompt({
     reason: 'PUBLISH_ONLY_SESSION',
     executionId: 'x',

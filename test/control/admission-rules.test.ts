@@ -90,6 +90,18 @@ test('a Ticket with sub-issues, open or closed, is not admitted; one whose sub-i
   assert.deepEqual(codes(0), []);
 });
 
+test('a hold for sub-issues tells what lifts it; one for unread sub-issues tells that nothing is concluded', () => {
+  const steps = (subIssues: number | null) => {
+    const result = evaluateEntry({ configuredLabel: 'ready-for-agent', listed, facts: observed({ subIssues }) });
+    return result.authorized ? [] : result.holds.map(hold => hold.nextStep);
+  };
+  assert.deepEqual(steps(1), [
+    'The Software Factory works on the sub-issues of an issue, never on the issue itself: put the admission label on the sub-issues to be worked on ' +
+      'and take it off this issue. While a sub-issue stays linked, open or closed, the issue is not admitted; with every one unlinked, it is admitted again.',
+  ]);
+  assert.deepEqual(steps(null), ['The sub-issues of the Ticket could not be read; this does not prove there are none. Polling reads them again.']);
+});
+
 test('a refusal for sub-issues is told on the Ticket: the Factory works on the sub-issues, not on it', () => {
   const result = evaluateEntry({ configuredLabel: 'ready-for-agent', listed, facts: observed({ subIssues: 2 }) });
   assert.equal(result.authorized, false);

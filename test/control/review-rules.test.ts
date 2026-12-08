@@ -584,6 +584,23 @@ test('the delivered results carry each opinion, at most ten failed reads, and a 
   );
 });
 
+test("a reviewer's failure is delivered with the refused launch's code and what the operator does about it", () => {
+  const prompt = deliveryPrompt({
+    round: 1,
+    conclusion: 'incomplete',
+    applicability: 'unknown',
+    reasons: [],
+    reviewers: {
+      standards: { opinion: null, failure: { code: 'REVIEWER_LAUNCH_REFUSED', launch: { code: 'HARNESS_NOT_LOGGED_IN' }, nextStep: 'Log in again.' } },
+      spec: { opinion: null, failure: { code: 'REVIEWER_UNAVAILABLE' } },
+    },
+  });
+  assert.deepEqual(JSON.parse(prompt.slice(prompt.indexOf('['))), [
+    { role: 'standards', conclusion: 'failure', code: 'REVIEWER_LAUNCH_REFUSED', launch: 'HARNESS_NOT_LOGGED_IN', nextStep: 'Log in again.', findings: [] },
+    { role: 'spec', conclusion: 'failure', code: 'REVIEWER_UNAVAILABLE', findings: [] },
+  ]);
+});
+
 test('the multi-round delivery tells the Builder exactly how to hand off again', () => {
   const prompt = deliveryPrompt({
     round: 2,

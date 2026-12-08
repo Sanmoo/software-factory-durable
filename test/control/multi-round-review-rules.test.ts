@@ -256,6 +256,21 @@ test('a fix is only reviewed by a different-content round AFTER its treatment wa
     exempt(4, 'unchanged', 2, { closing: true }),
   ]);
   assert.deepEqual(result.treatments[0]!.divergences, []);
+  // A finding raised on content its round did not capture: no review can prove a change of it.
+  const uncaptured = round(1, { findings: { spec: ['S1'] } });
+  result = verify([
+    { ...uncaptured, handoff: { ...uncaptured.handoff, summary: null } },
+    exempt(2, 'unchanged', 1, { declarations: { treatments: [fix], gates: [gate('docs', 'passed')] } }),
+    round(3, { content: '8' }),
+    exempt(4, 'unchanged', 2, { closing: true }),
+  ]);
+  assert.deepEqual(result.treatments[0]!.divergences, ['fix-not-reviewed']);
+});
+
+test('only the findings of review rounds are owed a treatment; an exemption round reviews nothing', () => {
+  const exemption = exempt(2, 'unchanged', 1, { closing: true, declarations: { gates: [gate('docs', 'passed')] } });
+  const result = verify([round(1), { ...exemption, reviewers: round(2, { findings: { spec: ['S9'] } }).reviewers }]);
+  assert.deepEqual(result.treatments, []);
 });
 
 test('a fix declared and reviewed by the SAME capture is reviewed after the declaration; a later restatement does not move it', () => {
