@@ -7,7 +7,7 @@ Status: aceita (spec de #652, 2026-12-07; implementada em #662).
 **Decisão.** A entrega da Base libera o Trabalho que já começou empilhado, sem satisfazer a Dependência, como espelho de "empilhar não satisfaz a Dependência".
 
 - Um Trabalho com uma Execução que começou sobre a branch de uma Base que agora está Delivered (merge confirmado) não é segurado pelas Dependências pendentes dessa pilha: a Base e os Trabalhos abaixo dela. Elas continuam pendentes (`OWN_TICKET_NOT_DONE`) e visíveis em `status` e no Painel, com o próximo passo de mover o Ticket para Done, mas não geram `DEPENDENCY_PENDING` para ele.
-- Uma Dependência pendente fora da pilha (por exemplo, um bloqueio ligado depois do início) continua gerando `DEPENDENCY_PENDING`.
+- Uma Dependência pendente fora da pilha (por exemplo, uma Dependência ligada depois do início) continua gerando `DEPENDENCY_PENDING`.
 - Um Trabalho que ainda não começou segue a ADR 0011 sem mudança: espera o Done.
 - Vale com ou sem PR do Trabalho. Uma Base entregue implica tudo abaixo dela entregue, então não há "subir um nível".
 
