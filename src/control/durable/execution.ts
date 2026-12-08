@@ -4,7 +4,8 @@ import { defineDocFamily } from '@earendil-works/pi-durable';
 import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { freeCorrection, observationDriven } from '../rules/repair.js';
+import { discoveryAhead, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
+import { leftStack } from '../rules/base-merge.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 import {
   chargeDecision,
@@ -154,6 +155,11 @@ const history = (
   executionId: string,
   detail?: string,
 ) => work.history.push({ at: new Date().toISOString(), event, origin: 'controller-dispatch', executionId, ...(detail ? { detail } : {}) });
+/** The first Execution over the trunk after Executions over a Base's branch: the Work left its stack (its Base was delivered). */
+function noteStackLeft(work: WorkRecord, base: string, executionId: string) {
+  const left = leftStack(work.previousExecutions ?? [], base, work.repository.base);
+  if (left) history(work, 'stack-left', executionId, `${left}->${base}`);
+}
 /** An ended Execution whose own boot ceased and whose Slot was released no longer blocks a NEW Execution (e.g. after an answer). */
 export const activeExecution = (execution: ExecutionView | null) =>
   execution !== null && execution.state !== 'released' && !(execution.state === 'ended' && !execution.slot.held);
@@ -275,8 +281,8 @@ export async function admitExecution(
         !asked ||
         asked.correctionId !== correction.correctionId ||
         JSON.stringify(asked.reasons) !== JSON.stringify(correction.reasons ?? []) ||
-        publication?.state !== 'published' ||
-        input.resume.previousExecutionId !== publication.basisExecutionId ||
+        !repairablePublication(publication, asked.reasons) ||
+        input.resume.previousExecutionId !== publication!.basisExecutionId ||
         input.resume.questionId !== null ||
         !sameScope
       )
@@ -339,7 +345,7 @@ export async function admitExecution(
         reasons.push('RESUME_BASIS_CHANGED');
     }
     // A publication activation started earlier and its effects are not discovered yet: nothing else runs before the discovery (spec §9.1).
-    if (work.publication?.state === 'awaiting-discovery') reasons.push('PUBLICATION_DISCOVERY_PENDING');
+    if (discoveryAhead(work.publication, input.request.repair)) reasons.push('PUBLICATION_DISCOVERY_PENDING');
     if (input.request.publication && input.resume?.reason !== 'PUBLICATION_REQUESTED') reasons.push('RESUME_BASIS_CHANGED');
     if (reasons.length || !chosen) return { kind: 'refused' as const, reasons: [...new Set(reasons)] };
     const now = new Date().toISOString();
@@ -418,6 +424,7 @@ export async function admitExecution(
     };
     chosen.occupancy.held[executionId] = input.work_id;
     if (work.execution) work.previousExecutions = [...(work.previousExecutions ?? []), work.execution];
+    noteStackLeft(work, input.request.base, executionId);
     work.execution = execution;
     work.branch = input.request.branch;
     work.queue = { ...work.queue, pending: false };

@@ -233,8 +233,9 @@ import {
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairHumanTip, repairSection, repairTriggers, observationDriven, updateTarget } from '../rules/repair.js';
-import { baseHeadOf, observeRepair, recordRepairRevalidation } from './repair.js';
+import { fingerprint, queueOrder, repairHumanTip, repairSection, repairTriggers, observationDriven, ontoTrunkOnly, updateTarget } from '../rules/repair.js';
+import { baseHeadOf, executionsOf, observeRepair, recordRepairRevalidation } from './repair.js';
+import { baseMergedReason, deliveredBaseOf } from '../rules/base-merge.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
@@ -1875,11 +1876,29 @@ export function createDispatcher(deps: {
   const attributedPublications = () => attributed(deps.access.github, 'publication', reconcilePublications);
   /** Per Work: a Work whose discoveries keep ending the same waits for a person or an external event, and is read less and less often. */
   const discoverySpacing = readSpacing();
+  /**
+   * Whether the Work's verified content, never published and without its own pull request, targets the branch of a delivered Base: nothing
+   * is discovered nor requested against that branch; the Repair onto the trunk takes the publication's place. A publication already
+   * attempted is discovered as before.
+   */
+  const ontoTrunkDue = (work: WorkRecord, listing: readonly WorkRecord[]) =>
+    baseMergedReason({ ...work, executions: executionsOf(work) }, listing, '') !== null;
+  const overDeliveredBase = (work: WorkRecord, listing: readonly WorkRecord[]) => {
+    const due = ontoTrunkDue(work, listing);
+    if (due) observe(work.work_id, 'publication-base-delivered', [work.publication!.base]);
+    return due;
+  };
   /** Whether the Work's own publication is read in this pass (an explicit reevaluation is never held back); a Work with nothing to
    * discover forgets its spacing. */
-  const discoveryDue = (work: WorkRecord, step: ReturnType<typeof publicationStep>): step is Extract<typeof step, { kind: 'discover' }> => {
+  const discoveryDue = (
+    work: WorkRecord,
+    step: ReturnType<typeof publicationStep>,
+    listing: readonly WorkRecord[],
+  ): step is Extract<typeof step, { kind: 'discover' }> => {
     if (step.kind === 'none') discoverySpacing.forget(work.work_id);
-    return step.kind === 'discover' && discoverySpacing.due(work.work_id, work.publication?.reevaluation?.state === 'pending');
+    return (
+      step.kind === 'discover' && !overDeliveredBase(work, listing) && discoverySpacing.due(work.work_id, work.publication?.reevaluation?.state === 'pending')
+    );
   };
   const spaceDiscovery = (work_id: string, decision: { outcome: string; reasons: readonly string[] }) =>
     discoverySpacing.read(work_id, `${decision.outcome}:${decision.reasons.join(',')}`);
@@ -2158,7 +2177,7 @@ export function createDispatcher(deps: {
       const attempted = publicationAttempted({ publication: evaluated });
       step = { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
     }
-    if (!discoveryDue(listed, step)) return false;
+    if (!discoveryDue(listed, step, listing)) return false;
     const work = await readWork(session, listed.work_id);
     const publication = work?.publication;
     if (!work || !publication?.verified || running.has(work.work_id)) return false;
@@ -2518,13 +2537,22 @@ export function createDispatcher(deps: {
       if (stop?.cessationConfirmed) await noteBootEnd(lost ? 'loss' : 'end');
     };
     /**
+     * The live basis evaluated for its publication in this boot, unless the Base the Execution started over was delivered meanwhile: then
+     * nothing is published over that Base's branch, and after the boot the Work is rebased onto the trunk.
+     */
+    const liveBasis = async () => {
+      if (!deliveredBaseOf(execution.request.base, work.repository, await deps.readWorks())) return evaluateLivePublication(session, work.work_id, executionId);
+      observe(work.work_id, 'publication-base-delivered', [execution.request.base]);
+      return 'stale' as const;
+    };
+    /**
      * v2 ticket 06 (Operator decision 1A): the publication of a LIVE basis in the boot that verified it. Evaluate the basis, discover the
      * own publication with Control's read of `origin`, and when nothing is published request it from a publish-only Builder activation of
      * THIS Execution (own invocation, the one leased push, `gh` for the draft pull request). Its effects are never assumed: the ordinary
      * discovery after cessation links the pull request only at exactly the verified head.
      */
     const publishInBoot = async (checkoutPath: string) => {
-      const evaluated = await evaluateLivePublication(session, work.work_id, executionId);
+      const evaluated = await liveBasis();
       if (evaluated === 'stale' || evaluated.state !== 'awaiting-discovery' || !evaluated.verified) {
         observe(work.work_id, 'publication-evaluated', evaluated === 'stale' ? ['STALE'] : evaluated.reasons);
         return;
@@ -4261,6 +4289,49 @@ export function createDispatcher(deps: {
       },
     };
   }
+  /**
+   * Never a publication activation against the branch of a delivered Base: until the Repair onto the trunk is opened (it takes the
+   * requested publication's place), the Work waits with `BASE_DELIVERED`.
+   */
+  const publicationOverDeliveredBase = (work: WorkRecord, listing: readonly WorkRecord[]): string[] =>
+    !work.correction && ontoTrunkDue(work, listing) ? ['BASE_DELIVERED'] : [];
+  /** The fresh revalidation of an open correction before its admission: without an own pull request to read for a Repair onto the trunk. */
+  const revalidate = (work: WorkRecord, continuation: boolean) =>
+    ontoTrunkOnly(work.correction?.reasons) ? revalidateOntoTrunk(work) : revalidateRepair(work, continuation);
+  /**
+   * The revalidation of a Repair onto the trunk: there is no own pull request to read, so the repair observation decides again from the
+   * Works' records (the delivery of the Base is final). It goes onto the Base's merge commit, the base tip its reason recorded.
+   */
+  async function revalidateOntoTrunk(work: WorkRecord): Promise<Awaited<ReturnType<typeof revalidateRepair>>> {
+    const observed = await observeRepair(
+      session,
+      work.work_id,
+      () => deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase()),
+      await deps.readWorks(),
+    );
+    const fresh = await readWork(session, work.work_id);
+    const correction = fresh?.correction ?? null;
+    if (
+      !fresh?.publication ||
+      !correction ||
+      correction.correctionId !== work.correction?.correctionId ||
+      correction.consumed ||
+      !ontoTrunkOnly(correction.reasons)
+    )
+      return { kind: 'repair-withdrawn', reasons: [observed.outcome, ...observed.reasons] };
+    const reasons = correction.reasons!;
+    await recordRepairRevalidation(
+      session,
+      fresh.work_id,
+      correction.correctionId,
+      reasons.map(item => `${item.code}:${item.subject ?? ''}@${item.headSha}`).join(','),
+    );
+    return {
+      kind: 'repair',
+      basisExecutionId: fresh.publication.basisExecutionId,
+      request: { correctionId: correction.correctionId, reasons: structuredClone(reasons), headSha: reasons[0]!.headSha, baseTip: null },
+    };
+  }
   const reservedIn = (tried: ReadonlySet<string>) => [...tried].filter(id => running.has(id)).length;
   const dispatcher = {
     view: () => ({ running: running.size, last }),
@@ -4372,6 +4443,7 @@ export function createDispatcher(deps: {
       work_id: work.work_id,
       blockers: dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: deps.currentAttempt(work) }).concat(
         deps.runBlockers?.(work, works) ?? [],
+        publicationOverDeliveredBase(work, works),
       ),
     }));
     // Ticket 22: a repair whose fresh revalidation cannot conclude (read failed, not configured, stale) or that was withdrawn is skipped for
@@ -4403,7 +4475,7 @@ export function createDispatcher(deps: {
       }
       // Ticket 22 (spec §10 step 2): immediately before admission, the requirements and reasons are read AGAIN (fresh complete read of the
       // own PR); reasons that disappeared are dropped and a correction left without any is withdrawn without charge.
-      const result = await revalidateRepair(candidate, continuation);
+      const result = await revalidate(candidate, continuation);
       if (result.kind === 'repair') {
         work = candidate;
         revalidated = result;

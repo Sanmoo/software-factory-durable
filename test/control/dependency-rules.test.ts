@@ -475,6 +475,17 @@ test('an Execution starts over the branch its pull request targets only once on 
   for (const dependencies of [undefined, null, { latest: null }]) assert.equal(startBranch({ repository, dependencies }), 'main', String(dependencies));
 });
 
+test('once the delivery of its Base released it, an Execution of the Work starts over the trunk, never over the deleted branch of that Base', () => {
+  const repository = { base: 'main' };
+  const latest = { released: { work_id: 'w-299', label: '#299', url: url(299), tickets: [key(299)] } };
+  assert.equal(startBranch({ repository, publication: { base: 'factory/299-base' }, dependencies: { latest } }), 'main', 'without a pull request');
+  assert.equal(
+    startBranch({ repository, stack: { base: 'w-299' }, publication: { base: 'factory/299-base' }, dependencies: { latest } }),
+    'main',
+    'with its pull request still on the Base in the record',
+  );
+});
+
 test('once a Work started stacked, the Base back to draft or not ready keeps it stacked', () => {
   assert.equal(stacking({ bases: { 'w-299': { ...ready, ready: false } }, started: true })?.work_id, 'w-299');
 });

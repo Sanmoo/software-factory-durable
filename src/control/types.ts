@@ -1567,11 +1567,17 @@ export type Selection = { next: string | null; skipped: { work_id: string; reaso
  * pending/unknown/optional/old result, a base advancing, an operational cause or a base rule that needs the operator.
  */
 export type RepairReason = {
-  /** `BASE_UPDATE_REQUIRED`: a Stacked Work's Base is ready at a head that is not an ancestor of the Work's (subject: the Base's branch). */
-  code: 'MERGE_CONFLICT' | 'REQUIRED_CHECK_FAILED' | 'STRICT_UPDATE_REQUIRED' | 'BASE_UPDATE_REQUIRED' | HumanFeedbackCode;
+  /**
+   * `BASE_UPDATE_REQUIRED`: a Stacked Work's Base is ready at a head that is not an ancestor of the Work's (subject: the Base's branch).
+   * `BASE_MERGED`: the Base a Work without its own pull request is published over was Delivered (subject: the trunk; base tip: the Base's
+   * merge commit).
+   */
+  code: 'MERGE_CONFLICT' | 'REQUIRED_CHECK_FAILED' | 'STRICT_UPDATE_REQUIRED' | 'BASE_UPDATE_REQUIRED' | 'BASE_MERGED' | HumanFeedbackCode;
   subject: string | null;
   headSha: string;
   baseTip: string | null;
+  /** `BASE_MERGED`: the commit the Work's own commits sit on, so that only they are replayed onto the trunk. */
+  upstream?: string;
   observedAt: string;
   evidence: string[];
   /** Ticket 23: the human request this reason carries (identity, origin, version and content), for human codes only. */
@@ -2156,6 +2162,8 @@ export type WorkView = {
         at: string;
         event:
           | 'execution-reserved'
+          /** The first Execution over the trunk of a Work that started over a Base's branch: the Base was delivered (`<branch>-><trunk>`). */
+          | 'stack-left'
           | 'execution-prepared'
           | 'execution-booted'
           | 'activation-requested'

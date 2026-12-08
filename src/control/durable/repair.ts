@@ -19,6 +19,7 @@ import {
 import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../rules/stack-rebase.js';
+import { baseMergedReason } from '../rules/base-merge.js';
 import type { CodeRepository } from '../../code-repository/index.js';
 import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';
@@ -50,9 +51,15 @@ function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['out
 
 /**
  * One repair observation of a Work, in ONE commit, from its durable facts only: close a correction whose work is reconciled; otherwise
- * decide from the recorded explanation whether to open, consolidate, withdraw (no charge) or block a repeated event.
+ * decide from the recorded explanation whether to open, consolidate, withdraw (no charge) or block a repeated event. `listing`: the Works of
+ * the installation, where a Delivered Base of the Work is found (Delivered is final, so a listing read before the commit is current).
  */
-export async function observeRepair(session: Session, work_id: string, limits: (repository: string) => Limits | undefined): Promise<RepairObservation> {
+export async function observeRepair(
+  session: Session,
+  work_id: string,
+  limits: (repository: string) => Limits | undefined,
+  listing: readonly WorkRecord[] = [],
+): Promise<RepairObservation> {
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const document = await tx.doc(works, work_id, null);
@@ -113,7 +120,7 @@ export async function observeRepair(session: Session, work_id: string, limits: (
       noteWaiting(work, now);
       return { outcome: 'closed' as const, correctionId, reasons: [closure.outcome] };
     }
-    const observed = observedTriggers(work, work.stack ? (await tx.doc(works, work.stack.base, null)).work : null);
+    const observed = observedTriggers(work, work.stack ? (await tx.doc(works, work.stack.base, null)).work : null, listing, now);
     // Ticket 23: human triggers join the observed ones — pending requests open/extend a correction only on the Work's published own PR.
     const published = work.publication?.state === 'published';
     const human = humanReasons(published ? requests : requests.filter(item => item.state === 'in-correction'), work.correction?.correctionId ?? null, head);
@@ -191,14 +198,20 @@ export async function observeRepair(session: Session, work_id: string, limits: (
 
 /**
  * The effective impediments of the own pull request, and for a Stacked Work the rebase onto its Base (`base`: the Base's record) when that
- * Base is ready at a head the Work does not contain; a comparison not yet read leaves an otherwise empty observation uncertain.
+ * Base is ready at a head the Work does not contain; a comparison not yet read leaves an otherwise empty observation uncertain. Before its
+ * own pull request exists, the rebase onto the trunk once the Base it is published over was Delivered (found in `listing`).
  */
-function observedTriggers(work: WorkRecord, base: WorkRecord | null): TriggerOutcome {
+function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: readonly WorkRecord[], now: string): TriggerOutcome {
+  const merged = baseMergedReason({ ...work, executions: executionsOf(work) }, listing, now);
+  if (merged) return { kind: 'triggers', reasons: [merged] };
   const checked = repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null });
   const stacked = stackRebaseReason(work, baseHeadOf(base));
   if (stacked.kind === 'triggers') return { kind: 'triggers', reasons: [...(checked.kind === 'triggers' ? checked.reasons : []), stacked.reason] };
   return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
 }
+
+/** The Work's Executions, oldest first. */
+export const executionsOf = (work: WorkRecord) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 
 /** Ticket 23: human reasons folded into an INTERNAL correction make it observation-driven (mixed): its Builder receives them like any repair. */
 function adoptHuman(work: WorkRecord) {
@@ -271,6 +284,15 @@ export const recordRepairRevalidation = (session: Session, work_id: string, corr
     });
   }, BACKGROUND_CONTEXT);
 
+/**
+ * Whether the repair observation of a Work is due: a correction to follow, its own published pull request, human requests waiting, or
+ * the delivery of the Base it is published over before that pull request exists.
+ */
+function repairDue(work: WorkRecord, listing: readonly WorkRecord[]): boolean {
+  const pending = (work.feedback?.requests ?? []).some(item => item.state === 'pending') || Boolean(work.feedback?.waiting);
+  if (work.correction || work.publication?.state === 'published' || pending) return true;
+  return baseMergedReason({ ...work, executions: executionsOf(work) }, listing, '') !== null;
+}
 /** The repair pass of the owner loop (after checks and readiness): one observation per open published Work not running in this owner. */
 export function createRepairDesk(deps: {
   session: Session;
@@ -287,9 +309,8 @@ export function createRepairDesk(deps: {
         if (signal.aborted) return;
         if (work.result !== 'open' || deps.busy(work.work_id)) continue;
         await recordStackAncestry(deps, work, listing);
-        const pending = (work.feedback?.requests ?? []).some(item => item.state === 'pending') || Boolean(work.feedback?.waiting);
-        if (!work.correction && work.publication?.state !== 'published' && !pending) continue;
-        await observeRepair(deps.session, work.work_id, deps.limits);
+        if (!repairDue(work, listing)) continue;
+        await observeRepair(deps.session, work.work_id, deps.limits, listing);
       }
     },
   };

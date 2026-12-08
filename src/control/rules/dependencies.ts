@@ -155,15 +155,20 @@ export const stackedBase = (work: {
   dependencies?: { latest: { stackedOn?: StackBase | undefined } | null } | null | undefined;
 }) => work.stack?.base ?? work.dependencies?.latest?.stackedOn?.work_id ?? null;
 /**
- * The branch an Execution of the Work starts over: once on a stack (or retargeted to its top), the branch its own pull request targets;
- * else, while it is stacked, its Base's branch; else the trunk.
+ * The branch an Execution of the Work starts over: the trunk once the delivery of its Base released it (that Base's branch may be gone);
+ * else, once on a stack (or retargeted to its top), the branch its own pull request targets; else, while it is stacked, its Base's branch;
+ * else the trunk.
  */
-export const startBranch = (work: {
+export function startBranch(work: {
   repository: { base: string };
   stack?: unknown;
   publication?: { base: string } | null;
-  dependencies?: { latest: { stackedOn?: StackBase | undefined } | null } | null | undefined;
-}) => (work.stack && work.publication ? work.publication.base : (work.dependencies?.latest?.stackedOn?.branch ?? work.repository.base));
+  dependencies?: { latest: { stackedOn?: StackBase | undefined; released?: StackRelease | undefined } | null } | null | undefined;
+}): string {
+  const latest = work.dependencies?.latest;
+  if (latest?.released) return work.repository.base;
+  return work.stack && work.publication ? work.publication.base : (latest?.stackedOn?.branch ?? work.repository.base);
+}
 /** Whether an evaluation lets the Work start: its Dependencies satisfied, or pending with a Base to stack on or with none left holding it. */
 export const startable = (evaluation: Holding & { conclusion: DependencyConclusion['conclusion'] }) =>
   evaluation.conclusion === 'satisfied' ||

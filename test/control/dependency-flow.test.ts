@@ -523,6 +523,34 @@ test("a Stacked Work's published pull request joins its Base's in a native stack
 });
 
 const mergeCommit = '4'.repeat(40);
+/** The human merge of the Work's own pull request at `commit`, as the delivery desk records it: the Work Delivered. */
+function deliver(work: WorkRecord, commit: string) {
+  work.result = 'delivered';
+  const own = work.publication!.pullRequest!;
+  const merge = {
+    mergedAt: new Date().toISOString(),
+    mergeCommitSha: commit,
+    headSha: own.headSha,
+    pullRequestId: own.pullRequestId,
+    number: own.number,
+    url: own.url,
+  };
+  work.delivery = {
+    state: 'delivered',
+    pullRequest: {
+      pullRequestId: own.pullRequestId,
+      nodeId: own.nodeId,
+      number: own.number,
+      url: own.url,
+      headRef: own.headRef,
+      base: own.base,
+      heads: [own.headSha],
+    },
+    observations: [],
+    merge: { ...merge, confirmedAt: merge.mergedAt, observedAt: merge.mergedAt, duringActivity: null },
+    nextStep: '',
+  };
+}
 const rebasedHead = '5'.repeat(40);
 const samePatch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
 /**
@@ -545,34 +573,7 @@ async function mergedBase(
   for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
   await h.stop();
   const opened = await openStore(h.storagePath);
-  await opened.session.commit(async tx => {
-    const work = (await tx.doc(works, ids[1]!, null)).work!;
-    work.result = 'delivered';
-    const own = work.publication!.pullRequest!;
-    const merge = {
-      mergedAt: new Date().toISOString(),
-      mergeCommitSha: mergeCommit,
-      headSha: own.headSha,
-      pullRequestId: own.pullRequestId,
-      number: own.number,
-      url: own.url,
-    };
-    work.delivery = {
-      state: 'delivered',
-      pullRequest: {
-        pullRequestId: own.pullRequestId,
-        nodeId: own.nodeId,
-        number: own.number,
-        url: own.url,
-        headRef: own.headRef,
-        base: own.base,
-        heads: [own.headSha],
-      },
-      observations: [],
-      merge: { ...merge, confirmedAt: merge.mergedAt, observedAt: merge.mergedAt, duringActivity: null },
-      nextStep: '',
-    };
-  }, BACKGROUND_CONTEXT);
+  await opened.session.commit(async tx => deliver((await tx.doc(works, ids[1]!, null)).work!, mergeCommit), BACKGROUND_CONTEXT);
   await opened.close();
   // The merge closes the Base's Ticket as completed (Done), as GitHub does for a pull request that closes it; on Jira it may stay not Done.
   if (rebased.baseDone !== false) Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
@@ -685,6 +686,133 @@ test('a Stacked Work with a pending Dependency out of its pile stays held by it,
   const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
   assert.equal(show.correction?.reasons?.[0]?.code, 'MERGE_CONFLICT');
   assert.equal(show.previousExecutions.length + (show.execution ? 1 : 0), 1, 'its Repair is not dispatched');
+});
+
+const ownHead = 'd'.repeat(40);
+/** The base #2's verified content was reviewed on: the commit of #1's branch its Execution started from. */
+const reviewedOn = 'a'.repeat(40);
+/**
+ * #1 published with pull request #7 on the trunk; #2 started stacked over #1's branch and either verified its content without any pull
+ * request yet (`commits`: its publication awaiting discovery, or already requested), or failed with nothing of its own, its Recovery
+ * pending. Then the human merge of #1 at `merged` (#1 Delivered), before the controller sees it. The corrections budget is zero.
+ */
+async function deliveredBeforePublication(
+  t: { after(fn: () => Promise<void>): void },
+  options: { commits: boolean; merged?: string; baseDone?: boolean; requested?: boolean },
+) {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
+    pullRequests: { 7: { ...observedPull(), pullRequest: { ...observedPull().pullRequest, headRef: 'factory/1-a' } } },
+  };
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 0 }, executionDoubles(remote, []).ports);
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[1]!, work => {
+    Object.assign(work.publication!, { branch: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { headRef: 'factory/1-a' });
+    work.branch = 'factory/1-a';
+    deliver(work, options.merged ?? mergeCommit);
+  });
+  await seedReady(opened.session, ids[2]!, work => {
+    const execution = basisExecution('over-the-base');
+    Object.assign(execution.request, { base: 'factory/1-a', branch: 'factory/2-b', baseCommit: reviewedOn });
+    Object.assign(work, { branch: 'factory/2-b', pullRequest: null, execution });
+    if (!options.commits) {
+      execution.end = { ...execution.end!, outcome: 'failure', code: 'WORKER_FAILED' };
+      const past = new Date(0).toISOString();
+      Object.assign(work, { publication: null, pendingRecovery: { reason: 'OPERATIONAL_RECOVERY', requestedAt: past, notBefore: past } });
+      work.queue = { ...work.queue, pending: true };
+      return;
+    }
+    const seeded = readyPublication(work.work_id);
+    work.publication = {
+      ...seeded,
+      state: options.requested ? 'requested' : 'awaiting-discovery',
+      basisExecutionId: 'over-the-base',
+      branch: 'factory/2-b',
+      base: 'factory/1-a',
+      verified: { ...seeded.verified!, executionId: 'over-the-base' },
+      pullRequest: null,
+      linkedHeads: [],
+      description: null,
+      ...(options.requested ? { expectedRemote: { state: 'absent' as const }, requestedAt: new Date().toISOString(), refsBefore: {} } : {}),
+    };
+    work.queue = { ...work.queue, pending: Boolean(options.requested) };
+  });
+  await opened.close();
+  if (options.baseDone) Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) await h.cycle();
+  const stacked = (await h.byNumber())[2]!;
+  const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  return { h, remote, stacked, show, executions: [...show.previousExecutions, ...(show.execution ? [show.execution] : [])] };
+}
+
+test('a Stacked Work whose Base is merged before its pull request exists is rebased onto the trunk by a free Repair, with no Question nor block', async t => {
+  for (const [label, merged, baseDone] of [
+    ["the Base's rebase-merge, its Ticket not Done yet", mergeCommit, false],
+    ["the Base's squash-merge, its Ticket Done", '6'.repeat(40), true],
+    ["the Base's merge commit", '7'.repeat(40), false],
+  ] as const) {
+    const { h, remote, stacked, show, executions } = await deliveredBeforePublication(t, { commits: true, merged, baseDone });
+    assert.deepEqual(
+      show.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.upstream]),
+      [['BASE_MERGED', 'main', ownHead, merged, reviewedOn]],
+      `${label}: only the Work's own commits, over the base they were reviewed on, onto the merge commit`,
+    );
+    assert.match(show.correction?.nextStep ?? '', /onto the trunk.*not charged to the corrections budget/, label);
+    // With the corrections budget at zero the Repair is still admitted (the seeded Work has no session to resume: that is what stops it).
+    const repair = executions.at(-1)!;
+    assert.deepEqual(
+      [repair.request.base, repair.request.repair?.reasons.map(item => item.code), repair.request.repair?.baseTip, repair.charge?.counter],
+      ['main', ['BASE_MERGED'], null, null],
+      `${label}: dispatched over the trunk, free`,
+    );
+    assert.equal(repair.charge?.correctionId, show.correction?.correctionId, label);
+    assert.equal(show.budget?.corrections.consumed, 0, label);
+    assert.ok(!show.history.some(item => item.event === 'publication-requested'), `${label}: nothing requested against the Base's branch`);
+    assert.deepEqual(
+      show.history.flatMap(item => (item.event === 'stack-left' ? [item.detail] : [])),
+      ['factory/1-a->main'],
+      `${label}: the switch is in the history`,
+    );
+    const codes = stacked.impediments.map(item => item.code);
+    for (const code of ['PUBLICATION_BLOCKED', 'DEPENDENCY_PENDING', 'CORRECTION_LIMIT_REACHED', 'STACK_STOPPED'])
+      assert.ok(!codes.includes(code), `${label}: ${code}`);
+    // Only the Repair, which cannot resume the seeded session, may say something on the Ticket: nothing before its admission.
+    // The seeded basis has no session for the Repair to resume: the only thing said on the Ticket is that Question, after the switch.
+    assert.ok(
+      (remote.comments?.[2] ?? []).every(comment => /Stopped by RECOVERY_CONTEXT_INSUFFICIENT/.test(comment.body)),
+      `${label}: nothing said on the Ticket about the switch`,
+    );
+    assert.deepEqual([stacked.stack ?? null, stacked.dependencies.latest?.stackedOn], [null, undefined], `${label}: off the stack, never over its Base again`);
+    await h.stop();
+  }
+});
+
+test("a publication requested before the Base's delivery is never activated against the Base's branch: the Repair onto the trunk takes its place", async t => {
+  const { show, executions } = await deliveredBeforePublication(t, { commits: true, requested: true });
+  assert.ok(!executions.some(item => item.request.publication), 'no publication activation');
+  assert.deepEqual([executions.at(-1)?.request.base, executions.at(-1)?.request.repair?.reasons.map(item => item.code)], ['main', ['BASE_MERGED']]);
+  assert.equal(show.correction?.reasons?.[0]?.code, 'BASE_MERGED');
+});
+
+test('a Stacked Work without any commit of its own when its Base is delivered gets no Repair: its Recovery starts over the trunk', async t => {
+  const { show, executions } = await deliveredBeforePublication(t, { commits: false });
+  const recovery = executions.at(-1)!;
+  assert.deepEqual([recovery.request.base, recovery.request.repair ?? null], ['main', null]);
+  assert.ok(
+    show.history.some(item => item.event === 'budget-reserved' && item.detail === 'recoveries'),
+    'its Recovery, charged to the recoveries',
+  );
+  assert.equal(show.correction ?? null, null, 'no Repair');
+  assert.deepEqual(
+    show.history.flatMap(item => (item.event === 'stack-left' ? [item.detail] : [])),
+    ['factory/1-a->main'],
+  );
 });
 
 test("the merge of the stack's top pull request by merge-async (the synchronous merge answers 403) delivers the Base and the Stacked Work in one cycle", async t => {
