@@ -183,7 +183,7 @@ test('a recorded Builder session on the Claude Code Harness is preserved as its 
   assert.deepEqual(await readFile(join(root, 'work-cc', 'sessions', 'e-1.jsonl')), data);
 });
 
-test('#584: the usage record of a Claude Code worker is preserved with its session and measures the copy once the environment is removed', async t => {
+test('the usage record of a Claude Code worker is preserved with its session and measures the copy once the environment is removed', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-claude-code-usage-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const composed = await composeProductionExecution({ root, effective, github });
@@ -238,7 +238,7 @@ test('#584: the usage record of a Claude Code worker is preserved with its sessi
   assert.equal((await details.forget!({ workId: 'work-cc' })).files, 2);
 });
 
-test('#584: a usage record that cannot be read confined fails the preservation of its session (the environment is kept)', async t => {
+test('a usage record that cannot be read confined fails the preservation of its session (the environment is kept)', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-retention-claude-code-usage-link-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const composed = await composeProductionExecution({ root, effective, github });

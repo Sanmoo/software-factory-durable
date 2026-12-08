@@ -169,7 +169,7 @@ test('a session copy interrupted between link and unlink (nlink 2 + temporary) o
   assert.equal(await exists(join(sessions, '.e-2.11111111-2222-4333-8444-777777777777.tmp')), false);
 });
 
-test('#584: the usage record of a Claude Code session is copied beside it, is part of the same detail and goes with it', async t => {
+test('the usage record of a Claude Code session is copied beside it, is part of the same detail and goes with it', async t => {
   const { root, session } = await area(t);
   const sessions = join(root, workId, 'sessions');
   const usage = Buffer.from('{"type":"session","id":"cc-1"}\n');
@@ -190,7 +190,7 @@ test('#584: the usage record of a Claude Code session is copied beside it, is pa
   const other = Buffer.from('{"type":"session","id":"s-2"}\n');
   assert.deepEqual(await preserveSessionWithUsage(root, workId, name, { data: session, sha256: sha(session) }, { data: other, sha256: sha(other) }), {
     status: 'failed',
-    code: 'SESSION_COPY_CONFLICT',
+    code: 'USAGE_RECORD_COPY_CONFLICT',
   });
   // A copy of the record interrupted between link and unlink is its own leftover, never an unknown entry.
   await link(join(sessions, `${name}.usage.jsonl`), join(sessions, `.${name}.usage.11111111-2222-4333-8444-555555555555.tmp`));

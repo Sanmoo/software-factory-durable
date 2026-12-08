@@ -4,11 +4,11 @@ import { link, lstat, mkdir, open, readdir, readFile, realpath, rmdir, unlink } 
 import { join } from 'node:path';
 import { z } from 'zod';
 
-// Ticket 30 (spec §12.1/§12.3/§12.4): the OPERATIONAL details of a Work in the host-only Records area `<root>/<work>/`, which alone expire:
+// The OPERATIONAL details of a Work in the host-only Records area `<root>/<work>/`, which alone expire:
 // - logs: tool/command output captures in `evidence/<uuid>/` — a raw capture (not a Records event envelope) whose call id is a tool call id;
 // - sessions: agent session copies `sessions/<execution>[--rv-<16 hex>].jsonl`, each with the usage record of its Claude Code worker, if
-//   any, beside it as `<same name>.usage.jsonl` (#584): part of the same detail, listed, expired and removed with it.
-// Everything else history needs is KEPT until explicit history deletion (ticket 31) and never listed as a target (supervisor decision): Records
+//   any, beside it as `<same name>.usage.jsonl`: part of the same detail, listed, expired and removed with it.
+// Everything else history needs is KEPT until explicit history deletion and never listed as a target: Records
 // event envelopes (start receipts, review opinions and their forwards, mutation intents/results, Question requests…), Host gate evidence
 // (`probe-*`/`handoff-*` outputs), ticket 17's preserved evidence (`manifest.json`) and any capture of unknown kind (fail-closed). Nothing is
 // followed (no symlink) or created outside the Work's own directories; an unexpected entry is reported, never removed.
@@ -338,8 +338,8 @@ export async function preserveSessionCopy(
 }
 
 /**
- * #584: a session copy with the usage record its Claude Code worker kept beside it, if any. The session goes first, so a record copy never
- * lies without its session; a record that cannot be copied fails the whole preservation.
+ * A session copy with the usage record its Claude Code worker kept beside it, if any. The session goes first, so a record copy never
+ * lies without its session; a record that cannot be copied fails the whole preservation (`USAGE_RECORD_*`).
  */
 export async function preserveSessionWithUsage(
   root: string,
@@ -351,7 +351,10 @@ export async function preserveSessionWithUsage(
   const copy = await preserveSessionCopy(root, workId, name, session.data, session.sha256);
   if (copy.status === 'failed' || !usage) return copy;
   const record = await preserveSessionCopy(root, workId, name, usage.data, usage.sha256, 'usage');
-  return record.status === 'failed' ? record : { ...copy, usage: { sha256: record.sha256, bytes: record.bytes } };
+  // Its own codes: a failure of the record alone is told apart from one of the session.
+  return record.status === 'failed'
+    ? { status: 'failed', code: record.code.replace(/^SESSION_/, 'USAGE_RECORD_') }
+    : { ...copy, usage: { sha256: record.sha256, bytes: record.bytes } };
 }
 
 /**

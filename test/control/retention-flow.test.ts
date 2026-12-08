@@ -128,7 +128,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
       const read = await readFile(join(root, recorded.ref)).catch(() => null);
       if (!read) return { status: 'lost', code: 'SESSION_FILE_MISSING' };
       if (createHash('sha256').update(read).digest('hex') !== recorded.sha256) return { status: 'failed', code: 'SESSION_ALTERED' };
-      // #584: the usage record a Claude Code worker keeps beside its session goes with it (production reads it confined).
+      // The usage record a Claude Code worker keeps beside its session goes with it (production reads it confined).
       const usage = await readFile(join(root, recorded.ref, '..', '..', 'usage', 'claude-code.jsonl')).catch(() => null);
       return preserveSessionWithUsage(
         root,
@@ -529,7 +529,7 @@ test('finding A7: the session a LOST Execution left in its boot is preserved as 
   });
 });
 
-test('#584: a session copy preserved without its usage record gains it when its environment is still there on the next preservation', async t => {
+test('a session copy preserved without its usage record gains it when its environment is still there on the next preservation', async t => {
   const h = await harness(t);
   // The first cleanup keeps the environment (an unsafe Reviewer file): the Builder copy is preserved, with no usage record yet.
   await symlink('/etc/hostname', join(h.own.runtime, 'w-rev', 'profile', 'sessions', 'link.jsonl'));
@@ -553,4 +553,31 @@ test('#584: a session copy preserved without its usage record gains it when its 
   const subject = usageSubjects(work).find(item => item.role === 'builder' && item.executionId === 'e-1')!;
   assert.deepEqual(sessionCopy(work, subject, sessionLocator(work, subject)).copy, { name: 'e-1', sha256: first.sha256, usage: { sha256: usage.sha256 } });
   assert.equal((await listDetails(h.root, h.work_id)).completeness, 'complete');
+});
+
+test('a copy already preserved blocks the removal of its environment again only when its usage record cannot follow it', async t => {
+  const h = await harness(t);
+  await symlink('/etc/hostname', join(h.own.runtime, 'w-rev', 'profile', 'sessions', 'link.jsonl'));
+  await deliver(h);
+  assert.equal((await h.work()).retention!.sessions.find(item => item.id === 'session:e-1')?.state, 'preserved');
+  await rm(join(h.own.runtime, 'w-rev', 'profile', 'sessions', 'link.jsonl'));
+  // A usage record that cannot be copied (a different copy already in its place) keeps the environment.
+  await mkdir(join(h.sessions, '..', 'usage'), { mode: 0o700 });
+  await writeFile(join(h.sessions, '..', 'usage', 'claude-code.jsonl'), '{"type":"session","id":"s-1"}\n', { mode: 0o600 });
+  await writeFile(join(h.root, h.work_id, 'sessions', 'e-1.usage.jsonl'), 'another record', { mode: 0o600 });
+  h.clock.now += 2 * day;
+  await h.delivery.cycle();
+  assert.ok(await exists(h.own.runtime), 'kept while the usage record cannot follow its session');
+  // A Pi session copy already preserved is never a reason to keep it, even if its source changed since.
+  await rm(join(h.sessions, '..', 'usage'), { recursive: true });
+  await rm(join(h.root, h.work_id, 'sessions', 'e-1.usage.jsonl'));
+  await writeFile(join(h.sessions, 'one.jsonl'), 'changed since its copy', { mode: 0o600 });
+  h.clock.now += 2 * day;
+  await h.delivery.cycle();
+  const work = await h.work();
+  assert.equal(await exists(h.own.runtime), false, JSON.stringify(work.cleanup?.resources.map(item => [item.id, item.state])));
+  assert.deepEqual(
+    work.retention!.sessions.filter(item => item.id === 'session:e-1').map(item => [item.state, item.usage]),
+    [['preserved', undefined]],
+  );
 });

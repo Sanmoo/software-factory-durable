@@ -557,7 +557,7 @@ export type ExecutionPorts = {
     observeUsage?(input: {
       workId: string;
       /** The boot of the Execution the session belongs to (the session must lie in its runtime tree). */ boot: string | null;
-      /** Ticket 30: `copy` = the Work's Records session copy `sessions/<name>.jsonl`, verified against `sha256`; #584: `usage` = the hash of
+      /** `copy` = the Work's Records session copy `sessions/<name>.jsonl`, verified against `sha256`; `usage` = the hash of
        * the copy of its Claude Code worker's usage record, measured instead of the session. */
       session:
         | { ref: string; sha256: string }
@@ -3138,7 +3138,7 @@ export type DetailPorts = {
     invocationId: string;
   }): Promise<{ ref: string; sha256: string; bytes: number } | null>;
   /** Copies a session (verified by its hash) into the Work's Records `sessions/<name ?? executionId>.jsonl` BEFORE its environment is removed;
-   * #584: with the usage record its Claude Code worker kept beside it, if any (`usage`: the copy's hash and size). */
+   * with the usage record its Claude Code worker kept beside it, if any (`usage`: the copy's hash and size). */
   preserveSession(input: {
     workId: string;
     executionId: string;
@@ -3176,7 +3176,7 @@ export type PreservedSessionView = {
   at: string;
   state: 'preserved' | 'lost' | 'failed';
   code: string | null;
-  /** #584: the copy of the usage record of the session's Claude Code worker, preserved with it (absent: a Pi session, or recorded before). */
+  /** The copy of the usage record of the session's Claude Code worker, preserved with it (absent: a Pi session, or recorded before). */
   usage?: { sha256: string; bytes: number };
 };
 /** One detail removal: intent recorded BEFORE the effect, result after it; an intent without result (crash) becomes `indeterminate`. */
