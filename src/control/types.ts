@@ -2164,6 +2164,11 @@ export type WorkView = {
           | 'execution-reserved'
           /** The first Execution over the trunk of a Work that started over a Base's branch: the Base was delivered (`<branch>-><trunk>`). */
           | 'stack-left'
+          /**
+           * An Execution over the trunk that continues the branch of a Work whose Base was delivered before its pull request existed: its
+           * own commits are replayed onto the Base's merge commit, its review base (`<base work>:<upstream>-><merge commit>`).
+           */
+          | 'trunk-move'
           | 'execution-prepared'
           | 'execution-booted'
           | 'activation-requested'

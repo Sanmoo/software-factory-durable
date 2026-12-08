@@ -233,9 +233,19 @@ import {
 import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairHumanTip, repairSection, repairTriggers, observationDriven, ontoTrunkOnly, updateTarget } from '../rules/repair.js';
+import {
+  fingerprint,
+  queueOrder,
+  repairHumanTip,
+  repairSection,
+  repairTriggers,
+  observationDriven,
+  ontoTrunkOnly,
+  trunkMoveSection,
+  updateTarget,
+} from '../rules/repair.js';
 import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
-import { deliveredBaseOf } from '../rules/base-merge.js';
+import { deliveredBaseOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
@@ -1247,6 +1257,8 @@ export function createDispatcher(deps: {
    */
   type Prepared = {
     checkout: { baseCommit: string; branch: string; path: string; reused: boolean };
+    /** The move onto the trunk of a Work whose Base was delivered before its pull request existed: its checkout's base is the merge commit. */
+    trunkMove?: TrunkMove | null;
     recreated?: {
       continuity: 'continuous' | 'unconfirmed' | 'rewritten' | 'restarted';
       notice: RecreatedContext | null;
@@ -1323,6 +1335,46 @@ export function createDispatcher(deps: {
     return { mode: decided.mode, reason: decided.reason, previousExecutionId: previous.executionId, previous: recorded, decidedAt: new Date().toISOString() };
   }
   /**
+   * A Work whose Base was delivered while its commits stood only on its branch continues that branch onto the trunk: reviewed against the
+   * Base's merge commit, where its own commits are replayed (Question 804446cf of #663). `before`: its earlier Executions, oldest first;
+   * `baseCommit`: the merge commit of the move, else `otherwise` (the base the checkout is built on without a move).
+   */
+  const trunkMoveOf = async (
+    work: WorkRecord,
+    execution: ExecutionView,
+    before: readonly ExecutionView[],
+    continuity: { outcome: string; startCommit?: string | null },
+    otherwise: string,
+  ) => {
+    const move = trunkMove({
+      executions: before,
+      base: execution.request.base,
+      repository: work.repository,
+      bases: await deps.readWorks(),
+      continued: continuity.outcome !== 'restarted' && Boolean(continuity.startCommit),
+    });
+    return { move, baseCommit: move?.onto ?? otherwise };
+  };
+  /** The history entry of a move onto the trunk, when the Execution makes one. */
+  const noteTrunkMove = (work: WorkRecord, executionId: string, move: TrunkMove | null) => {
+    if (move)
+      work.history.push({
+        at: new Date().toISOString(),
+        event: 'trunk-move',
+        origin: 'controller-dispatch',
+        executionId,
+        detail: `${move.baseWork}:${move.upstream}->${move.onto}`,
+      });
+  };
+  /**
+   * Answer to Question 804446cf (#663): the section that moves onto the trunk the Work a Recovery or a resumption continues once the Base it
+   * started over was delivered (none for a publication); empty when there is no such move.
+   */
+  const movedSection = (execution: ExecutionView, prepared: Prepared): string[] =>
+    prepared.trunkMove && !execution.request.publication
+      ? trunkMoveSection({ move: prepared.trunkMove, base: execution.request.base, branch: execution.request.branch, checkout: prepared.checkout.path })
+      : [];
+  /**
    * First prompt of a Builder activation: `/implement <ticket>` at the start (with any authorized scope change); after an answer, an
    * authorized scope change or a recovery on a preserved environment, `continue` in the previous session when it is recorded, intact and
    * compatible, or an explicit recovery instruction with the replacement reason and the recoverable context. Insufficient context blocks.
@@ -1339,6 +1391,7 @@ export function createDispatcher(deps: {
     const basis = execution.interruption ?? null;
     // Ticket 22: the effective impediments travel with the first prompt of the repair (and of its continuation after a Question).
     const repairRequest = execution.request.repair ?? null;
+    const moved = movedSection(execution, prepared);
     const repair = repairRequest
       ? repairSection({
           correctionId: repairRequest.correctionId,
@@ -1350,7 +1403,7 @@ export function createDispatcher(deps: {
           baseTip: repairRequest.baseTip,
           humanTip: repairRequest.humanTip,
         })
-      : undefined;
+      : moved;
     // Ticket 23: a continuation of a CHARGED correction (human requests that entered during its activity) runs under its preserved charge.
     if (
       resume?.reason === 'REPAIR_REQUESTED' &&
@@ -1372,6 +1425,7 @@ export function createDispatcher(deps: {
           branch: prepared.checkout.branch,
           checkout: prepared.checkout.path,
           reused: prepared.checkout.reused,
+          movedOntoTrunk: Boolean(prepared.trunkMove),
           ...recreatedOf(prepared, true),
         },
         trigger: { answer: true, scopeUpdates: updates.length },
@@ -1481,7 +1535,7 @@ export function createDispatcher(deps: {
         ticket: ticketBriefOf(work.ticket, execution.request),
       });
       if (initial.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
-      return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt]).join('\n'), resume: null, decision: null, continuation: null };
+      return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt, ...moved]).join('\n'), resume: null, decision: null, continuation: null };
     }
     if (resume.reason === 'PUBLICATION_REQUESTED') return publicationPlan(work, execution, prepared, pack, current ?? null, skillDirectory);
     if (resume.reason === 'HUMAN_CHANGE_INCORPORATION') return reconciliationPlan(work, execution, prepared, current ?? null, skillDirectory);
@@ -1503,6 +1557,7 @@ export function createDispatcher(deps: {
         branch: prepared.checkout.branch,
         checkout: prepared.checkout.path,
         reused: prepared.checkout.reused,
+        movedOntoTrunk: Boolean(prepared.trunkMove),
         ...recreatedOf(prepared),
       },
       trigger: { answer: Boolean(answered?.answer), scopeUpdates: updates.length, repair: resume.reason === 'REPAIR_REQUESTED' },
@@ -1746,6 +1801,7 @@ export function createDispatcher(deps: {
         branch: prepared.checkout.branch,
         checkout: prepared.checkout.path,
         reused: prepared.checkout.reused,
+        movedOntoTrunk: Boolean(prepared.trunkMove),
         ...recreatedOf(prepared),
       },
       trigger: { answer: false, scopeUpdates: 0, publication: true },
@@ -1816,6 +1872,7 @@ export function createDispatcher(deps: {
         branch: prepared.checkout.branch,
         checkout: prepared.checkout.path,
         reused: prepared.checkout.reused,
+        movedOntoTrunk: Boolean(prepared.trunkMove),
         ...recreatedOf(prepared),
       },
       trigger: { answer: false, scopeUpdates: 0, reconciliation: true },
@@ -3052,7 +3109,8 @@ export function createDispatcher(deps: {
       // (decision 8) is reviewed against the base it restarted from, from then on.
       const before = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
       const firstBase = continuity.outcome === 'restarted' ? startBase : startedBase(before);
-      const checkout = { baseCommit: firstBase ?? startBase, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
+      const { move, baseCommit } = await trunkMoveOf(work, execution, before, continuity, firstBase ?? startBase);
+      const checkout = { baseCommit, branch: execution.request.branch, path: guestCheckoutPath, reused: false };
       const clone = {
         repository: work.repository.repository,
         installationId: configured.installationId,
@@ -3079,6 +3137,7 @@ export function createDispatcher(deps: {
               if ('base' in prepared && prepared.base) current.request.environment = prepared.base;
             },
             current => {
+              noteTrunkMove(current, executionId, move);
               if ('base' in prepared && prepared.base)
                 current.history.push({
                   at: new Date().toISOString(),
@@ -3215,6 +3274,7 @@ export function createDispatcher(deps: {
         execution,
         {
           checkout,
+          trunkMove: move,
           ...(clone && continuity
             ? { recreated: { continuity: continuity.outcome, notice: noticed?.context ?? null, environment, startCommit: clone.commit, artifactsLost } }
             : {}),

@@ -8,6 +8,7 @@ import {
   freeCorrection,
   repairablePublication,
   repairSection,
+  trunkMoveSection,
   updateStrategy,
   updateTarget,
 } from '../../src/control/rules/repair.js';
@@ -197,4 +198,16 @@ test('a Repair onto the trunk resumes from verified content never published, whi
   assert.equal(discoveryAhead(unpublished('awaiting-discovery'), { reasons: [reason('MERGE_CONFLICT')] }), true);
   assert.equal(discoveryAhead(unpublished('awaiting-discovery'), undefined), true);
   assert.equal(discoveryAhead(unpublished('requested'), undefined), false);
+});
+
+test('a Recovery or a resumption moving a Work onto the trunk replays its own commits onto the merge commit once, by rebase', () => {
+  const move = { baseWork: 'w-base', upstream, onto: mergeCommit };
+  const section = trunkMoveSection({ move, base: 'main', branch: 'factory/2-b', checkout: '/w' }).join('\n');
+  assert.match(section, /Base your Work was stacked over \(Work w-base\) was merged into main before your pull request existed/);
+  assert.match(section, /reviewed against 4{40}, the commit that merged that Base/);
+  assert.match(section, /git -C \/w fetch origin main\. If git -C \/w merge-base --is-ancestor 4{40} HEAD succeeds, your branch already stands on it/);
+  assert.match(section, /git -C \/w rebase --onto 4{40} 5{40}/);
+  assert.match(section, /never rely on git skipping/);
+  assert.match(section, /leased push the preservation gate gives you.*discards the rebase\)/);
+  assert.doesNotMatch(section, /merge --no-ff|correction/);
 });

@@ -7,6 +7,7 @@ import {
   baseMergedReason,
   deliveredBaseOf,
   leftStack,
+  trunkMove,
   type BaseMergeFacts,
 } from '../../src/control/rules/base-merge.js';
 
@@ -175,4 +176,33 @@ test("a Work leaves its stack when an Execution starts over the trunk after the 
   assert.equal(leftStack([over('factory/1-a')], 'factory/1-a', 'main'), null, 'still over its Base');
   assert.equal(leftStack([over('factory/1-a'), over('main')], 'main', 'main'), null, 'already over the trunk');
   assert.equal(leftStack([], 'main', 'main'), null, 'a first Execution');
+});
+
+test("a Work continuing its branch over the trunk after the delivery of the Base it started over moves onto that Base's merge commit", () => {
+  const startedOn = '8'.repeat(40);
+  const run = (executionId: string, base: string, baseCommit: string | null, restarted = false) => ({
+    executionId,
+    request: { base, baseCommit },
+    ...(restarted ? { bootNotice: { origin: 'restarted' as const } } : {}),
+  });
+  const input = {
+    executions: [run('e-1', 'factory/1-a', startedOn)],
+    base: 'main',
+    repository: unpublished.repository,
+    bases: [deliveredBase],
+    continued: true,
+  };
+  assert.deepEqual(trunkMove(input), { baseWork: 'w-base', upstream: startedOn, onto: mergeCommit });
+  const later = [run('e-0', 'factory/1-a', null), run('e-1', 'factory/1-a', startedOn), run('e-2', 'main', mergeCommit)];
+  assert.deepEqual(trunkMove({ ...input, executions: later }), { baseWork: 'w-base', upstream: startedOn, onto: mergeCommit }, 'after an earlier move too');
+  for (const [label, changed] of [
+    ['a branch not on origin (no commit of its own)', { continued: false }],
+    ['still over its Base', { base: 'factory/1-a' }],
+    ['a first Execution', { executions: [] }],
+    ['started over the trunk', { executions: [run('e-1', 'main', startedOn)] }],
+    ['Base not delivered', { bases: [{ ...deliveredBase, result: 'open' }] }],
+    ['restarted over the trunk since', { executions: [run('e-1', 'factory/1-a', startedOn), run('e-2', 'main', '9'.repeat(40), true)] }],
+    ['started on the merge commit itself', { executions: [run('e-1', 'factory/1-a', mergeCommit)] }],
+  ] as const)
+    assert.equal(trunkMove({ ...input, ...changed }), null, label);
 });

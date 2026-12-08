@@ -108,6 +108,9 @@ type Git = { baseCommit: string | null; branch: string | null; checkout: string 
  * carry what authorizes it (an accepted answer or a concrete scope update). Otherwise the context is insufficient: block, never an empty
  * continue/recovery that claims preservation it cannot prove.
  */
+/** A Work restarted from the base by the Operator's answer (decision 8), or moved onto the trunk, has a new base commit by definition. */
+const newBase = (prepared: { recreated?: { continuity: string } | undefined; movedOntoTrunk?: boolean | undefined }) =>
+  prepared.recreated?.continuity === 'restarted' || Boolean(prepared.movedOntoTrunk);
 export function recoveryContext(input: {
   previous: Git;
   prepared: Git & {
@@ -122,6 +125,8 @@ export function recoveryContext(input: {
         'continuous' | 'unconfirmed' | /* v2 ticket 13, decision 8: the remote is followed, or the Work restarts from the base */ 'rewritten' | 'restarted';
       interruption?: boolean;
     };
+    /** The Base the Work started over was delivered: its checkout now moves onto the Base's merge commit, a new base commit by definition. */
+    movedOntoTrunk?: boolean;
   };
   trigger: {
     answer: boolean;
@@ -133,9 +138,8 @@ export function recoveryContext(input: {
 }): { sufficient: true } | { sufficient: false; reasons: string[] } {
   const reasons: string[] = [];
   if (!input.previous.baseCommit || !input.previous.branch || !input.previous.checkout) reasons.push('PREVIOUS_GIT_CONTEXT_MISSING');
-  // (A Work restarted from the base by the Operator's answer, decision 8, has a new base commit by definition.)
   else if (
-    (input.previous.baseCommit !== input.prepared.baseCommit && input.prepared.recreated?.continuity !== 'restarted') ||
+    (input.previous.baseCommit !== input.prepared.baseCommit && !newBase(input.prepared)) ||
     input.previous.branch !== input.prepared.branch ||
     input.previous.checkout !== input.prepared.checkout
   )

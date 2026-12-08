@@ -1,4 +1,5 @@
 import type { RepairReason } from '../types.js';
+import { startedExecution } from './environment.js';
 
 // Pure rules of the adoption of GitHub's rebase after the merge of a Stacked Work's Base. GitHub retargets the stacked pull request to the
 // trunk and force-pushes it rebased as whoever asked for the merge, like a developer's push, so the push is recognized by its signals only:
@@ -205,4 +206,33 @@ export function baseMergedReason(work: UnpublishedWork, bases: readonly Delivere
 export function leftStack(executions: readonly { request: { base: string } }[], base: string, trunk: string): string | null {
   const before = executions.at(-1)?.request.base;
   return base === trunk && before !== undefined && before !== trunk ? before : null;
+}
+
+/**
+ * The move onto the trunk of a Work whose commits stand only on its branch (no verified publication to repair) once the Base it started
+ * over was delivered: its checkout continues that branch, so the Execution over the trunk is reviewed against the Base's merge commit
+ * (`onto`), and its own commits, those over `upstream` (the commit the Work started on), are replayed there.
+ */
+export type TrunkMove = { baseWork: string; upstream: string; onto: string };
+/**
+ * Where an Execution starting over `base` moves the Work ({@link TrunkMove}): when `base` is the trunk, the checkout the Work started on
+ * (`executions`, the earlier ones oldest first) was over the branch of a Base Delivered among `bases`, and the Execution continues the
+ * Work's branch (`continued`: its checkout starts at that branch on `origin`). Null otherwise: a Work without commits starts on the trunk.
+ */
+export function trunkMove(input: {
+  executions: readonly {
+    executionId: string;
+    request: { base: string; baseCommit: string | null };
+    bootNotice?: { origin?: 'rewritten' | 'restarted' | undefined } | undefined;
+  }[];
+  base: string;
+  repository: { base: string; repositoryId: number };
+  bases: readonly DeliveredCandidate[];
+  continued: boolean;
+}): TrunkMove | null {
+  const started = startedExecution(input.executions);
+  const upstream = started?.request.baseCommit;
+  if (!input.continued || !upstream || input.base !== input.repository.base) return null;
+  const delivered = deliveredBaseOf(started.request.base, input.repository, input.bases);
+  return delivered && delivered.mergeCommit !== upstream ? { baseWork: delivered.work_id, upstream, onto: delivered.mergeCommit } : null;
 }
