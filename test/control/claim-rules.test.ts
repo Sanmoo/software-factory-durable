@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claimBody, claimOwed, unpublishedClaim, type ClaimFacts } from '../../src/control/rules/claims.js';
+import { claimBody, claimOwed, claimPending, unpublishedClaim, type ClaimFacts } from '../../src/control/rules/claims.js';
 import type { WorkClaim } from '../../src/control/types.js';
 
 const at = '2026-12-06T10:00:00.000Z';
@@ -37,6 +37,12 @@ test("on a Jira Card the Claim names the label of the Card's Ticket source", () 
   assert.match(claimBody(card), /while it has the label `factory-ready`\./);
 });
 
+test('a backtick in the label name becomes an apostrophe, so it cannot break the inline code of the Claim', () => {
+  const work = github();
+  work.authorization.basis.label.name = 'ready-`agent`';
+  assert.match(claimBody(work), /while it has the label `ready-'agent'`\./);
+});
+
 test('the Claim is owed while the Work is open with its label, and while its own pull request waits closed for a reopen', () => {
   assert.equal(claimOwed(github()), true);
   assert.equal(claimOwed(github({ result: 'closed-unmerged' })), true);
@@ -67,11 +73,19 @@ const claim = (publication: Partial<WorkClaim['publication']>): WorkClaim => ({
 test('a Claim that failed to publish is shown as unpublished, with its code and the operator as owner', () => {
   const shown = unpublishedClaim(claim({ state: 'failed', failures: 2, code: 'GITHUB_ACCESS_DENIED' }));
   assert.deepEqual({ ...shown, nextStep: undefined }, { code: 'GITHUB_ACCESS_DENIED', owner: 'operator', failures: 2, nextStep: undefined });
-  assert.match(shown!.nextStep, /GITHUB_ACCESS_DENIED/);
+  assert.equal(
+    shown!.nextStep,
+    'The factory could not publish the Claim on the Ticket (GITHUB_ACCESS_DENIED) and retries it on each pass while the Work exists: ' +
+      "check the factory's credential and permission to comment on the tracker, and the tracker's availability.",
+  );
 });
 
 test('a failed Claim whose tracker does not count failures (Jira) is shown as unpublished', () => {
   assert.equal(unpublishedClaim(claim({ state: 'failed', failures: 0, code: 'JIRA_FORBIDDEN' }))?.code, 'JIRA_FORBIDDEN');
+});
+
+test('a Jira Claim under a new attempt is not shown as unpublished, since Jira counts no failures on the Work', () => {
+  assert.equal(unpublishedClaim(claim({ state: 'attempting', failures: 0, code: 'JIRA_FORBIDDEN' })), null);
 });
 
 test('a Claim retried after a failure stays unpublished until it is published', () => {
@@ -80,9 +94,18 @@ test('a Claim retried after a failure stays unpublished until it is published', 
   assert.equal(unpublishedClaim(claim({ state: 'withdrawn', failures: 1, code: 'GITHUB_ACCESS_DENIED' })), null);
 });
 
-test('a Claim not yet attempted, or none at all, is not shown as unpublished', () => {
+test('a Claim not yet attempted, one without a failure code, or none at all, is not shown as unpublished', () => {
   assert.equal(unpublishedClaim(claim({})), null);
   assert.equal(unpublishedClaim(claim({ state: 'attempting' })), null);
+  assert.equal(unpublishedClaim(claim({ state: 'failed', failures: 1, code: null })), null);
   assert.equal(unpublishedClaim(undefined), null);
   assert.equal(unpublishedClaim(null), null);
+});
+
+test('a Claim is pending until it is published or withdrawn', () => {
+  assert.equal(claimPending(claim({})), true);
+  assert.equal(claimPending(claim({ state: 'failed', failures: 1, code: 'GITHUB_ACCESS_DENIED' })), true);
+  assert.equal(claimPending(claim({ state: 'published', comment: { commentId: 1, url: 'u' } })), false);
+  assert.equal(claimPending(claim({ state: 'withdrawn' })), false);
+  assert.equal(claimPending(null), false);
 });
