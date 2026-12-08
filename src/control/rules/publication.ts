@@ -1,4 +1,4 @@
-import { protectionUnavailableOnPlanCode, publicationMarkerPrefix } from '../../contracts/index.js';
+import { protectionUnavailableOnPlanCode, publicationMarkerPrefix, treatmentMarks, unknownTreatmentDetail } from '../../contracts/index.js';
 import type {
   BranchObservation,
   DivergenceComparison,
@@ -987,16 +987,13 @@ export function publicationPrompt(input: {
 export const publicationFindingLimit = 8;
 /** Each quoted text of a listed finding (its summary, the declared justification) is cut at this many characters; a longer one ends with "…". */
 export const publicationFindingTextLimit = 120;
-/** The marks of a treatment, as the description and the Painel show them. */
-const treatmentMarks = { fixed: 'corrigido', 'not-adopted': 'não adotado', missing: 'sem tratamento declarado' } as const;
-/** A detail a verification recorded before it existed. */
-const unknownDetail = 'desconhecido';
 /** A free text of a finding as data: one JSON string (no line of its own, no bare quote), cut at its limit. */
 const quotedText = (text: string) => JSON.stringify(text.length > publicationFindingTextLimit ? `${text.slice(0, publicationFindingTextLimit - 1)}…` : text);
-const detailText = (text: string | null | undefined) => (text === undefined ? unknownDetail : text === null ? 'none' : quotedText(text));
-const divergencesText = (divergences: VerificationTreatment['divergences']) => (divergences === undefined ? unknownDetail : divergences.join(', ') || 'none');
+const detailText = (text: string | null | undefined) => (text === undefined ? unknownTreatmentDetail : text === null ? 'none' : quotedText(text));
+const divergencesText = (divergences: VerificationTreatment['divergences']) =>
+  divergences === undefined ? unknownTreatmentDetail : divergences.join(', ') || 'none';
 const findingLine = (item: VerificationTreatment) =>
-  `- round ${item.round} · ${item.role} · ${quotedText(item.findingId)} · basis ${item.basis ?? unknownDetail} · ` +
+  `- round ${item.round} · ${item.role} · ${quotedText(item.findingId)} · basis ${item.basis ?? unknownTreatmentDetail} · ` +
   `treatment "${treatmentMarks[item.outcome]}" · summary ${detailText(item.summary)} · justification ${detailText(item.justification)} · ` +
   `divergences ${divergencesText(item.divergences)}`;
 

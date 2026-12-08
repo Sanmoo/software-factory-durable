@@ -188,6 +188,10 @@ export type CheckoutFingerprint =
 export type BudgetEndProgress = { kind: 'progress'; commits: boolean; checkout: boolean } | { kind: 'none' } | { kind: 'unknown'; code: string };
 /** Stable correlation marker of a Work's own pull request (spec §9.1, ticket 14): first line of its body `<!-- software-factory:work:<work-id> -->`. */
 export const publicationMarkerPrefix = 'software-factory:work:';
+/** The marks of a treatment of a Finding, the same in the publication request (and so the pull request description) and in the Painel. */
+export const treatmentMarks = { fixed: 'corrigido', 'not-adopted': 'não adotado', missing: 'sem tratamento declarado' } as const;
+/** How a detail of a treatment item reads when its verification was recorded before that detail existed. */
+export const unknownTreatmentDetail = 'desconhecido';
 /** The code of a protection of the branch `base` that GitHub does not offer on the owner's plan for the repository (a 403 asking to upgrade). */
 export const protectionUnavailableOnPlanCode = 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN';
 /** Reviewer roles bound by the Host (spec §5.6/§6.4); never chosen by a model. */
