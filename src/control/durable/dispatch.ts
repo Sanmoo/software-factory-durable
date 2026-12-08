@@ -235,8 +235,8 @@ import { reconcileExecution } from './recovery.js';
 import type { WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import type { Session } from './store.js';
 import { fingerprint, queueOrder, repairHumanTip, repairSection, repairTriggers, observationDriven, ontoTrunkOnly, updateTarget } from '../rules/repair.js';
-import { baseHeadOf, executionsOf, observeRepair, recordRepairRevalidation } from './repair.js';
-import { baseMergedReason, deliveredBaseOf } from '../rules/base-merge.js';
+import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
+import { deliveredBaseOf } from '../rules/base-merge.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
@@ -1878,13 +1878,7 @@ export function createDispatcher(deps: {
   const attributedPublications = () => attributed(deps.access.github, 'publication', reconcilePublications);
   /** Per Work: a Work whose discoveries keep ending the same waits for a person or an external event, and is read less and less often. */
   const discoverySpacing = readSpacing();
-  /**
-   * Whether the Work's verified content, never published and without its own pull request, targets the branch of a delivered Base: nothing
-   * is discovered nor requested against that branch; the Repair onto the trunk takes the publication's place. A publication already
-   * attempted is discovered as before.
-   */
-  const ontoTrunkDue = (work: WorkRecord, listing: readonly WorkRecord[]) =>
-    baseMergedReason({ ...work, executions: executionsOf(work) }, listing, '') !== null;
+  /** Nothing is discovered nor requested against the branch of a delivered Base: the Repair onto the trunk takes the publication's place. */
   const overDeliveredBase = (work: WorkRecord, listing: readonly WorkRecord[]) => {
     const due = ontoTrunkDue(work, listing);
     if (due) observe(work.work_id, 'publication-base-delivered', [work.publication!.base]);

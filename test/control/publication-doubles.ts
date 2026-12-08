@@ -84,6 +84,10 @@ export type Script =
       pushes?: boolean;
       /** What a reconciliation's Builder declares with its handoff of the human change it incorporated. */
       incorporation?: IncorporationSummary;
+      /** The `git patch-id --stable` of its captures (default: none recorded). */
+      patchId?: string;
+      /** The Builder keeps working until this settles, before its first handoff: what happens meanwhile happens during the Execution. */
+      hold?: Promise<void>;
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
@@ -501,8 +505,10 @@ export function executionDoubles(
         }
         // Ticket 21: the Host capture checks the authorized remote tip as an ancestor of HEAD when the invocation asks for it.
         const preserve = invocation.handoff && 'preserve' in invocation.handoff ? invocation.handoff.preserve : undefined;
-        const withPreserved = (value: ProposalHandoff): ProposalHandoff =>
-          preserve ? { ...value, preserved: { commit: preserve, ancestor: script.preserves ?? true } } : value;
+        const withPreserved = (value: ProposalHandoff): ProposalHandoff => ({
+          ...(preserve ? { ...value, preserved: { commit: preserve, ancestor: script.preserves ?? true } } : value),
+          ...(script.patchId ? { patchId: script.patchId } : {}),
+        });
         const queue: HandoffEvent[] = [
           {
             round: 1,
@@ -532,6 +538,7 @@ export function executionDoubles(
             ? {
                 handoffs: {
                   async next() {
+                    await script.hold;
                     if (waiting) {
                       const directive = await waiting;
                       if (directive.end) {

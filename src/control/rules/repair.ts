@@ -14,6 +14,7 @@ import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { humanTips } from './preservation.js';
+import { notYetPublished } from './base-merge.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the
 // Builder can repair (confirmed conflict, a current required check that failed, a strict requirement that effectively demands updating
@@ -269,15 +270,12 @@ export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => stackMoves.includes(item.code));
 /** A correction that only rebases onto the trunk a Work whose Base was delivered before its own pull request existed: none to read. */
 export const ontoTrunkOnly = (reasons: readonly RepairReason[] | undefined) => Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_MERGED');
-/** A publication of verified content that nothing of it reached GitHub yet: no own pull request, its discovery or activation still ahead. */
-const unpublished = (publication: { state: string; pullRequest: unknown } | null | undefined) =>
-  !publication?.pullRequest && ['awaiting-discovery', 'requested'].includes(publication?.state ?? '');
 /**
  * Whether a Repair may resume from the Work's publication: its own published pull request, or, for a Repair onto the trunk, its verified
  * content not published yet (the Repair takes that publication's place).
  */
 export const repairablePublication = (publication: { state: string; pullRequest: unknown } | null | undefined, reasons: readonly RepairReason[] | undefined) =>
-  publication?.state === 'published' || (ontoTrunkOnly(reasons) && unpublished(publication));
+  publication?.state === 'published' || (ontoTrunkOnly(reasons) && notYetPublished(publication));
 /** A discovery of the publication still ahead holds an Execution back, except the Repair onto the trunk that replaces that publication. */
 export const discoveryAhead = (publication: { state: string } | null | undefined, repair: { reasons: readonly RepairReason[] } | null | undefined) =>
   publication?.state === 'awaiting-discovery' && !ontoTrunkOnly(repair?.reasons);
