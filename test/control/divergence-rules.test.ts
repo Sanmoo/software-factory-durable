@@ -1193,6 +1193,12 @@ test("the Factory App's own push on top of a human tip it incorporates is never 
   const other = decide(wip, { login: 'operator-one', id: 77 });
   assert.ok(other.outcome === 'diverged' && other.current === wip, 'the same push by anyone else is a new change');
   assert.equal(decide(wip, app, false).outcome, 'diverged', 'only where the Builder publishes work in progress');
+  const earlier = decide(factory, app);
+  assert.deepEqual(
+    [earlier.outcome, earlier.reasons],
+    ['blocked', ['PUBLISHED_HEAD_NOT_VERIFIED']],
+    'a pull request at an earlier own head, not at the human tip, never lags behind the push',
+  );
 });
 
 test('a reconciliation prompt over its byte budget drops commits to five, then all of them, then is refused with its size', () => {

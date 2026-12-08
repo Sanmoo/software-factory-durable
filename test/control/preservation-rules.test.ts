@@ -8,7 +8,9 @@ import {
   checkpointPublished,
   checkpointRefusal,
   checkpointUnkept,
+  capturesLease,
   checkpointable,
+  correctionPushPolicy,
   discardDetail,
   gateAttempt,
   gateCorrectionPrompt,
@@ -581,4 +583,64 @@ test('an unpublished HEAD over a tip nobody recorded is leased as human; over a 
   assert.equal(checkpointLease(observation, tip, facts()), null);
   assert.equal(checkpointLease(observation, tip, facts({ activity: activityOf([pushed(human, app)], true) })), null);
   assert.equal(checkpointLease(observation, tip, facts({ activity: activityOf([pushed(human, app)]) })), human);
+});
+
+test('a check takes the lease of its return of control only for an unpublished HEAD while none was taken yet', () => {
+  const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
+  assert.equal(capturesLease(unpublished, null), true);
+  assert.equal(capturesLease(unpublished, { sha: other, human: false }), false, 'a lease, once taken, is kept');
+  assert.equal(capturesLease(gateDecision({ observation: guest({ stashes: 1 }), origin }), null), false, 'another refusal leases nothing');
+  assert.equal(capturesLease({ outcome: 'accepted', commit: head }, null), false);
+});
+
+test('the Builder Host allows the one correction push to the Work branch, leased on the tip read and, over a human tip, after its ancestor check', () => {
+  const input = { branch: 'factory/3-0b9c6a52', head, remote: 'origin' };
+  assert.deepEqual(correctionPushPolicy({ ...input, lease: null }), { branch: input.branch, head, expected: null, remote: 'origin', wip: true });
+  assert.deepEqual(correctionPushPolicy({ ...input, lease: { sha: other, human: false } }), {
+    branch: input.branch,
+    head,
+    expected: other,
+    remote: 'origin',
+    wip: true,
+  });
+  assert.deepEqual(correctionPushPolicy({ ...input, lease: { sha: human, human: true } }), {
+    branch: input.branch,
+    head,
+    expected: human,
+    remote: 'origin',
+    wip: true,
+    ancestor: human,
+  });
+});
+
+test('a refusal without a lease records none, a wait needs an unread origin, and the human tip check names what it could not confirm', () => {
+  const unpublished = gateDecision({ observation: guest({ remote: { state: 'present', sha: other } }), origin });
+  assert.equal('lease' in gateAttempt('t', unpublished, {}), false);
+  assert.equal('lease' in gateAttempt('t', unpublished, { lease: null }), false);
+  const unconfirmed = gateDecision({ observation: guest(), origin: { state: 'present', sha: other } });
+  assert.equal(gateWaitSeconds(unconfirmed, null), null, 'no origin read is no wait');
+  const accepted = { outcome: 'accepted' as const, commit: head };
+  assert.equal(humanTipCheck(accepted, null, null), accepted, 'no lease, nothing to check');
+  const elsewhere = { state: 'complete' as const, from: human, to: other, behindBy: 0, truncated: false, commits: [] };
+  assert.deepEqual(humanTipCheck(accepted, { sha: human, human: true }, elsewhere), {
+    outcome: 'refused',
+    code: 'REMOTE_UNCONFIRMED',
+    detail: `the Factory's own comparison does not confirm that ${head} contains ${human}, the commit someone else pushed to the Work branch`,
+  });
+});
+
+test('the correction of a human tip fetches it from origin when no remote is given, and its ancestry is checked by the push', () => {
+  const branch = 'factory/3-0b9c6a52';
+  const lease = { sha: human, human: true };
+  const prompt = gateCorrectionPrompt({
+    occasion: 'ci-wait',
+    refusal: { code: 'HEAD_NOT_PUBLISHED', detail: 'x' },
+    attempt: 1,
+    branch,
+    push: gateCorrectionPush(branch, 'origin', lease),
+    lease,
+    pullRequest: true,
+  });
+  assert.ok(prompt.includes(`(git -C /workspace/checkout fetch origin refs/heads/${branch})`), prompt);
+  assert.ok(prompt.includes(`and resolve any conflict yourself; ${human} must be an ancestor of your HEAD (the push checks it).\n`), prompt);
 });

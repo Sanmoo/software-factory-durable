@@ -277,6 +277,7 @@ test("a publication GitHub's rate limit refused waits the window and is attempte
     { outcome: 'unknown', code: 'GITHUB_TRANSPORT_UNAVAILABLE' },
   ];
   assert.equal(countedFailures(attempts), 1, 'six rate-limited POSTs leave the bound untouched');
+  assert.equal(countedFailures([{ outcome: 'failed', code: 'X' }, { outcome: 'failed' }, { outcome: 'unknown' }]), 2, 'only failures count');
   assert.equal(questionPublishAllowed('failed', countedFailures(attempts)), true);
 });
 
@@ -641,6 +642,17 @@ test('the short form `/factory q<n>: <answer>` names a Question by its reference
   assert.deepEqual(parseFactoryCommand('/factory q17: bell\u0007'), { kind: 'invalid', code: 'ANSWER_TEXT_INVALID' });
   assert.deepEqual(parseFactoryCommand('/factory yes, go ahead'), { kind: 'invalid', code: 'COMMAND_NOT_SUPPORTED' }, 'no reference: never an answer');
   assert.deepEqual(parseFactoryCommand('I said /factory q17: yes'), { kind: 'prose' });
+  assert.deepEqual(
+    parseFactoryCommand(`/factory answer /factory q17: yes`),
+    { kind: 'invalid', code: 'QUESTION_ID_INVALID' },
+    'the short form only at the very start',
+  );
+  assert.deepEqual(
+    parseFactoryCommand(`/factory q17: ${'x'.repeat(2000)}`),
+    { kind: 'answer-ref', ref: 'Q-17', text: 'x'.repeat(2000) },
+    'the bound applies to the trimmed text',
+  );
+  assert.deepEqual(parseFactoryCommand(`/factory answer ${qid}\n`), { kind: 'invalid', code: 'ANSWER_TEXT_MISSING' }, 'trailing whitespace is trimmed first');
 });
 
 test('a Question with a short reference is published with the exact short command to copy; its own long commands read in the short form', () => {
@@ -654,7 +666,7 @@ test('a Question with a short reference is published with the exact short comman
   }).split('\n');
   const reply = body.slice(body.indexOf('Reply in a new comment that starts exactly with:'));
   assert.deepEqual(reply.slice(0, 6), ['Reply in a new comment that starts exactly with:', '', '```', '/factory q17: <your answer>', '```', '']);
-  assert.equal(reply[6], `The long form \`/factory answer ${qid} <your answer>\` is accepted too.`);
+  assert.deepEqual(reply.slice(6, 8), [`The long form \`/factory answer ${qid} <your answer>\` is accepted too.`, '']);
   assert.ok(body.includes('Continue? Answer `/factory q17: continue` or `/factory q17: end`.'), 'the fenced question shows the short form');
   assert.equal(parseFactoryCommand(body.join('\n')).kind, 'prose');
 });
