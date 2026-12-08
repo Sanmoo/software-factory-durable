@@ -1336,7 +1336,7 @@ export function createDispatcher(deps: {
   }
   /**
    * A Work whose Base was delivered while its commits stood only on its branch continues that branch onto the trunk: reviewed against the
-   * Base's merge commit, where its own commits are replayed (Question 804446cf of #663). `before`: its earlier Executions, oldest first;
+   * Base's merge commit, where its own commits are replayed. `before`: its earlier Executions, oldest first;
    * `baseCommit`: the merge commit of the move, else `otherwise` (the base the checkout is built on without a move).
    */
   const trunkMoveOf = async (
@@ -1367,7 +1367,7 @@ export function createDispatcher(deps: {
       });
   };
   /**
-   * Answer to Question 804446cf (#663): the section that moves onto the trunk the Work a Recovery or a resumption continues once the Base it
+   * The section that moves onto the trunk the Work a Recovery or a resumption continues once the Base it
    * started over was delivered (none for a publication); empty when there is no such move.
    */
   const movedSection = (execution: ExecutionView, prepared: Prepared): string[] =>
