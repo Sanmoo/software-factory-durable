@@ -246,7 +246,7 @@ import {
   updateTarget,
 } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
-import { deliveredBaseOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
+import { deliveredBaseOf, deliveredBaseRefs, trunkMove, type TrunkMove } from '../rules/base-merge.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
@@ -2046,6 +2046,8 @@ export function createDispatcher(deps: {
       others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       baseMerge: baseMergeRefs(publication.baseMerge),
+      // The Base whose branch the publication targets, once Delivered: its merge may have deleted that branch during the attempt.
+      deliveredBase: deliveredBaseRefs(publication.base, work.repository, listing),
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
     });

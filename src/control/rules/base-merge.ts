@@ -129,6 +129,19 @@ export function deliveredBaseOf(
   return null;
 }
 
+/**
+ * The ref changes the delivery of the Base whose branch is `branch` explains (the trunk moved to its merge commit, that branch deleted), or
+ * null when no such Base is Delivered among `bases`.
+ */
+export function deliveredBaseRefs(
+  branch: string,
+  repository: { base: string; repositoryId: number },
+  bases: readonly DeliveredCandidate[],
+): { trunk: string; mergeCommit: string; baseBranch: string } | null {
+  const delivered = deliveredBaseOf(branch, repository, bases);
+  return delivered ? { trunk: repository.base, mergeCommit: delivered.mergeCommit, baseBranch: branch } : null;
+}
+
 type UnpublishedWork = {
   result: string;
   repository: { base: string; repositoryId: number };
@@ -139,6 +152,8 @@ type UnpublishedWork = {
     pullRequest: unknown;
     verified: { head: string } | null;
     attempts?: readonly { head: string }[];
+    /** The attempted head the Base's delivery released: its attempt left no pull request, the Base's branch deleted. */
+    baseDelivered?: { head: string } | null;
   } | null;
   /** The Work's Executions, oldest first. */
   executions: readonly {
@@ -152,12 +167,16 @@ type UnpublishedWork = {
  */
 export const notYetPublished = (publication: { state: string; pullRequest: unknown } | null | undefined) =>
   !publication?.pullRequest && ['awaiting-discovery', 'requested'].includes(publication?.state ?? '');
-/** The open Work's verified publication without its own pull request, never attempted; null otherwise. */
+/**
+ * The open Work's verified publication without its own pull request, never attempted or attempted only until the Base's delivery released
+ * it; null otherwise.
+ */
 function unpublished(work: UnpublishedWork) {
   const publication = work.publication;
   const head = publication?.verified?.head;
   if (work.result !== 'open' || !publication || !head || !notYetPublished(publication)) return null;
-  return (publication.attempts ?? []).some(item => item.head === head) ? null : { publication, head };
+  const attempted = publication.baseDelivered?.head !== head && (publication.attempts ?? []).some(item => item.head === head);
+  return attempted ? null : { publication, head };
 }
 /** The base the basis Execution's content was last reviewed on, else the one that Execution started on. */
 function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | null {
@@ -168,7 +187,8 @@ function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | n
 /**
  * Where the Repair onto the trunk takes a Work once the Base its publication targets is Delivered, before its own pull request exists: its
  * verified head, the Delivered Base and `upstream`, the base its verified content was reviewed on (else the one its Execution started on).
- * Null with its own pull request (GitHub's rebase is adopted), without verified content, or once a publication of that content was attempted.
+ * Null with its own pull request (GitHub's rebase is adopted), without verified content, or once a publication of that content was attempted,
+ * unless the Base's delivery released that attempt.
  */
 export function baseMergedTarget(
   work: UnpublishedWork,

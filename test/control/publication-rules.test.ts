@@ -705,6 +705,86 @@ test('real-run recovery: own branch created in the attempt window at EXACTLY the
   );
 });
 
+test("after an attempt that left no pull request, the Base's branch deleted by its delivery releases the publication to the Repair onto the trunk", () => {
+  const ownRef = `refs/heads/${branch}`;
+  const baseBranch = 'factory/1-a';
+  const mergeCommit = '6'.repeat(40);
+  const before = { ...refs, [`refs/heads/${baseBranch}`]: '7'.repeat(40) };
+  const merged = { 'refs/heads/main': mergeCommit };
+  const deliveredBase = { trunk: 'main', mergeCommit, baseBranch };
+  const decide = (input: Partial<Parameters<typeof decideDiscovery>[0]>) =>
+    decideDiscovery({
+      expect: { ...expect, base: baseBranch },
+      attempted: true,
+      refsBefore: before,
+      prOnlyRecovery: true,
+      deliveredBase,
+      observation: observed([], { state: 'absent' }, { refs: merged }),
+      ...input,
+    });
+  const released = (input: Partial<Parameters<typeof decideDiscovery>[0]>) => {
+    const decision = decide(input);
+    return decision.outcome === 'base-delivered' ? decision.reasons : decision;
+  };
+  assert.deepEqual(released({}), [`BASE_DELIVERED:${baseBranch}`, 'REMOTE_BRANCH_ABSENT'], 'the own branch absent');
+  assert.deepEqual(
+    released({ observation: observed([], { state: 'present', sha: head }, { refs: { ...merged, [ownRef]: head } }) }),
+    [`BASE_DELIVERED:${baseBranch}`, 'REMOTE_BRANCH_AT_VERIFIED_HEAD'],
+    'the own branch pushed at the verified head: never a pull request against the deleted branch',
+  );
+  assert.deepEqual(
+    released({ refsBefore: merged }),
+    [`BASE_DELIVERED:${baseBranch}`, 'REMOTE_BRANCH_ABSENT'],
+    'the Base already merged when the publication was requested',
+  );
+  // Any other signal keeps today's block.
+  for (const [label, input, reasons] of [
+    [
+      'the own branch at a head the Factory does not know',
+      { observation: observed([], { state: 'present', sha: 'e'.repeat(40) }, { refs: { ...merged, [ownRef]: 'e'.repeat(40) } }) },
+      [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`],
+    ],
+    [
+      'another ref changed',
+      { observation: observed([], { state: 'absent' }, { refs: { ...merged, 'refs/tags/x': head } }) },
+      [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main,refs/tags/x`],
+    ],
+    [
+      'the trunk beyond the merge commit',
+      { observation: observed([], { state: 'absent' }, { refs: { 'refs/heads/main': '8'.repeat(40) } }) },
+      [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`],
+    ],
+    [
+      "the Base's branch still there",
+      { observation: observed([], { state: 'absent' }, { refs: before }) },
+      ['PUBLICATION_OUTCOME_UNCONFIRMED', 'REMOTE_BRANCH_ABSENT'],
+    ],
+    [
+      "the Base's branch moved",
+      { observation: observed([], { state: 'absent' }, { refs: { ...merged, [`refs/heads/${baseBranch}`]: '9'.repeat(40) } }) },
+      [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`],
+    ],
+    ['the Base not delivered', { deliveredBase: null }, [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`]],
+    [
+      'another delivered Base than the one published over',
+      { deliveredBase: { ...deliveredBase, baseBranch: 'factory/9-z' } },
+      [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`],
+    ],
+    ['without the snapshot of the request', { refsBefore: null }, ['PUBLICATION_OUTCOME_UNCONFIRMED', 'REMOTE_BRANCH_ABSENT']],
+  ] as const)
+    assert.deepEqual(decide(input).reasons, reasons, label);
+  assert.equal(decide({ attempted: false }).outcome, 'absent', 'never attempted: the ordinary request (Control never requests it over a delivered Base)');
+  assert.deepEqual(
+    decide({ observation: observed([], { state: 'absent' }, { refs: 'unknown' }) }).reasons,
+    ['REFS_UNKNOWN:GITHUB_QUERY_FAILED'],
+    'refs not read: nothing decided',
+  );
+  // An own pull request created against the Base's branch before its merge is GitHub's rebase to adopt: never released here.
+  const pulled = decide({ observation: observed([own({ baseRef: baseBranch })], { state: 'present', sha: head }, { refs: { ...merged, [ownRef]: head } }) });
+  assert.equal(pulled.outcome, 'blocked');
+  assert.deepEqual(pulled.reasons, [`UNEXPECTED_REF_CHANGE:refs/heads/${baseBranch},refs/heads/main`]);
+});
+
 test('after a publication attempt, the reasons that show a guest effect outside the publish-only scope', () => {
   assert.deepEqual(
     guestEffectOutOfScope([

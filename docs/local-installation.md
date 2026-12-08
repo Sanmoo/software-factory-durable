@@ -745,6 +745,12 @@ revisão, e uma branch que já está sobre ele fica como está. Isso conta só c
 de correções, e fica no histórico (`trunk-move`). Sem commit nenhum, não há Reparo: a próxima Execução,
 uma Recuperação inclusive, parte do tronco. O histórico do Trabalho registra a troca (`stack-left`), e o Painel deixa de
 mostrá-lo sobre a Base.
+Se o merge da Base acontece durante a ativação de publicação, pedida antes de a fábrica saber dele, e a tentativa termina
+sem PR porque a branch da Base já foi apagada, o Trabalho não fica em `PUBLICATION_BLOCKED`: segue para o mesmo Reparo
+`BASE_MERGED`, e a tentativa fica no histórico (`publication-base-delivered`). Isso só vale com a Base entregue, a branch
+do Trabalho no head verificado ou ausente e nenhuma outra ref alterada além do tronco no commit de merge da Base e da
+branch da Base apagada; qualquer outro sinal mantém o bloqueio. Um PR já criado contra a branch da Base antes do merge
+segue pela adoção do rebase do GitHub.
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.
 Quando a Base volta a ficar Pronta com um head que não é ascendente do Trabalho empilhado (o GitHub recusa o merge
 com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara os dois heads (`compare`, leitura de

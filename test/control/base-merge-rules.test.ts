@@ -5,6 +5,7 @@ import {
   baseMergeQuery,
   baseMergeReasons,
   baseMergedReason,
+  deliveredBaseRefs,
   deliveredBaseOf,
   leftStack,
   trunkMove,
@@ -131,6 +132,16 @@ test("a Work without its own pull request, published over a delivered Base's bra
     assert.equal(deliveredBaseOf(branch, unpublished.repository, bases), null, label);
 });
 
+test("the delivery of the Base explains the trunk moved to its merge commit and the Base's branch deleted", () => {
+  assert.deepEqual(deliveredBaseRefs('factory/1-a', unpublished.repository, [deliveredBase]), {
+    trunk: 'main',
+    mergeCommit,
+    baseBranch: 'factory/1-a',
+  });
+  assert.equal(deliveredBaseRefs('factory/1-a', unpublished.repository, [{ ...deliveredBase, result: 'open' }]), null, 'Base still open');
+  assert.equal(deliveredBaseRefs('factory/9-z', unpublished.repository, [deliveredBase]), null, 'over another branch');
+});
+
 test('the Repair onto the trunk replays only the reviewed commits of the Work: over the base they were reviewed on, onto the merge commit', () => {
   assert.deepEqual(baseMergedReason(unpublished, [deliveredBase], at), {
     code: 'BASE_MERGED',
@@ -152,6 +163,15 @@ test('the Repair onto the trunk replays only the reviewed commits of the Work: o
   assert.equal(baseMergedReason(earlier, [deliveredBase], at)?.code, 'BASE_MERGED', 'an attempt of an earlier head');
   const requested = { ...unpublished, publication: { ...unpublished.publication, state: 'requested' } };
   assert.equal(baseMergedReason(requested, [deliveredBase], at)?.code, 'BASE_MERGED', 'a publication requested but never attempted');
+  const released = {
+    ...unpublished,
+    publication: { ...unpublished.publication, attempts: [{ head: verifiedHead }], baseDelivered: { head: verifiedHead } },
+  };
+  assert.equal(
+    baseMergedReason(released, [deliveredBase], at)?.code,
+    'BASE_MERGED',
+    "an attempt the Base's delivery released (it left no pull request, the Base's branch deleted)",
+  );
 });
 
 test('no Repair onto the trunk with an own pull request, nothing verified, an attempted publication or no delivered Base', () => {
@@ -163,6 +183,11 @@ test('no Repair onto the trunk with an own pull request, nothing verified, an at
     ['no publication', { ...unpublished, publication: null }, [deliveredBase]],
     ['published over the trunk', { ...unpublished, publication: { ...publication, base: 'main' } }, [deliveredBase]],
     ['attempted', { ...unpublished, publication: { ...publication, state: 'requested', attempts: [{ head: verifiedHead }] } }, [deliveredBase]],
+    [
+      'attempted, an earlier head released',
+      { ...unpublished, publication: { ...publication, attempts: [{ head: verifiedHead }], baseDelivered: { head: '9'.repeat(40) } } },
+      [deliveredBase],
+    ],
     ['blocked', { ...unpublished, publication: { ...publication, state: 'blocked' } }, [deliveredBase]],
     ['Work not open', { ...unpublished, result: 'cancelled' }, [deliveredBase]],
     ['basis Execution unknown', { ...unpublished, executions: [] }, [deliveredBase]],

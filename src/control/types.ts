@@ -1153,7 +1153,7 @@ export type PublicationDiscovery = {
   at: string;
   observedAt: string | null;
   trigger: 'verified' | 'after-publication' | 'reconciliation';
-  outcome: 'linked' | 'absent' | 'held' | 'incomplete' | 'blocked' | 'diverged' | 'base-changed';
+  outcome: 'linked' | 'absent' | 'held' | 'incomplete' | 'blocked' | 'diverged' | 'base-changed' | 'base-delivered';
   reasons: string[];
   branch: BranchObservation | { state: 'unknown'; code: string };
   candidates: { number: number; url: string; own: boolean; reasons: string[] }[];
@@ -1218,6 +1218,9 @@ export type PublicationView = {
     to: { branch: string; head: string };
     at: string;
   } | null;
+  /** The attempted head whose publication the delivery of the Base released: the attempt left no pull request, the Base's branch
+   * (`branch`) deleted, and the Repair onto the trunk takes its place. The attempt stays in `attempts`. */
+  baseDelivered?: { head: string; branch: string; at: string } | null;
   /** Commits pushed by others whose loss an operator's answer authorized in an older record (`discard <tip>`): no longer required at linking. */
   waived?: string[];
   /** Ticket 61: the latest operator re-evaluation of a block (`reevaluate-publication`). `pending`: the next discovery pass re-reads the remote
@@ -2300,6 +2303,8 @@ export type WorkView = {
           | 'stack-stopped'
           | 'stack-resumed'
           | 'publication-base-merge-adopted'
+          /** The attempt left no pull request because the Base was delivered and its branch deleted: the Repair onto the trunk follows. */
+          | 'publication-base-delivered'
           | 'incorporation-report-recorded'
           | 'incorporation-report-published';
         origin: 'controller-publication';
