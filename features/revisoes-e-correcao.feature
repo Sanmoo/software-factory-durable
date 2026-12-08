@@ -1,7 +1,8 @@
 # language: pt
 Funcionalidade: Revisões e correção de achados
   Antes de publicar, a Proposta do Builder passa pelos Revisores de Spec e de Standards.
-  O Builder decide o que fazer com cada Achado: corrige, ou não adota e diz por quê.
+  O Builder decide se acata cada Achado: corrige, não adota e diz por quê, ou encerra sem tratá-lo.
+  Um Achado sem Tratamento não impede a publicação: a Proposta vai para o PR com os Achados visíveis.
   Uma Proposta com validação falhando não é publicada.
 
   Cenário: Um Revisor aponta um Achado, o Builder corrige e os Revisores não apontam mais nada
@@ -26,6 +27,17 @@ Funcionalidade: Revisões e correção de achados
     Quando o operador abre o Painel
     E o operador abre o Trabalho no Painel
     Então o Painel mostra o achado "O título da página é longo" não adotado, com a justificativa "O título repete o do Ticket"
+
+  Cenário: O Builder encerra sem tratar um Achado e a Proposta é publicada mesmo assim
+    Dado um Trabalho em execução
+    Quando o Builder entrega uma proposta
+    E o Revisor de Spec aponta o achado "A página não cita o Ticket"
+    E o Revisor de Standards não aponta achados
+    E o Builder encerra o turno sem tratar o achado
+    E o Builder publica a proposta num PR rascunho, com os Achados dos Revisores
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E a CLI mostra o achado "A página não cita o Ticket" sem tratamento declarado
+    E o Ticket não recebe Pergunta da fábrica
 
   Cenário: Um Revisor falha e só ele é chamado de novo
     Dado um Trabalho em execução

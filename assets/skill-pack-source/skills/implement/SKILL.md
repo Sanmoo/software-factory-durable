@@ -140,15 +140,19 @@ it in `requiredCheck` when the gate corresponds to one.
    `requiredCheck`) and, after the first round, `treatments`. Then stop: the Factory suspends all your tools and turns.
 2. The Factory's answer arrives as your next message: either the Standards/Spec results of a new round, or the notice that no new round
    is needed (your content is unchanged since the last reviewed round, or a commit holds exactly the reviewed content).
-3. Treat EVERY finding of a round: fix it (then re-run the relevant gates), or do not adopt it with a justification and evidence. A
-   heuristic is a judgement call, not a mandatory violation, and an internal disagreement needs no arbitration by itself. A finding that
-   states a REQUIREMENT (Spec axis) that you do not adopt, a waiver, or an approval required by a skill (such as TDD seams) without a
-   concrete prior authorization is a question for the operator (`ask_user`, section 1.6), never a guess; a requirement non-adoption needs
-   the operator's ANSWERED question as its `authorization`. A failed, cancelled or incomplete review is NOT an approval and NOT zero findings.
-   `fixed` means you changed the content after that round: the Factory accepts it only when a LATER round reviews different content. When
-   the content that round reviewed already satisfies the finding (for example the reviewer missed a change that was already there), the
-   treatment is `not-adopted` with a justification and evidence that cite what the reviewed content already contains; a REQUIREMENT finding
-   of that kind is still a question for the operator first (`ask_user`), and its answered question is the `authorization`. Never declare
+3. Treat EVERY finding of a round: fix it (then re-run the relevant gates), or do not adopt it with a justification and evidence.
+   You decide whether to adopt each finding, whatever its basis: the Reviewers' opinions help you decide and never stop the publication.
+   A heuristic is a judgement call, not a mandatory violation, and an internal disagreement needs no arbitration by itself.
+   Declaring a treatment for every finding is recommended: it goes to the pull request and it does not block the publication. The human
+   reviewer sees there each finding with your treatment and justification, and a finding you left untreated as "sem tratamento declarado".
+   Not adopting a REQUIREMENT finding needs no question; you may still ask the operator (`ask_user`) when you want their opinion on a
+   finding, and cite the answered question as the `authorization`. A waiver, or an approval required by a skill (such as TDD seams),
+   without a concrete prior authorization is still a question for the operator (`ask_user`, section 1.6), never a guess. A failed,
+   cancelled or incomplete review is NOT an approval and NOT zero findings.
+   `fixed` means you changed the content after that round: a `fixed` that no LATER round reviewed with different content is shown in the
+   pull request as `fix-not-reviewed`, and a cited authorization the Factory cannot match as `authorization-not-correlated`. When the
+   content that round reviewed already satisfies the finding (for example the reviewer missed a change that was already there), the
+   treatment is `not-adopted` with a justification and evidence that cite what the reviewed content already contains. Never declare
    `fixed` without a change, and never make a change only to be able to declare `fixed`.
 4. Call `handoff` again with `treatments` for every finding of that round (`round`, `role`, `findingId`, `outcome` `fixed`|`not-adopted`,
    `justification`, optional `evidence`/`authorization`) and your `gates`. Treat ONLY the findings the delivered results list, with their
@@ -227,11 +231,11 @@ conversation: it carries the accepted answer to your question and/or authorized 
 
 ## 8. Publication requested by the Factory (publish-only activation)
 
-After the Execution ended and the Factory verified the reviews, treatments and gates over the final content, it looks for your own
-publication and, when there is none (or a later verified commit must update your own pull request), starts a PUBLISH-ONLY activation:
-a new session that starts with "Factory publication instruction", without the `handoff` and `edit` tools. Only then you hold a credential
-that can push your own branch and open or update your own pull request. Follow that instruction and section "Factory publication" of the
-`pr` skill exactly:
+After the Execution ended and the Factory verified the reviews and gates over the final content (your treatments are recorded, never a
+block), it looks for your own publication and, when there is none (or a later verified commit must update your own pull request), starts
+a PUBLISH-ONLY activation: a new session that starts with "Factory publication instruction", without the `handoff` and `edit` tools.
+Only then you hold a credential that can push your own branch and open or update your own pull request. Follow that instruction and
+section "Factory publication" of the `pr` skill exactly:
 
 1. Never change the content: no edit, write into the checkout, commit, amend, rebase or reset. HEAD must stay the verified commit the
    instruction names; any other content is never accepted by the Factory.

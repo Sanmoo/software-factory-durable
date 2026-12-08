@@ -91,7 +91,10 @@
   no longer says the Builder has no access to a Jira Card. The prompt templates point at this version's guest paths. v1–v18 are unchanged.
 - `factory-skills-v20` (20.0.0) = `factory-skills-v19` with the Reviewer findings in the pull request: `pr` gains the section "Achados dos
   Revisores", filled only from the findings list of the publication request (round, role, id, basis, the treatment mark, summary,
-  justification and divergences, the free texts quoted as data, and how many were omitted) and left out when the request lists none. The
+  justification and divergences, the free texts quoted as data, and how many were omitted) and left out when the request lists none.
+  `implement` §3 lets the Builder decide whether to adopt each finding: a treatment for every listed finding is recommended, goes to the
+  pull request and does not block the publication; not adopting a requirement finding no longer needs the operator's answered question (the
+  Builder may still ask), and an unreviewed `fixed` or an uncorrelated authorization shows in the pull request as a divergence. The
   prompt templates point at this version's guest paths. v1–v19 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question

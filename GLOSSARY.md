@@ -99,7 +99,7 @@ Remoção dos recursos próprios de um Work encerrado: o ambiente e a branch. N�
 Dono das sessões de agente que implementam e revisam um Work.
 
 **Builder**:
-Agente principal que implementa e decide como tratar os achados dos Reviewers.
+Agente principal que implementa e decide se acata cada Achado dos Reviewers: as revisões ajudam a decidir, mas não impedem a publicação.
 
 **Substitute session** (Sessão substituta):
 Sessão nova do Builder que continua um Work depois de uma Perda; recebe da fábrica o que se perdeu e os Efeitos incertos, e não recebe a conversa da sessão anterior.
@@ -116,6 +116,9 @@ _Avoid_: fonte necessária, entrada obrigatória, insumo obrigatório
 
 **Finding** (Achado):
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
+
+**Treatment** (Tratamento):
+Decisão que o Builder declara sobre um Achado (corrigido ou não adotado), com justificativa. É informativa e não bloqueia a publicação: vai para o PR, onde um Achado sem Tratamento aparece como "sem tratamento declarado".
 
 **Validation** (Validação):
 Comando documentado no repositório que o Builder roda sobre a sua Proposta e declara ao entregá-la. A fábrica confere o resultado; uma Validação que falhou impede a publicação.

@@ -1256,8 +1256,10 @@ export type VerificationView = {
 /** A fact about a declared treatment that does not hold: a fix no later round reviewed on new content, or an authorization that does not match. */
 export type TreatmentDivergence = 'fix-not-reviewed' | 'authorization-not-correlated';
 /**
- * One finding of the verification and what the Builder declared about it (`missing`: no treatment declared). The finding's basis and
- * summary, the declared justification and the divergences are absent on a verification recorded before they existed: unknown, never empty.
+ * One finding of the verification and what the Builder declared about it (`missing`: no treatment declared). Informative: neither a missing
+ * treatment nor a divergence makes the verification `not-verified`, since the Builder decides whether to adopt each finding. The finding's
+ * basis and summary, the declared justification and the divergences are absent on a verification recorded before they existed: unknown,
+ * never empty.
  */
 export type VerificationTreatment = {
   round: number;

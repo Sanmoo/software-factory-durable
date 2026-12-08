@@ -162,7 +162,11 @@ test('the Builder hands off for review, treats every listed finding, and runs ea
     '`review-rounds=multi`',
     'Treat EVERY finding of a round',
     'internal disagreement needs no arbitration by itself',
-    "a requirement non-adoption needs the operator's ANSWERED question as its `authorization`",
+    'You decide whether to adopt each finding, whatever its basis',
+    'Declaring a treatment for every finding is recommended: it goes to the pull request and it does not block the publication',
+    '"sem tratamento declarado"',
+    'Not adopting a REQUIREMENT finding needs no question',
+    'you may still ask the operator (`ask_user`) when you want their opinion on a finding',
     'Call `handoff` again with `treatments` for every finding',
     'a commit of exactly the reviewed content does not',
     'Treat ONLY the findings the delivered results list',
@@ -173,7 +177,8 @@ test('the Builder hands off for review, treats every listed finding, and runs ea
     '`fixed` means you changed the content after that round',
     'already satisfies the finding',
     'is `not-adopted` with a justification and evidence',
-    'a REQUIREMENT finding of that kind is still a question for the operator first',
+    '`fix-not-reviewed`',
+    '`authorization-not-correlated`',
     'Never declare `fixed` without a change',
     'ALWAYS runs in `/workspace`',
     'never only in the declared cwd',
@@ -188,6 +193,10 @@ test('the Builder hands off for review, treats every listed finding, and runs ea
     'A gate run inside a compound command is never bound to the gate, even when it passes',
     'The `handoff` refuses a `run` gate whose last exact call failed or never happened',
   ]);
+  assert.doesNotMatch(
+    await text('skills/implement/SKILL.md'),
+    /requirement non-adoption needs the operator|still a question for the operator first|states a REQUIREMENT \(Spec axis\) that you do not adopt/,
+  );
   const prompt = await text('prompts/implement.md');
   assert.match(prompt, /`reviews=factory-handoff`, you finish the implementation by calling the `handoff` tool/);
   assert.match(prompt, /`review-rounds=multi` you hand off again/);

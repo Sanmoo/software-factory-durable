@@ -126,3 +126,12 @@ test("a reconciliation's handoff carries its incorporation summary, resolved wit
   assert.deepEqual(ledger.resolve(gate.declarations()!, { captureContentSha: 'a' }), { treatments: [], gates: [], incorporation });
   assert.match(gate.tool.description, /`incorporation`/, 'the tool tells the Builder of the field');
 });
+
+test('the handoff tells the Builder that a treatment for every listed finding is recommended, goes to the pull request and never blocks', () => {
+  const gate = builderHandoff({ first: 1, max: 4 }, createToolLedger());
+  assert.match(
+    gate.tool.description,
+    /`treatments` \(recommended for every finding the delivered results listed: they go to the pull request and never block the publication;/,
+  );
+  assert.match(gate.tool.description, /not adopting a requirement needs no question/);
+});
