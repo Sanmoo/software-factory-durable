@@ -1,7 +1,7 @@
 {
-  "id": "factory-skills-v19",
-  "version": "19.0.0",
-  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v19",
+  "id": "factory-skills-v20",
+  "version": "20.0.0",
+  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v20",
   "capabilities": {
     "continuation": true
   },
@@ -37,7 +37,7 @@
     {
       "name": "pr",
       "path": "skills/pr/SKILL.md",
-      "description": "Pull request body (Summary/Validation/Risk with the Factory marker) and the direct publication procedure of a Factory-requested publish-only activation.",
+      "description": "Pull request body (Summary/Validation/Risk with the Factory marker, and the Reviewer findings when the publication request lists them) and the direct publication procedure of a Factory-requested publish-only activation.",
       "modelInvocation": true,
       "role": "builder"
     },
@@ -92,7 +92,7 @@
   "files": [
     {
       "path": "CREDITS.md",
-      "sha256": "aa312a4a532e73b524af10b60be8ab948b081c2feb7b3e315e093f95a4160ddb",
+      "sha256": "3de2415bcc64795b7ea11a34167b167bbdecfdb4ab142128bc15adc7396e47c4",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -114,7 +114,7 @@
     },
     {
       "path": "prompts/implement.md",
-      "sha256": "28885e4e5a3a8ae62789196173c09558c4600483488eff639a5306aea2af54fa",
+      "sha256": "d59078b5743928841194a7430e6fbb50089df595936f45c8d358553423a13a4f",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -123,7 +123,7 @@
     },
     {
       "path": "prompts/pr.md",
-      "sha256": "6fd992498a71b22c7b81c060b7140345e71f84b1a55697995a8ae9f8d6d11d0c",
+      "sha256": "2bcd6e32263911b66e31f346542311a92ccf9a4046370f9fb6f86e68c32b90c9",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -228,7 +228,7 @@
     },
     {
       "path": "skills/pr/SKILL.md",
-      "sha256": "7cfd8198647bda5f5d94942371dcffac36a4f90e83ce9f35f068fdc864abd755",
+      "sha256": "2efe15d5aa47fbd7beb4b7fe3f907b8e64cce416abe5ce6c85f0fbca2bd10291",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",

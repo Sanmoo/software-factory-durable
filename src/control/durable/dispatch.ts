@@ -136,6 +136,7 @@ import {
   otherPublications,
   otherWorkBranches,
   publicationAttempted,
+  publicationFindings,
   publicationPrompt,
   publicationResumes,
   publicationStep,
@@ -1778,6 +1779,7 @@ export function createDispatcher(deps: {
       remote: publicationRemote(work.repository.repository),
       verified: { reviewedRound: requested.verified.reviewedRound, gates: requested.verified.gates, requiredChecks: requested.verified.requiredChecks },
       recreated: prepared.recreated?.notice ?? null,
+      findings: publicationFindings(current, requested.verified.executionId),
     });
     if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
@@ -2571,6 +2573,7 @@ export function createDispatcher(deps: {
         pullRequest: recorded.update ?? null,
         remote: publicationRemote(work.repository.repository),
         verified: { reviewedRound: recorded.verified.reviewedRound, gates: recorded.verified.gates, requiredChecks: recorded.verified.requiredChecks },
+        findings: publicationFindings(fresh, recorded.verified.executionId),
       });
       const grant = lifecycle?.current;
       if (prompt.kind === 'too-large' || !grant) {

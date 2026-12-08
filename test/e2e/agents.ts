@@ -74,6 +74,18 @@ const triagerEnd = (status: 'completed' | 'interrupted'): TriagerEnd => ({ statu
 
 const agentOf = (role: string): AgentName => (role === 'spec' ? 'o Revisor de Spec' : role === 'standards' ? 'o Revisor de Standards' : 'o Builder');
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+/**
+ * The Reviewer findings a publication call lists, one line per finding as the description's section copies them. Fails when the call
+ * lists none, as the description could not tell the human reviewer what the Builder did with each finding.
+ */
+function listedFindings(prompt: string): string[] {
+  const lines = prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith('Reviewer findings ('));
+  if (start < 0) throw new Error(`a chamada de publicação não traz os Achados dos Revisores: ${prompt}`);
+  const findings = lines.slice(start + 1).filter(line => line.startsWith('- round '));
+  if (!findings.length) throw new Error(`a chamada de publicação não lista nenhum Achado: ${prompt}`);
+  return findings;
+}
 
 export function narratedAgents(input: {
   root: string;
@@ -519,11 +531,13 @@ export function narratedAgents(input: {
 
     /**
      * The publish-only Builder pushes the verified commit to its branch, with the token of its process, then does what the call says: opens
-     * a draft PR, or updates the description of the PR that already follows its branch.
+     * a draft PR, or updates the description of the PR that already follows its branch. With `findings`, the description carries the
+     * section of the Reviewer findings the call lists, and the step fails when the call lists none.
      */
-    async builderPublishes(until: Until, workId?: string) {
+    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean } = {}) {
       const call = await take(until, 'o Builder', workId);
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
+      const findings = options.findings ? listedFindings(call.request.prompt) : [];
       await call.act(async tools => {
         const prompt = call.request.prompt;
         const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;
@@ -540,6 +554,7 @@ export function narratedAgents(input: {
           'Gate t1 passed.',
           '## Risk',
           'Low.',
+          ...(findings.length ? ['## Achados dos Revisores', ...findings] : []),
         ].join('\n');
         await push(tools, command, () => verified);
         const edit = /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh pr edit .+)$/m.exec(prompt);
