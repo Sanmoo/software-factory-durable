@@ -84,16 +84,13 @@ type StartedExecution = {
   bootNotice?: { origin?: 'rewritten' | 'restarted' | undefined } | undefined;
 };
 
-/** (pure) The base commit the Work's checkout was first built on since its last restart from the base (Executions oldest first), or null. */
-export function startedBase(executions: readonly StartedExecution[]): string | null {
+/** (pure) The Execution whose checkout the Work was first built on since its last restart from the base (Executions oldest first), or null. */
+export function startedExecution<T extends StartedExecution>(executions: readonly T[]): T | null {
   const restart = executions.findLastIndex(item => item.bootNotice?.origin === 'restarted');
-  return (
-    executions
-      .slice(Math.max(0, restart))
-      .map(item => item.request.baseCommit)
-      .find((commit): commit is string => typeof commit === 'string') ?? null
-  );
+  return executions.slice(Math.max(0, restart)).find(item => typeof item.request.baseCommit === 'string') ?? null;
 }
+/** (pure) The base commit the Work's checkout was first built on since its last restart from the base (Executions oldest first), or null. */
+export const startedBase = (executions: readonly StartedExecution[]): string | null => startedExecution(executions)?.request.baseCommit ?? null;
 
 /** A restart from the base that the Work branch's absence asked about and that no Execution started yet. */
 function restartPending(executions: readonly StartedExecution[], divergence: OriginDivergenceView | undefined): boolean {

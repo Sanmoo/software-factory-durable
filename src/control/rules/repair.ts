@@ -14,7 +14,7 @@ import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { humanTips } from './preservation.js';
-import { notYetPublished } from './base-merge.js';
+import { notYetPublished, type TrunkMove } from './base-merge.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the
 // Builder can repair (confirmed conflict, a current required check that failed, a strict requirement that effectively demands updating
@@ -355,11 +355,31 @@ type RepairSectionInput = {
   /** The latest commit someone else pushed to the branch (`RepairRequest.humanTip`): it must stay an ancestor of HEAD. */
   humanTip?: string | undefined;
 };
+/** A rebase rewrites the branch on `origin`: what the Builder does when the preservation gate refuses the rebased HEAD (`what`: the work kept). */
+const rewrittenBranch = (what: string) =>
+  'A rebase rewrites the published branch: if the preservation gate at the end of the boot refuses your rebased HEAD, publish it only with the leased ' +
+  `push the preservation gate gives you, and never reset to the published tip to satisfy the gate (that discards the ${what}).`;
 /** The rebase onto the trunk after the delivery of the Base: only the commits over `upstream`, the Work's own, are replayed. */
 const replayStep = (tip: string | null, upstream: string, checkout: string) =>
   `replay ONLY the commits of your Work, whoever authored them, onto ${tip ?? 'it'}: git -C ${checkout} rebase --onto ${tip ?? 'FETCH_HEAD'} ${upstream}. ` +
   `${upstream} is the commit your Work's own commits sit on; the commits of the Base below it are already in the trunk, rewritten or squashed by its ` +
   'merge, so never rely on git skipping them as identical patches and never merge the base.';
+/**
+ * The section of a Recovery's or a resumption's first prompt that moves onto the trunk a Work whose Base was delivered before its pull
+ * request existed ({@link TrunkMove}): only the Work's own commits are replayed onto the Base's merge commit, once (a branch already on it
+ * is left as it is). It costs no correction: it is part of the Execution it travels with.
+ */
+export function trunkMoveSection(input: { move: TrunkMove; base: string; branch: string; checkout: string }): string[] {
+  const { move, checkout } = input;
+  return [
+    '',
+    `Factory move onto the trunk: the Base your Work was stacked over (Work ${move.baseWork}) was merged into ${input.base} before your pull request ` +
+      `existed, and its branch may be gone. Your Work now continues over ${input.base} and is reviewed against ${move.onto}, the commit that merged that Base.`,
+    `Before anything else, move your branch ${input.branch}: git -C ${checkout} fetch origin ${input.base}. If git -C ${checkout} merge-base --is-ancestor ` +
+      `${move.onto} HEAD succeeds, your branch already stands on it: change nothing for this. Otherwise ${replayStep(move.onto, move.upstream, checkout)} ` +
+      `Resolve conflicts keeping the intent of both sides; a conflict you cannot resolve without changing the request goes to ask_user. ${rewrittenBranch('rebase')}`,
+  ];
+}
 /** How to update the branch with the base, when the reasons require it: merge (configured, or over a human commit) or rebase. */
 function updateStep(input: RepairSectionInput): string[] {
   const update = updateTarget(input.reasons, input.baseTip ?? null);
@@ -371,9 +391,7 @@ function updateStep(input: RepairSectionInput): string[] {
     return [`${fetch}${replayStep(update.tip, merged.upstream!, input.checkout)} Resolve conflicts keeping the intent of both sides; ${unresolvable}`];
   if (updateStrategy(input.reasons, input.repairUpdate, Boolean(input.humanTip)) === 'rebase')
     return [
-      `${fetch}rebase every commit of your branch onto ${update.tip ?? 'it'}, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} A rebase rewrites the published branch: if the preservation ` +
-        'gate at the end of the boot refuses your rebased HEAD, publish it only with the leased push the preservation gate gives you, and never reset to the ' +
-        'published tip to satisfy the gate (that discards the repair).',
+      `${fetch}rebase every commit of your branch onto ${update.tip ?? 'it'}, whoever authored it; resolve conflicts keeping the intent of both sides; ${unresolvable} ${rewrittenBranch('repair')}`,
     ];
   const why = input.humanTip
     ? `your branch holds ${input.humanTip}, a commit someone else pushed to this branch, and it is never rewritten: `

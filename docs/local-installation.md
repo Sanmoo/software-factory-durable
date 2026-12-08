@@ -738,7 +738,11 @@ rebaseia com `git rebase --onto <commit de merge da Base> <base revisada>`, semp
 Só os commits do próprio Trabalho são reaplicados, inclusive os humanos, seja qual for o método de merge da Base
 (rebase-merge, squash ou merge commit). Esse Reparo não gasta o orçamento de correções. Com o mesmo patch
 (`git patch-id --stable`), ele não gera nova rodada dos Revisores; se um conflito mudou o patch, a rodada é normal.
-Depois o PR é aberto contra o tronco por uma publicação normal. Sem commit nenhum, não há Reparo: a próxima Execução,
+Depois o PR é aberto contra o tronco por uma publicação normal. Se o Trabalho só tem trabalho preservado na sua branch
+(WIP ou checkpoint de uma Execução que falhou ou perguntou, sem publicação verificada), a própria Recuperação ou retomada
+leva o mesmo rebase: o Builder recebe o `git rebase --onto` sobre o commit de merge da Base, que passa a ser a base de
+revisão, e uma branch que já está sobre ele fica como está. Isso conta só como a Recuperação que já é, nunca no orçamento
+de correções, e fica no histórico (`trunk-move`). Sem commit nenhum, não há Reparo: a próxima Execução,
 uma Recuperação inclusive, parte do tronco. O histórico do Trabalho registra a troca (`stack-left`), e o Painel deixa de
 mostrá-lo sobre a Base.
 O merge do PR de cima pela stack entrega de uma vez todos os Trabalhos abaixo dele.

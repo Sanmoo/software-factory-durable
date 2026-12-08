@@ -369,11 +369,17 @@ test('the session decision names a rewritten origin and an unavailable session, 
   });
 });
 
-test('the recovery context accepts a new base only for a Work restarted from the base, and needs the same checkout', () => {
+test('the recovery context accepts a new base only for a Work restarted from the base or moved onto the trunk, and needs the same checkout', () => {
   const previous = { baseCommit: 'a'.repeat(40), branch: 'factory/3-abc', checkout: guestCheckoutPath };
   const trigger = { answer: true, scopeUpdates: 0 };
   const moved = { ...previous, baseCommit: 'b'.repeat(40), reused: false };
   assert.deepEqual(recoveryContext({ previous, prepared: { ...moved, recreated: { continuity: 'restarted' } }, trigger }), { sufficient: true });
+  const ontoTrunk = { ...moved, movedOntoTrunk: true, recreated: { continuity: 'continuous' as const } };
+  assert.deepEqual(recoveryContext({ previous, prepared: ontoTrunk, trigger }), { sufficient: true }, "onto the delivered Base's merge commit");
+  assert.deepEqual(recoveryContext({ previous, prepared: { ...ontoTrunk, branch: 'factory/3-other' }, trigger }), {
+    sufficient: false,
+    reasons: ['GIT_CONTEXT_CHANGED'],
+  });
   assert.deepEqual(recoveryContext({ previous, prepared: { ...moved, recreated: { continuity: 'continuous' } }, trigger }), {
     sufficient: false,
     reasons: ['GIT_CONTEXT_CHANGED'],

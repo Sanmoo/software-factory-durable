@@ -696,19 +696,21 @@ const ownHead = 'd'.repeat(40);
 const reviewedOn = 'a'.repeat(40);
 /**
  * #1 published with pull request #7 on the trunk; #2 started stacked over #1's branch and either verified its content without any pull
- * request yet (`commits`: its publication awaiting discovery, or already requested), or failed with nothing of its own, its Recovery
- * pending. Then the human merge of #1 at `merged` (#1 Delivered), before the controller sees it. The corrections budget is zero.
+ * request yet (`commits`: its publication awaiting discovery, or already requested), or failed with no verified publication, its Recovery
+ * pending: with nothing of its own, or with its work preserved on its branch (`preserved`: its WIP at `ownHead` on `origin`). Then the
+ * human merge of #1 at `merged` (#1 Delivered), before the controller sees it. The corrections budget is zero.
  */
 async function deliveredBeforePublication(
   t: { after(fn: () => Promise<void>): void },
-  options: { commits: boolean; merged?: string; baseDone?: boolean; requested?: boolean },
+  options: { commits: boolean; merged?: string; baseDone?: boolean; requested?: boolean; preserved?: boolean },
 ) {
   const remote: Remote = {
     pulls: {},
     issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
     pullRequests: { 7: { ...observedPull(), pullRequest: { ...observedPull().pullRequest, headRef: 'factory/1-a' } } },
   };
-  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 0 }, executionDoubles(remote, []).ports);
+  const doubles = executionDoubles(remote, []);
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 0 }, doubles.ports);
   await (await h.start()).time.sleeping();
   const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
   await h.stop();
@@ -721,8 +723,11 @@ async function deliveredBeforePublication(
   });
   await seedReady(opened.session, ids[2]!, work => {
     const execution = basisExecution('over-the-base');
-    Object.assign(execution.request, { base: 'factory/1-a', branch: 'factory/2-b', baseCommit: reviewedOn });
-    Object.assign(work, { branch: 'factory/2-b', pullRequest: null, execution });
+    // Its own branch, where its work in progress stands on `origin` when preserved.
+    const branch = options.preserved ? `factory/2-${work.work_id.slice(0, 8)}` : 'factory/2-b';
+    if (options.preserved) remote.refs = { [branch]: ownHead };
+    Object.assign(execution.request, { base: 'factory/1-a', branch, baseCommit: reviewedOn });
+    Object.assign(work, { branch, pullRequest: null, execution });
     if (!options.commits) {
       execution.end = { ...execution.end!, outcome: 'failure', code: 'WORKER_FAILED' };
       const past = new Date(0).toISOString();
@@ -751,7 +756,7 @@ async function deliveredBeforePublication(
   for (let round = 0; round < 6; round++) await h.cycle();
   const stacked = (await h.byNumber())[2]!;
   const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
-  return { h, remote, stacked, show, executions: [...show.previousExecutions, ...(show.execution ? [show.execution] : [])] };
+  return { h, remote, stacked, show, executions: [...show.previousExecutions, ...(show.execution ? [show.execution] : [])], calls: doubles.calls };
 }
 
 test('a Stacked Work whose Base is merged before its pull request exists is rebased onto the trunk by a free Repair, with no Question nor block', async t => {
@@ -816,6 +821,38 @@ test('a Stacked Work without any commit of its own when its Base is delivered ge
     show.history.flatMap(item => (item.event === 'stack-left' ? [item.detail] : [])),
     ['factory/1-a->main'],
   );
+});
+
+test("a Stacked Work whose work stands only on its branch when its Base is delivered is moved onto the trunk by its Recovery, at no correction's cost", async t => {
+  for (const [label, merged] of [
+    ["the Base's rebase-merge", mergeCommit],
+    ["the Base's squash-merge", '6'.repeat(40)],
+    ["the Base's merge commit", '7'.repeat(40)],
+  ] as const) {
+    const { h, remote, show, executions, calls } = await deliveredBeforePublication(t, { commits: false, preserved: true, merged });
+    const recovery = executions.at(-1)!;
+    assert.deepEqual(
+      [recovery.request.base, recovery.request.repair ?? null, recovery.request.baseCommit, recovery.origin?.startCommit],
+      ['main', null, merged, ownHead],
+      `${label}: over the trunk, continuing its branch, reviewed against the merge commit`,
+    );
+    const prompts = calls.flatMap(call => (call.kind === 'activate' ? [(call.detail as { prompt: string }).prompt] : []));
+    assert.equal(prompts.length, 1, label);
+    assert.ok(prompts[0]!.includes(`git -C /workspace/checkout rebase --onto ${merged} ${reviewedOn}`), `${label}: only its own commits are replayed`);
+    assert.ok(prompts[0]!.includes(`merge-base --is-ancestor ${merged} HEAD`), `${label}: a branch already moved is left as it is`);
+    assert.deepEqual(
+      show.history.flatMap(item => (item.event === 'trunk-move' ? [item.detail] : [])),
+      [`${(await h.byNumber())[1]!.work_id}:${reviewedOn}->${merged}`],
+      `${label}: the move is in the history`,
+    );
+    assert.ok(
+      show.history.some(item => item.event === 'budget-reserved' && item.detail === 'recoveries'),
+      `${label}: charged as the Recovery it is`,
+    );
+    assert.deepEqual([show.correction ?? null, show.budget?.corrections.consumed ?? 0], [null, 0], `${label}: no correction`);
+    assert.deepEqual(remote.comments?.[2] ?? [], [], `${label}: nothing said on the Ticket`);
+    await h.stop();
+  }
 });
 
 test("the merge of the stack's top pull request by merge-async (the synchronous merge answers 403) delivers the Base and the Stacked Work in one cycle", async t => {
