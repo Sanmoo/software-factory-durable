@@ -178,16 +178,10 @@ Then('o doctor aceita a configuração com 1 Slot no `lambda` e 2 Slots no `dayt
   assert.match(output, /^lambda-/m, output);
 });
 
-Then('o doctor dá o Builder no Harness Claude Code como provado', function (this: ReleaseWorld) {
-  const output = this.last!.output;
-  assert.match(output, /^worker-profile:builder: ok — The Claude Code Harness .* proven by a real acceptance/m, output);
-  assert.match(output, /^claude-code-credential:models\.builder: ok — /m, output);
-});
-
-Then('o doctor avisa que o Harness Claude Code é aceito e ainda não foi provado', function (this: ReleaseWorld) {
+Then(/^o doctor dá (?:o Builder|os Revisores) no Harness Claude Code como provados?$/, function (this: ReleaseWorld) {
   const output = this.last!.output;
   for (const role of claudeCodeRoles.get(this)!) {
-    assert.match(output, new RegExp(`^worker-profile:${role}: unverified — The Claude Code Harness .* accepted and not yet proven`, 'm'), output);
+    assert.match(output, new RegExp(`^worker-profile:${role}: ok — The Claude Code Harness .* proven by a real acceptance`, 'm'), output);
     // Each role's credential is read on its own, offline.
     assert.match(output, new RegExp(`^claude-code-credential:models\\.${role}: ok — `, 'm'), output);
   }

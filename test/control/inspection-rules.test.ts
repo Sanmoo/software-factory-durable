@@ -1493,6 +1493,11 @@ test('the Records copy of a session is the preserved one of that Execution and r
       { copy: { name: 'e-1', sha256: 'sha-1' }, removal: null },
     ],
   );
+  // A copy preserved with the usage record of its Claude Code worker carries the hash of that record's copy.
+  const withUsage = work({
+    retention: { sessions: [preserved('session:e-1', 'builder', 'sha-1', { usage: { sha256: 'sha-u', bytes: 9 } })], removals: [] } as never,
+  });
+  assert.deepEqual(sessionCopy(withUsage, builder, null), { copy: { name: 'e-1', sha256: 'sha-1', usage: { sha256: 'sha-u' } }, removal: null });
 });
 
 test('a capture removed by retention is expired, by an explicit cleanup removed; a failed or other removal leaves it', () => {
