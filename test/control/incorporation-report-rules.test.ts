@@ -103,3 +103,76 @@ test('the report, a comment of the Factory App on the pull request, is never a c
   assert.deepEqual(commentCommand(comment, { admittedAt: 1 }), { kind: 'prose' });
   assert.deepEqual(commentCommand({ ...comment, body: `/factory repair ${body}` }, { admittedAt: 1 }), { kind: 'ignored', code: 'AUTHOR_IS_BOT' });
 });
+
+test('names and quoted texts lose control characters, markup and extra whitespace; a commit without a known author names nobody', () => {
+  const body = incorporationReportBody({
+    humanTip: human,
+    publishedTip: published,
+    commits: [
+      { sha: human, author: null, authorName: '  Ana\u0001Dev   Ops*Team  ', subject: '  a\u0001b   c  ' },
+      { sha: second, author: null, authorName: null, subject: 'z'.repeat(301) },
+      { sha: published, author: null, authorName: 'n'.repeat(150), subject: 'long name' },
+    ],
+    summary: null,
+  });
+  const lines = body.split('\n');
+  assert.ok(lines.includes(`- \`${human}\` \`a b c\` (Ana Dev Ops Team)`), body);
+  assert.ok(lines.includes(`- \`${second}\` \`${'z'.repeat(incorporationReportLimits.item)}\``), body);
+  assert.ok(lines.includes(`- \`${published}\` \`long name\` (${'n'.repeat(100)})`), body);
+});
+
+const many = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+const commitsOf = (count: number, subject = (index: number) => `change ${index}`) =>
+  Array.from({ length: count }, (_, index) => ({ sha: index.toString(16).padStart(40, '0'), author: null, authorName: null, subject: subject(index) }));
+const counts = (body: string) => ({
+  commits: body.split('\n').filter(line => /^- `[0-9a-f]{40}` /.test(line)).length,
+  conflicts: body.split('\n').filter(line => line.startsWith('- `conflict-')).length,
+  files: body.split('\n').filter(line => line.startsWith('- `file-')).length,
+  more: body.split('\n').filter(line => line.startsWith('- (+')),
+});
+
+test('a list within its bound is shown whole; one item past it is cut with how many more there are', () => {
+  const exact = incorporationReportBody({
+    humanTip: human,
+    publishedTip: published,
+    commits: commitsOf(incorporationReportLimits.commits),
+    summary: {
+      strategy: 'merge',
+      conflictsResolved: many(incorporationReportLimits.conflicts, 'conflict'),
+      humanFilesChanged: many(incorporationReportLimits.files, 'file'),
+    },
+  });
+  assert.deepEqual(counts(exact), { commits: 20, conflicts: 10, files: 30, more: [] });
+  const over = incorporationReportBody({
+    humanTip: human,
+    publishedTip: published,
+    commits: commitsOf(incorporationReportLimits.commits + 1),
+    summary: {
+      strategy: 'merge',
+      conflictsResolved: many(incorporationReportLimits.conflicts + 2, 'conflict'),
+      humanFilesChanged: many(incorporationReportLimits.files + 3, 'file'),
+    },
+  });
+  assert.deepEqual(counts(over), { commits: 20, conflicts: 10, files: 30, more: ['- (+1 more)', '- (+2 more)', '- (+3 more)'] });
+});
+
+test('a report over its bound shows proportionally fewer items of every list', () => {
+  const body = incorporationReportBody({
+    humanTip: human,
+    publishedTip: published,
+    commits: commitsOf(20, () => 'x'.repeat(300)),
+    summary: { strategy: 'merge', conflictsResolved: many(12, 'conflict'), humanFilesChanged: many(40, 'file') },
+  });
+  assert.deepEqual(counts(body), { commits: 10, conflicts: 5, files: 15, more: ['- (+10 more)', '- (+7 more)', '- (+25 more)'] });
+});
+
+test('a report of exactly the bound is kept whole; one still over it with no items is cut at the bound', () => {
+  const facts = (publishedTip: string) => ({ humanTip: human, publishedTip, commits: commitsOf(20, () => 'x'.repeat(200)), summary: null });
+  const base = incorporationReportBody(facts('')).length;
+  const exact = incorporationReportBody(facts('f'.repeat(incorporationReportLimits.chars - base)));
+  assert.equal(exact.length, incorporationReportLimits.chars);
+  assert.equal(counts(exact).commits, 20);
+  const huge = incorporationReportBody(facts('f'.repeat(incorporationReportLimits.chars + 1000)));
+  assert.equal(huge.length, incorporationReportLimits.chars);
+  assert.deepEqual(counts(huge), { commits: 0, conflicts: 0, files: 0, more: ['- (+20 more)'] });
+});

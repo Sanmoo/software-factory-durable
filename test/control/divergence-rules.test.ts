@@ -17,11 +17,13 @@ import {
 } from '../../src/control/rules/publication.js';
 import {
   blockLostCommit,
+  failingReconciliation,
   lostCommitBlock,
   lostReconciliation,
   queueIncorporation,
   reconciliationImpediment,
   reconciliationInForce,
+  reconciliationDivergence,
   reconciliationLease,
   reincorporationFailed,
 } from '../../src/control/rules/reconciliation.js';
@@ -1364,4 +1366,55 @@ test('a lost human commit whose reconciliation failed blocks the Work like one G
   assert.equal(unincorporableLostCommit(diverged, publication({ divergences: [lost], reconciliation: null })), diverged, 'a first loss is reconciled');
   const change = { ...diverged, kind: 'change' as const };
   assert.equal(unincorporableLostCommit(change, after), change, 'a human change is never blocked so');
+});
+
+test('a queued incorporation tells the developer what happens to the human tip', () => {
+  const work = { queue: { category: 'normal' as const, sequence: 1, pending: false }, impediments: [], history: [] as WorkView['history'] };
+  const detected: DivergenceView = { ...divergence(again, 'change', { state: 'unknown', code: 'X' }), questionId: null, state: 'incorporating' };
+  const queued = publication({ divergences: [detected] });
+  queueIncorporation(work, queued, detected, '2026-12-07T10:00:00.000Z', null);
+  assert.equal(
+    queued.nextStep,
+    `The branch holds commits the Factory did not make (${again}): a reconciliation Execution incorporates exactly that tip ` +
+      '(human commits preserved, reviewed again), then the result is published with a lease on it. A later remote change is incorporated the same way.',
+  );
+});
+
+test('a second lost commit replaces the block of the first instead of adding another', () => {
+  const work = {
+    queue: { category: 'normal' as const, sequence: 1, pending: false },
+    impediments: [{ code: reconciliationImpediment, scope: 'work' as const, since: 'earlier', nextStep: 'old', owner: 'developer' as const }],
+    history: [] as WorkView['history'],
+  };
+  const blocked = publication({ divergences: [{ ...divergence(again, 'lost', { state: 'unknown', code: 'X' }), questionId: null, state: 'incorporating' }] });
+  blockLostCommit(work, blocked, blocked.divergences![0]!, '2026-12-08T00:00:00.000Z', null);
+  assert.deepEqual(
+    work.impediments.map(item => [item.code, item.since]),
+    [[reconciliationImpediment, '2026-12-08T00:00:00.000Z']],
+  );
+});
+
+test('the divergence of a reconciliation is the recorded one with its id; without a publication there is none', () => {
+  const recorded = { divergenceId: 'v1' };
+  assert.equal(reconciliationDivergence({ divergences: [{ divergenceId: 'v0' }, recorded] }, { divergenceId: 'v1' }), recorded);
+  assert.equal(reconciliationDivergence(null, { divergenceId: 'v1' }), undefined);
+  assert.equal(reconciliationDivergence(undefined, { divergenceId: 'v1' }), undefined);
+  assert.equal(reconciliationDivergence({ divergences: [recorded] }, null), undefined);
+});
+
+test("a basis that published nothing fails the reconciliation in force for its own divergence over a verified result; with lostOnly, only a lost commit's", () => {
+  const change = { ...divergence(again, 'change', { state: 'unknown', code: 'X' }), questionId: null, state: 'incorporating' as const };
+  const lost = { ...divergence(human, 'lost', ancestry(human, 'diverged')), local: factory, questionId: null, state: 'incorporating' as const };
+  const inForce = reconciliation('executing');
+  const over = (overrides: Partial<PublicationView>) => publication({ reconciliation: inForce, divergences: [change], ...overrides });
+  assert.equal(failingReconciliation(over({}), 'v1', false), inForce);
+  assert.equal(failingReconciliation(over({}), 'v2', false), null, 'another divergence');
+  assert.equal(failingReconciliation(over({}), undefined, false), null, 'a basis without a divergence');
+  assert.equal(failingReconciliation(over({}), 'v1', true), null, 'not a lost commit');
+  assert.equal(failingReconciliation(over({ divergences: [lost] }), 'v1', true), inForce);
+  assert.equal(failingReconciliation(over({ divergences: [lost] }), 'v1', false), inForce);
+  assert.equal(failingReconciliation(over({ verified: null }), 'v1', false), null, 'nothing verified');
+  assert.equal(failingReconciliation(over({ reconciliation: reconciliation('consumed') }), 'v1', false), null, 'none in force');
+  assert.equal(failingReconciliation(null, 'v1', false), null);
+  assert.equal(failingReconciliation(undefined, 'v1', true), null);
 });
