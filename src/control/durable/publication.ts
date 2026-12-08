@@ -631,6 +631,26 @@ const own = (pull: NonNullable<Extract<DiscoveryDecision, { outcome: 'linked' }>
   bodySha256: pull.body === null ? null : createHash('sha256').update(pull.body).digest('hex'),
 });
 
+/**
+ * The effects of a publish-only session beyond its scope among the `reasons` of a block after an attempt, each recorded once as an
+ * impediment for the operator; none before any attempt.
+ */
+function guestEffectBeyondScope(work: WorkRecord, reasons: readonly string[], at: string): string[] {
+  const outOfScope = publicationAttempted(work) ? guestEffectOutOfScope(reasons) : [];
+  if (outOfScope.length && !work.impediments.some(item => item.code === guestEffectImpediment))
+    work.impediments.push(
+      impediment({
+        code: guestEffectImpediment,
+        scope: 'work',
+        since: at,
+        nextStep:
+          `The publish-only session's effects exceeded its scope (${outOfScope.join(', ')}): GitHub permissions cannot separate push from merge, so Control ` +
+          'verified it after the activation. Nothing is repaired or repeated; operator must inspect the repository (refs, pull requests) and decide explicitly.',
+      }),
+    );
+  return outOfScope;
+}
+
 /** An incomplete read repeated identically. #124: the own branch seen where it was unknown is new evidence (`verifiedHeadOnOrigin`). */
 const sameIncomplete = (previous: PublicationDiscovery | undefined, decision: DiscoveryDecision, branch: PublicationDiscovery['branch']) =>
   decision.outcome === 'incomplete' &&
@@ -789,18 +809,7 @@ export async function recordDiscovery(
         publication.nextStep = blockedNextStep(decision.reasons, { workId: work.work_id, marker: publication.marker });
         if (!work.impediments.some(item => item.code === publicationImpediment))
           work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
-        const outOfScope = publicationAttempted(work) ? guestEffectOutOfScope(decision.reasons) : [];
-        if (outOfScope.length && !work.impediments.some(item => item.code === guestEffectImpediment))
-          work.impediments.push(
-            impediment({
-              code: guestEffectImpediment,
-              scope: 'work',
-              since: at,
-              nextStep:
-                `The publish-only session's effects exceeded its scope (${outOfScope.join(', ')}): GitHub permissions cannot separate push from merge, so Control ` +
-                'verified it after the activation. Nothing is repaired or repeated; operator must inspect the repository (refs, pull requests) and decide explicitly.',
-            }),
-          );
+        const outOfScope = guestEffectBeyondScope(work, decision.reasons, at);
         blockHistory(work, reevaluation !== null, decision.reasons, input.executionId);
         recoverUndecided(work, reevaluation, decision.reasons, outOfScope, at);
       } else if (decision.outcome === 'diverged') {

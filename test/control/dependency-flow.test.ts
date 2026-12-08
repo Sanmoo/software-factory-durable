@@ -1406,10 +1406,7 @@ test('a Repair onto the trunk whose rebase met a conflict, resolved by the Build
  * the trunk to the merge commit and deletes #1's branch, so the Builder creates no pull request (`during`: what else happens meanwhile), and
  * its activation fails. #1's Ticket stays open. Cycles until #2 is published or blocked.
  */
-async function mergedDuringPublication(
-  t: { after(fn: () => Promise<void>): void },
-  during: (remote: Remote) => void = () => {},
-) {
+async function mergedDuringPublication(t: { after(fn: () => Promise<void>): void }, during: (remote: Remote) => void = () => {}) {
   const remote: Remote = {
     pulls: {},
     issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
@@ -1458,7 +1455,7 @@ test("a publication activation that fails because the Base's merge deleted its b
   assert.deepEqual(
     [repair!.request.base, repair!.request.repair?.reasons.map(item => [item.code, item.baseTip, item.upstream]), repair!.charge?.counter],
     ['main', [['BASE_MERGED', '6'.repeat(40), reviewedOn]], null],
-    "the Repair onto the trunk after the failed attempt, free",
+    'the Repair onto the trunk after the failed attempt, free',
   );
   assert.deepEqual(
     remote.pulls[2]!.map(item => [item.baseRef, item.headSha]),
@@ -1469,7 +1466,10 @@ test("a publication activation that fails because the Base's merge deleted its b
   assert.ok(!work.history.some(item => item.event === 'publication-blocked'), 'never blocked');
   assert.deepEqual([work.questions, work.impediments], [[], []], 'no Question, no block');
   assert.equal(work.budget?.corrections.consumed, 0, 'nothing charged');
-  assert.ok(work.history.some(item => item.event === 'publication-started'), 'the attempt stays in the history');
+  assert.ok(
+    work.history.some(item => item.event === 'publication-started'),
+    'the attempt stays in the history',
+  );
   assert.deepEqual(
     work.history.flatMap(item => (item.event === 'publication-base-delivered' ? [item.detail] : [])),
     ['BASE_DELIVERED:factory/1-a,REMOTE_BRANCH_AT_VERIFIED_HEAD'],
@@ -1481,10 +1481,10 @@ test("a publication activation that fails because the Base's merge deleted its b
 // publication proves it stays blocked at the unit level.
 test('the same failed activation with another ref changed meanwhile stays blocked as today: no Repair onto the trunk', async t => {
   const { work, executions } = await mergedDuringPublication(t, remote => (remote.tags = { v9: ownHead }));
-  assert.deepEqual([work.publication?.state, work.publication?.reasons], [
-    'blocked',
-    ['UNEXPECTED_REF_CHANGE:refs/heads/factory/1-a,refs/heads/main,refs/tags/v9'],
-  ]);
+  assert.deepEqual(
+    [work.publication?.state, work.publication?.reasons],
+    ['blocked', ['UNEXPECTED_REF_CHANGE:refs/heads/factory/1-a,refs/heads/main,refs/tags/v9']],
+  );
   assert.ok(work.impediments.some(item => item.code === 'PUBLICATION_BLOCKED'));
   assert.equal(executions.length, 1, 'no Repair');
   assert.ok(!work.history.some(item => item.event === 'publication-base-delivered'));

@@ -271,20 +271,35 @@ export type DiscoveryDecision =
   | { outcome: 'base-delivered'; reasons: string[]; candidates: Summary };
 
 /**
+ * What an attempt's read decides before its refs are compared: an unknown pull request blocks; without an own pull request, the delivery of
+ * the Base that deleted the branch the attempt targeted releases it ({@link deliveredRelease}). Null: neither.
+ */
+function attemptStop(
+  input: Parameters<typeof decideDiscovery>[0],
+  observation: Extract<DiscoveryObservation, { kind: 'observed' }>,
+  own: readonly CandidateFacts[],
+  unknownPulls: string[],
+  blocked: (reasons: string[], pullRequest: CandidateFacts | null) => DiscoveryDecision,
+): DiscoveryDecision | null {
+  if (!input.attempted) return null;
+  if (unknownPulls.length) return blocked(unknownPulls, own[0] ?? null);
+  const released = own.length ? null : deliveredRelease(input, observation);
+  return released ? { outcome: 'base-delivered', reasons: released, candidates: [] } : null;
+}
+/** The own branch absent or at the verified head after an attempt; null otherwise. */
+const unchangedOwnBranch = (tip: BranchObservation | { state: 'unknown'; code: string }, head: string) =>
+  tip.state === 'absent' ? 'REMOTE_BRANCH_ABSENT' : tip.state === 'present' && tip.sha === head ? 'REMOTE_BRANCH_AT_VERIFIED_HEAD' : null;
+/**
  * Why an attempt that left no own pull request is released to the Repair onto the trunk, or null when it is not: the Base the publication
  * targets is Delivered, its branch is gone, the own branch is absent or at the verified head, and no ref changed since the request but the
  * trunk, moved to the Base's merge commit, and the Base's deleted branch. The Base's merge raced the activation; any other signal blocks.
  */
-function deliveredRelease(
-  input: Parameters<typeof decideDiscovery>[0],
-  observation: Extract<DiscoveryObservation, { kind: 'observed' }>,
-): string[] | null {
+function deliveredRelease(input: Parameters<typeof decideDiscovery>[0], observation: Extract<DiscoveryObservation, { kind: 'observed' }>): string[] | null {
   const { expect, refsBefore, deliveredBase } = input;
-  if (!input.attempted || !refsBefore || !deliveredBase || deliveredBase.baseBranch !== expect.base) return null;
-  if (observation.refs.state !== 'complete' || observation.refs.refs[`refs/heads/${expect.base}`] !== undefined) return null;
-  const tip = observation.branch;
-  const where = tip.state === 'absent' ? 'REMOTE_BRANCH_ABSENT' : tip.state === 'present' && tip.sha === expect.head ? 'REMOTE_BRANCH_AT_VERIFIED_HEAD' : null;
-  const changed = changedRefs(refsBefore, observation.refs.refs, expect.branch, input.others ?? [], deliveredBase);
+  const refs = observation.refs.state === 'complete' ? observation.refs.refs : null;
+  if (!refsBefore || !refs || deliveredBase?.baseBranch !== expect.base || refs[`refs/heads/${expect.base}`] !== undefined) return null;
+  const where = unchangedOwnBranch(observation.branch, expect.head);
+  const changed = changedRefs(refsBefore, refs, expect.branch, input.others ?? [], deliveredBase);
   return where && !changed.length ? [`BASE_DELIVERED:${expect.base}`, where] : null;
 }
 
@@ -645,9 +660,8 @@ export function decideDiscovery(input: {
           .join(',')}`,
       ]
     : [];
-  if (unknownPulls.length && input.attempted) return blocked(unknownPulls, own[0] ?? null);
-  const delivered = own.length ? null : deliveredRelease(input, observation);
-  if (delivered) return { outcome: 'base-delivered', reasons: delivered, candidates };
+  const stopped = attemptStop(input, observation, own, unknownPulls, blocked);
+  if (stopped) return { ...stopped, candidates };
   // Contents W is repository-wide: after an attempt, another branch/tag changed since the request's snapshot blocks (explicit refs) unless
   // its push activity shows it is not the guest's effect.
   if (input.attempted && input.refsBefore) {

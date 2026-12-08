@@ -175,9 +175,11 @@ function unpublished(work: UnpublishedWork) {
   const publication = work.publication;
   const head = publication?.verified?.head;
   if (work.result !== 'open' || !publication || !head || !notYetPublished(publication)) return null;
-  const attempted = publication.baseDelivered?.head !== head && (publication.attempts ?? []).some(item => item.head === head);
-  return attempted ? null : { publication, head };
+  return attemptedUnreleased(publication, head) ? null : { publication, head };
 }
+/** Whether a publication of `head` was attempted and the Base's delivery did not release that attempt. */
+const attemptedUnreleased = (publication: NonNullable<UnpublishedWork['publication']>, head: string) =>
+  publication.baseDelivered?.head !== head && (publication.attempts ?? []).some(item => item.head === head);
 /** The base the basis Execution's content was last reviewed on, else the one that Execution started on. */
 function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | null {
   const basis = work.executions.find(item => item.executionId === basisExecutionId);
