@@ -1082,8 +1082,9 @@ function evidenceStep(input: { visualEvidence?: boolean; workId: string; head: s
       'publish them once with this exact command, ALONE as its own bash call (the Factory publishes them to a hidden ref of the repository, never to a branch); ' +
       'if the directory is empty or absent, skip this step:',
     fenced(visualEvidenceCommand({ checkout: input.checkout, remote, ref })),
-    '   It prints one JSON line with the evidence `commit` and the `accepted` and `refused` files (each refusal with its reason). In the body embed each accepted ' +
-      `image as ![<file>](https://github.com/${input.repository}/raw/<commit>/<file>) and link each video with the same URL; never link a refused file or another commit.`,
+    '   It prints one JSON line with the evidence `commit`, the `accepted` files (each with its `kind`) and the `refused` files (each with its reason). In the body ' +
+      `embed each accepted file of \`kind\` image as ![<file>](https://github.com/${input.repository}/raw/<commit>/<file>) and link each one of \`kind\` link ` +
+      'as [<file>](<the same URL>); never link a refused file or another commit.',
   ];
 }
 

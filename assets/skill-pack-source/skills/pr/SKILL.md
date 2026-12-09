@@ -205,9 +205,10 @@ Only inside a publish-only activation (a "Factory publication instruction"), wit
    for a GitHub issue; `Jira Card <KEY>: <link>` and no closing keyword for a Jira Card), and the section "Achados dos Revisores" when the
    request lists Reviewer findings.
    When the request has a Visual evidence step, run its exact command first, alone, as the request says, and only if the directory it
-   names holds files: it prints the evidence commit and the accepted and refused files. Embed each accepted image as
-   `![<file>](https://github.com/<repo>/raw/<commit>/<file>)` and link each video by the same URL, in the section "Visual evidence"; never
-   link a refused file, another commit or a local path. Without that step, or without accepted files, omit the section.
+   names holds files: it prints the evidence commit, the accepted files each with its `kind` and the refused files each with its reason.
+   Embed each accepted file of `kind` image as `![<file>](https://github.com/<repo>/raw/<commit>/<file>)` and link each one of `kind` link
+   (a video) as `[<file>](<the same URL>)`, in the section "Visual evidence"; never link a refused file, another commit or a local path.
+   The Factory refuses a body whose own `raw` link points elsewhere. Without that step, or without accepted files, omit the section.
 2. Do not change the checkout: HEAD stays the verified commit.
 3. Push exactly as the request says (`git -C /workspace/checkout push --force-with-lease=refs/heads/<branch>:<expected> origin <commit>:refs/heads/<branch>`),
    once, or not at all when the remote already holds the commit.
