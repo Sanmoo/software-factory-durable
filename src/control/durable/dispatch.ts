@@ -59,6 +59,7 @@ import { evaluateChecks } from '../rules/checks.js';
 import { visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
 import { createConductor, descriptionTicket, observedBranch, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
+import { createOwnerStop } from './owner-stop.js';
 
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
 /** Ticket 24 (review LOW): refused revalidations tolerated in ONE dispatch pass before it ends (each costs Ticket/graph reads). A refused
@@ -162,31 +163,8 @@ export function createDispatcher(deps: {
   const clock = ports.clock ?? systemClock;
   // The Execution running in THIS process for each Work (memory only), from its reservation until it ends.
   const handles = new Map<string, ExecutionHandle>();
-  const stopping = new AbortController();
+  const ownerStop = createOwnerStop();
   let last: DispatchObservation | null = null;
-  // Ticket 26: activities whose cessation an administrative stop could not confirm (the stop is then uncertain, never clean).
-  let uncertainStops = 0;
-  // Owner stop: no NEW effect starts after it (checked before every call), and pending waits end at once, even if already aborted.
-  const checkStop = () => {
-    if (stopping.signal.aborted) throw new Error('OWNER_STOPPING');
-  };
-  const untilStopped = <T>(promise: Promise<T>): Promise<T> => {
-    if (stopping.signal.aborted) return Promise.reject(new Error('OWNER_STOPPING'));
-    return new Promise<T>((resolve, reject) => {
-      const abort = () => reject(new Error('OWNER_STOPPING'));
-      stopping.signal.addEventListener('abort', abort, { once: true });
-      promise.then(
-        value => {
-          stopping.signal.removeEventListener('abort', abort);
-          resolve(value);
-        },
-        error => {
-          stopping.signal.removeEventListener('abort', abort);
-          reject(error);
-        },
-      );
-    });
-  };
   const observe = (work_id: string | null, outcome: string, reasons: string[] = []) => {
     last = { at: new Date().toISOString(), work_id, outcome, reasons };
   };
@@ -249,7 +227,7 @@ export function createDispatcher(deps: {
     let reads = 0;
     const listing = await deps.readWorks();
     for (const listed of listing) {
-      if (stopping.signal.aborted || reads >= discoveriesPerTick) return;
+      if (ownerStop.signal.aborted || reads >= discoveriesPerTick) return;
       if (handles.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
@@ -398,11 +376,8 @@ export function createDispatcher(deps: {
     ...(deps.questionRecorded ? { questionRecorded: deps.questionRecorded } : {}),
     ...(deps.controllerRunId === undefined ? {} : { controllerRunId: deps.controllerRunId }),
     clock,
-    stopping,
-    checkStop,
-    untilStopped,
+    ownerStop,
     observe,
-    countUncertainStop: () => void uncertainStops++,
     revalidateAuthorization,
     freshEvaluation,
     appIdentity,
@@ -758,13 +733,13 @@ export function createDispatcher(deps: {
      * refused attempts per pass (bounded GitHub reads); the rest waits for the next pass, in place.
      */
     async tick() {
-      if (stopping.signal.aborted) return;
+      if (ownerStop.signal.aborted) return;
       // Discovery is tracking (safe reads), not a trigger: it runs while paused too, before any selection.
       await attributedPublications();
       const tried = new Set<string>();
       const pass = randomUUID();
       for (;;) {
-        if (stopping.signal.aborted || (await deps.paused())) return;
+        if (ownerStop.signal.aborted || (await deps.paused())) return;
         if (tried.size - reservedIn(tried) >= refusalsPerPass) {
           observe(null, 'pass-refusal-limit', [`REFUSED_${refusalsPerPass}`]);
           return;
@@ -781,9 +756,10 @@ export function createDispatcher(deps: {
       }
     },
     async stop() {
-      stopping.abort();
+      ownerStop.stop();
       await Promise.allSettled([...handles.values()].map(handle => handle.done));
-      return { uncertain: uncertainStops };
+      // Read again once every Execution has ended: their administrative stops count while they end.
+      return ownerStop.stop();
     },
   };
 
