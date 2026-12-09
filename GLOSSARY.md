@@ -75,6 +75,10 @@ Registro que a fábrica publica no Ticket ao assumir um Work, dizendo que ela tr
 **Incorporation report** (Relato de incorporação):
 Comentário que a fábrica publica no PR do Work, ou no Ticket quando ainda não há PR, quando incorpora sozinha uma mudança humana feita na branch do Work: os commits humanos incorporados, a ponta publicada, a estratégia usada e os conflitos que ela resolveu. Sai uma vez por incorporação. Não é um Aviso, porque o Work não para, nem uma Pergunta, porque não espera resposta.
 
+**Delivery report** (Relato de entrega):
+Comentário que a fábrica publica no Ticket quando o PR do Work é integrado, onde a integração não fecha o Ticket sozinha. Sai uma vez por Work e nunca é retirado, porque a entrega é um fato. Não é um Aviso, porque nada espera uma pessoa, nem uma Pergunta, porque não espera resposta.
+_Avoid_: aviso de entrega
+
 **Visual evidence** (Evidência visual):
 Imagem ou vídeo que o Builder produz para mostrar o comportamento da sua Proposta e que a fábrica publica no PR do Work. Não é uma Validação: não impede a publicação.
 _Avoid_: evidência (sozinha), anexo
