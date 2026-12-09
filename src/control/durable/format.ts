@@ -11,7 +11,7 @@ import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
 import { currentQuestion, currentWork, type AskedQuestion } from '../rules/divergence-records.js';
-import { refusalsOneToTwo } from '../rules/conversation-records.js';
+import { jiraCommentsAfterMove, movedClaimComments, refusalsOneToTwo, type ClaimComments, type StoredJiraComment } from '../rules/conversation-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -108,7 +108,7 @@ export const supportedMigrations = [
     from: 8,
     to: 9,
     changes:
-      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -237,17 +237,33 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
 }
 
 /**
- * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
- * Work converted with the Questions stored next to it (`asked`).
+ * What a preserved line reads of the other documents: the Questions (a Work's 7→8 conversion reads its divergence Question), and the Jira
+ * comments of Claims that `factory-storage-8-to-9` moves onto their Works (`moved`: their effect ids, which leave the Jira comment document).
  */
-const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, asked: AskedQuestion) =>
+export type Neighbours = { asked: AskedQuestion; claimComments: ClaimComments; moved: ReadonlySet<string> };
+/**
+ * The Jira comments of Claims that move onto their Works, from the stored Jira comment document and the Works stored before the seam that
+ * hold a Claim (`claimed`).
+ */
+export function claimMove(jiraComments: JsonObject | null, claimed: ReadonlySet<string>): Pick<Neighbours, 'claimComments' | 'moved'> {
+  const effects = Object.values((jiraComments?.effects ?? {}) as Record<string, StoredJiraComment>);
+  const moved = movedClaimComments(effects, claimed);
+  return { claimComments: workId => moved.get(workId), moved: new Set([...moved.values()].map(effect => effect.effectId)) };
+}
+/**
+ * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
+ * Work converted with the documents stored next to it, and the Jira comment document without what moved out of it.
+ */
+const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, neighbours: Neighbours) =>
   kind === 'factory.work'
-    ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value, asked))}\n`
+    ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value, neighbours.asked, neighbours.claimComments))}\n`
     : kind === 'factory.question'
       ? `${kind}:${key ?? ''}:${canonical(currentQuestion(version, value))}\n`
       : kind === 'factory.admission-refusal'
         ? `${kind}:${key ?? ''}:${canonical(version === 1 ? refusalsOneToTwo(value) : value)}\n`
-        : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+        : kind === 'factory.jira-comment'
+          ? `${kind}:${key ?? ''}:${version}:${canonical(jiraCommentsAfterMove(value, neighbours.moved))}\n`
+          : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
 /** Open and answered Questions, counted in their current record as the digest reads them: one factory-storage-7-to-8 withdraws is not open. */
 const questionCounts = (stored: readonly JsonObject[]) => {
   const states = stored.map(value => (value.question as JsonObject | null)?.state);
@@ -333,8 +349,12 @@ export async function examine(
   const counts = { works: 0, open: 0, answered: 0, heldSlots: 0, requests: 0, sessions: 0 };
   let installationVersion: number | null = null;
   // In scan order, read once every Question is known: a Work's line reads its divergence Question.
-  const lines: ((asked: AskedQuestion) => string)[] = [];
+  const lines: ((neighbours: Neighbours) => string)[] = [];
   const storedQuestions: JsonObject[] = [];
+  // The installation's short references, and before format 9 the Jira comment document's: one counter, wherever it is stored.
+  const references: JsonObject = {};
+  let jiraComments: JsonObject | null = null;
+  const claimed = new Set<string>();
   let cursor: Cursor | undefined;
   do {
     const page = await storage.scanDocuments({ scope: { kind: 'session' }, at: 'current' }, 200, cursor, BACKGROUND_CONTEXT);
@@ -369,7 +389,14 @@ export async function examine(
           preservedCanonical: preservedCanonical(value),
         };
         lines.push(() => `installation:${canonical(preservedInstallation(value))}\n`);
-      } else lines.push(asked => preservedLine(record.kind, record.key, stored.version, value, asked));
+        Object.assign(references, value.references ?? {});
+      } else lines.push(neighbours => preservedLine(record.kind, record.key, stored.version, value, neighbours));
+      if (record.kind === 'factory.jira-comment') {
+        jiraComments = value;
+        Object.assign(references, value.sequences ?? {});
+      }
+      if (record.kind === 'factory.work' && stored.version <= 4 && (value.work as JsonObject | null)?.claim)
+        claimed.add((value.work as JsonObject).work_id as string);
       if (record.kind === 'factory.work' && value.work) {
         counts.works++;
         workFacts.push(value.work as SettlementFacts);
@@ -382,8 +409,9 @@ export async function examine(
     }
     cursor = page.next;
   } while (cursor !== undefined);
-  const asked = askedQuestions(storedQuestions);
-  for (const line of lines) digest.update(line(asked));
+  const neighbours = { asked: askedQuestions(storedQuestions), ...claimMove(jiraComments, claimed) };
+  for (const line of lines) digest.update(line(neighbours));
+  digest.update(`references:${canonical(references)}\n`);
   Object.assign(counts, questionCounts(storedQuestions));
   const decided = decideFormat(installationVersion, Object.fromEntries(Object.entries(documents).map(([kind, entry]) => [kind, entry.versions])), table);
   const detected = decided.format;
@@ -448,6 +476,17 @@ export async function storedDocuments(storagePath: string, kind: string): Promis
       cursor = page.next;
     } while (cursor !== undefined);
     return documents;
+  } finally {
+    await storage.close(BACKGROUND_CONTEXT);
+  }
+}
+/** The stored value of one singleton document kind, read-only; null when the storage has none. */
+export async function storedSingleton(storagePath: string, kind: string): Promise<JsonObject | null> {
+  const storage = await SqliteStorage.open(await openNodeSqliteDatabase(storagePath));
+  try {
+    const page = await storage.scanDocuments({ scope: { kind: 'session' }, at: 'current', kind }, 200, undefined, BACKGROUND_CONTEXT);
+    const record = (page.items as DocumentRecord[]).find(item => item.key === undefined);
+    return record ? ((await storage.document(record.id, 'current', BACKGROUND_CONTEXT))?.value ?? null) : null;
   } finally {
     await storage.close(BACKGROUND_CONTEXT);
   }

@@ -293,9 +293,17 @@ const olderQuestion = (value: JsonObject): JsonObject => {
   const older = { ...publication, state: state === 'uncertain' ? 'ambiguous' : state, attempts: [], nextStep: null };
   return { ...value, question: { ...question, publication: older } } as JsonObject;
 };
+/** Before format 9 the installation's short references are counted in the Jira comment document (format 3 on), as `sequences`. */
+function referencesInJiraComments<T extends { kind: string; value: JsonObject; version: number }>(documents: T[], format: OlderFormat): T[] {
+  const references = documents.find(item => item.kind === 'factory.installation')?.value.references as JsonObject | undefined;
+  if (format < 3 || !references) return documents;
+  const jira = documents.find(item => item.kind === 'factory.jira-comment');
+  if (jira) return documents.map(item => (item === jira ? { ...item, value: { ...item.value, sequences: references } } : item));
+  return [...documents, { kind: 'factory.jira-comment', version: 1, value: { effects: {}, sequences: references } } as unknown as T];
+}
 function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[], format: OlderFormat) {
   const work = (value: JsonObject) => (format >= 7 ? value : withPrincipals(format < 5 ? olderWork(value) : value));
-  const older = beforeJira(documents, format).map(item =>
+  const older = beforeJira(referencesInJiraComments(documents, format), format).map(item =>
     item.kind === 'factory.work'
       ? { ...item, version: workVersion(format), value: work(item.value) }
       : item.kind === 'factory.question'

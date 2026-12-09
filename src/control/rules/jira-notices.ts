@@ -93,7 +93,7 @@ export function deliveryComment(input: { workRef: string; base: string; url: str
 }
 
 /** Whether a comment's first line is led by `header` (alone, or followed by a space and the rest of that line). */
-const ledBy = (text: string, header: string) => {
+export const ledBy = (text: string, header: string) => {
   const first = text.split('\n')[0]?.trim() ?? '';
   return first === header || first.startsWith(`${header} `);
 };

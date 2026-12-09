@@ -5,7 +5,11 @@ import type { JiraCommentListing, JiraCommentPost, JiraTicketRef, JiraWriteNotAp
 import type { JiraOriginTracker } from '../types.js';
 import { commentReconciliation, type CommentReconciliation, type FactoryCommentContent } from '../rules/jira-notices.js';
 import { jiraCommentBackoffSeconds, retryNotBefore } from './jira-retry.js';
+import { nextSequencedRef } from './references.js';
 import type { Session } from './store.js';
+
+// The short references left this document in storage format 9; re-exported for the callers that take it from here.
+export { nextSequencedRef };
 
 // Jira ticket 05 (spec §4 last paragraph): recoverable automatic Jira comments, reused by every Jira notice (impediments now, Questions in
 // ticket 06, delivery in ticket 09). The destination, logical reference and content are committed BEFORE the POST; an unknown outcome or an
@@ -50,7 +54,7 @@ export type JiraCommentEffect = {
 };
 
 /** Every Jira comment effect of the installation (storage format 3); settled ones are kept, bounded, unsettled ones never dropped. */
-/** `sequences`: per prefix, the last short reference handed out (`Q-17`); never reused. */
+/** `sequences`: per prefix, the last short reference handed out before format 9, which moved them to the installation (`references.ts`). */
 export const jiraComments = defineDoc<{ effects: Record<string, JiraCommentEffect>; sequences?: Record<string, number> }>({
   kind: 'factory.jira-comment',
   version: 1,
@@ -164,16 +168,6 @@ function recordFailed(current: JiraCommentEffect, result: Extract<JiraWriteNotAp
         ? `${result.nextStep} ${current.logicalRef} stays pending on this Card and is sent on the next poll after the token file is restored; it is never sent elsewhere.`
         : `${result.nextStep} ${current.logicalRef} stays pending on this Card and is retried with backoff${current.notBefore ? ` (next after ${current.notBefore})` : ''}; it is never abandoned.`,
   };
-}
-
-/** Inside the caller's commit: the next installation-wide short reference of `prefix` (`Q-17`), never handed out again. */
-export async function nextSequencedRef(tx: Tx, prefix: string): Promise<string> {
-  const document = await tx.doc(jiraComments);
-  // Read back through the document: a fresh object assigned to it is recorded as it was then, so mutating it would be lost.
-  document.sequences ??= {};
-  const sequences = document.sequences;
-  sequences[prefix] = (sequences[prefix] ?? 0) + 1;
-  return `${prefix}-${sequences[prefix]}`;
 }
 
 /**

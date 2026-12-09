@@ -70,6 +70,13 @@ export type JiraRemote = {
   commentOutcomes?: ('published' | 'lost' | 'down' | 'twice')[];
   /** Jira ticket 09: the whole site is unreachable for comments, links and the account read (listing via `listFailure`). */
   down?: boolean;
+  /**
+   * Outcomes of the next Claim sends, one per send (default published). `unknown-created`: created, answer lost; `unknown-not-created`:
+   * nothing created, answer lost; `failed`: refused; `rate-limited`: refused with Jira's wait. Nothing created but on `unknown-created`.
+   */
+  claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
+  /** Comment listings that fail, one per listing, before anything else answers. */
+  listingFailures?: { code: string; waitSeconds?: number }[];
 };
 export const jiraSource = (overrides: Partial<Extract<TicketSource, { tracker: 'jira' }>> = {}): Extract<TicketSource, { tracker: 'jira' }> => ({
   tracker: 'jira',
@@ -154,10 +161,12 @@ export function jiraDoubles(remote: JiraRemote) {
   const comments: Record<string, JiraVisibleComment[]> = {};
   let commentSequence = 10040;
   /**
-   * The Claims the Factory posted, per Card: kept apart from `comments`, always published whatever the site's state, and out of `calls`,
-   * so a test of another comment or of the reads is unaffected by the Claim every admitted Work owes.
+   * The Claims the Factory posted, per Card: kept apart from `comments` and their sends out of `calls`, so a test of another comment is
+   * unaffected by the Claim every admitted Work owes; the listing of the Card shows them, as Jira would.
    */
-  const claims: Record<string, string[]> = {};
+  const claims: Record<string, JiraVisibleComment[]> = {};
+  /** Every Claim send, by the Card's issue id, whatever its outcome. */
+  const claimSends: string[] = [];
   // Jira ticket 08: the remote links of each Card by globalId, as Jira keeps them (an upsert by globalId never makes a second one).
   const links: Record<string, Record<string, { url: string; title: string; id: string }>> = {};
   let linkSequence = 20000;
@@ -231,9 +240,16 @@ export function jiraDoubles(remote: JiraRemote) {
     },
     publishComment: async (ticket, comment) => {
       if (isClaimComment(comment.lines[0] ?? '')) {
-        const commentId = String((commentSequence += 1)),
-          at = observedAt();
-        (claims[ticket.issueId] ??= []).push(comment.lines.join('\n'));
+        claimSends.push(ticket.issueId);
+        const outcome = remote.claimOutcomes?.shift();
+        const at = observedAt();
+        if (outcome === 'failed') return { kind: 'failed', observedAt: at, code: 'JIRA_REQUEST_REFUSED', nextStep: 'synthetic' };
+        if (outcome === 'rate-limited') return { kind: 'failed', observedAt: at, code: 'JIRA_RATE_LIMITED', waitSeconds: 60, nextStep: 'synthetic' };
+        if (outcome === 'unknown-not-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'synthetic lost answer' };
+        const commentId = String((commentSequence += 1));
+        const text = comment.lines.join('\n');
+        (claims[ticket.issueId] ??= []).push({ commentId, authorAccountId: 'acc-factory', text, createdAt: at, updatedAt: at, restricted: false });
+        if (outcome === 'unknown-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'synthetic lost answer' };
         return {
           kind: 'published',
           observedAt: at,
@@ -313,8 +329,11 @@ export function jiraDoubles(remote: JiraRemote) {
     },
     listComments: async ticket => {
       calls.push({ method: 'listComments', args: ticket.issueId });
+      const failure = remote.listingFailures?.shift();
+      if (failure) return unavailable(failure.code, failure.waitSeconds);
       if (remote.down) return unavailable('JIRA_UNAVAILABLE');
       if (remote.commentsFailure) return unavailable(remote.commentsFailure);
+      const listed = [...(comments[ticket.issueId] ?? []), ...(claims[ticket.issueId] ?? [])];
       return {
         kind: 'observed',
         source: 'jira-rest',
@@ -322,7 +341,7 @@ export function jiraDoubles(remote: JiraRemote) {
         siteId: site.siteId,
         issueId: ticket.issueId,
         completeness: 'complete',
-        comments: [...(comments[ticket.issueId] ?? [])],
+        comments: structuredClone(listed.sort((a, b) => Number(a.commentId) - Number(b.commentId))),
         limitations: [],
       };
     },
@@ -401,5 +420,5 @@ export function jiraDoubles(remote: JiraRemote) {
     });
     return commentId;
   };
-  return { tracker, calls, comments, claims, write, links, methods: () => calls.map(call => call.method) };
+  return { tracker, calls, comments, claims, claimSends, write, links, methods: () => calls.map(call => call.method) };
 }
