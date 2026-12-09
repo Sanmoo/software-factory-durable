@@ -51,7 +51,15 @@ import {
 } from './execution.js';
 import { workingTicket } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
-import { advance, phaseCode, type ExecutionInterruption, type ExecutionPhase, type PhaseEvent } from '../rules/execution-phases.js';
+import {
+  advance,
+  phaseCode,
+  type ExecutionInterruption,
+  type ExecutionPhase,
+  type PhaseAction,
+  type PhaseEvent,
+  type SandboxRefusal,
+} from '../rules/execution-phases.js';
 import { intactRequest, readQuestion, recordContentLost, registerQuestion } from './questions.js';
 import {
   bootNoticeDue,
@@ -226,7 +234,43 @@ type ExecutionState = {
   unpublished: { reason: string; refusal: GateRefusal } | null;
   /** The commit the Factory's own checkpoint published and the gate accepted in this boot (what the loss of an unrecoverable channel says it saved). */
   checkpointSaved: string | null;
+  /** What the preparation established for the boot and the activation: null before it. */
+  prepared: PreparedStart | null;
+  /** The skill pack the Builder gets: the one the preparation wrote, else the one written into the boot. */
+  pack: { name: string; manifestSha256: string } | undefined;
+  /** The `/artifacts` the boot restored and lost. */
+  artifacts: BootArtifacts;
+  /** What the revalidation before the activation decided: null before it. */
+  revalidated: {
+    /** The attempt of the fresh dependency evaluation the activation is confirmed under. */
+    attemptId: string;
+    plan: ReadyPlan;
+    /** The notice of a boot different from the last one the Builder session saw, null when none is due. */
+    noticed: BootNotice | null;
+  } | null;
+  /** The grant issued for the activation: null before its issuance. */
+  grant: Awaited<ReturnType<ReturnType<typeof credentialLifecycle>['issueInitial']>> | null;
 };
+/** Where the boot of an Execution starts from: what `origin` held, the commit cloned and how it continues the Work's earlier boots. */
+type PreparedStart = {
+  checkout: { baseCommit: string; branch: string; path: string; reused: boolean };
+  clone: { repository: string; installationId: ConfiguredRepository['installationId']; commit: string; branch: string };
+  continuity: StartContinuity;
+  move: TrunkMove | null;
+  originAtStart: OriginObservation;
+};
+/**
+ * How the boot continues the Work branch on `origin`: `rewritten` = the history changed and the remote is followed; `restarted` = the branch
+ * was gone and the accepted answer restarts the Work from the base.
+ */
+type StartContinuity =
+  | Extract<OriginContinuity, { outcome: 'continuous' | 'unconfirmed' }>
+  | { outcome: 'rewritten'; startCommit: string; confirmed: string; current: string }
+  | { outcome: 'restarted'; startCommit: string; confirmed: string };
+type BootArtifacts = Extract<Awaited<ReturnType<ExecutionPorts['sandbox']['start']>>, { status: 'success' }>['artifacts'];
+type ActivationPlan = ReturnType<typeof createActivationPlan>['activationPlan'];
+type ReadyPlan = Extract<Awaited<ReturnType<ActivationPlan>>, { kind: 'ready' }>;
+type BootNotice = { record: NonNullable<Parameters<typeof confirmActivation>[7]>; context: ReturnType<typeof recreatedContext> };
 /** The credential lifecycle of ONE active Execution (`credential-lifecycle.ts`), its effects bound to the store, the ports and the calendar. */
 function credentialLifecycle(deps: {
   session: Session;
@@ -309,13 +353,277 @@ export type ConductorDependencies = {
   configuredScope(work: WorkRecord): ConfiguredRepository | undefined;
 };
 
+/** What the phase actions of ONE Execution act on: the Execution as it was admitted, the conductor's dependencies and its own effects. */
+type PhasePorts = Pick<ConductorDependencies, 'session' | 'access' | 'ownerStop' | 'observe' | 'revalidateAuthorization' | 'freshEvaluation' | 'paused'> & {
+  work: WorkRecord;
+  execution: ExecutionView;
+  /** The dispatch pass that reserved the Execution. */
+  pass: string;
+  configured: ConfiguredRepository;
+  /** The ports of the adapter the Execution was admitted on. */
+  adapter: ExecutionPorts;
+  bootClock: ReturnType<typeof bootRotation>;
+  activationPlan: ActivationPlan;
+  watchEnvironment(): void;
+  /** Whether the activity scope of the Execution was interrupted. */
+  interrupted(): boolean;
+  /** Holds the Execution and withdraws its credentials. */
+  hold(code: string, nextStep: string, provenNonStart?: boolean): Promise<void>;
+  /** A preparation or a boot the Sandbox refused: held, then settled at once when nothing of it can still run. */
+  sandboxRefused(phase: 'prepare' | 'start', refusal: SandboxRefusal): Promise<void>;
+};
+/** A phase action: one step of the Execution over its state, and the event the phase machine takes next. */
+type PhaseHandler = (execution: ExecutionState, ports: PhasePorts) => Promise<PhaseEvent>;
+/** A terminal phase action: the end of the Execution for the event that led to it. */
+type PhaseEnding = (execution: ExecutionState, ports: PhasePorts, event: PhaseEvent) => Promise<void>;
+
+/** The boot of the prepared Execution, at the commit its preparation named. */
+async function startBoot(state: ExecutionState, ports: PhasePorts): Promise<PhaseEvent> {
+  const { session, work, execution, adapter, bootClock } = ports;
+  const { clone, originAtStart } = state.prepared!;
+  ports.ownerStop.check();
+  state.startRequested = true;
+  bootClock.starting(originAtStart, clone.commit);
+  const started = await adapter.sandbox.start({
+    environment: state.environment!,
+    configuration: adapter.configuration,
+    ...(ports.pass ? { pass: ports.pass } : {}),
+    checkout: clone,
+  });
+  if (started.status !== 'success') return { kind: 'refused', sandbox: started };
+  state.boot = started.boot;
+  state.artifacts = started.artifacts;
+  ports.watchEnvironment();
+  // v2 ticket 09 (V2-12): the boot's own clock starts with it.
+  bootClock.arm();
+  // v2 ticket 06: a boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
+  const bootPack = started.seeds?.find(seed => seed.name.startsWith('factory/skill-pack/'));
+  if (!state.pack && bootPack) state.pack = bootPack;
+  const booted = await recordPhase(session, work.work_id, execution.executionId, 'prepared', 'booted', 'execution-booted', current => {
+    current.dispatch.boot = started.boot;
+    if (bootPack) current.request.skillPack = { name: bootPack.name, manifestSha256: bootPack.manifestSha256 };
+  });
+  return booted.kind === 'advanced' ? { kind: 'booted' } : { kind: 'stale' };
+}
+
+/** The Executions of the Work before `executionId`: `work` is the record read before it was admitted, whose `execution` is the previous one. */
+const earlierExecutions = (work: WorkRecord, executionId: string) => [
+  ...(work.previousExecutions ?? []),
+  ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : []),
+];
+/** Whether an earlier boot took `/artifacts` versions with it. */
+const artifactsLostIn = (artifacts: BootArtifacts) => (artifacts?.lost.length ?? 0) > 0;
+/** What a boot notice says of how the boot continues the Work branch on `origin`. */
+const noticedContinuity = (continuity: StartContinuity) => {
+  const continuous = continuity.outcome === 'continuous' ? continuity : null;
+  return {
+    confirmed: continuity.outcome !== 'unconfirmed' ? continuity.confirmed : null,
+    commits: continuous ? continuous.commits : [],
+    truncated: continuous !== null && continuous.truncated,
+  };
+};
+/** What a boot notice says of a Work branch whose history was rewritten, or that restarted from the base. */
+const noticedOrigin = (continuity: StartContinuity, base: string) =>
+  continuity.outcome === 'rewritten'
+    ? { origin: { kind: 'rewritten' as const, confirmed: continuity.confirmed, current: continuity.current } }
+    : continuity.outcome === 'restarted'
+      ? { origin: { kind: 'restarted' as const, confirmed: continuity.confirmed, base } }
+      : {};
 /**
- * The conductor of an Execution: it owns the Execution's in-memory state, applies its effects and composes
- * the credential, the boot, the preservation gate, the phase machine, the review round and the activation plan. The dispatcher keeps the
- * pass, the admission, the Slots and the supervision, and follows each running Execution by the handle `conduct` returns.
+ * The notice the first activation in this boot starts with, when the boot differs from the last one a Builder session of this Work saw
+ * (v2 ticket 08, V2-11, decision 3D); tickets 09 (planned swap) and 13 (substitute) ask the same question.
  */
-export function createConductor(deps: ConductorDependencies) {
-  const { session, ports, clock, ownerStop, observe, revalidateAuthorization, freshEvaluation, appIdentity, discover, configuredScope } = deps;
+function bootNoticeOf(state: ExecutionState, { work, execution }: PhasePorts): BootNotice | null {
+  const { checkout, clone, continuity } = state.prepared!;
+  const lastSeen = lastSessionBoot([...earlierExecutions(work, execution.executionId), execution]);
+  if (!bootNoticeDue({ lastSeen, boot: state.boot! })) return null;
+  const restored = state.artifacts?.restored ?? [];
+  const lost = artifactsLostIn(state.artifacts);
+  const { confirmed, commits, truncated } = noticedContinuity(continuity);
+  return {
+    record: {
+      boot: state.boot as string,
+      previousBoot: lastSeen!,
+      startCommit: clone.commit,
+      confirmed,
+      commits: commits.length,
+      restored: [...restored],
+      lost,
+      ...(continuity.outcome === 'rewritten' || continuity.outcome === 'restarted' ? { origin: continuity.outcome } : {}),
+    },
+    context: recreatedContext(
+      newBootNotice({
+        branch: clone.branch,
+        checkout: checkout.path,
+        startCommit: clone.commit,
+        confirmed,
+        commits,
+        truncated,
+        checkpoint: startsFromCheckpoint(work.preservation, clone.commit),
+        artifacts: { restored, lost },
+        ...noticedOrigin(continuity, execution.request.base),
+      }),
+    ),
+  };
+}
+/** The first prompt and, for a resumption, the continue/replace decision, on the boot as the preparation and the boot left it. */
+function planActivation(state: ExecutionState, ports: PhasePorts, noticed: BootNotice | null) {
+  const { checkout, clone, continuity, move } = state.prepared!;
+  const recreated = {
+    continuity: continuity.outcome,
+    notice: noticed?.context ?? null,
+    environment: state.environment!,
+    startCommit: clone.commit,
+    artifactsLost: artifactsLostIn(state.artifacts),
+  };
+  const pack = state.pack ? { name: state.pack.name, manifestSha256: state.pack.manifestSha256 } : null;
+  return ports.activationPlan(ports.work, ports.execution, { checkout, trunkMove: move, recreated }, pack);
+}
+
+/**
+ * The revalidation immediately before the activation: authorization and a FRESH dependency evaluation of THIS attempt, the global pause,
+ * then the activation planned BEFORE any credential is issued.
+ */
+async function revalidateActivation(state: ExecutionState, ports: PhasePorts): Promise<PhaseEvent> {
+  const { work } = ports;
+  ports.ownerStop.check();
+  const authorization = await ports.revalidateAuthorization(work);
+  const { attemptId, evaluation } = await ports.freshEvaluation(work);
+  if (!authorization.ok) return { kind: 'refused', reasons: authorization.reasons };
+  // Cheap pre-check so no credential is issued for a refused activation; the commit below re-checks the same facts.
+  if (!startable(evaluation)) return { kind: 'refused', reasons: [`DEPENDENCIES_${evaluation.conclusion.toUpperCase()}`] };
+  if (await ports.paused()) return { kind: 'refused', reasons: ['GLOBAL_PAUSE'] };
+  const noticed = bootNoticeOf(state, ports);
+  const plan = await planActivation(state, ports, noticed);
+  if (plan.kind === 'refused') return { kind: 'refused', reasons: plan.reasons };
+  if (plan.kind === 'insufficient') return { kind: 'blocked', reasons: plan.reasons };
+  // Ticket 25: cancelled (or delivered) meanwhile: refused BEFORE any credential is issued (the commit below re-checks it anyway).
+  if (ports.interrupted() || (await readWork(ports.session, work.work_id))?.result !== 'open') return { kind: 'refused', reasons: ['WORK_NOT_OPEN'] };
+  state.revalidated = { attemptId, plan, noticed };
+  return { kind: 'revalidated' };
+}
+
+/** The credential of the activation: its issuance, recorded before and after the call, then the activation confirmed with its grant. */
+async function issueCredential(state: ExecutionState, ports: PhasePorts): Promise<PhaseEvent> {
+  const { session, work, execution } = ports;
+  const { executionId } = execution;
+  const { attemptId, plan, noticed } = state.revalidated!;
+  ports.ownerStop.check();
+  // Durable issuance intent BEFORE the call: an issued token is never unknown to the authority.
+  if ((await recordIssuance(session, work.work_id, executionId, { requestedAt: new Date().toISOString(), outcome: 'requested' })) !== 'recorded')
+    return { kind: 'stale' };
+  const lifecycle = (state.lifecycle = activationLifecycle(ports));
+  liveExecutions.add(executionId);
+  let grant;
+  try {
+    grant = await lifecycle.issueInitial();
+  } catch (error) {
+    const code = codeOf(error, 'CREDENTIAL_ISSUANCE_FAILED');
+    await recordIssuance(session, work.work_id, executionId, {
+      outcome: (error as { outcome?: string }).outcome === 'known-rejected' ? 'failed' : 'unknown',
+      code,
+    });
+    throw error;
+  }
+  await recordIssuance(session, work.work_id, executionId, { outcome: 'issued', metadata: grant.metadata });
+  state.grant = grant;
+  // Withdrawn while issuing: the Builder is never activated with that grant.
+  if (lifecycle.withdrawn) return { kind: 'withdrawn' };
+  const promptSha256 = createHash('sha256').update(plan.prompt).digest('hex');
+  const confirmed = await confirmActivation(
+    session,
+    work.work_id,
+    executionId,
+    attemptId,
+    grant.metadata,
+    promptSha256,
+    plan.decision,
+    noticed?.record ?? null,
+  );
+  if (confirmed.kind === 'refused' || confirmed.kind === 'stale') {
+    // The grant is revoked BEFORE the Execution ends.
+    await lifecycle.withdraw('refused', { notifyWorker: false });
+    return confirmed.kind === 'refused' ? { kind: 'refused', reasons: confirmed.reasons } : { kind: 'stale' };
+  }
+  return { kind: 'credential-confirmed', resume: Boolean(plan.continuation) };
+}
+/** The credential lifecycle of the activation, registered BEFORE issuing: a concurrent withdrawal sees the issuance in flight and revokes its grant. */
+function activationLifecycle({ session, access, ownerStop, work, execution, configured, adapter }: PhasePorts) {
+  return credentialLifecycle({
+    session,
+    ports: adapter,
+    work_id: work.work_id,
+    executionId: execution.executionId,
+    stopping: ownerStop.signal,
+    // Ticket 14: the purpose is Control's, fixed by the activity (publication activations only); never chosen by the model.
+    context: {
+      workId: work.work_id,
+      executionId: execution.executionId,
+      repository: { repository: configured.repository, installationId: configured.installationId, workflows: false },
+      purpose: purposeOf(execution),
+    },
+    repositoryConfigured: () =>
+      access.repositories.some(
+        scope => scope.repository.toLowerCase() === configured.repository.toLowerCase() && scope.installationId === configured.installationId,
+      ),
+  });
+}
+
+/** A refusal at the revalidation of the activation: released before the start once the boot ceased, else held with the Slot kept. */
+async function refuseActivation(ports: PhasePorts, reasons: string[]) {
+  const stop = await ports.bootClock.stop('activation revalidation refused');
+  if (stop?.cessationConfirmed) await releaseBeforeStart(ports.session, ports.work.work_id, ports.execution.executionId, reasons);
+  else
+    await ports.hold(
+      'ACTIVATION_REFUSED_CESSATION_UNCONFIRMED',
+      `Refused before activation (${reasons.join(', ')}) but the boot cessation is not confirmed; Slot kept.`,
+    );
+  ports.observe(ports.work.work_id, 'released-before-start', reasons);
+}
+const endRefused: PhaseEnding = async (state, ports, event) => {
+  if (event.kind !== 'refused') return;
+  if ('sandbox' in event) await ports.sandboxRefused(state.phase === 'prepare' ? 'prepare' : 'start', event.sandbox);
+  else await refuseActivation(ports, event.reasons);
+};
+/** Spec §5.5/§6.1: insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context. */
+const endBlocked: PhaseEnding = async (_state, ports, event) => {
+  const reasons = event.kind === 'blocked' ? event.reasons : [];
+  const stop = await ports.bootClock.stop('recovery context insufficient');
+  const nextStep = `The resumption context is insufficient (${reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again after the Ticket is shortened (\`continue\`) or end the Work (\`end\`).`;
+  const code = reasons.some(reason => reason.includes('TOO_LARGE')) ? 'PROMPT_TOO_LARGE' : 'RECOVERY_CONTEXT_INSUFFICIENT';
+  if (stop?.cessationConfirmed) await blockBeforeStart(ports.session, ports.work.work_id, ports.execution.executionId, code, nextStep);
+  // Still a proven non-start (refused before any credential or worker request): the reservation is released; the Slot is kept.
+  else await ports.hold(`${code}_CESSATION_UNCONFIRMED`, nextStep, true);
+  ports.observe(ports.work.work_id, 'recovery-context-insufficient', reasons);
+};
+/** Withdrawn while issuing or before activation: the Builder is never activated with that grant; the own boot is stopped and held. */
+const endWithdrawn: PhaseEnding = async (state, ports) => {
+  // Ticket 25: a cancellation before activation is a proven non-start; the Slot is released once the own boot cessation is confirmed.
+  if (ports.interrupted() && state.interruption === 'cancelled') return refuseActivation(ports, ['WORK_CANCELLED']);
+  await ports.bootClock.stop('credentials withdrawn before activation');
+  await ports.hold(
+    'ACTIVATION_CREDENTIALS_WITHDRAWN',
+    'The activity credentials were withdrawn before activation; the Builder was not activated. No charge was consumed; the Slot is kept (ticket 26).',
+    true,
+  );
+};
+/** The actions of the phase machine and their handlers. */
+const phaseHandlers: Partial<Record<PhaseAction, PhaseHandler>> = {
+  'start-boot': startBoot,
+  'revalidate-activation': revalidateActivation,
+  'issue-credential': issueCredential,
+};
+/** The terminal actions of the phase machine: each ends the Execution. */
+const phaseEndings: Partial<Record<PhaseAction, PhaseEnding>> = {
+  'end-stale': async (_state, ports) => ports.observe(ports.work.work_id, 'stale'),
+  'end-refused': endRefused,
+  'end-blocked': endBlocked,
+  'end-withdrawn': endWithdrawn,
+};
+
+/** The conductor's effects over the dispatcher's dependencies, and how it opens each Execution. */
+function conductorOf(deps: ConductorDependencies) {
+  const { session, ports, clock, ownerStop, observe, appIdentity, discover, configuredScope } = deps;
   /** The guest's workspace as the sandbox's fixed program observes it for the preservation gate; it never throws. */
   async function observePreservation(
     work: WorkRecord,
@@ -504,8 +812,8 @@ export function createConductor(deps: ConductorDependencies) {
     observe(work.work_id, 'released-before-start', [code]);
   }
 
-  /** `follow` receives the handle (without `done`) before the first await. */
-  async function execute(work: WorkRecord, execution: ExecutionView, pass: string, follow: (handle: Omit<ExecutionHandle, 'done'>) => void) {
+  /** Opens the Execution `execution` of `work`: its state, its handle and its steps, nothing run yet. */
+  function execute(work: WorkRecord, execution: ExecutionView, pass: string) {
     const { executionId } = execution;
     // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
     const ports = onAdapter(deps.ports, execution.adapter);
@@ -529,6 +837,11 @@ export function createConductor(deps: ConductorDependencies) {
       channelLost: null,
       unpublished: null,
       checkpointSaved: null,
+      prepared: null,
+      pack: undefined,
+      artifacts: undefined,
+      revalidated: null,
+      grant: null,
     };
     /** Every phase change of this Execution: the step the phase machine takes on `event`. */
     const enter = (event: PhaseEvent) => {
@@ -580,7 +893,7 @@ export function createConductor(deps: ConductorDependencies) {
      * capacity refusal returns to the queue behind its wait, any other one blocks with the explicit operator retry. Indeterminate results keep
      * the hold (host evidence at the next boot).
      */
-    const refused = async (phaseOf: 'prepare' | 'start', result: { status: 'failure' | 'indeterminate'; code: string; detail?: string; boot?: BootRef }) => {
+    const refused = async (phaseOf: 'prepare' | 'start', result: SandboxRefusal) => {
       const code = phaseCode(phaseOf, result.code);
       await hold(
         code,
@@ -597,7 +910,7 @@ export function createConductor(deps: ConductorDependencies) {
         result: 'confirmed',
         basis: `${phaseOf}-refused:${result.code}`.slice(0, 160),
         environment: phaseOf === 'start' ? (state.environment ?? null) : null,
-        boot: result.boot ?? null,
+        boot: (result.boot ?? null) as BootRef | null,
       }).catch(() => {
         /* the hold stands; the next controller boot reconciles it */
       });
@@ -628,7 +941,7 @@ export function createConductor(deps: ConductorDependencies) {
         }),
       );
     const elapsed = () => (state.startMono === null ? null : Math.max(0, clock.monotonic() - state.startMono));
-    follow({
+    const handle: Omit<ExecutionHandle, 'done'> = {
       executionId,
       interrupt(reason) {
         if (!state.following) return 'not-running';
@@ -642,7 +955,7 @@ export function createConductor(deps: ConductorDependencies) {
         return 'withdrawn';
       },
       elapsed: () => (state.following ? elapsed() : null),
-    });
+    };
     const activity = async (event: string) => {
       const ms = elapsed();
       if (ms !== null) await recordActivity(session, work.work_id, executionId, event, ms).catch(() => {});
@@ -1071,12 +1384,16 @@ export function createConductor(deps: ConductorDependencies) {
         observe: (event, reasons) => observe(work.work_id, event, reasons),
       },
     });
-    try {
+    /**
+     * The preparation of the Execution, before the first step of its phase machine: the declaration, `origin` and the environment the boot
+     * starts from. Null when it settled the Execution itself (released, blocked, asked or requeued before any boot).
+     */
+    const prepare = async (): Promise<PhaseEvent | null> => {
       ownerStop.check();
       // Ticket 50: an operator remedy accepted with a retry (recreate the divergent artifact seeds) is applied by THIS preparation only.
       const remedy = work.startRemedy ?? null;
       const pinned = await executionEnvironment(work, executionId, configured, execution.request.base);
-      if (pinned === 'released') return;
+      if (pinned === 'released') return null;
       const environmentRetry = work.environmentRetry ?? null;
       const prepared = await ports.sandbox.prepare({
         workId: work.work_id,
@@ -1092,22 +1409,15 @@ export function createConductor(deps: ConductorDependencies) {
         ...(pinned ? { environment: { ...pinned, repository: work.repository.repository, repositoryId: work.repository.repositoryId } } : {}),
         ...(environmentRetry ? { retryEnvironmentBase: true } : {}),
       });
-      if (prepared.status !== 'success') {
-        await refused('prepare', prepared);
-        return;
-      }
+      if (prepared.status !== 'success') return { kind: 'refused', sandbox: prepared };
       state.environment = prepared.environment;
       const seeds = 'seeds' in prepared ? prepared.seeds : [];
-      let pack = seeds.find(seed => seed.name.startsWith('factory/skill-pack/'));
+      const pack = seeds.find(seed => seed.name.startsWith('factory/skill-pack/'));
       // v2 ticket 06 (V2-02/V2-08): without a host checkout the clone happens in the guest, from `origin`. Control names the commit from its
       // OWN read of `origin`: the Work branch tip when the branch exists, else the tip of the base. An unread origin starts nothing.
       // v2 ticket 13 (Operator decision 8): `rewritten` = the history changed and the remote is followed; `restarted` = the branch was gone and
       // the accepted answer restarts the Work from the base.
-      let continuity:
-        | Extract<OriginContinuity, { outcome: 'continuous' | 'unconfirmed' }>
-        | { outcome: 'rewritten'; startCommit: string; confirmed: string; current: string }
-        | { outcome: 'restarted'; startCommit: string; confirmed: string }
-        | null = null;
+      let continuity: StartContinuity | null = null;
       // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
       // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
       const preserved = work.preservation ?? null;
@@ -1119,7 +1429,7 @@ export function createConductor(deps: ConductorDependencies) {
       );
       if (origin.kind !== 'observed') {
         await releaseOriginUnread(work, executionId, execution.request.base, origin.code);
-        return;
+        return null;
       }
       // A checkout that starts from the base starts at the commit its declaration was read at.
       const startBase = pinned?.commit ?? origin.base;
@@ -1128,7 +1438,7 @@ export function createConductor(deps: ConductorDependencies) {
       if (read.outcome === 'unknown') {
         await releaseBeforeStart(session, work.work_id, executionId, [read.code]);
         observe(work.work_id, 'released-before-start', [read.code]);
-        return;
+        return null;
       }
       // Operator decision 8 of 2026-11-21 (amends V2-11 on this profile; a sandbox with a persistent disk keeps MVP §10.1). Rewritten
       // history: the Factory follows the remote with a SUBSTITUTE session on one operational recovery, without a Question. Branch absent:
@@ -1141,7 +1451,7 @@ export function createConductor(deps: ConductorDependencies) {
         });
         if (followed !== 'followed') {
           observe(work.work_id, followed === 'requeued' ? 'origin-rewrite-requeued' : 'stale', [read.code]);
-          return;
+          return null;
         }
         continuity = { outcome: 'rewritten', startCommit: read.current, confirmed: read.confirmed, current: read.current };
       } else if (read.outcome === 'divergent' && read.code === 'ORIGIN_BRANCH_ABSENT') {
@@ -1160,7 +1470,7 @@ export function createConductor(deps: ConductorDependencies) {
           ).catch(error => observe(work.work_id, 'origin-branch-absent-end-not-recorded', [codeOf(error, 'CANCEL_NOT_RECORDED')]));
         if (settled.kind !== 'restart') {
           observe(work.work_id, `origin-branch-absent-${settled.kind}`, [read.code]);
-          return;
+          return null;
         }
         continuity = { outcome: 'restarted', startCommit: startBase, confirmed: read.confirmed };
       } else if (read.outcome === 'divergent') {
@@ -1172,7 +1482,7 @@ export function createConductor(deps: ConductorDependencies) {
           'Ticket whether to try again (`continue`) or end the Work (`end`).';
         await blockBeforeStart(session, work.work_id, executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', nextStep);
         observe(work.work_id, 'recovery-context-insufficient', [read.code]);
-        return;
+        return null;
       } else continuity = read;
       // The review base stays the commit the Work started from; a later Execution starts at whatever the Work branch holds on `origin`.
       // (`work` is the record read before this Execution was admitted: its `execution` is the previous one.) A Work restarted from the base
@@ -1230,212 +1540,27 @@ export function createConductor(deps: ConductorDependencies) {
           )
         ).kind !== 'advanced'
       ) {
-        observe(work.work_id, 'stale');
-        return;
+        return { kind: 'stale' };
       }
-      enter({ kind: 'prepared' });
-      ownerStop.check();
-      state.startRequested = true;
-      bootClock.starting(originAtStart, clone.commit);
-      const started = await ports.sandbox.start({
-        environment: state.environment,
-        configuration: ports.configuration,
-        ...(pass ? { pass } : {}),
-        checkout: clone,
-      });
-      if (started.status !== 'success') {
-        await refused('start', started);
-        return;
-      }
-      state.boot = started.boot;
-      watchEnvironment();
-      // v2 ticket 09 (V2-12): the boot's own clock starts with it.
-      bootClock.arm();
-      // v2 ticket 06: a boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
-      const bootPack = started.seeds?.find(seed => seed.name.startsWith('factory/skill-pack/'));
-      if (!pack && bootPack) pack = bootPack;
-      if (
-        (
-          await recordPhase(session, work.work_id, executionId, 'prepared', 'booted', 'execution-booted', current => {
-            current.dispatch.boot = started.boot;
-            if (bootPack) current.request.skillPack = { name: bootPack.name, manifestSha256: bootPack.manifestSha256 };
-          })
-        ).kind !== 'advanced'
-      ) {
-        observe(work.work_id, 'stale');
-        return;
-      }
-      // Revalidation immediately before activation: authorization and a FRESH dependency evaluation of THIS attempt.
-      enter({ kind: 'booted' });
-      ownerStop.check();
-      const authorization = await revalidateAuthorization(work);
-      const { attemptId, evaluation } = await freshEvaluation(work);
-      const refuse = async (reasons: string[]) => {
-        const stop = await bootClock.stop('activation revalidation refused');
-        if (stop?.cessationConfirmed) await releaseBeforeStart(session, work.work_id, executionId, reasons);
-        else
-          await hold(
-            'ACTIVATION_REFUSED_CESSATION_UNCONFIRMED',
-            `Refused before activation (${reasons.join(', ')}) but the boot cessation is not confirmed; Slot kept.`,
-          );
-        observe(work.work_id, 'released-before-start', reasons);
-      };
-      if (!authorization.ok) {
-        await refuse(authorization.reasons);
-        return;
-      }
-      // Cheap pre-check so no credential is issued for a refused activation; the commit below re-checks the same facts.
-      if (!startable(evaluation)) {
-        await refuse([`DEPENDENCIES_${evaluation.conclusion.toUpperCase()}`]);
-        return;
-      }
-      if (await deps.paused()) {
-        await refuse(['GLOBAL_PAUSE']);
-        return;
-      }
-      // The first prompt and, for a resumption, the continue/replace decision are planned BEFORE any credential is issued.
-      // v2 ticket 08 (V2-11, decision 3D): THE seam of the notice. The first activation in a boot different from the last one a Builder
-      // session of this Work saw starts with the fixed text; tickets 09 (planned swap) and 13 (substitute) ask the same question.
-      // `work` is the record read before this Execution was admitted: its `execution` is still the previous one.
-      const lastSeen = lastSessionBoot([
-        ...(work.previousExecutions ?? []),
-        ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : []),
-        execution,
-      ]);
-      const artifactsLost = (started.artifacts?.lost.length ?? 0) > 0;
-      const confirmedBefore = continuity && continuity.outcome !== 'unconfirmed' ? continuity.confirmed : null;
-      const noticed =
-        clone && continuity && bootNoticeDue({ lastSeen, boot: state.boot })
-          ? {
-              record: {
-                boot: state.boot as string,
-                previousBoot: lastSeen!,
-                startCommit: clone.commit,
-                confirmed: confirmedBefore,
-                commits: continuity.outcome === 'continuous' ? continuity.commits.length : 0,
-                restored: [...(started.artifacts?.restored ?? [])],
-                lost: artifactsLost,
-                ...(continuity.outcome === 'rewritten' || continuity.outcome === 'restarted' ? { origin: continuity.outcome } : {}),
-              },
-              context: recreatedContext(
-                newBootNotice({
-                  branch: clone.branch,
-                  checkout: checkout.path,
-                  startCommit: clone.commit,
-                  confirmed: confirmedBefore,
-                  commits: continuity.outcome === 'continuous' ? continuity.commits : [],
-                  truncated: continuity.outcome === 'continuous' && continuity.truncated,
-                  checkpoint: startsFromCheckpoint(work.preservation, clone.commit),
-                  artifacts: { restored: started.artifacts?.restored ?? [], lost: artifactsLost },
-                  ...(continuity.outcome === 'rewritten'
-                    ? { origin: { kind: 'rewritten' as const, confirmed: continuity.confirmed, current: continuity.current } }
-                    : continuity.outcome === 'restarted'
-                      ? { origin: { kind: 'restarted' as const, confirmed: continuity.confirmed, base: execution.request.base } }
-                      : {}),
-                }),
-              ),
-            }
-          : null;
-      const plan = await activationPlan(
-        work,
-        execution,
-        {
-          checkout,
-          trunkMove: move,
-          ...(clone && continuity
-            ? {
-                recreated: {
-                  continuity: continuity.outcome,
-                  notice: noticed?.context ?? null,
-                  environment: state.environment,
-                  startCommit: clone.commit,
-                  artifactsLost,
-                },
-              }
-            : {}),
-        },
-        pack ? { name: pack.name, manifestSha256: pack.manifestSha256 } : null,
-      );
-      if (plan.kind === 'refused') {
-        await refuse(plan.reasons);
-        return;
-      }
-      if (plan.kind === 'insufficient') {
-        // Spec §5.5/§6.1: insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context.
-        const stop = await bootClock.stop('recovery context insufficient');
-        const nextStep = `The resumption context is insufficient (${plan.reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again after the Ticket is shortened (\`continue\`) or end the Work (\`end\`).`;
-        const code = plan.reasons.some(reason => reason.includes('TOO_LARGE')) ? 'PROMPT_TOO_LARGE' : 'RECOVERY_CONTEXT_INSUFFICIENT';
-        if (stop?.cessationConfirmed) await blockBeforeStart(session, work.work_id, executionId, code, nextStep);
-        // Still a proven non-start (refused before any credential or worker request): the reservation is released; the Slot is kept.
-        else await hold(`${code}_CESSATION_UNCONFIRMED`, nextStep, true);
-        observe(work.work_id, 'recovery-context-insufficient', plan.reasons);
-        return;
-      }
+      state.pack = pack;
+      state.prepared = { checkout, clone, continuity, move, originAtStart };
+      return { kind: 'prepared' };
+    };
+    /**
+     * Transitional: from the confirmed credential on, the activation, the work and the end still run as one procedure that changes the
+     * phase itself. Null once it ended the Execution.
+     */
+    const transitional = async (): Promise<PhaseEvent | null> => {
+      ownerStop.check(); // owner stop: the catch below withdraws and attempts revocation
+      if (state.lifecycle!.withdrawn) return { kind: 'withdrawn' };
+      await activateAndEnd();
+      return null;
+    };
+    const activateAndEnd = async () => {
+      const { checkout } = state.prepared!;
+      const { plan } = state.revalidated!;
       const { prompt, resume } = plan;
-      // Ticket 25: cancelled (or delivered) meanwhile: refused BEFORE any credential is issued (the commit below re-checks it anyway).
-      if (interrupted() || (await readWork(session, work.work_id))?.result !== 'open') {
-        await refuse(['WORK_NOT_OPEN']);
-        return;
-      }
-      enter({ kind: 'revalidated' });
-      ownerStop.check();
-      // Durable issuance intent BEFORE the call: an issued token is never unknown to the authority.
-      if ((await recordIssuance(session, work.work_id, executionId, { requestedAt: new Date().toISOString(), outcome: 'requested' })) !== 'recorded') {
-        observe(work.work_id, 'stale');
-        return;
-      }
-      let grant;
-      // Ticket 14: the purpose is Control's, fixed by the activity (publication activations only); never chosen by the model.
-      const context = {
-        workId: work.work_id,
-        executionId,
-        repository: { repository: configured.repository, installationId: configured.installationId, workflows: false },
-        purpose: purposeOf(execution),
-      };
-      // Registered BEFORE issuing: a concurrent withdrawal sees the issuance in flight and revokes its grant.
-      state.lifecycle = credentialLifecycle({
-        session,
-        ports,
-        work_id: work.work_id,
-        executionId,
-        stopping: ownerStop.signal,
-        context,
-        repositoryConfigured: () =>
-          deps.access.repositories.some(
-            scope => scope.repository.toLowerCase() === configured.repository.toLowerCase() && scope.installationId === configured.installationId,
-          ),
-      });
-      liveExecutions.add(executionId);
-      try {
-        grant = await state.lifecycle.issueInitial();
-      } catch (error) {
-        const code = codeOf(error, 'CREDENTIAL_ISSUANCE_FAILED');
-        await recordIssuance(session, work.work_id, executionId, {
-          outcome: (error as { outcome?: string }).outcome === 'known-rejected' ? 'failed' : 'unknown',
-          code,
-        });
-        throw error;
-      }
-      await recordIssuance(session, work.work_id, executionId, { outcome: 'issued', metadata: grant.metadata });
-      const revoke = () => state.lifecycle!.withdraw('refused', { notifyWorker: false });
-      // Withdrawn while issuing or before activation: the Builder is never activated with that grant; the own boot is stopped and held.
-      const withdrawnBeforeActivation = async () => {
-        // Ticket 25: a cancellation before activation is a proven non-start; the Slot is released once the own boot cessation is confirmed.
-        if (interrupted() && state.interruption === 'cancelled') {
-          await refuse(['WORK_CANCELLED']);
-          return;
-        }
-        await bootClock.stop('credentials withdrawn before activation');
-        await hold(
-          'ACTIVATION_CREDENTIALS_WITHDRAWN',
-          'The activity credentials were withdrawn before activation; the Builder was not activated. No charge was consumed; the Slot is kept (ticket 26).',
-          true,
-        );
-      };
-      if (state.lifecycle.withdrawn) {
-        await withdrawnBeforeActivation();
-        return;
-      }
+      const grant = state.grant!;
       // Ticket 13: round numbers continue the earlier Executions of this Work (their /artifacts/review/r<N> directories are preserved; without a
       // persistent disk they are not sent back to a new boot, decision 3D, and the numbering still never reuses a round).
       const earlier = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
@@ -1443,33 +1568,6 @@ export function createConductor(deps: ConductorDependencies) {
       // Real run R-CAND v2: a continuation after a Question may treat the findings its predecessor delivered (its session holds them); its handoff
       // must know them (otherwise HANDOFF_TREATMENT_UNKNOWN_FINDING refuses every treatment of the earlier round).
       const delivered = inheritedFindings(inheritedRounds(execution, earlier));
-      const promptSha256 = createHash('sha256').update(prompt).digest('hex');
-      const confirmed = await confirmActivation(
-        session,
-        work.work_id,
-        executionId,
-        attemptId,
-        grant.metadata,
-        promptSha256,
-        plan.decision,
-        noticed?.record ?? null,
-      );
-      if (confirmed.kind === 'refused') {
-        await revoke();
-        await refuse(confirmed.reasons);
-        return;
-      }
-      if (confirmed.kind === 'stale') {
-        await revoke();
-        observe(work.work_id, 'stale');
-        return;
-      }
-      enter({ kind: 'credential-confirmed', resume: Boolean(plan.continuation) });
-      ownerStop.check(); // owner stop: the catch below withdraws and attempts revocation
-      if (state.lifecycle.withdrawn) {
-        await withdrawnBeforeActivation();
-        return;
-      }
       // ask_user: the ACK is sent only after the durable commit of Question + impediment + publication intent (spec §5.5).
       // A question can only follow the start: wait until THIS process committed "Confirmar início" (message order is not commit order).
       let startCommitted!: (confirmed: boolean) => void;
@@ -1696,7 +1794,7 @@ export function createConductor(deps: ConductorDependencies) {
         recordContinuation: input => recordSwapContinuation(session, work.work_id, executionId, input),
       };
       state.activated = true;
-      await state.lifecycle.attach(handle.worker);
+      await state.lifecycle!.attach(handle.worker);
       try {
         enter({ kind: 'activated' });
         const start = await ownerStop.until(handle.started);
@@ -1755,7 +1853,7 @@ export function createConductor(deps: ConductorDependencies) {
               }
               return true;
             })());
-            if (!(await wait(state.lifecycle.renewWhile(reviewed)))) {
+            if (!(await wait(state.lifecycle!.renewWhile(reviewed)))) {
               // A reviewer stop (REVIEWER_RETRY_LIMIT, or a refused reviewer credential) waits for an operator decision (new review round or cancel) with nothing running: the own boot
               // (suspended Builder) is stopped now and the Execution settled like an interruption, so its Slot is released and it never
               // stays held. Unconfirmed cessation keeps it held (RECOVERY_CESSATION_UNCONFIRMED) for the next boot, as usual.
@@ -1772,8 +1870,8 @@ export function createConductor(deps: ConductorDependencies) {
                   {
                     result: stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed',
                     basis: stop?.cessationConfirmed ? 'sandbox-stop' : `sandbox-stop:${stop && 'code' in stop ? stop.code : 'UNCONFIRMED'}`,
-                    environment: state.environment,
-                    boot: state.boot,
+                    environment: state.environment!,
+                    boot: state.boot!,
                   },
                 ).catch(() => ({ decision: 'stale' as const }));
                 await settleUnpublished(stop);
@@ -1784,7 +1882,7 @@ export function createConductor(deps: ConductorDependencies) {
             enter({ kind: 'reviewed' });
           } else enter({ kind: 'working', review: false });
           // Renewal happens only while waiting for THIS activity; it never restarts, replays or recovers the Builder.
-          const outcome: WorkerCompletion = await wait(state.lifecycle.renewWhile(handle.completed));
+          const outcome: WorkerCompletion = await wait(state.lifecycle!.renewWhile(handle.completed));
           bootClock.working(null);
           mcpCalls = summedCalls(mcpCalls, outcome.mcpCalls);
           overage = anyOverage(overage, outcome.overage);
@@ -1937,11 +2035,11 @@ export function createConductor(deps: ConductorDependencies) {
       }
       // A boot ended as a loss keeps its credentials until the stop returned: the sandbox's terminate hook may still push the loss marker.
       const lossStop = Boolean(state.unpublished || state.channelLost);
-      if (!lossStop) await state.lifecycle.withdraw('ended', { notifyWorker: false });
+      if (!lossStop) await state.lifecycle!.withdraw('ended', { notifyWorker: false });
       enter({ kind: 'ended' });
       // Ticket 47: the budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
       const stop = await bootClock.stop(stopReasonOf('builder execution ended'));
-      if (lossStop) await state.lifecycle.withdraw('ended', { notifyWorker: false });
+      if (lossStop) await state.lifecycle!.withdraw('ended', { notifyWorker: false });
       // The environment was alive and its tool channel gone, so ending its boot loses what it held and `origin` does not, unless the
       // check made before the stop (the Factory's own channel, and its checkpoint) found it on `origin`: the reason says which. One loss
       // either way: the session is not continued and its calls in flight have an uncertain effect. Recorded before the Slot is released,
@@ -1973,173 +2071,227 @@ export function createConductor(deps: ConductorDependencies) {
           : undefined;
       await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed', budgetEnd);
       observe(work.work_id, stop?.cessationConfirmed ? 'ended-slot-released' : 'ended-cessation-unconfirmed');
-    } catch (error) {
-      const ending = interrupted() && !ownerStop.signal.aborted ? enter({ kind: 'interrupted', by: state.interruption }).action : null;
-      if (ending === 'end-cancelled') {
-        // Ticket 25 (spec §5.4/§12.3): the prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
-        // the activity signal). A request already sent may conclude; nothing is rolled back. The end is recorded, the own boot stopped and the
-        // Slot released ONLY after confirmed cessation; otherwise it stays held and the next boot reconciles it.
-        await state.timer?.catch(() => {});
-        await state.reviewTask?.catch(() => {});
-        await state.lifecycle?.withdraw('cancelled', { notifyWorker: true }).catch(() => {});
-        const ended = await recordEnd(session, work.work_id, executionId, 'stopped', 'WORK_CANCELLED', null, elapsed()).catch(() => ({
-          kind: 'stale' as const,
-        }));
-        const stop = await bootClock.stop('work cancelled');
-        if (ended.kind === 'advanced')
-          await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
-        else
-          await hold(
-            'CANCELLED_START_UNCONFIRMED',
-            'Cancelled while the start of the activity was not confirmed; the Slot is kept and the next controller boot reconciles it (ticket 26).',
-          ).catch(() => {});
-        observe(work.work_id, stop?.cessationConfirmed && ended.kind === 'advanced' ? 'cancelled-slot-released' : 'cancelled-cessation-unconfirmed', [
-          'WORK_CANCELLED',
-        ]);
-        return;
+    };
+    const phasePorts: PhasePorts = {
+      session,
+      access: deps.access,
+      ownerStop,
+      observe,
+      revalidateAuthorization: current => deps.revalidateAuthorization(current),
+      freshEvaluation: current => deps.freshEvaluation(current),
+      paused: () => deps.paused(),
+      work,
+      execution,
+      pass,
+      configured,
+      adapter: ports,
+      bootClock,
+      activationPlan,
+      watchEnvironment,
+      interrupted,
+      hold,
+      sandboxRefused: refused,
+    };
+    /** One step of the phase machine: the only phase change outside the transitional procedure, then the action it names. */
+    const step = async (event: PhaseEvent): Promise<PhaseEvent | null> => {
+      const next = advance(state.phase, event);
+      state.phase = next.phase;
+      const ending = phaseEndings[next.action];
+      if (ending) {
+        await ending(state, phasePorts, event);
+        return null;
       }
-      if (ending === 'end-delivered') {
-        // Ticket 17: the own PR was merged while this activity ran. Delivery is already recorded; the agent takes no new action: its
-        // credentials are withdrawn/revoked, its own boot stopped and the Slot released only after confirmed cessation (cleanup waits for it).
-        await state.lifecycle?.withdraw('delivered', { notifyWorker: true }).catch(() => {});
-        await recordEnd(session, work.work_id, executionId, 'failure', 'WORK_DELIVERED', null, elapsed()).catch(() => {});
-        const stop = await bootClock.stop('work delivered');
-        await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
-        observe(work.work_id, stop?.cessationConfirmed ? 'delivered-slot-released' : 'delivered-cessation-unconfirmed', ['WORK_DELIVERED']);
-        return;
-      }
-      if (ending === 'end-environment-ended') {
-        // v2 ticket 10 (V2-15): the environment is gone. The interruption already aborted every worker of this Execution (no model request
-        // and no tool call follows; the sandbox denies them on its side too). The observed reason and the end are recorded, the own boot is
-        // settled through the sandbox's Stop (it confirms from the service and collects nothing: there is nothing left) and the Slot is
-        // released after that confirmation. V2-10: a loss; the substitute returns through the queue as an operational recovery.
-        const observed = state.environmentEnd as { reason: string | null; terminatedAt: string | null } | null;
-        await state.timer?.catch(() => {});
-        await state.reviewTask?.catch(() => {});
-        await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
-        if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, executionId, state.boot, observed).catch(() => {});
-        // v2 ticket 09 (V2-13, V2-14): a swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
-        await bootClock.noteEnd('loss');
-        const ended = await recordEnd(session, work.work_id, executionId, 'failure', environmentEndedCode, null, elapsed()).catch(() => ({
-          kind: 'stale' as const,
-        }));
-        await questionUncertain().catch(() => {});
-        const stop = await bootClock.stop('environment ended');
-        // v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
-        // any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
-        // marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
-        if (state.boot && observed && ended.kind === 'advanced')
-          await recordLossOf(work, execution, { environment: state.environment ?? null, boot: state.boot }, observed, elapsed()).catch(() => {});
-        if (ended.kind === 'advanced')
-          await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
-        else
-          await hold(
-            'ENVIRONMENT_ENDED_START_UNCONFIRMED',
-            'The environment ended while the start of the activity was not confirmed; the Slot is kept and the next controller boot reconciles it (ticket 26).',
-          ).catch(() => {});
-        observe(
-          work.work_id,
-          stop?.cessationConfirmed && ended.kind === 'advanced' ? 'environment-ended-slot-released' : 'environment-ended-cessation-unconfirmed',
-          [environmentEndedCode],
-        );
-        return;
-      }
-      if (ending === 'end-by-timeout') {
-        // Timeout (spec §4.4/§5.7): recorded before the interruption; credentials withdrawn, own boot stopped, Slot only after cessation.
-        // Blocked by EXECUTION_TIMEOUT for intervention: no retry, no new clock for it.
-        await state.timer?.catch(() => {});
-        await state.reviewTask?.catch(() => {});
-        await checkBeforeStop('the Execution reached its timeout').catch(() => {});
-        if (!state.unpublished) await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
-        await recordEnd(session, work.work_id, executionId, 'timeout', 'EXECUTION_TIMEOUT', null, elapsed()).catch(() => {});
-        const stop = await bootClock.stop(stopReasonOf('execution timeout'));
-        await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
-        await settleUnpublished(stop).catch(() => {});
-        await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
-        observe(work.work_id, stop?.cessationConfirmed ? 'timeout-slot-released' : 'timeout-cessation-unconfirmed', ['EXECUTION_TIMEOUT']);
-        return;
-      }
-      await questionUncertain().catch(() => {});
-      if (ownerStop.signal.aborted) {
-        await state.reviewTask?.catch(() => {});
-        const administrative = enter({ kind: 'owner-stop', activated: state.activated }).action === 'administrative-stop';
-        // Final review, must-fix 1: a graceful stop of the controller ends this boot too. Checked first, while the environment is alive.
-        if (administrative) await checkBeforeStop('the controller was stopped').catch(() => {});
-        // Owner stop: the host channel closes (worker revoked); the grants are still in memory, so their revocation is attempted.
-        if (!state.unpublished) await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
-        // Stopped before the activation phase: no worker request exists. Nothing is retried because nothing started. If nothing was
-        // booted or the own boot cessation is proven, the Slot is released and the Work returns to its queue position; otherwise
-        // the reservation is still released without consumption but the Slot is kept under hold. At the activation phase itself the
-        // outcome stays uncertain (a request may have reached the worker).
-        if (administrative) {
-          // Ticket 26 (spec §11.4): administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
-          // end was persisted; it then continues in a new Execution without a recovery charge. Otherwise it stays an interruption.
-          const stop = await bootClock.stop(stopReasonOf('administrative stop'));
-          await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
-          const forced = stop?.status === 'success' && stop.termination === 'forced';
-          const settled = stop?.cessationConfirmed
-            ? await administrativeStop(work, executionId, state.environment!, state.boot!, forced).catch(() => false)
-            : false;
-          // An end that could not be recorded here leaves the loss to the reconciliation of the next controller start.
-          await settleUnpublished(stop).catch(() => {});
-          if (forced) {
-            ownerStop.countUncertain();
-            if ((await readWork(session, work.work_id))?.execution?.state !== 'ended')
-              await hold(
-                'ADMINISTRATIVE_STOP_FORCED',
-                'The own boot had to be terminated forcibly (grace period expired): not a clean stop; the next controller boot reconciles it as an interruption.',
-              ).catch(() => {});
-          } else if (!settled) {
-            ownerStop.countUncertain();
-            await hold(
-              'ADMINISTRATIVE_STOP_CESSATION_UNCONFIRMED',
-              'The owner stopped; the cessation of this activity (or its durable end) is not confirmed. ' +
-                'The next controller boot reconciles it as an interruption (failure treatment, not a clean stop).',
-            ).catch(() => {});
-          }
-        } else {
-          const stop = await bootClock.stop('owner stopped before activation');
-          // Nothing was booted, or the own boot cessation is confirmed: the Slot can be released. Otherwise no worker was launched
-          // (the reservation is released without consumption) but the Slot is kept, exactly like a refused revalidation.
-          if (state.environment === undefined || !state.startRequested || stop?.cessationConfirmed) {
-            await releaseBeforeStart(session, work.work_id, executionId, ['OWNER_STOPPED_BEFORE_ACTIVATION'], 'OWNER_STOPPED_BEFORE_ACTIVATION').catch(
-              () => {},
-            );
-          } else {
-            ownerStop.countUncertain();
-            await hold(
-              'OWNER_STOPPED_BEFORE_ACTIVATION_CESSATION_UNCONFIRMED',
-              'The owner stopped before activation; no worker was launched and the reservation was released without consumption. The own boot cessation is not confirmed, so the Slot is kept (ticket 26).',
-              true,
-            ).catch(() => {});
-          }
-        }
-        observe(work.work_id, 'owner-stopped', [state.phase]);
-        return;
-      }
-      const code = codeOf(error, 'UNEXPECTED_FAILURE');
-      const proven = provenNonStartOf(error);
-      await hold(
-        phaseCode(state.phase, code),
-        proven
-          ? 'No worker was launched; the reservation was released without consumption. Never retried automatically.'
-          : 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).',
-        proven,
-      ).catch(() => {});
-    } finally {
+      if (next.action === 'launch-new-session' || next.action === 'launch-preserved-session') return transitional();
+      const handler = phaseHandlers[next.action];
+      if (!handler) throw new Error('PHASE_ACTION_NOT_HANDLED');
+      return handler(state, phasePorts);
+    };
+    /** Releases what THIS process holds for the Execution once it ended. */
+    const close = () => {
       timerStop.abort();
       state.environmentWatch.abort();
       bootClock.disarm();
       state.following = false;
       liveExecutions.delete(executionId);
-    }
+    };
+    const run = async () => {
+      try {
+        let event = await prepare();
+        while (event) event = await step(event);
+      } catch (error) {
+        const ending = interrupted() && !ownerStop.signal.aborted ? enter({ kind: 'interrupted', by: state.interruption }).action : null;
+        if (ending === 'end-cancelled') {
+          // Ticket 25 (spec §5.4/§12.3): the prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
+          // the activity signal). A request already sent may conclude; nothing is rolled back. The end is recorded, the own boot stopped and the
+          // Slot released ONLY after confirmed cessation; otherwise it stays held and the next boot reconciles it.
+          await state.timer?.catch(() => {});
+          await state.reviewTask?.catch(() => {});
+          await state.lifecycle?.withdraw('cancelled', { notifyWorker: true }).catch(() => {});
+          const ended = await recordEnd(session, work.work_id, executionId, 'stopped', 'WORK_CANCELLED', null, elapsed()).catch(() => ({
+            kind: 'stale' as const,
+          }));
+          const stop = await bootClock.stop('work cancelled');
+          if (ended.kind === 'advanced')
+            await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
+          else
+            await hold(
+              'CANCELLED_START_UNCONFIRMED',
+              'Cancelled while the start of the activity was not confirmed; the Slot is kept and the next controller boot reconciles it (ticket 26).',
+            ).catch(() => {});
+          observe(work.work_id, stop?.cessationConfirmed && ended.kind === 'advanced' ? 'cancelled-slot-released' : 'cancelled-cessation-unconfirmed', [
+            'WORK_CANCELLED',
+          ]);
+          return;
+        }
+        if (ending === 'end-delivered') {
+          // Ticket 17: the own PR was merged while this activity ran. Delivery is already recorded; the agent takes no new action: its
+          // credentials are withdrawn/revoked, its own boot stopped and the Slot released only after confirmed cessation (cleanup waits for it).
+          await state.lifecycle?.withdraw('delivered', { notifyWorker: true }).catch(() => {});
+          await recordEnd(session, work.work_id, executionId, 'failure', 'WORK_DELIVERED', null, elapsed()).catch(() => {});
+          const stop = await bootClock.stop('work delivered');
+          await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
+          observe(work.work_id, stop?.cessationConfirmed ? 'delivered-slot-released' : 'delivered-cessation-unconfirmed', ['WORK_DELIVERED']);
+          return;
+        }
+        if (ending === 'end-environment-ended') {
+          // v2 ticket 10 (V2-15): the environment is gone. The interruption already aborted every worker of this Execution (no model request
+          // and no tool call follows; the sandbox denies them on its side too). The observed reason and the end are recorded, the own boot is
+          // settled through the sandbox's Stop (it confirms from the service and collects nothing: there is nothing left) and the Slot is
+          // released after that confirmation. V2-10: a loss; the substitute returns through the queue as an operational recovery.
+          const observed = state.environmentEnd as { reason: string | null; terminatedAt: string | null } | null;
+          await state.timer?.catch(() => {});
+          await state.reviewTask?.catch(() => {});
+          await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
+          if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, executionId, state.boot, observed).catch(() => {});
+          // v2 ticket 09 (V2-13, V2-14): a swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
+          await bootClock.noteEnd('loss');
+          const ended = await recordEnd(session, work.work_id, executionId, 'failure', environmentEndedCode, null, elapsed()).catch(() => ({
+            kind: 'stale' as const,
+          }));
+          await questionUncertain().catch(() => {});
+          const stop = await bootClock.stop('environment ended');
+          // v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
+          // any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
+          // marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
+          if (state.boot && observed && ended.kind === 'advanced')
+            await recordLossOf(work, execution, { environment: state.environment ?? null, boot: state.boot }, observed, elapsed()).catch(() => {});
+          if (ended.kind === 'advanced')
+            await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
+          else
+            await hold(
+              'ENVIRONMENT_ENDED_START_UNCONFIRMED',
+              'The environment ended while the start of the activity was not confirmed; the Slot is kept and the next controller boot reconciles it (ticket 26).',
+            ).catch(() => {});
+          observe(
+            work.work_id,
+            stop?.cessationConfirmed && ended.kind === 'advanced' ? 'environment-ended-slot-released' : 'environment-ended-cessation-unconfirmed',
+            [environmentEndedCode],
+          );
+          return;
+        }
+        if (ending === 'end-by-timeout') {
+          // Timeout (spec §4.4/§5.7): recorded before the interruption; credentials withdrawn, own boot stopped, Slot only after cessation.
+          // Blocked by EXECUTION_TIMEOUT for intervention: no retry, no new clock for it.
+          await state.timer?.catch(() => {});
+          await state.reviewTask?.catch(() => {});
+          await checkBeforeStop('the Execution reached its timeout').catch(() => {});
+          if (!state.unpublished) await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
+          await recordEnd(session, work.work_id, executionId, 'timeout', 'EXECUTION_TIMEOUT', null, elapsed()).catch(() => {});
+          const stop = await bootClock.stop(stopReasonOf('execution timeout'));
+          await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
+          await settleUnpublished(stop).catch(() => {});
+          await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
+          observe(work.work_id, stop?.cessationConfirmed ? 'timeout-slot-released' : 'timeout-cessation-unconfirmed', ['EXECUTION_TIMEOUT']);
+          return;
+        }
+        await questionUncertain().catch(() => {});
+        if (ownerStop.signal.aborted) {
+          await state.reviewTask?.catch(() => {});
+          const administrative = enter({ kind: 'owner-stop', activated: state.activated }).action === 'administrative-stop';
+          // Final review, must-fix 1: a graceful stop of the controller ends this boot too. Checked first, while the environment is alive.
+          if (administrative) await checkBeforeStop('the controller was stopped').catch(() => {});
+          // Owner stop: the host channel closes (worker revoked); the grants are still in memory, so their revocation is attempted.
+          if (!state.unpublished) await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
+          // Stopped before the activation phase: no worker request exists. Nothing is retried because nothing started. If nothing was
+          // booted or the own boot cessation is proven, the Slot is released and the Work returns to its queue position; otherwise
+          // the reservation is still released without consumption but the Slot is kept under hold. At the activation phase itself the
+          // outcome stays uncertain (a request may have reached the worker).
+          if (administrative) {
+            // Ticket 26 (spec §11.4): administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
+            // end was persisted; it then continues in a new Execution without a recovery charge. Otherwise it stays an interruption.
+            const stop = await bootClock.stop(stopReasonOf('administrative stop'));
+            await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
+            const forced = stop?.status === 'success' && stop.termination === 'forced';
+            const settled = stop?.cessationConfirmed
+              ? await administrativeStop(work, executionId, state.environment!, state.boot!, forced).catch(() => false)
+              : false;
+            // An end that could not be recorded here leaves the loss to the reconciliation of the next controller start.
+            await settleUnpublished(stop).catch(() => {});
+            if (forced) {
+              ownerStop.countUncertain();
+              if ((await readWork(session, work.work_id))?.execution?.state !== 'ended')
+                await hold(
+                  'ADMINISTRATIVE_STOP_FORCED',
+                  'The own boot had to be terminated forcibly (grace period expired): not a clean stop; the next controller boot reconciles it as an interruption.',
+                ).catch(() => {});
+            } else if (!settled) {
+              ownerStop.countUncertain();
+              await hold(
+                'ADMINISTRATIVE_STOP_CESSATION_UNCONFIRMED',
+                'The owner stopped; the cessation of this activity (or its durable end) is not confirmed. ' +
+                  'The next controller boot reconciles it as an interruption (failure treatment, not a clean stop).',
+              ).catch(() => {});
+            }
+          } else {
+            const stop = await bootClock.stop('owner stopped before activation');
+            // Nothing was booted, or the own boot cessation is confirmed: the Slot can be released. Otherwise no worker was launched
+            // (the reservation is released without consumption) but the Slot is kept, exactly like a refused revalidation.
+            if (state.environment === undefined || !state.startRequested || stop?.cessationConfirmed) {
+              await releaseBeforeStart(session, work.work_id, executionId, ['OWNER_STOPPED_BEFORE_ACTIVATION'], 'OWNER_STOPPED_BEFORE_ACTIVATION').catch(
+                () => {},
+              );
+            } else {
+              ownerStop.countUncertain();
+              await hold(
+                'OWNER_STOPPED_BEFORE_ACTIVATION_CESSATION_UNCONFIRMED',
+                'The owner stopped before activation; no worker was launched and the reservation was released without consumption. The own boot cessation is not confirmed, so the Slot is kept (ticket 26).',
+                true,
+              ).catch(() => {});
+            }
+          }
+          observe(work.work_id, 'owner-stopped', [state.phase]);
+          return;
+        }
+        const code = codeOf(error, 'UNEXPECTED_FAILURE');
+        const proven = provenNonStartOf(error);
+        await hold(
+          phaseCode(state.phase, code),
+          proven
+            ? 'No worker was launched; the reservation was released without consumption. Never retried automatically.'
+            : 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).',
+          proven,
+        ).catch(() => {});
+      } finally {
+        close();
+      }
+    };
+    return { handle, state, prepare, step, run, close };
   }
 
+  return execute;
+}
+
+/**
+ * The conductor of an Execution: it owns the Execution's in-memory state, applies its effects and composes
+ * the credential, the boot, the preservation gate, the phase machine, the review round and the activation plan. The dispatcher keeps the
+ * pass, the admission, the Slots and the supervision, and follows each running Execution by the handle `conduct` returns.
+ */
+export function createConductor(deps: ConductorDependencies) {
+  const open = conductorOf(deps);
   /** Starts the Execution `execution` of `work`, reserved by the dispatch pass `pass`; its result is recorded in the store, never returned. */
   return function conduct(work: WorkRecord, execution: ExecutionView, pass: string): ExecutionHandle {
-    let followed!: Omit<ExecutionHandle, 'done'>;
-    const done = execute(work, execution, pass, handle => (followed = handle));
-    return { ...followed, done };
+    const opened = open(work, execution, pass);
+    return { ...opened.handle, done: opened.run() };
   };
 }
 
@@ -2160,3 +2312,9 @@ function recordEnvironmentEnd(
     return 'recorded' as const;
   });
 }
+/**
+ * The Execution `execution` of `work` opened as `conduct` opens it, without running it: `prepare` and `step` run its preparation and one
+ * step of its phase machine at a time, and `close` releases it. The seam of the tests of one phase action.
+ */
+export const openExecution = (deps: ConductorDependencies, work: WorkRecord, execution: ExecutionView, pass: string) =>
+  conductorOf(deps)(work, execution, pass);

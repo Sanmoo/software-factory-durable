@@ -15,7 +15,19 @@ export type PhaseEvent =
   | { kind: 'working'; review: boolean }
   /** The owner stopped the controller: `activated` once the Host activated the Builder. */
   | { kind: 'owner-stop'; activated: boolean }
-  | { kind: 'interrupted'; by: ExecutionInterruption };
+  | { kind: 'interrupted'; by: ExecutionInterruption }
+  /** The record changed under the Execution: it ends with nothing recorded but the observation. */
+  | { kind: 'stale' }
+  /** Refused before the start: for `reasons` at the revalidation of the activation, or by the Sandbox at the preparation or the boot. */
+  | { kind: 'refused'; reasons: string[] }
+  | { kind: 'refused'; sandbox: SandboxRefusal }
+  /** The recovery context is insufficient for the activation: `reasons` say what is missing. */
+  | { kind: 'blocked'; reasons: string[] }
+  /** The credentials were withdrawn before the Builder was activated. */
+  | { kind: 'withdrawn' };
+
+/** The Sandbox's refusal of a preparation or a boot, as it returned it. */
+export type SandboxRefusal = { status: 'failure' | 'indeterminate'; code: string; detail?: string; boot?: string };
 
 export type PhaseAction =
   | 'start-boot'
@@ -37,7 +49,12 @@ export type PhaseAction =
   | 'end-cancelled'
   | 'end-delivered'
   | 'end-environment-ended'
-  | 'end-by-timeout';
+  | 'end-by-timeout'
+  | 'end-stale'
+  /** Released before the start, or held while the cessation of the boot is not confirmed. */
+  | 'end-refused'
+  | 'end-blocked'
+  | 'end-withdrawn';
 
 export type PhaseStep = { transition: string; phase: ExecutionPhase; action: PhaseAction };
 
@@ -79,6 +96,10 @@ const transitions: readonly Transition[] = [
   { name: 'deliver', on: 'interrupted:delivered', from: null, to: null, action: 'end-delivered' },
   { name: 'environment-end', on: 'interrupted:environment-ended', from: null, to: null, action: 'end-environment-ended' },
   { name: 'timeout', on: 'interrupted:timeout', from: null, to: null, action: 'end-by-timeout' },
+  { name: 'stale', on: 'stale', from: ['prepare', 'start', 'credential'], to: null, action: 'end-stale' },
+  { name: 'refuse', on: 'refused', from: ['prepare', 'start', 'revalidate', 'credential'], to: null, action: 'end-refused' },
+  { name: 'block', on: 'blocked', from: ['revalidate'], to: null, action: 'end-blocked' },
+  { name: 'withdraw', on: 'withdrawn', from: ['credential', 'activate'], to: null, action: 'end-withdrawn' },
 ];
 
 const keyOf = (event: PhaseEvent): string => {
