@@ -82,6 +82,25 @@ test('Jira: the changelog reports each label and component change with its autho
   assert.equal(history.components[1]!.eventId, history.events[1]!.eventId, 'one edit is one changelog entry');
 });
 
+test('Jira: the admission label leaves the Card by one PUT that removes only that label, marked in the changelog by its Work', async () => {
+  const { world, item, tracker } = site({ labels: ['factory-ready', 'bug'] });
+  assert.equal((await tracker.removeAdmissionLabel!(ref, 'factory-ready', 'w-7')).kind, 'accepted');
+  assert.deepEqual(
+    world.exchanges.filter(exchange => exchange.method === 'PUT').map(exchange => JSON.parse(exchange.body!)),
+    [
+      {
+        update: { labels: [{ remove: 'factory-ready' }] },
+        historyMetadata: { type: 'software-factory:label-exit:w-7', description: 'Software Factory Triage' },
+      },
+    ],
+  );
+  assert.deepEqual(item.labels, ['bug']);
+  const history = await tracker.readLabelHistory!(ref);
+  assert.deepEqual(history.kind === 'observed' && history.events.map(event => [event.action, event.label, event.mark]), [
+    ['removed', 'factory-ready', 'software-factory:label-exit:w-7'],
+  ]);
+});
+
 test('Jira: a refused edit is a known failure with nothing applied; a lost answer is an unknown outcome', async () => {
   for (const [status, kind, code] of [
     [403, 'failed', 'JIRA_FORBIDDEN'],

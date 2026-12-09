@@ -641,6 +641,16 @@ export function createJiraTracker(options: {
       if (!response.ok) return notApplied(response, 'The edit may have been applied; the Card is read before anything else is written.');
       return { kind: 'accepted', observedAt: response.observedAt };
     },
+    // The same edit as a Triage's, marked by the Work whose cycle ended.
+    removeAdmissionLabel(ticket, label, workId) {
+      return tracker.writeTriage!(ticket, {
+        kind: 'edit',
+        mark: `software-factory:label-exit:${workId}`,
+        addLabels: [],
+        removeLabels: [label],
+        addComponents: [],
+      });
+    },
     async listComments(ticket) {
       const comments = new Map<string, JiraVisibleComment>();
       let startAt = 0;

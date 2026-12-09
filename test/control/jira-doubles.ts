@@ -331,6 +331,9 @@ export function jiraDoubles(remote: JiraRemote) {
       if (fault?.startsWith('unknown')) return { kind: 'unknown', observedAt: observedAt(), code: 'JIRA_TIMEOUT', nextStep: 'synthetic' };
       return { kind: 'accepted', observedAt: observedAt() };
     },
+    // As the Jira client does: the edit of a Triage, marked by the Work.
+    removeAdmissionLabel: (ticket, label, workId) =>
+      modelled.writeTriage!(ticket, { kind: 'edit', mark: `software-factory:label-exit:${workId}`, addLabels: [], removeLabels: [label], addComponents: [] }),
     listComments: async ticket => {
       calls.push({ method: 'listComments', args: ticket.issueId });
       const failure = remote.listingFailures?.shift();

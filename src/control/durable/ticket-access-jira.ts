@@ -9,7 +9,7 @@ import type { TicketAccess } from './ticket-access.js';
 // What Jira gives the Control on an admitted Card. The Card's text names the Card as Jira does now (its key and URL may have changed since
 // admission). An unexpected failure of a read is unavailable, never an empty read.
 
-type JiraTracker = Pick<JiraOriginTracker, 'readTicket' | 'readTicketContent' | 'listComments' | 'readDependencies'>;
+type JiraTracker = Pick<JiraOriginTracker, 'readTicket' | 'readTicketContent' | 'listComments' | 'readDependencies' | 'removeAdmissionLabel'>;
 const failed = (code: string) => ({ kind: 'unavailable' as const, code });
 
 export const jiraTicketAccess =
@@ -39,5 +39,14 @@ export const jiraTicketAccess =
       const presentation = observation.ticket;
       if (facts.kind === 'authorized') return { ...facts, observedAt: observation.observedAt, presentation };
       return { ...facts, reasons: facts.kind === 'withdrawn' ? facts.codes : [facts.code], presentation };
+    },
+    async readAdmissionLabel(label) {
+      const card = await tracker.readTicket(ticket).catch(() => failed('POLLING_QUERY_FAILED'));
+      if (card.kind !== 'observed' || card.ticket.issueId !== ticket.issueId) return failed(card.kind === 'observed' ? 'TICKET_IDENTITY_MISMATCH' : card.code);
+      return { kind: 'observed', present: card.labels.includes(label) };
+    },
+    async removeAdmissionLabel(label, workId) {
+      if (!tracker.removeAdmissionLabel) return failed('LABEL_EXIT_NOT_SENT');
+      return tracker.removeAdmissionLabel(ticket, label, workId).catch(() => failed('LABEL_EXIT_NOT_SENT'));
     },
   });

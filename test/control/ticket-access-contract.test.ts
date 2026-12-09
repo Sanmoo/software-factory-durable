@@ -109,6 +109,21 @@ function contract(name: string, world: () => TicketAccessWorld) {
     assert.equal(failed.kind === 'unknown' && failed.code.length > 0, true);
   });
 
+  test(`${name}: the admission label is read on the Ticket and taken off it; an incomplete read sees nothing`, async () => {
+    const w = world();
+    const label = w.admitted.authorization.basis.label.name;
+    if (w.unread) {
+      assert.deepEqual(await w.access.readAdmissionLabel(label), { kind: 'unavailable', code: w.unread });
+      assert.deepEqual(await w.access.removeAdmissionLabel(label, 'w-7'), { kind: 'unavailable', code: w.unread }, 'nothing is written');
+      return;
+    }
+    assert.deepEqual(await w.access.readAdmissionLabel(label), { kind: 'observed', present: true });
+    assert.equal((await w.access.removeAdmissionLabel(label, 'w-7')).kind, 'accepted');
+    assert.deepEqual(await w.access.readAdmissionLabel(label), { kind: 'observed', present: false });
+    w.readsFail();
+    assert.equal((await w.access.readAdmissionLabel(label)).kind, 'unavailable');
+  });
+
   test(`${name}: without the client's read, nothing is read and the read says which client is missing`, async () => {
     const { access, text, comments } = world().withoutClient();
     assert.deepEqual(await access.readText(), { kind: 'unavailable', code: text });
@@ -257,4 +272,19 @@ test('GitHub: a refusal keeps every reason the read produced, while only the con
     codes: ['LABEL_NOT_PRESENT'],
     reasons: ['TICKET_IS_PULL_REQUEST', 'LABEL_NOT_PRESENT'],
   });
+});
+
+test('GitHub: the admission label is read whatever its case', async () => {
+  const w = githubWorld();
+  assert.deepEqual(await w.access.readAdmissionLabel('Ready-For-Agent'), { kind: 'observed', present: true });
+});
+
+test("Jira: the admission label leaves the Card by the Jira client's removal, marked by the Work", async () => {
+  const remote: JiraRemote = { cards: [pag()] };
+  const doubles = jiraDoubles(remote);
+  await jiraTicketAccess(doubles.tracker)(refOf(pag())).removeAdmissionLabel('factory-ready', 'w-7');
+  assert.deepEqual(
+    doubles.calls.filter(call => call.method === 'writeTriage').map(call => (call.args as { write: unknown }).write),
+    [{ kind: 'edit', mark: 'software-factory:label-exit:w-7', addLabels: [], removeLabels: ['factory-ready'], addComponents: [] }],
+  );
 });

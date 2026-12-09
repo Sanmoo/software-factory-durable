@@ -9,7 +9,7 @@ import type { TicketAccess } from './ticket-access.js';
 // What GitHub gives the Control on an admitted issue. The text and comment reads are optional ports of the tracker: without one, the read
 // says it is not composed. An unexpected failure of a read is unavailable, never an empty read.
 
-type GitHubTracker = Pick<AccessDependencies['tracker'], 'readTicket' | 'readTicketText' | 'readTicketComments' | 'readDependencies'>;
+type GitHubTracker = Pick<AccessDependencies['tracker'], 'readTicket' | 'readTicketText' | 'readTicketComments' | 'readDependencies' | 'removeAdmissionLabel'>;
 const failed = (code: string) => ({ kind: 'unavailable' as const, code });
 
 export const githubTicketAccess =
@@ -47,5 +47,16 @@ export const githubTicketAccess =
         return { ...confirmedWithdrawal(reasons), reasons };
       }
       return { kind: 'authorized', observedAt: facts.kind === 'observed' ? facts.observedAt : new Date().toISOString() };
+    },
+    /** Label names compare case-insensitively on GitHub. */
+    async readAdmissionLabel(label) {
+      const issue = await tracker.readTicket(ticket).catch(() => failed('TICKET_READ_UNAVAILABLE'));
+      if (issue.kind !== 'observed' || issue.ticket.issueId !== ticket.issueId || issue.ticket.repositoryId !== ticket.repositoryId)
+        return failed(issue.kind === 'observed' ? 'TICKET_IDENTITY_MISMATCH' : issue.code);
+      return { kind: 'observed', present: issue.labels.some(item => item.name.toLowerCase() === label.toLowerCase()) };
+    },
+    async removeAdmissionLabel(label, workId) {
+      if (!tracker.removeAdmissionLabel) return failed('LABEL_EXIT_NOT_SENT');
+      return tracker.removeAdmissionLabel(ticket, label, workId).catch(() => failed('LABEL_EXIT_NOT_SENT'));
     },
   });

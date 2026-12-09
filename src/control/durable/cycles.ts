@@ -860,9 +860,8 @@ export function createCycleDesk(deps: {
 }) {
   const readsPerCycle = deps.readsPerCycle ?? 8;
   const configured = (repository: string) => deps.access.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
-  const { tracker, trackers } = deps.access;
   // The label of a cycle that ended leaves its Ticket (a delivery confirmed earlier in the same owner cycle included).
-  const labelExit = createLabelExitDesk({ session: deps.session, tracker, jira: trackers?.jira, readWorks: deps.readWorks, stopped: deps.stopped });
+  const labelExit = createLabelExitDesk({ session: deps.session, ticketAccess: deps.ticketAccess, readWorks: deps.readWorks, stopped: deps.stopped });
   const failures: { at: string; work_id: string; step: string }[] = [];
   const failed = (work_id: string, step: string) => {
     failures.push({ at: new Date().toISOString(), work_id, step });
