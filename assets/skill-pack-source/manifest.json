@@ -1,7 +1,7 @@
 {
-  "id": "factory-skills-v21",
-  "version": "21.0.0",
-  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v21",
+  "id": "factory-skills-v22",
+  "version": "22.0.0",
+  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v22",
   "capabilities": {
     "continuation": true
   },
@@ -92,7 +92,7 @@
   "files": [
     {
       "path": "CREDITS.md",
-      "sha256": "9250d12ca65243b259fe467d72ea24c718c83b2c8847b89154d315e34b42baf2",
+      "sha256": "c65e41eeab74d3021d7bbab265b7807d5c84d4e5e116829acaaeb9230acc9aa6",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -114,7 +114,7 @@
     },
     {
       "path": "prompts/implement.md",
-      "sha256": "217df8bdfd6e147d617a5fb4394d89080e63879a53ab838df7e507a8c4742a74",
+      "sha256": "dace3d6a975c43de058160cbe09a3ee3f6ccd45f1cc30e22bf7f9b6955e57e9e",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -123,7 +123,7 @@
     },
     {
       "path": "prompts/pr.md",
-      "sha256": "c31ac62621c6e868d1d1da877b23750618fa9a6d3a6df5d0c6bb44db75878890",
+      "sha256": "71c3fe43d5c2e7f5565446d5bdf51eec319de1afeb4c931814b97f826d5695f4",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -280,7 +280,7 @@
     },
     {
       "path": "skills/triage/AGENT-BRIEF.md",
-      "sha256": "d202b5b4f16b4d7583f8967108c6f72e0964983a170ad38232d8a6211490ec30",
+      "sha256": "ddf84506ef754b891da57fc0bfad9b011389c60bd73663e1bc4ec20b5dba703e",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -293,7 +293,7 @@
     },
     {
       "path": "skills/triage/SKILL.md",
-      "sha256": "ac4b6c96673d662fe06a1ac7eaa5b21a0471c2d99faa3df9a0210e15a0989224",
+      "sha256": "624720578b7c21c71fdf728a7f5b9e131bd79cbc88e5877412db6c50e3fbb5df",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
