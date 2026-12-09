@@ -114,7 +114,7 @@ test('ticket 37: secretAckTimeoutMs may only shorten the secret ACK wait; absent
     await readFile('src/workers/worker-process.ts', 'utf8'),
     /createSecretPublisher\(process, bootstrap\.context, signal, bootstrap\.secretAckTimeoutMs,/,
   );
-  for (const file of ['src/entrypoints/controller/composition.ts', 'src/control/durable/dispatch.ts']) {
+  for (const file of ['src/entrypoints/controller/composition.ts', 'src/control/durable/dispatch.ts', 'src/control/durable/conductor.ts']) {
     assert.doesNotMatch(await readFile(file, 'utf8'), /secretAckTimeoutMs/, file);
   }
 });

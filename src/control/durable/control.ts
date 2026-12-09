@@ -29,7 +29,8 @@ import type {
 } from '../types.js';
 import { adapterNames, adapterPorts, installationCapacity } from './adapters.js';
 import { heldSlots, heldSlotsOf, reconcileDurations, reconcileLostCredentials } from './execution.js';
-import { createDispatcher, isLiveCredentialExecution, isLiveExecution } from './dispatch.js';
+import { createDispatcher } from './dispatch.js';
+import { isLiveCredentialExecution, isLiveExecution } from './conductor.js';
 import { createChecksTracker } from './checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from './readiness.js';
 import { openStore, type Session } from './store.js';
