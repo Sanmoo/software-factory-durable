@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allowedEvidencePush, allowedPush, allowedWipPush, pushDenied } from '../../src/workers/push-policy.js';
+import { allowedVisualEvidencePush, allowedPush, allowedWipPush, pushDenied } from '../../src/workers/push-policy.js';
 import { visualEvidenceCommand } from '../../src/contracts/index.js';
 
 const branch = 'factory/3-0b9c6a52';
@@ -124,8 +124,8 @@ test('a gate correction over a tip someone else pushed publishes only after the 
 test('Visual evidence: a publication activation with an evidence policy allows exactly the evidence command beside the leased push, and no variation of it', () => {
   const work = '0b0f6c0e-5d0e-4c53-9d53-0a4f6f1f3c11';
   const remote = 'https://github.com/acme/project.git';
-  const policy = { branch, expected: factory, head: local, remote, evidence: work };
-  const evidence = allowedEvidencePush(policy)!;
+  const policy = { branch, expected: factory, head: local, remote, visualEvidenceWork: work };
+  const evidence = allowedVisualEvidencePush(policy)!;
   const ref = `refs/factory/evidence/${work}/${local}`;
   assert.equal(evidence, visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref }));
   assert.equal(pushDenied(evidence, policy), null);
@@ -156,13 +156,13 @@ test('Visual evidence: a publication activation with an evidence policy allows e
 test('Visual evidence: without an evidence policy, in a work-in-progress activation or outside a publication activation the evidence command is refused', () => {
   const work = '0b0f6c0e-5d0e-4c53-9d53-0a4f6f1f3c11';
   const remote = 'https://github.com/acme/project.git';
-  const evidence = allowedEvidencePush({ head: local, remote, evidence: work })!;
+  const evidence = allowedVisualEvidencePush({ head: local, remote, visualEvidenceWork: work })!;
   const off = { branch, expected: factory, head: local, remote };
-  assert.equal(allowedEvidencePush(off), null);
+  assert.equal(allowedVisualEvidencePush(off), null);
   assert.match(pushDenied(evidence, off) ?? '', /^PUSH_POLICY_DENIED/, 'feature off: no evidence policy');
   assert.ok(!(pushDenied(evidence, off) ?? '').includes('evidence'), 'and the denial names no evidence command');
-  assert.match(pushDenied(evidence, { ...off, wip: true, evidence: work }) ?? '', /^PUSH_POLICY_DENIED/, 'work in progress');
+  assert.match(pushDenied(evidence, { ...off, wip: true, visualEvidenceWork: work }) ?? '', /^PUSH_POLICY_DENIED/, 'work in progress');
   assert.match(pushDenied(evidence, undefined) ?? '', /no push is allowed/, 'outside a publication activation');
-  assert.equal(allowedEvidencePush({ head: local, remote, evidence: 'not-a-work' }), null);
-  assert.equal(allowedEvidencePush({ head: 'HEAD', remote, evidence: work }), null);
+  assert.equal(allowedVisualEvidencePush({ head: local, remote, visualEvidenceWork: 'not-a-work' }), null);
+  assert.equal(allowedVisualEvidencePush({ head: 'HEAD', remote, visualEvidenceWork: work }), null);
 });

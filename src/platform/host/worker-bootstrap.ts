@@ -182,12 +182,12 @@ const bootstrap = z.strictObject({
         .regex(/^[0-9a-f]{40}$/)
         .optional(),
       // Visual evidence on: the Work id whose evidence ref the publication activation may write (never with a `wip` push).
-      evidence: z
+      visualEvidenceWork: z
         .string()
         .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
         .optional(),
     })
-    .refine(policy => !(policy.wip && policy.evidence !== undefined), 'WORKER_POLICY_ROLE_DENIED')
+    .refine(policy => !(policy.wip && policy.visualEvidenceWork !== undefined), 'WORKER_POLICY_ROLE_DENIED')
     .optional(),
   review: z
     .strictObject({

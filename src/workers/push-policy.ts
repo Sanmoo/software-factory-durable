@@ -6,8 +6,8 @@ import { visualEvidenceCommand, visualEvidenceRef } from '../contracts/index.js'
  * a recaptured lease, another ref) and any GitHub API/HTTP write to git refs is refused before it reaches the guest. Outside a publication
  * activation no push is allowed at all. Not a sandbox: a guard against a model repeating a rejected push with a new expectation.
  * The ONE sanctioned exception to the rule of no command wrapper or parser; reuse it, never duplicate it.
- * Visual evidence (ADR 0021): a publication activation whose policy names `evidence` (the Work id) may ALSO run exactly the evidence
- * command Control derived for that Work and head (`allowedEvidencePush`); any variation of it carries a push and is refused like any other.
+ * Visual evidence (ADR 0021): a publication activation whose policy names `visualEvidenceWork` (the Work id) may ALSO run exactly the evidence
+ * command Control derived for that Work and head (`allowedVisualEvidencePush`); any variation of it carries a push and is refused like any other.
  */
 /** `remote`: the exact token Control emitted in the instruction (`origin` or the configured `https://github.com/<owner>/<repo>.git`); absent = `origin`. */
 /**
@@ -28,7 +28,7 @@ export type PushPolicy = {
   wip?: true | undefined;
   ancestor?: string | undefined;
   /** Visual evidence on: the Work id whose evidence ref (`refs/factory/evidence/<work>/<head>`) this publication activation may write. */
-  evidence?: string | undefined;
+  visualEvidenceWork?: string | undefined;
 };
 const remoteToken = /^(origin|https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.git)$/;
 const hex40 = /^[0-9a-f]{40}$/;
@@ -40,7 +40,7 @@ export const hostPushPolicy = (policy: PushPolicy) => ({
   ...(policy.remote === undefined ? {} : { remote: policy.remote }),
   ...(policy.wip ? { wip: true as const } : {}),
   ...(policy.wip && policy.ancestor !== undefined ? { ancestor: policy.ancestor } : {}),
-  ...(!policy.wip && policy.evidence !== undefined ? { evidence: policy.evidence } : {}),
+  ...(!policy.wip && policy.visualEvidenceWork !== undefined ? { visualEvidenceWork: policy.visualEvidenceWork } : {}),
 });
 export const allowedPush = (policy: PushPolicy) =>
   `git -C /workspace/checkout push --force-with-lease=refs/heads/${policy.branch}:${policy.expected ?? ''} ${policy.remote ?? 'origin'} ${policy.head}:refs/heads/${policy.branch}`;
@@ -51,20 +51,20 @@ export function allowedWipPush(policy: Pick<PushPolicy, 'branch' | 'remote' | 'e
   return hex40.test(policy.ancestor ?? '') ? `git -C /workspace/checkout merge-base --is-ancestor ${policy.ancestor} HEAD && ${push}` : push;
 }
 /** The exact evidence command of a publication activation; `null` without an evidence policy or with a value Control never issues. */
-export function allowedEvidencePush(policy: Pick<PushPolicy, 'head' | 'remote' | 'evidence' | 'wip'>): string | null {
-  const ref = policy.evidence === undefined || policy.wip ? null : visualEvidenceRef(policy.evidence, policy.head);
+export function allowedVisualEvidencePush(policy: Pick<PushPolicy, 'head' | 'remote' | 'visualEvidenceWork' | 'wip'>): string | null {
+  const ref = policy.visualEvidenceWork === undefined || policy.wip ? null : visualEvidenceRef(policy.visualEvidenceWork, policy.head);
   const remote = policy.remote ?? 'origin';
   return ref && remoteToken.test(remote) ? visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref }) : null;
 }
 /** Whether `command` is a push to refuse unless allowed: any `git … push` or `send-pack`, except exactly the allowed evidence command. */
 function pushCommand(command: string, policy: PushPolicy | undefined) {
-  const evidence = policy ? allowedEvidencePush(policy) : null;
-  return (/\bgit\b[\s\S]*\bpush\b/.test(command) || /\bsend-pack\b/.test(command)) && command.trim() !== evidence;
+  const visualEvidence = policy ? allowedVisualEvidencePush(policy) : null;
+  return (/\bgit\b[\s\S]*\bpush\b/.test(command) || /\bsend-pack\b/.test(command)) && command.trim() !== visualEvidence;
 }
 /** The part of a denial that names the evidence command a publication activation also allows; nothing without it. */
-function evidenceHint(policy: PushPolicy) {
-  const evidence = allowedEvidencePush(policy);
-  return evidence === null ? '' : ` — besides it, the only Visual evidence command allowed is exactly: ${evidence}`;
+function visualEvidenceHint(policy: PushPolicy) {
+  const visualEvidence = allowedVisualEvidencePush(policy);
+  return visualEvidence === null ? '' : ` — besides it, the only Visual evidence command allowed is exactly: ${visualEvidence}`;
 }
 export function pushDenied(command: string, policy: PushPolicy | undefined): string | null {
   const refsWrite = /\b(gh\b[\s\S]*\bapi|curl|wget)\b[\s\S]*(git\/refs|\/git\/ref\b|graphql)/i.test(command) && !/\bgh\s+pr\b/.test(command);
@@ -94,5 +94,5 @@ export function pushDenied(command: string, policy: PushPolicy | undefined): str
     ? null
     : 'PUSH_POLICY_DENIED: refused LOCALLY by the Factory Host before any network effect: nothing was sent, so this is ' +
         `not a publication attempt. The only push allowed is exactly: ${allowed} — run exactly this command ALONE as its own bash call: ${allowed}` +
-        evidenceHint(policy);
+        visualEvidenceHint(policy);
 }

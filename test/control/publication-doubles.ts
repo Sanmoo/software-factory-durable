@@ -659,24 +659,24 @@ export async function updateScope(control: Control, workId: string) {
 }
 
 /** The evidence command of a publication request: the fenced block of its evidence step (none when the request carries no such step). */
-export const evidenceCommandOf = (prompt: string) => /Visual evidence: [^\n]*\n```\n([\s\S]*?)\n```/.exec(prompt)?.[1];
+export const visualEvidenceCommandOf = (prompt: string) => /Visual evidence: [^\n]*\n```\n([\s\S]*?)\n```/.exec(prompt)?.[1];
 /**
  * The Builder of a publication that left `files` in /artifacts/evidence/: it runs the exact evidence command, which its Host guard must
  * allow, and that command leaves an orphan commit at the evidence ref; the body embeds each image by that commit. The own PR is then
  * observed clean (ticket 15) for readiness. `linked`: the commit the body links instead (a wrong link); `entries`: the tree GitHub
  * serves for the evidence commit instead of the files (a commit the program did not write).
  */
-export const publishWithEvidence =
+export const publishWithVisualEvidence =
   (files: string[], options: { linked?: string; entries?: { name: string; size: number; regular: boolean }[] } = {}) =>
   (remote: Remote, activation: Activation) => {
     const { workId, branch, head } = facts(activation.prompt);
     let body = ownPull(workId, branch, head).body!;
-    const command = evidenceCommandOf(activation.prompt);
+    const command = visualEvidenceCommandOf(activation.prompt);
     if (files.length && command) {
       assert.equal(pushDenied(command, activation.pushPolicy as PushPolicy), null, 'the Host guard allows the exact evidence command');
       const ref = /'(refs\/factory\/evidence\/[^']+)'$/.exec(command)![1]!;
       const commit = 'c'.repeat(40);
-      (remote.evidence ??= {})[ref] = { commit, files, ...(options.entries ? { entries: options.entries } : {}) };
+      (remote.visualEvidence ??= {})[ref] = { commit, files, ...(options.entries ? { entries: options.entries } : {}) };
       const linked = options.linked ?? commit;
       body += `\n## Visual evidence\n${files.map(file => `![${file}](https://github.com/acme/project/raw/${linked}/${file})`).join('\n')}`;
     }

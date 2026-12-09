@@ -1161,7 +1161,7 @@ export type PublicationDiscovery = {
   branch: BranchObservation | { state: 'unknown'; code: string };
   candidates: { number: number; url: string; own: boolean; reasons: string[] }[];
   /** Visual evidence on, after a publication attempt: what Control found at the Work's evidence ref of the verified head (diagnosis only). */
-  evidence?: VisualEvidenceObservation;
+  visualEvidence?: VisualEvidenceObservation;
 };
 /**
  * Publication dimension of a Work (spec §3.3/§9.1, ticket 14). `not-publishable`: the basis Execution's content is not verified (its

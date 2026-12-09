@@ -160,7 +160,7 @@ test('a human push before the update is incorporated without a Question: the gat
     head: reconciled,
     expected: updated,
     remote: 'https://github.com/acme/project.git',
-    evidence: (await h.work()).work_id,
+    visualEvidenceWork: (await h.work()).work_id,
   });
   assert.equal(remote.refs![branch], reconciled);
   assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published tip has the human commit as an ancestor');
@@ -278,7 +278,7 @@ test('two human pushes in series: the second supersedes the first reconciliation
     head: again,
     expected: reconciled,
     remote: 'https://github.com/acme/project.git',
-    evidence: (await h.work()).work_id,
+    visualEvidenceWork: (await h.work()).work_id,
   });
   assert.equal(remote.refs![branch], again);
   for (const commit of [human, second]) assert.ok(reachable(remote, commit, again), `${commit} is an ancestor of the published tip`);
@@ -360,7 +360,7 @@ test('a reconciliation interrupted by a provider failure is recovered as the sam
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
   assert.deepEqual(
     publish.pushPolicy,
-    { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git', evidence: (await h.work()).work_id },
+    { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git', visualEvidenceWork: (await h.work()).work_id },
     'lease on exactly the tip holding the human commit',
   );
   assert.equal(remote.refs![branch], reconciled);
@@ -428,7 +428,7 @@ test('a human commit the Factory lost is fetched by its SHA and incorporated aga
     head: reconciled,
     expected: updated,
     remote: 'https://github.com/acme/project.git',
-    evidence: (await h.work()).work_id,
+    visualEvidenceWork: (await h.work()).work_id,
   });
   assert.equal(remote.refs![branch], reconciled);
   assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published head has the lost commit as an ancestor');
@@ -491,7 +491,7 @@ test('a lost human commit GitHub does not serve blocks the Work with a Notice on
     head: reconciled,
     expected: human,
     remote: 'https://github.com/acme/project.git',
-    evidence: (await h.work()).work_id,
+    visualEvidenceWork: (await h.work()).work_id,
   });
   assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published head has the commit as an ancestor');
   assert.ok(!work.impediments.length, JSON.stringify(work.impediments));

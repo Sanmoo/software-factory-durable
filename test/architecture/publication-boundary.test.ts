@@ -130,7 +130,7 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     ['"push", "--quiet", "--force", "--", remote, commit + ":" + ref)'],
   );
   const policy = files.find(item => item.path === 'src/workers/push-policy.ts')!.text;
-  assert.match(policy, /visualEvidenceRef\(policy\.evidence, policy\.head\)/);
+  assert.match(policy, /visualEvidenceRef\(policy\.visualEvidenceWork, policy\.head\)/);
   for (const file of files.filter(
     item =>
       /^src\/(workers|sandbox|platform)\//.test(item.path) &&
