@@ -1,4 +1,4 @@
-// Jira ticket 05 (spec §3 step 4, §4 last paragraph): pure rules of the impediment notice told on a refused Card, and the text of the
+// Pure rules of the impediment notice told on a refused Card, and the text of the
 // factory's comments on a Card under their reserved headers. No I/O, clock, storage or Jira types.
 import type { JiraEvaluation, JiraReason, JiraReasonCode } from './jira-admission.js';
 import { newCycleRefusalCodes } from './new-cycle.js';

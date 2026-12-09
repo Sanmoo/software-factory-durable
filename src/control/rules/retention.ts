@@ -44,7 +44,7 @@ type Work = Pick<
 type Facts = {
   running: boolean;
   questions: Pick<QuestionView, 'questionId' | 'state' | 'publication'>[];
-  /** Jira ticket 09: protections of the Work's Card link not confirmed yet. */
+  /** Protections of the Work's Card link not confirmed yet. */
   jiraUnsettled?: string[];
 };
 const executionsOf = (work: Pick<Work, 'execution' | 'previousExecutions'>): ExecutionView[] => [
