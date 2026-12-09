@@ -658,14 +658,14 @@ const sameIncomplete = (previous: PublicationDiscovery | undefined, decision: Di
   JSON.stringify(previous.reasons) === JSON.stringify(decision.reasons) &&
   JSON.stringify(previous.branch) === JSON.stringify(branch);
 
+/** The Visual evidence fact a discovery records, when Control read it. */
+const evidenceOf = (input: { evidence?: PublicationDiscovery['evidence'] }) => (input.evidence ? { evidence: copy(input.evidence) } : {});
 /**
  * Records one discovery decision. Applies only when the Work is still awaiting discovery for the SAME basis and the observed Execution is
  * still its current one (no activity started meanwhile). `linked`: the own PR is associated (opening never ends the Ticket/Work);
  * `absent`: publication requested through the queue with the observed lease expectation; `blocked`: explicit impediment, never repeated
  * automatically; `incomplete`: recorded, nothing decided.
  */
-/** The Visual evidence fact a discovery records, when Control read it. */
-const evidenceOf = (input: { evidence?: PublicationDiscovery['evidence'] }) => (input.evidence ? { evidence: copy(input.evidence) } : {});
 export async function recordDiscovery(
   session: Session,
   work_id: string,
