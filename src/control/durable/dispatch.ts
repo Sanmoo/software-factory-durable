@@ -53,6 +53,7 @@ import type {
   OriginObservation,
   PreservationOccasion,
   HarnessQuota,
+  PublicationDiscovery,
   PublicationView,
   ReviewRoundView,
   AdapterExecutionPorts,
@@ -578,6 +579,8 @@ const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (
 const requiredBaseProtection = (configured: ConfiguredRepository | undefined) => requiresBaseProtection(configured?.requireBaseProtection);
 /** Whether the configuration in force has Visual evidence on for the repository (a repository no longer configured has it off). */
 const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
+/** What the description check compares the body's own raw links with: the evidence ref as read (nothing when not read). */
+const descriptionEvidence = (repository: string, observation: PublicationDiscovery['evidence']) => observation && { repository, observation };
 /** The evidence policy of a publication activation: the Work whose evidence ref it may write, only with Visual evidence on. */
 const evidencePolicy = (on: boolean, workId: string) => (on ? { evidence: workId } : {});
 
@@ -1982,7 +1985,9 @@ export function createDispatcher(deps: {
         observation = { kind: 'incomplete', code: 'PUBLICATION_QUERY_FAILED' };
       }
     }
+    const evidence = await readEvidence(work, publication.verified.head, configured);
     const decision = decideDiscovery({
+      evidence: descriptionEvidence(work.repository.repository, evidence.evidence),
       expect: {
         workId: work.work_id,
         ...descriptionTicket(work.ticket),
@@ -2009,15 +2014,16 @@ export function createDispatcher(deps: {
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
     });
-    return { observation, observedAt, decision, evidence: await readEvidence(work, publication.verified.head, configured, attempted) };
+    return { observation, observedAt, decision, evidence };
   }
   /**
-   * Visual evidence on: what the Work's evidence ref of the verified head holds, read after a publication attempt (the only activation
-   * that writes it). Diagnosis only: it decides nothing. Nothing when not read (no attempt, off, or a port without the read).
+   * Visual evidence on: what the Work's evidence ref of the verified head holds, read at every discovery (a re-read after a block checks
+   * the body against it as the read after the attempt did). The description check compares the body's own raw links with it. Nothing
+   * when not read (off, or a port without the read).
    */
-  async function readEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined, attempted: boolean) {
+  async function readEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined) {
     const repository = deps.access.repository;
-    if (!attempted || !configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return {};
+    if (!configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return {};
     const evidence = await repository
       .readVisualEvidence({ repo: configured, repositoryId: work.repository.repositoryId, workId: work.work_id, head })
       .catch(() => ({ state: 'unknown' as const, code: 'VISUAL_EVIDENCE_QUERY_FAILED' }));
