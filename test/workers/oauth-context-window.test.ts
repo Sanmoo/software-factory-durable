@@ -27,7 +27,7 @@ test('an OAuth session gets the provider input maximum as its context window; a 
   assert.equal(sessionModel(runtime, profile, false), catalog);
 });
 
-test('#687: a model outside the catalog is not found; a catalog model whose API OAuth does not speak is refused only for an OAuth profile', async t => {
+test('a model outside the catalog is not found; a catalog model whose API OAuth does not speak is refused only for an OAuth profile', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'oauth-window-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const runtime = await ModelRuntime.create({

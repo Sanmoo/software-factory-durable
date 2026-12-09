@@ -628,7 +628,7 @@ test('a credential the Harness refused, or a model it does not know, blocks with
     blockedFailureImpediment('w-1', 'request:b-1:WORKER_MODEL_NOT_FOUND', 'WORKER_MODEL_NOT_FOUND', since, 'deterministic').nextStep,
     /fix the `modelId` of `models\.builder`/,
   );
-  // #687: a Pi model the profile cannot use is configuration, not an unavailability; it blocks at the first Execution.
+  // A Pi model the profile cannot use is configuration, not an unavailability; it blocks at the first Execution.
   assert.deepEqual(classifyInterruption('WORKER_MODEL_OAUTH_UNSUPPORTED'), { kind: 'blocking', code: 'WORKER_MODEL_OAUTH_UNSUPPORTED' });
   assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_MODEL_OAUTH_UNSUPPORTED', previous: null }), { kind: 'block', why: 'deterministic' });
   const oauth = blockedFailureImpediment('w-1', 'request:b-1:WORKER_MODEL_OAUTH_UNSUPPORTED', 'WORKER_MODEL_OAUTH_UNSUPPORTED', since, 'deterministic');
