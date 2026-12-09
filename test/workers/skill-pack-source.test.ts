@@ -355,7 +355,7 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
     "content into the Verdict only for a source outside the Builder's reach that is at least as visible as the Ticket",
     'never a literal quote of its body or comments, personal data or a credential',
     'Literal quotation is only',
-    'for the transcription above of a source outside the Builder\'s reach',
+    "for the transcription above of a source outside the Builder's reach",
     'say only that a source that cannot be disclosed',
     'weighed on the conclusion, without naming it',
     'A brief that stands on such a source is not `ready-for-agent`: conclude `needs-info` or',
