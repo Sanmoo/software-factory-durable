@@ -975,7 +975,10 @@ const failing = (remote: Remote, number: number) => {
   };
 };
 /** #2 stacked over #1, its pull request #8 containing #1's head (`contains`) and conflicting on GitHub with the trunk. */
-async function trunkConflictPair(t: { after(fn: () => Promise<void>): void }, options: { merges?: boolean; configured?: { correctionLimit?: number } } = {}) {
+async function trunkConflictPair(
+  t: { after(fn: () => Promise<void>): void },
+  options: { merges?: boolean; postOutcomes?: Remote['postOutcomes']; calendar?: { now(): number }; configured?: { correctionLimit?: number } } = {},
+) {
   let shared: Remote | undefined;
   const { h, ids } = await publishedPair(t, {
     heads: { 2: divergedHead },
@@ -983,9 +986,11 @@ async function trunkConflictPair(t: { after(fn: () => Promise<void>): void }, op
     execution: remote => {
       shared = remote;
       if (options.merges) remote.ownMerges = { mergedAt: {} };
+      if (options.postOutcomes) remote.postOutcomes = options.postOutcomes;
       remote.graph = { [divergedHead]: ['d'.repeat(40)] };
       conflicting(remote, 8);
-      return executionDoubles(remote, []).ports;
+      const { ports } = executionDoubles(remote, []);
+      return options.calendar ? { ...ports, calendar: options.calendar } : ports;
     },
   });
   await joined(h, [2]);
@@ -1043,6 +1048,39 @@ test('a Work in STACK_TRUNK_CONFLICT, ready at a head the Work above does not co
     (await correctionOf(h, ids[3]!))?.reasons?.map(item => [item.code, item.subject, item.baseTip]),
     [['BASE_UPDATE_REQUIRED', 'factory/2-b', divergedHead]],
   );
+});
+
+const trunkConflictNotices = (remote: Remote, number: number) =>
+  (remote.comments?.[number] ?? []).filter(item => item.body.includes('Software Factory notice') && item.body.includes('only with the trunk'));
+
+test('a Stacked Work in STACK_TRUNK_CONFLICT gets one Notice on its pull request, none on its Ticket, explaining the conflict', async t => {
+  const { h, ids, remote } = await trunkConflictPair(t);
+  await until(h, () => trunkConflictNotices(remote, 8).length > 0, 'a Notice on the pull request');
+  const [notice] = trunkConflictNotices(remote, 8);
+  assert.match(notice!.body, /resolves it after pull request #7 is merged/);
+  assert.equal(trunkConflictNotices(remote, 2).length, 0, 'nothing on the Ticket');
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.equal(trunkConflictNotices(remote, 8).length, 1, 'told once');
+  assert.deepEqual(
+    (await showOf(h, ids[2]!)).notices?.map(item => [item.code, item.publication.state]),
+    [['STACK_TRUNK_CONFLICT', 'published']],
+  );
+  assert.equal((await showOf(h, ids[2]!)).stack?.trunkConflict?.code, 'STACK_TRUNK_CONFLICT');
+});
+
+test('a STACK_TRUNK_CONFLICT Notice not yet sent when the state ends is withdrawn and never sent', async t => {
+  // GitHub's rate limit holds the first attempt for its window; meanwhile the Base gets a head the Work does not contain, and the state ends.
+  let offset = 0;
+  const calendar = { now: () => Date.now() + offset };
+  const { h, ids, remote } = await trunkConflictPair(t, { postOutcomes: ['rate-limited'], calendar });
+  const notice = async () => (await showOf(h, ids[2]!)).notices?.find(item => item.code === 'STACK_TRUNK_CONFLICT');
+  assert.equal((await notice())?.publication.state, 'failed', 'recorded, not sent');
+  await rebasedTo(h, remote, ids[1]!, 7, '6'.repeat(40));
+  await until(h, works => !works[2]!.stack?.trunkConflict, 'the state ends');
+  offset = 120_000;
+  await h.cycle();
+  assert.equal((await notice())?.publication.state, 'withdrawn');
+  assert.equal(trunkConflictNotices(remote, 8).length, 0, 'never sent');
 });
 
 test('a stacked pull request conflicting whose ancestry with the Base could not be read gets the conflict Repair of today', async t => {

@@ -834,7 +834,9 @@ empilhado fica `CONFLICTING` mesmo que a branch dele já contenha o head da Base
 head atual da Base aberta (a mesma leitura `compare`, feita também com a Base fora de Pronta), o conflito é só com o
 tronco: a fábrica não abre Reparo `MERGE_CONFLICT` contra a Base, não gasta correção e espera o merge da Base. O `show`
 (`stack.trunkConflict`) e o Painel mostram o estado `STACK_TRUNK_CONFLICT`, com a explicação de que a fábrica resolve o
-conflito depois do merge da Base. Não é um Bloqueio: um Reparo de check ou de review continua admitido, sem o conflito.
+conflito depois do merge da Base. Um Aviso no PR do Trabalho (também para Cards do Jira) explica o mesmo a quem
+revisa, uma vez por Base; se o estado some antes do envio, o Aviso é retirado. Não é um Bloqueio: um Reparo de check ou
+de review continua admitido, sem o conflito.
 Esse conflito não conta na Prontidão: com o resto atendido, o Trabalho fica Pronto para revisão humana, e o próprio GitHub
 continua barrando o merge do PR enquanto o conflito existir. Assim, ele serve de Base para quem empilha acima, e quando fica
 Pronto num head que o Trabalho de cima não contém, este recebe o Reparo `BASE_UPDATE_REQUIRED` de sempre.

@@ -1,5 +1,5 @@
 import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
-import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
+import type { Impediment, ImpedimentOwner, StackStop, StackTrunkConflict, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
@@ -15,6 +15,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
   ticket?: Pick<WorkView['ticket'], 'tracker'>;
   stackStop?: StackStop | null | undefined;
+  stack?: { base: string; ticket?: string | undefined; basePullRequest: number; trunkConflict?: StackTrunkConflict | null | undefined } | null | undefined;
   publication?:
     | {
         state?: string | undefined;
@@ -277,7 +278,7 @@ function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
  * The Notices an open Work owes: one per Impediment that waits for a native act of the developer or for the operator, unless a Question
  * already tells it. Its identity is the code and its reasons: the same Impediment, while it persists or comes back with the same reasons, is
  * never told again; other reasons are another Notice. Waits without an owner, the installation's pause and the stops the Factory recovers
- * from by itself are never noticed. A Jira Card hears of a refused new cycle through its notices before admission, not here.
+ * from by itself are never noticed; a Stacked Work in `STACK_TRUNK_CONFLICT`, not an Impediment, is. A Jira Card hears of a refused new cycle through its notices before admission, not here.
  */
 export function noticesDue(work: NoticeFacts): DueNotice[] {
   if (work.result === 'delivered' || work.result === 'cancelled') return onJira(work) ? [] : [...subIssuesNotice(work), ...refusalNotice(work)];
@@ -287,7 +288,29 @@ export function noticesDue(work: NoticeFacts): DueNotice[] {
       work,
       work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'),
     );
-  return dueOf(work, work.impediments);
+  return [...dueOf(work, work.impediments), ...trunkConflictNotice(work)];
+}
+
+/**
+ * The Notice of a Stacked Work in `STACK_TRUNK_CONFLICT`, on its pull request where GitHub shows the conflict: nobody resolves it by hand.
+ * Not an Impediment; told once per Base, however its heads move while it waits for that Base's merge.
+ */
+function trunkConflictNotice(work: NoticeFacts): DueNotice[] {
+  const stack = work.stack;
+  const code = 'STACK_TRUNK_CONFLICT';
+  const key = `${code}:${stack?.base}`;
+  if (!stack?.trunkConflict || work.told.includes(key)) return [];
+  const base = `pull request #${stack.basePullRequest}`;
+  const body = [
+    '**Software Factory notice**',
+    '',
+    `GitHub shows this pull request as conflicting, but the conflict is only with the trunk: the pull request already contains the head of its ` +
+      `Base, ${base}${stack.ticket ? ` (${stack.ticket})` : ''}, and GitHub computes the conflict of a stacked pull request against the trunk.`,
+    '',
+    `Nobody needs to resolve it by hand: the Software Factory resolves it after ${base} is merged. Meanwhile this pull request can be ` +
+      'reviewed; GitHub keeps it from being merged while the conflict lasts.',
+  ].join('\n');
+  return [{ key, code, owner: 'developer', body, onPullRequest: true }];
 }
 
 function dueOf(work: NoticeFacts, impediments: readonly Impediment[]): DueNotice[] {
