@@ -270,6 +270,12 @@ function refusalComments(records: readonly RefusalRecord[]): Owed[] {
   );
 }
 
+/** The comment's short reference, handed out once by the installation when its artifact holds one and has none yet. */
+async function fixRef(tx: Tx, owed: Owed, found: Located) {
+  const { holder } = found;
+  if (holder && !holder.ref && owed.prefix) holder.ref = await nextSequencedRef(tx, owed.prefix);
+}
+
 const fits = (adapter: ConversationAdapter, body: string) =>
   body.length <= adapter.commentLimit && (adapter.commentMaxLines === undefined || body.split('\n').length <= adapter.commentMaxLines);
 const unexpectedRead = (): ConversationRead => ({ kind: 'incomplete', code: 'TRACKER_UNEXPECTED_FAILURE' });
@@ -304,9 +310,8 @@ export function createConversation(deps: {
       if (!next) return null;
       Object.assign(found.publication, next);
       if (next.state === 'published' && before !== 'published') found.published?.(now.at);
-      const { holder } = found;
-      if (referenced && next.state === 'attempting' && holder && !holder.ref && owed.prefix) holder.ref = await nextSequencedRef(tx, owed.prefix);
-      return { ...next, ref: holder?.ref };
+      if (referenced && next.state === 'attempting') await fixRef(tx, owed, found);
+      return { ...next, ref: found.holder?.ref };
     }, BACKGROUND_CONTEXT);
   }
   /** A fresh read of the destination, recorded on the comment's publication. */

@@ -279,16 +279,18 @@ function acrossDocuments() {
  * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
  * Work converted with the documents stored next to it, and the Jira comment document without what moved out of it.
  */
-const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, neighbours: Neighbours) =>
-  kind === 'factory.work'
-    ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value, neighbours.asked, neighbours.claimComments))}\n`
-    : kind === 'factory.question'
-      ? `${kind}:${key ?? ''}:${canonical(currentQuestion(version, value))}\n`
-      : kind === 'factory.admission-refusal'
-        ? `${kind}:${key ?? ''}:${canonical(version === 1 ? refusalsOneToTwo(value) : value)}\n`
-        : kind === 'factory.jira-comment'
-          ? `${kind}:${key ?? ''}:${version}:${canonical(jiraCommentsAfterMove(value, neighbours.moved))}\n`
-          : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, neighbours: Neighbours) => {
+  const current = currentRecords[kind];
+  if (current) return `${kind}:${key ?? ''}:${canonical(current(version, value, neighbours))}\n`;
+  const kept = kind === 'factory.jira-comment' ? jiraCommentsAfterMove(value, neighbours.moved) : value;
+  return `${kind}:${key ?? ''}:${version}:${canonical(kept)}\n`;
+};
+/** The kinds the digest compares in their current record, without their version: the migrations that rewrite them keep that record. */
+const currentRecords: Record<string, (version: number, value: JsonObject, neighbours: Neighbours) => JsonObject> = {
+  'factory.work': (version, value, neighbours) => currentWork(version, value, neighbours.asked, neighbours.claimComments),
+  'factory.question': (version, value) => currentQuestion(version, value),
+  'factory.admission-refusal': (version, value) => (version === 1 ? refusalsOneToTwo(value) : value),
+};
 /** Open and answered Questions, counted in their current record as the digest reads them: one factory-storage-7-to-8 withdraws is not open. */
 const questionCounts = (stored: readonly JsonObject[]) => {
   const states = stored.map(value => (value.question as JsonObject | null)?.state);
