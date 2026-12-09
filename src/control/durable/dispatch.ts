@@ -2008,7 +2008,20 @@ export function createDispatcher(deps: {
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
     });
-    return { observation, observedAt, decision };
+    const evidence = attempted ? await readEvidence(work, publication.verified.head, configured) : null;
+    return { observation, observedAt, decision, evidence };
+  }
+  /**
+   * Visual evidence on: what the Work's evidence ref of the verified head holds, read after a publication attempt (the only activation
+   * that writes it). Diagnosis only: it decides nothing. `null`: not read (off, or a port without the read).
+   */
+  async function readEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined) {
+    const repository = deps.access.repository;
+    if (!configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return null;
+    return repository.readVisualEvidence({ repo: configured, repositoryId: work.repository.repositoryId, workId: work.work_id, head }).catch(() => ({
+      state: 'unknown' as const,
+      code: 'VISUAL_EVIDENCE_QUERY_FAILED',
+    }));
   }
   /**
    * A Stacked Work's published own pull request not yet on its native stack, and the Base it goes right above: the Base it started over,
@@ -2194,7 +2207,7 @@ export function createDispatcher(deps: {
     const publication = work?.publication;
     if (!work || !publication?.verified || running.has(work.work_id)) return false;
     const verifiedPublication = { ...publication, verified: publication.verified };
-    const { observation, observedAt, decision } = await discover(work, verifiedPublication, step.attempted, listing);
+    const { observation, observedAt, decision, evidence } = await discover(work, verifiedPublication, step.attempted, listing);
     if (await adoptedBaseMerge(work, decision, listing)) return true;
     const recorded = await recordDiscovery(session, work.work_id, {
       basisExecutionId: publication.basisExecutionId,
@@ -2204,6 +2217,7 @@ export function createDispatcher(deps: {
       ...descriptionTicket(work.ticket),
       decision,
       branch: observedBranch(observation),
+      ...(evidence ? { evidence } : {}),
     });
     observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
     spaceDiscovery(work.work_id, decision);

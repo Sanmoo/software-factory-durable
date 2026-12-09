@@ -79,7 +79,7 @@ import type {
   JiraTicketRef,
   TicketRef,
 } from '../issue-tracker/index.js';
-import type { CodeRepository } from '../code-repository/index.js';
+import type { CodeRepository, VisualEvidenceObservation } from '../code-repository/index.js';
 export type { BranchCleanupResult, OwnPullRequestFacts } from '../code-repository/index.js';
 export type { ConversationCommentFact, FeedbackObservation, ReviewCommentFact, ReviewFact } from '../code-repository/index.js';
 import type { Hold, HoldCode } from './rules/admission.js';
@@ -1160,6 +1160,8 @@ export type PublicationDiscovery = {
   reasons: string[];
   branch: BranchObservation | { state: 'unknown'; code: string };
   candidates: { number: number; url: string; own: boolean; reasons: string[] }[];
+  /** Visual evidence on, after a publication attempt: what Control found at the Work's evidence ref of the verified head (diagnosis only). */
+  evidence?: VisualEvidenceObservation;
 };
 /**
  * Publication dimension of a Work (spec §3.3/§9.1, ticket 14). `not-publishable`: the basis Execution's content is not verified (its

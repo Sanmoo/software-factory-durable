@@ -7,7 +7,9 @@ import { openControl } from '../../src/control/index.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
-import { app, executionDoubles, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, facts, leasedPublish, ownPull, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { observedPull } from './readiness-seed.js';
+import { pushDenied, type PushPolicy } from '../../src/workers/push-policy.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite, with ticket 13's REAL review rounds and end-of-Execution verification.
@@ -324,4 +326,95 @@ test('a Work held by a denied base protection read publishes after a restart tha
     message:
       "The repository's base branch `main` was not verified by the Operator's decision (requireBaseProtection: false): publication neither reads nor requires its protection, so the Factory App's publication token and the Builder can write to it; readiness does not read its rules for required checks either, so only its classic protection can require a check and a check GitHub does not require never holds the pull request in draft.",
   });
+});
+
+/** The evidence command of a publication request: the fenced block of its evidence step (none when the request carries no such step). */
+const evidenceCommandOf = (prompt: string) => /Visual evidence: [^\n]*\n```\n([\s\S]*?)\n```/.exec(prompt)?.[1];
+/**
+ * The Builder of a publication that left `files` in /artifacts/evidence/: it runs the exact evidence command, which its Host guard must
+ * allow, and that command leaves an orphan commit at the evidence ref; the body embeds each image by that commit. The own PR is then
+ * observed clean (ticket 15) for readiness.
+ */
+const publishWithEvidence = (files: string[]) => (remote: Remote, activation: Activation) => {
+  const { workId, branch, head } = facts(activation.prompt);
+  let body = ownPull(workId, branch, head).body!;
+  const command = evidenceCommandOf(activation.prompt);
+  if (files.length && command) {
+    assert.equal(pushDenied(command, activation.pushPolicy as PushPolicy), null, 'the Host guard allows the exact evidence command');
+    const ref = /'(refs\/factory\/evidence\/[^']+)'$/.exec(command)![1]!;
+    const commit = 'c'.repeat(40);
+    (remote.evidence ??= {})[ref] = { commit, files };
+    body += `\n## Visual evidence\n${files.map(file => `![${file}](https://github.com/acme/project/raw/${commit}/${file})`).join('\n')}`;
+  }
+  leasedPublish(remote, activation);
+  remote.pulls[3]!.find(item => item.headRef === branch)!.body = body;
+  const observed = observedPull({ headSha: head, recheckHead: head });
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    pullRequestId: 9004,
+    nodeId: 'PR_node4',
+    number: 4,
+    url: 'https://github.com/acme/project/pull/4',
+    headRef: branch,
+  };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  (remote.pullRequests ??= {})[4] = observed;
+};
+const readyForHumanReview = async (h: Awaited<ReturnType<typeof harness>>) => {
+  await h.settle(async () => (await h.work()).readiness?.flag.observed === 'ready', 'ready for human review');
+  return h.work();
+};
+
+test('Visual evidence: the PNG the Builder left is published to the hidden evidence ref by the exact command, the body embeds it by its commit and the Work is ready for human review', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishWithEvidence(['screen.png']), end: 'success' },
+  ]);
+  await h.start();
+  const work = await readyForHumanReview(h);
+  const ref = `refs/factory/evidence/${work.work_id}/${'d'.repeat(40)}`;
+  assert.deepEqual(remote.evidence, { [ref]: { commit: 'c'.repeat(40), files: ['screen.png'] } });
+  assert.ok(remote.pulls[3]![0]!.body!.includes(`![screen.png](https://github.com/acme/project/raw/${'c'.repeat(40)}/screen.png)`));
+  const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
+  assert.equal((publisher.pushPolicy as PushPolicy).evidence, work.work_id);
+  assert.deepEqual(publicationOf(work).discoveries.at(-1)!.evidence, { state: 'present', ref, commit: 'c'.repeat(40) }, 'what Control found at the ref');
+  assert.deepEqual(work.impediments, [], 'the hidden ref is no unexplained ref change');
+});
+
+test('Visual evidence: with the repository set to visualEvidence false the publication is the one of today: no evidence command, policy or read', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: 'd'.repeat(40) },
+      { kind: 'publish', publish: publishWithEvidence(['screen.png']), end: 'success' },
+    ],
+    {
+      repository: { ...scope, visualEvidence: false },
+    },
+  );
+  await h.start();
+  const work = await readyForHumanReview(h);
+  const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
+  assert.equal(evidenceCommandOf(publisher.prompt), undefined);
+  assert.doesNotMatch(publisher.prompt, /Visual evidence|\/artifacts\/evidence/);
+  assert.equal((publisher.pushPolicy as PushPolicy).evidence, undefined);
+  assert.equal(remote.evidence, undefined);
+  assert.equal(h.github.calls.filter(call => call.method === 'readVisualEvidence').length, 0);
+  assert.ok(publicationOf(work).discoveries.every(item => item.evidence === undefined));
+});
+
+test('Visual evidence: without files in /artifacts/evidence/ nothing is pushed to an evidence ref and the publication decides as today', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishWithEvidence([]), end: 'success' },
+  ]);
+  await h.start();
+  const work = await readyForHumanReview(h);
+  assert.equal(remote.evidence, undefined);
+  const last = publicationOf(work).discoveries.at(-1)!;
+  assert.deepEqual([last.outcome, last.reasons, last.evidence?.state], ['linked', [], 'absent'], 'the read only says what it found');
 });
