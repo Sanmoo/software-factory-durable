@@ -131,7 +131,11 @@ for (const tracker of trackers) {
 
   test(`${tracker.name}: an uncertain send that a complete read does not find is sent again with the same reference, after the growing wait`, async t => {
     const h = await harness(t, tracker.world(['unknown-not-created', 'unknown-not-created']));
-    await h.until(async () => h.sends() === 2, 'the first absence is sent again at once');
+    await h.until(async () => (await h.claim()).publication.code === 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND', 'the first send is absent');
+    await h.cycle();
+    assert.equal(h.sends(), 1, 'an absent send is not sent again at once');
+    h.jumpCalendar(60_000);
+    await h.until(async () => h.sends() === 2, 'the first absence is sent again after a minute');
     await h.cycle();
     const waiting = await h.claim();
     assert.deepEqual(

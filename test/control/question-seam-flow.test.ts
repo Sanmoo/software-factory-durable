@@ -114,6 +114,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, world: World
     show,
     question,
     stateIs: (state: string) => async () => (await question())?.publication.state === state,
+    jumpCalendar: doubles.jumpCalendar,
     status: async () => (await current.control.inspect({ kind: 'status' })) as ControlStatus,
     cycle: async () => {
       current.time.advance();
@@ -171,7 +172,10 @@ for (const tracker of trackers) {
   test(`${tracker.name}: a Question whose uncertain send a complete read does not find is sent again with the same reference`, async t => {
     const world = tracker.world(['unknown-not-created']);
     const h = await harness(t, world);
-    await h.until(h.stateIs('published'), 'published by the second send');
+    await h.until(h.stateIs('uncertain'), 'the send is uncertain');
+    await h.until(h.stateIs('intended'), 'the read does not find the send');
+    h.jumpCalendar(60_000);
+    await h.until(h.stateIs('published'), 'published by the second send, after a minute');
     assert.equal(world.sends(), 2);
     assert.deepEqual(
       world.copies().map(item => item.text),

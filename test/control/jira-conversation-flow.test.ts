@@ -175,7 +175,10 @@ for (const artifact of artifacts) {
 
   test(`${artifact.name} whose uncertain send a complete read does not find is sent again with the same reference`, async t => {
     const h = await artifact.start(t, { postOutcomes: ['lost-not-created'] });
-    await h.until(stateIs(h, artifact, 'published'), 'published by the second send');
+    await h.until(stateIs(h, artifact, 'uncertain'), 'the send is uncertain');
+    await h.until(stateIs(h, artifact, 'intended'), 'the read does not find the send');
+    h.jumpCalendar(60_000);
+    await h.until(stateIs(h, artifact, 'published'), 'published by the second send, after a minute');
     const [first, second, ...more] = sends(h, artifact);
     assert.deepEqual([second, more], [first, []], 'always the same reference');
     assert.equal(copiesOf(h, artifact, artifact.issueId).length, 1);

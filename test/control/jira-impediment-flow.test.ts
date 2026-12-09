@@ -153,19 +153,21 @@ async function storage(t: { after(fn: () => Promise<void>): void }) {
   };
   return { open };
 }
-/** One poll round of the source, then one pass of the conversation seam over the refused Cards' Notices. */
+/** One poll round of the source, then one pass of the conversation seam over the refused Cards' Notices; `jump` moves its calendar. */
 function rounds(session: Session, tracker: JiraOriginTracker) {
+  let offsetMs = 0;
   const conversation = createConversation({
     session,
     adapters: { jira: jiraConversation(tracker) },
     readWorks: async () => [],
     stopped: () => false,
-    now: () => Date.now(),
+    now: () => Date.now() + offsetMs,
   });
-  return async (evaluation: JiraSourceEvaluation) => {
+  const round = async (evaluation: JiraSourceEvaluation) => {
     await noticeJiraImpediments({ session, source, evaluation });
     await conversation.pass();
   };
+  return Object.assign(round, { jump: (ms: number) => void (offsetMs += ms) });
 }
 /** The Notice that tells each recorded Card now, as `status` shows it. */
 const told = async (session: Session) => (await readJiraNotices(session)).impediments.map(item => item.told?.state ?? null);
@@ -265,7 +267,10 @@ test('zero matches in a complete read re-POSTs exactly once with the same refere
     const notice = rounds(store.session, site.tracker);
     await notice(round(candidate(pag42, routeNone)));
     await notice(round(candidate(pag42, routeNone)));
-    assert.equal(site.posts.length, 2, 'exactly one re-POST');
+    assert.equal(site.posts.length, 1, 'not sent again at once');
+    notice.jump(60_000);
+    await notice(round(candidate(pag42, routeNone)));
+    assert.equal(site.posts.length, 2, 'exactly one re-POST, after a minute');
     assert.deepEqual(site.posts[1]!.lines, site.posts[0]!.lines, 'same logical reference and content');
     assert.deepEqual(await told(store.session), ['published']);
     await notice(round(candidate(pag42, routeNone)));
@@ -308,7 +313,9 @@ test('a crash between the attempt and the answer is reconciled at the next start
   try {
     const notice = rounds(store.session, site.tracker);
     await notice(round(candidate(pag42, routeNone)));
-    assert.equal(site.posts.length, 2, 'complete empty read after the interrupted attempt: one re-POST');
+    notice.jump(60_000);
+    await notice(round(candidate(pag42, routeNone)));
+    assert.equal(site.posts.length, 2, 'complete empty read after the interrupted attempt: one re-POST, after a minute');
     assert.deepEqual(await told(store.session), ['published']);
 
     site.outcomes.push('refused');
