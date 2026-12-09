@@ -633,6 +633,22 @@ test('a credential the Harness refused, or a model it does not know, blocks with
   assert.deepEqual(classifyInterruption('WORKER_PROVIDER_UNAVAILABLE'), { kind: 'recoverable' });
 });
 
+test('#670: a worker refusal blocks without a recovery; an unreadable Claude Code credential names its file and the login', () => {
+  const since = '2026-12-09T10:00:00.000Z';
+  for (const code of ['WORKER_CREDENTIAL_INVALID', 'CLAUDE_CODE_CREDENTIAL_FORMAT', 'WORKER_HANDOFF_UNAVAILABLE', 'STARTED_WORKER_HANDOFF_UNAVAILABLE']) {
+    assert.deepEqual(classifyInterruption(code), { kind: 'blocking', code }, code);
+    assert.deepEqual(returnedFailureRecovery({ code, previous: null }), { kind: 'block', why: 'deterministic' }, code);
+  }
+  for (const code of ['WORKER_CREDENTIAL_INVALID', 'CLAUDE_CODE_CREDENTIAL_FORMAT']) {
+    const { nextStep } = blockedFailureImpediment('w-1', `request:b-1:${code}`, code, since, 'deterministic');
+    assert.match(nextStep, /could not read the Claude Code credential of the role \(the `credentialFile` of `models\.<role>`\): it must be an absolute path/);
+    assert.match(nextStep, /mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`; then/);
+  }
+  const handoff = blockedFailureImpediment('w-1', 'request:b-1:WORKER_HANDOFF_UNAVAILABLE', 'WORKER_HANDOFF_UNAVAILABLE', since, 'deterministic');
+  assert.match(handoff.nextStep, /Inspect the Execution evidence/);
+  assert.equal(handoff.owner, 'operator');
+});
+
 test('a blocked request without any usable identity is named unidentified', () => {
   assert.equal(blockedRequestToken({ invocationId: null, records: ['bad id'], executionId: '' }), 'unidentified');
 });

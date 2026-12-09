@@ -1,3 +1,4 @@
+import { workerRefusalCodes } from '../contracts/index.js';
 import { runWorkerProcess } from '../workers/index.js';
 
 // Fixed internal executable: one transient private IPC bootstrap, no argv or
@@ -70,22 +71,12 @@ try {
   if (!fatal) await send({ kind: 'worker-result', ...result });
 } catch (error) {
   // Allowlist codes only: never serialize arbitrary exception messages/stacks,
-  // provider output, bootstrap, credentials, or filesystem diagnostics.
+  // provider output, bootstrap, credentials, or filesystem diagnostics. The refusals
+  // end the Execution with their code; the others may come mid-session and stay uncertain
+  // for the Host (`WORKER_MODEL_MISMATCH` also answers a model that already ran tools).
   const code =
     error instanceof Error &&
-    [
-      'PROTECTED_CAPTURE_UNAVAILABLE',
-      'WORKER_PROFILE_NOT_PRIVATE',
-      'WORKER_ENVIRONMENT_INVALID',
-      'STALE_TOOL_CONTEXT',
-      'WORKER_BOOTSTRAP_INVALID',
-      'WORKER_PROFILE_INVALID',
-      'WORKER_ROLE_UNSUPPORTED',
-      'WORKER_MODEL_UNAVAILABLE',
-      'WORKER_MODEL_MISMATCH',
-      'WORKER_TOOLS_DRIFT',
-      'WORKER_CREDENTIAL_INVALID',
-    ].includes(error.message)
+    [...workerRefusalCodes, 'PROTECTED_CAPTURE_UNAVAILABLE', 'STALE_TOOL_CONTEXT', 'WORKER_MODEL_UNAVAILABLE', 'WORKER_MODEL_MISMATCH'].includes(error.message)
       ? error.message
       : 'WORKER_PROCESS_FAILED';
   try {

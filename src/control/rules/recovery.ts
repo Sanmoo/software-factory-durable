@@ -392,8 +392,14 @@ export function blockedRequestImpediment(workId: string, reference: string, code
   );
 }
 
+// #670: the worker refused the role's Claude Code credential file before opening the session.
+const unreadableCredential =
+  'The worker could not read the Claude Code credential of the role (the `credentialFile` of `models.<role>`): it must be an absolute path to a ' +
+  'regular file of this user, mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`';
 /** What the operator fixes when the Claude Code Harness refused the Builder's credential or does not know its model. */
 const harnessFixes: Partial<Record<string, string>> = {
+  WORKER_CREDENTIAL_INVALID: unreadableCredential,
+  CLAUDE_CODE_CREDENTIAL_FORMAT: unreadableCredential,
   WORKER_CREDENTIAL_REFUSED:
     'The Harness refused the Claude Code credential of the Builder (the `credentialFile` of `models.builder`): renew it with ' +
     '`factory login --harness claude-code`, or check the account of the subscription or API key',
