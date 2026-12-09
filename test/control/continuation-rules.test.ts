@@ -225,6 +225,25 @@ test('AC4: the initial prompt is bounded exactly like the resumption prompts (to
   assert.equal(huge.kind, 'too-large');
 });
 
+test('Visual evidence: the initial prompt names the evidence directory in the execution context only when the repository has it on', () => {
+  const base = {
+    ticketUrl: 'u',
+    repository: 'r',
+    base: 'b',
+    baseCommit: 'a'.repeat(40),
+    branch: 'br',
+    checkout: '/w',
+    workId: 'w',
+    executionId: 'e',
+    reviews: true,
+    scopeUpdates: [],
+  };
+  const on = initialPrompt({ ...base, visualEvidence: true });
+  assert.ok(on.kind === 'prompt' && on.prompt.split('\n')[0]!.endsWith(' reviews=factory-handoff visual-evidence=/artifacts/evidence'));
+  for (const off of [initialPrompt(base), initialPrompt({ ...base, visualEvidence: false })])
+    assert.ok(off.kind === 'prompt' && !off.prompt.includes('visual-evidence') && !off.prompt.includes('/artifacts/evidence'));
+});
+
 test('AC2: replacement instruction names its reason and the recoverable context (Work, request, instructions, Git, artifacts, known effects)', () => {
   const recovered = recoveryPrompt({
     ticketUrl: 'https://github.com/acme/project/issues/3',

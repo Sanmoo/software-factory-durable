@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v22
+# Credits and licenses — factory-skills-v23
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -107,6 +107,11 @@
   Ticket, a restricted or doubtful source leaves no content in the Verdict and an outcome that depends on it is never `ready-for-agent`,
   and transcription for the Builder is only for a source at least as visible as the Ticket. The prompt templates point at this version's
   guest paths. v1–v21 are unchanged.
+- `factory-skills-v23` (23.0.0) = `factory-skills-v22` with Visual evidence: `implement` says, only when the execution context names
+  `visual-evidence=<directory>`, that the directory exists and the Factory publishes it, that evidence is produced only when the
+  repository or the Ticket asks for it, never committed and never a Question about where to publish it; `pr` runs the Visual evidence
+  step of a publication request and embeds each accepted image (each video as a link) by the evidence commit in the section "Visual
+  evidence". The prompt templates point at this version's guest paths. v1–v22 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same
