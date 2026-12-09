@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { controllerPaths, onParentLost, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
+import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
 
 /**
  * The owner's environment: PATH and the C locale, plus ONLY the user-manager bus (real run qcand34-v1: without it `systemd-run --user` /
@@ -20,26 +20,34 @@ async function launch(root: string, upgrade: string[] | undefined): Promise<numb
   if (Buffer.byteLength(paths.endpoint) > 103) throw new Error('SOCKET_PATH_TOO_LONG');
   await prepareControllerLock(paths.lockPath);
   const script = fileURLToPath(new URL(upgrade ? './controller/upgrade.js' : './controller/owner.js', import.meta.url));
-  const owner = spawn(
-    'flock',
-    ['--exclusive', '--nonblock', '--no-fork', '--conflict-exit-code', '73', paths.lockPath, process.execPath, script, paths.root, ...(upgrade ?? [])],
-    // fd 3: the owner's parent pipe (onParentLost); it crosses flock's no-fork exec.
-    { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], env: ownerEnvironment(process.env, process.getuid?.()) },
-  );
-  (owner.stdio[3] as Socket).unref();
-  const interrupt = () => owner.kill('SIGINT');
-  const terminate = () => owner.kill('SIGTERM');
+  let owner: ChildProcess | undefined;
+  let stopping = false;
+  const interrupt = () => ((stopping = true), owner?.kill('SIGINT'));
+  const terminate = () => ((stopping = true), owner?.kill('SIGTERM'));
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
   onParentLost(terminate);
   try {
-    const code = await new Promise<number>((resolve, reject) => {
-      owner.once('error', reject);
-      owner.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
-    });
-    if (code === 73)
-      console.error(JSON.stringify({ code: 'CONTROLLER_ALREADY_RUNNING', message: 'Canonical storage already has an owner; do not remove the lock file.' }));
-    return code;
+    for (;;) {
+      owner = spawn(
+        'flock',
+        ['--exclusive', '--nonblock', '--no-fork', '--conflict-exit-code', '73', paths.lockPath, process.execPath, script, paths.root, ...(upgrade ?? [])],
+        // fd 3: the owner's parent pipe (onParentLost); it crosses flock's no-fork exec.
+        { stdio: ['inherit', 'inherit', 'inherit', 'pipe'], env: ownerEnvironment(process.env, process.getuid?.()) },
+      );
+      (owner.stdio[3] as Socket).unref();
+      const running = owner;
+      const code = await new Promise<number>((resolve, reject) => {
+        running.once('error', reject);
+        running.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+      });
+      // Recreated under the same lock file, not the same lock: the owner must itself be flock's locker (verifyControllerLock), so the lock is
+      // free for an instant; a start that takes it then makes this flock exit 73, passed on below. Never two owners.
+      if (code === newFactoryDefinitionExitCode && !stopping && !upgrade) continue;
+      if (code === 73)
+        console.error(JSON.stringify({ code: 'CONTROLLER_ALREADY_RUNNING', message: 'Canonical storage already has an owner; do not remove the lock file.' }));
+      return code;
+    }
   } finally {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', terminate);

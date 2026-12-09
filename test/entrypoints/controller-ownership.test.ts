@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtemp, rm, readFile, readdir, symlink, lstat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, readdir, symlink, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
+import { newFactoryDefinitionExitCode } from '../../src/platform/host/index.js';
 import { controllerConfiguration, prepareController } from './controller-configuration.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { runMain } from './cli-main.fixture.js';
@@ -23,8 +24,8 @@ const internalOwner = resolve('dist/src/entrypoints/controller/owner.js');
 // event, bounded only by the runner budget, which kills the whole tree (launcher, flock, owner) and names the stage reached.
 // `orphanable` leaves the group alive at the CLI's exit, so a launcher killed under the owner does not take the owner with it: the end is
 // then the closing of the output the owner inherited, which only the owner's own exit brings, awaited within the same budget.
-function launch(root: string, orphanable = false) {
-  const child = spawn(process.execPath, [cli, 'run', '--root', root], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+function launch(root: string, orphanable = false, env: NodeJS.ProcessEnv = process.env) {
+  const child = spawn(process.execPath, [cli, 'run', '--root', root], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env });
   let stderr = '';
   child.stderr.on('data', bytes => {
     stderr += String(bytes);
@@ -91,6 +92,29 @@ async function gone(pid: number): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+/**
+ * A `flock` ahead of the real one on the launcher's PATH, so the first owner is a stand-in no production path yet provides: it takes the
+ * real lock and runs `first` in place of the owner; every later call is the real `flock` running the real owner. Each call is counted.
+ */
+async function flockStandIn(parent: string, first: string) {
+  const real = spawnSync('sh', ['-c', 'command -v flock'], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(real, 'flock on PATH');
+  const bin = join(parent, 'bin');
+  const calls = join(parent, 'flock-calls');
+  await mkdir(bin);
+  // The launcher calls `flock --exclusive --nonblock --no-fork --conflict-exit-code 73 <lock> <node> <owner> <root>`: $6 is the lock.
+  await writeFile(
+    join(bin, 'flock'),
+    `#!/bin/sh
+echo call >> '${calls}'
+[ "$(wc -l < '${calls}')" -eq 1 ] && exec '${real}' "$1" "$2" "$3" "$4" "$5" "$6" sh -c '${first}'
+exec '${real}' "$@"
+`,
+    { mode: 0o700 },
+  );
+  return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, calls: async () => (await readFile(calls, 'utf8')).split('\n').length - 1 };
 }
 
 test('run refuses the incomplete setup configuration before creating operational storage', { timeout: remainingMs() }, async t => {
@@ -211,5 +235,71 @@ test(
     stop.abort();
     await running;
     assert.deepEqual([recovered.paused, recovered.dispatch, recovered.historyLength], [true, 'closed', 1]);
+  },
+);
+
+test('an owner that exits with the new Factory definition code is recreated under the same storage lock', { timeout: remainingMs() }, async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'factory-respawn-'));
+  const root = join(parent, 'installation');
+  await prepareController(root);
+  const lockPath = join(root, 'data/control.lock');
+  const firstLock = join(parent, 'first-lock');
+  const flock = await flockStandIn(parent, `stat -c %i ${lockPath} > ${firstLock}; exit ${newFactoryDefinitionExitCode}`);
+  const owner = launch(root, false, flock.env);
+  t.after(async () => {
+    owner.child.kill('SIGTERM');
+    await owner.ended;
+    await rm(parent, { recursive: true, force: true });
+  });
+  // The real owner the launcher recreated answers, under the same lock file.
+  const recreated = await status(root, owner.child);
+  assert.equal(recreated.paused, false);
+  assert.equal(await flock.calls(), 2);
+  assert.equal(String((await lstat(lockPath)).ino), (await readFile(firstLock, 'utf8')).trim());
+  owner.child.kill('SIGTERM');
+  assert.equal(await owner.ended, 0);
+  assert.equal(await flock.calls(), 2);
+});
+
+test(
+  'any other owner exit code, the running controller one included, ends the launcher with that code without recreating',
+  { timeout: remainingMs() },
+  async t => {
+    const parent = await mkdtemp(join(tmpdir(), 'factory-no-respawn-'));
+    const root = join(parent, 'installation');
+    await prepareController(root);
+    t.after(() => rm(parent, { recursive: true, force: true }));
+    for (const code of [0, 1, 2, 3, 73]) {
+      await rm(join(parent, 'bin'), { recursive: true, force: true });
+      await rm(join(parent, 'flock-calls'), { force: true });
+      const flock = await flockStandIn(parent, `exit ${code}`);
+      const owner = launch(root, false, flock.env);
+      assert.equal(await owner.ended, code);
+      assert.equal(await flock.calls(), 1, `exit ${code} is not recreated`);
+    }
+  },
+);
+
+test(
+  'SIGINT and SIGTERM to the launcher end the owner without recreating it, even when it exits with the new Factory definition code',
+  { timeout: remainingMs() },
+  async t => {
+    const parent = await mkdtemp(join(tmpdir(), 'factory-signal-'));
+    const root = join(parent, 'installation');
+    await prepareController(root);
+    t.after(() => rm(parent, { recursive: true, force: true }));
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+      await rm(join(parent, 'bin'), { recursive: true, force: true });
+      await rm(join(parent, 'flock-calls'), { force: true });
+      const started = join(parent, 'started');
+      await rm(started, { force: true });
+      // The stand-in owner answers the signal with the new Factory definition code: the stop still wins.
+      const flock = await flockStandIn(parent, `trap "exit ${newFactoryDefinitionExitCode}" INT TERM; touch ${started}; while :; do sleep 0.05; done`);
+      const owner = launch(root, false, flock.env);
+      await until('stand-in owner started', async () => (await lstat(started).catch(() => undefined)) && true);
+      owner.child.kill(signal);
+      assert.equal(await owner.ended, newFactoryDefinitionExitCode);
+      assert.equal(await flock.calls(), 1, `${signal} is not followed by a recreation`);
+    }
   },
 );
