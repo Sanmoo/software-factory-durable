@@ -106,6 +106,8 @@ export type Invocation = {
     wip?: true | undefined;
     /** With `wip`: the commit someone else pushed that the push checks as an ancestor of HEAD before it publishes. */
     ancestor?: string | undefined;
+    /** Visual evidence on: the Work id whose evidence ref the publication activation may write. */
+    evidence?: string | undefined;
   };
   /** Standards/Spec only (ticket 12): the round/attempt, handoff identity and the inputs that must be read for a clean conclusion. */
   review?: ReviewInput;
