@@ -147,24 +147,28 @@ export const jiraRequestId = (ref: { siteId: string; issueId: string; commentId:
 
 /** Published Question on the Card: model text as plain paragraphs (ADF text nodes carry no markup or mentions), then every answer syntax. */
 export function jiraQuestionComment(input: { ref: string; question: string; context: string }): FactoryCommentContent {
-  const header = reservedHeader('Pergunta', input.ref);
+  return questionContent(input.ref, jiraQuestionBody(input));
+}
+/** A Question's comment on the Card: its body under the reserved header of its short reference. */
+export function questionContent(ref: string, body: string): FactoryCommentContent {
+  const header = reservedHeader('Pergunta', ref);
+  return { header, lines: [header, ...body.split('\n')] };
+}
+/** The text of a Question's comment on the Card below its header. */
+export function jiraQuestionBody(input: { ref: string; question: string; context: string }): string {
   const short = `q${input.ref.slice(2)}`;
-  return {
-    header,
-    lines: [
-      header,
-      'The Software Factory needs an answer to continue the Work of this Card. It no longer occupies a Slot.',
-      'Question:',
-      ...input.question.split('\n'),
-      ...(input.context ? ['Context:', ...input.context.split('\n')] : []),
-      'Answer in a NEW comment that starts with one of:',
-      '/factory <your answer>   (only while this is the single open question of this Card)',
-      `/factory ${short}: <your answer>`,
-      `/factory answer ${input.ref} <your answer>`,
-      'Comments without that prefix are conversation and are not read as instructions. An edited comment is ignored: post a new one. ' +
-        'The first valid answer is final. Answering does not start an agent directly: the Work returns to its queue position.',
-    ],
-  };
+  return [
+    'The Software Factory needs an answer to continue the Work of this Card. It no longer occupies a Slot.',
+    'Question:',
+    ...input.question.split('\n'),
+    ...(input.context ? ['Context:', ...input.context.split('\n')] : []),
+    'Answer in a NEW comment that starts with one of:',
+    '/factory <your answer>   (only while this is the single open question of this Card)',
+    `/factory ${short}: <your answer>`,
+    `/factory answer ${input.ref} <your answer>`,
+    'Comments without that prefix are conversation and are not read as instructions. An edited comment is ignored: post a new one. ' +
+      'The first valid answer is final. Answering does not start an agent directly: the Work returns to its queue position.',
+  ].join('\n');
 }
 
 const guidanceText: Record<JiraGuidanceCode, string> = {

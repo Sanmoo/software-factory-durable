@@ -75,7 +75,7 @@ import { readRefusals, recordRefusals, refusalStatus, type RefusalRecord } from 
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
-import { jiraConversationOwners, prepareJiraQuestions } from './jira-questions.js';
+import { jiraConversationOwners } from './jira-questions.js';
 import { createJiraInputDesk } from './jira-inputs.js';
 import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
 import { jiraDeliveryOwner } from './jira-deliveries.js';
@@ -541,8 +541,6 @@ export async function openControl(input: {
           noticeImpediments: async (source, candidates) => {
             const tracker = options.access?.trackers?.jira;
             if (!tracker) return;
-            // Jira ticket 06: Questions of Jira Works get their comment intent first, then ONE desk pass posts/reconciles every purpose.
-            await prepareJiraQuestions(state, () => readWorks(state));
             // The Notices of Jira Works, by the rule of GitHub's, share the same pass.
             await prepareJiraNotices(state, () => readWorks(state));
             await noticeJiraImpediments({

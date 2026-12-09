@@ -305,7 +305,27 @@ const jiraCases = [
   ['withdrawn', null, 'withdrawn', null],
 ] as const;
 
-async function migratedJira(state: string, code: string | null) {
+/** The Jira comment of the stored Question in `state`, which the Question names as a release before the seam stored it. */
+const ownQuestionComment = (state: string, code: string | null) => ({
+  ...jiraClaimComment('', state, code),
+  effectId: questionComment.effectId,
+  logicalRef: 'Q-3',
+  purpose: questionComment.purpose,
+});
+/** The Question of the Jira Work as a release before the seam stored it: its reference, its Jira comment and the state mirrored from it. */
+const jiraQuestion = (value: JsonObject, state: string): JsonObject =>
+  ({
+    ...value,
+    question: {
+      ...(value.question as JsonObject),
+      destination: { kind: 'issue', ticket: jiraTicket },
+      jira: { ref: 'Q-3', effectId: questionComment.effectId, publishedAt: state === 'published' ? at : null },
+      publication: recordedQuestion(state === 'published' ? 'published' : 'ambiguous'),
+    },
+  }) as JsonObject;
+
+/** The source with a Jira Work whose Claim (and, `questioned`, whose Question) has its Jira comment in `state`, migrated by factory-storage-8-to-9. */
+async function migratedJira(state: string, code: string | null, questioned = false) {
   const dir = await root;
   const { path: from, waiting } = await sourceStorage(dir);
   const path = join(dir, `jira-${state}-${++storages}.sqlite`);
@@ -314,12 +334,13 @@ async function migratedJira(state: string, code: string | null) {
     if (work?.work_id !== waiting.work_id) return value;
     return { ...value, work: { ...work, ticket: jiraTicket, claim: { ...work.claim, publication: recorded('intended') } } } as JsonObject;
   };
+  const asked = questioned ? ownQuestionComment(state, code) : questionComment;
   const jiraComments = {
-    effects: { [jiraClaimComment('', '', null).effectId]: jiraClaimComment(waiting.work_id, state, code), [questionComment.effectId]: questionComment },
+    effects: { [jiraClaimComment('', '', null).effectId]: jiraClaimComment(waiting.work_id, state, code), [asked.effectId]: asked },
     sequences: { Q: 3, R: 7, A: 2 },
   };
   await writeFormatEight(from, path, {
-    patch: { 'factory.work': patch },
+    patch: { 'factory.work': patch, ...(questioned ? { 'factory.question': (value: JsonObject) => jiraQuestion(value, state) } : {}) },
     extra: [{ kind: 'factory.jira-comment', version: 1, value: jiraComments as unknown as JsonObject }],
   });
   const before = storage(await inspectStorage(path));
@@ -342,7 +363,8 @@ async function migratedJira(state: string, code: string | null) {
   const documents = await storedDocuments(path);
   const work = documents.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
   const of = (kind: string) => documents.find(item => item.kind === kind)!.value;
-  return { work, jiraComments: of('factory.jira-comment'), installation: of('factory.installation') };
+  const question = of('factory.question').question as QuestionView;
+  return { path, work, question, jiraComments: of('factory.jira-comment'), installation: of('factory.installation') };
 }
 
 test('factory-storage-8-to-9 moves the Jira comment of each Claim onto its Claim, in every state, without loss: state, attempts, wait and diagnosis', async () => {
@@ -365,5 +387,41 @@ test('factory-storage-8-to-9 moves the Jira comment of each Claim onto its Claim
     );
     assert.deepEqual(jiraComments, { effects: { [questionComment.effectId]: questionComment } }, 'only the Claim left the Jira comment document');
     assert.deepEqual(installation.references, { Q: 3, R: 7, A: 2 }, 'the short references continue from where they were');
+  }
+});
+
+test('factory-storage-8-to-9 moves the Jira comment of each Jira Question onto its Question, in every state, without loss, keeping its reference', async () => {
+  for (const [state, code, expected, expectedCode] of jiraCases) {
+    const { question, jiraComments, installation } = await migratedJira(state, code, true);
+    assert.deepEqual(question.jira, { ref: 'Q-3', publishedAt: state === 'published' ? at : null }, `${state} ${code}: the reference it was asked under`);
+    assert.deepEqual(
+      question.publication,
+      {
+        effectId: questionComment.effectId,
+        state: expected,
+        failures: 2,
+        comment: state === 'published' ? { commentId: '10077', url: `${jiraTicket.url}?focusedCommentId=10077` } : null,
+        code: expectedCode,
+        updatedAt: at,
+        ...(state === 'failed' ? { notBefore: '2026-12-08T10:07:00.000Z' } : {}),
+      },
+      `${state} ${code}`,
+    );
+    assert.deepEqual(jiraComments, { effects: {} }, 'the Claim and the Question left the Jira comment document');
+    assert.deepEqual(installation.references, { Q: 3, R: 7, A: 2 });
+  }
+});
+
+test('after factory-storage-8-to-9 the status counts a Jira Question in doubt as uncertain, so the next read on its Card decides it', async () => {
+  const { path } = await migratedJira('unknown', 'JIRA_TIMEOUT', true);
+  const control = await openControl({ storagePath: path, runtimeInventory: 'unknown' });
+  const stop = new AbortController();
+  const running = control.run(stop.signal);
+  try {
+    const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
+    assert.deepEqual(status.questions.publications, { intended: 0, attempting: 0, uncertain: 1, conflict: 0, failed: 0 });
+  } finally {
+    stop.abort();
+    assert.deepEqual(await running, { kind: 'clean' });
   }
 });

@@ -71,6 +71,17 @@ export function movedClaimComments(effects: readonly StoredJiraComment[], claime
   return moved;
 }
 
+/** The Jira comment of a Question, by the comment's effect id the Question names; none when it names none. */
+export type QuestionComments = (effectId: string) => StoredJiraComment | undefined;
+const noQuestionComments: QuestionComments = () => undefined;
+/**
+ * The Jira comments of Questions `factory-storage-8-to-9` moves onto their Questions: each one a Question stored before the seam names
+ * (`named`: their effect ids), by effect id. Any other comment stays where it is, never dropped.
+ */
+export function movedQuestionComments(effects: readonly StoredJiraComment[], named: ReadonlySet<string>): Map<string, StoredJiraComment> {
+  return new Map(effects.filter(effect => effect.purpose.kind === 'question' && named.has(effect.effectId)).map(effect => [effect.effectId, effect]));
+}
+
 /** The Jira comment document without the comments moved onto their Claims and without the short references, which moved to the installation. */
 export function jiraCommentsAfterMove<T extends { effects?: unknown; sequences?: unknown }>(value: T, moved: ReadonlySet<string>): T {
   const effects = Object.fromEntries(Object.entries((value.effects ?? {}) as Record<string, unknown>).filter(([effectId]) => !moved.has(effectId)));
@@ -162,15 +173,24 @@ function questionPublicationOf(publication: QuestionPublicationTwo, jira: boolea
   return { effectId, state, failures, comment, code: questionCodeOf(state, attempts), updatedAt, ...wait };
 }
 
+/** A Question as a release before the seam stored it: a Jira one also names its Jira comment. */
+type QuestionTwo = Omit<QuestionView, 'publication' | 'jira'> & {
+  publication: QuestionPublicationTwo;
+  jira?: { ref: string; effectId?: string; publishedAt: string | null };
+};
 /**
  * `factory.question` v2 → v3: the Question's publication in the seam's states. A send in doubt or unconfirmed is `uncertain`; a conflict keeps
- * its several copies' code; the failures its attempts recorded (GitHub's own wait aside) set its next wait, and it is never abandoned.
+ * its several copies' code; the failures its attempts recorded (GitHub's own wait aside) set its next wait, and it is never abandoned. A
+ * Question of a Jira Work takes its Jira comment (`questionComments`): the comment's state, attempts, wait and diagnosis become the
+ * Question's publication; its reference and publication instant stay.
  */
-export function questionTwoToThree<T extends { question?: unknown }>(value: T): T {
-  const recorded = value.question as (Omit<QuestionView, 'publication'> & { publication: QuestionPublicationTwo }) | null | undefined;
+export function questionTwoToThree<T extends { question?: unknown }>(value: T, questionComments: QuestionComments = noQuestionComments): T {
+  const recorded = value.question as QuestionTwo | null | undefined;
   if (!recorded?.publication) return value;
-  const question = copy(recorded);
-  return { ...value, question: { ...question, publication: questionPublicationOf(question.publication, Boolean(question.jira)) } };
+  const { jira, ...question } = copy(recorded);
+  const effect = jira?.effectId ? questionComments(jira.effectId) : undefined;
+  const publication = effect ? jiraPublication(effect) : questionPublicationOf(question.publication, Boolean(jira));
+  return { ...value, question: { ...question, ...(jira ? { jira: { ref: jira.ref, publishedAt: jira.publishedAt } } : {}), publication } };
 }
 
 type Refusals = { tickets: Record<string, { notices: Published[] }> };

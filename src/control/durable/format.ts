@@ -11,7 +11,15 @@ import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
 import { currentQuestion, currentWork, type AskedQuestion } from '../rules/divergence-records.js';
-import { jiraCommentsAfterMove, movedClaimComments, refusalsOneToTwo, type ClaimComments, type StoredJiraComment } from '../rules/conversation-records.js';
+import {
+  jiraCommentsAfterMove,
+  movedClaimComments,
+  movedQuestionComments,
+  refusalsOneToTwo,
+  type ClaimComments,
+  type QuestionComments,
+  type StoredJiraComment,
+} from '../rules/conversation-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -108,7 +116,7 @@ export const supportedMigrations = [
     from: 8,
     to: 9,
     changes:
-      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis, and the Jira comment of each Jira Question onto the Question, keeping the Question's short reference and publication instant; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -238,9 +246,10 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
 
 /**
  * What a preserved line reads of the other documents: the Questions (a Work's 7→8 conversion reads its divergence Question), and the Jira
- * comments of Claims that `factory-storage-8-to-9` moves onto their Works (`moved`: their effect ids, which leave the Jira comment document).
+ * comments of Claims and of Questions that `factory-storage-8-to-9` moves onto their Works and Questions (`moved`: their effect ids, which
+ * leave the Jira comment document).
  */
-export type Neighbours = { asked: AskedQuestion; claimComments: ClaimComments; moved: ReadonlySet<string> };
+export type Neighbours = { asked: AskedQuestion; claimComments: ClaimComments; questionComments: QuestionComments; moved: ReadonlySet<string> };
 /**
  * The Jira comments of Claims that move onto their Works, from the stored Jira comment document and the Works stored before the seam that
  * hold a Claim (`claimed`).
@@ -250,28 +259,51 @@ export function claimMove(jiraComments: JsonObject | null, claimed: ReadonlySet<
   const moved = movedClaimComments(effects, claimed);
   return { claimComments: workId => moved.get(workId), moved: new Set([...moved.values()].map(effect => effect.effectId)) };
 }
+/** The Jira comments of Questions that move onto their Questions, from the stored Jira comment document and the effect ids they name. */
+export function questionMove(
+  jiraComments: JsonObject | null,
+  named: ReadonlySet<string>,
+): Pick<Neighbours, 'questionComments'> & { moved: ReadonlySet<string> } {
+  const effects = Object.values((jiraComments?.effects ?? {}) as Record<string, StoredJiraComment>);
+  const moved = movedQuestionComments(effects, named);
+  return { questionComments: effectId => moved.get(effectId), moved: new Set(moved.keys()) };
+}
+/** The Jira comment a Question stored before the seam names: the one that may move onto it. */
+export const namedQuestionComment = (kind: string, version: number, value: JsonObject): string | null => {
+  const question = kind === 'factory.question' && version <= 2 ? (value.question as { jira?: { effectId?: string } } | null) : null;
+  return question?.jira?.effectId ?? null;
+};
+/** Everything `factory-storage-8-to-9` moves out of the Jira comment document, together. */
+export const jiraMoves = (claims: Pick<Neighbours, 'claimComments' | 'moved'>, asked: ReturnType<typeof questionMove>) => ({
+  claimComments: claims.claimComments,
+  questionComments: asked.questionComments,
+  moved: new Set([...claims.moved, ...asked.moved]),
+});
 /** The Works stored before the seam that hold a Claim: the ones a Claim's Jira comment may move onto. */
 export const claimedWork = (kind: string, version: number, value: JsonObject): string | null => {
   const work = kind === 'factory.work' && version <= 4 ? (value.work as JsonObject | null) : null;
   return work?.claim ? (work.work_id as string) : null;
 };
 /**
- * What the digest reads across the documents of a storage, seen one by one: the Claims' Jira comments that move onto their Works, and the
+ * What the digest reads across the documents of a storage, seen one by one: the Claims' and the Questions' Jira comments that move onto them, and the
  * short references, counted by the installation or, before format 9, by the Jira comment document (one counter, wherever it is stored).
  */
 function acrossDocuments() {
   const references: JsonObject = {};
   let jiraComments: JsonObject | null = null;
   const claimed = new Set<string>();
+  const named = new Set<string>();
   return {
     see(kind: string, version: number, value: JsonObject) {
+      const comment = namedQuestionComment(kind, version, value);
+      if (comment) named.add(comment);
       if (kind === 'factory.installation') Object.assign(references, value.references ?? {});
       if (kind === 'factory.jira-comment') jiraComments = value;
       if (kind === 'factory.jira-comment') Object.assign(references, value.sequences ?? {});
       const work = claimedWork(kind, version, value);
       if (work) claimed.add(work);
     },
-    claimMove: () => claimMove(jiraComments, claimed),
+    moves: () => jiraMoves(claimMove(jiraComments, claimed), questionMove(jiraComments, named)),
     referencesLine: () => `references:${canonical(references)}\n`,
   };
 }
@@ -288,7 +320,7 @@ const preservedLine = (kind: string, key: string | undefined, version: number, v
 /** The kinds the digest compares in their current record, without their version: the migrations that rewrite them keep that record. */
 const currentRecords: Record<string, (version: number, value: JsonObject, neighbours: Neighbours) => JsonObject> = {
   'factory.work': (version, value, neighbours) => currentWork(version, value, neighbours.asked, neighbours.claimComments),
-  'factory.question': (version, value) => currentQuestion(version, value),
+  'factory.question': (version, value, neighbours) => currentQuestion(version, value, neighbours.questionComments),
   'factory.admission-refusal': (version, value) => (version === 1 ? refusalsOneToTwo(value) : value),
 };
 /** Open and answered Questions, counted in their current record as the digest reads them: one factory-storage-7-to-8 withdraws is not open. */
@@ -427,7 +459,7 @@ export async function examine(
     }
     cursor = page.next;
   } while (cursor !== undefined);
-  const neighbours = { asked: askedQuestions(storedQuestions), ...across.claimMove() };
+  const neighbours = { asked: askedQuestions(storedQuestions), ...across.moves() };
   for (const line of lines) digest.update(line(neighbours));
   digest.update(across.referencesLine());
   Object.assign(counts, questionCounts(storedQuestions));

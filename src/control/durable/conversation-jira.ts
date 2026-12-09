@@ -1,5 +1,6 @@
 import type { JiraOriginTracker } from '../types.js';
 import { claimComment, ledBy, type FactoryCommentContent } from '../rules/jira-notices.js';
+import { questionContent } from '../rules/jira-conversation.js';
 import type { ConversationAdapter, ConversationComment } from './conversation.js';
 
 // What Jira gives the conversation on a Card. The text is sent as ADF, one paragraph per line, led by the reserved header that names the
@@ -10,6 +11,7 @@ import type { ConversationAdapter, ConversationComment } from './conversation.js
 /** The header and lines of each kind of comment this adapter composes, as the Card shows them. */
 const contents: Partial<Record<ConversationComment['kind'], (ref: string, body: string) => FactoryCommentContent>> = {
   claim: (ref, body) => claimComment({ ref, body }),
+  question: questionContent,
 };
 /** Jira holds 32,767 characters in a comment; the header line takes its share. */
 const jiraCommentLimit = 32767 - 100;
@@ -51,6 +53,7 @@ export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments'
           .map(item => ({
             comment: { commentId: item.commentId, url: `${destination.url}?focusedCommentId=${item.commentId}` },
             exact: item.text === text && !item.restricted,
+            createdAt: item.createdAt,
           })),
       };
     },

@@ -9,7 +9,9 @@ import {
   inspectStorage,
   migrationPath,
   migrationPathId,
+  namedQuestionComment,
   preservedCanonical,
+  questionMove,
   storedDocuments,
   storedKeys,
   storedSingleton,
@@ -88,6 +90,21 @@ async function worksConvertedWithNeighbours(storagePath: string, path: readonly 
   });
   return { works: new Map(converted), moved, jiraComments: jira };
 }
+/**
+ * 8→9: the Jira comment each Jira Question names moves onto it (`moved`: their effect ids). The Questions whose conversion reads it, in their
+ * current record: the definition converts a Question alone, so the commit stores these as the preserved digest reads them.
+ */
+async function questionsConvertedWithComments(storagePath: string, jira: JsonObject | null) {
+  if (!jira) return { questions: new Map<string, JsonObject>(), moved: new Set<string>() };
+  const stored = await storedDocuments(storagePath, 'factory.question');
+  const named = new Set(stored.flatMap(({ version, value }) => namedQuestionComment('factory.question', version, value) ?? []));
+  const { questionComments, moved } = questionMove(jira, named);
+  const converted = stored.flatMap(({ key, version, value }) => {
+    const current = currentQuestion(version, value, questionComments);
+    return JSON.stringify(current) === JSON.stringify(currentQuestion(version, value)) ? [] : [[key, current.question as JsonObject] as const];
+  });
+  return { questions: new Map(converted), moved };
+}
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 /**
  * 8→9: the Claims' Jira comments leave the Jira comment document for their Claims, and its short references for the installation; a storage
@@ -149,6 +166,7 @@ export async function migrateStorage(
   const rewritten = await worksToRewrite(storagePath, path);
   const asked = await questionsToRewrite(storagePath, path);
   const neighbours = await worksConvertedWithNeighbours(storagePath, path);
+  const jiraQuestions = await questionsConvertedWithComments(storagePath, neighbours.jiraComments);
   const store = await openStore(storagePath, { purpose: 'migration' });
   try {
     try {
@@ -162,8 +180,11 @@ export async function migrateStorage(
           const document = await tx.doc(works, key, null);
           if (neighbours.works.has(key)) document.work = neighbours.works.get(key) as unknown as typeof document.work;
         }
-        await moveJiraComments(tx, current, neighbours);
-        for (const key of asked) await tx.doc(questions, key, null);
+        await moveJiraComments(tx, current, { ...neighbours, moved: new Set([...neighbours.moved, ...jiraQuestions.moved]) });
+        for (const key of asked) {
+          const document = await tx.doc(questions, key, null);
+          if (jiraQuestions.questions.has(key)) document.question = jiraQuestions.questions.get(key) as unknown as typeof document.question;
+        }
         if (rewritesRefusals(before, path)) await tx.doc(admissionRefusals);
         const at = new Date().toISOString();
         for (const step of path)
