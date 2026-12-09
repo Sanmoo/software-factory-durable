@@ -1,5 +1,5 @@
 import { constants, type Stats } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { sessionFormats, type SessionFormat } from '../../contracts/index.js';
@@ -11,6 +11,7 @@ import { agentDirectoryName, fileName, sessionRefParts } from './worker-session-
  * its `profile/` (`sessions/<file>.jsonl`, and on Claude Code `usage/claude-code.jsonl`). The only place that knows this layout; everyone
  * else holds opaque `ref`s (relative to the installation root) and asks the questions below. Every read is confined (private real
  * directories of this uid, no-follow, regular single-link files): nothing is repaired, followed or written here, except the launch record.
+ * The pure part of the layout (the agent directory rule and the parts of a session `ref`) is in `worker-session-ref.ts`, for the schema.
  */
 export const bootRef = z.string().regex(/^boot-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
 export function workerRuntimeDirectory(root: string, boot: string) {
@@ -18,6 +19,8 @@ export function workerRuntimeDirectory(root: string, boot: string) {
   return join(root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
 }
 
+/** A new private agent directory of a boot's runtime tree (`w-` and 6 random characters). */
+export const createAgentDirectory = (runtimeDirectory: string) => mkdtemp(join(runtimeDirectory, 'w-'));
 /** The profile directory of one agent directory (`w-<id>`, or a Triager attempt's). */
 export const agentProfileDirectory = (agentDirectory: string) => join(agentDirectory, 'profile');
 /** Where an agent keeps its session files, under its profile directory. */
@@ -170,7 +173,7 @@ export async function invocationUsageRecord(root: string, boot: string, invocati
 export async function readSessionUsageRecord(root: string, ref: string) {
   const parts = sessionRefParts(ref);
   if (!parts) return { state: 'unsafe' as const, code: 'SESSION_REF_INVALID' };
-  return readConfinedFile(root, refOf(root, profileUsageRecord(agentProfileDirectory(join(root, 'r', parts.boot, parts.agent)))), { allowEmpty: true });
+  return readConfinedFile(root, refOf(root, profileUsageRecord(agentProfileDirectory(join(root, 'r', parts.runtime, parts.agent)))), { allowEmpty: true });
 }
 
 type Bytes = { data: Buffer; sha256: string };

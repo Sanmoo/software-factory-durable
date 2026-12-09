@@ -8,7 +8,7 @@ export const fileName = /^[A-Za-z0-9._-]{1,200}\.jsonl$/;
 /** A worker's directory in a boot's runtime tree, the rule every recorded session `ref` was written under. */
 export const agentDirectoryName = /^w-[A-Za-z0-9]{1,64}$/;
 /** A session `ref` (`r/<boot>/w-<id>/profile/sessions/<file>.jsonl`, relative to the installation root) split into its parts, or null. */
-export function sessionRefParts(ref: string): { boot: string; agent: string; file: string } | null {
+export function sessionRefParts(ref: string): { runtime: string; agent: string; file: string } | null {
   const parts = ref.split('/');
   return parts.length === 6 &&
     parts[0] === 'r' &&
@@ -17,7 +17,7 @@ export function sessionRefParts(ref: string): { boot: string; agent: string; fil
     parts[3] === 'profile' &&
     parts[4] === 'sessions' &&
     fileName.test(parts[5]!)
-    ? { boot: parts[1]!, agent: parts[2]!, file: parts[5]! }
+    ? { runtime: parts[1]!, agent: parts[2]!, file: parts[5]! }
     : null;
 }
 export const sessionRefSchema = z.strictObject({

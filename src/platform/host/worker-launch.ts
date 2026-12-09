@@ -1,7 +1,7 @@
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +25,14 @@ import {
 } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
 import { copyPreservedSession, observePreservedSession, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
-import { agentProfileDirectory, bootRef, profileSessionsDirectory, recordWorkerLaunch, workerRuntimeDirectory } from './boot-runtime-tree.js';
+import {
+  agentProfileDirectory,
+  bootRef,
+  createAgentDirectory,
+  profileSessionsDirectory,
+  recordWorkerLaunch,
+  workerRuntimeDirectory,
+} from './boot-runtime-tree.js';
 import { agentDirectoryName, fileName } from './worker-session-ref.js';
 
 const run = promisify(execFile);
@@ -322,7 +329,7 @@ export async function launchWorker(
   // Ticket 59: derived before any effect, so an invalid budget never leaves a spawned child without its receiver.
   const secretSyncs = secretSyncLimit(sessionRequestBudget(request));
   await privatePath(host.runtimeDirectory);
-  const directory = await mkdtemp(join(host.runtimeDirectory, 'w-'));
+  const directory = await createAgentDirectory(host.runtimeDirectory);
   const profileDirectory = agentProfileDirectory(directory);
   const sessionsDirectory = profileSessionsDirectory(profileDirectory);
   for (const path of [profileDirectory, sessionsDirectory, join(directory, 't'), join(directory, 'c')]) await mkdir(path, { mode: 0o700 });
