@@ -112,7 +112,8 @@ async function migratedWith(name: string, patch: Record<string, (value: JsonObje
     [before.format, before.operational, ...kinds.map(kind => before.documents[kind])],
     [8, 'migration-required', { count: 2, versions: { 4: 2 } }, { count: 1, versions: { 2: 1 } }, { count: 1, versions: { 1: 1 } }],
   );
-  const bytes = storedBytesExceptInstallation(path, kinds);
+  // The short references leave the Jira comment document for the installation.
+  const bytes = storedBytesExceptInstallation(path, [...kinds, 'factory.jira-comment']);
   const options = { upgradeId: `up-9-${name}`, release: 'conversation-1', previousRelease: 'incorporation-1', expectedDigest: before.preserved!.digest };
   const result = await migrateStorage(path, options);
   assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
@@ -122,7 +123,7 @@ async function migratedWith(name: string, patch: Record<string, (value: JsonObje
     [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 1, versions: { 3: 1 } }, { count: 1, versions: { 2: 1 } }],
   );
   assert.deepEqual(after.preserved, before.preserved, 'the Works, Questions and refusals compared in their current record, and everything else, are kept');
-  assert.deepEqual(storedBytesExceptInstallation(path, kinds), bytes, 'every other document as stored');
+  assert.deepEqual(storedBytesExceptInstallation(path, [...kinds, 'factory.jira-comment']), bytes, 'every other document as stored');
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied', 'an interrupted upgrade completes it without writing again');
   const stored = await storedDocuments(path);
   const work = stored.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
@@ -259,5 +260,108 @@ test('after factory-storage-8-to-9 the status counts the Question given up after
   } finally {
     stop.abort();
     assert.deepEqual(await running, { kind: 'clean' });
+  }
+});
+
+// A Jira Work's Claim before the seam: its state mirrored from the Jira comment desk, which held the comment itself (state, attempts,
+// wait, diagnosis) in `factory.jira-comment`, next to the installation's short references.
+const jiraTicket = { tracker: 'jira', siteId: 'site-A', issueId: '81017', key: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' };
+const at = '2026-12-08T10:00:00.000Z';
+const jiraClaimComment = (workId: string, state: string, code: string | null) => ({
+  effectId: '5d1c0a2b-0000-4000-8000-000000000007',
+  logicalRef: 'R-7',
+  destination: jiraTicket,
+  purpose: { kind: 'claim', workId },
+  content: { header: '[Software Factory · Reivindicação R-7]', lines: ['[Software Factory · Reivindicação R-7]', 'claim'] },
+  state,
+  recordedAt: '2026-12-08T09:00:00.000Z',
+  updatedAt: at,
+  attempts: [
+    { at, outcome: 'failed', code: 'JIRA_RATE_LIMITED' },
+    { at, outcome: 'failed', code: 'JIRA_CREDENTIAL_UNAVAILABLE' },
+    { at, outcome: 'unknown', code: 'JIRA_TIMEOUT' },
+  ],
+  reconciliations: [],
+  comment: state === 'published' ? { commentId: '10077', url: `${jiraTicket.url}?focusedCommentId=10077`, createdAt: at } : null,
+  ...(state === 'failed' ? { notBefore: '2026-12-08T10:07:00.000Z' } : {}),
+  diagnostic: code ? { code, nextStep: 'synthetic', at } : null,
+});
+/** A comment of another purpose: it stays in the Jira comment document, as stored. */
+const questionComment = {
+  ...jiraClaimComment('another-work', 'pending', 'JIRA_COMMENTS_INCOMPLETE'),
+  effectId: '5d1c0a2b-0000-4000-8000-000000000008',
+  logicalRef: 'Q-3',
+  purpose: { kind: 'question', questionId: 'q-1', workId: 'another-work' },
+};
+const jiraCases = [
+  ['intended', null, 'intended', null],
+  ['attempting', null, 'attempting', null],
+  ['unknown', 'JIRA_TIMEOUT', 'uncertain', 'JIRA_TIMEOUT'],
+  ['pending', 'JIRA_COMMENTS_INCOMPLETE', 'uncertain', 'JIRA_COMMENTS_INCOMPLETE'],
+  ['pending', 'JIRA_COMMENT_MULTIPLE', 'conflict', 'COMMENT_MULTIPLE_COPIES'],
+  ['pending', 'JIRA_COMMENT_SIMILAR', 'conflict', 'COMMENT_EDITED'],
+  ['failed', 'JIRA_RATE_LIMITED', 'failed', 'JIRA_RATE_LIMITED'],
+  ['published', null, 'published', null],
+  ['withdrawn', null, 'withdrawn', null],
+] as const;
+
+async function migratedJira(state: string, code: string | null) {
+  const dir = await root;
+  const { path: from, waiting } = await sourceStorage(dir);
+  const path = join(dir, `jira-${state}-${++storages}.sqlite`);
+  const patch = (value: JsonObject): JsonObject => {
+    const work = value.work as (JsonObject & { work_id: string; claim: JsonObject }) | null;
+    if (work?.work_id !== waiting.work_id) return value;
+    return { ...value, work: { ...work, ticket: jiraTicket, claim: { ...work.claim, publication: recorded('intended') } } } as JsonObject;
+  };
+  const jiraComments = {
+    effects: { [jiraClaimComment('', '', null).effectId]: jiraClaimComment(waiting.work_id, state, code), [questionComment.effectId]: questionComment },
+    sequences: { Q: 3, R: 7, A: 2 },
+  };
+  await writeFormatEight(from, path, {
+    patch: { 'factory.work': patch },
+    extra: [{ kind: 'factory.jira-comment', version: 1, value: jiraComments as unknown as JsonObject }],
+  });
+  const before = storage(await inspectStorage(path));
+  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.jira-comment']);
+  const options = {
+    upgradeId: `up-9-jira-${state}-${code}`,
+    release: 'conversation-1',
+    previousRelease: 'incorporation-1',
+    expectedDigest: before.preserved!.digest,
+  };
+  const result = await migrateStorage(path, options);
+  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
+  const after = storage(await inspectStorage(path));
+  assert.deepEqual([after.format, after.operational, after.problems], [9, 'ready', []]);
+  assert.deepEqual(after.preserved, before.preserved, 'the Claim moved onto its Work, and everything else, are kept');
+  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.jira-comment']), bytes, 'every other document as stored');
+  assert.equal((await migrateStorage(path, options)).kind, 'already-applied');
+  const documents = await storedDocuments(path);
+  const work = documents.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
+  const of = (kind: string) => documents.find(item => item.kind === kind)!.value;
+  return { work, jiraComments: of('factory.jira-comment'), installation: of('factory.installation') };
+}
+
+test('factory-storage-8-to-9 moves the Jira comment of each Claim onto its Claim, in every state, without loss: state, attempts, wait and diagnosis', async () => {
+  for (const [state, code, expected, expectedCode] of jiraCases) {
+    const { work, jiraComments, installation } = await migratedJira(state, code);
+    assert.equal(work.claim!.ref, 'R-7', `${state} ${code}: the reference the Claim was told under`);
+    assert.deepEqual(
+      work.claim!.publication,
+      {
+        effectId: '5d1c0a2b-0000-4000-8000-000000000007',
+        state: expected,
+        // The attempt without the token sent nothing, and never counted.
+        failures: 2,
+        comment: state === 'published' ? { commentId: '10077', url: `${jiraTicket.url}?focusedCommentId=10077` } : null,
+        code: expectedCode,
+        updatedAt: at,
+        ...(state === 'failed' ? { notBefore: '2026-12-08T10:07:00.000Z' } : {}),
+      },
+      `${state} ${code}`,
+    );
+    assert.deepEqual(jiraComments, { effects: { [questionComment.effectId]: questionComment } }, 'only the Claim left the Jira comment document');
+    assert.deepEqual(installation.references, { Q: 3, R: 7, A: 2 }, 'the short references continue from where they were');
   }
 });

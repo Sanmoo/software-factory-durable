@@ -66,6 +66,8 @@ type Installation = {
   storage: { format: 9; migrations: StorageMigration[] };
   /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
   lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
+  /** Per prefix, the last short reference the installation handed out (`Q-17`); never handed out again (format 9; absent: none yet). */
+  references?: Record<string, number>;
 };
 /** factory-storage-1-to-2 (ticket 33): format 1 recorded no controller lifecycle, so nothing proves how its last run ended and nothing is invented. */
 const installationOneToTwo = (value: Record<string, unknown>) => ({

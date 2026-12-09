@@ -1658,6 +1658,9 @@ export type WorkNotice = {
 export type WorkClaim = {
   claimId: string;
   body: string;
+  /** The short reference (`R-17`) the Claim is told under on a destination that heads its comments with one (a Jira Card), fixed in the
+   * commit of its first send; absent until then, and on GitHub. */
+  ref?: string;
   recordedAt: string;
   publication: ConversationPublication;
 };

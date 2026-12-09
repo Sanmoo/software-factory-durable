@@ -70,6 +70,7 @@ import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
+import { jiraConversation } from './conversation-jira.js';
 import { readRefusals, recordRefusals, refusalStatus, type RefusalRecord } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
@@ -80,7 +81,6 @@ import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
 import { jiraDeliveryOwner } from './jira-deliveries.js';
 import { jiraNoticeOwner, prepareJiraNotices } from './notices.js';
 import { jiraReportOwner } from './incorporation-report-publication.js';
-import { jiraClaimOwner, prepareJiraClaims } from './claims.js';
 import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
@@ -361,9 +361,10 @@ function conversationDesk(
   calendar: { now(): number },
 ) {
   if (!options.access || !options.polling) return undefined;
+  const jira = options.access.trackers?.jira;
   return createConversation({
     session,
-    adapters: { github: githubConversation(options.access.tracker) },
+    adapters: { github: githubConversation(options.access.tracker), ...(jira ? { jira: jiraConversation(jira) } : {}) },
     readWorks: () => readWorks(session),
     stopped,
     now: () => calendar.now(),
@@ -544,8 +545,6 @@ export async function openControl(input: {
             await prepareJiraQuestions(state, () => readWorks(state));
             // The Notices of Jira Works, by the rule of GitHub's, share the same pass.
             await prepareJiraNotices(state, () => readWorks(state));
-            // The Claims of Jira Works, as GitHub's, share the same pass.
-            await prepareJiraClaims(state, () => readWorks(state));
             await noticeJiraImpediments({
               session: state,
               tracker,
@@ -557,7 +556,6 @@ export async function openControl(input: {
                 ...jiraConversationOwners,
                 delivery: jiraDeliveryOwner,
                 notice: jiraNoticeOwner(),
-                claim: jiraClaimOwner,
                 'incorporation-report': jiraReportOwner,
               },
             });

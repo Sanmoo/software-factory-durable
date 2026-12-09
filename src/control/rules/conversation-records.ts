@@ -1,4 +1,4 @@
-import type { ConversationState } from './conversation.js';
+import type { ConversationPublication, ConversationState } from './conversation.js';
 import type { QuestionView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 
@@ -11,7 +11,13 @@ export const conversationMigration = 'factory-storage-8-to-9';
 const conversationStateOf = (state: string) => (state === 'ambiguous' ? 'uncertain' : state) as ConversationState;
 
 type Published = { publication: { state: string } };
-type Work = { claim?: Published | null; notices?: Published[]; feedback?: { replies?: Published[] } | null; incorporationReports?: Published[] };
+type Work = {
+  work_id: string;
+  claim?: (Published & { ref?: string }) | null;
+  notices?: Published[];
+  feedback?: { replies?: Published[] } | null;
+  incorporationReports?: Published[];
+};
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 /** Every comment a Work publishes through the seam, as stored. */
@@ -33,15 +39,86 @@ function convert(comments: readonly Published[]) {
   return changed;
 }
 
+/** A Jira comment effect as `factory.jira-comment` v1 stores it, in what the conversion reads of it. */
+export type StoredJiraComment = {
+  effectId: string;
+  logicalRef: string;
+  purpose: { kind: string; workId?: string };
+  state: string;
+  recordedAt: string;
+  updatedAt: string;
+  attempts: { outcome: string; code?: string }[];
+  comment: { commentId: string; url: string } | null;
+  notBefore?: string;
+  diagnostic: { code: string } | null;
+};
+/** The Jira comment of a Work's Claim that the conversion moves onto the Claim; none when the Claim had none. */
+export type ClaimComments = (workId: string) => StoredJiraComment | undefined;
+const noClaimComments: ClaimComments = () => undefined;
+
+/**
+ * The Jira comments of Claims `factory-storage-8-to-9` moves onto their Claims: for each Work stored before the seam with a Claim
+ * (`claimed`), the latest comment of its Claim. Any other comment stays where it is, never dropped.
+ */
+export function movedClaimComments(effects: readonly StoredJiraComment[], claimed: ReadonlySet<string>): Map<string, StoredJiraComment> {
+  const moved = new Map<string, StoredJiraComment>();
+  for (const effect of effects) {
+    const workId = effect.purpose.kind === 'claim' ? effect.purpose.workId : undefined;
+    if (!workId || !claimed.has(workId)) continue;
+    const kept = moved.get(workId);
+    if (!kept || kept.recordedAt.localeCompare(effect.recordedAt) <= 0) moved.set(workId, effect);
+  }
+  return moved;
+}
+
+/** The Jira comment document without the comments moved onto their Claims and without the short references, which moved to the installation. */
+export function jiraCommentsAfterMove<T extends { effects?: unknown; sequences?: unknown }>(value: T, moved: ReadonlySet<string>): T {
+  const effects = Object.fromEntries(Object.entries((value.effects ?? {}) as Record<string, unknown>).filter(([effectId]) => !moved.has(effectId)));
+  const { sequences: _moved, ...kept } = value;
+  return { ...kept, effects } as T;
+}
+
+/** A Jira comment's state in the seam's: an own copy several times or edited is a conflict, a read Jira denied too; any other doubt is uncertain. */
+const jiraStates: Record<string, ConversationState> = { unknown: 'uncertain', pending: 'uncertain' };
+const conflicting = new Set(['JIRA_COMMENT_MULTIPLE', 'JIRA_COMMENT_SIMILAR', 'JIRA_FORBIDDEN']);
+/** The codes the Jira comment desk gave to what the seam's rule names for every tracker. */
+const jiraCodes: Record<string, string> = {
+  JIRA_COMMENT_MULTIPLE: 'COMMENT_MULTIPLE_COPIES',
+  JIRA_COMMENT_SIMILAR: 'COMMENT_EDITED',
+  JIRA_COMMENT_ABSENT_AFTER_UNCERTAIN_POST: 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND',
+};
+/** The Jira comment desk did not count an attempt without the token, which sent nothing. */
+const unsuccessful = (effect: StoredJiraComment) =>
+  effect.attempts.filter(attempt => attempt.outcome !== 'published' && attempt.code !== 'JIRA_CREDENTIAL_UNAVAILABLE').length;
+
+/** A Claim's Jira comment as the Claim's publication: its state, its unsuccessful attempts, its wait, its comment and its diagnosis. */
+function jiraPublication(effect: StoredJiraComment): ConversationPublication {
+  const code = effect.diagnostic?.code ?? null;
+  const state = effect.state === 'pending' && conflicting.has(code ?? '') ? 'conflict' : (jiraStates[effect.state] ?? (effect.state as ConversationState));
+  return {
+    effectId: effect.effectId,
+    state,
+    failures: unsuccessful(effect),
+    comment: effect.comment ? { commentId: effect.comment.commentId, url: effect.comment.url } : null,
+    code: code === null ? null : (jiraCodes[code] ?? code),
+    updatedAt: effect.updatedAt,
+    ...(effect.notBefore ? { notBefore: effect.notBefore } : {}),
+  };
+}
+
 /**
  * `factory.work` v4 → v5: the publication of the Work's Claim, Notices, replies to `/factory` commands and Incorporation reports in the seam's
  * states. Their references, failures, waits, comments and codes are kept; one in doubt (`ambiguous`) is `uncertain`, so the next read decides
- * it. A refused one past the bound of before is `failed` still, and is sent again after the wait.
+ * it. A refused one past the bound of before is `failed` still, and is sent again after the wait. A Claim of a Jira Work takes its Jira comment
+ * (`claimComments`): the comment's state, attempts, wait and diagnosis become the Claim's publication, and its reference the Claim's.
  */
-export function workFourToFive<T extends { work?: unknown }>(value: T): T {
+export function workFourToFive<T extends { work?: unknown }>(value: T, claimComments: ClaimComments = noClaimComments): T {
   const recorded = value.work as Work | null | undefined;
-  if (!recorded || !workComments(recorded).some(item => conversationStateOf(item.publication.state) !== item.publication.state)) return value;
+  if (!recorded) return value;
+  const effect = recorded.claim ? claimComments(recorded.work_id) : undefined;
+  if (!effect && !workComments(recorded).some(item => conversationStateOf(item.publication.state) !== item.publication.state)) return value;
   const work = copy(recorded);
+  if (effect) Object.assign(work.claim!, { ref: effect.logicalRef, publication: jiraPublication(effect) });
   convert(workComments(work));
   return { ...value, work };
 }

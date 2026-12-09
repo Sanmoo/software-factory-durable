@@ -24,5 +24,7 @@ Status: aceita (spec de #668, 2026-12-09; implementação começa em #718).
 
 - No GitHub, a mudança é visível: um envio incerto sem cópia é reenviado, e um comentário recusado nunca desiste. Isso reverte a decisão do ticket 27 de nunca repetir um envio incerto.
 - A retenção não esquece um Trabalho enquanto um comentário dele está em `attempting`, `uncertain`, `conflict` ou `failed`.
-- Os artefatos entram no seam um a um, na mesma migração do formato 9. A Reivindicação do GitHub é o primeiro, e a Pergunta do GitHub vem em seguida.
+- Os artefatos entram no seam um a um, na mesma migração do formato 9. A Reivindicação do GitHub é o primeiro, e a Pergunta do GitHub vem em seguida. A Reivindicação do Jira vem com o adapter Jira, e a migração move cada efeito de comentário de Reivindicação de `factory.jira-comment` para a sua Reivindicação, com estado, tentativas, espera e diagnóstico.
 - No GitHub, o Aviso (no Ticket ou no PR do Trabalho, de qualquer tracker), a resposta de orientação, o Relato de incorporação e o Aviso de recusa de admissão entram em seguida (#719). A destinação de um Relato pode ser o PR próprio do Trabalho, e o Aviso de recusa, que não tem Trabalho, guarda o estado no registro de recusas, que o formato 9 também converte (`factory.admission-refusal` v2).
+- O contador de referências curtas (`Q-n`, `A-n`, `R-n`, `I-n`) sai de `factory.jira-comment` para a instalação e continua do valor que tinha. Um adapter que encabeça o comentário com a referência curta (o do Jira) a recebe no commit que começa o primeiro envio: um comentário retirado antes disso não gasta número.
+- No Jira, um envio que não saiu por falta do arquivo do token conta como qualquer recusa e espera como ela; antes, era tentado de novo a cada passe sem contar.

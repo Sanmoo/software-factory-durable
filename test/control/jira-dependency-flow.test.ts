@@ -151,7 +151,7 @@ test('a Card with a pending or inconclusive Dependency is admitted pending, with
   assert.deepEqual(h.doubles.comments, {}, 'no notice on any Card for a Dependency');
   // Each Card admitted is claimed even with its Dependency pending, each Claim under its own reference.
   assert.deepEqual(
-    Object.entries(h.doubles.claims).map(([issueId, texts]) => [issueId, texts.map(text => text.split('\n')[0])]),
+    Object.entries(h.doubles.claims).map(([issueId, copies]) => [issueId, copies.map(copy => copy.text!.split('\n')[0])]),
     [
       ['70001', ['[Software Factory · Reivindicação R-1]']],
       ['70002', ['[Software Factory · Reivindicação R-2]']],

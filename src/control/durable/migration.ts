@@ -3,6 +3,7 @@ import { installation, works, type ControllerRunEnd } from './admission.js';
 import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
 import {
   askedQuestions,
+  claimMove,
   currentFormat,
   inspectStorage,
   migrationPath,
@@ -10,10 +11,12 @@ import {
   preservedCanonical,
   storedDocuments,
   storedKeys,
+  storedSingleton,
   type StorageInspection,
 } from './format.js';
 import { currentQuestion, currentWork, divergenceMigration } from '../rules/divergence-records.js';
 import { conversationMigration } from '../rules/conversation-records.js';
+import { jiraComments } from './jira-comments.js';
 import { questions } from './questions.js';
 import { admissionRefusals } from './refusals.js';
 import { openStore, type Session } from './store.js';
@@ -58,17 +61,33 @@ const rewritesQuestions = new Set([divergenceMigration, conversationMigration]);
 const questionsToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
   path.some(step => rewritesQuestions.has(step.id)) ? storedKeys(storagePath, 'factory.question') : Promise.resolve([]);
 /**
- * The Works whose 7→8 conversion reads an answer their divergence Question holds (a discard given before the upgrade), in their current
- * record: the definition converts a Work alone, so the commit stores these as the preserved digest reads them.
+ * What a Work's conversion reads of the other documents: on 7→8, the answer its divergence Question holds (a discard given before the
+ * upgrade); on 8→9, the Jira comment of its Claim, which moves onto the Claim (`moved`: the effect ids that leave the Jira comment document,
+ * `jiraComments`: that document as stored, null when there is none).
  */
-async function worksConvertedWithAnswers(storagePath: string, path: readonly { id: string }[]) {
-  if (!intoQuestionsTwo(path)) return new Map<string, JsonObject>();
-  const asked = askedQuestions((await storedDocuments(storagePath, 'factory.question')).map(item => currentQuestion(item.version, item.value)));
-  const converted = (await storedDocuments(storagePath, 'factory.work')).flatMap(({ key, version, value }) => {
-    const current = currentWork(version, value, asked);
+async function workNeighbours(storagePath: string, path: readonly { id: string }[]) {
+  const asked = intoQuestionsTwo(path)
+    ? askedQuestions((await storedDocuments(storagePath, 'factory.question')).map(item => currentQuestion(item.version, item.value)))
+    : undefined;
+  const stored = await storedDocuments(storagePath, 'factory.work');
+  const jira = path.some(step => step.id === conversationMigration) ? await storedSingleton(storagePath, 'factory.jira-comment') : null;
+  const claimed = new Set(
+    stored.flatMap(({ version, value }) => (version <= 4 && (value.work as JsonObject | null)?.claim ? [(value.work as JsonObject).work_id as string] : [])),
+  );
+  const { claimComments, moved } = claimMove(jira, claimed);
+  return { stored, asked, claimComments, moved, jiraComments: jira };
+}
+/**
+ * The Works whose conversion reads another document (see `workNeighbours`), in their current record: the definition converts a Work alone,
+ * so the commit stores these as the preserved digest reads them.
+ */
+async function worksConvertedWithNeighbours(storagePath: string, path: readonly { id: string }[]) {
+  const { stored, asked, claimComments, moved, jiraComments: jira } = await workNeighbours(storagePath, path);
+  const converted = stored.flatMap(({ key, version, value }) => {
+    const current = currentWork(version, value, asked, claimComments);
     return JSON.stringify(current) === JSON.stringify(currentWork(version, value)) ? [] : [[key, current.work as JsonObject] as const];
   });
-  return new Map(converted);
+  return { works: new Map(converted), moved, jiraComments: jira };
 }
 /**
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a
@@ -114,7 +133,7 @@ export async function migrateStorage(
   const unchanged = before.installation?.preservedCanonical;
   const rewritten = await worksToRewrite(storagePath, path);
   const asked = await questionsToRewrite(storagePath, path);
-  const answered = await worksConvertedWithAnswers(storagePath, path);
+  const neighbours = await worksConvertedWithNeighbours(storagePath, path);
   const store = await openStore(storagePath, { purpose: 'migration' });
   try {
     try {
@@ -126,7 +145,14 @@ export async function migrateStorage(
         if (intoSlotsPerAdapter(path)) await tx.retireDoc(installationSlots);
         for (const key of rewritten) {
           const document = await tx.doc(works, key, null);
-          if (answered.has(key)) document.work = answered.get(key) as unknown as typeof document.work;
+          if (neighbours.works.has(key)) document.work = neighbours.works.get(key) as unknown as typeof document.work;
+        }
+        // 8→9: the Claims' Jira comments left for their Claims, and the short references for the installation (never created when absent).
+        if (neighbours.moved.size || neighbours.jiraComments?.sequences) {
+          const comments = await tx.doc(jiraComments);
+          for (const effectId of neighbours.moved) delete comments.effects[effectId];
+          current.references = { ...(comments.sequences ?? {}), ...(current.references ?? {}) };
+          delete comments.sequences;
         }
         for (const key of asked) await tx.doc(questions, key, null);
         if (rewritesRefusals(before, path)) await tx.doc(admissionRefusals);

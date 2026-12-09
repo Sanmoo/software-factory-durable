@@ -16,6 +16,7 @@ import { noticeDestination } from '../rules/notices.js';
 import { questionCommentBody } from '../rules/questions.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
+import { nextSequencedRef } from './references.js';
 import { githubReportTarget, reportHistory } from './incorporation-reports.js';
 import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';
 import { fixGitHubQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
@@ -28,8 +29,17 @@ import type { Session } from './store.js';
 // the answer of the send, so a restart, a lost answer or a killed controller all recover the same way: read, recognise the own copy,
 // send only what is missing. The state of each comment lives in the artifact that publishes it.
 
-/** One comment to publish: its artifact kind, the artifact's identity (the reference the adapter marks it with), and its text. */
-export type ConversationComment = { kind: 'claim' | 'question' | 'notice' | 'reply' | 'report'; id: string; effectId: string; body: string };
+/**
+ * One comment to publish: its artifact kind, the artifact's identity (the reference the adapter marks it with), and its text. `ref`: the
+ * short reference (`R-17`) of an adapter that heads its comments with one, fixed before the comment's first send.
+ */
+export type ConversationComment = {
+  kind: 'claim' | 'question' | 'notice' | 'reply' | 'report';
+  id: string;
+  effectId: string;
+  body: string;
+  ref?: string;
+};
 /** A Work's own pull request on GitHub, where its Incorporation report goes. */
 export type PullRequestDestination = Extract<ReportTarget, { kind: 'pull-request' }> & { tracker: 'github' };
 /**
@@ -46,6 +56,8 @@ export type ConversationAdapter = {
   commentMaxLines?: number;
   /** The format the adapter sends the text in. */
   format: 'markdown' | 'adf';
+  /** The adapter heads each comment with its short reference (`ref`), which the installation hands out once, before the first send. */
+  referenced?: boolean;
   /** A fresh read of the destination's comments: the own copies of the comment's reference, and whether the read was complete. */
   read(destination: ConversationDestination, comment: ConversationComment): Promise<ConversationRead>;
   /** ONE send of the comment under its reference; `accepted` proves nothing until a read shows the comment. */
@@ -53,14 +65,19 @@ export type ConversationAdapter = {
 };
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
-/** A comment's publication as its artifact holds it now, whether it is still owed, and what its first publication also records. */
-type Located = { publication: ConversationPublication; owed: boolean; published?(at: string): void };
+/**
+ * A comment's publication as its artifact holds it now, whether it is still owed, and what its first publication also records. `holder`:
+ * where the artifact keeps the comment's short reference, for an artifact an adapter may head with one.
+ */
+type Located = { publication: ConversationPublication; owed: boolean; published?(at: string): void; holder?: { ref?: string } };
 /** A comment where it goes, its publication and whether it is owed as listed, and how a commit finds it again (null once its artifact is gone). */
 type Owed = {
   comment: ConversationComment;
   destination: ConversationDestination;
   publication: ConversationPublication;
   owed: boolean;
+  /** The prefix of the comment's short reference (`R` of `R-17`), for an adapter that heads its comments with one. */
+  prefix?: string;
   locate(tx: Tx): Promise<Located | null>;
 };
 /** A comment of a Work as one kind of artifact lists it, with whether it is owed as listed (a null destination is not this seam's). */
@@ -75,6 +92,8 @@ type Listed = {
  * a commit, one of them located by its identity. A new kind of artifact is one more entry of `artifacts`.
  */
 type ArtifactKind = {
+  /** The prefix of the short reference of a comment of this kind (`R` of `R-17`), for an adapter that heads its comments with one. */
+  prefix?: string;
   pending(work: WorkRecord, session: Session): Promise<Listed[]>;
   locate(tx: Tx, work: WorkRecord, id: string): Promise<Located | null>;
 };
@@ -88,18 +107,25 @@ function reportDestination(work: WorkRecord, report: IncorporationReport): Conve
 
 /** The Claim on the Work's Ticket, owed while the Work is open with its label. */
 const claims: ArtifactKind = {
+  prefix: 'R',
   pending: async work =>
     claimPending(work.claim)
       ? [
           {
-            comment: { kind: 'claim', id: work.claim.claimId, effectId: work.claim.publication.effectId, body: work.claim.body },
+            comment: {
+              kind: 'claim',
+              id: work.claim.claimId,
+              effectId: work.claim.publication.effectId,
+              body: work.claim.body,
+              ...(work.claim.ref ? { ref: work.claim.ref } : {}),
+            },
             destination: work.ticket,
             publication: work.claim.publication,
             owed: claimOwed(work),
           },
         ]
       : [],
-  locate: async (_tx, work, id) => (work.claim?.claimId === id ? { publication: work.claim.publication, owed: claimOwed(work) } : null),
+  locate: async (_tx, work, id) => (work.claim?.claimId === id ? { publication: work.claim.publication, owed: claimOwed(work), holder: work.claim } : null),
 };
 
 /** A Question's comment is owed while the Question waits for its answer and its Work is open. */
@@ -213,6 +239,7 @@ async function workComments(work: WorkRecord, session: Session): Promise<Owed[]>
           destination,
           publication,
           owed: still,
+          ...(kind.prefix ? { prefix: kind.prefix } : {}),
           locate: async (tx: Tx) => {
             const current: WorkRecord | null = (await tx.doc(works, work.work_id, null)).work;
             return current ? kind.locate(tx, current, comment.id) : null;
@@ -263,8 +290,11 @@ export function createConversation(deps: {
     const ms = deps.now();
     return { at: new Date(ms).toISOString(), after: seconds => new Date(ms + seconds * 1000).toISOString() };
   };
-  /** One outcome on the comment's publication, in a commit that finds its artifact again; null when the outcome no longer applies. */
-  function record(owed: Owed, outcome: (still: boolean) => ConversationOutcome) {
+  /**
+   * One outcome on the comment's publication, in a commit that finds its artifact again; null when the outcome no longer applies. A send that
+   * begins for an adapter that heads its comments with a short reference fixes the comment's reference first, in the same commit.
+   */
+  function record(owed: Owed, outcome: (still: boolean) => ConversationOutcome, referenced = false) {
     return session.commit(async tx => {
       const found = await owed.locate(tx);
       if (!found) return null;
@@ -274,7 +304,9 @@ export function createConversation(deps: {
       if (!next) return null;
       Object.assign(found.publication, next);
       if (next.state === 'published' && before !== 'published') found.published?.(now.at);
-      return next;
+      const { holder } = found;
+      if (referenced && next.state === 'attempting' && holder && !holder.ref && owed.prefix) holder.ref = await nextSequencedRef(tx, owed.prefix);
+      return { ...next, ref: holder?.ref };
     }, BACKGROUND_CONTEXT);
   }
   /** A fresh read of the destination, recorded on the comment's publication. */
@@ -285,11 +317,13 @@ export function createConversation(deps: {
   /** The attempt committed before ONE send, and the send confirmed only by the read that follows it. */
   async function send(adapter: ConversationAdapter, owed: Owed) {
     const { comment } = owed;
-    const begun = await record(owed, still => ({ kind: 'begin', owed: still, fits: fits(adapter, comment.body) }));
+    const begin = (still: boolean): ConversationOutcome => ({ kind: 'begin', owed: still, fits: fits(adapter, comment.body) });
+    const begun = await record(owed, begin, adapter.referenced);
     if (begun?.state !== 'attempting') return;
-    const sent = await adapter.send(owed.destination, comment).catch(unexpectedSend);
+    const referenced: Owed = { ...owed, comment: { ...comment, ...(begun.ref ? { ref: begun.ref } : {}) } };
+    const sent = await adapter.send(owed.destination, referenced.comment).catch(unexpectedSend);
     const after = await record(owed, () => ({ kind: 'sent', sent }));
-    if (after?.state === 'attempting') await read(adapter, owed);
+    if (after?.state === 'attempting') await read(adapter, referenced);
   }
   /** One comment: a read when its send may have gone out, then at most one send (or its withdrawal, when it is no longer owed). */
   async function turn(owed: Owed) {

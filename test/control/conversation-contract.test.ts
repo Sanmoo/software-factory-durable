@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import type { TicketRef } from '../../src/issue-tracker/index.js';
 import type { ConversationAdapter, ConversationComment } from '../../src/control/durable/conversation.js';
 import { githubConversation } from '../../src/control/durable/conversation-github.js';
+import { jiraConversation } from '../../src/control/durable/conversation-jira.js';
 import { githubDoubles, remoteIssue, ticket, type Remote } from './doubles.js';
+import { card, jiraDoubles, refOf, type JiraRemote } from './jira-doubles.js';
 
 // The contract of the conversation seam: one scenario, run against each adapter over its tracker double, proves that the adapters
 // report the same facts the same way. A new adapter adds its world below and runs the same `contract`.
@@ -69,15 +71,17 @@ function contract(name: string, world: () => ConversationWorld) {
   });
 }
 
+const claim: ConversationComment = {
+  kind: 'claim',
+  id: '7a1d3c2e-0000-4000-8000-000000000001',
+  effectId: '7a1d3c2e-0000-4000-8000-000000000002',
+  body: 'The Software Factory took this Ticket and works on it while it has the label `ready-for-agent`. To take it away from the Software Factory, remove the label.',
+};
+
 contract('GitHub', () => {
   const remote: Remote = { issues: [remoteIssue(3)], pulls: {} };
   const { tracker } = githubDoubles(remote);
-  const comment: ConversationComment = {
-    kind: 'claim',
-    id: '7a1d3c2e-0000-4000-8000-000000000001',
-    effectId: '7a1d3c2e-0000-4000-8000-000000000002',
-    body: 'The Software Factory took this Ticket and works on it while it has the label `ready-for-agent`. To take it away from the Software Factory, remove the label.',
-  };
+  const comment = claim;
   const faults = {
     incomplete: { code: 'GITHUB_QUERY_FAILED' },
     denied: { code: 'GITHUB_ACCESS_DENIED' },
@@ -118,4 +122,47 @@ test('GitHub: each kind of comment is sent and read under its own marker, and a 
   const read = await adapter.read(pull, report);
   assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.comment.url.includes('/pull/4#')), [true]);
   assert.equal((await adapter.send(pull, { ...report, kind: 'notice' })).kind, 'failed', 'only a report goes to a pull request target');
+});
+
+contract('Jira', () => {
+  const pag = card('81017', 'PAG-42');
+  const remote: JiraRemote = { cards: [pag] };
+  const doubles = jiraDoubles(remote);
+  const faults = {
+    incomplete: { code: 'JIRA_COMMENTS_INCOMPLETE' },
+    denied: { code: 'JIRA_FORBIDDEN' },
+    wait: { code: 'JIRA_RATE_LIMITED', waitSeconds: 60 },
+  };
+  return {
+    adapter: jiraConversation(doubles.tracker),
+    destination: refOf(pag),
+    comment: { ...claim, ref: 'R-7' },
+    readFails: kind => (remote.listingFailures ??= []).push(faults[kind]),
+    sendWaits: () => (remote.claimOutcomes ??= []).push('rate-limited'),
+    editCopy: () => {
+      const copy = doubles.claims[pag.issueId]![0]!;
+      copy.text = `${copy.text} (edited)`;
+    },
+  };
+});
+
+test('Jira: the factory recognises its copy by its account, the reserved header and the content; another account or reference is not its copy', async () => {
+  const pag = card('81017', 'PAG-42');
+  const doubles = jiraDoubles({ cards: [pag] });
+  const adapter = jiraConversation(doubles.tracker);
+  const comment = { ...claim, ref: 'R-7' };
+  const text = `[Software Factory · Reivindicação R-7]\n${claim.body}`;
+  doubles.write(pag.issueId, text, { accountId: 'acc-stranger' });
+  doubles.write(pag.issueId, `[Software Factory · Reivindicação R-8]\n${claim.body}`);
+  assert.deepEqual(await adapter.read(refOf(pag), comment), { kind: 'complete', copies: [] });
+  assert.equal(adapter.format, 'adf');
+  assert.deepEqual(await adapter.send(refOf(pag), comment), { kind: 'accepted' });
+  assert.deepEqual(
+    doubles.claims[pag.issueId]!.map(copy => copy.text),
+    [text],
+    'one paragraph per line: the header, then the text',
+  );
+  doubles.write(pag.issueId, text, { restricted: true });
+  const read = await adapter.read(refOf(pag), comment);
+  assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true, false], 'a restricted copy is not exact');
 });
