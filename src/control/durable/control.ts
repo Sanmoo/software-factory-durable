@@ -51,12 +51,10 @@ import {
   readInstallation,
   recordFactoryDefinitionPause,
   readRequest,
-  readWork,
-  readWorks,
   recordDependencies,
   recordEnvironment,
-  type WorkRecord,
 } from './admission.js';
+import { readWork, readWorks, type WorkRecord } from './work-record.js';
 import { acceptForgetConfirm, acceptForgetPlan } from './forget.js';
 import { installationPaused, ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';

@@ -25,7 +25,8 @@ import type {
 } from '../types.js';
 import { stackedBase, startable } from '../rules/dependencies.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
-import { readWork, recordEnvironment, type WorkRecord } from './admission.js';
+import { recordEnvironment } from './admission.js';
+import { readWork, type WorkRecord } from './work-record.js';
 import {
   beginRenewal,
   blockBeforeStart,

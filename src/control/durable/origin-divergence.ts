@@ -2,7 +2,7 @@ import { impediment } from '../rules/impediment-owner.js';
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
 import { releaseReservation, settleCancelled, slotsOf } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { questions, questionSha256 } from './questions.js';

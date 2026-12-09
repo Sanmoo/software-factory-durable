@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { LabelExitView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import type { TicketAccessOf } from './ticket-access.js';
 

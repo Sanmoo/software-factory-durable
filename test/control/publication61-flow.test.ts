@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import type { Control, ControlInput, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { app, executionDoubles, facts, ownPull, pushAs, type Activation } from './publication-doubles.js';

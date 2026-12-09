@@ -1,7 +1,7 @@
 import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef, TriageWriteResult } from '../../issue-tracker/index.js';
 import type { SelectedComment } from '../rules/ticket-comments.js';
 import type { AccessDependencies, TicketContent, TicketIssueText } from '../types.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 
 // The access to an admitted Ticket: what the Control reads on the Ticket, from the tracker it came from. One implementation per tracker
 // only reports facts; what the Control does with them stays neutral. The implementation is resolved by the Ticket's persisted tracker, so

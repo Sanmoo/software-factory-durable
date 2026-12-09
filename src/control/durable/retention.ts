@@ -29,7 +29,8 @@ import {
   type DetailDecision,
   type PlanFacts,
 } from '../rules/retention.js';
-import { requests, works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import { initialCleanup } from './delivery.js';
 import type { Session } from './store.js';
 

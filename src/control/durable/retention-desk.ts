@@ -1,12 +1,13 @@
 import type { ConfiguredRepository, DetailInventory, DetailPorts, DetailRemoval, QuestionView, RetentionStatus, StorageScrub } from '../types.js';
 import { planCleanup } from '../rules/delivery.js';
 import { classifyDetails, defaultRetentionDays, retentionProtections, revalidateItem, type PlanFacts } from '../rules/retention.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import { dueAtMsOf, plannedResourcesOf, recordDetailIntent, recordDetailResults, recordRetentionSweep, settlePlanItems } from './retention.js';
 import type { Session } from './store.js';
 import { questions as questionDocs } from './questions.js';
 import { beginForget, contentRequestIds, finishForget, recordScrub, settleLostForget } from './forget.js';
-import { readForgotten, requests } from './admission.js';
+import { readForgotten } from './admission.js';
+import { requests } from './documents.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];

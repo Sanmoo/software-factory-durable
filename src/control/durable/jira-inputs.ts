@@ -6,7 +6,8 @@ import type { JiraComment, JiraInputCursor, JiraTicketRef } from '../../issue-tr
 import type { CardReply, ControlReceipt, JiraOriginTracker, QuestionView } from '../types.js';
 import { jiraCancelComment, jiraCommentDecision, jiraGuidanceComment, jiraRequestId, type JiraCommentDecision } from '../rules/jira-conversation.js';
 import { headedBody, type FactoryCommentContent } from '../rules/jira-notices.js';
-import { requests, works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import { cancelIn } from './cycles.js';
 import { answerIn, questions, readQuestions } from './questions.js';
 import type { Session } from './store.js';

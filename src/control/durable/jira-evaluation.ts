@@ -1,7 +1,7 @@
 import type { JiraCandidateObservation, JiraTicketObservation, JiraTicketRef } from '../../issue-tracker/index.js';
 import type { AccessDependencies, JiraOriginTracker, TicketSource } from '../types.js';
 import { suspendsAdmission } from '../rules/triage.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import { evaluateJiraCandidate, routeTicket, ticketUnverifiable, type JiraEvaluation, type RouteDecision } from '../rules/jira-admission.js';
 
 type JiraSource = Extract<TicketSource, { tracker: 'jira' }>;

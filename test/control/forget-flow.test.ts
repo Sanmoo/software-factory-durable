@@ -11,18 +11,9 @@ import { createRetentionDesk } from '../../src/control/durable/retention-desk.js
 import { acceptCleanupConfirm, acceptCleanupPlan, plannedResourcesOf } from '../../src/control/durable/retention.js';
 import { acceptForgetConfirm, acceptForgetPlan, beginForget } from '../../src/control/durable/forget.js';
 import { acceptCancel, acceptNewCycle } from '../../src/control/durable/cycles.js';
-import {
-  admitTicket,
-  initialize,
-  ownCycles,
-  readForgotten,
-  readWork,
-  readWorks,
-  requests,
-  ticketIndex,
-  works,
-  type WorkRecord,
-} from '../../src/control/durable/admission.js';
+import { admitTicket, initialize, ownCycles, readForgotten } from '../../src/control/durable/admission.js';
+import { readWork, readWorks, ticketIndex, works, type WorkRecord } from '../../src/control/durable/work-record.js';
+import { requests } from '../../src/control/durable/documents.js';
 import { evaluateWorkDependencies } from '../../src/control/durable/polling.js';
 import { acceptAnswer, questions as questionDocs, readQuestions } from '../../src/control/durable/questions.js';
 import { openStore } from '../../src/control/durable/store.js';

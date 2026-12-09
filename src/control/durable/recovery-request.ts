@@ -1,6 +1,6 @@
 import { availableOf, counterOf, exhaustionCodes, exhaustionImpediment, initialBudget } from '../rules/budget.js';
 import { bootCapacityWait, harnessQuotaCode, harnessQuotaWait, recoveryBackoff, recoveryRequest } from '../rules/recovery.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 
 /**
  * Inside a commit (ticket 26, spec §4.4): an interrupted Execution whose failure is a transient operational one returns the Work to its SAME

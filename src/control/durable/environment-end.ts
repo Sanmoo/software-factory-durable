@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { works } from './admission.js';
+import { works } from './work-record.js';
 
 /**
  * v2 ticket 10 (V2-15): Control's durable record that the sandbox confirmed the end of the environment of an Execution's boot, with the

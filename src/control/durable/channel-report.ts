@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
 import type { ChannelReport } from '../../contracts/index.js';
 import { mergeEffects } from '../rules/channel-report.js';
-import { works } from './admission.js';
+import { works } from './work-record.js';
 
 /**
  * v2 ticket 11 (V2-21): Control's durable record of what the sandbox reported about the tool channel of an Execution's boot. The

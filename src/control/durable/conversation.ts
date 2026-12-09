@@ -14,7 +14,7 @@ import {
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { noticeDestination } from '../rules/notices.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
-import { works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
 import { nextSequencedRef } from './references.js';
 import { reportHistory, reportPullRequest } from './incorporation-reports.js';
 import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';

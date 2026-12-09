@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { AdapterExecutionPorts, AccessView, Control, ListView, RepairUpdate, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { baseHeadOf } from '../../src/control/durable/repair.js';
 import { repairSection, repeatedImpediment } from '../../src/control/rules/repair.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';

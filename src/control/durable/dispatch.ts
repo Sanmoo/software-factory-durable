@@ -14,7 +14,8 @@ import type {
 import { githubOnly, workBranchName } from '../rules/admission.js';
 import { dispatchBlockers, selectNext, stackedBase, startBranch, type StackDependencies, type OwnCycleFacts, type StackPlace } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
-import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
+import { recordTicketPresentation } from './admission.js';
+import { readWork, type WorkRecord } from './work-record.js';
 import { admitExecution, interruptionBasis, liftBaseAbsent, resumeBasis, awaitsAnswer } from './execution.js';
 import { readOriginOf } from './origin-read.js';
 import { systemClock } from './polling.js';

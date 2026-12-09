@@ -2,7 +2,7 @@
 // Durable/SQLite store: the storage-real tracker tests need many Works in exact publication states. The real ticket 14 flow that produces
 // this record is exercised end to end by test/entrypoints/journey-composed.test.ts.
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { works } from '../../src/control/durable/admission.js';
+import { works } from '../../src/control/durable/work-record.js';
 import type { Session } from '../../src/control/durable/store.js';
 
 import { publication } from './readiness-fixtures.js';

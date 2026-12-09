@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../../src/control/durable/store.js';
-import { admitTicket, initialize, readWork } from '../../src/control/durable/admission.js';
+import { admitTicket, initialize } from '../../src/control/durable/admission.js';
+import { readWork } from '../../src/control/durable/work-record.js';
 import { heldSlots } from '../../src/control/durable/execution.js';
 import { checksTarget, createChecksTracker, recordChecks } from '../../src/control/durable/checks.js';
 import { evaluateChecks } from '../../src/control/rules/checks.js';
@@ -96,7 +97,7 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   };
   const github = githubDoubles({ issues: [], pulls: {}, ...remote });
   const busy = new Set<string>();
-  const { readWorks } = await import('../../src/control/durable/admission.js');
+  const { readWorks } = await import('../../src/control/durable/work-record.js');
   let now = 0;
   const tracker = createChecksTracker({
     session,

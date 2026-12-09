@@ -11,7 +11,9 @@ import { answerDecision, questionDestination, validateQuestionRequest, withShort
 import { cardStep } from '../rules/jira-conversation.js';
 import { currentQuestion } from '../rules/divergence-records.js';
 import { nextSequencedRef } from './references.js';
-import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { linkRequest } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import type { Session } from './store.js';
 
 /**

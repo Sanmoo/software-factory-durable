@@ -3,7 +3,7 @@ import { ticketKey } from '../rules/admission.js';
 import { positiveResolution } from '../rules/recovery.js';
 import { internalLossCodes, selfRecovery, type InternalLoss, type SelfRecoveryFacts } from '../rules/self-recovery.js';
 import type { ExecutionView } from '../types.js';
-import { ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
 import { consumeReservation } from './execution.js';
 import { questions } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';

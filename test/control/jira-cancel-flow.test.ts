@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { createJiraInputDesk, ingestJiraComment } from '../../src/control/durable/jira-inputs.js';
-import { readWork, type WorkRecord } from '../../src/control/durable/admission.js';
+import { readWork, type WorkRecord } from '../../src/control/durable/work-record.js';
 import type { JiraComment } from '../../src/issue-tracker/index.js';
 import type { Control, JiraOriginTracker, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope } from './doubles.js';

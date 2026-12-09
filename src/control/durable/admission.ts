@@ -1,7 +1,6 @@
 import { impediment } from '../rules/impediment-owner.js';
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
 import type { GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { StackSupportObservation } from '../../code-repository/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
@@ -15,7 +14,6 @@ import type {
   JiraAuthorizationEvidence,
   WorkClaim,
   WorkEnvironment,
-  WorkView,
 } from '../types.js';
 import { installationPaused, ticketKey } from '../rules/admission.js';
 import { claimBody } from '../rules/claims.js';
@@ -36,143 +34,10 @@ import {
   type StackDependencies,
 } from '../rules/dependencies.js';
 import { readyForHumanReview } from '../rules/readiness.js';
-import { currentWork } from '../rules/divergence-records.js';
 import type { Session } from './store.js';
+import { installation, requests, type Installation } from './documents.js';
+import { readWork, readWorks, ticketIndex, works, type WorkRecord } from './work-record.js';
 
-type History = { request_id: string; operation: 'pause' | 'unpause'; before: boolean; after: boolean; origin: 'local-cli' };
-/** Ticket 33: one controller run of this storage (spec §11.4: only a confirmed cessation/persistence is a clean stop; a crash leaves `current`). */
-export type ControllerRun = {
-  runId: string;
-  startedAt: string;
-  /** An earlier interruption (crash, uncertain or failed end) not yet settled by a reconciling boot (ticket 26) when this run started. */
-  pendingReconciliation?: boolean;
-};
-export type ControllerRunEnd = ControllerRun & {
-  endedAt: string;
-  end: 'clean' | 'uncertain' | 'failed';
-  /** This run performed ticket 26's boot reconciliation. */
-  reconciled?: boolean;
-  /** An interruption is still not settled after this run (it had one pending and did not reconcile, or it ended interrupted itself). */
-  reconciliationPending?: boolean;
-};
-/** Ticket 33: explicitly requested, supported storage migrations applied to this storage, oldest first. */
-export type StorageMigration = { upgradeId: string; migration: string; from: number; to: number; at: string; release: string; previousRelease: string | null };
-type Installation = {
-  paused: boolean;
-  history: History[];
-  /** The automatic pause of the application of a Factory definition, apart from the Operator's: absent when none. Each start lifts it. */
-  factoryDefinitionPause?: { commit: string };
-  /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
-   * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question, 9 since
-   * the conversation seam's publication states) and the record of every migration applied. */
-  storage: { format: 9; migrations: StorageMigration[] };
-  /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
-  lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
-  /** Per prefix, the last short reference the installation handed out (`Q-17`); never handed out again (format 9; absent: none yet). */
-  references?: Record<string, number>;
-};
-/** factory-storage-1-to-2 (ticket 33): format 1 recorded no controller lifecycle, so nothing proves how its last run ended and nothing is invented. */
-const installationOneToTwo = (value: Record<string, unknown>) => ({
-  ...value,
-  storage: { format: 2, migrations: [] },
-  lifecycle: { current: null, last: null },
-});
-/** factory-storage-2-to-3 (Jira ticket 02): only the format identity changes; pause, history, migration records and lifecycle are kept. */
-const installationTwoToThree = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 3 } });
-/** factory-storage-3-to-4: only the format identity changes; no Triage request is created. */
-const installationThreeToFour = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 4 } });
-/** factory-storage-4-to-5: only the format identity changes in the installation (the Slots record is replaced by the migration itself). */
-const installationFourToFive = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 5 } });
-/** factory-storage-5-to-6: only the format identity changes in the installation (the migration itself rewrites every Work). */
-const installationFiveToSix = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 6 } });
-/** factory-storage-6-to-7: only the format identity changes in the installation (the migration itself rewrites every Work). */
-const installationSixToSeven = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 7 } });
-/** factory-storage-7-to-8: only the format identity changes in the installation (the migration itself rewrites every Work and Question). */
-const installationSevenToEight = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 8 } });
-/** factory-storage-8-to-9: only the format identity changes in the installation (the migration itself rewrites every Work). */
-const installationEightToNine = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 9 } });
-/**
- * Version 9 = storage format 9 (the conversation seam's publication states; version 8 = format 8, no divergence waits for a Question; version 7 = format 7, access evidence as neutral text; version 6 = format 6, Dependency evaluations in the current record; version 5 = format 5, Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
- * format 2). Older storages are
- * NEVER migrated lazily: the operational open refuses them (STORAGE_MIGRATION_REQUIRED) and only the explicitly requested upgrade migration
- * commits this conversion, all at once. An older installation passes through exactly the conversions of its path, in order.
- */
-export const installation = defineDoc<Installation>({
-  kind: 'factory.installation',
-  version: 9,
-  scope: 'session',
-  initial: () => ({ paused: false, history: [], storage: { format: 9, migrations: [] }, lifecycle: { current: null, last: null } }),
-  checkpointWhen: () => true,
-  migrate: (value, fromVersion) => {
-    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
-    const two = fromVersion === 1 ? installationOneToTwo(value as Record<string, unknown>) : (value as Record<string, unknown>);
-    const three = fromVersion >= 3 ? two : installationTwoToThree(two);
-    const four = fromVersion >= 4 ? three : installationThreeToFour(three);
-    const five = fromVersion >= 5 ? four : installationFourToFive(four);
-    const six = fromVersion >= 6 ? five : installationFiveToSix(five);
-    const seven = fromVersion >= 7 ? six : installationSixToSeven(six);
-    const eight = fromVersion >= 8 ? seven : installationSevenToEight(seven);
-    return installationEightToNine(eight) as unknown as Installation;
-  },
-});
-/** Identified ingresses (CLI request ids, `github-comment-<id>` for comments, `jira-comment-<site>-<issue>-<comment>` for Jira Card comments) with
- * their single durable result. */
-export const requests = defineDocFamily<
-  {
-    input:
-      | ControlInput
-      | { request_id: string; operation: 'answer'; origin: 'github-comment' | 'jira-comment' }
-      | { request_id: string; operation: 'repair'; work_id: string; reason: string; origin: 'github-comment' }
-      /** Jira ticket 06: a `/factory` comment of a Jira Card that did not apply (its guidance/ignored receipt). */
-      /** `accountId: null`: Jira gave no author (the comment was ignored, never applied). */
-      | {
-          request_id: string;
-          operation: 'jira-comment';
-          work_id: string;
-          origin: 'jira-comment';
-          comment: { siteId: string; issueId: string; commentId: string; accountId: string | null };
-        }
-      /** Jira ticket 07: `/factory cancel` on the Work's origin Card (its cancel receipt, the same cancellation as the local `cancel`). */
-      | {
-          request_id: string;
-          operation: 'cancel';
-          work_id: string;
-          origin: 'jira-comment';
-          comment: { siteId: string; issueId: string; commentId: string; accountId: string };
-        }
-      | null;
-    receipt: ControlReceipt | null;
-  },
-  null
->({
-  kind: 'factory.request',
-  version: 1,
-  scope: 'session',
-  family: true,
-  initial: () => ({ input: null, receipt: null }),
-  checkpointWhen: () => true,
-});
-/** Installation-level Ticket → cycle index and FIFO admission sequence (spec §3.2), committed with each Work. */
-/** `memory`: explicit minimal memory per Ticket key (spec §12.4) — cycle identity/order, result and confirmed merge; absent in pre-08 storage. */
-/** `forgotten` (ticket 31): minimal memory of each Work whose history `forget` deleted, by Work id. Such a Work leaves `order` (no Work record
- * remains) but stays named by `tickets` (never re-admitted) and by `memory` (own-dependency evaluation). */
-type TicketIndex = {
-  admissionSequence: number;
-  tickets: Record<string, { current: string; previous: string[] }>;
-  order: string[];
-  /** Ticket 22: last repair sequence given to a new correction (installation-wide FIFO of the repair category). */
-  repairSequence?: number;
-  memory?: Record<string, { cycles: OwnCycle[] }>;
-  forgotten?: Record<string, ForgottenWork>;
-};
-export type { TicketIndex };
-export const ticketIndex = defineDoc<TicketIndex>({
-  kind: 'factory.ticket-index',
-  version: 1,
-  scope: 'session',
-  initial: () => ({ admissionSequence: 0, tickets: {}, order: [] }),
-  checkpointWhen: () => true,
-});
 /**
  * Every request whose input carries operator text (answer, update-scope, authorize-readiness) is linked to its Work in the SAME commit as
  * the request, whatever its outcome (accepted or not-applied), so `forget` erases all of them. Kept on the Work record (an optional field of
@@ -184,26 +49,6 @@ export async function linkRequest(tx: Parameters<Parameters<Session['commit']>[0
   const linked = document.work.contentRequests ?? [];
   if (!linked.includes(request_id)) document.work.contentRequests = [...linked, request_id];
 }
-export type WorkRecord = Omit<WorkView, 'dispatch' | 'limits'>;
-/**
- * Version 5 = storage format 9: the Claim's publication in the conversation seam's states (version 4 = format 8, no divergence waits for
- * the answer to a Question; version 3 = format 7, the access evidence of the Dependency evaluation as neutral text; version 2 = format 6,
- * the evaluation in the current record). Like the installation, an older Work is converted only by the explicitly requested
- * factory-storage-5-to-6, 6-to-7, 7-to-8 and 8-to-9, which rewrite every Work in their commit; an older Work passes through the
- * conversions of its path, in order.
- */
-export const works = defineDocFamily<{ work: WorkRecord | null }, null>({
-  kind: 'factory.work',
-  version: 5,
-  scope: 'session',
-  family: true,
-  initial: () => ({ work: null }),
-  checkpointWhen: () => true,
-  migrate: (value, fromVersion) => {
-    if (![1, 2, 3, 4].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
-    return currentWork(fromVersion, value) as unknown as { work: WorkRecord | null };
-  },
-});
 
 export type AdmissionEvidence = GitHubAdmissionEvidence | JiraAdmissionEvidence;
 /**
@@ -415,42 +260,6 @@ export async function admitTicket(
     return { kind: 'admitted' as const, work_id, sequence };
   }, BACKGROUND_CONTEXT);
 }
-
-/**
- * Lifecycle of an Execution recorded before the credential lifecycle (ticket 20), derived from its execution state: an Execution that is no
- * longer reserved/started is `withdrawn` for an unknown legacy reason; otherwise `active` when it holds a grant.
- */
-export function legacyCredentialLifecycle(execution: NonNullable<WorkRecord['execution']>): NonNullable<WorkRecord['execution']>['credentialLifecycle'] {
-  const over = execution.end !== null || ['ended', 'released', 'held'].includes(execution.state);
-  return {
-    state: over ? 'withdrawn' : execution.credentialIssuance ? 'active' : 'none',
-    withdrawnAt: null,
-    reason: over ? 'legacy-unknown' : null,
-    renewal: 'enabled',
-    renewalStop: null,
-    workerNotice: null,
-  };
-}
-const normalize = (work: WorkRecord): WorkRecord => ({
-  ...work,
-  dependencies: work.dependencies ?? { latest: null, lastComplete: null },
-  execution: work.execution
-    ? {
-        ...work.execution,
-        credentialRenewals: work.execution.credentialRenewals ?? [],
-        credentialLifecycle: work.execution.credentialLifecycle
-          ? { ...work.execution.credentialLifecycle, workerNotice: work.execution.credentialLifecycle.workerNotice ?? null }
-          : legacyCredentialLifecycle(work.execution),
-      }
-    : null,
-  branch: work.branch ?? null,
-  previousExecutions: work.previousExecutions ?? [],
-  questions: work.questions ?? [],
-  inputs: work.inputs ?? { cursor: null },
-  budget: work.budget ?? null,
-  correction: work.correction ?? null,
-  pendingRecovery: work.pendingRecovery ?? null,
-});
 
 /** Open Works with pending queue work of one repository (by immutable id), FIFO by admission sequence. */
 export async function pendingWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
@@ -701,20 +510,6 @@ export async function polledWork(session: Session, ticket: TicketRef): Promise<{
 }
 export async function indexedWork(session: Session, ticket: TicketRef): Promise<string | undefined> {
   return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.tickets[ticketKey(ticket)]?.current;
-}
-export async function readWorks(session: Session): Promise<WorkRecord[]> {
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
-  const result: WorkRecord[] = [];
-  for (const id of index?.order ?? []) {
-    const work = (await session.snapshot(works, id, BACKGROUND_CONTEXT))?.work;
-    if (!work) throw new Error('WORK_INDEX_INCONSISTENT');
-    result.push(normalize(work));
-  }
-  return result.sort((a, b) => a.queue.sequence - b.queue.sequence);
-}
-export async function readWork(session: Session, work_id: string): Promise<WorkRecord | undefined> {
-  const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
-  return work ? normalize(work) : undefined;
 }
 /** Ticket 31: the minimal memory of every forgotten Work (admission order), or of one. */
 export async function readForgotten(session: Session): Promise<ForgottenWork[]> {

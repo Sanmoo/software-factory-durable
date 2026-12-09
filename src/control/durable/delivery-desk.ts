@@ -19,7 +19,8 @@ import {
 import { consumeExplicitCleanup, recordCleanupIntent, recordCleanupResult, recordMergeObservation, recordPreservation, recordSweep } from './delivery.js';
 import { dropExplicitResources, preserveSessions } from './retention.js';
 import { retentionProtections } from '../rules/retention.js';
-import { readForgotten, type WorkRecord } from './admission.js';
+import { readForgotten } from './admission.js';
+import { type WorkRecord } from './work-record.js';
 import { recordForgottenMerge } from './forget.js';
 import type { Session } from './store.js';
 

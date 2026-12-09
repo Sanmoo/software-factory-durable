@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
 import type { ListView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { readWork, works } from '../../src/control/durable/admission.js';
+import { readWork, works } from '../../src/control/durable/work-record.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from '../../src/control/durable/budget.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';

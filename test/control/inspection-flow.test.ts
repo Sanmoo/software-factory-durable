@@ -276,7 +276,7 @@ test('show carries the correlated chain: identities, executions, phase/next step
 test('AC1 a big Work stays inspectable: show is compacted with the paged commands, its Executions paged by cursor', async t => {
   const { work_id, path, root } = await seeded(t);
   const opened = await import('../../src/control/durable/store.js').then(module => module.openStore(path));
-  const { works } = await import('../../src/control/durable/admission.js');
+  const { works } = await import('../../src/control/durable/work-record.js');
   const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context');
   await opened.session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);

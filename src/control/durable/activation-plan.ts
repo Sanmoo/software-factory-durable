@@ -22,7 +22,7 @@ import { interruptionRecoveryPrompt, interruptionResumptionPrompt } from '../rul
 import { stateSummary, type AnsweredQuestion, type SummaryInput } from '../rules/budget-continuation.js';
 import { repairSection, trunkMoveSection } from '../rules/repair.js';
 import type { TrunkMove } from '../rules/base-merge.js';
-import { readWork, type WorkRecord } from './admission.js';
+import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf } from './ticket-comments.js';
 import { readQuestion, readQuestions } from './questions.js';
 import { publicationRemote } from './publication.js';

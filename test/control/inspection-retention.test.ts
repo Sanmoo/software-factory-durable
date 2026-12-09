@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
 import type { AdapterExecutionPorts, LogPageView, UsageView, WorkView } from '../../src/control/types.js';
-import { ticketIndex, works } from '../../src/control/durable/admission.js';
+import { ticketIndex, works } from '../../src/control/durable/work-record.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers } from '../../src/workers/index.js';

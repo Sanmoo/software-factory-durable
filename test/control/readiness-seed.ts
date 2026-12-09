@@ -1,7 +1,7 @@
 // TEST ONLY. Seeds a Work whose verified basis Execution and linked own draft PR are recorded exactly as those flows record them, in a real
 // Pi Durable/SQLite store. The real flows that produce these records are exercised end to end by test/entrypoints/journey-composed.test.ts.
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import type { Session } from '../../src/control/durable/store.js';
 import { basisExecution, readyPublication } from './readiness-fixtures.js';
 

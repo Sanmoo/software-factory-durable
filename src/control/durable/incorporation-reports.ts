@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncorporationSummary } from '../../contracts/index.js';
 import { incorporationReportBody, incorporationReportDestination } from '../rules/incorporation-report.js';
 import type { ExecutionView, IncorporationReport, ReconciliationView } from '../types.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 
 /** Reports kept per Work, most recent last. */
 const kept = 20;

@@ -6,7 +6,8 @@ import type { ControlInput, ControlReceipt, TriageAttempt, TriageInterventionRec
 import { holdsTriageCapacity, isTerminalTriageState } from '../rules/triage.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
-import { readInstallation, requests as acceptedRequests } from './admission.js';
+import { readInstallation } from './admission.js';
+import { requests as acceptedRequests } from './documents.js';
 import type { Session } from './store.js';
 import { readTriageRequest, readTriageRequests, ticketTriageRequests, transitionTriageRequestIn, triageRequests } from './triage-requests.js';
 

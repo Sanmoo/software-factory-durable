@@ -14,7 +14,7 @@ import {
   type ReviewPlan,
 } from '../rules/review.js';
 import { failureLabel, notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
-import { works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
 import { budgetHistory } from './execution.js';
 import { questions } from './questions.js';
 import type { Session } from './store.js';
