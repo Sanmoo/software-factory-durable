@@ -1,5 +1,5 @@
 {
-  "$comment": "Test levels (ADOPTION-PLAN.md S3). The files listed are unit level: they exercise a module through its public interface and reach no runtime I/O, which the Context boundaries cruise enforces (rule unit-performs-io, reported under the Unit tests quality gate). Every other test file is integration level: it drives a context against real processes, filesystems and storage, with only third-party systems (GitHub through the local gh fixture, model providers) doubled.",
+  "$comment": "Test levels (docs/engineering-harness-adoption/plan.md S3). The files listed are unit level: they exercise a module through its public interface and reach no runtime I/O, which the Context boundaries cruise enforces (rule unit-performs-io, reported under the Unit tests quality gate). Every other test file is integration level: it drives a context against real processes, filesystems and storage, with only third-party systems (GitHub through the local gh fixture, model providers) doubled.",
   "schemaVersion": 1,
   "unit": [
     "test/code-repository/publication-facts.test.ts",

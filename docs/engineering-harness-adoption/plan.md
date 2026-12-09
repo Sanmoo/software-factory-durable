@@ -1,8 +1,10 @@
 # Plano de adoção: engineering harness do software-factory-durable
 
+> **Adoção concluída em 2026-12-03 (#237).** Registro histórico: as regras em vigor estão nos Guides ([docs/guides/](../guides/)) e nas políticas de `scripts/test-runner/`.
+
 Status: **aprovado pelo mantenedor em 2026-11-22**, antes de qualquer mudança na aplicação, nos testes ou no tooling. Os registros de cada etapa vêm ao fim.
 Árvore medida: `main` em `fa17c6456b0e` (2026-11-22). Acceptance run de Sanmoo/skills#27, caminho de adoção.
-Respostas confirmadas: `INTERVIEW-ANSWERS.md`, seção _Adoption_. Inventário e medições: `INVENTORY.md`.
+Respostas confirmadas: [interview-answers.md](interview-answers.md), seção _Adoption_. Inventário e medições: [inventory.md](inventory.md).
 
 "Harness" e "gate" pertencem ao domínio da fábrica. Este plano e os Guides que ele escreve dizem **engineering harness** e **quality gate** (ADR). Os nomes das Gate Contracts (Format, Lint…) são nomes próprios.
 
@@ -46,7 +48,7 @@ Todo quality gate está **pendente** na árvore medida. Uma ferramenta existente
 - **Pré-requisito de ambiente**: `TMPDIR` curto (caminhos de socket ≤ 107 bytes); o `/tmp` desta máquina é tmpfs com cota por usuário. Vai para o Guide de testes.
 - **Passo do operador**: instalar as unidades systemd (agora apontando para `main`) e o hook. Sem a instalação nenhum check periódico é adotável, porque a cadência não roda.
 - **Rehearsal**: script executável fora dos dois Entry Points que ensaia os modos numa cópia descartável (dependente pego sem ampliar; config compartilhada amplia; acima do orçamento é inconclusivo e não inicia nada; integral roda um check periódico que a validação por mudança só reporta). A transcrição não é commitada.
-- **Gate Proofs**: um arquivo de provas executável fora dos dois Entry Points; cada prova roda o Entry Point do tier numa cópia descartável com uma só violação, e as regras de atribuição são testadas. Resultados em `GATE-PROOFS.md`.
+- **Gate Proofs**: um arquivo de provas executável fora dos dois Entry Points; cada prova roda o Entry Point do tier numa cópia descartável com uma só violação, e as regras de atribuição são testadas. Resultados em [docs/gate-proofs.md](../gate-proofs.md).
 
 ## S1: modos, quality gates estruturais, Guides
 
@@ -599,7 +601,7 @@ Ao fim de S1–S6, E2E continua bloqueado e Mutation pendente: o engineering har
 - **Mudou**: os dois modos do runner e a política de seleção versionada (`scripts/test-runner/policy.json`, `selection.ts`, `changes.ts`, `architecture.ts`; `ci` é a validação por mudança com teto de 900 s, `full` é a validação integral, que roda todo check e registra o resultado); dependency-cruiser e o checker documental no fast Entry Point; o checker passa a cobrir `GLOSSARY.md`, `docs/guides/`, `docs/adr/`, caminhos entre crases e a regra de comandos; `.dependency-cruiser.cjs` com as exclusões ancoradas na raiz (alvos de terceiros visíveis, não percorridos) e `sdk:*-owner` limitado a `src/`; dependency-cruiser depois do compile; nightly e unidade systemd validando `main`; hook `pre-commit` versionado; `mise.toml` fixando gitleaks; rehearsal (`scripts/test-runner/rehearse-modes.ts`) e arquivo de provas (`scripts/test-runner/gate-proofs.ts`, atribuição testada). Guides: `AGENTS.md` emendado, `CLAUDE.md`, `GLOSSARY.md`, `docs/guides/{architecture,coding-standards,testing-strategy}.md` (o último movido de `docs/agents/testing.md`, com o pré-requisito de `TMPDIR`), ADRs 0001–0002. Portado de #24 (`d15f04a9`, mais a correção do cruise de `35ec2b86`).
 - **Re-medição**: com o filtro ancorado, o cruise vê 762 módulos e 0 violações; nenhum achado novo e nada tolerado.
 - **Regressão**: `test:ci` no branch: a primeira execução ficou vermelha só por `test/entrypoints/journey-composed.test.ts`, que esperou 714 s por `merge-blocked` com a pergunta pendente até esgotar o prazo; sozinho passa em 9,4 s, e a repetição completa passou (2163 testes, 308 s de 900 s). É um travamento intermitente sob carga, não causado por S1 (que não toca `src/` nem esse teste); fica para a investigação de S3, sem quarentena nem retry.
-- **Adotados**: Types, Context boundaries, Dependency rule, Guide pointers — provas (repetidas após o rebase sobre `main`, com `test:ci` verde: 2163 testes, 288 s) em [GATE-PROOFS.md](GATE-PROOFS.md).
+- **Adotados**: Types, Context boundaries, Dependency rule, Guide pointers — provas (repetidas após o rebase sobre `main`, com `test:ci` verde: 2163 testes, 288 s) em [docs/gate-proofs.md](../gate-proofs.md).
 - **Rehearsal dos modos**: 4/4 cenários passaram (dependente pego sem ampliar; config compartilhada amplia; acima do orçamento é inconclusivo e não inicia nada; integral roda os checks periódicos que a validação por mudança só reporta).
 - **Passos do operador pendentes**: instalar as unidades systemd e o hook (`git config core.hooksPath .githooks`). Até lá a validação integral não roda, e nenhum check periódico pode ser adotado.
 - **Decisão do mantenedor (2026-11-22)**: o hook `pre-commit` só é instalado depois de S3. O `core.hooksPath` vale para todo o repositório (todos os worktrees e sessões de agente), e hoje o fast Entry Point roda quase a suíte inteira (171 s de 180 s); em S3 ele passa a rodar só o nível unit.
@@ -611,7 +613,7 @@ Ao fim de S1–S6, E2E continua bloqueado e Mutation pendente: o engineering har
 - **Achados tolerados**: nenhum. Avoided terms: 0 identificadores com `job`, `seat` ou `hotfix`; Vulnerabilities: 0 high/critical.
 - **Observação para o mantenedor**: o código já tinha 3 supressões `eslint-disable-next-line no-restricted-syntax`, cada uma com o seu motivo (`src/sandbox/gondolin-sdk-runtime.ts:23`, `test/sandbox/adapter-diagnostics-fixture.ts:31` e `:53`). São anteriores à adoção e escondem achados da regra de carregamento da arquitetura; não foram tocadas. Decisão pendente: mantê-las como estão ou movê-las para uma política de tolerância do Lint.
 - **Regressão**: `test:ci` verde (2168 testes, 324 s de 900 s).
-- **Adotados**: Lint, Avoided terms, Dependency vulnerabilities; Types, Context boundaries, Dependency rule e Guide pointers provados de novo nesta árvore — [GATE-PROOFS.md](GATE-PROOFS.md).
+- **Adotados**: Lint, Avoided terms, Dependency vulnerabilities; Types, Context boundaries, Dependency rule e Guide pointers provados de novo nesta árvore — [docs/gate-proofs.md](../gate-proofs.md).
 - **Continuam pendentes**: Unit tests, Integration tests (S3); Format (S4); Secrets (S5); Static metrics (S6); Mutation. **Bloqueado**: E2E tests.
 
 ### Emenda aprovada (2026-11-22): supressões do ESLint como achados tolerados do Lint
@@ -627,7 +629,7 @@ Toda diretiva `eslint-disable` esconde um achado do Lint, então cada uma é um 
   - Observação: `test/entrypoints/github-delivery-fixture.ts` tem o mesmo padrão sem lock; nenhuma falha observada, não foi alterado.
 - **Achados tolerados**: nenhum nos níveis de teste; Lint: as 8 supressões da emenda.
 - **Regressão**: `test:ci` verde (2177 testes, 389 s de 900 s), e de novo após o rebase sobre `main` (2188 testes, 333 s); as provas foram repetidas na árvore rebaseada.
-- **Adotados**: Unit tests, Integration tests; todos os quality gates já adotados provados de novo nesta árvore, mais a prova de supressão do Lint — [GATE-PROOFS.md](GATE-PROOFS.md). Rehearsal dos modos: 4/4.
+- **Adotados**: Unit tests, Integration tests; todos os quality gates já adotados provados de novo nesta árvore, mais a prova de supressão do Lint — [docs/gate-proofs.md](../gate-proofs.md). Rehearsal dos modos: 4/4.
 - **Passo do operador agora possível**: instalar o hook, como decidido em S1. Emendado pelo mantenedor em 2026-11-22: por worktree, não para o repositório (`extensions.worktreeConfig` ativo; `git config --worktree core.hooksPath .githooks` em cada worktree que o queira). O `core.hooksPath` do repositório alcançaria o checkout principal, que não tem `node_modules` e onde as sessões de planejamento commitam (o runner recusaria e bloquearia esses commits), e os worktrees de outras sessões, onde cada commit pagaria ~54 s. Os worktrees de etapa desta adoção o instalam.
 - **Continuam pendentes**: Format (S4); Secrets (S5); Static metrics (S6); Mutation. **Bloqueado**: E2E tests. Os checks periódicos dependem de o timer noturno estar instalado.
 
@@ -644,7 +646,7 @@ Toda diretiva `eslint-disable` esconde um achado do Lint, então cada uma é um 
 - **Rehearsal**: o cenário integral alterava um teste acrescentando uma linha em branco final, o que o Format agora rejeita; a alteração passou a ser um comentário final.
 - **Achados tolerados**: nenhum.
 - **Regressão**: `test:ci` verde (2338 testes, 305 s de 900 s), e de novo após o rebase sobre `main` (2338 testes, 314 s). Uma execução anterior, sobre a base antiga, ficou vermelha por cota de `/tmp` (`release-install`) e por carga (prova de Context boundaries acima de 180 s); as duas são ambientais e não se repetiram.
-- **Adotados**: Format; todos os quality gates já adotados provados de novo nesta árvore — [GATE-PROOFS.md](GATE-PROOFS.md). Rehearsal dos modos: 4/4.
+- **Adotados**: Format; todos os quality gates já adotados provados de novo nesta árvore — [docs/gate-proofs.md](../gate-proofs.md). Rehearsal dos modos: 4/4.
 - **Continuam pendentes**: Secrets (S5); Static metrics (S6); Mutation. **Bloqueado**: E2E tests.
 
 ### Emenda aprovada (2026-11-22): 11 achados de Secrets no histórico além dos medidos
@@ -668,7 +670,7 @@ O mantenedor decidiu tolerar os 11, cada um com a sua decisão ao lado da entrad
 - **Atenção**: uma mudança que reescreva a linha do template PEM de `src/sandbox/lambda/transport.ts` (inclusive um reformat) cria um achado novo no commit dela, e esse achado precisa de uma decisão explícita.
 - **Regressão**: `test:ci` verde (2342 testes, 370 s de 900 s). Na primeira execução das provas, Context boundaries, Guide pointers e Format estouraram o teto de 180 s do tier fast por carga da máquina; repetidas sem carga, as três passaram.
 - **Integração**: pelo PR #34, conforme o ADR 0003, que entrou no `main` durante a etapa: o merge é humano, por rebase.
-- **Adotados**: Secrets; todos os quality gates já adotados provados de novo nesta árvore — [GATE-PROOFS.md](GATE-PROOFS.md). Rehearsal dos modos: 4/4.
+- **Adotados**: Secrets; todos os quality gates já adotados provados de novo nesta árvore — [docs/gate-proofs.md](../gate-proofs.md). Rehearsal dos modos: 4/4.
 - **Continuam pendentes**: Static metrics (S6); Mutation. **Bloqueado**: E2E tests.
 
 ### Emenda aprovada (2026-11-22): 64 funções de `src/` corrigidas antes de ligar o Static metrics
@@ -691,7 +693,7 @@ A re-medição do S6 no `main` depois do S5 achou 435 funções acima de 10, con
 - **Regra de aperto**: uma função que baixa de complexidade baixa ou remove a sua entrada na mesma mudança revisada; uma que sobe falha; uma função nova acima de 10 falha.
 - **Regressão**: `test:ci` verde (2348 testes, 314 s de 900 s).
 - **Integração**: pelo PR #39 (ADR 0003).
-- **Adotados**: Static metrics; todos os quality gates já adotados provados de novo nesta árvore — [GATE-PROOFS.md](GATE-PROOFS.md). Rehearsal dos modos: 4/4.
+- **Adotados**: Static metrics; todos os quality gates já adotados provados de novo nesta árvore — [docs/gate-proofs.md](../gate-proofs.md). Rehearsal dos modos: 4/4.
 - **Continuam pendentes**: Mutation. **Bloqueado**: E2E tests. Com isso as etapas S1–S6 do plano terminam, e o engineering harness **não está estabelecido**, como a expectativa de estabelecimento previa.
 
 ### Emenda aprovada (2026-11-30): S7, Mutation sobre `src/control/rules/**`
@@ -727,12 +729,12 @@ Aprovada pelo mantenedor no grilling de #42; a aprovação é o comentário de d
   - `appliesTo` inclui `test/**`: com o último Mutation vermelho, toda mudança que toca um teste, até de integração, fica bloqueada até o tratamento.
 - **Regressão**: `test:ci` verde (2712 testes, 504 s de 900 s).
 - **Integração**: pelo PR #120 (ADR 0003).
-- **Adotados**: Mutation, com a Gate Proof em [GATE-PROOFS.md](GATE-PROOFS.md).
+- **Adotados**: Mutation, com a Gate Proof em [docs/gate-proofs.md](../gate-proofs.md).
 - **Continuam pendentes**: nenhum. **Bloqueado**: E2E tests. O engineering harness continua **não estabelecido** enquanto E2E estiver bloqueado.
 
 ### Emenda aprovada (2026-12-02): E2E tests locais, sobre a composição de produção
 
-Aprovada pelo mantenedor no grilling de #43. A decisão está no [ADR 0006](docs/adr/0006-e2e-tests-local-with-third-party-doubles.md), e a spec da adoção é a própria #43.
+Aprovada pelo mantenedor no grilling de #43. A decisão está no [ADR 0006](../adr/0006-e2e-tests-local-with-third-party-doubles.md), e a spec da adoção é a própria #43.
 
 - **O que mudou**: o gate deixa de esperar assets de guest bootáveis, credenciais de modelo e autorização por execução. O E2E é local: cenários em Gherkin português sobre a composição de produção em processo, com dublês só nos sistemas de terceiros e retornos fixos das LLMs. Só a feature de instalação e diagnóstico roda sobre a release construída.
 - **Estado**: E2E tests passa de bloqueado a pendente. A adoção, com a Gate Proof, vem com #237.
@@ -753,6 +755,6 @@ Esqueleto do quality gate pela spec #43, com os textos e as regras de leitura ap
   - O nível E2E em `docs/guides/testing-strategy.md`, a emenda do ADR 0006 e os termos aprovados no `GLOSSARY.md`.
   - `test/e2e/` entra nas pastas de teste de composição do `.dependency-cruiser.cjs`.
 - **Cadência**: validação por mudança que toque `src/`, `features/` ou `test/e2e/`, e a validação integral. Fora do `npm run test:fast`.
-- **Gate Proof**: trocar a expectativa de um "Então" em `features/entrega.feature`, em [GATE-PROOFS.md](GATE-PROOFS.md).
+- **Gate Proof**: trocar a expectativa de um "Então" em `features/entrega.feature`, em [docs/gate-proofs.md](../gate-proofs.md).
 - **Risco residual**: os do ADR 0006. Além deles, uma mudança só nos fixtures de `test/` que os steps importam de fora de `test/e2e/` não seleciona o check na validação por mudança; a validação integral o roda.
 - **Adotados**: E2E tests. Com ele, todos os quality gates do plano estão adotados e o engineering harness está **estabelecido**.

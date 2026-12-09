@@ -1,5 +1,5 @@
 {
- "$comment": "Tolerance policy of the Lint quality gate: each ESLint suppression directive in the code is a tolerated finding (file, rule, the code it targets). Changed only by a reviewed change approved as ADOPTION-PLAN.md; a run never rewrites it. Read by scripts/test-runner/lint-suppressions.ts.",
+ "$comment": "Tolerance policy of the Lint quality gate: each ESLint suppression directive in the code is a tolerated finding (file, rule, the code it targets). Changed only by a reviewed change approved as docs/engineering-harness-adoption/plan.md; a run never rewrites it. Read by scripts/test-runner/lint-suppressions.ts.",
  "schemaVersion": 1,
  "entries": []
 }
