@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import type { TicketCapture } from './read-ticket.js';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname } from 'node:path';
+import { profileSessionsDirectory } from '../platform/host/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 import type { createRecords } from '../records/index.js';
 import { createHash } from 'node:crypto';
@@ -160,7 +161,7 @@ const harnessReceipt = (profile: ReviewerProfile | ClaudeCodeProfile) =>
 /** Critical protected evidence, never admission or proof of group/FD isolation. */
 export async function startWorker(profile: ReviewerProfile | ClaudeCodeProfile, records: Awaited<ReturnType<typeof createRecords>>, invocation: Invocation) {
   if (!profileValid(profile)) throw new Error('WORKER_PROFILE_INVALID');
-  for (const path of [profile.directory, join(profile.directory, 'sessions')]) {
+  for (const path of [profile.directory, profileSessionsDirectory(profile.directory)]) {
     const info = await lstat(path);
     if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077) throw new Error('WORKER_PROFILE_NOT_PRIVATE');
   }

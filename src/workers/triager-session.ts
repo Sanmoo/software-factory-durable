@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { profileSessionsDirectory } from '../platform/host/index.js';
 import { fileURLToPath } from 'node:url';
 import {
   createAgentSession,
@@ -174,7 +175,7 @@ type Conversation = { concluded: boolean; interrupted: boolean; abort(): void };
 /** A new SDK session over the attempt's temporary directory, with exactly the Triager tools; refused when it is not the profile's model. */
 async function openSession(options: TriagerSessionOptions, runtime: ModelRuntime, tools: ToolDefinition[], qualification: Qualification) {
   const { profile } = options;
-  const manager = SessionManager.create(options.shell.temporary, join(profile.directory, 'sessions'));
+  const manager = SessionManager.create(options.shell.temporary, profileSessionsDirectory(profile.directory));
   const { session } = await createAgentSession({
     cwd: options.shell.temporary,
     agentDir: profile.directory,

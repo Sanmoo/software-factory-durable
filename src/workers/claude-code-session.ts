@@ -17,7 +17,7 @@ import { formatSkillsForPrompt } from '#factory-pi-core/skills.js';
 import { createSyntheticSourceInfo } from '#factory-pi-core/source-info.js';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
 import { claudeCodeProfileId, defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
-import { claudeCodeUsageFile } from '../platform/host/index.js';
+import { profileSessionsDirectory, profileUsageRecord } from '../platform/host/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
@@ -147,7 +147,7 @@ async function nativeSessionFile(config: string, sessionId: string | undefined) 
 async function continuedCopy(profile: ClaudeCodeProfile, invocation: Invocation) {
   const copy = invocation.continuedSession;
   if (!copy) return undefined;
-  await verifyContinuedCopy(join(profile.directory, 'sessions'), copy);
+  await verifyContinuedCopy(profileSessionsDirectory(profile.directory), copy);
   if (basename(copy.file) !== `${copy.sessionId}.jsonl`) throw new Error('WORKER_SESSION_INVALID');
   return copy;
 }
@@ -161,7 +161,7 @@ function reviewerSession(profile: ClaudeCodeProfile, invocation: Invocation): { 
   if (!requested) return { mode: { mode: 'new', from: null, code: null } };
   if (requested.mode === 'replaced') return { mode: { ...requested } };
   const sessionId = basename(requested.file, '.jsonl');
-  if (dirname(requested.file) !== join(profile.directory, 'sessions') || !/^[A-Za-z0-9-]{1,128}\.jsonl$/.test(basename(requested.file)))
+  if (dirname(requested.file) !== profileSessionsDirectory(profile.directory) || !/^[A-Za-z0-9-]{1,128}\.jsonl$/.test(basename(requested.file)))
     return { mode: { mode: 'replaced', from: requested.from, code: 'SESSION_OPEN_FAILED' } };
   return { copy: { file: requested.file, sessionId }, mode: { mode: 'continued', from: requested.from, code: null } };
 }
@@ -186,7 +186,7 @@ export async function preservedSession(
   if (continued) return sessionId === continued.sessionId ? continued.file : null;
   const native = await nativeSessionFile(config, sessionId);
   if (!native) return null;
-  const file = join(profileDirectory, 'sessions', `${sessionId}.jsonl`);
+  const file = join(profileSessionsDirectory(profileDirectory), `${sessionId}.jsonl`);
   await copyFile(native, file, constants.COPYFILE_EXCL);
   return file;
 }
@@ -472,7 +472,7 @@ export function sessionBudget(limits: QualificationLimits, close: () => void) {
  * runs no inference (the prompt is appended without it) and carries what a continued session cost before: only later turns are priced.
  */
 export function usageRecord(profileDirectory: string) {
-  const file = join(profileDirectory, claudeCodeUsageFile);
+  const file = profileUsageRecord(profileDirectory);
   mkdirSync(dirname(file), { mode: 0o700 });
   const fd = openSync(file, 'ax', 0o600);
   const write = (line: ClaudeCodeUsageLine) => appendFileSync(fd, `${JSON.stringify(line)}\n`);

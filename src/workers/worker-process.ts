@@ -1,12 +1,12 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { present } from './optional-field.js';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { connect, protocolVersion } from '../protocol/index.js';
 import { createRecords } from '../records/index.js';
 import type { ReadResult, ToolContext, ToolProjection } from '../sandbox/index.js';
 import { startWorker } from './worker-start.js';
-import { createQuestionSender, createSecretPublisher, deliverSchema, workerBootstrapSchema } from '../platform/host/index.js';
+import { createQuestionSender, createSecretPublisher, deliverSchema, profileSessionsDirectory, workerBootstrapSchema } from '../platform/host/index.js';
 import { containsSecret } from './secret-scan.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 
@@ -184,7 +184,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
   ) {
     throw new Error('WORKER_ENVIRONMENT_INVALID');
   }
-  for (const directory of [bootstrap.recordsRoot, bootstrap.profile.directory, join(bootstrap.profile.directory, 'sessions'), temporary, cache]) {
+  for (const directory of [bootstrap.recordsRoot, bootstrap.profile.directory, profileSessionsDirectory(bootstrap.profile.directory), temporary, cache]) {
     await privateDirectory(directory);
   }
   if (!isAbsolute(bootstrap.endpoint)) throw new Error('WORKER_BOOTSTRAP_INVALID');

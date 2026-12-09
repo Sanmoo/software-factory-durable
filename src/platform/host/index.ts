@@ -16,32 +16,40 @@ export {
 } from './worker-secret-ipc.js';
 // Ticket 59: the launch's session request budget and the Execution end of an owner-closed secret channel.
 export { secretChannelEndCode, sessionRequestBudget } from './worker-launch.js';
-// Same fixed child channel: one ask_user notification per Builder activation and its Control ACK.
-// Ticket 11: confined Host reads of preserved Builder sessions (runtime tree, never guest paths).
+// Confined Host reads of preserved Builder sessions (runtime tree, never guest paths).
 export {
-  claudeCodeUsageFile,
   copyPreservedSession,
   launchToolNames,
   observePreservedSession,
   readConfinedFile,
   readPreservedSession,
   readSessionFile,
-  recordWorkerLaunch,
   sessionNeverWritten,
-  sessionRefOfInvocation,
   sessionRefSchema,
-  usageRefOfInvocation,
-  usageRefOfSession,
   sessionFileLimits,
   type HostSessionRef,
-  type WorkerLaunchRecord,
 } from './worker-session-file.js';
+// The one owner of the layout of a boot's runtime tree: its sessions, an invocation's session or usage record, a session read to preserve.
+export {
+  agentProfileDirectory,
+  bootSessions,
+  invocationSession,
+  invocationUsageRecord,
+  profileSessionsDirectory,
+  profileUsageRecord,
+  readSessionToPreserve,
+  readSessionUsageRecord,
+  recordWorkerLaunch,
+  workerRuntimeDirectory,
+  type WorkerLaunchRecord,
+} from './boot-runtime-tree.js';
+// Same fixed child channel: one ask_user notification per Builder activation and its Control ACK.
 export { createQuestionSender, serveQuestionRelay, workerQuestionSchema, type WorkerQuestionRequest, type QuestionRelayAck } from './worker-question-ipc.js';
 import { constants, statfs, stat, lstat, realpath, open, readdir, readFile } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { Socket } from 'node:net';
-export { launchWorker, prepareReviewerContinuation, workerOwnerEndpoint, workerRuntimeDirectory, unitState, type HostedWorkerBoot } from './worker-launch.js';
+export { launchWorker, prepareReviewerContinuation, workerOwnerEndpoint, unitState, type HostedWorkerBoot } from './worker-launch.js';
 
 /** A refused installation path, with the relative path that caused it (diagnosable; never repaired). */
 export class InstallationPathError extends Error {

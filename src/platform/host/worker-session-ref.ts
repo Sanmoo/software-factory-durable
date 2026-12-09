@@ -5,22 +5,26 @@ import { harnesses, sessionFormats } from '../../contracts/index.js';
 export const sessionFileLimits = Object.freeze({ maxBytes: 64 * 1024 * 1024 });
 const segment = /^[A-Za-z0-9_-]{1,128}$/;
 export const fileName = /^[A-Za-z0-9._-]{1,200}\.jsonl$/;
+/** A worker's directory in a boot's runtime tree, the rule every recorded session `ref` was written under. */
+export const agentDirectoryName = /^w-[A-Za-z0-9]{1,64}$/;
+/** A session `ref` (`r/<boot>/w-<id>/profile/sessions/<file>.jsonl`, relative to the installation root) split into its parts, or null. */
+export function sessionRefParts(ref: string): { boot: string; agent: string; file: string } | null {
+  const parts = ref.split('/');
+  return parts.length === 6 &&
+    parts[0] === 'r' &&
+    segment.test(parts[1]!) &&
+    agentDirectoryName.test(parts[2]!) &&
+    parts[3] === 'profile' &&
+    parts[4] === 'sessions' &&
+    fileName.test(parts[5]!)
+    ? { boot: parts[1]!, agent: parts[2]!, file: parts[5]! }
+    : null;
+}
 export const sessionRefSchema = z.strictObject({
   ref: z
     .string()
     .max(1024)
-    .refine(value => {
-      const parts = value.split('/');
-      return (
-        parts.length === 6 &&
-        parts[0] === 'r' &&
-        segment.test(parts[1]!) &&
-        /^w-[A-Za-z0-9]{1,64}$/.test(parts[2]!) &&
-        parts[3] === 'profile' &&
-        parts[4] === 'sessions' &&
-        fileName.test(parts[5]!)
-      );
-    }),
+    .refine(value => sessionRefParts(value) !== null),
   sessionId: z.string().regex(/^[A-Za-z0-9-]{1,128}$/),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   bytes: z.number().int().positive().max(sessionFileLimits.maxBytes),

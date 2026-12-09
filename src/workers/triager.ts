@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { connect, listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js';
 import { loadSkillPack, skillPacks, triagerActivationPrompt, type SkillPackId, type TriagerActivation } from './skill-pack.js';
-import { mcpSourcesSchema } from '../platform/host/index.js';
+import { agentProfileDirectory, mcpSourcesSchema, profileSessionsDirectory } from '../platform/host/index.js';
 import { activeMcpSources, type McpRegistration } from './mcp-selection.js';
 import type { TriagerHost } from './triager-tools.js';
 import type { ClaudeCodeProfile, ReviewerProfile } from './worker-start.js';
@@ -92,9 +92,10 @@ export function createTriager(configuration: TriagerConfiguration) {
       const prompt = await triagerActivationPrompt(pack, request.activation);
       const mcp = configuration.mcp?.active.length ? activeMcpSources(configuration.root, configuration.mcp) : undefined;
       const directory = triagerAttemptDirectory(configuration.root, request.attempt);
-      for (const path of [join(configuration.root, 'triage'), join(configuration.root, 'triage', 'a'), directory, join(directory, 'profile', 'sessions')])
+      const profile = agentProfileDirectory(directory);
+      for (const path of [join(configuration.root, 'triage'), join(configuration.root, 'triage', 'a'), directory, profileSessionsDirectory(profile)])
         await privateDirectory(path);
-      await chmod(join(directory, 'profile'), 0o700);
+      await chmod(profile, 0o700);
       const endpoint = join(directory, 't.sock');
       let settle!: (completion: TriagerCompletion) => void;
       const completed = new Promise<TriagerCompletion>(resolve => (settle = resolve));
@@ -130,7 +131,7 @@ export function createTriager(configuration: TriagerConfiguration) {
           endpoint,
           factoryRoot: configuration.root,
           prompt,
-          profile: { ...configuration.profile, directory: join(directory, 'profile') },
+          profile: { ...configuration.profile, directory: profile },
           // Where the agent finds each server and its token FILE: the token itself is read by the agent, never copied here.
           ...(mcp ? { mcp } : {}),
         }),
