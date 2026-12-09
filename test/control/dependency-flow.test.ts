@@ -365,9 +365,14 @@ test('with stackedPullRequests on, the access diagnosis warns where GitHub offer
  * Admits #1 (blocked by #2) and #2, records #2's Work with its own published pull request #7, as its flows would, and lets the readiness
  * desk take it out of draft: #2 is then ready for human review.
  */
-async function withReadyBase(t: { after(fn: () => Promise<void>): void }, remote: Remote, configured: typeof scope & { stackedPullRequests?: boolean }) {
+async function withReadyBase(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  configured: typeof scope & { stackedPullRequests?: boolean },
+  execution?: AdapterExecutionPorts,
+) {
   remote.pullRequests = { 7: observedPull() };
-  const h = await harness(t, remote, configured);
+  const h = await harness(t, remote, configured, execution);
   await (await h.start()).time.sleeping();
   const base = (await h.byNumber())[2]!.work_id;
   const unpublished = (await h.byNumber())[1]!.dependencies.latest!.notStacked;
@@ -2095,6 +2100,115 @@ test("after its Base's merge without GitHub's rebase, the free Repair onto the t
     );
     assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.headSha, work.questions, work.impediments], ['main', trunkHead, [], []], label);
     assert.equal(work.checks?.latest.conflict, 'none', `${label}: no conflict left`);
+    await h.stop();
+  }
+});
+
+const baseBranch = 'factory/3-abcdef12';
+/**
+ * #1 stacked over #2's open pull request #7, ready for human review, whose branch `baseBranch` is not on `origin` (no ref in the double):
+ * every dispatch of #1 reads the Base's branch absent. `meanwhile` changes GitHub before #1 is first dispatched.
+ */
+async function overAbsentBase(t: { after(fn: () => Promise<void>): void }, meanwhile: (remote: Remote) => void = () => {}) {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)], ownMerges: { mergedAt: {} } };
+  const doubles = executionDoubles(remote, []);
+  const configured = { ...scope, stackedPullRequests: true };
+  remote.refs = { [baseBranch]: 'c'.repeat(40) };
+  // The Base's branch is there while #1 stacks; nothing dispatches #1 before the readiness desk took #2 out of draft.
+  const { h, base } = await withReadyBase(t, remote, configured, doubles.ports);
+  await h.stop();
+  // Control's record of the Base's own branch, which its pull request's head must match for its merge to deliver it.
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => void ((await tx.doc(works, base, null)).work!.branch = baseBranch), BACKGROUND_CONTEXT);
+  await opened.close();
+  delete remote.refs[baseBranch];
+  meanwhile(remote);
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 4; round++) await h.cycle();
+  const id = (await h.byNumber())[1]!.work_id;
+  const show = async () => ((await h.control().inspect({ kind: 'show', work_id: id })) as Extract<ShowView, { kind: 'work' }>).work;
+  return { h, remote, show, calls: doubles.calls };
+}
+const prepared = (work: WorkView) => work.history.filter(item => item.event === 'execution-prepared').length;
+const reservations = (work: WorkView) => work.history.filter(item => item.event === 'execution-reserved').length;
+const startsOver = (work: WorkView) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].map(item => item.request.base);
+
+const noticesOn = (remote: Remote) => (remote.comments?.[1] ?? []).filter(item => item.body.includes('Software Factory notice')).map(item => item.body);
+const settled = (work: WorkView) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].map(item => item.charge?.state ?? 'none');
+
+test("a Stacked Work whose Base's branch is gone without the Base's merge is blocked for the developer, told once, and never reserved meanwhile", async t => {
+  const { h, remote, show } = await overAbsentBase(t);
+  const work = await show();
+  assert.deepEqual(
+    work.impediments.map(item => [item.code, item.owner]),
+    [['ORIGIN_BASE_ABSENT', 'developer']],
+  );
+  assert.match(work.impediments[0]!.nextStep, new RegExp(baseBranch));
+  const reserved = reservations(work);
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const later = await show();
+  assert.equal(reservations(later), reserved, 'not reserved again while the block lasts');
+  assert.ok(!settled(later).includes('consumed'), 'no budget reservation is consumed');
+  const notices = noticesOn(remote);
+  assert.equal(notices.length, 1, 'one Notice on the Ticket');
+  for (const text of [baseBranch, '#2', 'Dependency', 'as completed', 'ready-for-agent', 'push'])
+    assert.ok(notices[0]!.includes(text), `the Notice names ${text}`);
+});
+
+test("the block of a deleted Base's branch lifts by itself once the branch is back, and the Work keeps starting over it", async t => {
+  const { h, remote, show } = await overAbsentBase(t);
+  const blocked = await show();
+  assert.deepEqual(
+    blocked.impediments.map(item => item.code),
+    ['ORIGIN_BASE_ABSENT'],
+  );
+  remote.refs![baseBranch] = 'c'.repeat(40);
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const work = await show();
+  assert.ok(!work.impediments.some(item => item.code === 'ORIGIN_BASE_ABSENT'));
+  assert.equal(work.baseAbsent, null);
+  assert.equal(startsOver(work).at(-1), baseBranch);
+  assert.ok(prepared(work) > prepared(blocked), 'an Execution starts again');
+});
+
+test('removing the Dependency on the Base whose branch is gone lifts the block: the Work starts over the trunk', async t => {
+  const { h, remote, show } = await overAbsentBase(t);
+  const blocked = await show();
+  assert.deepEqual(
+    blocked.impediments.map(item => item.code),
+    ['ORIGIN_BASE_ABSENT'],
+  );
+  remote.issues[0]!.blockedBy = [];
+  for (let round = 0; round < 4; round++) await h.cycle();
+  const work = await show();
+  assert.ok(!work.impediments.some(item => item.code === 'ORIGIN_BASE_ABSENT'));
+  assert.equal(startsOver(work).at(-1), 'main');
+  assert.ok(prepared(work) > prepared(blocked), 'an Execution starts over the trunk');
+});
+
+test('a Base merged on GitHub (whatever its method) and its branch deleted: the Stacked Work starts over the trunk, without block nor Notice', async t => {
+  const { h, remote, show } = await overAbsentBase(t, remote => {
+    const observed = remote.pullRequests![7]! as Extract<PullRequestObservation, { kind: 'observed' }>;
+    observed.pullRequest = { ...observed.pullRequest, state: 'closed', merged: true, mergeCommitSha: mergeCommit };
+    if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, state: 'closed', merged: true };
+    remote.ownMerges!.mergedAt[7] = new Date().toISOString();
+  });
+  for (let round = 0; round < 4 && startsOver(await show()).at(-1) !== 'main'; round++) await h.cycle();
+  const work = await show();
+  assert.ok(!work.impediments.some(item => item.code === 'ORIGIN_BASE_ABSENT'));
+  assert.equal(startsOver(work).at(-1), 'main');
+  assert.deepEqual(noticesOn(remote), []);
+});
+
+test("a read of origin or of the Base's pull request that does not conclude releases the Execution before its start, without a block", async t => {
+  for (const [label, meanwhile] of [
+    ['ORIGIN_BASE_NOT_READ', (remote: Remote) => void (remote.refs![baseBranch] = 'unknown')],
+    ["the Base's pull request unread", (remote: Remote) => (remote.ownMerges!.unavailable = [7])],
+  ] as const) {
+    const { h, show } = await overAbsentBase(t, meanwhile);
+    const work = await show();
+    assert.deepEqual(work.impediments, [], label);
+    assert.ok(work.history.filter(item => item.event === 'execution-released').length > 1, `${label}: tried again on each pass`);
     await h.stop();
   }
 });

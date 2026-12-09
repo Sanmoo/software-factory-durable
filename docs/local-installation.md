@@ -974,6 +974,13 @@ uma pessoa a desfez, o Trabalho para do mesmo jeito até alguém refazer a stack
 join recusado por uma stack arrumada por uma pessoa (topo com PR de pessoa, Base fora da stack, PR em outra stack)
 também para o Trabalho até a stack ser arrumada. Em todas essas paradas, tirar a label de admissão cancela o Trabalho.
 Um Trabalho de Card do Jira para do mesmo jeito: o Aviso sai como comentário no Card, e tirar a label do Card o cancela.
+Quando a branch da Base de um Trabalho empilhado some de `origin`, a fábrica lê o PR da Base antes da Execução. Com o
+PR mergeado no GitHub (merge, squash ou rebase), a entrega da Base tira o Trabalho da pilha e ele começa sobre o tronco.
+Sem merge, a Execução é solta sem consumir orçamento e o Trabalho recebe o Bloqueio `ORIGIN_BASE_ABSENT` do
+desenvolvedor, com um Aviso no Ticket que nomeia a branch e as saídas: trocar a Dependency para outra Base, removê-la ou
+fechar o Ticket da Base como concluído (o Trabalho começa sobre o tronco), tirar a label de admissão ou recriar a
+branch. A cada passada a fábrica relê a branch: o Bloqueio sai quando ela volta ou quando o Trabalho passa a começar
+sobre outra branch. Uma leitura de `origin` ou do PR da Base que não conclui só solta a Execução, sem Bloqueio.
 Sem `--authenticated`, o doctor conserva o comportamento offline acima.
 
 Esse caminho lê a chave protegida e emite concessões somente no controlador;

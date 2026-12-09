@@ -199,8 +199,11 @@ export type Remote = {
   stacks?: Record<string, 'unsupported' | Unavailable>;
   /** the native stacks `joinStack` built, bottom to top. */
   nativeStacks?: number[][];
-  /** `readOwnMerge` reads `pullRequests` (absent: the double has no delivery read); `mergedAt` per merged pull request number. */
-  ownMerges?: { mergedAt: Record<number, string> };
+  /**
+   * `readOwnMerge` reads `pullRequests` (absent: the double has no delivery read); `mergedAt` per merged pull request number; `unavailable`:
+   * the pull requests whose read does not conclude.
+   */
+  ownMerges?: { mergedAt: Record<number, string>; unavailable?: number[] };
   /** what `readBaseMerge` observes per pull request number (absent: unavailable GITHUB_NOT_FOUND_OR_HIDDEN). */
   baseMerges?: Record<number, { events: string[]; before: PatchRead; after: PatchRead }>;
 };
@@ -1166,7 +1169,7 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
 function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
   const found = remote.pullRequests?.[number];
   const at = new Date().toISOString();
-  if (found?.kind !== 'observed')
+  if (found?.kind !== 'observed' || remote.ownMerges?.unavailable?.includes(number))
     return { kind: 'unavailable', source: 'github-rest', observedAt: at, code: 'GITHUB_NOT_FOUND_OR_HIDDEN', nextStep: 'synthetic' };
   const pull = found.pullRequest;
   const mergedAt = remote.ownMerges?.mergedAt[number] ?? null;

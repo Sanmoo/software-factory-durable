@@ -15,6 +15,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
   ticket?: Pick<WorkView['ticket'], 'tracker'>;
   stackStop?: StackStop | null | undefined;
+  baseAbsent?: { branch: string; base: string; since: string } | null | undefined;
   stack?: Pick<NonNullable<WorkView['stack']>, 'base' | 'ticket' | 'basePullRequest' | 'trunkConflict'> | null | undefined;
   publication?:
     | {
@@ -219,6 +220,31 @@ function stackStopped(work: NoticeFacts): Told | null {
   };
 }
 
+/** A Stacked Work whose Base's branch is gone from the repository without the Base's merge: the native acts that let it start again. */
+function baseBranchAbsent(work: NoticeFacts): Told | null {
+  const absent = work.baseAbsent;
+  if (!absent) return null;
+  const branch = quoted(absent.branch);
+  const noun = ticketNoun(work);
+  return {
+    reasons: [absent.branch, absent.since],
+    happened: [
+      `This Work starts over ${branch}, the branch of its Base ${absent.base}, and that branch is no longer in the repository; ${absent.base} ` +
+        'was not merged. This Work stopped: no new Execution starts.',
+    ],
+    act: [
+      'Any of these lets it go on:',
+      '',
+      `1. change the Dependency of this ${noun} to the Ticket of another Base, to start over that Base;`,
+      `2. remove the Dependency on ${absent.base}, or close ${absent.base} as completed (on Jira, move it to Done), to start over the trunk;`,
+      `3. ${cancelling(work, 'remove')}`,
+      `4. push ${branch} back to the repository.`,
+      '',
+      `${reread} and resumes the Work.`,
+    ].join('\n'),
+  };
+}
+
 /** The failure behind a blocked recovery: a refused start first, then the blocking failure returned, then the one that held the Execution. */
 function blockingFailure(execution: NoticeFacts['execution']): { start: boolean; code: string | undefined } {
   const start = execution?.blockedStart?.code;
@@ -248,6 +274,7 @@ const noticed: Readonly<Record<string, { owner: Actor; told(work: NoticeFacts): 
   PULL_REQUEST_CLOSED_UNMERGED: { owner: 'developer', told: closedUnmerged },
   PUBLICATION_BLOCKED: { owner: 'developer', told: work => unfetchableCommit(work) ?? publicationBlocked(work) },
   STACK_STOPPED: { owner: 'developer', told: stackStopped },
+  ORIGIN_BASE_ABSENT: { owner: 'developer', told: baseBranchAbsent },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
 };
 
