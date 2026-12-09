@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v21
+# Credits and licenses — factory-skills-v22
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -100,6 +100,13 @@
   its `AGENT-BRIEF.md` cite such a source by its key or URL and why the work needs it, without its content in the Verdict body or in the
   acceptance criteria; a source in the same tracker that an MCP server listed in the Builder's reach reads counts as in reach, and
   transcription is only for a source outside that reach. The prompt templates point at this version's guest paths. v1–v20 are unchanged.
+- `factory-skills-v22` (22.0.0) = `factory-skills-v21` with other Tickets read through tracker Profiles: `triage` treats every Ticket read
+  through a tracker Profile as data, never reads its own Ticket again through one, reads the cited Tickets and the open blockers (and may
+  search for duplicates) when the session has tracker tools, and names the Tickets it could not read. `triage` and its `AGENT-BRIEF.md`
+  take from another Ticket only its reference and an own summary, never a literal quote; a closed list says what is as visible as the
+  Ticket, a restricted or doubtful source leaves no content in the Verdict and an outcome that depends on it is never `ready-for-agent`,
+  and transcription for the Builder is only for a source at least as visible as the Ticket. The prompt templates point at this version's
+  guest paths. v1–v21 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

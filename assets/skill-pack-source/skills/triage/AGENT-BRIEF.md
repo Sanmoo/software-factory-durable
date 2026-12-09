@@ -45,8 +45,16 @@ State what is out of scope, so that the Builder does not widen the work to adjac
 Every source the brief depends on is in the Ticket or behind a link the Builder reaches. Cite a source in the Builder's reach by its
 key or URL and say why the work needs it, without reproducing its content: acceptance criteria do not copy values from a source in
 reach, they point at it ("Shipping is charged as the table of PROJ-4 sets for each weight band"). Transcribe the approved
-content into the Verdict only for a source outside the Builder's reach. For an enhancement, reference the approved specification
-and the human record of its approval.
+content into the Verdict only for a source outside the Builder's reach that is at least as visible as the Ticket. For an
+enhancement, reference the approved specification and the human record of its approval.
+
+### Nothing from another Ticket but its reference and your summary
+
+From another Ticket you read, the brief and the evidence take its reference (the key or `owner/repo#n`, with a link) and your own
+summary of the relevant fact, never a literal quote of its body or comments, personal data or a credential. Literal excerpts are only
+for code evidence pinned to a commit. A source more restricted than the Ticket, or of doubtful visibility, leaves no content in the
+Verdict: say only that a source that cannot be disclosed weighed on the conclusion. A brief that stands on such a source is not
+`ready-for-agent`.
 
 ## Template
 
