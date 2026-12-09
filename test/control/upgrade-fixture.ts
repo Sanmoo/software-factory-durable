@@ -221,7 +221,7 @@ export function storedBytesExceptInstallation(path: string, except: readonly str
   }
 }
 
-/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 7 add their storage identity and lifecycle. */
+/** The installation document as an older format writes it: format 1 keeps only pause/history; formats 2 to 8 add their storage identity and lifecycle. */
 function olderInstallation(value: JsonObject, format: OlderFormat): JsonObject {
   if (format === 1) return { paused: value.paused, history: value.history } as JsonObject;
   const storage = value.storage as JsonObject | undefined;
@@ -262,7 +262,7 @@ const withPrincipals = (value: JsonObject): JsonObject => {
   const principals = (access as JsonObject[]).map(() => dependencyPrincipal);
   return { ...value, work: { ...work, dependencies: { ...dependencies, latest: { ...rest, principals } } } } as JsonObject;
 };
-type OlderFormat = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+type OlderFormat = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 /**
  * Before format 3 there is no Jira comment record, where the short references of Questions (`Q-17`) are numbered: a GitHub Question
  * written then has none.
@@ -278,19 +278,19 @@ function beforeJira<T extends { kind: string; value: JsonObject }>(documents: T[
       return { ...item, value: { ...item.value, question: rest } };
     });
 }
-/** The version of a Work in each format before 8: 3 in format 7, 2 in format 6, 1 before. */
-const workVersion = (format: OlderFormat) => (format === 7 ? 3 : format === 6 ? 2 : 1);
+/** The version of a Work in each format before 9: 4 in format 8, 3 in format 7, 2 in format 6, 1 before. */
+const workVersion = (format: OlderFormat) => (format === 8 ? 4 : format === 7 ? 3 : format === 6 ? 2 : 1);
 /**
- * Before format 8 a Question is version 1 (its value is a valid version-1 one); before format 7 a Work records GitHub's principals; format 7
- * stores a Work as version 3, format 6 as version 2, and before format 6 a Work is version 1 (its value is then a valid version-1 one).
- * Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together.
+ * Before format 8 a Question is version 1 (its value is a valid version-1 one); before format 7 a Work records GitHub's principals; format 8
+ * stores a Work as version 4, format 7 as version 3, format 6 as version 2, and before format 6 a Work is version 1 (its value is then a valid
+ * version-1 one). Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together.
  */
 function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[], format: OlderFormat) {
-  const work = (value: JsonObject) => (format === 7 ? value : withPrincipals(format < 5 ? olderWork(value) : value));
+  const work = (value: JsonObject) => (format >= 7 ? value : withPrincipals(format < 5 ? olderWork(value) : value));
   const older = beforeJira(documents, format).map(item =>
     item.kind === 'factory.work'
       ? { ...item, version: workVersion(format), value: work(item.value) }
-      : item.kind === 'factory.question'
+      : item.kind === 'factory.question' && format < 8
         ? { ...item, version: 1 }
         : item,
   );
@@ -300,7 +300,7 @@ function olderDocuments(documents: { kind: string; key?: string; value: JsonObje
 }
 
 /**
- * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 7), through the public Pi Durable API with the
+ * Copies `source` (any format) into a NEW storage at `target` as an OLDER format (1 to 8), through the public Pi Durable API with the
  * definitions of that format (every kind except the installation is v1 in formats 1 to 4; format 5 differs only by its Slots records). `extra` adds documents of the given kind/version
  * (used to build incompatible storages); `patch` rewrites the value of a copied kind (e.g. a forgotten Work in the Ticket index). Test fixture only.
  */
@@ -369,6 +369,9 @@ export const writeFormatThree = (source: string, target: string, options: Parame
 /** `source` re-expressed as a format-4 storage (the format of every release that knows Triage and a single Sandbox adapter). */
 export const writeFormatFour = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
   writeOlderFormat(4, source, target, options);
+/** `source` re-expressed as a format-8 storage (the format of every release before the conversation seam). */
+export const writeFormatEight = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
+  writeOlderFormat(8, source, target, options);
 /** `source` re-expressed as a format-7 storage (the format of every release that asks a Question about a divergence). */
 export const writeFormatSeven = (source: string, target: string, options: Parameters<typeof writeOlderFormat>[3] = {}) =>
   writeOlderFormat(7, source, target, options);

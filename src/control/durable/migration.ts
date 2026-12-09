@@ -41,10 +41,10 @@ const applied = (inspection: StorageInspection, upgradeId: string) =>
 
 const intoSlotsPerAdapter = (path: readonly { id: string }[]) => path.some(step => step.id === 'factory-storage-4-to-5');
 /**
- * Format 6 holds no Work of version 1, format 7 none of version 2 and format 8 none of version 3 nor any Question of version 1: a path into
- * any of them reads each one in its commit, which stores it converted.
+ * Format 6 holds no Work of version 1, format 7 none of version 2, format 8 none of version 3 nor any Question of version 1, and format 9
+ * no Work of version 4: a path into any of them reads each one in its commit, which stores it converted.
  */
-const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7', 'factory-storage-7-to-8']);
+const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7', 'factory-storage-7-to-8', 'factory-storage-8-to-9']);
 const worksToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
   path.some(step => rewritesWorks.has(step.id)) ? storedKeys(storagePath, 'factory.work') : Promise.resolve([]);
 const intoQuestionsTwo = (path: readonly { id: string }[]) => path.some(step => step.id === divergenceMigration);

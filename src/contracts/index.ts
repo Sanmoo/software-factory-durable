@@ -482,9 +482,10 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 // Format 6 (installation v6, `factory.work` v2): every Work's Dependency evaluation is in the record of the neutral observation.
 // Format 7 (installation v7, `factory.work` v3): a Dependency evaluation's access evidence is the adapter's neutral text, no GitHub principal.
 // Format 8 (installation v8, `factory.work` v4, `factory.question` v2): no divergence waits for a Question; none is asked any more.
+// Format 9 (installation v9, `factory.work` v5): the comments the conversation seam publishes keep their publication in its states.
 export const controlStorageCompatibility = Object.freeze({
-  format: 8,
-  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6, 7]),
+  format: 9,
+  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]),
   migrations: Object.freeze([
     'factory-storage-1-to-2',
     'factory-storage-2-to-3',
@@ -493,12 +494,14 @@ export const controlStorageCompatibility = Object.freeze({
     'factory-storage-5-to-6',
     'factory-storage-6-to-7',
     'factory-storage-7-to-8',
+    'factory-storage-8-to-9',
   ]),
   documents: Object.freeze({
-    'factory.installation': 8,
+    'factory.installation': 9,
     'factory.request': 1,
     'factory.ticket-index': 1,
-    'factory.work': 4,
+    // Format 9: the Claim's publication in the conversation seam's states.
+    'factory.work': 5,
     // One record per Sandbox adapter, keyed by the adapter's name (format 5).
     'factory.slots': 2,
     // Format 8: no divergence Question is open.
