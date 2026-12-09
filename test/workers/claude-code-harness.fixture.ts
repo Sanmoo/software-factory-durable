@@ -108,7 +108,7 @@ mock.module('@anthropic-ai/claude-agent-sdk', {
   },
 });
 // Loaded only now, so that its import of the Agent SDK is the double.
-const { executeSession } = await import('../../src/workers/claude-code-session.js');
+const { claudeCodeSessions } = await import('../../src/workers/harness/sessions.js');
 const { startWorker } = await import('../../src/workers/worker-start.js');
 const { runTriagerAgent } = await import('../../src/workers/triager.js');
 
@@ -219,7 +219,12 @@ async function inProcess(
   const ticket = policies.ticket === undefined ? undefined : await recordTicketDocument(f.records, started.context, policies.ticket);
   const invocation = { ...started, ...(ticket && { ticket }), signal: policies.signal ?? new AbortController().signal };
   const receipt = await startWorker(profile, f.records, invocation);
-  const oauth = { acknowledgeSecrets: async () => {}, registerSecret: (value: string) => f.records.registerSecret(value), publicInputIsSafe: () => true };
+  const oauth = {
+    factoryRoot: f.root,
+    acknowledgeSecrets: async () => {},
+    registerSecret: (value: string) => f.records.registerSecret(value),
+    publicInputIsSafe: () => true,
+  };
   const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const sessionOptions = {
     profile,
@@ -228,6 +233,6 @@ async function inProcess(
     oauth,
     ...(policies.bootSwap === undefined ? {} : { bootSwap: policies.bootSwap }),
   };
-  const result = (await executeSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
+  const result = (await claudeCodeSessions.workerSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
   return { result, disk, harness: { ...log } };
 }
