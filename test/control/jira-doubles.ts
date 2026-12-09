@@ -66,8 +66,11 @@ export type JiraRemote = {
   redeliver?: boolean;
   /** Jira ticket 08: outcomes of the next remote link upserts (default applied). `lost`: Jira applies it but the answer is lost (unknown). */
   linkOutcomes?: ('applied' | 'lost' | 'down')[];
-  /** Jira ticket 09: outcomes of the next comment POSTs (default published). `lost`: created, answer lost; `twice`: two copies created, answer lost. */
-  commentOutcomes?: ('published' | 'lost' | 'down' | 'twice')[];
+  /**
+   * Jira ticket 09: outcomes of the next comment POSTs (default published). `lost`: created, answer lost; `twice`: two copies created, answer
+   * lost; `refused`: refused, nothing created.
+   */
+  commentOutcomes?: ('published' | 'lost' | 'down' | 'twice' | 'refused')[];
   /** Jira ticket 09: the whole site is unreachable for comments, links and the account read (listing via `listFailure`). */
   down?: boolean;
   /**
@@ -262,6 +265,7 @@ export function jiraDoubles(remote: JiraRemote) {
       calls.push({ method: 'publishComment', args: { issueId: ticket.issueId, lines: comment.lines } });
       const outcome = remote.down ? 'down' : (remote.commentOutcomes?.shift() ?? 'published');
       if (outcome === 'down') return { kind: 'unknown', observedAt: observedAt(), code: 'JIRA_UNAVAILABLE', nextStep: 'synthetic' };
+      if (outcome === 'refused') return { kind: 'failed', observedAt: observedAt(), code: 'JIRA_REQUEST_REFUSED', nextStep: 'synthetic' };
       const posted = remote.postOutcomes?.shift() ?? 'ok';
       if (posted === 'lost-not-created') return { kind: 'unknown', observedAt: observedAt(), code: 'JIRA_TIMEOUT', nextStep: 'synthetic lost answer' };
       const commentId = String((commentSequence += 1)),

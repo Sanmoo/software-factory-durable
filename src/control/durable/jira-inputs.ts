@@ -1,12 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { jiraInputOrder } from '../../contracts/index.js';
 import type { DocFamilyToken } from '@earendil-works/pi-durable';
 import type { JiraComment, JiraInputCursor, JiraTicketRef } from '../../issue-tracker/index.js';
-import type { ControlReceipt, JiraOriginTracker, QuestionView } from '../types.js';
+import type { CardReply, ControlReceipt, JiraOriginTracker, QuestionView } from '../types.js';
 import { jiraCancelComment, jiraCommentDecision, jiraGuidanceComment, jiraRequestId, type JiraCommentDecision } from '../rules/jira-conversation.js';
+import { headedBody, type FactoryCommentContent } from '../rules/jira-notices.js';
 import { requests, works, type WorkRecord } from './admission.js';
 import { cancelIn } from './cycles.js';
-import { intendJiraComment } from './jira-comments.js';
 import { answerIn, questions, readQuestions } from './questions.js';
 import type { Session } from './store.js';
 
@@ -52,7 +53,7 @@ export async function ingestJiraComment(session: Session, work_id: string, comme
       }
       return recordJiraCancel(tx, request, work, request_id, { ...ingress, accountId });
     }
-    return recordJiraCommentReceipt(tx, request, work, request_id, decision, ingress);
+    return recordJiraCommentReceipt(request, work, request_id, decision, ingress);
   }, BACKGROUND_CONTEXT);
 }
 
@@ -92,6 +93,28 @@ async function jiraQuestionsOf(tx: Tx, work: WorkRecord): Promise<QuestionView[]
   }
   return known;
 }
+/** Replies kept per Work, most recent last. */
+const keptReplies = 20;
+/**
+ * Inside the commit of a comment's receipt: the intent of the reply on the Card, under a reference of its own (`R-1a2b3c4d`) that the receipt
+ * names, published by the conversation seam. Returns that reference.
+ */
+function intendCardReply(work: JiraWork, input: { request_id: string; cancel?: true; content: (ref: string) => FactoryCommentContent }): string {
+  const at = new Date().toISOString();
+  const replyId = randomUUID();
+  const ref = `R-${replyId.slice(0, 8)}`;
+  const { content, ...reply } = input;
+  const recorded: CardReply = {
+    replyId,
+    ...reply,
+    ref,
+    body: headedBody(content(ref)),
+    recordedAt: at,
+    publication: { effectId: randomUUID(), state: 'intended', failures: 0, comment: null, code: null, updatedAt: at },
+  };
+  work.cardReplies = [...(work.cardReplies ?? []), recorded].slice(-keptReplies);
+  return ref;
+}
 /** `/factory cancel`: the same cancellation as the local `cancel`, its reply intended on the Card, in the commit of its receipt. */
 async function recordJiraCancel(
   tx: Tx,
@@ -102,35 +125,30 @@ async function recordJiraCancel(
 ): Promise<JiraIngestOutcome> {
   const { accountId, commentId } = ingress;
   const cancelled = await cancelIn(tx, { request_id, operation: 'cancel', work_id: work.work_id }, { kind: 'jira-comment', accountId, commentId });
-  const effect = await intendJiraComment(tx, {
-    destination: work.ticket,
-    purpose: { kind: 'reply', workId: work.work_id, request_id },
-    refPrefix: 'R',
+  const reply = intendCardReply(work, {
+    request_id,
+    cancel: true,
     content: ref => jiraCancelComment({ ref, commentId, outcome: cancelled.outcome, reason: cancelled.reason }),
   });
-  const receipt: ControlReceipt = { ...cancelled, reply: effect.logicalRef };
+  const receipt: ControlReceipt = { ...cancelled, reply };
   request.input = { request_id, operation: 'cancel', work_id: work.work_id, origin: 'jira-comment', comment: { ...ingress } };
   request.receipt = receipt;
   return { kind: 'recorded', receipt: structuredClone(receipt) };
 }
 /** A `/factory` comment that did not apply: guided (its guidance intended on the Card) or ignored, with its receipt. */
-async function recordJiraCommentReceipt(
-  tx: Tx,
+function recordJiraCommentReceipt(
   request: IngressRequest,
   work: JiraWork,
   request_id: string,
   decision: Extract<JiraCommentDecision, { kind: 'guide' | 'ignore' }>,
   ingress: Ingress,
-): Promise<JiraIngestOutcome> {
+): JiraIngestOutcome {
   let reply: string | null = null;
   if (decision.kind === 'guide') {
-    const effect = await intendJiraComment(tx, {
-      destination: work.ticket,
-      purpose: { kind: 'reply', workId: work.work_id, request_id },
-      refPrefix: 'R',
+    reply = intendCardReply(work, {
+      request_id,
       content: ref => jiraGuidanceComment({ ref, code: decision.code, refs: decision.refs, commentId: ingress.commentId }),
     });
-    reply = effect.logicalRef;
   }
   const receipt: ControlReceipt = {
     kind: 'durable',

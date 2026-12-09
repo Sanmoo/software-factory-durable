@@ -71,16 +71,12 @@ import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
 import { jiraConversation } from './conversation-jira.js';
-import { readRefusals, recordRefusals, refusalStatus, type RefusalRecord } from './refusals.js';
+import { readCardRefusals, readRefusals, recordRefusals, refusalStatus, type CardRefusalRecord, type RefusalRecord } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
-import { jiraConversationOwners } from './jira-questions.js';
 import { createJiraInputDesk } from './jira-inputs.js';
 import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
-import { jiraDeliveryOwner } from './jira-deliveries.js';
-import { jiraNoticeOwner, prepareJiraNotices } from './notices.js';
-import { jiraReportOwner } from './incorporation-report-publication.js';
 import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
@@ -376,12 +372,17 @@ function pendingByState(publications: readonly (ConversationPublication | null |
   for (const publication of publications) if (conversationPending(publication)) counts[publication!.state as keyof typeof counts] += 1;
   return counts;
 }
-/** What `status` counts of the Works' comments not published yet, by artifact; the Notices include those of the refused Tickets. */
-const conversationStatus = (works: readonly WorkRecord[], refusals: readonly RefusalRecord[]) => ({
+/**
+ * What `status` counts of the Works' comments not published yet, by artifact; the Notices include those of the refused Tickets and Cards, the
+ * replies those of a Card's `/factory` comments, and the reports the Delivery reports.
+ */
+const conversationStatus = (works: readonly WorkRecord[], refusals: readonly (RefusalRecord | CardRefusalRecord)[]) => ({
   claims: pendingByState(works.map(work => work.claim?.publication)),
   notices: pendingByState([...works.flatMap(work => work.notices ?? []), ...refusals.flatMap(record => record.notices)].map(item => item.publication)),
-  replies: pendingByState(works.flatMap(work => work.feedback?.replies ?? []).map(item => item.publication)),
-  reports: pendingByState(works.flatMap(work => work.incorporationReports ?? []).map(item => item.publication)),
+  replies: pendingByState(works.flatMap(work => [...(work.feedback?.replies ?? []), ...(work.cardReplies ?? [])]).map(item => item.publication)),
+  reports: pendingByState(
+    works.flatMap(work => [...(work.incorporationReports ?? []), ...(work.deliveryReport ? [work.deliveryReport] : [])]).map(item => item.publication),
+  ),
 });
 /** The Jira adapter when this owner polls: the Jira desks need both (no adapter composed, or no polling: no Jira desk). */
 const pollingJira = (options: { access?: AccessDependencies | undefined; polling?: PollingOptions | undefined }) =>
@@ -537,25 +538,14 @@ export async function openControl(input: {
           openWorks: async repository =>
             (await readWorks(state)).some(work => work.result === 'open' && work.repository.repository.toLowerCase() === repository.toLowerCase()),
           pendingJira: source => pendingJiraWorks(state, source),
-          // Jira ticket 05: notices on the Card for this round's evaluated Cards (needs the Jira adapter; none composed = nothing to tell).
+          // Jira ticket 05: the refusals of this round's evaluated Cards (needs the Jira adapter); the conversation seam tells them.
           noticeImpediments: async (source, candidates) => {
-            const tracker = options.access?.trackers?.jira;
-            if (!tracker) return;
-            // The Notices of Jira Works, by the rule of GitHub's, share the same pass.
-            await prepareJiraNotices(state, () => readWorks(state));
+            if (!options.access?.trackers?.jira) return;
             await noticeJiraImpediments({
               session: state,
-              tracker,
               source,
               evaluation: { kind: 'candidates', candidates },
               stopped: () => stopped,
-              // Jira ticket 09: delivery notices share the single comment desk pass (posted/reconciled whatever the Work's result or cleanup).
-              owners: {
-                ...jiraConversationOwners,
-                delivery: jiraDeliveryOwner,
-                notice: jiraNoticeOwner(),
-                'incorporation-report': jiraReportOwner,
-              },
             });
           },
           presentation: async (work_id, fresh) => {
@@ -1229,7 +1219,7 @@ export async function openControl(input: {
           unpublished: allQuestions.filter(item => item.state === 'open' && item.publication.state !== 'published').length,
           publications: pendingByState(allQuestions.map(item => item.publication)),
         },
-        ...conversationStatus(works, await readRefusals(state)),
+        ...conversationStatus(works, [...(await readRefusals(state)), ...(await readCardRefusals(state))]),
         selection: { next: selection(works).next },
         polling: {
           ...polling,

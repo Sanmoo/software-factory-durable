@@ -122,7 +122,7 @@ pede nem amplia acesso por conta própria.
 
 Para parar de admitir Cards, troque `discover: true` por `discover: false` na fonte Jira e reinicie.
 Isso desliga **só novas admissões** daquela fonte (o Jira não é nem listado). Trabalhos já admitidos
-continuam ligados ao Card persistido: perguntas, respostas, `/factory cancel`, link e aviso de entrega
+continuam ligados ao Card persistido: perguntas, respostas, `/factory cancel`, link e Relato de entrega
 seguem no mesmo Card.
 
 **Não remova a fonte** (nem o site) de `ticketSources` enquanto houver Trabalhos dela em andamento:
@@ -133,10 +133,11 @@ e os avisos pendentes deixam de ser enviados. Nada é redirecionado para o GitHu
 
 Se o arquivo do token sumir, ficar ilegível ou com modo inseguro, nada é enviado e nada é perdido:
 
-- `./factory status --json` mostra cada efeito pendente com o Card (`destination.key`, ex. `PAG-42`), o
-  Trabalho (`purpose.workId` / `workId`), o motivo (`diagnostic.code = JIRA_CREDENTIAL_UNAVAILABLE`) e a
-  ação segura (`diagnostic.nextStep`): em `jiraNotices.unpublished` (perguntas, respostas, avisos de
-  entrega) e em `jiraLinks.pending` (_remote links_).
+- `./factory status --json` conta os comentários pendentes por artefato e estado (`claims`, `notices`, `replies`,
+  `reports`, `questions.publications`), os mesmos nomes do GitHub; `./factory list --json` mostra cada um no seu
+  Trabalho (Aviso, resposta, Relato de incorporação, Relato de entrega `deliveryReport`), com o estado e o motivo
+  (`publication.code = JIRA_CREDENTIAL_UNAVAILABLE`). O Aviso de um Card recusado aparece em
+  `jiraNotices.impediments[].told`, e os _remote links_ em `jiraLinks.pending`, com a ação segura.
 - O merge continua sendo registrado como **Entregue** a partir do GitHub, sem esperar o Jira.
 - Restaure o arquivo (`0600`, mesmo caminho). Na leitura seguinte os efeitos são enviados uma vez, no
   mesmo Card, sem comando do operador. Enquanto o token falta, um efeito nunca é abandonado.
@@ -145,14 +146,14 @@ Se o arquivo do token sumir, ficar ilegível ou com modo inseguro, nada é envia
   com a mesma referência) com espera crescente e limitada, de 1 a 15 minutos; um 429 respeita o
   `Retry-After`.
 - Quando uma resposta do Jira se perde depois de um POST, a Factory relê os comentários antes de
-  reenviar; duas cópias próprias ficam como pendência `JIRA_COMMENT_MULTIPLE` para você apagar a sobra.
+  reenviar; duas cópias próprias ficam em `conflict` (`COMMENT_MULTIPLE_COPIES`) para você apagar a sobra.
 
 ## 7. Atualizar para esta release
 
 A release com Jira usa o formato de armazenamento 3 ou posterior (a release com Triagem usa o 4, a com Slots por
 Sandbox adapter, o 5, a que regrava as avaliações de Dependência no registro atual, o 6, a que grava a evidência de
 acesso delas como texto neutro, o 7, a que retira as Perguntas de divergência, o 8, e a que publica a Reivindicação
-e os comentários do GitHub (a Pergunta, os Avisos, as respostas e os Relatos) e a Pergunta do Jira pela máquina de estado única da conversa, o 9). A atualização segue
+e os comentários do GitHub e do Jira (a Pergunta, os Avisos, as respostas e os Relatos) pela máquina de estado única da conversa, o 9). A atualização segue
 `factory upgrade` com a migração explícita que `factory upgrade check` informa em `migration.required`: os passos do
 formato atual até o da release, em ordem e separados por vírgula
 (`--migrate factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9` a partir do

@@ -38,11 +38,13 @@ type Work = Pick<
   | 'claim'
   | 'notices'
   | 'incorporationReports'
+  | 'cardReplies'
+  | 'deliveryReport'
 > & { feedback?: { replies?: FeedbackView['replies'] } | null | undefined };
 type Facts = {
   running: boolean;
   questions: Pick<QuestionView, 'questionId' | 'state' | 'publication'>[];
-  /** Jira ticket 09: protections of the Work's Card communication still unsettled (link not confirmed, delivery notice not published). */
+  /** Jira ticket 09: protections of the Work's Card link not confirmed yet. */
   jiraUnsettled?: string[];
 };
 const executionsOf = (work: Pick<Work, 'execution' | 'previousExecutions'>): ExecutionView[] => [
@@ -98,11 +100,16 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
 }
 
 /** Each comment of the Work whose send may have gone out, conflicts or was refused: the comment is owed, so its Work is kept. */
-const conversationProtections = ({ claim, notices, incorporationReports, feedback }: Pick<Work, 'claim' | 'notices' | 'incorporationReports' | 'feedback'>) => [
-  ...(claim && conversationUnsettled(claim.publication) ? [`EFFECT_UNSETTLED:claim:${claim.claimId}`] : []),
-  ...(notices ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:notice:${item.noticeId}`),
-  ...(feedback?.replies ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:reply:${item.replyId}`),
-  ...(incorporationReports ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:report:${item.reportId}`),
+const conversationProtections = (work: Pick<Work, 'claim' | 'notices' | 'incorporationReports' | 'feedback' | 'cardReplies' | 'deliveryReport'>) => [
+  ...(work.claim && conversationUnsettled(work.claim.publication) ? [`EFFECT_UNSETTLED:claim:${work.claim.claimId}`] : []),
+  ...(work.notices ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:notice:${item.noticeId}`),
+  ...[...(work.feedback?.replies ?? []), ...(work.cardReplies ?? [])]
+    .filter(item => conversationUnsettled(item.publication))
+    .map(item => `EFFECT_UNSETTLED:reply:${item.replyId}`),
+  ...(work.incorporationReports ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:report:${item.reportId}`),
+  ...(work.deliveryReport && conversationUnsettled(work.deliveryReport.publication)
+    ? [`EFFECT_UNSETTLED:delivery-report:${work.deliveryReport.publication.effectId}`]
+    : []),
 ];
 
 /** A resource cleanup still in progress: waiting, an automatically retried resource, or an explicit plan not swept yet. */

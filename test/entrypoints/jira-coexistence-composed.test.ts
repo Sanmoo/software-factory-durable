@@ -132,6 +132,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
   const world = jiraHttpWorld(options.cards);
   const githubBoundary = unreachableGitHub();
   const execution = executionDoubles(remote, options.scripts);
+  // The calendar of the Control's waits (a refused comment's), which a test moves past a wait instead of sleeping through it.
+  let calendarOffsetMs = 0;
   // Every Jira site the composition creates and every credential read the host transport makes (a GitHub-only installation must show none).
   const sites: string[] = [];
   let credentialReads = 0;
@@ -210,7 +212,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      execution: execution.ports,
+      execution: { ...execution.ports, calendar: { now: () => Date.now() + calendarOffsetMs } },
       access,
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -287,6 +289,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     leaks,
     restoreToken,
     removeToken: () => rm(tokenPath),
+    jumpCalendar: (ms: number) => {
+      calendarOffsetMs += ms;
+    },
     access: () => current!.access,
   };
 }
@@ -404,24 +409,24 @@ test('discover: false admits no new Card of the source, yet the existing Work ke
   const work = (await h.jiraWork())!;
   await h.cycles(8);
   const status = await h.status();
-  const notice = status.jiraNotices!.unpublished.find(item => item.purpose.kind === 'delivery')!;
-  assert.ok(notice, 'the delivery notice is pending, never abandoned while the credential is missing');
-  assert.equal(notice.state, 'failed', 'retried every poll (nothing was sent), never abandoned while the credential is missing');
+  const report = (await h.jiraWork())!.deliveryReport!;
+  assert.ok(report, 'the Delivery report is pending, never abandoned while the credential is missing');
   assert.deepEqual(
-    [notice.destination.key, (notice.purpose as { workId?: string }).workId, notice.diagnostic?.code],
-    ['PAG-42', work.work_id, 'JIRA_CREDENTIAL_UNAVAILABLE'],
+    [report.ref, report.publication.state, report.publication.code],
+    ['T-1', 'failed', 'JIRA_CREDENTIAL_UNAVAILABLE'],
+    'refused without the token (nothing was sent), retried after its wait, never abandoned',
   );
-  assert.match(notice.diagnostic!.nextStep, /tokenFile/);
+  assert.equal(status.reports.failed, 1);
   const link = status.jiraLinks!.pending.find(item => item.workId === work.work_id)!;
   assert.deepEqual([link.destination.key, link.desired, link.diagnostic?.code], ['PAG-42', 'delivered', 'JIRA_CREDENTIAL_UNAVAILABLE']);
   assert.equal(h.world.posted('81042').filter(text => text.startsWith('[Software Factory · Entrega')).length, 0, 'nothing sent without the token');
 
-  // Restored: the same effects complete on the same Card, once; nothing is redirected to GitHub, no operator command is needed.
+  // Restored: the same effects complete on the same Card, once, after the report's wait; nothing is redirected to GitHub, no operator command is needed.
   await h.restoreToken();
+  h.jumpCalendar(15 * 60_000);
   await h.settle(
     'notice and link settled after the token returns',
-    async () =>
-      (await h.status()).jiraLinks?.pending.length === 0 && !(await h.status()).jiraNotices!.unpublished.some(item => item.purpose.kind === 'delivery'),
+    async () => (await h.status()).jiraLinks?.pending.length === 0 && (await h.jiraWork())!.deliveryReport?.publication.state === 'published',
   );
   await h.cycles(2);
   assert.deepEqual(

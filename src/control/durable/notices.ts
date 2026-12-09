@@ -1,14 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { workNoticeComment } from '../rules/jira-notices.js';
 import { cancelledForSubIssues, noticesDue } from '../rules/notices.js';
-import type { ConversationState } from '../rules/conversation.js';
 import type { WorkNotice } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
-import { intendJiraComment, type JiraCommentEffect, type JiraCommentOwner, type JiraCommentState } from './jira-comments.js';
 import type { Session } from './store.js';
-
-type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 
 /** Notices kept per Work: an Impediment told longer ago than the kept ones may be told again. */
 const kept = 50;
@@ -27,12 +22,7 @@ export const mayOweNotices = (work: WorkRecord) =>
  * Records, in ONE commit and before any effect, the intent of every Notice the Work owes as committed. Returns how many were recorded; a
  * polling cycle or a restart derives the same identities and records nothing new.
  */
-export async function recordNotices(
-  session: Session,
-  work_id: string,
-  /** In the same commit, what the recorded Notices also intend (a Jira Card's comment). */
-  intend?: (tx: Tx, work: WorkRecord, recorded: readonly WorkNotice[]) => Promise<void>,
-): Promise<number> {
+export async function recordNotices(session: Session, work_id: string): Promise<number> {
   return session.commit(async tx => {
     const work = (await tx.doc(works, work_id, null)).work;
     if (!work) return 0;
@@ -43,82 +33,7 @@ export async function recordNotices(
       recordedAt: at,
       publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
     }));
-    if (recorded.length) {
-      work.notices = [...(work.notices ?? []), ...recorded].slice(-kept);
-      await intend?.(tx, work, recorded);
-    }
+    if (recorded.length) work.notices = [...(work.notices ?? []), ...recorded].slice(-kept);
     return recorded.length;
   }, BACKGROUND_CONTEXT);
 }
-
-/**
- * The Notices of Jira Works, by the same rule as GitHub's: each one owed is recorded on the Work and, in the same commit, intended as a
- * recoverable comment on its origin Card, published by the Jira comment desk pass that follows.
- */
-export async function prepareJiraNotices(session: Session, readWorks: () => Promise<WorkRecord[]>) {
-  for (const work of await readWorks()) {
-    if (!mayOweNotices(work) || work.ticket.tracker !== 'jira') continue;
-    await recordNotices(session, work.work_id, async (tx, current, recorded) => {
-      if (current.ticket.tracker !== 'jira') return;
-      // A Notice told on the pull request is a GitHub comment, published with the GitHub Notices.
-      for (const notice of recorded.filter(item => !item.onPullRequest))
-        await intendJiraComment(tx, {
-          destination: current.ticket,
-          purpose: { kind: 'notice', workId: current.work_id, noticeId: notice.noticeId },
-          refPrefix: 'A',
-          sequenced: true,
-          content: ref => workNoticeComment({ ref, body: notice.body }),
-        });
-    });
-  }
-}
-
-/** The Jira comment's state in the conversation's states, as the Work's Notice (or report) shows it until the Jira adapter publishes it. */
-const mirroredState: Record<JiraCommentState, ConversationState> = {
-  intended: 'intended',
-  attempting: 'attempting',
-  unknown: 'uncertain',
-  pending: 'uncertain',
-  failed: 'failed',
-  published: 'published',
-  withdrawn: 'withdrawn',
-};
-const conflicting = new Set(['JIRA_COMMENT_MULTIPLE', 'JIRA_COMMENT_SIMILAR']);
-/** A comment held for several or edited copies is a conflict; any other one in doubt is uncertain. */
-export const mirrored = (effect: JiraCommentEffect): ConversationState =>
-  effect.state === 'pending' && conflicting.has(effect.diagnostic?.code ?? '') ? 'conflict' : mirroredState[effect.state];
-
-/**
- * A Jira comment owner that mirrors its effect on one publication of a Work: `target` finds it (null when it is gone), posted while it is
- * still owed, withdrawn otherwise, and the comment's state copied onto it.
- */
-export function mirroringOwner(
-  target: (tx: Tx, effect: JiraCommentEffect) => Promise<{ publication: WorkNotice['publication']; owed: () => boolean } | null>,
-): JiraCommentOwner {
-  return {
-    async wanted(tx, effect) {
-      return (await target(tx, effect))?.owed() ? 'post' : 'withdraw';
-    },
-    async withdrawn(tx, effect) {
-      const found = await target(tx, effect);
-      if (found) Object.assign(found.publication, { state: 'withdrawn', updatedAt: effect.updatedAt });
-    },
-    async observed(tx, effect) {
-      const found = await target(tx, effect);
-      if (found) Object.assign(found.publication, { state: mirrored(effect), code: effect.diagnostic?.code ?? null, updatedAt: effect.updatedAt });
-    },
-  };
-}
-
-/**
- * Owner of the Notices on Jira Cards: posted while the Work still owes it (as GitHub's, re-read before the attempt), withdrawn otherwise; its
- * state is mirrored on the Work's Notice, and a withdrawn one told nothing.
- */
-export const jiraNoticeOwner = (): JiraCommentOwner =>
-  mirroringOwner(async (tx, effect) => {
-    if (effect.purpose.kind !== 'notice') return null;
-    const { noticeId } = effect.purpose;
-    const work: WorkRecord | null = (await tx.doc(works, effect.purpose.workId, null)).work;
-    const notice = work?.notices?.find(item => item.noticeId === noticeId);
-    return work && notice ? { publication: notice.publication, owed: () => noticeOwed(work, notice) } : null;
-  });
