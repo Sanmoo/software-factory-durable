@@ -51,6 +51,30 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13. A função saiu de `src/code-repository/pull-request.ts` para o módulo puro `pull-request-facts.ts`, sem mudar."
     },
     {
+      "file": "src/control/durable/activation-plan.ts",
+      "function": "createActivationPlan > activationPlan",
+      "complexity": 103,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 124. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+    },
+    {
+      "file": "src/control/durable/activation-plan.ts",
+      "function": "createActivationPlan > publicationPlan",
+      "complexity": 18,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+    },
+    {
+      "file": "src/control/durable/activation-plan.ts",
+      "function": "createActivationPlan > reconciliationPlan",
+      "complexity": 23,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30; baixada a 23 ao ler a divergência da reconciliação por divergenceOf. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+    },
+    {
+      "file": "src/control/durable/activation-plan.ts",
+      "function": "createActivationPlan > substituteInstruction",
+      "complexity": 18,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+    },
+    {
       "file": "src/control/durable/admission.ts",
       "function": "admitTicket > arrow#1",
       "complexity": 16,
@@ -226,12 +250,6 @@
     },
     {
       "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > activationPlan",
-      "complexity": 103,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 124."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > discover",
       "complexity": 14,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27."
@@ -292,33 +310,15 @@
     },
     {
       "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > publicationPlan",
-      "complexity": 18,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > reconcileOne",
       "complexity": 16,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
     },
     {
       "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > reconciliationPlan",
-      "complexity": 23,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30; baixada a 23 ao ler a divergência da reconciliação por divergenceOf."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > revalidateRepair",
       "complexity": 38,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 39."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > substituteInstruction",
-      "complexity": 18,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
     },
     {
       "file": "src/control/durable/execution.ts",
