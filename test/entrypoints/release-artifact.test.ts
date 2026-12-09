@@ -39,6 +39,10 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.ok(listing.includes(`releases/${id}/assets/lambda/account-template.yaml`) && listing.includes(`releases/${id}/docs/lambda-installation.md`));
   // The Operator's instructions for a Daytona entry travel with the release too.
   assert.ok(listing.includes(`releases/${id}/docs/daytona-installation.md`));
+  // The MIT notice travels with every copy of the Factory, the release included.
+  assert.ok(listing.includes(`releases/${id}/LICENSE`));
+  const license = spawnSync('tar', ['-xOf', join(output, report.archive), `releases/${id}/LICENSE`], { encoding: 'utf8' }).stdout;
+  assert.match(license, /^MIT License\n\nCopyright \(c\) 2026 Samuel Santos\n/);
   const release = listing.filter(path => path.startsWith(`releases/${id}/`)).map(path => path.slice(`releases/${id}/`.length));
   // Development instruments are absent; type-only packages stay only where an upstream runtime package declares them (lockfile closure).
   for (const forbidden of [

@@ -454,6 +454,8 @@ export async function buildRelease(input: BuildInput) {
   await mkdir(join(releaseDirectory, 'docs'), { mode: 0o755 });
   for (const file of ['local-installation.md', 'first-human-login.md', 'lambda-installation.md', 'daytona-installation.md'])
     await copyTree(join(project, 'docs', file), join(releaseDirectory, 'docs', file));
+  // MIT requires the notice in every copy; the release is one.
+  await copyTree(join(project, 'LICENSE'), join(releaseDirectory, 'LICENSE'));
   await mkdir(join(releaseDirectory, 'node_modules'), { mode: 0o755 });
   const runtimePackages = [];
   for (const key of closure.keys) {
