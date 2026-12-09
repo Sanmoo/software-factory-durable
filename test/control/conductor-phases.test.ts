@@ -14,7 +14,7 @@ import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, ExecutionView } from '../../src/control/types.js';
 import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { executionClock } from './budget-doubles.js';
-import { app, executionDoubles, type Script } from './publication-doubles.js';
+import { app, executionDoubles, pushWip, sessionRef, type GuestWorkspace, type Script } from './publication-doubles.js';
 
 // The conductor of ONE Execution follows its phase machine. Per action: an Execution opened as the conductor opens it, brought to the
 // phase the action runs in, then one step of the machine: the event the action returns and what it recorded. Per sequence: the conductor
@@ -36,7 +36,12 @@ const evaluated = (attemptId: string, conclusion: DependencyEvaluation['conclusi
   limitations: [],
 });
 
-async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[] = []) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  scripts: Script[] | ((guest: GuestWorkspace) => Script[]) = [],
+  /** `publishInBoot`: admitted as the dispatcher admits an Execution with review rounds, to publish in its own boot. */
+  options: { reviews?: boolean; publishInBoot?: boolean } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-conductor-phases-'));
   const opened = await openStore(join(dir, 'control.sqlite'));
   const ownerStop = createOwnerStop();
@@ -50,8 +55,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const mono = executionClock();
-  const queue: Script[] = [...scripts];
-  const doubles = executionDoubles(remote, queue, { clock: mono.clock, reviews: false });
+  const queue: Script[] = [];
+  const doubles = executionDoubles(remote, queue, { clock: mono.clock, reviews: options.reviews ?? false });
+  queue.push(...(typeof scripts === 'function' ? scripts(doubles.guest) : scripts));
   const access: AccessDependencies = {
     tracker: github.tracker,
     repository: github.repository,
@@ -77,6 +83,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
     return { attemptId, evaluation };
   };
   const observed: { outcome: string; reasons: string[] }[] = [];
+  const awaited = new Map<string, () => void>();
+  /** Resolves when the conductor next observes `outcome`; no polling. */
+  const observation = (outcome: string) => new Promise<void>(resolve => awaited.set(outcome, resolve));
   const deps: ConductorDependencies = {
     session,
     access,
@@ -85,7 +94,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
     paused: async () => facts.paused,
     clock: mono.clock,
     ownerStop,
-    observe: (_work, outcome, reasons = []) => observed.push({ outcome, reasons }),
+    observe: (_work, outcome, reasons = []) => {
+      observed.push({ outcome, reasons });
+      awaited.get(outcome)?.();
+    },
     revalidateAuthorization: async () =>
       facts.authorization ? { ok: true, observedAt: new Date().toISOString() } : { ok: false, reasons: ['AUTHORIZATION_LABEL_ABSENT'] },
     freshEvaluation: work => freshEvaluation(work),
@@ -111,6 +123,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
         branch: workBranchName(ticket(3), work_id),
         policies: doubles.ports.builder,
         ...text.request,
+        ...(options.publishInBoot ? { publishInBoot: true as const } : {}),
       },
       limits: {},
     });
@@ -140,7 +153,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
     const { executionId } = (await record()).execution!;
     await holdExecution(session, work_id, executionId, 'HELD_ELSEWHERE', 'Held outside this conductor.');
   };
-  return { doubles, facts, observed, open, conduct, record, kinds, evaluate, holdElsewhere };
+  return { doubles, mono, facts, observed, observation, open, conduct, record, kinds, evaluate, holdElsewhere };
 }
 
 /** The step a prepared Execution takes before `action`, and the event that leads to it. */
@@ -363,4 +376,336 @@ test('credentials withdrawn while they are issued: the Builder is never activate
   assert.equal(h.kinds().includes('activate'), false);
   assert.ok(h.kinds().includes('stop'));
   assert.deepEqual(h.observed.at(-1), { outcome: 'held', reasons: ['ACTIVATION_CREDENTIALS_WITHDRAWN'] });
+});
+
+/** The Execution opened as the conductor opens it, run from its preparation through `steps` steps of its machine: the event of the next step. */
+const walk = async (opened: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['open']>>, steps: number) => {
+  let event = await opened.prepare();
+  for (let done = 0; done < steps; done++) event = await opened.step(event!);
+  assert.ok(event);
+  return event;
+};
+/** A recovery that resumes the session a previous Execution preserved (ADR 0016), with the new-session plan as its fallback. */
+const resumePreserved = (opened: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['open']>>) => {
+  const plan = opened.state.revalidated!.plan;
+  const decision = {
+    mode: 'continue' as const,
+    reason: 'SESSION_COMPATIBLE',
+    previousExecutionId: 'previous',
+    previous: sessionRef(1),
+    decidedAt: new Date().toISOString(),
+  };
+  Object.assign(plan, { decision, continuation: sessionRef(1), fallback: { prompt: `${plan.prompt}\nfallback`, decision: { ...decision, mode: 'replace' } } });
+  return plan;
+};
+/** The Workers refuse every activation that continues a preserved session. */
+const refuseContinuations = (h: Awaited<ReturnType<typeof harness>>) => {
+  const activate = h.doubles.ports.workers.activate;
+  h.doubles.ports.workers.activate = async (invocation, delivery, events) => {
+    if (!invocation.continuation) return activate(invocation, delivery, events);
+    h.doubles.calls.push({ kind: 'activate-refused' });
+    throw new Error('WORKER_SESSION_UNAVAILABLE');
+  };
+};
+/** The Workers answer the start of every Builder activation with a receipt of another invocation. */
+const foreignReceipts = (h: Awaited<ReturnType<typeof harness>>) => {
+  const activate = h.doubles.ports.workers.activate;
+  h.doubles.ports.workers.activate = async (invocation, delivery, events) => {
+    const handle = await activate(invocation, delivery, events);
+    return { ...handle, started: handle.started.then(start => ({ ...start, invocation: { ...start.invocation, invocationId: 'another-invocation' } })) };
+  };
+};
+const done = 'd'.repeat(40);
+const pushed: Script = { kind: 'implement', head: done, pushes: true };
+const activations = (h: Awaited<ReturnType<typeof harness>>) =>
+  h.doubles.calls.filter(call => call.kind === 'activate').map(call => call.detail as { prompt: string; continuation: unknown; phaseId: string });
+
+test('launch-new-session: the Builder is activated on the boot with its grant, and the Execution waits for its start receipt', async t => {
+  const h = await harness(t, [pushed]);
+  const opened = await h.open();
+  assert.deepEqual(await walk(opened, 3), { kind: 'credential-confirmed', resume: false });
+  assert.deepEqual(await opened.step({ kind: 'credential-confirmed', resume: false }), { kind: 'activated' });
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.dispatch.phase, execution.start ?? null], ['reserved', 'activation-requested', null]);
+  assert.deepEqual([opened.state.phase, opened.state.activated], ['activate', true]);
+  assert.deepEqual(h.kinds().slice(-1), ['activate']);
+  assert.deepEqual([activations(h)[0]!.continuation, activations(h)[0]!.phaseId], [null, 'builder-initial']);
+});
+
+test('launch-preserved-session: a recovery continues the session the previous Execution preserved (ADR 0016)', async t => {
+  const h = await harness(t, [pushed]);
+  const opened = await h.open();
+  await walk(opened, 2);
+  resumePreserved(opened);
+  assert.deepEqual(await opened.step({ kind: 'revalidated' }), { kind: 'credential-confirmed', resume: true });
+  assert.deepEqual(await opened.step({ kind: 'credential-confirmed', resume: true }), { kind: 'activated' });
+  assert.deepEqual(activations(h)[0]!.continuation, { session: sessionRef(1) });
+  assert.deepEqual([opened.state.phase, opened.state.activated], ['activate', true]);
+  assert.equal((await h.record()).execution!.request.session?.mode, 'continue');
+});
+
+test('launch-preserved-session: a preserved session the Workers refuse is recorded, then a new session opens with the fallback prompt (ADR 0016)', async t => {
+  const h = await harness(t, [pushed]);
+  refuseContinuations(h);
+  const opened = await h.open();
+  await walk(opened, 2);
+  const plan = resumePreserved(opened);
+  assert.deepEqual(await opened.step({ kind: 'revalidated' }), { kind: 'credential-confirmed', resume: true });
+  assert.deepEqual(await opened.step({ kind: 'credential-confirmed', resume: true }), { kind: 'session-refused' });
+  const work = await h.record();
+  assert.deepEqual([work.execution!.request.session?.mode, work.execution!.request.session?.reason], ['replace', 'WORKER_SESSION_UNAVAILABLE']);
+  assert.equal(work.history.at(-1)?.event, 'session-resumption-refused');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'recovery-session-refused', reasons: ['WORKER_SESSION_UNAVAILABLE'] });
+  assert.equal(opened.state.activated, false);
+  assert.deepEqual(await opened.step({ kind: 'session-refused' }), { kind: 'activated' });
+  assert.deepEqual([activations(h)[0]!.prompt, activations(h)[0]!.continuation], [plan.fallback!.prompt, null]);
+  assert.deepEqual(h.kinds().slice(-2), ['activate-refused', 'activate']);
+});
+
+test('confirm-start: the start receipt is consumed, the Execution starts and its Builder works without review rounds', async t => {
+  const h = await harness(t, [pushed]);
+  const opened = await h.open();
+  assert.deepEqual(await walk(opened, 4), { kind: 'activated' });
+  assert.deepEqual(await opened.step({ kind: 'activated' }), { kind: 'working', review: false });
+  const execution = (await h.record()).execution!;
+  assert.equal(execution.state, 'started');
+  assert.ok(execution.start);
+  assert.equal(opened.state.phase, 'started');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'started', reasons: [] });
+});
+
+test('confirm-start: a start receipt of another invocation is not consumable: the Execution is held, with nothing started', async t => {
+  const h = await harness(t, [pushed]);
+  foreignReceipts(h);
+  const opened = await h.open();
+  await walk(opened, 4);
+  assert.deepEqual(await opened.step({ kind: 'activated' }), { kind: 'held', receipt: 'conflict' });
+  assert.deepEqual([(await h.record()).execution!.state, (await h.record()).execution!.start ?? null], ['reserved', null]);
+  assert.equal(await opened.step({ kind: 'held', receipt: 'conflict' }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['held', 'START_RECEIPT_CONFLICT', true]);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'held', reasons: ['START_RECEIPT_CONFLICT'] });
+});
+
+test('review-handoffs: the handoffs of the working Builder go through review rounds until it hands off no more', async t => {
+  const h = await harness(t, [pushed], { reviews: true });
+  const opened = await h.open();
+  assert.deepEqual(await walk(opened, 5), { kind: 'working', review: true });
+  assert.deepEqual(await opened.step({ kind: 'working', review: true }), { kind: 'reviewed' });
+  const execution = (await h.record()).execution!;
+  assert.equal(execution.state, 'started');
+  assert.equal(execution.review?.rounds.length, 2);
+  assert.equal(opened.state.phase, 'review');
+  assert.ok(h.kinds().includes('activate-spec'));
+});
+
+test('await-completion: a completed activation whose work is on origin ends the Execution, then stop-boot stops its boot and releases its Slot', async t => {
+  const h = await harness(t, [pushed]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'ended' });
+  let execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.end?.outcome, execution.slot.held], ['ended', 'completed', true]);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'preservation-accepted', reasons: [done] });
+  assert.equal(await opened.step({ kind: 'ended' }), null);
+  execution = (await h.record()).execution!;
+  assert.deepEqual([execution.end?.cessation, execution.slot.held], ['confirmed', false]);
+  assert.equal(opened.state.phase, 'stop');
+  assert.deepEqual(h.kinds().slice(-3), ['gate', 'revoke', 'stop']);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'ended-slot-released', reasons: [] });
+});
+
+test('await-completion: work the gate never sees on origin ends the boot as a loss, which settles the Execution', async t => {
+  const h = await harness(t, [{ kind: 'implement', head: done }]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'settled' });
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.slot.held],
+    ['ended', 'failure', 'PRESERVATION_GATE_REFUSED', false],
+  );
+  assert.deepEqual(h.observed.at(-1), { outcome: 'gate-loss-slot-released', reasons: ['HEAD_NOT_PUBLISHED'] });
+  const recorded = h.kinds().length;
+  assert.equal(await opened.step({ kind: 'settled' }), null);
+  assert.equal(h.kinds().length, recorded, 'the conductor only ends');
+  assert.equal(opened.state.phase, 'completed');
+});
+
+test('await-completion: a Builder that yields its boot asks for a planned swap, then swap-boot continues its session in a new boot', async t => {
+  const h = await harness(t, guest => [
+    { kind: 'work', head: main, dirty: 2, yields: 'directive' },
+    { kind: 'publish', publish: pushWip(guest, 'e'.repeat(40)), end: 'success' },
+    pushed,
+  ]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  h.mono.advance(3000_000);
+  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'boot-swap' });
+  assert.equal(opened.state.phase, 'completed');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'boot-swap-requested', reasons: ['delivered'] });
+  assert.deepEqual(await opened.step({ kind: 'boot-swap' }), { kind: 'working', review: false });
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.swaps?.[0]?.outcome?.status], ['started', 'swapped']);
+  assert.equal(execution.dispatch.boot, execution.swaps![0]!.outcome?.toBoot);
+  assert.equal(opened.state.phase, 'swap');
+  assert.deepEqual(activations(h).at(-1)!.phaseId, 'builder-continuation');
+});
+
+test('publish-in-boot: a verified Execution publishes in its own boot before it ends, and a failed publication does not stop the end', async t => {
+  const h = await harness(t, [pushed], { reviews: true, publishInBoot: true });
+  const opened = await h.open();
+  await walk(opened, 5);
+  assert.deepEqual(await opened.step({ kind: 'working', review: true }), { kind: 'reviewed' });
+  assert.deepEqual(await opened.step({ kind: 'reviewed' }), { kind: 'publishing' });
+  assert.ok((await h.record()).history.some(item => item.event === 'review-verified'));
+  assert.deepEqual(await opened.step({ kind: 'publishing' }), { kind: 'published' });
+  assert.equal(opened.state.phase, 'publish');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'in-boot-publication-failed', reasons: ['NOT_IN_THESE_SCENARIOS'] });
+  assert.deepEqual(await opened.step({ kind: 'published' }), { kind: 'ended' });
+  assert.deepEqual([(await h.record()).execution!.end?.outcome, opened.state.phase], ['completed', 'completed']);
+});
+
+test('the conductor follows the machine through the review rounds to the end of the Execution', async t => {
+  const h = await harness(t, [pushed], { reviews: true });
+  await (
+    await h.conduct()
+  ).done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.end?.outcome, execution.end?.cessation, execution.slot.held], ['ended', 'completed', 'confirmed', false]);
+  assert.equal(execution.review?.rounds.length, 2);
+  assert.deepEqual(h.kinds(), [
+    'prepare',
+    'start',
+    'start-reason',
+    'issue',
+    'activate',
+    'activate-standards',
+    'activate-spec',
+    'deliver-review-results',
+    'deliver-review-results',
+    'gate',
+    'revoke',
+    'stop',
+  ]);
+  assert.deepEqual(
+    h.observed.map(item => item.outcome),
+    ['started', 'reviewing', 'review-delivered', 'review-exempted', 'review-delivered', 'preservation-accepted', 'ended-slot-released'],
+  );
+});
+
+test('the conductor follows the machine round a planned boot swap: the same Execution continues in a new boot and ends there', async t => {
+  const h = await harness(t, guest => [
+    { kind: 'work', head: main, dirty: 2, yields: 'directive' },
+    { kind: 'publish', publish: pushWip(guest, 'e'.repeat(40)), end: 'success' },
+    { kind: 'implement', head: done, during: (remote, activation) => ((remote.refs ??= {})[(activation.pushPolicy as { branch: string }).branch] = done) },
+  ]);
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  h.mono.advance(3000_000);
+  await handle.done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.end?.outcome, execution.end?.cessation, execution.slot.held], ['ended', 'completed', 'confirmed', false]);
+  assert.deepEqual(
+    execution.swaps?.map(swap => swap.outcome?.status),
+    ['swapped'],
+  );
+  assert.deepEqual(h.kinds(), [
+    'prepare',
+    'start',
+    'start-reason',
+    'issue',
+    'activate',
+    'deliver-boot-swap',
+    'activate',
+    'gate',
+    'stop',
+    'start',
+    'start-reason',
+    'activate',
+    'gate',
+    'revoke',
+    'stop',
+  ]);
+  assert.deepEqual(
+    h.observed.map(item => item.outcome),
+    ['started', 'boot-swap-requested', 'boot-swap-due', 'preservation-accepted', 'boot-swapped', 'preservation-accepted', 'ended-slot-released'],
+  );
+});
+
+test('the conductor follows the machine through the publication in the boot before the Execution ends', async t => {
+  const h = await harness(t, [pushed], { reviews: true, publishInBoot: true });
+  await (
+    await h.conduct()
+  ).done;
+  const work = await h.record();
+  assert.deepEqual([work.execution!.state, work.execution!.end?.outcome, work.execution!.slot.held], ['ended', 'completed', false]);
+  assert.deepEqual(work.history.map(item => item.event).slice(-6), [
+    'review-verified',
+    'publication-evaluated',
+    'preservation-accepted',
+    'execution-ended',
+    'boot-ended',
+    'slot-released',
+  ]);
+  assert.deepEqual(
+    h.observed.slice(-3).map(item => item.outcome),
+    ['in-boot-publication-failed', 'preservation-accepted', 'ended-slot-released'],
+  );
+});
+
+test('a start receipt that is not consumable holds the Execution, with its credentials withdrawn and nothing started', async t => {
+  const h = await harness(t, [pushed]);
+  foreignReceipts(h);
+  await (
+    await h.conduct()
+  ).done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.held?.code, execution.held?.nextStep],
+    ['held', 'START_RECEIPT_CONFLICT', 'Start receipt was not consumable for this Execution.'],
+  );
+  assert.deepEqual([execution.start ?? null, execution.slot.held], [null, true]);
+  assert.deepEqual(h.kinds(), ['prepare', 'start', 'start-reason', 'issue', 'activate', 'deliver-withdraw-credential', 'revoke']);
+  assert.deepEqual(h.observed, [{ outcome: 'held', reasons: ['START_RECEIPT_CONFLICT'] }]);
+});
+
+test('an end the preservation gate already recorded settles the Execution: the conductor only ends it, without a second end', async t => {
+  const h = await harness(t, [{ kind: 'implement', head: done }]);
+  await (
+    await h.conduct()
+  ).done;
+  const work = await h.record();
+  const execution = work.execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.slot.held],
+    ['ended', 'failure', 'PRESERVATION_GATE_REFUSED', false],
+  );
+  assert.equal(work.history.filter(item => item.event === 'execution-ended').length, 1);
+  assert.deepEqual(h.kinds().slice(-2), ['stop', 'revoke']);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'gate-loss-slot-released', reasons: ['HEAD_NOT_PUBLISHED'] });
+});
+
+test('a preserved session the Workers refuse: the conductor opens a new session with the fallback prompt and the Execution completes (ADR 0016)', async t => {
+  const h = await harness(t, [pushed]);
+  refuseContinuations(h);
+  const opened = await h.open();
+  // The recovery's plan is decided at the revalidation, before the credential is issued.
+  const issue = h.doubles.ports.credentials.issue;
+  h.doubles.ports.credentials.issue = async input => {
+    resumePreserved(opened);
+    return issue(input);
+  };
+  await opened.run();
+  const work = await h.record();
+  const execution = work.execution!;
+  assert.deepEqual([execution.state, execution.end?.outcome, execution.slot.held], ['ended', 'completed', false]);
+  assert.deepEqual([execution.request.session?.mode, execution.request.session?.reason], ['replace', 'WORKER_SESSION_UNAVAILABLE']);
+  assert.deepEqual(h.kinds(), ['prepare', 'start', 'start-reason', 'issue', 'activate-refused', 'activate', 'gate', 'revoke', 'stop']);
+  assert.equal(activations(h)[0]!.continuation, null);
+  assert.deepEqual(
+    h.observed.map(item => item.outcome),
+    ['recovery-session-refused', 'started', 'preservation-accepted', 'ended-slot-released'],
+  );
 });

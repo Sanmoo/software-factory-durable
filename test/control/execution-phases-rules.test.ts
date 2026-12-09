@@ -185,6 +185,21 @@ test('credentials withdrawn before the activation end the Execution before any B
   assert.throws(() => advance('started', { kind: 'withdrawn' }), refused);
 });
 
+test('a start receipt that is not consumable holds the Execution in the started phase', () => {
+  assert.deepEqual(advance('started', { kind: 'held', receipt: 'conflict' }), { transition: 'hold', phase: 'started', action: 'end-held' });
+  assert.throws(() => advance('activate', { kind: 'held', receipt: 'stale' }), refused);
+  assert.throws(() => advance('review', { kind: 'held', receipt: 'already-confirmed' }), refused);
+});
+
+test('an end the preservation gate or the boot swap already recorded settles the Execution in the phase it was in', () => {
+  assert.deepEqual(advance('review', { kind: 'settled' }), { transition: 'settle', phase: 'review', action: 'end-settled' });
+  assert.deepEqual(advance('completed', { kind: 'settled' }), { transition: 'settle', phase: 'completed', action: 'end-settled' });
+  assert.deepEqual(advance('swap', { kind: 'settled' }), { transition: 'settle', phase: 'swap', action: 'end-settled' });
+  assert.throws(() => advance('started', { kind: 'settled' }), refused);
+  assert.throws(() => advance('publish', { kind: 'settled' }), refused);
+  assert.throws(() => advance('stop', { kind: 'settled' }), refused);
+});
+
 test('a failure is held under the name of the phase it happened in', () => {
   assert.equal(phaseCode('prepare', 'SANDBOX_REFUSED'), 'PREPARE_SANDBOX_REFUSED');
   assert.equal(phaseCode('activate', 'UNEXPECTED_FAILURE'), 'ACTIVATE_UNEXPECTED_FAILURE');

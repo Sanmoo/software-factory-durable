@@ -24,7 +24,11 @@ export type PhaseEvent =
   /** The recovery context is insufficient for the activation: `reasons` say what is missing. */
   | { kind: 'blocked'; reasons: string[] }
   /** The credentials were withdrawn before the Builder was activated. */
-  | { kind: 'withdrawn' };
+  | { kind: 'withdrawn' }
+  /** The start receipt of the Builder activation was not consumable: `receipt` says why. */
+  | { kind: 'held'; receipt: 'already-confirmed' | 'conflict' | 'stale' }
+  /** The preservation gate or the boot swap already recorded the end: the conductor only ends. */
+  | { kind: 'settled' };
 
 /** The Sandbox's refusal of a preparation or a boot, as it returned it. */
 export type SandboxRefusal = { status: 'failure' | 'indeterminate'; code: string; detail?: string; boot?: string };
@@ -54,7 +58,9 @@ export type PhaseAction =
   /** Released before the start, or held while the cessation of the boot is not confirmed. */
   | 'end-refused'
   | 'end-blocked'
-  | 'end-withdrawn';
+  | 'end-withdrawn'
+  | 'end-held'
+  | 'end-settled';
 
 export type PhaseStep = { transition: string; phase: ExecutionPhase; action: PhaseAction };
 
@@ -100,6 +106,8 @@ const transitions: readonly Transition[] = [
   { name: 'refuse', on: 'refused', from: ['prepare', 'start', 'revalidate', 'credential'], to: null, action: 'end-refused' },
   { name: 'block', on: 'blocked', from: ['revalidate'], to: null, action: 'end-blocked' },
   { name: 'withdraw', on: 'withdrawn', from: ['credential', 'activate'], to: null, action: 'end-withdrawn' },
+  { name: 'hold', on: 'held', from: ['started'], to: null, action: 'end-held' },
+  { name: 'settle', on: 'settled', from: ['review', 'completed', 'swap'], to: null, action: 'end-settled' },
 ];
 
 const keyOf = (event: PhaseEvent): string => {
