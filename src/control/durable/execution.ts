@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDocFamily } from '@earendil-works/pi-durable';
 import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
+import { installationPaused, ticketKey } from '../rules/admission.js';
 import { discoveryAhead, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
 import { leftStack } from '../rules/base-merge.js';
 import { undeliveredHuman } from '../rules/feedback.js';
@@ -19,7 +19,7 @@ import {
   type Motive,
 } from '../rules/budget.js';
 import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
-import { installation, installationPaused, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
+import { installation, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';

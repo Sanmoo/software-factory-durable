@@ -16,7 +16,7 @@ import type {
   WorkEnvironment,
   WorkView,
 } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
+import { installationPaused, ticketKey } from '../rules/admission.js';
 import { claimBody } from '../rules/claims.js';
 import { initialBudget } from '../rules/budget.js';
 import { relabelCycleDecision } from '../rules/cycles.js';
@@ -712,8 +712,6 @@ export async function readForgotten(session: Session): Promise<ForgottenWork[]> 
 export async function readForgottenWork(session: Session, work_id: string): Promise<ForgottenWork | undefined> {
   return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.forgotten?.[work_id];
 }
-/** Admission, dispatch and new Triage investigations hold under either pause: the Operator's or the application's. */
-export const installationPaused = (current: Installation) => current.paused || current.definitionPause !== undefined;
 /** Pauses the installation automatically to apply the Factory definition of `commit` (a newer tip replaces the commit). */
 export async function recordDefinitionPause(session: Session, commit: string) {
   await session.commit(async tx => {

@@ -4,6 +4,7 @@ import {
   evaluateEntry,
   evaluatePublication,
   githubOnly,
+  installationPaused,
   pollDelaySeconds,
   refusalNotice,
   refusalVerdict,
@@ -445,4 +446,10 @@ test('a Jira issue ID is only digits, without leading zero, from start to end', 
   const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
   for (const issueId of ['x1', '1x', '01', '1'.repeat(19)])
     assert.throws(() => workBranchName({ tracker: 'jira', issueId }, workId), /TICKET_ID_INVALID/, issueId);
+});
+
+test('the installation is paused by the Operator or by the application of a Factory definition', () => {
+  assert.equal(installationPaused({ paused: false }), false);
+  assert.equal(installationPaused({ paused: true }), true);
+  assert.equal(installationPaused({ paused: false, definitionPause: { commit: 'a'.repeat(40) } }), true);
 });

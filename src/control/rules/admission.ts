@@ -258,3 +258,7 @@ export function pollDelaySeconds(input: {
   const backoff = Math.min(interval * 2 ** Math.min(Math.max(input.consecutiveFailures - 1, 0), 16), Math.max(interval, 900));
   return Math.max(backoff, input.waitSeconds ?? 0, interval);
 }
+
+/** Admission, dispatch and new Triage investigations hold under either pause: the Operator's or the application's. */
+export const installationPaused = (installation: { paused: boolean; definitionPause?: unknown }) =>
+  installation.paused || installation.definitionPause !== undefined;
