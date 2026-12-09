@@ -1,4 +1,4 @@
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -24,11 +24,12 @@ import {
   type SecretChannelFailure,
 } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
-import { copyPreservedSession, observePreservedSession, recordWorkerLaunch, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
+import { copyPreservedSession, observePreservedSession, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
+import { agentProfileDirectory, bootRef, profileSessionsDirectory, recordWorkerLaunch, workerRuntimeDirectory } from './boot-runtime-tree.js';
+import { agentDirectoryName, fileName } from './worker-session-ref.js';
 
 const run = promisify(execFile);
 
-const bootRef = z.string().regex(/^boot-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
 const bindingSchema = z.strictObject({
   workId: z.string().min(1).max(512),
   environmentRef: z.string().regex(/^env-[a-f0-9]{64}$/),
@@ -93,10 +94,6 @@ export async function unitState(unit: string) {
   return result;
 }
 
-export function workerRuntimeDirectory(root: string, boot: string) {
-  bootRef.parse(boot);
-  return join(root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
-}
 async function privatePath(path: string) {
   const info = await lstat(path);
   if ((await realpath(path)) !== path || !info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077)
@@ -247,12 +244,12 @@ export async function prepareReviewerContinuation(
   if (
     !from.startsWith(`${runtimeDirectory}/`) ||
     parts.length !== 5 ||
-    !/^w-[A-Za-z0-9]{6}$/.test(parts[1]!) ||
-    parts[2] !== 'profile' ||
-    parts[3] !== 'sessions' ||
-    !/^[A-Za-z0-9._-]{1,200}\.jsonl$/.test(parts[4]!)
+    !agentDirectoryName.test(parts[1]!) ||
+    dirname(from) !== profileSessionsDirectory(agentProfileDirectory(join(runtimeDirectory, parts[1]!))) ||
+    !fileName.test(parts[4]!)
   )
     return replaced('SESSION_NOT_IN_BOOT');
+  const agent = join(runtimeDirectory, parts[1]!);
   let handle;
   try {
     handle = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -260,18 +257,14 @@ export async function prepareReviewerContinuation(
     return replaced('SESSION_UNAVAILABLE');
   }
   try {
-    for (const directory of [
-      join(runtimeDirectory, parts[1]!),
-      join(runtimeDirectory, parts[1]!, 'profile'),
-      join(runtimeDirectory, parts[1]!, 'profile', 'sessions'),
-    ]) {
+    for (const directory of [agent, agentProfileDirectory(agent), profileSessionsDirectory(agentProfileDirectory(agent))]) {
       const info = await lstat(directory);
       if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077) return replaced('SESSION_UNSAFE');
     }
     const info = await handle.stat();
     if (!info.isFile() || info.uid !== process.getuid?.() || info.size > 8 * 1024 * 1024) return replaced('SESSION_UNSAFE');
     const data = await handle.readFile();
-    const file = join(profileDirectory, 'sessions', basename(from));
+    const file = join(profileSessionsDirectory(profileDirectory), basename(from));
     await writeFile(file, data, { flag: 'wx', mode: 0o600 });
     return { mode: 'continued', from, file };
   } catch {
@@ -330,8 +323,8 @@ export async function launchWorker(
   const secretSyncs = secretSyncLimit(sessionRequestBudget(request));
   await privatePath(host.runtimeDirectory);
   const directory = await mkdtemp(join(host.runtimeDirectory, 'w-'));
-  const profileDirectory = join(directory, 'profile');
-  const sessionsDirectory = join(profileDirectory, 'sessions');
+  const profileDirectory = agentProfileDirectory(directory);
+  const sessionsDirectory = profileSessionsDirectory(profileDirectory);
   for (const path of [profileDirectory, sessionsDirectory, join(directory, 't'), join(directory, 'c')]) await mkdir(path, { mode: 0o700 });
   // Acceptance finding A7: the directory names its invocation, so the session of a worker that never returns (a lost boot) stays attributable.
   await recordWorkerLaunch(directory, {

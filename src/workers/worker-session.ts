@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { profileSessionsDirectory } from '../platform/host/index.js';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
 import { builderMcp, mcpCallsOf, noMcp } from './builder-mcp.js';
@@ -264,7 +265,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       // Ticket 11: a Builder continuation reopens the owner's copy of the preserved session (same identity/hash, inside THIS profile only).
       // Ticket 13: a later reviewer round continues its earlier session (owner-copied into this profile) when it opens as a /workspace session.
       // Otherwise a new session. Never a personal or another worker's session directory.
-      const sessions = join(profile.directory, 'sessions');
+      const sessions = profileSessionsDirectory(profile.directory);
       const requested = role !== 'builder' ? invocation.review?.session : undefined;
       let sessionMode: SessionMode = requested
         ? { mode: requested.mode, from: requested.from, code: requested.mode === 'replaced' ? requested.code : null }

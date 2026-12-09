@@ -4,7 +4,7 @@ import { access, chmod, readFile, readdir, unlink, writeFile } from 'node:fs/pro
 import { join } from 'node:path';
 import { suite, test } from 'node:test';
 import { claudeCodeProfileId } from '../../src/contracts/index.js';
-import { claudeCodeUsageFile, copyPreservedSession, observePreservedSession, recordWorkerLaunch } from '../../src/platform/host/index.js';
+import { copyPreservedSession, observePreservedSession, profileUsageRecord, recordWorkerLaunch } from '../../src/platform/host/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
@@ -203,7 +203,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       assert.ok((usage.entries[2]!.cost ?? 0) > 0, JSON.stringify(usage.entries));
 
       // The native session is never the source: without the worker's file the usage is not measured.
-      await unlink(join(first.profile, claudeCodeUsageFile));
+      await unlink(profileUsageRecord(first.profile));
       const gone = await workers.observeUsage({ workId: context.workId, boot, session: { ref: ref.ref, sha256: ref.sha256 } });
       assert.notEqual(gone.state, 'read', JSON.stringify(gone));
     },

@@ -6,7 +6,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, rm } from 'node:fs/promises';
 import { triageAttemptPattern } from '../contracts/index.js';
 import { join } from 'node:path';
-import { claudeCodeUsageFile } from '../platform/host/index.js';
+import { agentProfileDirectory, profileSessionsDirectory, profileUsageRecord } from '../platform/host/index.js';
 import { claudeCodeUsage, sessionUsage, type SessionUsage } from './session-usage.js';
 import { triagerAttemptDirectory } from './triager.js';
 
@@ -17,7 +17,7 @@ const missing = (error: unknown) => error instanceof Error && 'code' in error &&
 /** The session files of an attempt, oldest first (the SDK names them by their start instant). Only regular files directly there. */
 async function sessionsOf(root: string, attempt: string): Promise<Found> {
   if (!triageAttemptPattern.test(attempt) || attempt.length > 64) return { state: 'unavailable', code: 'TRIAGE_ATTEMPT_INVALID' };
-  const directory = join(triagerAttemptDirectory(root, attempt), 'profile', 'sessions');
+  const directory = profileSessionsDirectory(agentProfileDirectory(triagerAttemptDirectory(root, attempt)));
   try {
     const files: { path: string; bytes: number }[] = [];
     for (const name of (await readdir(directory)).filter(item => item.endsWith('.jsonl')).sort()) {
@@ -36,7 +36,7 @@ async function sessionsOf(root: string, attempt: string): Promise<Found> {
 async function usageSource(root: string, attempt: string): Promise<{ path: string; bytes: number; claudeCode: boolean } | SessionUsage> {
   const found = await sessionsOf(root, attempt);
   if (found.state === 'unavailable') return found;
-  const record = join(triagerAttemptDirectory(root, attempt), 'profile', claudeCodeUsageFile);
+  const record = profileUsageRecord(agentProfileDirectory(triagerAttemptDirectory(root, attempt)));
   try {
     const info = await lstat(record);
     return info.isFile() ? { path: record, bytes: info.size, claudeCode: true } : { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };

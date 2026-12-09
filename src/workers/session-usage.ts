@@ -6,12 +6,12 @@ import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
+  invocationSession,
+  invocationUsageRecord,
   readConfinedFile,
   readSessionFile,
+  readSessionUsageRecord,
   sessionFileLimits,
-  sessionRefOfInvocation,
-  usageRefOfInvocation,
-  usageRefOfSession,
   workerRuntimeDirectory,
 } from '../platform/host/index.js';
 
@@ -151,9 +151,8 @@ export function claudeCodeUsage(data: Buffer): SessionUsage {
   return sessionId ? { state: 'read', sessionId, entries, malformed } : { state: 'unavailable', code: 'USAGE_RECORD_INVALID' };
 }
 
-/** The usage record of a Claude Code worker, by its confined `ref`, with the integrity the caller established. */
-async function claudeCodeRecordUsage(root: string, ref: string, integrity: 'verified' | 'unverified'): Promise<SessionUsage> {
-  const read = await readConfinedFile(root, ref, { allowEmpty: true });
+/** The usage record of a Claude Code worker, read confined, with the integrity the caller established. */
+function claudeCodeRecordUsage(read: Awaited<ReturnType<typeof readConfinedFile>>, integrity: 'verified' | 'unverified'): SessionUsage {
   if (read.state === 'lost') return { state: 'lost', code: 'USAGE_RECORD_MISSING' };
   if (read.state !== 'read') return { state: 'unavailable', code: read.code };
   const usage = claudeCodeUsage(read.data);
@@ -166,7 +165,7 @@ async function claudeCodeRecordUsage(root: string, ref: string, integrity: 'veri
  * a Pi session.
  */
 async function claudeCodeSessionUsage(root: string, ref: string, sha256: string | undefined): Promise<SessionUsage | undefined> {
-  const usage = await claudeCodeRecordUsage(root, usageRefOfSession(ref), sha256 === undefined ? 'unverified' : 'verified');
+  const usage = claudeCodeRecordUsage(await readSessionUsageRecord(root, ref), sha256 === undefined ? 'unverified' : 'verified');
   if (usage.state === 'lost') return undefined;
   if (sha256 === undefined) return usage;
   const session = await readConfinedFile(root, ref);
@@ -323,16 +322,16 @@ export async function observeInvocationSessionUsage(
   invocation: { workId: string; executionId: string; invocationId: string },
   boot: string | null,
 ): Promise<SessionUsage> {
-  let runtime: string;
   try {
+    // An unknown or malformed boot names no runtime tree.
     if (!boot) throw new Error('NO_BOOT');
-    runtime = workerRuntimeDirectory(root, boot);
+    workerRuntimeDirectory(root, boot);
   } catch {
     return { state: 'unavailable', code: 'SESSION_BOOT_UNKNOWN' };
   }
-  const record = await usageRefOfInvocation(root, runtime, invocation);
-  if (record) return claudeCodeRecordUsage(root, record, 'unverified');
-  const found = await sessionRefOfInvocation(root, runtime, invocation);
+  const record = await invocationUsageRecord(root, boot, invocation);
+  if (record) return claudeCodeRecordUsage(await readConfinedFile(root, record, { allowEmpty: true }), 'unverified');
+  const found = await invocationSession(root, boot, invocation);
   if (found.state !== 'found') return found;
   const read = await readSessionFile(root, found.ref);
   if (read.state === 'lost') return { state: 'lost', code: read.code };

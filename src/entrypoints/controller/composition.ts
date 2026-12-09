@@ -52,8 +52,8 @@ import {
   type ObservationTimer,
   type BootWorkerLauncher,
 } from '../../sandbox/index.js';
-import { lstat, readdir, realpath } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   forgetWorkRecords,
@@ -64,14 +64,7 @@ import {
   preserveSessionWithUsage,
   removeRecordsDetail,
 } from '../../records/index.js';
-import {
-  readConfinedFile,
-  readPreservedSession,
-  readSessionFile,
-  sessionRefOfInvocation,
-  usageRefOfSession,
-  workerRuntimeDirectory,
-} from '../../platform/host/index.js';
+import { bootSessions, invocationSession, readSessionFile, readSessionToPreserve } from '../../platform/host/index.js';
 import {
   activeMcpSources,
   createTriager,
@@ -83,7 +76,7 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import { factorySkillPackIds, runtimeProfileOf, sessionFormats, type GitHubScope, type Harness, type WorkerThinkingLevel } from '../../contracts/index.js';
+import { factorySkillPackIds, runtimeProfileOf, type GitHubScope, type Harness, type WorkerThinkingLevel } from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };
@@ -358,56 +351,20 @@ export function composeProductionAccess(input: {
 export function detailPorts(root: string): DetailPorts {
   return {
     list: ({ workId }) => listDetails(root, workId),
-    // Every agent session of one boot (Builder and reviewers): each file read confined (private dirs, no-follow, header) for its hash.
-    async runtimeSessions({ boot }) {
-      const canonical = await realpath(root);
-      const runtime = workerRuntimeDirectory(canonical, boot);
-      const workers = await readdir(runtime).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return [] as string[];
-        throw error;
-      });
-      const found: ({ ref: string; sha256: string; bytes: number } | { ref: string; code: string })[] = [];
-      for (const worker of workers.filter(name => /^w-[A-Za-z0-9]{1,64}$/.test(name)).sort()) {
-        const directory = join(runtime, worker, 'profile', 'sessions');
-        if (
-          !(await lstat(directory).then(
-            () => true,
-            () => false,
-          ))
-        )
-          continue;
-        for (const name of (await readdir(directory)).filter(file => file.endsWith('.jsonl')).sort()) {
-          const ref = relative(canonical, join(directory, name));
-          // Review LOW: an empty or non-session file is kept as an opaque, hashed byte copy (never interpreted, never blocking); only an unsafe
-          // path/file (symlink, foreign, writable by others) is reported with its code and keeps the environment.
-          const read = await readConfinedFile(canonical, ref, { allowEmpty: true });
-          found.push(read.state === 'read' ? { ref, sha256: read.sha256, bytes: read.data.length } : { ref, code: read.code });
-        }
-      }
-      return found;
-    },
-    // Finding A7: the session of an invocation whose boot was lost, found by the launch record of its worker directory (never guessed).
+    runtimeSessions: async ({ boot }) => bootSessions(await realpath(root), boot),
+    // The session of an invocation whose boot was lost, found by the launch record of its agent directory (never guessed).
     async lostSession({ workId, boot, executionId, invocationId }) {
       const canonical = await realpath(root);
-      const found = await sessionRefOfInvocation(canonical, workerRuntimeDirectory(canonical, boot), { workId, executionId, invocationId });
+      const found = await invocationSession(canonical, boot, { workId, executionId, invocationId });
       if (found.state !== 'found') return null;
       const read = await readSessionFile(canonical, found.ref);
       return read.state === 'read' ? { ref: found.ref, sha256: read.sha256, bytes: read.data.length } : null;
     },
     async preserveSession({ workId, executionId, name, session }) {
-      // The recorded Builder session is read in its format (a Pi session keeps its header); another agent's session (named copy) is copied
-      // as opaque bytes at its hash.
-      const canonical = await realpath(root);
-      const read = name
-        ? await readConfinedFile(canonical, session.ref, { allowEmpty: true })
-        : await readPreservedSession(canonical, session.ref, session.format ?? sessionFormats.pi);
-      if (read.state === 'lost') return { status: 'lost', code: read.code };
-      if (read.state !== 'read') return { status: 'failed', code: read.code };
-      if (read.sha256 !== session.sha256) return { status: 'failed', code: 'SESSION_ALTERED' };
-      // A worker on Claude Code keeps its usage in its own record, not in the session: it goes with the session, or the copy fails.
-      const usage = await readConfinedFile(canonical, usageRefOfSession(session.ref), { allowEmpty: true });
-      if (usage.state !== 'read' && usage.state !== 'lost') return { status: 'failed', code: `USAGE_RECORD_${usage.code}` };
-      return preserveSessionWithUsage(root, workId, name ?? executionId, read, usage.state === 'read' ? usage : undefined);
+      // Another agent's session (a named copy) is opaque bytes; the recorded Builder session is read in its format.
+      const read = await readSessionToPreserve(await realpath(root), { ...session, opaque: Boolean(name) });
+      if (read.state !== 'read') return { status: read.state, code: read.code };
+      return preserveSessionWithUsage(root, workId, name ?? executionId, read.session, read.usage);
     },
     remove: ({ workId, item, expectedSha256 }) => removeRecordsDetail(root, workId, item, expectedSha256),
     // Ticket 31: the Work's whole Records area for `forget` (inspection, then fail-closed deletion).

@@ -6,14 +6,13 @@ import { createRecords } from '../records/index.js';
 import { z } from 'zod';
 import {
   interruptionCauseField,
+  invocationSession,
   mcpCallsSchema,
   overageSchema,
   readPreservedSession,
-  sessionRefOfInvocation,
   sessionRefSchema,
   workerLaunchSchema,
   workerOwnerEndpoint,
-  workerRuntimeDirectory,
   workerQuestionSchema,
   type WorkerLaunch,
 } from '../platform/host/index.js';
@@ -471,7 +470,7 @@ export function createWorkers(configuration?: Configuration) {
     }): Promise<WorkerSessionRef | null> {
       if (!configuration) return null;
       const { root } = configuration;
-      const found = await sessionRefOfInvocation(root, workerRuntimeDirectory(root, input.boot), input);
+      const found = await invocationSession(root, input.boot, input);
       if (found.state !== 'found') return null;
       const profile = builderSessionProfile(configuration, input.launch);
       const read = await readPreservedSession(root, found.ref, sessionFormats[profile.harness]);

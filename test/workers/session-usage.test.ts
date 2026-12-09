@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { claudeCodeUsage, createWorkers, sessionUsage } from '../../src/workers/index.js';
 import { observeSessionCopyUsage } from '../../src/workers/session-usage.js';
 import { preserveSessionWithUsage } from '../../src/records/index.js';
-import { claudeCodeUsageFile, recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
+import { profileUsageRecord, recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
 
 const line = (value: unknown) => JSON.stringify(value);
 const usage = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 6, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } };
@@ -149,7 +149,7 @@ test('A7: the session of an invocation that never returned is found by the launc
   await mkdir(join(reviewer, 'profile', 'usage'), { mode: 0o700 });
   const tokens = { input: 10, output: 5, cacheRead: 3, cacheWrite: 2 };
   await writeFile(
-    join(reviewer, 'profile', claudeCodeUsageFile),
+    profileUsageRecord(join(reviewer, 'profile')),
     [line({ type: 'session', id: 'cc-spec' }), line({ type: 'response', id: 'msg_1', model: 'm', tokens })].join('\n') + '\n',
     { mode: 0o600 },
   );
