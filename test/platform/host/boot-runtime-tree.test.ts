@@ -64,7 +64,11 @@ test('the sessions of a boot: hashed when read confined, with a code when not, a
   await reviewer.session('notes.txt', 'not a session');
   await symlink(join(root, session), join(reviewer.sessions, 'l.jsonl'));
   const foreign = process.getuid?.() === 0 ? await reviewer.session('f.jsonl', 'x') : undefined;
-  if (foreign) await chown(join(root, foreign), 1, 1);
+  if (foreign) {
+    await chown(join(root, foreign), 1, 1);
+    // Readable, so the refusal is its owner, not the open.
+    await chmod(join(root, foreign), 0o644);
+  }
   const linked = relative(root, join(reviewer.sessions, 'l.jsonl'));
   const found = await bootSessions(root, boot);
   assert.deepEqual(found, [
