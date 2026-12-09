@@ -13,10 +13,18 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import { configurationDocument, parseConfiguration } from './configuration-schema.js';
+import {
+  configurationDocument,
+  parseFactoryDefinition,
+  parseInstallationConfiguration,
+  type FactoryDefinition,
+} from './configuration-schema.js';
 
 export {
   configurationSchemaVersion,
+  factoryDefinitionSchemaVersion,
+  type FactoryDefinition,
+  type InstallationConfiguration,
   type McpProfileConfiguration,
   type McpServerConfiguration,
   type TicketSourceConfiguration,
@@ -96,6 +104,45 @@ function listedAdapters(input: unknown): { adapter: SandboxAdapter; configuratio
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
+/** A YAML file of the installation root as a document, or undefined when it is missing, not a regular file or not plain YAML. */
+async function readDocument(path: string): Promise<{ document: unknown } | undefined> {
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink()) return undefined;
+    return { document: configurationDocument(await readFile(path, 'utf8')) };
+  } catch {
+    // Parser diagnostics can contain the offending scalar (including a secret).
+    return undefined;
+  }
+}
+
+/** The credential files a Factory definition cites, each by the dotted path that cites it. */
+const citedCredentialFiles = (definition: FactoryDefinition): [path: string, file: string][] => [
+  ...Object.entries(definition.models).flatMap(([role, model]): [string, string][] =>
+    model.credentialFile ? [[`models.${role}.credentialFile`, model.credentialFile]] : [],
+  ),
+  ...definition.ticketSources.flatMap((source, index): [string, string][] => (source.tracker === 'jira' ? [[`ticketSources.${index}.tokenFile`, source.tokenFile]] : [])),
+  ...definition.mcpServers.flatMap((server, index): [string, string][] => (server.tokenFile ? [[`mcpServers.${index}.tokenFile`, server.tokenFile]] : [])),
+];
+
+/**
+ * The one validator of a Factory definition: its schema, then its references to the installation under `root` (every credential file
+ * it cites exists there; each MCP Profile names a registered server, which the schema decides). Reads nothing but the cited paths' presence.
+ */
+export async function validateFactoryDefinition(root: string, input: unknown) {
+  const parsed = parseFactoryDefinition(input);
+  if (!parsed.valid) return parsed;
+  const missing = await Promise.all(
+    citedCredentialFiles(parsed.effective).map(async ([path, file]) =>
+      lstat(join(root, file)).then(
+        () => [],
+        () => [{ code: 'CREDENTIAL_FILE_MISSING', path }],
+      ),
+    ),
+  );
+  return missing.flat().length ? { valid: false as const, errors: missing.flat() } : parsed;
+}
+
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
@@ -117,27 +164,30 @@ export async function readConfiguration(
       ...(hostTool ? { hostTool } : {}),
       ...(daytonaService ? { daytonaService } : {}),
     });
-  let input: unknown;
-  try {
-    const configPath = join(root, 'config.yaml');
-    const info = await lstat(configPath);
-    if (!info.isFile() || info.isSymbolicLink()) throw new Error('Configuration must be a regular file');
-    input = configurationDocument(await readFile(configPath, 'utf8'));
-  } catch {
-    // Parser diagnostics can contain the offending scalar (including a secret). No adapter is named, so no adapter's checks run.
+  const read = await readDocument(join(root, 'config.yaml'));
+  if (!read) {
+    // No adapter is named, so no adapter's checks run.
     return {
       configuration: { valid: false as const, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] },
       checks: [] as Diagnostic[],
       versions: {} as Record<string, string | null>,
     };
   }
-  const parsed = parseConfiguration(input);
+  const input = read.document;
+  const parsed = parseInstallationConfiguration(input);
+  const definitionRead = await readDocument(join(root, 'factory.yaml'));
+  const definition = definitionRead ? await validateFactoryDefinition(root, definitionRead.document) : undefined;
+  const definitionErrors = !definition
+    ? [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }]
+    : definition.valid
+      ? []
+      : definition.errors.map(error => ({ file: 'factory.yaml', ...error }));
   const selection = selectSandboxAdapters(input);
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
-  if (!parsed.valid || selection.status !== 'selected' || errors.length > 0) {
-    return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...errors] } };
+  if (!parsed.valid || !definition?.valid || selection.status !== 'selected' || errors.length > 0) {
+    return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors] } };
   }
-  const effective = parsed.effective;
+  const effective = { ...parsed.effective, ...definition.effective };
   // A `triage` block only turns on where the Host can run the Investigation Environment; the diagnostic says what is missing.
   const triage = await triageAvailability(effective.ticketSources.filter(source => source.triage).length, triageHost ?? createInvestigationHostProbe());
   return {
