@@ -7,8 +7,7 @@ import type { Session } from './store.js';
 import { questions as questionDocs } from './questions.js';
 import { beginForget, contentRequestIds, finishForget, recordScrub, settleLostForget } from './forget.js';
 import { readForgotten } from './admission.js';
-import { requests } from './documents.js';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { readRequestRecord } from './documents.js';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 type Removable = { id: string; kind: 'log' | 'session'; executionId: string | null; bytes: number; sha256?: string | null };
@@ -160,7 +159,7 @@ export function createRetentionDesk(deps: {
         const current = await deps.readQuestions(work);
         const candidates = contentRequestIds(work, current);
         const existing: string[] = [];
-        for (const id of candidates) if ((await deps.session.snapshot(requests, id, BACKGROUND_CONTEXT))?.input) existing.push(id);
+        for (const id of candidates) if ((await readRequestRecord(deps.session, id))?.input) existing.push(id);
         await finishForget(deps.session, work.work_id, plan.planId, intent.effectId, result, existing);
       } finally {
         inFlight.delete(intent.effectId);

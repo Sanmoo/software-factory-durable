@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { jiraInputOrder } from '../../contracts/index.js';
-import type { DocFamilyToken } from '@earendil-works/pi-durable';
 import type { JiraComment, JiraInputCursor, JiraTicketRef } from '../../issue-tracker/index.js';
 import type { CardReply, ControlReceipt, JiraOriginTracker, QuestionView } from '../types.js';
 import { jiraCancelComment, jiraCommentDecision, jiraGuidanceComment, jiraRequestId, type JiraCommentDecision } from '../rules/jira-conversation.js';
 import { headedBody, type FactoryCommentContent } from '../rules/jira-notices.js';
 import { guardedChange, workExists, loadWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn, type IdentifiedRequest } from './documents.js';
 import { cancelIn } from './cycles.js';
 import { answerIn, questions, readQuestions } from './questions.js';
 import type { Session } from './store.js';
@@ -28,7 +27,7 @@ export type JiraIngestOutcome =
 export async function ingestJiraComment(session: Session, work_id: string, comment: JiraComment): Promise<JiraIngestOutcome> {
   const request_id = jiraRequestId(comment.ref);
   return session.commit(async (tx): Promise<JiraIngestOutcome> => {
-    const request = await tx.doc(requests, request_id, null);
+    const request = await requestIn(tx, request_id);
     if (request.input) return replayed(request.receipt);
     const work = await loadWork(tx, work_id);
     if (!work || !onOriginCard(work, comment)) return { kind: 'none' };
@@ -59,7 +58,6 @@ export async function ingestJiraComment(session: Session, work_id: string, comme
 }
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
-type IngressRequest = typeof requests extends DocFamilyToken<infer T, infer _I, infer _D> ? T : never;
 type JiraWork = WorkRecord & { ticket: JiraTicketRef };
 type Ingress = { siteId: string; issueId: string; commentId: string; accountId: string | null };
 
@@ -119,7 +117,7 @@ function intendCardReply(work: JiraWork, input: { request_id: string; cancel?: t
 /** `/factory cancel`: the same cancellation as the local `cancel`, its reply intended on the Card, in the commit of its receipt. */
 async function recordJiraCancel(
   tx: Tx,
-  request: IngressRequest,
+  request: IdentifiedRequest,
   work: JiraWork,
   request_id: string,
   ingress: Ingress & { accountId: string },
@@ -138,7 +136,7 @@ async function recordJiraCancel(
 }
 /** A `/factory` comment that did not apply: guided (its guidance intended on the Card) or ignored, with its receipt. */
 function recordJiraCommentReceipt(
-  request: IngressRequest,
+  request: IdentifiedRequest,
   work: JiraWork,
   request_id: string,
   decision: Extract<JiraCommentDecision, { kind: 'guide' | 'ignore' }>,

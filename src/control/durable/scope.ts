@@ -5,7 +5,7 @@ import { ticketKey } from '../rules/admission.js';
 import { scopeReasonDecision, scopeUpdateDecision } from '../rules/continuation.js';
 import { linkRequest } from './admission.js';
 import { ticketIndexIn, loadWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import type { Session } from './store.js';
 
 type Receipt = Extract<ControlReceipt, { operation: 'update-scope' }>;
@@ -24,7 +24,7 @@ export async function acceptScopeUpdate(
   input: Extract<ControlInput, { operation: 'update-scope' }>,
 ): Promise<Receipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return JSON.parse(JSON.stringify(request.receipt)) as Receipt;

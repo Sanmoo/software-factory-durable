@@ -5,7 +5,7 @@ import { ticketKey } from '../rules/admission.js';
 import type { MergeDecision } from '../rules/delivery.js';
 import { forgetBasis, forgetLosses, forgetPlanNextStep, forgetRefusals, minimalMemoryOf, type ForgetFacts } from '../rules/forget.js';
 import { guardedChange, retireWork, ticketIndexIn, workExists, loadWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import { rememberResult } from './cycles.js';
 import { questions as questionDocs } from './questions.js';
 import { jiraDeliveryProtections } from './jira-deliveries.js';
@@ -41,7 +41,7 @@ async function command(
   decide: (tx: Tx) => Promise<ForgetReceipt>,
 ): Promise<ForgetReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as ForgetReceipt;
@@ -296,7 +296,7 @@ export async function finishForget(
     }
     // Review MED: every request linked to the Work at its own commit (accepted or not), plus the ones the Work/Questions reference (older records).
     for (const id of [...new Set([...existingRequests, ...(work.contentRequests ?? [])])]) {
-      const request = await tx.doc(requests, id, null);
+      const request = await requestIn(tx, id);
       if (!request.input) continue;
       const input = request.input as { request_id: string; operation: string; origin: string };
       request.input = { request_id: input.request_id, operation: input.operation, origin: input.origin, forgotten: work_id } as never;

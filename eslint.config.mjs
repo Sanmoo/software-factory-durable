@@ -76,6 +76,31 @@ export default [
       ],
     },
   },
+  // Spec #755: the Work record and the documents module own the storage documents; everything else goes through what they offer. The
+  // storage migration rewrites every document of a format at once and is the one named exception.
+  {
+    files: ['src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
+    ignores: ['src/control/durable/work-record.ts', 'src/control/durable/documents.ts', 'src/control/durable/migration.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/work-record.js'],
+              importNames: ['works', 'ticketIndex'],
+              message: 'A storage document is read and changed only through the Work record.',
+            },
+            {
+              group: ['**/documents.js'],
+              importNames: ['installation', 'requests'],
+              message: 'A storage document is read and changed only through the documents module.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // The template itself is the one place that constructs Html.
   { files: ['src/dashboard/html.ts'], rules: { 'no-restricted-syntax': ['error', ...loadingRestrictions, privateSdkAlias] } },
 ];

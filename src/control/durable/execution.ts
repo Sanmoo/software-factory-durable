@@ -29,7 +29,7 @@ import {
   readTicketIndex,
   type WorkRecord,
 } from './work-record.js';
-import { installation } from './documents.js';
+import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
@@ -210,7 +210,7 @@ export async function admitExecution(
 ): Promise<Admission> {
   return session.commit(async tx => {
     const reasons: string[] = [];
-    if (installationPaused(await tx.doc(installation))) reasons.push('GLOBAL_PAUSE');
+    if (installationPaused(await installationIn(tx))) reasons.push('GLOBAL_PAUSE');
     const work = await loadWork(tx, input.work_id);
     if (!work || !(await openCurrentWork(work, tx))) return { kind: 'refused' as const, reasons: ['WORK_NOT_CURRENT'] };
     if (!work.queue.pending || activeExecution(work.execution ?? null)) reasons.push('EXECUTION_ALREADY_ACTIVE');
@@ -559,7 +559,7 @@ export async function advance(
   const expected = ({ execution }: WorkRecord) => execution!.state === expect.state && expect.phases.includes(execution!.dispatch.phase);
   const advanced = await guardedChange(session, work_id, allOf(currentExecution(executionId), expected), async (work, tx) => {
     const execution = work.execution!;
-    const refused = mutate(execution, work, { paused: installationPaused(await tx.doc(installation)) });
+    const refused = mutate(execution, work, { paused: installationPaused(await installationIn(tx)) });
     if (refused?.length) return { kind: 'refused' as const, reasons: refused };
     execution.dispatch.updatedAt = new Date().toISOString();
     return { kind: 'advanced' as const, execution: JSON.parse(JSON.stringify(execution)) as ExecutionView };

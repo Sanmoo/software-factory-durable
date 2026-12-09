@@ -1,4 +1,6 @@
-import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { defineDoc, defineDocFamily, type DocFamilyToken } from '@earendil-works/pi-durable';
+import type { Session } from './store.js';
 import type { ControlInput, ControlReceipt } from '../types.js';
 
 type History = { request_id: string; operation: 'pause' | 'unpause'; before: boolean; after: boolean; origin: 'local-cli' };
@@ -114,3 +116,22 @@ export const requests = defineDocFamily<
   initial: () => ({ input: null, receipt: null }),
   checkpointWhen: () => true,
 });
+
+type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
+/** One identified request: its input and its single durable receipt. */
+export type IdentifiedRequest = typeof requests extends DocFamilyToken<infer T, infer _I, infer _D> ? T : never;
+
+/** The installation, as the commit will write it. */
+export const installationIn = (tx: Tx) => tx.doc(installation);
+/** The identified request `request_id`, as the commit will write it (empty when new). */
+export const requestIn = (tx: Tx, request_id: string) => tx.doc(requests, request_id, null);
+export async function readInstallation(session: Session): Promise<Installation> {
+  const current = await session.snapshot(installation, BACKGROUND_CONTEXT);
+  if (!current) throw new Error('INSTALLATION_STATE_MISSING');
+  return current;
+}
+/** The identified request `request_id` as recorded, read outside a commit so that none is created by looking. */
+export const readRequestRecord = (session: Session, request_id: string) => session.snapshot(requests, request_id, BACKGROUND_CONTEXT);
+export async function readRequest(session: Session, request_id: string): Promise<ControlReceipt | null> {
+  return (await readRequestRecord(session, request_id))?.receipt ?? null;
+}

@@ -24,7 +24,7 @@ import {
 } from '../rules/feedback.js';
 import { commentEligibility, questionRefReplyBody } from '../rules/questions.js';
 import { allOf, guardedChange, openCurrentWork, workExists, loadWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import { activeExecution } from './execution.js';
 import { acceptAnswer, questions, readQuestion, recordIgnored } from './questions.js';
 import type { Session } from './store.js';
@@ -172,7 +172,7 @@ export async function acceptRepairRequest(
 ): Promise<RepairReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   const ingress = { request_id: input.request_id, operation: 'repair' as const, work_id: input.work_id, reason: input.reason, origin: input.origin.kind };
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(ingress)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return JSON.parse(JSON.stringify(request.receipt)) as RepairReceipt;

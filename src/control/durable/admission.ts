@@ -35,7 +35,7 @@ import {
 } from '../rules/dependencies.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import type { Session } from './store.js';
-import { installation, requests, type Installation } from './documents.js';
+import { installationIn, requestIn } from './documents.js';
 import {
   allOf,
   createWork,
@@ -93,7 +93,7 @@ export type AdmissionResult =
 
 export async function initialize(session: Session) {
   await session.commit(async tx => {
-    await tx.doc(installation);
+    await installationIn(tx);
     await ticketIndexIn(tx);
   }, BACKGROUND_CONTEXT);
 }
@@ -217,7 +217,7 @@ export async function admitTicket(
     const before = await endedCycle(tx, existing);
     // Polling holds a paused installation before this commit; a pause committed meanwhile admits nothing, and a refusal admits nothing either.
     if (before.kind !== 'admit') return before;
-    if (installationPaused(await tx.doc(installation))) return { kind: 'paused' as const };
+    if (installationPaused(await installationIn(tx))) return { kind: 'paused' as const };
     const { predecessor, cycle, previous } = before;
     const work_id = randomUUID();
     const sequence = index.admissionSequence + 1;
@@ -528,16 +528,8 @@ export async function readForgottenWork(session: Session, work_id: string): Prom
 /** Pauses the installation automatically to apply the Factory definition of `commit` (a newer tip replaces the commit). */
 export async function recordFactoryDefinitionPause(session: Session, commit: string) {
   await session.commit(async tx => {
-    (await tx.doc(installation)).factoryDefinitionPause = { commit };
+    (await installationIn(tx)).factoryDefinitionPause = { commit };
   }, BACKGROUND_CONTEXT);
-}
-export async function readInstallation(session: Session): Promise<Installation> {
-  const current = await session.snapshot(installation, BACKGROUND_CONTEXT);
-  if (!current) throw new Error('INSTALLATION_STATE_MISSING');
-  return current;
-}
-export async function readRequest(session: Session, request_id: string): Promise<ControlReceipt | null> {
-  return (await session.snapshot(requests, request_id, BACKGROUND_CONTEXT))?.receipt ?? null;
 }
 
 /** Pause/unpause: receipt, history and pause change share one real Session commit (no deferred persistence). */
@@ -546,8 +538,8 @@ export async function acceptPauseCommand(
   command: Extract<ControlInput, { operation: 'pause' | 'unpause' }>,
 ): Promise<ControlReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
-    const current = await tx.doc(installation);
-    const request = await tx.doc(requests, command.request_id, null);
+    const current = await installationIn(tx);
+    const request = await requestIn(tx, command.request_id);
     if (request.input) {
       if (request.input.operation !== command.operation || request.input.origin !== command.origin) {
         return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
