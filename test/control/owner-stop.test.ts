@@ -33,6 +33,21 @@ test('until after the stop rejects at once, even with a settled promise', async 
   await assert.rejects(owner.until(Promise.resolve(7)), stopped);
 });
 
+test('until after the stop leaves no unhandled rejection of the promise it no longer waits for', async () => {
+  const owner = createOwnerStop();
+  owner.stop();
+  const unhandled: unknown[] = [];
+  const record = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', record);
+  try {
+    await assert.rejects(owner.until(Promise.reject(new Error('ABANDONED'))), stopped);
+    await new Promise(resolve => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', record);
+  }
+  assert.deepEqual(unhandled, []);
+});
+
 test('stop returns how many administrative stops could not confirm cessation, counted up to then', () => {
   const owner = createOwnerStop();
   assert.deepEqual(owner.stop(), { uncertain: 0 });

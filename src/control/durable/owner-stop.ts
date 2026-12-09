@@ -16,7 +16,11 @@ export function createOwnerStop() {
       if (signal.aborted) throw stopped();
     },
     until<T>(promise: Promise<T>): Promise<T> {
-      if (signal.aborted) return Promise.reject(stopped());
+      if (signal.aborted) {
+        // Nothing waits for it any more: its own failure is not left unhandled.
+        void promise.catch(() => {});
+        return Promise.reject(stopped());
+      }
       return new Promise<T>((resolve, reject) => {
         const abort = () => reject(stopped());
         signal.addEventListener('abort', abort, { once: true });
