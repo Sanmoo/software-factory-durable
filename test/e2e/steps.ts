@@ -1285,12 +1285,8 @@ async function homeShown(world: FactoryWorld, missing: string, holds: (page: str
     },
   );
 }
-const appliedShown = (world: FactoryWorld) =>
-  statusShown(
-    world,
-    `a Definição da fábrica ${lastMerge(world)} como aplicada`,
-    status => status.definition?.commit === lastMerge(world) && !status.definitionApplication,
-  );
+const appliedShown = (world: FactoryWorld, commit = lastMerge(world)) =>
+  statusShown(world, `a Definição da fábrica ${commit} como aplicada`, status => status.definition?.commit === commit && !status.definitionApplication);
 
 Given('uma instalação com a Definição da fábrica num repositório', function (this: FactoryWorld) {
   this.definitionInRepository();
@@ -1327,6 +1323,10 @@ Then(/^a CLI mostra a Definição da fábrica do (?:último )?merge como aplicad
 });
 Then('a CLI mostra a Definição da fábrica do último merge como aplicada, depois de um reinício só', async function (this: FactoryWorld) {
   await appliedShown(this);
+  assert.equal(this.relaunches, 1, `a fábrica reiniciou ${this.relaunches} vezes para aplicar a Definição da fábrica`);
+});
+Then('a CLI mostra a Definição da fábrica do merge válido anterior como aplicada, depois de um reinício só', async function (this: FactoryWorld) {
+  await appliedShown(this, this.definitionCommits.at(-2)!);
   assert.equal(this.relaunches, 1, `a fábrica reiniciou ${this.relaunches} vezes para aplicar a Definição da fábrica`);
 });
 Then('o Painel mostra a Definição da fábrica do merge como aplicada', function (this: FactoryWorld) {

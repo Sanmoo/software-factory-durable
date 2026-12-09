@@ -389,7 +389,7 @@ export class FactoryWorld {
         ...(watch ? { definition: watch } : {}),
       });
       const composed = { ...run, control: withDefinition(run.control, watch?.report) };
-      return { ...composed, relaunched: this.relaunchOnApplication(composed) };
+      return { ...composed, relaunched: this.relaunchOnApplication(composed, watch) };
     };
     const run = await compose();
     this.after(() => {
@@ -451,12 +451,16 @@ export class FactoryWorld {
   }
 
   /**
-   * What the launcher does when the controller stops to apply a Factory definition: another controller opens over the same storage at
-   * once, and the CLI talks to it over the same socket. Resolves once it serves; never, when the controller stopped for another reason.
+   * What the owner and the launcher do when the controller stops to apply a Factory definition: the owner keeps it as the applied copy,
+   * and another controller opens over the same storage at once, and the CLI talks to it over the same socket. Resolves once it serves; never, when the controller stopped for another reason.
    */
-  private relaunchOnApplication(run: { running: ReturnType<Control['run']>; storage: string }): Promise<void> {
+  private relaunchOnApplication(
+    run: { running: ReturnType<Control['run']>; storage: string },
+    watch: ReturnType<typeof watchDefinition> | undefined,
+  ): Promise<void> {
     return run.running.then(async end => {
       if (!end.definition) return new Promise<never>(() => {});
+      await watch?.stopped(end.definition);
       await this.closeSocket();
       const started = await this.factory();
       const next = await started.compose(run.storage);

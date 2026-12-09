@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readConfiguration } from '../../src/entrypoints/configuration.js';
+import { readConfiguration, watchDefinition } from '../../src/entrypoints/configuration.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { readDefinitionTip } from '../../src/entrypoints/controller/definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
@@ -15,7 +15,7 @@ import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 // Reading without the tip reader is what `doctor` and `upgrade` see: the copy alone.
 
 const definitionRepository = { name: 'acme/factory-definition', id: 9, installation: 7 };
-const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+const [first, second, third] = ['1'.repeat(40), '2'.repeat(40), '3'.repeat(40)];
 const installation = `schemaVersion: 5
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
 sandboxes:
@@ -55,6 +55,13 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
       readConfiguration(gh.root, {
         ...offline,
         definitionTip: (app, source) => readDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, ...app }), source),
+      }),
+    /** The branch tip, as the running controller reads it each polling cycle. */
+    readTip: () =>
+      readDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, appId: 1, privateKeyFile: 'credentials/app.pem' }), {
+        repository: 'acme/factory-definition',
+        branch: 'main',
+        installationId: 7,
       }),
     /** What doctor reads: the copy alone. */
     offline: () => readConfiguration(gh.root, offline),
@@ -124,4 +131,30 @@ test('without an applied copy, an invalid or unreadable tip refuses the start wi
   const doctor = await offline();
   assert.ok(!doctor.configuration.valid && doctor.configuration.errors.some(error => error.code === 'FACTORY_DEFINITION_NOT_APPLIED'));
   await assert.rejects(readFile(join(root, 'factory.applied.json')), { code: 'ENOENT' });
+});
+
+test('the valid tip a drain stopped to apply is the copy the next start runs, past a newer invalid tip or an unread branch', async t => {
+  const { gh, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: definition('first-model'), [second]: definition('second-model'), [third]: invalidDefinition },
+  });
+  const watch = watchDefinition(gh.root, (await start()).definition!, readTip);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  assert.equal(await watch.pending(), second);
+  await gh.update(world => {
+    world.refs = { main: third };
+  });
+  assert.equal(await watch.pending(), null, 'the invalid tip is refused while the drain goes on');
+  await watch.stopped(second);
+  const invalid = await start();
+  assert.equal(builderOf(invalid), 'second-model');
+  assert.equal(invalid.definition?.commit, second);
+  assert.equal(invalid.definition?.tip && 'commit' in invalid.definition.tip ? invalid.definition.tip.commit : undefined, third);
+  await gh.update(world => {
+    world.transportFailures = ['/git/matching-refs'];
+  });
+  const unread = await start();
+  assert.equal(builderOf(unread), 'second-model');
+  assert.equal(unread.definition?.commit, second);
 });
