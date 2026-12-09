@@ -2,12 +2,12 @@ import { lstat, unlink } from 'node:fs/promises';
 import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePorts } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
-import { controllerPaths, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { readConfiguration, type DefinitionReport } from '../configuration.js';
+import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
+import { readConfiguration, watchDefinition, type DefinitionReport, type DefinitionTip } from '../configuration.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
-import type { Control } from '../../control/index.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
+import type { Control } from '../../control/index.js';
 
 const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID', string> = {
   WORKER_PROFILE_UNSUPPORTED: 'Every role must name the release worker profile explicitly; storage was not opened.',
@@ -92,17 +92,23 @@ function reportDefinitionTip(report: DefinitionReport | undefined) {
     ),
   );
 }
-/** The Control the socket serves: its `status` also names the Factory definition the controller runs, when it comes from a repository. */
-const withDefinition = (control: Control, report: DefinitionReport | undefined): Control =>
-  report
-    ? {
-        ...control,
-        inspect: async query => {
-          const view = await control.inspect(query);
-          return query.kind === 'status' ? { ...view, definition: report } : view;
-        },
-      }
-    : control;
+
+/** The Factory definition of a repository, whose branch tip is read again each polling cycle; a valid new one is applied by a new owner. */
+const followDefinition = (root: string, report: DefinitionReport | undefined, readTip: (source: DefinitionReport) => Promise<DefinitionTip>) =>
+  report && watchDefinition(root, report, () => readTip(report));
+/** The owner's exit code: a clean stop to apply a Factory definition asks the launcher for a new owner, whose start applies it. */
+function exitCode(end: Awaited<ReturnType<Control['run']>>) {
+  if (end.kind !== 'clean') return 1;
+  if (!end.definition) return 0;
+  console.error(
+    JSON.stringify({
+      code: 'FACTORY_DEFINITION_APPLYING',
+      commit: end.definition,
+      message: `Stopped cleanly to apply the Factory definition ${end.definition}; the launcher starts a new controller, which applies the tip of the branch.`,
+    }),
+  );
+  return newFactoryDefinitionExitCode;
+}
 
 async function own(root: string): Promise<number> {
   process.umask(0o077);
@@ -146,7 +152,7 @@ async function own(root: string): Promise<number> {
   }
   // Loaded once the start is allowed: the Factory definition of a repository is read at the tip of its branch, through GitHub.
   const { createGitHubAccess } = await import('../../platform/github/index.js');
-  const { readDefinitionTip } = await import('./definition-tip.js');
+  const { readDefinitionTip, withDefinition } = await import('./definition-tip.js');
   const validated = await readConfiguration(paths.root, {
     definitionTip: (app, source) => readDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
   });
@@ -193,6 +199,7 @@ async function own(root: string): Promise<number> {
     terminate();
   });
   const effective = validated.configuration.effective;
+  const definition = followDefinition(paths.root, validated.definition, tip => readDefinitionTip(github, tip));
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
@@ -207,6 +214,7 @@ async function own(root: string): Promise<number> {
     polling: { intervalSeconds: effective.pollingSeconds },
     triageDetails: composeTriageDetails(paths.root),
     ...composed.ports,
+    definition,
   });
   const status = await control.inspect({ kind: 'status' });
   if (!('controller_run_id' in status)) throw new Error('INVALID_CONTROL_STATUS');
@@ -214,8 +222,8 @@ async function own(root: string): Promise<number> {
   const running = control.run(stop.signal);
   let server;
   try {
-    server = await serveControl(paths.endpoint, withDefinition(control, validated.definition), runId, () => stop.abort());
-    return (await running).kind === 'clean' ? 0 : 1;
+    server = await serveControl(paths.endpoint, withDefinition(control, definition?.report), runId, () => stop.abort());
+    return exitCode(await running);
   } finally {
     await server?.close();
     stop.abort();

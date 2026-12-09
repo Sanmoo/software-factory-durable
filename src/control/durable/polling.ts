@@ -888,6 +888,11 @@ export function createPoller(deps: {
     /** Resolves when signalled; rejects only for durable-authority failures (never for remote observation failures). */
     async run(signal: AbortSignal): Promise<void> {
       if (!repositories.length) {
+        // Nothing to observe: a cycle is only what follows one (a Factory definition may bring the first repository), at the interval.
+        while (!signal.aborted && deps.afterCycle) {
+          await deps.afterCycle();
+          if (!signal.aborted) await deps.clock.sleep(interval * 1000, signal);
+        }
         await new Promise<void>(resolve => {
           if (signal.aborted) resolve();
           else signal.addEventListener('abort', () => resolve(), { once: true });

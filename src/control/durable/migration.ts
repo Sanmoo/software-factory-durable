@@ -263,6 +263,9 @@ export async function recordRunStart(session: Session, runId: string): Promise<C
         : null;
     const pending = previous !== null && (previous.end !== 'clean' || (previous as ControllerRunEnd).reconciliationPending === true);
     doc.lifecycle.current = { runId, startedAt: new Date().toISOString(), pendingReconciliation: pending };
+    // A start runs the Factory definition it read: the automatic pause of its application is lifted, never the Operator's. Nothing is
+    // admitted or dispatched before this run's boot reconciliation, so the start is still the normal one.
+    delete doc.definitionPause;
     return previous;
   }, BACKGROUND_CONTEXT);
 }

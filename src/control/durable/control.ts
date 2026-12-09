@@ -14,6 +14,7 @@ import type {
   LimitsView,
   ListView,
   PollingOptions,
+  DefinitionPort,
   PollingView,
   TriagePorts,
   TriageDetailPorts,
@@ -47,6 +48,8 @@ import {
   readForgotten,
   readForgottenWork,
   readInstallation,
+  installationPaused,
+  recordDefinitionPause,
   readRequest,
   readWork,
   readWorks,
@@ -67,6 +70,7 @@ import { createTriagePublications, type TriagePublications } from './triage-publ
 import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
+import { triageSettlement } from '../rules/triage-settlement.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -307,7 +311,7 @@ function triageInvestigations(
     session,
     access: options.access,
     ports: options.triage,
-    paused: async () => (await readInstallation(session)).paused,
+    paused: async () => installationPaused(await readInstallation(session)),
     stopped,
     repositoryId: repository => poller.repositoryId(repository),
   });
@@ -432,6 +436,29 @@ const ceasedAndWaiting = (work: WorkRecord) =>
   !work.execution.slot.held &&
   (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
 
+/**
+ * The application of a Factory definition, at the end of each polling cycle: a valid tip the controller does not run yet pauses the
+ * installation automatically (a newer one replaces the commit). Once no Slot is held and no Triage request is under investigation, `apply`
+ * stops the run cleanly; no Execution is interrupted, and there is no deadline beyond each Execution's own.
+ */
+function definitionApplication(session: Session, port: DefinitionPort | undefined, held: () => Promise<number>, apply: (commit: string) => void) {
+  return async () => {
+    if (!port) return;
+    const pending = await port.pending();
+    const current = (await readInstallation(session)).definitionPause?.commit;
+    if (pending && pending !== current) await recordDefinitionPause(session, pending);
+    const commit = pending ?? current;
+    if (!commit || (await held()) > 0) return;
+    if (triageSettlement(await readTriageRequests(session)).requests.investigating === 0) apply(commit);
+  };
+}
+
+/** How a run ended; `definition`: the commit of the Factory definition it stopped to apply. */
+const runEnd = (kind: 'clean' | 'failed' | 'uncertain', definition: string | undefined) => (definition ? { kind, definition } : { kind });
+/** What `status` says of an application under way: its commit and the Slots it still waits for. */
+const applicationStatus = (pause: { commit: string } | undefined, slots: SlotsView) =>
+  pause ? { definitionApplication: { commit: pause.commit, heldSlots: slots.held } } : {};
+
 export async function openControl(input: {
   storagePath: string;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
@@ -445,6 +472,8 @@ export async function openControl(input: {
   /** The session files of the Triager attempts, for the explicit transcript command, usage and retention.
    * Absent: the requests are still shown (metadata), no transcript is read and no detail is removed. */
   triageDetails?: TriageDetailPorts;
+  /** The Factory definition of a repository: a valid tip not run yet is applied by draining and stopping. Absent: nothing is applied. */
+  definition?: DefinitionPort | undefined;
 }): Promise<Control> {
   const options = { ...input, execution: adapterPorts(input.execution) };
   const adapters = adapterNames(options.execution);
@@ -471,6 +500,16 @@ export async function openControl(input: {
   }
   let dispatcher: ReturnType<typeof createDispatcher> | undefined;
   let stopped = false;
+  /** The commit of the Factory definition this run stops to apply, once drained. */
+  let applied: string | undefined;
+  let apply: (commit: string) => void = () => {};
+  // An application stops the run as the Operator's stop does.
+  const applying = new Promise<'stop'>(resolve => {
+    apply = commit => {
+      applied ??= commit;
+      resolve('stop');
+    };
+  });
   let recovery: RecoveryView | null = null;
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
@@ -531,7 +570,7 @@ export async function openControl(input: {
           access: options.access,
           intervalSeconds: options.polling.intervalSeconds,
           clock: options.polling.clock ?? systemClock,
-          paused: async () => (await readInstallation(state)).paused,
+          paused: async () => installationPaused(await readInstallation(state)),
           indexed: ticket => polledWork(state, ticket),
           admit: evidence => admitTicket(state, evidence, configuredRepository(evidence.repository.repository) ?? {}),
           pending: repositoryId => pendingWorks(state, repositoryId),
@@ -580,6 +619,7 @@ export async function openControl(input: {
             await attributedTo('feedback', async () => feedback?.pass()).catch(() => {});
             if (dispatchReason === null) await dispatcher?.tick();
             await afterTick();
+            await applyDefinition().catch(() => {});
           },
         })
       : undefined;
@@ -646,6 +686,7 @@ export async function openControl(input: {
     () => stopped,
     { investigations, publications },
   );
+  const applyDefinition = definitionApplication(state, options.definition, () => heldSlots(state, adapters), apply);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
@@ -665,7 +706,7 @@ export async function openControl(input: {
       ownCycles: tickets => ownCycles(state, tickets),
       stackBase,
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
-      paused: async () => (await readInstallation(state)).paused,
+      paused: async () => installationPaused(await readInstallation(state)),
       heldSlots: () => heldSlots(state, adapters),
       questionRecorded: () => conversation?.kick(),
       controllerRunId: controller_run_id,
@@ -1149,12 +1190,14 @@ export async function openControl(input: {
         return read.value;
       };
       const refused = await refusalStatus(state);
+      const slots = await slotsView();
       return {
         controller_run_id,
         paused: current.paused,
+        ...applicationStatus(current.definitionPause, slots),
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
-        slots: await slotsView(),
+        slots,
         heldExecutions: heldExecutions(works),
         historyLength: current.history.length,
         ...githubUsage(),
@@ -1302,6 +1345,7 @@ export async function openControl(input: {
         if (poller) polling = poller.run(loop.signal);
         const outcome = await Promise.race([
           aborted,
+          applying,
           state.closed.then(() => 'closed' as const),
           ...(poller
             ? [
@@ -1327,7 +1371,7 @@ export async function openControl(input: {
         if (started) await recordRunEnd(state, controller_run_id, kind, { reconciled: recovery !== null });
         await state.close(BACKGROUND_CONTEXT);
         const end = await state.closed;
-        return { kind: end.kind === 'closed' ? kind : 'failed' };
+        return runEnd(end.kind === 'closed' ? kind : 'failed', applied);
       } catch {
         loop.abort();
         tracking.abort();

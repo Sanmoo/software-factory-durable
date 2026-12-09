@@ -19,7 +19,7 @@ import {
   type Motive,
 } from '../rules/budget.js';
 import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
-import { installation, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
+import { installation, installationPaused, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
@@ -200,7 +200,7 @@ export async function admitExecution(
 ): Promise<Admission> {
   return session.commit(async tx => {
     const reasons: string[] = [];
-    if ((await tx.doc(installation)).paused) reasons.push('GLOBAL_PAUSE');
+    if (installationPaused(await tx.doc(installation))) reasons.push('GLOBAL_PAUSE');
     const index = await tx.doc(ticketIndex);
     const document = await tx.doc(works, input.work_id, null);
     const work = document.work;
@@ -555,7 +555,7 @@ export async function advance(
     const execution = work?.execution ?? null;
     if (!work || !execution || execution.executionId !== executionId || execution.state !== expect.state || !expect.phases.includes(execution.dispatch.phase))
       return { kind: 'stale' as const };
-    const refused = mutate(execution, work, { paused: (await tx.doc(installation)).paused });
+    const refused = mutate(execution, work, { paused: installationPaused(await tx.doc(installation)) });
     if (refused?.length) return { kind: 'refused' as const, reasons: refused };
     execution.dispatch.updatedAt = new Date().toISOString();
     return { kind: 'advanced' as const, execution: JSON.parse(JSON.stringify(execution)) as ExecutionView };
