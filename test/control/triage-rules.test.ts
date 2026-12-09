@@ -203,7 +203,7 @@ test('each budget axis ends the request with its own code; an attempt that ends 
 test('a transient end is retried with balance; a session the profile refuses is not; an interrupted attempt counts as spent', () => {
   for (const code of ['TRIAGER_PROVIDER_UNAVAILABLE', 'TRIAGER_AGENT_EXITED', 'TRIAGER_INTERRUPTED', 'INVESTIGATION_INTERRUPTED', 'CONTROLLER_STOPPED'])
     assert.deepEqual(afterAttemptWithoutVerdict(budget, [ended(0, 1, code)]), { to: 'queued' }, code);
-  for (const code of ['WORKER_MODEL_MISMATCH', 'WORKER_THINKING_LEVEL_UNSUPPORTED', 'WORKER_MODEL_UNAVAILABLE'])
+  for (const code of ['WORKER_MODEL_MISMATCH', 'WORKER_THINKING_LEVEL_UNSUPPORTED', 'WORKER_MODEL_NOT_FOUND', 'WORKER_MODEL_OAUTH_UNSUPPORTED'])
     assert.deepEqual(afterAttemptWithoutVerdict(budget, [ended(0, 1, code)]), { to: 'failed', code }, code);
   assert.deepEqual(afterAttemptWithoutVerdict(budget, [ended(0, 1), ended(2, 3, 'INVESTIGATION_INTERRUPTED')]), {
     to: 'failed',
@@ -219,7 +219,7 @@ test('an attempt that ended without a recorded Verdict is named by what its sess
     assert.equal(attemptEndCode({ status, closedBy: 'provider' }), 'TRIAGER_PROVIDER_UNAVAILABLE', status);
     assert.equal(attemptEndCode({ status, closedBy: 'requests' }), 'TRIAGER_MODEL_BUDGET_EXHAUSTED', status);
   }
-  assert.equal(attemptEndCode({ status: 'failure', code: 'WORKER_MODEL_UNAVAILABLE' }), 'WORKER_MODEL_UNAVAILABLE');
+  assert.equal(attemptEndCode({ status: 'failure', code: 'WORKER_MODEL_NOT_FOUND' }), 'WORKER_MODEL_NOT_FOUND');
 });
 
 test('an attempt a dead Control left open is charged up to the latest instant its records show, never the time the Control was down', () => {

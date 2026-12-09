@@ -75,8 +75,7 @@ try {
   // end the Execution with their code; the others may come mid-session and stay uncertain
   // for the Host (`WORKER_MODEL_MISMATCH` also answers a model that already ran tools).
   const code =
-    error instanceof Error &&
-    [...workerRefusalCodes, 'PROTECTED_CAPTURE_UNAVAILABLE', 'STALE_TOOL_CONTEXT', 'WORKER_MODEL_UNAVAILABLE', 'WORKER_MODEL_MISMATCH'].includes(error.message)
+    error instanceof Error && [...workerRefusalCodes, 'PROTECTED_CAPTURE_UNAVAILABLE', 'STALE_TOOL_CONTEXT', 'WORKER_MODEL_MISMATCH'].includes(error.message)
       ? error.message
       : 'WORKER_PROCESS_FAILED';
   try {

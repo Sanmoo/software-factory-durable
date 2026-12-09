@@ -182,7 +182,12 @@ export const triageTimeExhausted = 'TRIAGE_INVESTIGATION_TIME_EXHAUSTED';
 /** The last attempt of the request ended without a Verdict. */
 export const triageAttemptsExhausted = 'TRIAGE_ATTEMPTS_EXHAUSTED';
 /** A session the release profile itself refuses: another attempt would be refused alike, so it is not a transient failure. */
-const permanentAttemptCodes: readonly string[] = ['WORKER_MODEL_MISMATCH', 'WORKER_THINKING_LEVEL_UNSUPPORTED', 'WORKER_MODEL_UNAVAILABLE'];
+const permanentAttemptCodes: readonly string[] = [
+  'WORKER_MODEL_MISMATCH',
+  'WORKER_THINKING_LEVEL_UNSUPPORTED',
+  'WORKER_MODEL_NOT_FOUND',
+  'WORKER_MODEL_OAUTH_UNSUPPORTED',
+];
 
 /**
  * What a request has left. Only the time of its attempts is spent (`end.spentMs` of each ended one, `openMs` for the one still open): the

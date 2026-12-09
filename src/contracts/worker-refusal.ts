@@ -16,6 +16,8 @@ export const workerRefusalCodes = [
   'WORKER_TOOLS_DRIFT',
   'WORKER_BOOTSTRAP_INVALID',
   'WORKER_ENVIRONMENT_INVALID',
+  'WORKER_MODEL_NOT_FOUND',
+  'WORKER_MODEL_OAUTH_UNSUPPORTED',
 ] as const;
 
 export const isWorkerRefusal = (code: string) => (workerRefusalCodes as readonly string[]).includes(code);

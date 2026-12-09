@@ -108,7 +108,6 @@ export function heldRoundStop(work: { execution?: Pick<ExecutionView, 'execution
 // Transient model/transport/worker failures of a reviewer whose activity is known to have ended (spec §4.4 "Recuperação transitória de
 // modelo/transporte/worker"). Configuration, authorization, correlation/integrity and session-safety failures are never retried.
 const transient = new Set([
-  'WORKER_MODEL_UNAVAILABLE',
   'WORKER_PROVIDER_UNAVAILABLE',
   'WORKER_INTERRUPTED',
   'WORKER_CHANNEL_CLOSED',

@@ -16,7 +16,7 @@ import { qualifyOAuth, type QualificationLimits } from './oauth-qualification.js
 import { openMcpTools, type McpSources } from './mcp-client.js';
 import { containsSecret } from './secret-scan.js';
 import { triagerAttemptLimits, triagerTools, type TriagerHost } from './triager-tools.js';
-import { sessionRefusal, thinkingLevelOf } from './worker-session.js';
+import { catalogModel, sessionRefusal, thinkingLevelOf } from './worker-session.js';
 import type { ReviewerProfile } from './worker-start.js';
 
 export type TriagerSessionOptions = {
@@ -171,14 +171,6 @@ function countBudget(runtime: ModelRuntime, signal: AbortSignal, abort: () => vo
 }
 type Conversation = { concluded: boolean; interrupted: boolean; abort(): void };
 
-/** The profile's model, and nothing else: an OAuth profile only ever speaks the Responses API. */
-function modelOf(runtime: ModelRuntime, profile: ReviewerProfile) {
-  const model = runtime.getModel(profile.providerId, profile.modelId);
-  if (!model) throw new Error('WORKER_MODEL_UNAVAILABLE');
-  if (!('apiKey' in profile) && model.api !== 'openai-responses') throw new Error('WORKER_MODEL_UNAVAILABLE');
-  return model;
-}
-
 /** A new SDK session over the attempt's temporary directory, with exactly the Triager tools; refused when it is not the profile's model. */
 async function openSession(options: TriagerSessionOptions, runtime: ModelRuntime, tools: ToolDefinition[], qualification: Qualification) {
   const { profile } = options;
@@ -187,7 +179,7 @@ async function openSession(options: TriagerSessionOptions, runtime: ModelRuntime
     cwd: options.shell.temporary,
     agentDir: profile.directory,
     modelRuntime: runtime,
-    model: modelOf(runtime, profile),
+    model: catalogModel(runtime, profile, !('apiKey' in profile)),
     thinkingLevel: thinkingLevelOf(profile),
     tools: tools.map(tool => tool.name),
     customTools: tools.map(tool => qualification.tool(tool)),
