@@ -138,3 +138,6 @@ export function ticketBriefOf(ticket: TicketRef, request: TicketRequest): Ticket
 /** The whole Ticket the request persisted, as the text `read_ticket` serves to the Builder and the Reviewers of the Execution. */
 export const ticketDocumentOf = (ticket: TicketRef, request: TicketRequest): string =>
   ticketDocument(ticketBriefOf(ticket, request), { content: ticketTextOf(request), issue: request.ticketIssue ?? null });
+/** The whole Ticket `read_ticket` serves: to the Builder that does the work and to its Reviewers, never to the activation that publishes. */
+export const workingTicket = (work: { ticket: TicketRef }, request: ExecutionView['request']) =>
+  request.publication ? {} : { ticketDocument: ticketDocumentOf(work.ticket, request) };

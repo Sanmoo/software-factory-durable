@@ -316,30 +316,6 @@
     },
     {
       "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > reviewRound",
-      "complexity": 66,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 72."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > reviewRound > attemptReviewer",
-      "complexity": 23,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > reviewRound > deliver",
-      "complexity": 12,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > reviewRound > retryOnce",
-      "complexity": 20,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > substituteInstruction",
       "complexity": 18,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
@@ -715,6 +691,30 @@
       "function": "releaseReviewerRetry > arrow#1",
       "complexity": 17,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
+    },
+    {
+      "file": "src/control/durable/review-round.ts",
+      "function": "createReviewRound > reviewRound",
+      "complexity": 66,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 72. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711)."
+    },
+    {
+      "file": "src/control/durable/review-round.ts",
+      "function": "createReviewRound > reviewRound > attemptReviewer",
+      "complexity": 23,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711)."
+    },
+    {
+      "file": "src/control/durable/review-round.ts",
+      "function": "createReviewRound > reviewRound > deliver",
+      "complexity": 12,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711)."
+    },
+    {
+      "file": "src/control/durable/review-round.ts",
+      "function": "createReviewRound > reviewRound > retryOnce",
+      "complexity": 20,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711)."
     },
     {
       "file": "src/control/durable/review.ts",
