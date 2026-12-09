@@ -11,7 +11,7 @@ test('the installation version names the format; every other kind must belong to
   assert.deepEqual(decideFormat(1, { 'factory.installation': { 1: 1 }, ...v1 }), { format: 1, problems: [] });
   assert.deepEqual(decideFormat(null, {}), { format: null, problems: [] });
   assert.deepEqual(
-    decideFormat(9, { 'factory.installation': { 9: 1 } }),
+    decideFormat(10, { 'factory.installation': { 10: 1 } }),
     { format: null, problems: [] },
     'an unknown version is reported per document, not as a format',
   );
@@ -42,8 +42,14 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
       ['factory-storage-5-to-6', 5, 6],
       ['factory-storage-6-to-7', 6, 7],
       ['factory-storage-7-to-8', 7, 8],
+      ['factory-storage-8-to-9', 8, 9],
     ],
   );
+  assert.deepEqual(
+    migrationPath(7, 9)?.map(item => item.id),
+    ['factory-storage-7-to-8', 'factory-storage-8-to-9'],
+  );
+  assert.equal(migrationPath(9, 8), null, 'no way back from format 9');
   assert.deepEqual(
     migrationPath(6, 8)?.map(item => item.id),
     ['factory-storage-6-to-7', 'factory-storage-7-to-8'],
@@ -91,14 +97,14 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
 
 test('the release manifest declares exactly the migrations and the document matrix Control enforces', async () => {
   const { controlStorageCompatibility } = await import('../../src/contracts/index.js');
-  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [8, [1, 2, 3, 4, 5, 6, 7]]);
+  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [9, [1, 2, 3, 4, 5, 6, 7, 8]]);
   assert.deepEqual(
     [...controlStorageCompatibility.migrations],
     supportedMigrations.map(item => item.id),
   );
-  const v8 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
-  assert.deepEqual(decideFormat(8, v8), { format: 8, problems: [] });
-  assert.equal(controlStorageCompatibility.documents['factory.installation'], 8);
+  const v9 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
+  assert.deepEqual(decideFormat(9, v9), { format: 9, problems: [] });
+  assert.equal(controlStorageCompatibility.documents['factory.installation'], 9);
 });
 
 test('rules: format 6 is format 5 with another identity and the Works in version 2; a Work of version 1 in it is mixed', () => {
@@ -159,4 +165,15 @@ test('rules: format 8 is format 7 with another identity, the Works in version 4 
   assert.deepEqual(decideFormat(7, { 'factory.installation': { 7: 1 }, 'factory.work': { 3: 2 }, 'factory.question': { 2: 1 } }).problems, [
     { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.question version 2 does not belong to format 7.' },
   ]);
+});
+
+test('rules: format 9 is format 8 with another identity and the Works in version 5; a Work of version 4 in it is mixed, and a release that knows no format 9 finds none', () => {
+  assert.deepEqual(knownFormats[9], { ...knownFormats[8], 'factory.installation': 9, 'factory.work': 5 });
+  const questions = { 'factory.question': { 2: 1 } };
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }), { format: 9, problems: [] });
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 4: 1, 5: 1 }, ...questions }).problems, [
+    { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.work version 4 does not belong to format 9.' },
+  ]);
+  const { 9: _nine, ...beforeConversation } = knownFormats;
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }, beforeConversation), { format: null, problems: [] });
 });

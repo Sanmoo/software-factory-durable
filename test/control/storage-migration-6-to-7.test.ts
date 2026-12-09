@@ -9,7 +9,7 @@ import type { WorkView } from '../../src/control/types.js';
 import { storageWithPendingQuestion, storedBytesExceptInstallation, storedDocuments, writeFormatSix } from './upgrade-fixture.js';
 
 // Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 6, its Works carrying a Dependency evaluation whose access
-// evidence is GitHub's principals; the explicit factory-storage-6-to-7 migration runs on it, followed by factory-storage-7-to-8 into the
+// evidence is GitHub's principals; the explicit factory-storage-6-to-7 migration runs on it, followed by factory-storage-7-to-8 and 8-to-9 into the
 // current format.
 const directory = () => mkdtemp(join(tmpdir(), 'factory-format7-'));
 const storage = (inspection: StorageInspection) => {
@@ -52,9 +52,9 @@ test('factory-storage-6-to-7 rewrites the access evidence of every Work as neutr
 
   const options = { upgradeId: 'up-7', release: 'access-1', previousRelease: 'dependencies-1', expectedDigest: before.preserved!.digest };
   const migrated = await migrateStorage(path, options);
-  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-6-to-7,factory-storage-7-to-8']);
+  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9']);
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [8, 'ready', [], { count: 2, versions: { 4: 2 } }]);
+  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [9, 'ready', [], { count: 2, versions: { 5: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'receipts and the Ticket index as stored');
 

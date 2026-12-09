@@ -3,6 +3,7 @@
 // after it in their current record).
 import type { DivergenceView, PublicationView, QuestionView, WorkView } from '../types.js';
 import { workOneToTwo, workTwoToThree } from './dependency-records.js';
+import { workFourToFive } from './conversation-records.js';
 import { answerAuthorLabel } from './questions.js';
 import { blockLostCommit, latest, queueIncorporation, reconciliationImpediment } from './reconciliation.js';
 
@@ -110,13 +111,14 @@ export function workThreeToFour<T extends { work?: unknown }>(value: T, asked: A
 }
 
 /**
- * A Work in its current record (v4), whatever version stores it: the conversions of its path, in order. `asked`: its divergence Question as
+ * A Work in its current record (v5), whatever version stores it: the conversions of its path, in order. `asked`: its divergence Question as
  * stored, which the 7→8 conversion reads for an answer given before the upgrade (the migration and its preserved digest pass it).
  */
 export function currentWork<T extends { work?: unknown }>(version: number, value: T, asked: AskedQuestion = nothingAsked): T {
   const two = version === 1 ? workOneToTwo(value) : value;
   const three = version <= 2 ? workTwoToThree(two) : two;
-  return version <= 3 ? workThreeToFour(three, asked) : three;
+  const four = version <= 3 ? workThreeToFour(three, asked) : three;
+  return version <= 4 ? workFourToFive(four) : four;
 }
 /** A Question in its current record (v2), whatever version stores it. */
 export const currentQuestion = <T extends { question?: unknown }>(version: number, value: T): T => (version === 1 ? questionOneToTwo(value) : value);

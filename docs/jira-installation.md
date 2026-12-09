@@ -151,11 +151,12 @@ Se o arquivo do token sumir, ficar ilegível ou com modo inseguro, nada é envia
 
 A release com Jira usa o formato de armazenamento 3 ou posterior (a release com Triagem usa o 4, a com Slots por
 Sandbox adapter, o 5, a que regrava as avaliações de Dependência no registro atual, o 6, a que grava a evidência de
-acesso delas como texto neutro, o 7, e a que retira as Perguntas de divergência, o 8). A atualização segue
+acesso delas como texto neutro, o 7, a que retira as Perguntas de divergência, o 8, e a que publica a Reivindicação
+pela máquina de estado única da conversa, o 9). A atualização segue
 `factory upgrade` com a migração explícita que `factory upgrade check` informa em `migration.required`: os passos do
 formato atual até o da release, em ordem e separados por vírgula
-(`--migrate factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8` a partir do
-formato 3, `--migrate factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8`
+(`--migrate factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9` a partir do
+formato 3, `--migrate factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9`
 a partir do 2).
 A migração para o formato 5 é recusada (`upgrade:slots`) enquanto houver Slot ocupado. O rollback é pré-checado
 contra dados **e** `config.yaml`: o `config.yaml` não volta para release que não declara o schema dele.

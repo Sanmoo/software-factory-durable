@@ -55,11 +55,11 @@ async function migrated(kind: Case) {
   const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question']);
   const options = { upgradeId: `up-8-${kind}`, release: 'incorporation-1', previousRelease: 'access-1', expectedDigest: before.preserved!.digest };
   const result = await migrateStorage(path, options);
-  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-7-to-8']);
+  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-7-to-8,factory-storage-8-to-9']);
   const after = storage(await inspectStorage(path));
   assert.deepEqual(
     [after.format, after.operational, after.problems, after.documents['factory.work'], after.documents['factory.question']],
-    [8, 'ready', [], { count: 2, versions: { 4: 2 } }, { count: 2, versions: { 2: 2 } }],
+    [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 2, versions: { 2: 2 } }],
   );
   assert.deepEqual(after.preserved, before.preserved, 'the Works and Questions compared in their current record, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'receipts and the Ticket index as stored');
@@ -208,7 +208,7 @@ test('after factory-storage-7-to-8, status, the Work and its history show the ol
   for (const kind of ['change', 'discard'] as const) {
     const { path, waiting } = await migrated(kind);
     const { status, shown, history, discard } = await readBack(path, waiting.work_id);
-    assert.deepEqual([status.storage.format, status.works.total], [8, 2], kind);
+    assert.deepEqual([status.storage.format, status.works.total], [9, 2], kind);
     const divergence = shown.work.publication!.divergences!.at(-1)!;
     assert.deepEqual([divergence.questionId, divergence.answer], [divergenceQuestion, kind === 'discard' ? answer : null], kind);
     assert.deepEqual(

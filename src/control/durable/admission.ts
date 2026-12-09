@@ -61,9 +61,9 @@ type Installation = {
   paused: boolean;
   history: History[];
   /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
-   * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question) and the
-   * record of every migration applied. */
-  storage: { format: 8; migrations: StorageMigration[] };
+   * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question, 9 since
+   * the conversation seam's publication states) and the record of every migration applied. */
+  storage: { format: 9; migrations: StorageMigration[] };
   /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
   lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
 };
@@ -85,27 +85,30 @@ const installationFiveToSix = (value: Record<string, unknown>) => ({ ...value, s
 const installationSixToSeven = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 7 } });
 /** factory-storage-7-to-8: only the format identity changes in the installation (the migration itself rewrites every Work and Question). */
 const installationSevenToEight = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 8 } });
+/** factory-storage-8-to-9: only the format identity changes in the installation (the migration itself rewrites every Work). */
+const installationEightToNine = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 9 } });
 /**
- * Version 8 = storage format 8 (no divergence waits for a Question; version 7 = format 7, access evidence as neutral text; version 6 = format 6, Dependency evaluations in the current record; version 5 = format 5, Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
+ * Version 9 = storage format 9 (the conversation seam's publication states; version 8 = format 8, no divergence waits for a Question; version 7 = format 7, access evidence as neutral text; version 6 = format 6, Dependency evaluations in the current record; version 5 = format 5, Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
  * format 2). Older storages are
  * NEVER migrated lazily: the operational open refuses them (STORAGE_MIGRATION_REQUIRED) and only the explicitly requested upgrade migration
  * commits this conversion, all at once. An older installation passes through exactly the conversions of its path, in order.
  */
 export const installation = defineDoc<Installation>({
   kind: 'factory.installation',
-  version: 8,
+  version: 9,
   scope: 'session',
-  initial: () => ({ paused: false, history: [], storage: { format: 8, migrations: [] }, lifecycle: { current: null, last: null } }),
+  initial: () => ({ paused: false, history: [], storage: { format: 9, migrations: [] }, lifecycle: { current: null, last: null } }),
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
-    if (![1, 2, 3, 4, 5, 6, 7].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
     const two = fromVersion === 1 ? installationOneToTwo(value as Record<string, unknown>) : (value as Record<string, unknown>);
     const three = fromVersion >= 3 ? two : installationTwoToThree(two);
     const four = fromVersion >= 4 ? three : installationThreeToFour(three);
     const five = fromVersion >= 5 ? four : installationFourToFive(four);
     const six = fromVersion >= 6 ? five : installationFiveToSix(five);
     const seven = fromVersion >= 7 ? six : installationSixToSeven(six);
-    return installationSevenToEight(seven) as unknown as Installation;
+    const eight = fromVersion >= 8 ? seven : installationSevenToEight(seven);
+    return installationEightToNine(eight) as unknown as Installation;
   },
 });
 /** Identified ingresses (CLI request ids, `github-comment-<id>` for comments, `jira-comment-<site>-<issue>-<comment>` for Jira Card comments) with
@@ -179,20 +182,21 @@ export async function linkRequest(tx: Parameters<Parameters<Session['commit']>[0
 }
 export type WorkRecord = Omit<WorkView, 'dispatch' | 'limits'>;
 /**
- * Version 4 = storage format 8: no divergence waits for the answer to a Question (version 3 = format 7, the access evidence of the
- * Dependency evaluation as neutral text; version 2 = format 6, the evaluation in the current record). Like the installation, an older Work
- * is converted only by the explicitly requested factory-storage-5-to-6, 6-to-7 and 7-to-8, which rewrite every Work in their commit; an
- * older Work passes through the conversions of its path, in order.
+ * Version 5 = storage format 9: the Claim's publication in the conversation seam's states (version 4 = format 8, no divergence waits for
+ * the answer to a Question; version 3 = format 7, the access evidence of the Dependency evaluation as neutral text; version 2 = format 6,
+ * the evaluation in the current record). Like the installation, an older Work is converted only by the explicitly requested
+ * factory-storage-5-to-6, 6-to-7, 7-to-8 and 8-to-9, which rewrite every Work in their commit; an older Work passes through the
+ * conversions of its path, in order.
  */
 export const works = defineDocFamily<{ work: WorkRecord | null }, null>({
   kind: 'factory.work',
-  version: 4,
+  version: 5,
   scope: 'session',
   family: true,
   initial: () => ({ work: null }),
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
-    if (![1, 2, 3].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    if (![1, 2, 3, 4].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
     return currentWork(fromVersion, value) as unknown as { work: WorkRecord | null };
   },
 });
