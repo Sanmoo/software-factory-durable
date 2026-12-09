@@ -88,6 +88,9 @@ export async function controllerPaths(root: string) {
   return { root: canonicalRoot, storagePath, lockPath, endpoint: join(canonicalRoot, 'run', 'control.sock') };
 }
 
+/** The owner's exit code for "a new Factory definition" (75 is the Painel's replaced release): the controller launcher recreates the owner. */
+export const newFactoryDefinitionExitCode = 76;
+
 export async function prepareControllerLock(lockPath: string): Promise<void> {
   const file = await open(lockPath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   await file.close();
