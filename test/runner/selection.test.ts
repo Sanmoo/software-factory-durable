@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   casesWithoutRoot,
   classifyComposition,
+  comparedLists,
   dependents,
   matchesAny,
   parsePolicy,
@@ -262,6 +263,162 @@ test('the policy refuses a configuration scope that names a periodic or affected
     raw.scopedConfiguration[1].checks = [id];
     assert.throws(() => parsePolicy(raw, 'x'), new RegExp(`scopedConfiguration lint configuration: check "${id}" is periodic or affected-tests`), id);
   }
+});
+
+// The test lists (test/tiers.json, test/levels.json): a change selects the tests whose entries differ from the base's.
+const [types, pointers, , randomOrder] = (policy.raw as { checks: Record<string, unknown>[] }).checks;
+const listPolicy = parsePolicy(
+  {
+    ...(policy.raw as Record<string, unknown>),
+    sharedConfiguration: ['package.json', 'test/tiers.json', 'test/levels.json'],
+    scopedConfiguration: [
+      { name: 'test tiers', files: ['test/tiers.json'], checks: ['secrets'], tests: 'changed-entries' },
+      { name: 'test levels', files: ['test/levels.json'], checks: ['boundaries', 'secrets'], tests: 'changed-entries' },
+    ],
+    checks: [
+      types,
+      pointers,
+      randomOrder,
+      {
+        id: 'unit',
+        gate: 'Unit tests',
+        tier: 'fast',
+        level: 'unit',
+        appliesTo: ['src/**', 'test/**'],
+        scope: 'affected-tests',
+        cadence: 'change',
+        costSeconds: 5,
+      },
+      {
+        id: 'integration',
+        gate: 'Integration tests',
+        tier: 'full',
+        level: 'integration',
+        appliesTo: ['src/**', 'test/**'],
+        scope: 'affected-tests',
+        cadence: 'change',
+        costSeconds: 60,
+      },
+      { id: 'boundaries', gate: 'Context boundaries', tier: 'fast', appliesTo: ['src/**', 'test/**'], scope: 'whole', cadence: 'change', costSeconds: 5 },
+      { id: 'secrets', gate: 'Secrets', tier: 'fast', appliesTo: ['**'], scope: 'whole', cadence: 'change', costSeconds: 5 },
+    ],
+  },
+  'list policy text',
+);
+const tiers = (files: Record<string, Record<string, unknown>>) => JSON.stringify({ schemaVersion: 1, files });
+const levels = (unit: string[]) => JSON.stringify({ schemaVersion: 1, unit });
+const baseTiers = tiers({ 'test/other.test.ts': { slow: true, reason: 'r' }, 'test/gone.test.ts': { slow: true, reason: 'r' } });
+const baseLevels = levels(['test/other.test.ts']);
+const listPlan = (
+  files: string[],
+  lists: Change['lists'],
+  levelOf = (file: string) => (file === 'test/other.test.ts' ? ('unit' as const) : ('integration' as const)),
+) => planValidation('change', listPolicy, { files, deleted: [], ...(lists ? { lists } : {}) }, g, tests, undefined, levelOf);
+
+test('a change only to test/tiers.json does not widen and selects exactly the tests whose entries changed, plus Secrets', () => {
+  const work = tiers({
+    'test/other.test.ts': { slow: true, reason: 'r' },
+    'test/gone.test.ts': { slow: true, reason: 'r' },
+    'test/entrypoints/cli.test.ts': { slow: true, reason: 'r' },
+  });
+  const plan = listPlan(['test/tiers.json'], { 'test/tiers.json': { base: baseTiers, work } });
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(plan.configuration, [{ name: 'test tiers', files: ['test/tiers.json'] }]);
+  assert.deepEqual(decisions(plan), [
+    ['types', 'not-applicable'],
+    ['pointers', 'not-applicable'],
+    ['random-order', 'periodic'],
+    ['unit', 'not-applicable'],
+    ['integration', 'affected test/entrypoints/cli.test.ts'],
+    ['boundaries', 'not-applicable'],
+    ['secrets', 'whole'],
+  ]);
+});
+
+test('any added, removed or different key of an entry selects its test, reason and serial included; full and quarantine stay with the lanes', () => {
+  const selected = (entry: Record<string, unknown>) =>
+    decisions(
+      listPlan(['test/tiers.json'], {
+        'test/tiers.json': { base: baseTiers, work: tiers({ 'test/other.test.ts': entry, 'test/gone.test.ts': { slow: true, reason: 'r' } }) },
+      }),
+    )[3];
+  for (const entry of [
+    { slow: true, reason: 'another' },
+    { slow: true, serial: true, reason: 'r' },
+    { slow: true, full: true, reason: 'r' },
+    { slow: true, quarantine: '#1', reason: 'r' },
+    { slow: true, requires: ['systemd-user'], reason: 'r' },
+  ])
+    assert.deepEqual(selected(entry), ['unit', 'affected test/other.test.ts'], JSON.stringify(entry));
+  const quarantined = tiers({ 'test/other.test.ts': { quarantine: '#1', reason: 'r' } });
+  const freed = listPlan(['test/tiers.json'], { 'test/tiers.json': { base: quarantined, work: tiers({}) } });
+  assert.deepEqual(decisions(freed)[3], ['unit', 'affected test/other.test.ts'], 'a quarantine removed');
+});
+
+test('removing the entry of a deleted test selects nothing but the list checks and the rest of the change', () => {
+  const work = tiers({ 'test/other.test.ts': { slow: true, reason: 'r' } });
+  const alone = listPlan(['test/tiers.json'], { 'test/tiers.json': { base: baseTiers, work } });
+  assert.deepEqual(
+    alone.entries.filter(entry => entry.decision === 'run').map(entry => entry.check.id),
+    ['secrets'],
+  );
+  const withSource = listPlan(['test/tiers.json', 'src/control/rules/a.ts'], { 'test/tiers.json': { base: baseTiers, work } });
+  assert.equal(withSource.widened, undefined);
+  assert.deepEqual(decisions(withSource)[4], ['integration', 'affected test/control/b.test.ts']);
+});
+
+test('a test list and another file in one change add their selections', () => {
+  const work = tiers({
+    'test/other.test.ts': { slow: true, reason: 'r' },
+    'test/gone.test.ts': { slow: true, reason: 'r' },
+    'test/entrypoints/cli.test.ts': { slow: true, reason: 'r' },
+  });
+  const plan = listPlan(['test/tiers.json', 'src/control/rules/a.ts'], { 'test/tiers.json': { base: baseTiers, work } });
+  assert.deepEqual(decisions(plan)[4], ['integration', 'affected test/control/b.test.ts test/entrypoints/cli.test.ts']);
+  assert.deepEqual(decisions(plan)[0], ['types', 'whole']);
+});
+
+test('a change to test/levels.json runs each moved test at its new level, with Context boundaries and Secrets', () => {
+  const plan = listPlan(['test/levels.json'], { 'test/levels.json': { base: baseLevels, work: levels(['test/control/b.test.ts']) } }, file =>
+    file === 'test/control/b.test.ts' ? 'unit' : 'integration',
+  );
+  assert.equal(plan.widened, undefined);
+  assert.deepEqual(decisions(plan), [
+    ['types', 'not-applicable'],
+    ['pointers', 'not-applicable'],
+    ['random-order', 'periodic'],
+    ['unit', 'affected test/control/b.test.ts'],
+    ['integration', 'affected test/other.test.ts'],
+    ['boundaries', 'whole'],
+    ['secrets', 'whole'],
+  ]);
+});
+
+test('a test list whose base is missing or not valid JSON widens, naming the list', () => {
+  for (const lists of [undefined, { 'test/tiers.json': { base: '{', work: baseTiers } }, { 'test/tiers.json': { base: '[]', work: baseTiers } }]) {
+    const plan = listPlan(['test/tiers.json'], lists);
+    assert.equal(plan.widened, 'impact unknown: test/tiers.json cannot be compared with the base', JSON.stringify(lists));
+    assert.deepEqual(decisions(plan)[4], ['integration', 'whole test/control/b.test.ts test/entrypoints/cli.test.ts'], JSON.stringify(lists));
+  }
+});
+
+test('the policy accepts changed-entries only in a scope of exactly one test list', () => {
+  const raw = JSON.parse(JSON.stringify(listPolicy.raw));
+  raw.scopedConfiguration.push({ name: 'runner', files: ['scripts/**'], checks: ['secrets'], tests: 'changed-entries' });
+  raw.scopedConfiguration.push({ name: 'both', files: ['test/tiers.json', 'test/levels.json'], checks: [], tests: 'changed-entries' });
+  raw.scopedConfiguration.push({ name: 'other mode', files: ['test/tiers.json'], checks: [], tests: 'everything' });
+  assert.throws(
+    () => parsePolicy(raw, 'x'),
+    error =>
+      /scopedConfiguration runner: changed-entries needs exactly one test list in files/.test(String(error)) &&
+      /scopedConfiguration both: changed-entries needs exactly one test list in files/.test(String(error)) &&
+      /every configuration scope needs a name/.test(String(error)),
+  );
+});
+
+test('the test lists of the policy are the files of its changed-entries scopes', () => {
+  assert.deepEqual(comparedLists(listPolicy), ['test/tiers.json', 'test/levels.json']);
+  assert.deepEqual(comparedLists(scopedPolicy), []);
 });
 
 test('missing impact information widens: unplaced file, unresolved import, deleted module, unknown base', () => {
