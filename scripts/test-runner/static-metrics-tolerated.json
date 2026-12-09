@@ -340,8 +340,8 @@
     },
     {
       "file": "src/control/durable/execution.ts",
-      "function": "confirmStart > arrow#1",
-      "complexity": 19,
+      "function": "confirmStart > arrow#2",
+      "complexity": 13,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19."
     },
     {
@@ -373,18 +373,6 @@
       "function": "reconcileLostCredentials > arrow#1",
       "complexity": 17,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
-    },
-    {
-      "file": "src/control/durable/execution.ts",
-      "function": "recordActivity > arrow#1",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
-    },
-    {
-      "file": "src/control/durable/execution.ts",
-      "function": "recordTimeout > arrow#1",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
     },
     {
       "file": "src/control/durable/execution.ts",
