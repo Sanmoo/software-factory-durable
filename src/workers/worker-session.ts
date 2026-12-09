@@ -97,10 +97,17 @@ export function sessionRefusal(
   return undefined;
 }
 
+/** The profile's catalog model, refused as configuration when it is not there or an OAuth profile cannot speak its API (#687). */
+export function catalogModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
+  const model = runtime.getModel(profile.providerId, profile.modelId);
+  if (!model) throw new Error('WORKER_MODEL_NOT_FOUND');
+  if (oauth && model.api !== 'openai-responses') throw new Error('WORKER_MODEL_OAUTH_UNSUPPORTED');
+  return model;
+}
+
 /** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
 export function sessionModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
-  const model = runtime.getModel(profile.providerId, profile.modelId);
-  if (!model || (oauth && model.api !== 'openai-responses')) throw new Error('WORKER_MODEL_UNAVAILABLE');
+  const model = catalogModel(runtime, profile, oauth);
   return oauth ? { ...model, contextWindow: oauthContextWindow } : model;
 }
 

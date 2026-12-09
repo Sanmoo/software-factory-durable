@@ -493,7 +493,6 @@ test('a service wait given with a new request prevails over the persisted one', 
 test('every transient interruption, also behind a stop phase, is recovered through the queue', () => {
   for (const code of [
     'WORKER_START_UNCERTAIN',
-    'WORKER_MODEL_UNAVAILABLE',
     'WORKER_INTERRUPTED',
     'REVIEW_DELIVERY_FAILED',
     'OWNER_STOPPED_BEFORE_ACTIVATION_CESSATION_UNCONFIRMED',
@@ -629,6 +628,12 @@ test('a credential the Harness refused, or a model it does not know, blocks with
     blockedFailureImpediment('w-1', 'request:b-1:WORKER_MODEL_NOT_FOUND', 'WORKER_MODEL_NOT_FOUND', since, 'deterministic').nextStep,
     /fix the `modelId` of `models\.builder`/,
   );
+  // #687: a Pi model the profile cannot use is configuration, not an unavailability; it blocks at the first Execution.
+  assert.deepEqual(classifyInterruption('WORKER_MODEL_OAUTH_UNSUPPORTED'), { kind: 'blocking', code: 'WORKER_MODEL_OAUTH_UNSUPPORTED' });
+  assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_MODEL_OAUTH_UNSUPPORTED', previous: null }), { kind: 'block', why: 'deterministic' });
+  const oauth = blockedFailureImpediment('w-1', 'request:b-1:WORKER_MODEL_OAUTH_UNSUPPORTED', 'WORKER_MODEL_OAUTH_UNSUPPORTED', since, 'deterministic');
+  assert.match(oauth.nextStep, /model of `models\.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`/);
+  assert.match(oauth.nextStep, /factory resume w-1 --override-blocked-recovery request:b-1:WORKER_MODEL_OAUTH_UNSUPPORTED --request-id <id>/);
   // Overload and server errors stay a transient provider unavailability.
   assert.deepEqual(classifyInterruption('WORKER_PROVIDER_UNAVAILABLE'), { kind: 'recoverable' });
 });

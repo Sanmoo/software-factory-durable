@@ -74,7 +74,6 @@ const transient = new Set([
   'WORKER_START_UNCERTAIN',
   'WORKER_LAUNCH_UNCERTAIN',
   'WORKER_PROVIDER_UNAVAILABLE',
-  'WORKER_MODEL_UNAVAILABLE',
   'WORKER_INTERRUPTED',
   'TOOL_CHANNEL_CLOSED',
   'CONTROLLER_CRASH',
@@ -396,7 +395,7 @@ export function blockedRequestImpediment(workId: string, reference: string, code
 const unreadableCredential =
   'The worker could not read the Claude Code credential of the role (the `credentialFile` of `models.<role>`): it must be an absolute path to a ' +
   'regular file of this user, mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`';
-/** What the operator fixes when the Claude Code Harness refused the Builder's credential or does not know its model. */
+/** What the operator fixes when the Harness refused the Builder's credential, does not know its model or cannot run it with OAuth. */
 const harnessFixes: Partial<Record<string, string>> = {
   WORKER_CREDENTIAL_INVALID: unreadableCredential,
   CLAUDE_CODE_CREDENTIAL_FORMAT: unreadableCredential,
@@ -405,6 +404,8 @@ const harnessFixes: Partial<Record<string, string>> = {
     '`factory login --harness claude-code`, or check the account of the subscription or API key',
   WORKER_MODEL_NOT_FOUND:
     'The Harness does not know the model of the Builder: fix the `modelId` of `models.builder` in the configuration and restart the Factory',
+  WORKER_MODEL_OAUTH_UNSUPPORTED:
+    'The model of `models.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`, and restart the Factory',
 };
 
 /**
