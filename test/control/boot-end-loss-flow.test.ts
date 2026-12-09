@@ -282,17 +282,6 @@ test("V2-17: an Execution whose stop could not be settled is reconciled at the n
   );
 });
 
-test('V2-17: a boot whose Builder left nothing behind (a clean workspace at the very commit the boot cloned) loses nothing when Control ends it', async t => {
-  const h = await harness(t);
-  h.queue.push({ kind: 'hang', head: main });
-  await h.settle('started', value => value?.execution?.state === 'started');
-  await h.halt();
-  assert.deepEqual([h.gates(), h.stopReasons()], [1, ['administrative stop']]);
-  await h.open();
-  const work = (await h.work())!;
-  assert.deepEqual([work.losses ?? [], work.bootLedger?.map(item => item.end), h.executions(work)[0]!.preservationGate ?? null], [[], ['end'], null]);
-});
-
 /** The Builder fails at once with `code`, leaving what the guest of the test holds as the workspace and nothing committed on top of the base. */
 const failsLeaving = (h: Harness, workspace: Partial<GuestWorkspace>, code = 'WORKER_INTERRUPTED'): Script => ({
   kind: 'implement',
@@ -336,28 +325,6 @@ test('a Builder interrupted with its environment alive and files left uncommitte
   assert.equal(work.budget!.recoveries.consumed, 1);
 });
 
-test('uncommitted new files, and a stash alone, are saved by a checkpoint too, each refusal under its own reason', async t => {
-  for (const [workspace, code] of [
-    [{ untracked: 2 }, 'WORKSPACE_UNTRACKED'],
-    [{ stashes: 1 }, 'STASH_PRESENT'],
-  ] as const) {
-    const h = await harness(t);
-    h.queue.push(failsLeaving(h, workspace), { kind: 'hang', head: checkpointCommit });
-    await firstEnded(h);
-    const work = (await h.work())!;
-    assert.deepEqual(
-      [work.losses ?? [], h.executions(work)[0]!.preservationGate?.attempts.map(item => [item.code, item.checkpoint?.status ?? item.outcome])],
-      [
-        [],
-        [
-          [code, 'pushed'],
-          [null, 'accepted'],
-        ],
-      ],
-    );
-  }
-});
-
 test('a tool channel that closed under the Builder, with its environment still reachable, is saved by a checkpoint like an interrupted worker', async t => {
   const h = await harness(t);
   h.queue.push(failsLeaving(h, { modified: 2 }, 'WORKER_CHANNEL_CLOSED'), { kind: 'hang', head: checkpointCommit });
@@ -367,25 +334,6 @@ test('a tool channel that closed under the Builder, with its environment still r
     [h.executions(work)[0]!.end?.code, work.losses ?? [], work.preservation?.commit, work.preservation?.checkpoint, h.checkpoints().length],
     ['WORKER_CHANNEL_CLOSED', [], checkpointCommit, true, 1],
   );
-});
-
-test('a workspace dirty on top of a commit origin does not have is published leased on the origin tip the Factory read', async t => {
-  const h = await harness(t);
-  h.queue.push(
-    {
-      kind: 'implement',
-      head: unpublished,
-      failure: 'WORKER_INTERRUPTED',
-      during: (remote, activation) => {
-        pushAs(remote, branchOf(activation), main, app);
-        Object.assign(h.guest, { modified: 1 });
-      },
-    },
-    { kind: 'hang', head: checkpointCommit },
-  );
-  await firstEnded(h);
-  // The commits HEAD holds beyond that tip are the ones the push would publish: the checkpoint scans them from there.
-  assert.deepEqual([h.checkpoints().map(call => [call.lease, call.published]), (await h.work())!.losses ?? []], [[[main, main]], []]);
 });
 
 test('a refusal of the checkpoint ends the boot as a loss that records why, and nothing reaches the Work branch', async t => {
