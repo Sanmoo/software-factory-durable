@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { TicketRef, TrackerKind } from '../../issue-tracker/index.js';
+import type { ReportTarget, TicketRef, TrackerKind } from '../../issue-tracker/index.js';
 import {
   awaitsRead,
   conversationPending,
@@ -12,10 +12,14 @@ import {
   type ConversationSent,
 } from '../rules/conversation.js';
 import { claimOwed, claimPending } from '../rules/claims.js';
+import { noticeDestination } from '../rules/notices.js';
 import { questionCommentBody } from '../rules/questions.js';
-import type { QuestionView } from '../types.js';
+import type { IncorporationReport, QuestionView } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
+import { githubReportTarget, reportHistory } from './incorporation-reports.js';
+import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';
 import { fixGitHubQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
+import { admissionRefusals, readRefusals, type RefusalRecord } from './refusals.js';
 import type { Session } from './store.js';
 
 // The conversation seam: every comment the factory publishes on a tracker goes through ONE publication state machine
@@ -25,7 +29,14 @@ import type { Session } from './store.js';
 // send only what is missing. The state of each comment lives in the artifact that publishes it.
 
 /** One comment to publish: its artifact kind, the artifact's identity (the reference the adapter marks it with), and its text. */
-export type ConversationComment = { kind: 'claim' | 'question'; id: string; effectId: string; body: string };
+export type ConversationComment = { kind: 'claim' | 'question' | 'notice' | 'reply' | 'report'; id: string; effectId: string; body: string };
+/** A Work's own pull request on GitHub, where its Incorporation report goes. */
+export type PullRequestDestination = Extract<ReportTarget, { kind: 'pull-request' }> & { tracker: 'github' };
+/**
+ * Where a comment goes, which chooses its adapter: a Ticket (a GitHub issue, or a pull request's conversation as GitHub serves it on the
+ * issue comments endpoint, or a Jira Card), or the own pull request of an Incorporation report.
+ */
+export type ConversationDestination = TicketRef | PullRequestDestination;
 
 /** What one destination's tracker gives the conversation (GitHub's in `conversation-github.ts`). It reports facts and sends writes. */
 export type ConversationAdapter = {
@@ -36,24 +47,44 @@ export type ConversationAdapter = {
   /** The format the adapter sends the text in. */
   format: 'markdown' | 'adf';
   /** A fresh read of the destination's comments: the own copies of the comment's reference, and whether the read was complete. */
-  read(destination: TicketRef, comment: ConversationComment): Promise<ConversationRead>;
+  read(destination: ConversationDestination, comment: ConversationComment): Promise<ConversationRead>;
   /** ONE send of the comment under its reference; `accepted` proves nothing until a read shows the comment. */
-  send(destination: TicketRef, comment: ConversationComment): Promise<ConversationSent>;
+  send(destination: ConversationDestination, comment: ConversationComment): Promise<ConversationSent>;
 };
 
-/** A comment of a Work, where it goes, its publication as stored in the artifact and whether the artifact still owes it. */
-type Owed = { comment: ConversationComment; destination: TicketRef; publication: ConversationPublication; owed: boolean };
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
-/** One comment's publication in a Work read inside a commit, whether it is still owed, and what its artifact records once it is published. */
+/** A comment's publication as its artifact holds it now, whether it is still owed, and what its first publication also records. */
 type Located = { publication: ConversationPublication; owed: boolean; published?(at: string): void };
+/** A comment where it goes, its publication and whether it is owed as listed, and how a commit finds it again (null once its artifact is gone). */
+type Owed = {
+  comment: ConversationComment;
+  destination: ConversationDestination;
+  publication: ConversationPublication;
+  owed: boolean;
+  locate(tx: Tx): Promise<Located | null>;
+};
+/** A comment of a Work as one kind of artifact lists it, with whether it is owed as listed (a null destination is not this seam's). */
+type Listed = {
+  comment: ConversationComment;
+  destination: ConversationDestination | null;
+  publication: ConversationPublication;
+  owed: boolean;
+};
 /**
- * One kind of artifact the conversation publishes: the comments a Work still has to publish or decide, and, in a Work read inside a commit,
- * one of them located by its identity. A new kind of artifact is one more entry of `artifacts`.
+ * One kind of artifact of a Work the conversation publishes: the comments a Work still has to publish or decide, and, in a Work read inside
+ * a commit, one of them located by its identity. A new kind of artifact is one more entry of `artifacts`.
  */
 type ArtifactKind = {
-  pending(work: WorkRecord, session: Session): Promise<Owed[]>;
+  pending(work: WorkRecord, session: Session): Promise<Listed[]>;
   locate(tx: Tx, work: WorkRecord, id: string): Promise<Located | null>;
 };
+
+/** Where the GitHub report goes, as a destination: a Ticket, or the own pull request; null for a Card's (the Jira desk publishes it). */
+function reportDestination(work: WorkRecord, report: IncorporationReport): ConversationDestination | null {
+  const target = githubReportTarget(work, report);
+  if (!target) return null;
+  return target.kind === 'ticket' ? target.ticket : { ...target, tracker: 'github' };
+}
 
 /** The Claim on the Work's Ticket, owed while the Work is open with its label. */
 const claims: ArtifactKind = {
@@ -79,7 +110,7 @@ const questionOwed = (question: QuestionView, work: WorkRecord) => question.stat
  */
 const questionComments: ArtifactKind = {
   async pending(work, session) {
-    const owed: Owed[] = [];
+    const owed: Listed[] = [];
     for (const question of await readQuestions(session, work)) {
       const { destination, publication } = question;
       if (destination.kind !== 'issue' || destination.ticket.tracker !== 'github' || !conversationPending(publication)) continue;
@@ -101,7 +132,116 @@ const questionComments: ArtifactKind = {
     };
   },
 };
-const artifacts: Record<ConversationComment['kind'], ArtifactKind> = { claim: claims, question: questionComments };
+/**
+ * The Notices, on the Work's GitHub Ticket or on its own pull request (of any Work: the destination chooses the adapter). Owed while the
+ * Work still owes its Impediment. A Notice on a Jira Card is still the Jira comment desk's (no destination here).
+ */
+const notices: ArtifactKind = {
+  pending: async work =>
+    (work.notices ?? []).flatMap(notice =>
+      conversationPending(notice.publication)
+        ? [
+            {
+              comment: { kind: 'notice' as const, id: notice.noticeId, effectId: notice.publication.effectId, body: notice.body },
+              destination: noticeDestination(work, notice),
+              publication: notice.publication,
+              owed: noticeOwed(work, notice),
+            },
+          ]
+        : [],
+    ),
+  locate: async (_tx, work, id) => {
+    const notice = work.notices?.find(item => item.noticeId === id);
+    return notice ? { publication: notice.publication, owed: noticeOwed(work, notice) } : null;
+  },
+};
+/** The replies to `/factory` commands, on the Work's GitHub Ticket: always owed once recorded. */
+const replies: ArtifactKind = {
+  pending: async work =>
+    (work.feedback?.replies ?? []).flatMap(reply =>
+      conversationPending(reply.publication)
+        ? [
+            {
+              comment: { kind: 'reply' as const, id: reply.replyId, effectId: reply.publication.effectId, body: reply.body },
+              destination: work.ticket.tracker === 'github' ? work.ticket : null,
+              publication: reply.publication,
+              owed: true,
+            },
+          ]
+        : [],
+    ),
+  locate: async (_tx, work, id) => {
+    const reply = work.feedback?.replies?.find(item => item.replyId === id);
+    return reply ? { publication: reply.publication, owed: true } : null;
+  },
+};
+/**
+ * The Incorporation reports, on the Work's own pull request (whatever its tracker) or on its GitHub Ticket: always owed, never withdrawn;
+ * the first publication enters the Work history. A report on a Jira Card is still the Jira comment desk's (no destination here).
+ */
+const reports: ArtifactKind = {
+  pending: async work =>
+    (work.incorporationReports ?? []).flatMap(report =>
+      conversationPending(report.publication)
+        ? [
+            {
+              comment: { kind: 'report' as const, id: report.reportId, effectId: report.publication.effectId, body: report.body },
+              destination: reportDestination(work, report),
+              publication: report.publication,
+              owed: true,
+            },
+          ]
+        : [],
+    ),
+  locate: async (_tx, work, id) => {
+    const report = work.incorporationReports?.find(item => item.reportId === id);
+    if (!report) return null;
+    const url = () => report.publication.comment?.url ?? report.reportId;
+    return { publication: report.publication, owed: true, published: () => reportHistory(work, 'incorporation-report-published', report, url()) };
+  },
+};
+const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, replies, reports];
+
+/** The comments of a Work still to publish or decide, each found again in its Work inside a commit. */
+async function workComments(work: WorkRecord, session: Session): Promise<Owed[]> {
+  const owed: Owed[] = [];
+  for (const kind of artifacts)
+    for (const { comment, destination, publication, owed: still } of await kind.pending(work, session))
+      if (destination)
+        owed.push({
+          comment,
+          destination,
+          publication,
+          owed: still,
+          locate: async (tx: Tx) => {
+            const current: WorkRecord | null = (await tx.doc(works, work.work_id, null)).work;
+            return current ? kind.locate(tx, current, comment.id) : null;
+          },
+        });
+  return owed;
+}
+/** The Notices of the refused Tickets, on those Tickets: owed while the refusal still stands for the reason each one tells. */
+function refusalComments(records: readonly RefusalRecord[]): Owed[] {
+  return records.flatMap(record =>
+    record.notices.flatMap(notice =>
+      conversationPending(notice.publication)
+        ? [
+            {
+              comment: { kind: 'notice' as const, id: notice.noticeId, effectId: notice.publication.effectId, body: notice.body },
+              destination: record.ticket,
+              publication: notice.publication,
+              owed: record.current?.reasonKey === notice.key,
+              locate: async (tx: Tx) => {
+                const current = (await tx.doc(admissionRefusals)).tickets[record.ticketKey];
+                const found = current?.notices.find(item => item.noticeId === notice.noticeId);
+                return current && found ? { publication: found.publication, owed: current.current?.reasonKey === found.key } : null;
+              },
+            },
+          ]
+        : [],
+    ),
+  );
+}
 
 const fits = (adapter: ConversationAdapter, body: string) =>
   body.length <= adapter.commentLimit && (adapter.commentMaxLines === undefined || body.split('\n').length <= adapter.commentMaxLines);
@@ -123,11 +263,10 @@ export function createConversation(deps: {
     const ms = deps.now();
     return { at: new Date(ms).toISOString(), after: seconds => new Date(ms + seconds * 1000).toISOString() };
   };
-  /** One outcome on the comment's publication, in a commit that reads its Work again; null when the outcome no longer applies. */
-  function record(work_id: string, comment: ConversationComment, outcome: (owed: boolean) => ConversationOutcome) {
+  /** One outcome on the comment's publication, in a commit that finds its artifact again; null when the outcome no longer applies. */
+  function record(owed: Owed, outcome: (still: boolean) => ConversationOutcome) {
     return session.commit(async tx => {
-      const work: WorkRecord | null = (await tx.doc(works, work_id, null)).work;
-      const found = work ? await artifacts[comment.kind].locate(tx, work, comment.id) : null;
+      const found = await owed.locate(tx);
       if (!found) return null;
       const now = clock();
       const before = found.publication.state;
@@ -139,35 +278,46 @@ export function createConversation(deps: {
     }, BACKGROUND_CONTEXT);
   }
   /** A fresh read of the destination, recorded on the comment's publication. */
-  async function read(work_id: string, adapter: ConversationAdapter, owed: Owed) {
+  async function read(adapter: ConversationAdapter, owed: Owed) {
     const observed = await adapter.read(owed.destination, owed.comment).catch(unexpectedRead);
-    return record(work_id, owed.comment, () => ({ kind: 'read', read: observed }));
+    return record(owed, () => ({ kind: 'read', read: observed }));
   }
   /** The attempt committed before ONE send, and the send confirmed only by the read that follows it. */
-  async function send(work_id: string, adapter: ConversationAdapter, owed: Owed) {
+  async function send(adapter: ConversationAdapter, owed: Owed) {
     const { comment } = owed;
-    const begun = await record(work_id, comment, still => ({ kind: 'begin', owed: still, fits: fits(adapter, comment.body) }));
+    const begun = await record(owed, still => ({ kind: 'begin', owed: still, fits: fits(adapter, comment.body) }));
     if (begun?.state !== 'attempting') return;
     const sent = await adapter.send(owed.destination, comment).catch(unexpectedSend);
-    const after = await record(work_id, comment, () => ({ kind: 'sent', sent }));
-    if (after?.state === 'attempting') await read(work_id, adapter, owed);
+    const after = await record(owed, () => ({ kind: 'sent', sent }));
+    if (after?.state === 'attempting') await read(adapter, owed);
   }
-  /** One comment: a read when its send may have gone out, then at most one send. */
-  async function turn(work: WorkRecord, owed: Owed) {
+  /** One comment: a read when its send may have gone out, then at most one send (or its withdrawal, when it is no longer owed). */
+  async function turn(owed: Owed) {
     const adapter = deps.adapters[owed.destination.tracker];
     if (!adapter) return;
-    const publication = awaitsRead(owed.publication, clock().at) ? await read(work.work_id, adapter, owed) : owed.publication;
-    if (publication && mayBegin(publication, clock().at, owed.owed) && !deps.stopped()) await send(work.work_id, adapter, owed);
+    const publication = awaitsRead(owed.publication, clock().at) ? await read(adapter, owed) : owed.publication;
+    if (publication && mayBegin(publication, clock().at, owed.owed) && !deps.stopped()) await send(adapter, owed);
+  }
+  /** The intent of each Notice a GitHub Work owes (one in its cycle, or an ended one its label did not restart), recorded before any is published. */
+  async function recordOwedNotices() {
+    for (const work of await deps.readWorks()) {
+      if (deps.stopped()) return;
+      if (work.ticket.tracker === 'github' && mayOweNotices(work)) await recordNotices(session, work.work_id);
+    }
   }
 
-  /** Every comment of every Work still to publish or decide, one turn each. */
+  /** Every comment still to publish or decide, one turn each. */
   async function everyComment() {
+    await recordOwedNotices();
     for (const work of await deps.readWorks())
-      for (const kind of Object.values(artifacts))
-        for (const owed of await kind.pending(work, session)) {
-          if (deps.stopped()) return;
-          await turn(work, owed);
-        }
+      for (const owed of await workComments(work, session)) {
+        if (deps.stopped()) return;
+        await turn(owed);
+      }
+    for (const owed of refusalComments(await readRefusals(session))) {
+      if (deps.stopped()) return;
+      await turn(owed);
+    }
   }
   // One pass at a time (chained, none skipped): two turns of the same comment at once could each read it absent and send it twice.
   let chain: Promise<void> = Promise.resolve();

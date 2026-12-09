@@ -1631,22 +1631,13 @@ export type FeedbackReply = {
   source: { commentId: number; url: string };
   body: string;
   recordedAt: string;
-  publication: {
-    effectId: string;
-    state: 'intended' | 'attempting' | 'published' | 'ambiguous' | 'failed';
-    /** The known failures that count against the bound; a POST GitHub's rate limit refused only waits and is not counted. */
-    failures: number;
-    comment: { commentId: number; url: string } | null;
-    code: string | null;
-    updatedAt: string;
-    /** A POST GitHub refused for a while (its rate limit): not attempted again before this instant (absent on earlier records). */
-    notBefore?: string | null;
-  };
+  /** Published through the conversation seam; a reply is always owed, so it is never withdrawn. */
+  publication: ConversationPublication;
 };
 /**
  * A Notice on the Work's Ticket: an Impediment that waits for a native act of the developer or for the operator, told once. `key` is its
- * identity (code and reasons). Published as the replies are: intent before the effect, discovery after doubt; `withdrawn` when the Impediment
- * left, or the Work ended, before anything was sent.
+ * identity (code and reasons). Published through the conversation seam: intent before the effect, confirmed by a read; `withdrawn` when the
+ * Impediment left, or the Work ended, before anything was sent.
  */
 export type WorkNotice = {
   noticeId: string;
@@ -1658,7 +1649,7 @@ export type WorkNotice = {
   /** Told on the Work's own pull request (a GitHub comment, also for a Jira Work) instead of on the Ticket. */
   onPullRequest?: true;
   recordedAt: string;
-  publication: Omit<FeedbackReply['publication'], 'state'> & { state: FeedbackReply['publication']['state'] | 'withdrawn' };
+  publication: ConversationPublication;
 };
 /**
  * The Claim on the Work's Ticket: one per Work, recorded at its admission and published through the conversation seam (intent before the
@@ -1674,7 +1665,7 @@ export type WorkClaim = {
 export type IncorporationReportDestination = { kind: 'pull-request'; number: number; url: string } | { kind: 'ticket' };
 /**
  * The Incorporation report of one reconciliation, recorded in the commit that links the tip it published and published once on
- * `destination` as a Notice is: intent before the effect, discovery after doubt. It never stops the Work and expects no answer.
+ * `destination` as a Notice is, through the conversation seam; never withdrawn. It never stops the Work and expects no answer.
  */
 export type IncorporationReport = {
   reportId: string;
@@ -1685,7 +1676,7 @@ export type IncorporationReport = {
   publishedTip: string;
   body: string;
   recordedAt: string;
-  publication: WorkNotice['publication'];
+  publication: ConversationPublication;
 };
 /** The Claim shown as not published ("Reivindicação não publicada"): the operator resolves it, and it is not an Impediment. */
 export type UnpublishedClaimView = {
@@ -2608,6 +2599,10 @@ export type ControlStatus = {
   questions: { open: number; answered: number; unpublished: number; publications: Record<Exclude<ConversationState, 'published' | 'withdrawn'>, number> };
   /** The Claims of the remembered Works not published yet, counted by their publication state (`factory list` names each Work's). */
   claims: Record<Exclude<ConversationState, 'published' | 'withdrawn'>, number>;
+  /** The same for the Notices (those of the remembered Works and of the refused Tickets), the replies to `/factory` commands and the Incorporation reports. */
+  notices: ControlStatus['claims'];
+  replies: ControlStatus['claims'];
+  reports: ControlStatus['claims'];
   selection: { next: string | null };
   polling: Omit<PollingView, 'repositories' | 'sources'> & {
     /** `refusals` is absent while no Ticket of the repository is refused. */

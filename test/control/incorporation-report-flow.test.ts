@@ -149,7 +149,7 @@ test('the Incorporation report is published on the own pull request exactly once
   await h.humanPushBeforeUpdate();
   await h.settle(async () => {
     const work = await h.work();
-    return published(work) && work.incorporationReports?.[0]?.publication.state === 'ambiguous';
+    return published(work) && work.incorporationReports?.[0]?.publication.state === 'uncertain';
   }, 'incorporated, the POST of its report uncertain');
   await h.restart();
   await h.settle(async () => (await h.work()).incorporationReports?.[0]?.publication.state === 'published', 'report discovered');

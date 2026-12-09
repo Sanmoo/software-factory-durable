@@ -15,6 +15,7 @@ import {
 import { currentQuestion, currentWork, divergenceMigration } from '../rules/divergence-records.js';
 import { conversationMigration } from '../rules/conversation-records.js';
 import { questions } from './questions.js';
+import { admissionRefusals } from './refusals.js';
 import { openStore, type Session } from './store.js';
 
 export type MigrationResult =
@@ -48,6 +49,9 @@ const intoSlotsPerAdapter = (path: readonly { id: string }[]) => path.some(step 
 const rewritesWorks = new Set(['factory-storage-5-to-6', 'factory-storage-6-to-7', 'factory-storage-7-to-8', 'factory-storage-8-to-9']);
 const worksToRewrite = (storagePath: string, path: readonly { id: string }[]) =>
   path.some(step => rewritesWorks.has(step.id)) ? storedKeys(storagePath, 'factory.work') : Promise.resolve([]);
+/** Format 9 holds no admission refusal record of version 1: a path into it rewrites the record, when the storage holds one. */
+const rewritesRefusals = (inspection: StorageInspection, path: readonly { id: string }[]) =>
+  path.some(step => step.id === conversationMigration) && inspection.kind === 'storage' && (inspection.documents['factory.admission-refusal']?.count ?? 0) > 0;
 const intoQuestionsTwo = (path: readonly { id: string }[]) => path.some(step => step.id === divergenceMigration);
 /** Format 8 holds no Question of version 1 and format 9 none of version 2: a path into either reads each one in its commit. */
 const rewritesQuestions = new Set([divergenceMigration, conversationMigration]);
@@ -125,6 +129,7 @@ export async function migrateStorage(
           if (answered.has(key)) document.work = answered.get(key) as unknown as typeof document.work;
         }
         for (const key of asked) await tx.doc(questions, key, null);
+        if (rewritesRefusals(before, path)) await tx.doc(admissionRefusals);
         const at = new Date().toISOString();
         for (const step of path)
           current.storage.migrations.push({

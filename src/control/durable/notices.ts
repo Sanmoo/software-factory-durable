@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { workNoticeComment } from '../rules/jira-notices.js';
 import { cancelledForSubIssues, noticesDue } from '../rules/notices.js';
+import type { ConversationState } from '../rules/conversation.js';
 import type { WorkNotice } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
-import { commentTransition, type ReplyUpdate } from './feedback.js';
 import { intendJiraComment, type JiraCommentEffect, type JiraCommentOwner, type JiraCommentState } from './jira-comments.js';
 import type { Session } from './store.js';
 
@@ -17,7 +17,7 @@ const kept = 50;
 const due = (work: WorkRecord, told = (work.notices ?? []).filter(item => item.publication.state !== 'withdrawn').map(item => item.key)) =>
   noticesDue({ ...work, told });
 /** Whether the Work still owes a recorded Notice now, whatever it already told: one that is not withdraws before being sent. */
-const owed = (work: WorkRecord, notice: WorkNotice) => due(work, []).some(item => item.key === notice.key);
+export const noticeOwed = (work: WorkRecord, notice: WorkNotice) => due(work, []).some(item => item.key === notice.key);
 
 /** A Work that may owe a Notice (one in its cycle, or an ended one its label did not restart); the rule decides which. */
 export const mayOweNotices = (work: WorkRecord) =>
@@ -73,16 +73,20 @@ export async function prepareJiraNotices(session: Session, readWorks: () => Prom
   }
 }
 
-/** The Jira comment's state as the Work's Notice (or Claim) shows it. */
-export const mirrored: Record<JiraCommentState, WorkNotice['publication']['state']> = {
+/** The Jira comment's state in the conversation's states, as the Work's Notice (or report) shows it until the Jira adapter publishes it. */
+const mirroredState: Record<JiraCommentState, ConversationState> = {
   intended: 'intended',
   attempting: 'attempting',
-  unknown: 'ambiguous',
-  pending: 'ambiguous',
+  unknown: 'uncertain',
+  pending: 'uncertain',
   failed: 'failed',
   published: 'published',
   withdrawn: 'withdrawn',
 };
+const conflicting = new Set(['JIRA_COMMENT_MULTIPLE', 'JIRA_COMMENT_SIMILAR']);
+/** A comment held for several or edited copies is a conflict; any other one in doubt is uncertain. */
+export const mirrored = (effect: JiraCommentEffect): ConversationState =>
+  effect.state === 'pending' && conflicting.has(effect.diagnostic?.code ?? '') ? 'conflict' : mirroredState[effect.state];
 
 /**
  * A Jira comment owner that mirrors its effect on one publication of a Work: `target` finds it (null when it is gone), posted while it is
@@ -90,7 +94,7 @@ export const mirrored: Record<JiraCommentState, WorkNotice['publication']['state
  */
 export function mirroringOwner<P extends { state: string; code: string | null; updatedAt: string }>(
   target: (tx: Tx, effect: JiraCommentEffect) => Promise<{ publication: P; owed: () => boolean } | null>,
-  stateOf: (effect: JiraCommentEffect) => P['state'] = effect => mirrored[effect.state],
+  stateOf: (effect: JiraCommentEffect) => P['state'] = mirrored,
 ): JiraCommentOwner {
   return {
     async wanted(tx, effect) {
@@ -117,24 +121,5 @@ export const jiraNoticeOwner = (): JiraCommentOwner =>
     const { noticeId } = effect.purpose;
     const work: WorkRecord | null = (await tx.doc(works, effect.purpose.workId, null)).work;
     const notice = work?.notices?.find(item => item.noticeId === noticeId);
-    return work && notice ? { publication: notice.publication, owed: () => owed(work, notice) } : null;
+    return work && notice ? { publication: notice.publication, owed: () => noticeOwed(work, notice) } : null;
   });
-
-/**
- * The publication transitions of a Notice, as the replies'. Before the attempt the Work is read again: a Notice whose Impediment left, or
- * whose Work ended, is `withdrawn` and never sent.
- */
-export async function recordNoticePublication(session: Session, work_id: string, noticeId: string, update: ReplyUpdate): Promise<string> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const notice = work?.notices?.find(item => item.noticeId === noticeId);
-    if (!work || !notice) return 'stale';
-    const at = new Date().toISOString();
-    const sendable = notice.publication.state === 'intended' || notice.publication.state === 'failed';
-    if (update.kind === 'begin' && sendable && !owed(work, notice)) {
-      Object.assign(notice.publication, { state: 'withdrawn', updatedAt: at });
-      return 'withdrawn';
-    }
-    return commentTransition(notice.publication, update, at);
-  }, BACKGROUND_CONTEXT);
-}
