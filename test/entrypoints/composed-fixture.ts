@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
-import { openControl, type ListView, type DefinitionPort, type PollingClock, type TriagePorts, type WorkView } from '../../src/control/index.js';
+import { openControl, type ListView, type FactoryDefinitionPort, type PollingClock, type TriagePorts, type WorkView } from '../../src/control/index.js';
 import { composeProductionAccess, composeProductionExecution, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
@@ -260,7 +260,7 @@ export async function runComposedControl(
     /** The local monotonic clock of the Executions (their timeout, the clock of each boot); the real one by default. */
     executionClock?: PollingClock;
     /** The Factory definition of a repository the controller follows; none by default. */
-    definition?: DefinitionPort;
+    definition?: FactoryDefinitionPort;
   },
 ) {
   const { world, github } = lambda;

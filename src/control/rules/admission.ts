@@ -260,5 +260,5 @@ export function pollDelaySeconds(input: {
 }
 
 /** Admission, dispatch and new Triage investigations hold under either pause: the Operator's or the application's. */
-export const installationPaused = (installation: { paused: boolean; definitionPause?: unknown }) =>
-  installation.paused || installation.definitionPause !== undefined;
+export const installationPaused = (installation: { paused: boolean; factoryDefinitionPause?: unknown }) =>
+  installation.paused || installation.factoryDefinitionPause !== undefined;

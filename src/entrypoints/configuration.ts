@@ -159,15 +159,15 @@ export async function readFactoryDefinition(root: string, file = 'factory.yaml')
 
 type ConfigurationError = { code: string; path: string; file?: string; message?: string; commit?: string };
 /** The repository, branch and App installation of the Factory definition, from config.yaml's `definition` block. */
-export type DefinitionSource = NonNullable<InstallationConfiguration['definition']>;
+export type FactoryDefinitionSource = NonNullable<InstallationConfiguration['definition']>;
 /** The tip of the definition branch: the commit and its factory.yaml (null when the commit has none), or why it was not read. */
-export type DefinitionTip = { kind: 'read'; commit: string; text: string | null } | { kind: 'unread'; code: string };
-export type DefinitionTipReader = (githubApp: InstallationConfiguration['githubApp'], source: DefinitionSource) => Promise<DefinitionTip>;
+export type FactoryDefinitionTip = { kind: 'read'; commit: string; text: string | null } | { kind: 'unread'; code: string };
+export type FactoryDefinitionTipReader = (githubApp: InstallationConfiguration['githubApp'], source: FactoryDefinitionSource) => Promise<FactoryDefinitionTip>;
 /**
  * The Factory definition a repository gives: the source, the commit of the applied copy (null without one) and, when the tip was not applied,
  * the refused tip with its errors or the code of the failed read.
  */
-export type DefinitionReport = DefinitionSource & {
+export type FactoryDefinitionReport = FactoryDefinitionSource & {
   commit: string | null;
   tip?: { commit: string; errors: ConfigurationError[] } | { unread: string };
 };
@@ -177,7 +177,7 @@ export const appliedCopyFile = 'factory.applied.json';
 type AppliedCopy = { repository: string; branch: string; commit: string; text: string; tip?: { commit: string; errors: ConfigurationError[] } };
 
 /** The applied copy of `source`; undefined when absent, unreadable or copied from another repository or branch. */
-async function readAppliedCopy(root: string, source: DefinitionSource): Promise<AppliedCopy | undefined> {
+async function readAppliedCopy(root: string, source: FactoryDefinitionSource): Promise<AppliedCopy | undefined> {
   try {
     const path = join(root, appliedCopyFile);
     if (!(await lstat(path)).isFile()) return undefined;
@@ -197,7 +197,7 @@ async function writeAppliedCopy(root: string, copy: AppliedCopy) {
   await rename(temporary, path);
 }
 /** A factory.yaml text through the one validator; absent or not plain YAML is unreadable. */
-async function validateDefinitionText(root: string, text: string | null) {
+async function validateFactoryDefinitionText(root: string, text: string | null) {
   let document: unknown;
   try {
     if (text === null) throw new Error('absent');
@@ -212,10 +212,10 @@ async function validateDefinitionText(root: string, text: string | null) {
  * The applied copy of `source` as this release reads it, with its commit, its schema version (null when unreadable) and its errors (none:
  * valid); undefined without a copy. Writes nothing: `upgrade` checks the copy against the release it runs.
  */
-export async function readAppliedDefinition(root: string, source: DefinitionSource) {
+export async function readAppliedFactoryDefinition(root: string, source: FactoryDefinitionSource) {
   const copy = await readAppliedCopy(root, source);
   if (!copy) return undefined;
-  const validated = await validateDefinitionText(root, copy.text);
+  const validated = await validateFactoryDefinitionText(root, copy.text);
   let schemaVersion: number | null = null;
   try {
     const document = configurationDocument(copy.text);
@@ -227,7 +227,7 @@ export async function readAppliedDefinition(root: string, source: DefinitionSour
 }
 
 /** Why a repository gives no Factory definition when the installation holds no applied copy. */
-function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, refused: AppliedCopy['tip']): ConfigurationError[] {
+function withoutCopy(source: FactoryDefinitionSource, tip: FactoryDefinitionTip | undefined, refused: AppliedCopy['tip']): ConfigurationError[] {
   if (refused) return refused.errors.map(error => ({ ...error, commit: refused.commit }));
   const branch = `${source.repository}@${source.branch}`;
   if (tip?.kind === 'unread')
@@ -240,9 +240,15 @@ function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, r
  * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded). `readOnly`: the same
  * decision, and the copy is left as it is.
  */
-async function applyTip(root: string, source: DefinitionSource, tip: DefinitionTip | undefined, copy: AppliedCopy | undefined, readOnly: boolean | undefined) {
+async function applyTip(
+  root: string,
+  source: FactoryDefinitionSource,
+  tip: FactoryDefinitionTip | undefined,
+  copy: AppliedCopy | undefined,
+  readOnly: boolean | undefined,
+) {
   if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
-  const validated = await validateDefinitionText(root, tip.text);
+  const validated = await validateFactoryDefinitionText(root, tip.text);
   if (validated.valid) {
     if (!readOnly) await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
     return { applied: { definition: validated, report: { ...source, commit: tip.commit } }, refused: undefined, notApplied: undefined };
@@ -260,10 +266,10 @@ async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: st
  * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
  * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
  */
-export async function repositoryDefinition(
+export async function repositoryFactoryDefinition(
   root: string,
-  source: DefinitionSource,
-  readTip?: () => Promise<DefinitionTip>,
+  source: FactoryDefinitionSource,
+  readTip?: () => Promise<FactoryDefinitionTip>,
   readOnly: boolean | undefined = false,
 ) {
   const copy = await readAppliedCopy(root, source);
@@ -272,7 +278,7 @@ export async function repositoryDefinition(
   if (tipApplied) return tipApplied;
   const reported = notApplied ? { tip: notApplied } : {};
   if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...reported } };
-  const applied = await validateDefinitionText(root, copy.text);
+  const applied = await validateFactoryDefinitionText(root, copy.text);
   return {
     definition: applied.valid ? applied : { valid: false as const, errors: applied.errors.map(error => ({ file: appliedCopyFile, ...error })) },
     report: { ...source, commit: copy.commit, ...reported },
@@ -285,7 +291,7 @@ export async function repositoryDefinition(
  * at the start, and `report` names it. An unread tip changes nothing. `stopped`: the run stopped cleanly to apply `commit`, which becomes
  * the applied copy, so a start that reads a newer invalid tip, or none, still runs it.
  */
-export function watchDefinition(root: string, started: DefinitionReport, readTip: () => Promise<DefinitionTip>) {
+export function watchFactoryDefinition(root: string, started: FactoryDefinitionReport, readTip: () => Promise<FactoryDefinitionTip>) {
   let report = started;
   let valid: { commit: string; text: string } | undefined;
   return {
@@ -294,7 +300,7 @@ export function watchDefinition(root: string, started: DefinitionReport, readTip
       const tip = await readTip();
       if (tip.kind !== 'read' || tip.commit === report.commit) return null;
       if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
-      const validated = await validateDefinitionText(root, tip.text);
+      const validated = await validateFactoryDefinitionText(root, tip.text);
       if (validated.valid) {
         valid = { commit: tip.commit, text: tip.text! };
         return tip.commit;
@@ -313,13 +319,13 @@ async function factoryDefinitionOf(
   root: string,
   input: unknown,
   installation: ReturnType<typeof parseInstallationConfiguration>,
-  tip: { readTip?: DefinitionTipReader | undefined; readOnly?: boolean | undefined },
-): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: DefinitionReport }> {
+  tip: { readTip?: FactoryDefinitionTipReader | undefined; readOnly?: boolean | undefined },
+): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: FactoryDefinitionReport }> {
   const source = installation.valid ? installation.effective.definition : undefined;
   if (installation.valid && source) {
     const app = installation.effective.githubApp;
     const { readTip, readOnly } = tip;
-    return repositoryDefinition(root, source, readTip && (() => readTip(app, source)), readOnly);
+    return repositoryFactoryDefinition(root, source, readTip && (() => readTip(app, source)), readOnly);
   }
   // An invalid config.yaml naming a repository: which definition it means is unknown, and its own errors say why.
   if (!installation.valid && isRecord(input) && input['definition'] !== undefined) return { definition: { valid: false, errors: [] } };
@@ -330,7 +336,7 @@ async function factoryDefinitionOf(
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
  * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests.
- * `definitionTip`: how the controller reads the tip of the definition branch at the start; without it, the applied copy alone.
+ * `factoryDefinitionTip`: how the controller reads the tip of the definition branch at the start; without it, the applied copy alone.
  * `readOnly`: the tip is decided on as at the start and the applied copy is left as it is (`upgrade` never writes the Factory definition). */
 export async function readConfiguration(
   root: string,
@@ -339,14 +345,14 @@ export async function readConfiguration(
     hostTool,
     daytonaService,
     triageHost,
-    definitionTip,
+    factoryDefinitionTip,
     readOnly,
   }: {
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
     daytonaService?: DaytonaServiceFactory;
     triageHost?: InvestigationHostProbe;
-    definitionTip?: DefinitionTipReader | undefined;
+    factoryDefinitionTip?: FactoryDefinitionTipReader | undefined;
     readOnly?: boolean;
   } = {},
 ) {
@@ -369,7 +375,7 @@ export async function readConfiguration(
   }
   const input = read.document;
   const parsed = parseInstallationConfiguration(input);
-  const { definition, report } = await factoryDefinitionOf(root, input, parsed, { readTip: definitionTip, readOnly });
+  const { definition, report } = await factoryDefinitionOf(root, input, parsed, { readTip: factoryDefinitionTip, readOnly });
   const selection = selectSandboxAdapters(input);
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   if (!parsed.valid || !definition.valid || selection.status !== 'selected' || errors.length > 0) {

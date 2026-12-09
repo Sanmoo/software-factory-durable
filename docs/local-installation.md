@@ -100,7 +100,7 @@ da branch e, quando encontra um commit novo e válido:
 4. a partida nova lê a ponta, aplica a definição e desfaz só a pausa automática. Uma pausa do Operator, anterior ou feita
    durante a espera, continua valendo.
 
-Durante a espera, o `factory status` mostra `definitionApplication` (o commit e os Slots ainda ocupados), e o Painel avisa
+Durante a espera, o `factory status` mostra `factoryDefinitionApplication` (o commit e os Slots ainda ocupados), e o Painel avisa
 "Aplicando a Definição da fábrica `<commit>`". Um commit mais novo e válido que chega durante a espera substitui o anterior:
 a fábrica reinicia uma vez só, com a ponta mais nova. Uma ponta nova e inválida não pausa nem reinicia a fábrica: ela é
 recusada como na partida, e o `factory status` e o Painel mostram o commit e os erros em `definition.tip`.

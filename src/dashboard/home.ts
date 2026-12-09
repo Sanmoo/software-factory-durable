@@ -49,7 +49,7 @@ export const maxPages = 10;
 
 /** Why nothing is dispatched while the controller applies a Factory definition: the commit and the Slots it still waits for. */
 function application(status: ScreenRequest['status']): Html | null {
-  const applying = status.definitionApplication;
+  const applying = status.factoryDefinitionApplication;
   if (!applying) return null;
   const slots = applying.heldSlots === 1 ? '1 Slot ocupado' : `${applying.heldSlots} Slots ocupados`;
   return html`<p class="note warn">Aplicando a Definição da fábrica ${applying.commit}: a fábrica espera ${slots} e então reinicia.</p>`;
@@ -59,7 +59,7 @@ function application(status: ScreenRequest['status']): Html | null {
 const placed = new Set([
   ...[
     'paused',
-    'definitionApplication',
+    'factoryDefinitionApplication',
     'dispatch',
     'dispatchReason',
     'slots',

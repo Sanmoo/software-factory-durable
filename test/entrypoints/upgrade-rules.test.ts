@@ -6,7 +6,7 @@ import {
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
-  rollbackDefinitionRefusal,
+  rollbackFactoryDefinitionRefusal,
   rollbackPrechecks,
   rollbackStorageRefusal,
   slotsCheck,
@@ -105,14 +105,14 @@ test("a release's configuration schema declaration: a number or a non-empty list
 
 test('rollback refuses an applied copy whose schema version the previous release does not declare, or a release that declares none', () => {
   const copy = { commit: 'c0ffee', schemaVersion: 2 };
-  assert.equal(rollbackDefinitionRefusal([1, 2], copy, journal, forward), null);
-  assert.equal(rollbackDefinitionRefusal([1], { ...copy, schemaVersion: null }, journal, forward), null, 'an unreadable copy is left to the pre-checks');
-  assert.deepEqual(rollbackDefinitionRefusal([1], copy, journal, forward), {
+  assert.equal(rollbackFactoryDefinitionRefusal([1, 2], copy, journal, forward), null);
+  assert.equal(rollbackFactoryDefinitionRefusal([1], { ...copy, schemaVersion: null }, journal, forward), null, 'an unreadable copy is left to the pre-checks');
+  assert.deepEqual(rollbackFactoryDefinitionRefusal([1], copy, journal, forward), {
     code: 'ROLLBACK_DEFINITION_INCOMPATIBLE',
     message: 'The applied copy of the Factory definition (commit c0ffee) is schema version 2; release mvp-32.1 validates only 1.',
     nextStep: `${forward} The rollback changed nothing and never rewrites the Factory definition, its applied copy or its branch.`,
   });
-  assert.deepEqual(rollbackDefinitionRefusal(null, copy, journal, forward), {
+  assert.deepEqual(rollbackFactoryDefinitionRefusal(null, copy, journal, forward), {
     code: 'ROLLBACK_DEFINITION_UNVERIFIABLE',
     message: 'Release mvp-32.1 declares no readable Factory definition schema: the applied copy (commit c0ffee) cannot be verified for it.',
     nextStep: `${forward} The rollback changed nothing.`,
@@ -156,7 +156,7 @@ test('both rollback verdicts, data and configuration, are reported whatever the 
       nextStep: 'Nothing to do.',
     },
   ]);
-  const definition = rollbackDefinitionRefusal([1], { commit: 'c0ffee', schemaVersion: 2 }, journal, forward);
+  const definition = rollbackFactoryDefinitionRefusal([1], { commit: 'c0ffee', schemaVersion: 2 }, journal, forward);
   assert.deepEqual(rollbackPrechecks(null, null, 2, journal, { commit: 'c0ffee', refusal: definition }).at(-1), {
     id: 'rollback:definition',
     status: 'blocked',

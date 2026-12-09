@@ -451,5 +451,5 @@ test('a Jira issue ID is only digits, without leading zero, from start to end', 
 test('the installation is paused by the Operator or by the application of a Factory definition', () => {
   assert.equal(installationPaused({ paused: false }), false);
   assert.equal(installationPaused({ paused: true }), true);
-  assert.equal(installationPaused({ paused: false, definitionPause: { commit: 'a'.repeat(40) } }), true);
+  assert.equal(installationPaused({ paused: false, factoryDefinitionPause: { commit: 'a'.repeat(40) } }), true);
 });

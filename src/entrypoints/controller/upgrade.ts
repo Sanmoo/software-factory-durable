@@ -18,8 +18,8 @@ import {
 import { protocolVersion } from '../../protocol/index.js';
 import { createGitHubAccess } from '../../platform/github/index.js';
 import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { readAppliedDefinition, readConfiguration, type DefinitionReport, type DefinitionTipReader } from '../configuration.js';
-import { readDefinitionTip } from './definition-tip.js';
+import { readAppliedFactoryDefinition, readConfiguration, type FactoryDefinitionReport, type FactoryDefinitionTipReader } from '../configuration.js';
+import { readFactoryDefinitionTip } from './factory-definition-tip.js';
 import {
   applicationRoot,
   inspectRelease,
@@ -39,7 +39,7 @@ import {
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
-  rollbackDefinitionRefusal,
+  rollbackFactoryDefinitionRefusal,
   rollbackPrechecks,
   rollbackStorageRefusal,
   slotsCheck,
@@ -67,7 +67,7 @@ export type UpgradeContext = {
   storagePath: string;
   target: UpgradeTarget;
   /** How the tip of the definition branch is read: through GitHub with the App by default; tests pass the GitHub double. */
-  definitionTip?: DefinitionTipReader;
+  factoryDefinitionTip?: FactoryDefinitionTipReader;
   /** Test seam: called after each durable step of apply/resume (journal written, migration committed, selection switched). */
   observe?: (step: 'journal' | 'migrated' | 'selected') => Promise<void> | void;
 };
@@ -274,17 +274,17 @@ function unselected(bundledNode: boolean): Diagnostic {
       );
 }
 
-const tipReader = (context: UpgradeContext): DefinitionTipReader =>
-  context.definitionTip ?? ((app, source) => readDefinitionTip(createGitHubAccess({ root: context.root, ...app }), source));
+const tipReader = (context: UpgradeContext): FactoryDefinitionTipReader =>
+  context.factoryDefinitionTip ?? ((app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: context.root, ...app }), source));
 const errorCodes = (errors: { code: string; path: string }[]) => errors.map(error => `${error.code} ${error.path}`).join(', ');
 
 /**
  * The Factory definition of a repository against the target release (this one), whose start applies the tip when it is valid and otherwise
  * runs the applied copy: the copy and the tip, each with its commit, and which one the target will run. Neither is written.
  */
-async function definitionCheck(root: string, report: DefinitionReport, release: string): Promise<Diagnostic> {
+async function factoryDefinitionCheck(root: string, report: FactoryDefinitionReport, release: string): Promise<Diagnostic> {
   const branch = `${report.repository}@${report.branch}`;
-  const copy = await readAppliedDefinition(root, report);
+  const copy = await readAppliedFactoryDefinition(root, report);
   const copyValid = copy !== undefined && copy.errors.length === 0;
   // The read tip is recorded in the report only when it was not applied: otherwise it is what the target runs.
   const tip = report.tip;
@@ -316,14 +316,18 @@ async function definitionCheck(root: string, report: DefinitionReport, release: 
 }
 
 /** Only when the tip is read: a rollback (no reader) judges the copy's schema instead. */
-const definitionChecks = async (root: string, report: DefinitionReport | undefined, release: string, readTip: DefinitionTipReader | undefined) =>
-  readTip && report ? [await definitionCheck(root, report, release)] : [];
+const factoryDefinitionChecks = async (
+  root: string,
+  report: FactoryDefinitionReport | undefined,
+  release: string,
+  readTip: FactoryDefinitionTipReader | undefined,
+) => (readTip && report ? [await factoryDefinitionCheck(root, report, release)] : []);
 
 /**
  * Every compatibility verification of the target release, read-only, BEFORE anything is changed. `readTip`: the Factory definition of a
  * repository is decided on as the target's start would (the tip of its branch, else the applied copy); without it, the copy alone.
  */
-async function compatibility(context: UpgradeContext, phase: 'before-migration' | 'after-migration', readTip?: DefinitionTipReader) {
+async function compatibility(context: UpgradeContext, phase: 'before-migration' | 'after-migration', readTip?: FactoryDefinitionTipReader) {
   const { root, target } = context;
   const checks: Diagnostic[] = [];
   const support = releaseStorageSupport(target.manifest);
@@ -361,7 +365,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
     previous = selected;
   }
   // Configuration and worker profile of the target, exactly as its controller would validate them (no partial application).
-  const configuration = await readConfiguration(root, { readOnly: true, definitionTip: readTip });
+  const configuration = await readConfiguration(root, { readOnly: true, factoryDefinitionTip: readTip });
   const models = configuration.configuration.valid ? productionModelChecks(configuration.configuration.effective.models) : [];
   // An accepted Harness not yet proven (`unverified`) is the doctor's warning, never an upgrade block.
   const modelsOk = models.every(item => item.status !== 'blocked');
@@ -380,7 +384,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       'Fix config.yaml or factory.yaml explicitly before upgrading; the upgrade never edits configuration.',
     ),
   );
-  checks.push(...(await definitionChecks(root, configuration.definition, target.manifest.release, readTip)));
+  checks.push(...(await factoryDefinitionChecks(root, configuration.definition, target.manifest.release, readTip)));
   // Storage backend/schema, documents, registry, pause and stop evidence.
   const inspection = await inspectStorage(context.storagePath);
   const storageSummary = summary(inspection);
@@ -583,10 +587,10 @@ async function rollbackVerdicts(root: string, previous: ReleaseManifest, journal
     journal,
     forward,
   );
-  const copy = configuration.definition ? await readAppliedDefinition(root, configuration.definition) : undefined;
+  const copy = configuration.definition ? await readAppliedFactoryDefinition(root, configuration.definition) : undefined;
   const definition = copy && {
     commit: copy.commit,
-    refusal: rollbackDefinitionRefusal(releaseConfigurationSupport(previous, 'factoryDefinition'), copy, journal, forward),
+    refusal: rollbackFactoryDefinitionRefusal(releaseConfigurationSupport(previous, 'factoryDefinition'), copy, journal, forward),
   };
   return {
     checks: rollbackPrechecks(dataRefusal, configurationRefusal, format, journal, definition),

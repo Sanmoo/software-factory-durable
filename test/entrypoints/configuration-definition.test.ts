@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readConfiguration, watchDefinition } from '../../src/entrypoints/configuration.js';
+import { readConfiguration, watchFactoryDefinition } from '../../src/entrypoints/configuration.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
-import { readDefinitionTip } from '../../src/entrypoints/controller/definition-tip.js';
+import { readFactoryDefinitionTip } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { lambdaEntry, migrated } from './configuration.fixture.js';
 import { githubWorld, type World } from './github-world-fixture.js';
@@ -54,11 +54,11 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
     start: () =>
       readConfiguration(gh.root, {
         ...offline,
-        definitionTip: (app, source) => readDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, ...app }), source),
+        factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, ...app }), source),
       }),
     /** The branch tip, as the running controller reads it each polling cycle. */
     readTip: () =>
-      readDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, appId: 1, privateKeyFile: 'credentials/app.pem' }), {
+      readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, appId: 1, privateKeyFile: 'credentials/app.pem' }), {
         repository: 'acme/factory-definition',
         branch: 'main',
         installationId: 7,
@@ -137,7 +137,7 @@ test('the valid tip a drain stopped to apply is the copy the next start runs, pa
   const { gh, start, readTip } = await installationOf(t, {
     definitionFiles: { [first]: definition('first-model'), [second]: definition('second-model'), [third]: invalidDefinition },
   });
-  const watch = watchDefinition(gh.root, (await start()).definition!, readTip);
+  const watch = watchFactoryDefinition(gh.root, (await start()).definition!, readTip);
   await gh.update(world => {
     world.refs = { main: second };
   });

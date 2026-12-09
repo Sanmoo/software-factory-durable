@@ -5,9 +5,9 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
-import { repositoryDefinition, watchDefinition, type DefinitionSource } from '../../src/entrypoints/configuration.js';
+import { repositoryFactoryDefinition, watchFactoryDefinition, type FactoryDefinitionSource } from '../../src/entrypoints/configuration.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
-import { readDefinitionTip, withDefinition } from '../../src/entrypoints/controller/definition-tip.js';
+import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
@@ -99,7 +99,7 @@ const requiredChecksRule = (context: string) => ({
 export type ListedWork = ListView['works'][number];
 
 /** The repository of the Factory definition, when a "Dado" puts it there: its own branch, on its own App installation. */
-const definitionSource: DefinitionSource = { repository: 'acme/factory-definition', branch: 'factory', installationId: 7 };
+const definitionSource: FactoryDefinitionSource = { repository: 'acme/factory-definition', branch: 'factory', installationId: 7 };
 /** A valid factory.yaml: the models of the release's profile, no repository of its own (the world's configuration is the factory's). */
 const validDefinition = migrated(`schemaVersion: 4
 models:
@@ -388,7 +388,7 @@ export class FactoryWorld {
         executionClock: this.executionClock.clock,
         ...(watch ? { definition: watch } : {}),
       });
-      const composed = { ...run, control: withDefinition(run.control, watch?.report) };
+      const composed = { ...run, control: withFactoryDefinition(run.control, watch?.report) };
       return { ...composed, relaunched: this.relaunchOnApplication(composed, watch) };
     };
     const run = await compose();
@@ -446,8 +446,8 @@ export class FactoryWorld {
       (state.definitionFiles ??= {})[first!] = validDefinition;
     });
     const root = sandboxed.world.root;
-    const readTip = () => readDefinitionTip(sandboxed.github, definitionSource);
-    return async () => watchDefinition(root, (await repositoryDefinition(root, definitionSource, readTip)).report, readTip);
+    const readTip = () => readFactoryDefinitionTip(sandboxed.github, definitionSource);
+    return async () => watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip)).report, readTip);
   }
 
   /**
@@ -456,7 +456,7 @@ export class FactoryWorld {
    */
   private relaunchOnApplication(
     run: { running: ReturnType<Control['run']>; storage: string },
-    watch: ReturnType<typeof watchDefinition> | undefined,
+    watch: ReturnType<typeof watchFactoryDefinition> | undefined,
   ): Promise<void> {
     return run.running.then(async end => {
       if (!end.definition) return new Promise<never>(() => {});
