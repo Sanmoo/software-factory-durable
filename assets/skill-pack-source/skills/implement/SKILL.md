@@ -103,10 +103,11 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
   (for example an in-place `python3` or `sed` patch, or a heredoc written in parts, each command under 16 KiB) and check the result.
 - Commit to your own branch with clear messages. Do **not** push, open a pull request or change GitHub state while implementing: your
   credential cannot publish, and the Factory requests the publication itself after it verified the reviewed content (section 8).
-- **Visual evidence, only when the execution context names `visual-evidence=<directory>`.** That directory exists and the Factory
-  publishes what you leave in it with your pull request (images png, jpg, gif, webp; videos mp4, webm). Produce evidence only when the
-  repository's instructions or the Ticket ask for it (a screenshot or a short video of the change working), leave the files there with
-  plain names, never commit them to the repository and never open a Question about where to publish them. Without that key, nothing
+- **Visual evidence, only when the execution context names `visual-evidence=<directory>`.** The Factory publishes what you leave in
+  that directory with your pull request (images png, jpg, gif, webp; videos mp4, webm). Produce evidence only when the repository's
+  instructions or the Ticket ask for it (a screenshot or a short video of the change working): create the directory first
+  (`mkdir -p <directory>`), leave the files there with plain names,
+  never commit them to the repository and never open a Question about where to publish them. Without that key, nothing
   publishes evidence: follow the repository's instructions as before.
 - Commits use the fixed Factory identity set for your commands (`Software Factory Builder`).
   Never configure, copy or reuse a human's name or email for commits (no `git config user.*`, `--author` or `-c user.*`, from history or anywhere else).

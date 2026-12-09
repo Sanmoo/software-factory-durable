@@ -249,7 +249,9 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
 test('Visual evidence: implement and pr publish it only when the Factory names it, never commit it and never ask where to publish it', async () => {
   assertRules(await text('skills/implement/SKILL.md'), [
     'Visual evidence, only when the execution context names `visual-evidence=<directory>`',
-    'That directory exists and the Factory publishes what you leave in it with your pull request',
+    'that directory with your pull request',
+    'create the directory first',
+    '(`mkdir -p <directory>`), leave the files there with plain names',
     "Produce evidence only when the repository's instructions or the Ticket ask for it",
     'never commit them to the repository and never open a Question about where to publish them',
     'Without that key, nothing publishes evidence',
