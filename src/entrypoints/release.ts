@@ -15,8 +15,9 @@ import {
   reviewerRetriesPerRound,
   defaultWorkerThinkingLevel,
   workerThinkingLevels,
+  chooseHarness,
+  type ConfiguredHarness,
   type Diagnostic,
-  type Harness,
 } from '../contracts/index.js';
 
 /**
@@ -458,22 +459,20 @@ export async function inspectRelease(
 /**
  * Exact configured provider/model of every role against the release's single production worker profile (no fallback).
  */
-export function productionModelChecks(
-  models: Record<'builder' | 'standards' | 'spec' | 'triager', { provider: string; model: string; harness?: Harness | undefined }>,
-): Diagnostic[] {
+export function productionModelChecks(models: Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredHarness>): Diagnostic[] {
   const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
   const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
   return Object.entries(configured).map(([role, model]) => {
-    // The configuration admits the Claude Code Harness on every role, with the provider anthropic and any model id.
-    // The real acceptances of every role passed: the Builder's, the Reviewers' and the Triager's (#629).
-    if (model.harness === 'claude-code')
+    const choice = chooseHarness(model, productionProfile);
+    // The real acceptances of every role on the Claude Code Harness passed: the Builder's, the Reviewers' and the Triager's.
+    if (choice.status === 'chosen' && choice.profile.harness === 'claude-code')
       return {
         id: `worker-profile:${role}`,
         status: 'ok' as const,
         message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role as keyof typeof configured]} with ${model.model}: proven by a real acceptance; model access not tested offline.`,
         nextStep: 'None required.',
       };
-    const supported = model.provider === productionProfile.model.providerId && model.model === productionProfile.model.modelId;
+    const supported = choice.status === 'chosen';
     return {
       id: `worker-profile:${role}`,
       status: supported ? ('ok' as const) : ('blocked' as const),

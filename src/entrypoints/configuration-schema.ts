@@ -7,6 +7,7 @@ import {
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
   defaultWorkerThinkingLevel,
+  harnessConfigurationRefusal,
   harnesses,
   workerThinkingLevels,
 } from '../contracts/index.js';
@@ -309,6 +310,12 @@ const installationSchema = z
     definition: z.strictObject({ repository: repositoryName, branch, installationId: positive }).optional(),
   })
   .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
+const harnessRefusalMessages = {
+  HARNESS_PROVIDER_MISMATCH: 'The provider anthropic goes with the Harness claude-code, and only with it',
+  CONFIGURATION_INVALID: 'A Claude Code model id is letters, digits, dots, underscores and dashes',
+  // `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
+  HARNESS_CREDENTIAL_FILE: `A role on Claude Code reads ${claudeCodeCredentialFile}, the file factory login writes`,
+};
 const definitionSchema = z
   .strictObject({
     schemaVersion: z.literal(factoryDefinitionSchemaVersion),
@@ -328,17 +335,15 @@ const definitionSchema = z
   .superRefine(oneTrackerIssues)
   .superRefine((value, context) => {
     for (const [role, model] of Object.entries(value.models)) {
-      const issue = (key: string, code: string, message: string, extra: object = {}) =>
-        context.addIssue({ code: 'custom', path: ['models', role, key], message, params: { code, ...extra } });
-      const claudeCode = model.harness === 'claude-code';
-      // The Anthropic provider is the Claude Code Harness's, and only its.
-      if (claudeCode !== (model.provider === 'anthropic'))
-        issue('provider', 'HARNESS_PROVIDER_MISMATCH', 'The provider anthropic goes with the Harness claude-code, and only with it');
-      // `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
-      else if (claudeCode && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model.model))
-        issue('model', 'CONFIGURATION_INVALID', 'A Claude Code model id is letters, digits, dots, underscores and dashes');
-      else if (claudeCode && model.credentialFile !== claudeCodeCredentialFile)
-        issue('credentialFile', 'HARNESS_CREDENTIAL_FILE', `A role on Claude Code reads ${claudeCodeCredentialFile}, the file factory login writes`);
+      // A Pi model the release does not run is accepted here and refused by the composition.
+      const refusal = harnessConfigurationRefusal(model);
+      if (refusal)
+        context.addIssue({
+          code: 'custom',
+          path: ['models', role, refusal.field],
+          message: harnessRefusalMessages[refusal.code],
+          params: { code: refusal.code },
+        });
     }
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;

@@ -9,12 +9,13 @@ import { claudeCodeCredentialDiagnostic } from '../../src/entrypoints/doctor.js'
 // What `doctor` says of a role on the Claude Code Harness, offline: the profile it accepts and the content of the credential file `factory
 // login` wrote (whether the file is private is the `credential-file` check's, as for every credential).
 const pi = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
+const credentialFile = 'credentials/claude-code.json';
 const day = 86_400_000;
 const token = `sk-ant-oat01-${'a'.repeat(40)}`;
 
 test('a Builder on the Claude Code Harness is accepted with any Anthropic model id, and proven by its real acceptance', () => {
   const checks = productionModelChecks({
-    builder: { provider: 'anthropic', model: 'claude-any-id', harness: 'claude-code' },
+    builder: { provider: 'anthropic', model: 'claude-any-id', harness: 'claude-code', credentialFile },
     standards: pi,
     spec: pi,
     triager: pi,
@@ -29,7 +30,7 @@ test('a Builder on the Claude Code Harness is accepted with any Anthropic model 
 });
 
 test('the Reviewers on the Claude Code Harness are accepted with any Anthropic model id, and proven by their real acceptance', () => {
-  const claudeCode = (model: string) => ({ provider: 'anthropic', model, harness: 'claude-code' as const });
+  const claudeCode = (model: string) => ({ provider: 'anthropic', model, harness: 'claude-code' as const, credentialFile });
   const checks = productionModelChecks({ builder: pi, standards: claudeCode('claude-standards'), spec: claudeCode('claude-spec'), triager: pi });
   assert.deepEqual(
     checks.map(check => [check.id, check.status]),
@@ -52,7 +53,7 @@ test('the Triager on the Claude Code Harness is accepted with any Anthropic mode
     builder: pi,
     standards: pi,
     spec: pi,
-    triager: { provider: 'anthropic', model: 'claude-triager', harness: 'claude-code' },
+    triager: { provider: 'anthropic', model: 'claude-triager', harness: 'claude-code', credentialFile },
   });
   assert.deepEqual(
     triager.map(check => check.status),
