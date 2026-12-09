@@ -1,7 +1,7 @@
 import { constants, lstat, readFile, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
-import { readConfiguration, type FactoryDefinitionReport } from './configuration.js';
+import { factoryDefinitionBranch, readConfiguration, type FactoryDefinitionReport } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
@@ -16,7 +16,7 @@ const login = 'Operator runs `factory login --harness claude-code --root <root>`
  */
 function factoryDefinitionDiagnostics(report: FactoryDefinitionReport | undefined): Diagnostic[] {
   if (!report || report.commit === null) return [];
-  const branch = `${report.repository}@${report.branch}`;
+  const branch = factoryDefinitionBranch(report);
   const tip = report.tip && 'commit' in report.tip ? report.tip : undefined;
   return [
     tip

@@ -18,7 +18,13 @@ import {
 import { protocolVersion } from '../../protocol/index.js';
 import { createGitHubAccess } from '../../platform/github/index.js';
 import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { readAppliedFactoryDefinition, readConfiguration, type FactoryDefinitionReport, type FactoryDefinitionTipReader } from '../configuration.js';
+import {
+  factoryDefinitionBranch,
+  readAppliedFactoryDefinition,
+  readConfiguration,
+  type FactoryDefinitionReport,
+  type FactoryDefinitionTipReader,
+} from '../configuration.js';
 import { readFactoryDefinitionTip } from './factory-definition-tip.js';
 import {
   applicationRoot,
@@ -283,7 +289,7 @@ const errorCodes = (errors: { code: string; path: string }[]) => errors.map(erro
  * runs the applied copy: the copy and the tip, each with its commit, and which one the target will run. Neither is written.
  */
 async function factoryDefinitionCheck(root: string, report: FactoryDefinitionReport, release: string): Promise<Diagnostic> {
-  const branch = `${report.repository}@${report.branch}`;
+  const branch = factoryDefinitionBranch(report);
   const copy = await readAppliedFactoryDefinition(root, report);
   const copyValid = copy !== undefined && copy.errors.length === 0;
   // The read tip is recorded in the report only when it was not applied: otherwise it is what the target runs.

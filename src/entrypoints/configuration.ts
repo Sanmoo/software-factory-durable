@@ -174,7 +174,13 @@ export type FactoryDefinitionReport = FactoryDefinitionSource & {
 
 /** The last valid Factory definition of the repository and its commit, in the installation root, private like config.yaml. */
 export const appliedCopyFile = 'factory.applied.json';
-type AppliedCopy = { repository: string; branch: string; commit: string; text: string; tip?: { commit: string; errors: ConfigurationError[] } };
+/** What the copy keeps of its source: a copy of another repository or branch is not the installation's. */
+type CopiedSource = Pick<FactoryDefinitionSource, 'repository' | 'branch'>;
+type AppliedCopy = CopiedSource & { commit: string; text: string; tip?: { commit: string; errors: ConfigurationError[] } };
+/** The copy of the valid factory.yaml `text` of `source` at `commit`. */
+const appliedCopy = ({ repository, branch }: CopiedSource, commit: string, text: string): AppliedCopy => ({ repository, branch, commit, text });
+/** The repository and branch the label of a Factory definition's source names, as the Operator reads it. */
+export const factoryDefinitionBranch = (source: CopiedSource) => `${source.repository}@${source.branch}`;
 
 /** The applied copy of `source`; undefined when absent, unreadable or copied from another repository or branch. */
 async function readAppliedCopy(root: string, source: FactoryDefinitionSource): Promise<AppliedCopy | undefined> {
@@ -182,6 +188,7 @@ async function readAppliedCopy(root: string, source: FactoryDefinitionSource): P
     const path = join(root, appliedCopyFile);
     if (!(await lstat(path)).isFile()) return undefined;
     const copy = JSON.parse(await readFile(path, 'utf8')) as AppliedCopy;
+    // GitHub repository names are case-insensitive; branch names are not.
     const ours = copy.repository.toLowerCase() === source.repository.toLowerCase() && copy.branch === source.branch;
     return ours && typeof copy.commit === 'string' && typeof copy.text === 'string' ? copy : undefined;
   } catch {
@@ -196,17 +203,21 @@ async function writeAppliedCopy(root: string, copy: AppliedCopy) {
   await writeFile(temporary, JSON.stringify(copy), { mode: 0o600, flag: 'wx' });
   await rename(temporary, path);
 }
-/** A factory.yaml text through the one validator; absent or not plain YAML is unreadable. */
-async function validateFactoryDefinitionText(root: string, text: string | null) {
-  let document: unknown;
+/** A factory.yaml text as a document; undefined when absent or not plain YAML. */
+function factoryDefinitionDocument(text: string | null): { document: unknown } | undefined {
   try {
-    if (text === null) throw new Error('absent');
-    document = configurationDocument(text);
+    return text === null ? undefined : { document: configurationDocument(text) };
   } catch {
-    return { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] as ConfigurationError[] };
+    return undefined;
   }
-  return validateFactoryDefinition(root, document);
 }
+/** A factory.yaml document through the one validator; an absent one is unreadable. */
+const validateFactoryDefinitionDocument = (root: string, read: { document: unknown } | undefined) =>
+  read
+    ? validateFactoryDefinition(root, read.document)
+    : { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] as ConfigurationError[] };
+/** A factory.yaml text through the one validator; absent or not plain YAML is unreadable. */
+const validateFactoryDefinitionText = (root: string, text: string | null) => validateFactoryDefinitionDocument(root, factoryDefinitionDocument(text));
 
 /**
  * The applied copy of `source` as this release reads it, with its commit, its schema version (null when unreadable) and its errors (none:
@@ -215,21 +226,17 @@ async function validateFactoryDefinitionText(root: string, text: string | null) 
 export async function readAppliedFactoryDefinition(root: string, source: FactoryDefinitionSource) {
   const copy = await readAppliedCopy(root, source);
   if (!copy) return undefined;
-  const validated = await validateFactoryDefinitionText(root, copy.text);
-  let schemaVersion: number | null = null;
-  try {
-    const document = configurationDocument(copy.text);
-    if (isRecord(document) && Number.isSafeInteger(document['schemaVersion'])) schemaVersion = document['schemaVersion'] as number;
-  } catch {
-    // Unreadable: no schema version; its errors say why.
-  }
-  return { commit: copy.commit, schemaVersion, errors: validated.valid ? [] : validated.errors };
+  const read = factoryDefinitionDocument(copy.text);
+  const validated = await validateFactoryDefinitionDocument(root, read);
+  // Unreadable: no schema version; its errors say why.
+  const version = read && isRecord(read.document) ? read.document['schemaVersion'] : undefined;
+  return { commit: copy.commit, schemaVersion: Number.isSafeInteger(version) ? (version as number) : null, errors: validated.valid ? [] : validated.errors };
 }
 
 /** Why a repository gives no Factory definition when the installation holds no applied copy. */
 function withoutCopy(source: FactoryDefinitionSource, tip: FactoryDefinitionTip | undefined, refused: AppliedCopy['tip']): ConfigurationError[] {
   if (refused) return refused.errors.map(error => ({ ...error, commit: refused.commit }));
-  const branch = `${source.repository}@${source.branch}`;
+  const branch = factoryDefinitionBranch(source);
   if (tip?.kind === 'unread')
     return [{ code: 'FACTORY_DEFINITION_BRANCH_UNREAD', path: 'definition', message: `${branch} was not read (${tip.code}) and there is no applied copy.` }];
   return [{ code: 'FACTORY_DEFINITION_NOT_APPLIED', path: 'definition', message: `No copy of ${branch} is applied yet; factory run reads the branch.` }];
@@ -245,19 +252,19 @@ async function applyTip(
   source: FactoryDefinitionSource,
   tip: FactoryDefinitionTip | undefined,
   copy: AppliedCopy | undefined,
-  readOnly: boolean | undefined,
+  readOnly: boolean,
 ) {
   if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
   const validated = await validateFactoryDefinitionText(root, tip.text);
   if (validated.valid) {
-    if (!readOnly) await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
+    if (!readOnly) await writeAppliedCopy(root, appliedCopy(source, tip.commit, tip.text!));
     return { applied: { definition: validated, report: { ...source, commit: tip.commit } }, refused: undefined, notApplied: undefined };
   }
   const refused = await refuseTip(root, copy, tip.commit, validated.errors, readOnly);
   return { applied: undefined, refused, notApplied: refused };
 }
 /** A tip that is not valid: its errors name the branch's factory.yaml, and it is recorded beside the copy, which is kept. */
-async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: string, errors: ConfigurationError[], readOnly?: boolean) {
+async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: string, errors: ConfigurationError[], readOnly: boolean) {
   const refused = { commit, errors: errors.map(error => ({ file: 'factory.yaml', ...error })) };
   if (copy && !readOnly) await writeAppliedCopy(root, { ...copy, tip: refused });
   return refused;
@@ -270,7 +277,7 @@ export async function repositoryFactoryDefinition(
   root: string,
   source: FactoryDefinitionSource,
   readTip?: () => Promise<FactoryDefinitionTip>,
-  readOnly: boolean | undefined = false,
+  readOnly = false,
 ) {
   const copy = await readAppliedCopy(root, source);
   const tip = readTip ? await readTip() : undefined;
@@ -305,11 +312,11 @@ export function watchFactoryDefinition(root: string, started: FactoryDefinitionR
         valid = { commit: tip.commit, text: tip.text! };
         return tip.commit;
       }
-      report = { ...report, tip: await refuseTip(root, await readAppliedCopy(root, report), tip.commit, validated.errors) };
+      report = { ...report, tip: await refuseTip(root, await readAppliedCopy(root, report), tip.commit, validated.errors, false) };
       return null;
     },
     async stopped(commit: string) {
-      if (valid?.commit === commit) await writeAppliedCopy(root, { repository: report.repository, branch: report.branch, ...valid });
+      if (valid?.commit === commit) await writeAppliedCopy(root, appliedCopy(report, valid.commit, valid.text));
     },
   };
 }
@@ -319,7 +326,7 @@ async function factoryDefinitionOf(
   root: string,
   input: unknown,
   installation: ReturnType<typeof parseInstallationConfiguration>,
-  tip: { readTip?: FactoryDefinitionTipReader | undefined; readOnly?: boolean | undefined },
+  tip: { readTip: FactoryDefinitionTipReader | undefined; readOnly: boolean },
 ): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: FactoryDefinitionReport }> {
   const source = installation.valid ? installation.effective.definition : undefined;
   if (installation.valid && source) {
@@ -346,7 +353,7 @@ export async function readConfiguration(
     daytonaService,
     triageHost,
     factoryDefinitionTip,
-    readOnly,
+    readOnly = false,
   }: {
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
