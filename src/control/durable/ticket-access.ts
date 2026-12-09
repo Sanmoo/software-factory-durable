@@ -1,0 +1,50 @@
+import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { SelectedComment } from '../rules/ticket-comments.js';
+import type { TicketContent, TicketIssueText } from '../types.js';
+
+// The access to an admitted Ticket: what the Control reads on the Ticket, from the tracker it came from. One implementation per tracker
+// only reports facts; what the Control does with them stays neutral. The implementation is resolved by the Ticket's persisted tracker, so
+// no Control rule chooses a tracker client. An operation on an admitted Ticket is added here and in each implementation.
+
+export type TicketUnavailable = { kind: 'unavailable'; code: string };
+/** A GitHub issue's title and body (the Builder reads the issue itself; the Reviewers get these), or a Card's whole text. */
+export type TicketTextRead = { kind: 'issue'; issue: TicketIssueText } | { kind: 'card'; content: TicketContent };
+
+/** The reads of one admitted Ticket. A read that is not complete is `unavailable` (an incomplete Dependency observation), never empty. */
+export type TicketAccess = {
+  readText(): Promise<{ kind: 'observed'; text: TicketTextRead } | TicketUnavailable>;
+  /** The comments the Builder receives, selected under the tracker's rule (the bound is the Control's). */
+  readComments(): Promise<{ kind: 'observed'; observedAt: string; selected: SelectedComment[] } | TicketUnavailable>;
+  readDependencies(): Promise<DependencyObservation>;
+};
+/** The access to a Ticket, resolved by its persisted tracker. */
+export type TicketAccessOf = (ticket: TicketRef) => TicketAccess;
+
+export function resolveTicketAccess(implementations: {
+  github: (ticket: GitHubTicketRef) => TicketAccess;
+  jira: (ticket: JiraTicketRef) => TicketAccess;
+}): TicketAccessOf {
+  return ticket => (ticket.tracker === 'jira' ? implementations.jira(ticket) : implementations.github(ticket));
+}
+
+/** An observation that read nothing: never a release. */
+export const unreadObservation = (ticket: TicketRef, observedCode: string, nextStep: string): DependencyObservation => ({
+  source: ticket.tracker === 'jira' ? 'jira-rest' : 'github-rest',
+  observedAt: new Date().toISOString(),
+  completeness: 'incomplete',
+  dependencies: [],
+  access: [],
+  limitations: [],
+  problems: [{ code: 'DEPENDENCY_READ_UNAVAILABLE', cause: 'read', url: ticket.url, observedCode, nextStep }],
+});
+
+/** A Card of an installation without the Jira client: nothing is read from it, and every read says so. */
+export function unavailableTicketAccess(ticket: JiraTicketRef): TicketAccess {
+  const unavailable = { kind: 'unavailable', code: 'JIRA_TRACKER_NOT_COMPOSED' } as const;
+  return {
+    readText: async () => unavailable,
+    readComments: async () => unavailable,
+    readDependencies: async () =>
+      unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.'),
+  };
+}

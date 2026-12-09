@@ -75,6 +75,9 @@ import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
 import { jiraConversation } from './conversation-jira.js';
+import { resolveTicketAccess, unavailableTicketAccess } from './ticket-access.js';
+import { githubTicketAccess } from './ticket-access-github.js';
+import { jiraTicketAccess } from './ticket-access-jira.js';
 import { readCardRefusals, readRefusals, recordRefusals, refusalStatus, type CardRefusalRecord, type RefusalRecord } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
@@ -370,6 +373,12 @@ function conversationDesk(
     now: () => calendar.now(),
   });
 }
+/** The reads of an admitted Ticket, by its tracker: a Card of an installation without the Jira client reads nothing. */
+function ticketAccessOf(access: AccessDependencies | undefined) {
+  if (!access) return undefined;
+  const jira = access.trackers?.jira;
+  return resolveTicketAccess({ github: githubTicketAccess(access.tracker), jira: jira ? jiraTicketAccess(jira) : unavailableTicketAccess });
+}
 /** The comments not published yet (nor withdrawn), by their publication state. */
 function pendingByState(publications: readonly (ConversationPublication | null | undefined)[]): ControlStatus['claims'] {
   const counts = { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 };
@@ -548,6 +557,7 @@ export async function openControl(input: {
         })
       : undefined;
   const conversation = conversationDesk(options, state, () => stopped, calendar);
+  const ticketAccess = ticketAccessOf(options.access);
   /** Settles once the comments' passes already asked for are done. */
   const conversationIdle = () => Promise.all([desk?.idle(), conversation?.idle()]);
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
@@ -568,6 +578,7 @@ export async function openControl(input: {
     options.access && options.polling
       ? createPoller({
           access: options.access,
+          ticketAccess: ticketAccess!,
           intervalSeconds: options.polling.intervalSeconds,
           clock: options.polling.clock ?? systemClock,
           paused: async () => installationPaused(await readInstallation(state)),
@@ -640,6 +651,7 @@ export async function openControl(input: {
       ? createReadinessDesk({
           session: state,
           access: options.access,
+          ticketAccess: ticketAccess!,
           readWorks: () => readWorks(state),
           installation: () => (dispatchReason === 'RECONCILIATION_REQUIRED' ? 'reconciliation-required' : 'settled'),
           dependencies: {
@@ -700,6 +712,7 @@ export async function openControl(input: {
     dispatcher = createDispatcher({
       session: state,
       access: options.access,
+      ticketAccess: ticketAccess!,
       ports: options.execution,
       currentAttempt: work => poller.currentAttempt(work),
       readWorks: () => readWorks(state),

@@ -13,7 +13,7 @@ import { settleFactoryQuestions } from '../../src/control/durable/factory-questi
 import { acceptAnswer, readQuestions } from '../../src/control/durable/questions.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
-import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { githubDoubles, githubTicketAccessOf, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -46,6 +46,7 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
   const desk = createReadinessDesk({
     session,
     access,
+    ticketAccess: githubTicketAccessOf(github.tracker),
     readWorks: () => readWorks(session),
     installation: () => installation,
     clock,
@@ -245,6 +246,7 @@ test('V-12: an intent committed before a crash is discovered from the flag after
     installation: () => 'settled',
     clock: { monotonic: () => 1e9 },
     dependencies: dependencies(h.session),
+    ticketAccess: githubTicketAccessOf(h.github.tracker),
     access: {
       tracker: h.github.tracker,
       repositories: [scope],
@@ -561,6 +563,7 @@ test('review LOW: aborted after the intent and before sending: discovered as nev
     installation: () => 'settled',
     clock: { monotonic: () => 1e9 },
     dependencies: dependencies(h.session),
+    ticketAccess: githubTicketAccessOf(h.github.tracker),
     access: {
       tracker: h.github.tracker,
       repositories: [scope],
