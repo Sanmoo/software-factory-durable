@@ -341,6 +341,15 @@ export const cardStep = (nextStep: string, questionId: string, ref: string) =>
     .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')
     .replace(' on the Ticket,', ' on the Jira Card,');
 
+/** The Question's short reference where its tracker keeps it, and its impediment's next step in the short form of its Ticket or Card. */
+function holdRef(question: QuestionView, work: WorkRecord, ref: string) {
+  const card = question.destination.ticket.tracker === 'jira';
+  if (card) question.jira = { ref, publishedAt: null };
+  else question.github = { ref };
+  const shortened = card ? cardStep : withShortCommands;
+  for (const item of work.impediments)
+    if (item.code === 'QUESTION_PENDING' && item.questionId === question.questionId) item.nextStep = shortened(item.nextStep, question.questionId, ref);
+}
 /**
  * The short reference of an open Question of an open Work, fixed in ONE commit before its publication: the next number of the
  * installation-wide `Q` sequence, and its impediment's next step in the short form (on a Jira Card, in the Card's syntax). Returns the
@@ -355,12 +364,7 @@ export async function fixQuestionRef(session: Session, questionId: string): Prom
     const work = (await tx.doc(works, question.workId, null)).work;
     if (question.state !== 'open' || work?.result !== 'open') return null;
     const ref = await nextSequencedRef(tx, 'Q');
-    const card = question.destination.ticket.tracker === 'jira';
-    if (card) question.jira = { ref, publishedAt: null };
-    else question.github = { ref };
-    for (const item of work.impediments)
-      if (item.code === 'QUESTION_PENDING' && item.questionId === questionId)
-        item.nextStep = (card ? cardStep : withShortCommands)(item.nextStep, questionId, ref);
+    holdRef(question, work, ref);
     return ref;
   }, BACKGROUND_CONTEXT);
 }
