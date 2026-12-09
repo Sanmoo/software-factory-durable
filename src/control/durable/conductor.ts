@@ -26,7 +26,7 @@ import type {
 import { stackedBase, startable } from '../rules/dependencies.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { recordEnvironment } from './admission.js';
-import { readWork, type WorkRecord } from './work-record.js';
+import { currentExecution, guardedChange, readWork, type WorkRecord } from './work-record.js';
 import {
   beginRenewal,
   blockBeforeStart,
@@ -93,7 +93,6 @@ import { purposeOf } from './execution.js';
 import { onAdapter, recordedSandbox } from './adapters.js';
 import type { SessionRef } from '../types.js';
 import { environmentEndedCode, refusedWithoutActivity } from '../rules/recovery.js';
-import { recordEnvironmentEnd } from './environment-end.js';
 import { readEnvironmentAt } from './environment-read.js';
 import { environmentCommit, startedBase } from '../rules/environment.js';
 import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
@@ -2149,4 +2148,22 @@ export function createConductor(deps: ConductorDependencies) {
     const done = execute(work, execution, pass, handle => (followed = handle));
     return { ...followed, done };
   };
+}
+
+/**
+ * v2 ticket 10 (V2-15): Control's durable record that the sandbox confirmed the end of the environment of an Execution's boot, with the
+ * reason the sandbox observed. Written before the end of the Execution; the loss record (ticket 12) and the consumption (ticket 14) read it.
+ */
+function recordEnvironmentEnd(
+  session: Session,
+  work_id: string,
+  executionId: string,
+  boot: string,
+  observed: { reason: string | null; terminatedAt: string | null },
+) {
+  return guardedChange(session, work_id, currentExecution(executionId), work => {
+    const execution = work.execution!;
+    execution.environmentEnd ??= { at: new Date().toISOString(), boot, reason: observed.reason?.slice(0, 512) ?? null, terminatedAt: observed.terminatedAt };
+    return 'recorded' as const;
+  });
 }

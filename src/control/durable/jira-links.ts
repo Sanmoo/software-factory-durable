@@ -3,8 +3,10 @@ import { defineDoc } from '@earendil-works/pi-durable';
 import type { JiraTicketRef, RemoteLinkResult, TicketRef } from '../../issue-tracker/index.js';
 import type { JiraLinkDesired, JiraLinkIntent, JiraLinkStatus, JiraOriginTracker } from '../types.js';
 import { jiraLinkBackoffPasses, jiraLinkGlobalId, jiraLinkTitle, workShortRef } from '../rules/jira-links.js';
-import { retryNotBefore } from './jira-retry.js';
 import type { Session } from './store.js';
+
+/** The earliest instant of the next request after Jira asked to wait `waitSeconds` (429/5xx Retry-After), from the answer instant `at`. */
+const retryNotBefore = (at: string, waitSeconds: number) => new Date(Date.parse(at) + waitSeconds * 1000).toISOString();
 
 // Jira ticket 08 (spec §5): the Work's ONE remote link on its Card. Its intent (desired state, URL, title) is committed in the same commit
 // that fixes the own PR (or observes its closure / merge); a desk then upserts it by the Work's stable globalId. Only the LATEST desired
