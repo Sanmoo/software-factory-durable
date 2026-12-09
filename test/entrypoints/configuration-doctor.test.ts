@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { configuration, lambdaEntry } from './configuration.fixture.js';
+import { configuration, lambdaEntry, writeMigratedConfiguration } from './configuration.fixture.js';
 
 // The doctor's process boundary over config.yaml: its report and exit code. The read itself is proved in process in configuration.test.ts.
-async function diagnose(yaml: string) {
+async function diagnose(yaml: string, prepare: (root: string) => Promise<void> = async () => {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-'));
   try {
-    await writeFile(join(root, 'config.yaml'), yaml);
+    await writeMigratedConfiguration(root, yaml);
+    await prepare(root);
     const result = spawnSync(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
     assert.ok(result.stdout, result.stderr);
     return { ...result, report: JSON.parse(result.stdout) };
@@ -23,7 +24,11 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
   const referenced = configuration
     .replace('provider: example, model: builder-model', 'provider: example, model: builder-model, credentialFile: credentials/model.json')
     .replace(lambdaEntry, lambdaEntry.replace('}', ', region: eu-west-1, maxBootSeconds: 3600}'));
-  const { report } = await diagnose(referenced);
+  // The cited file exists, so the definition is valid, but others can read it.
+  const { report } = await diagnose(referenced, async root => {
+    await mkdir(join(root, 'credentials'));
+    await writeFile(join(root, 'credentials', 'model.json'), '{}', { mode: 0o644 });
+  });
   assert.equal(report.configuration.valid, true);
   const effective = report.configuration.effective;
   assert.deepEqual(effective.recoveryBackoffSeconds, [5, 15, 45]);
@@ -49,10 +54,14 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
   ]);
   assert.equal(report.checks.find((check: { id: string }) => check.id === 'credential-file:models.builder').status, 'blocked');
 
-  const unreadable = await diagnose(configuration + 'bad: [ghp_SYNTHETIC_SECRET\n');
+  const unreadable = await diagnose(configuration, root => writeFile(join(root, 'config.yaml'), 'schemaVersion: 5\nbad: [ghp_SYNTHETIC_SECRET\n'));
   assert.equal(unreadable.status, 2);
   assert.deepEqual(unreadable.report.configuration, { valid: false, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] });
   assert.doesNotMatch(unreadable.stdout + unreadable.stderr, /ghp_SYNTHETIC_SECRET/);
+
+  const withoutDefinition = await diagnose(configuration, root => rm(join(root, 'factory.yaml')));
+  assert.equal(withoutDefinition.status, 2);
+  assert.deepEqual(withoutDefinition.report.configuration, { valid: false, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] });
 });
 
 test('ADR 0017: doctor refuses a configuration naming the Gondolin adapter with the generic Sandbox configuration error, exit 2', async () => {

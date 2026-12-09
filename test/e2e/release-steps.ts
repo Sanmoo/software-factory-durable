@@ -94,7 +94,7 @@ Given(/^uma instalação configurada com (o Builder|os Revisores) no Harness Cla
   await writeFile(join(this.root, 'credentials', 'claude-code.json'), JSON.stringify(credential), { mode: 0o600 });
 });
 
-/** `factory setup`, then a config.yaml with the release's model in each role (or Claude Code in `claudeCodeRoles`), and the adapter. */
+/** `factory setup`, then a factory.yaml with the release's model in each role (or Claude Code in `claudeCodeRoles`), and a config.yaml with the adapter. */
 async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles: string[] = []) {
   const setup = world.factory(['setup']);
   assert.equal(setup.status, 0, setup.output);
@@ -108,14 +108,13 @@ async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles:
       gondolin: '  - adapter: gondolin\n    concurrency: 1\n    schemaVersion: 1\n    profile: gondolin-qemu-alpine-dev-v1\n',
     }[adapter]
   }`;
-  let configuration = await readFile(path, 'utf8');
-  for (const role of claudeCodeRoles) configuration = configuration.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
-  configuration = configuration
-    .replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }')
-    .replace('appId: null', 'appId: 123')
-    .replace(/^sandboxes:\n(?: {2}.*\n)+/m, sandbox);
+  const configuration = (await readFile(path, 'utf8')).replace('appId: null', 'appId: 123').replace(/^sandboxes:\n(?: {2}.*\n)+/m, sandbox);
   assert.ok(configuration.includes(sandbox), 'the sandbox section of config.yaml');
   await writeFile(path, configuration);
+  const definitionPath = join(world.root, 'factory.yaml');
+  let definition = await readFile(definitionPath, 'utf8');
+  for (const role of claudeCodeRoles) definition = definition.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
+  await writeFile(definitionPath, definition.replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }'));
   // Synthetic: the doctor never reads the key.
   await writeFile(join(world.root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
 }

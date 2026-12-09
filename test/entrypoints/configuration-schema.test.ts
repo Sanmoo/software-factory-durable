@@ -112,7 +112,9 @@ test('an invalid document is refused as a whole, with no secret in what is repor
 
 test('any config.yaml schema version but 5 is refused as such, in place of the other issues', () => {
   for (const version of [5.5, '"5"', 6])
-    assert.deepEqual(errorsOfInstallation(`schemaVersion: ${version}\npollingSeconds: 0\n`), [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5', path: 'schemaVersion' }]);
+    assert.deepEqual(errorsOfInstallation(`schemaVersion: ${version}\npollingSeconds: 0\n`), [
+      { code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5', path: 'schemaVersion' },
+    ]);
   assert.deepEqual(errorsOfInstallation('pollingSeconds: 0\n'), [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5', path: 'schemaVersion' }]);
 });
 

@@ -6,7 +6,8 @@ import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
-import { prepareController } from './controller-configuration.js';
+import { controllerConfiguration, prepareController } from './controller-configuration.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { runMain } from './cli-main.fixture.js';
 import { setup } from '../../src/entrypoints/setup.js';
 import { ended, remainingMs, until, untilHolds } from '../runner/budget.js';
@@ -110,12 +111,11 @@ test('ADR 0017: run refuses a sandbox entry naming the Gondolin adapter before c
   const root = await mkdtemp(join(tmpdir(), 'factory-gondolin-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await prepareController(root);
-  const configuration = await readFile(join(root, 'config.yaml'), 'utf8');
   const lambda = '{adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}';
-  assert.ok(configuration.includes(lambda));
-  await writeFile(
-    join(root, 'config.yaml'),
-    configuration.replace(lambda, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}'),
+  assert.ok(controllerConfiguration.includes(lambda));
+  await writeMigratedConfiguration(
+    root,
+    controllerConfiguration.replace(lambda, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}'),
   );
   const owner = launch(root);
   t.after(async () => {

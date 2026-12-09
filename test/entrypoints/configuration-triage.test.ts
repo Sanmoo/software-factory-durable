@@ -7,6 +7,7 @@ import { readConfiguration, triageSources } from '../../src/entrypoints/configur
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { createInvestigationHostProbe, type InvestigationHostProbe } from '../../src/sandbox/index.js';
 import { productionModelChecks, productionProfile } from '../../src/entrypoints/release.js';
+import { writeCredentialFiles, writeMigratedConfiguration } from './configuration.fixture.js';
 
 // Reading the Triage configuration with the Host probe: the schema refinements are in configuration-schema.test.ts and what the
 // Host lacks, from the outcomes of its probes, in test/sandbox/investigation-prerequisite-rules.test.ts.
@@ -43,7 +44,8 @@ const capable: InvestigationHostProbe = async () => [];
 async function read(yaml: string, triageHost: InvestigationHostProbe = capable) {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-triage-'));
   try {
-    await writeFile(join(root, 'config.yaml'), yaml);
+    await writeMigratedConfiguration(root, yaml);
+    await writeCredentialFiles(root, 'jira-token');
     return await readConfiguration(root, { triageHost });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -58,7 +60,7 @@ test('schema 4 without a triage block is valid and changes no source: Triage is 
   assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
   if (!result.configuration.valid) return;
   const configuration = result.configuration.effective;
-  assert.equal(configuration.schemaVersion, 4);
+  assert.equal(configuration.schemaVersion, 5);
   assert.deepEqual(configuration.ticketSources, [{ tracker: 'github', repository: 'equipe/payments-api', discover: true }]);
   assert.deepEqual(configuration.triage, { status: 'off' });
   assert.deepEqual(triageSources(configuration), []);
@@ -95,16 +97,21 @@ test('`factory doctor` checks the token file of a registered MCP server as a cre
   const root = await mkdtemp(join(tmpdir(), 'factory-triage-doctor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await chmod(root, 0o700);
-  await writeFile(join(root, 'config.yaml'), v3({ rest: mcp }), { mode: 0o600 });
+  await writeMigratedConfiguration(root, v3({ rest: mcp }), { mode: 0o600 });
   const check = async () => (await doctor(root, { triageHost: capable })).checks.filter(item => item.id.startsWith('credential-file:mcpServers.'));
-  // Only the server that names a token file is checked; the file does not exist yet.
+  // A token file the Factory definition cites and the installation lacks leaves the configuration invalid.
+  assert.deepEqual((await doctor(root, { triageHost: capable })).configuration, {
+    valid: false,
+    errors: [{ file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'mcpServers.0.tokenFile' }],
+  });
+  await mkdir(join(root, 'credentials'), { mode: 0o700 });
+  await writeFile(join(root, 'credentials', 'observabilidade-token'), 'x', { mode: 0o644 });
+  // Only the server that names a token file is checked.
   assert.deepEqual(
     (await check()).map(item => [item.id, item.status]),
     [['credential-file:mcpServers.observabilidade', 'blocked']],
+    'a token file others can read is refused',
   );
-  await mkdir(join(root, 'credentials'), { mode: 0o700 });
-  await writeFile(join(root, 'credentials', 'observabilidade-token'), 'x', { mode: 0o644 });
-  assert.equal((await check())[0]?.status, 'blocked', 'a token file others can read is refused');
   await chmod(join(root, 'credentials', 'observabilidade-token'), 0o600);
   assert.equal((await check())[0]?.status, 'ok');
 });
@@ -162,12 +169,12 @@ test('a Host lacking prerequisites keeps the installation valid with Triage off,
 test('`factory doctor` reports the missing prerequisite and writes nothing', async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-triage-doctor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, 'config.yaml'), triaged, { mode: 0o600 });
+  await writeMigratedConfiguration(root, triaged, { mode: 0o600 });
   const report = await doctor(root, { triageHost: async () => ['systemd-user', 'rg'] });
   assert.equal(report.configuration.valid, true);
   assert.deepEqual(report.configuration.valid && report.configuration.effective.triage, { status: 'unavailable', missing: ['systemd-user', 'rg'] });
   const check = report.checks.find(item => item.id === 'triage:prerequisites');
   assert.deepEqual([check?.status, report.code], ['blocked', 'PREREQUISITES_MISSING']);
   assert.match(check!.message, /lacks systemd-user, rg\b/);
-  assert.deepEqual(await readdir(root), ['config.yaml']);
+  assert.deepEqual(await readdir(root), ['config.yaml', 'factory.yaml']);
 });

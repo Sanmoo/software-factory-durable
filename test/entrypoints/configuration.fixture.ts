@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { factoryDefinitionBlocks } from '../../src/entrypoints/configuration-schema.js';
@@ -40,4 +40,10 @@ export async function writeMigratedConfiguration(root: string, v4: string, optio
   const { installation, definition } = migrated(v4);
   await writeFile(join(root, 'config.yaml'), installation, options);
   await writeFile(join(root, 'factory.yaml'), definition, options);
+}
+
+/** Writes each named credential file (`credentials/<name>`, a synthetic content of mode 0600), as a Factory definition that cites it requires. */
+export async function writeCredentialFiles(root: string, ...names: string[]): Promise<void> {
+  await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+  for (const name of names) await writeFile(join(root, 'credentials', name), 'synthetic-credential\n', { mode: 0o600 });
 }

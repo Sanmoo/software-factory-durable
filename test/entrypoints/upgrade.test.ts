@@ -9,6 +9,7 @@ import { readJournal, upgrade, upgradeBlocksStart, type UpgradeReport } from '..
 import { verifyReleaseTree } from '../../src/entrypoints/release.js';
 import { crashAfterStart, reconcilingRun, storageWithPendingQuestion, storedBytesExceptInstallation, writeFormatOne } from '../control/upgrade-fixture.js';
 import { configuration, installation, storageDeclarations } from './upgrade-fixture.js';
+import { migrated, writeCredentialFiles } from './configuration.fixture.js';
 import { frozenAt, fromOne, fromTwo, rootWithFormatOne } from './upgrade-storage.fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 
@@ -122,7 +123,7 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
   assert.deepEqual(blocked(refused), ['upgrade:configuration', 'upgrade:storage']);
   assert.match(
     refused.checks.find(item => item.id === 'upgrade:configuration')!.message,
-    /CONFIGURATION_SCHEMA_VERSION_NOT_4 schemaVersion \(Remove operators and declare schemaVersion: 4\./,
+    /CONFIGURATION_SCHEMA_VERSION_NOT_5 schemaVersion \(Remove operators\. Move models, .* to factory\.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config\.yaml\./,
   );
   assert.match(refused.checks.find(item => item.id === 'upgrade:storage')!.message, /STORAGE_DOCUMENT_UNKNOWN/);
   assert.deepEqual(await snapshot(bad.root, bad.context.storagePath), snapshotBad, 'nothing deleted, resubmitted or migrated');
@@ -134,7 +135,8 @@ test('a role on the Claude Code Harness, accepted and not yet proven, does not b
     'standards: { provider: openai, model: gpt-6-luna }',
     'standards: { provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json }',
   );
-  const { context } = await rootWithFormatOne(t, { configuration: onClaudeCode });
+  const { root, context } = await rootWithFormatOne(t, { configuration: onClaudeCode });
+  await writeCredentialFiles(root, 'claude-code.json');
   const checked = await upgrade(context, 'check');
   const configurationCheck = checked.checks.find(item => item.id === 'upgrade:configuration')!;
   assert.equal(configurationCheck.status, 'ok', configurationCheck.message);
@@ -238,7 +240,9 @@ test('rollback applies the same pre-checks as apply (pause, stop, configuration)
   await storageWithPendingQuestion(fixture.context.storagePath);
   await chmod(fixture.context.storagePath, 0o600);
   assert.equal((await upgrade(fixture.context, 'apply')).code, 'UPGRADE_COMPLETED');
-  assert.equal(await readFile(join(fixture.root, 'config.yaml'), 'utf8'), configuration, 'apply leaves config.yaml byte for byte');
+  const files = async () => [await readFile(join(fixture.root, 'config.yaml'), 'utf8'), await readFile(join(fixture.root, 'factory.yaml'), 'utf8')];
+  const { installation: configYaml, definition: factoryYaml } = migrated(configuration);
+  assert.deepEqual(await files(), [configYaml, factoryYaml], 'apply leaves config.yaml and factory.yaml byte for byte');
   const control = await openControl({ storagePath: fixture.context.storagePath, runtimeInventory: 'unknown' });
   await control.accept({ request_id: 'unpause-y', operation: 'unpause', origin: 'local-cli' });
   const aborted = new AbortController();
@@ -254,7 +258,7 @@ test('rollback applies the same pre-checks as apply (pause, stop, configuration)
   await again.run(stopped.signal);
   assert.equal((await upgrade(fixture.context, 'rollback')).code, 'UPGRADE_ROLLED_BACK');
   assert.equal(sha(await readFile(join(fixture.root, 'factory'))), fixture.previous.manifest.launcher.sha256);
-  assert.equal(await readFile(join(fixture.root, 'config.yaml'), 'utf8'), configuration, 'rollback leaves config.yaml byte for byte');
+  assert.deepEqual(await files(), [configYaml, factoryYaml], 'rollback leaves config.yaml and factory.yaml byte for byte');
 });
 
 test("after an interruption, only a run that performed ticket 26's boot reconciliation and then stopped cleanly is clean-stop evidence", async t => {
@@ -296,7 +300,7 @@ test("rollback pre-checks the config.yaml's schema version against what the prev
   const before = await snapshot(fixture.root, fixture.context.storagePath);
   const refused = await upgrade(fixture.context, 'rollback');
   assert.deepEqual([refused.code, blocked(refused)], ['ROLLBACK_CONFIGURATION_INCOMPATIBLE', ['rollback:configuration']]);
-  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 4; release mvp-32\.1 validates only 2/);
+  assert.match(refused.checks.find(item => item.id === 'rollback:configuration')!.message, /schema version 5; release mvp-32\.1 validates only 2/);
   assert.match(refused.nextStep, /correct forward/);
   assert.deepEqual(await snapshot(fixture.root, fixture.context.storagePath), before, 'nothing changed (selection, journal, storage)');
 });

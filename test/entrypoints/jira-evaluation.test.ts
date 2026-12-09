@@ -9,6 +9,7 @@ import { evaluateJiraSource } from '../../src/control/index.js';
 import type { TicketSource } from '../../src/control/index.js';
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { JiraHttpExchange, JiraHttpResult } from '../../src/issue-tracker/index.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // Jira ticket 03 (spec §3 steps 1-2): the production composition (host HTTPS transport over a recording in-process HTTP double, token
 // file on disk) evaluates the Jira source's candidates WITHOUT admission: it lists every JQL page, re-reads each candidate by ID and
@@ -120,7 +121,7 @@ async function composed(send: (exchange: JiraHttpExchange) => Promise<JiraHttpRe
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await writeFile(join(root, 'credentials', 'jira-token'), `${sentinel}\n`, { mode: 0o600 });
-  await writeFile(join(root, 'config.yaml'), config);
+  await writeMigratedConfiguration(root, config);
   const configuration = (await readConfiguration(root)).configuration;
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');

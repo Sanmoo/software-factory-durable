@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
+import { writeCredentialFiles, writeMigratedConfiguration } from './configuration.fixture.js';
 
 // `ticketSources` separates Ticket sources from executable destinations.
 const common = `models:
@@ -45,7 +46,8 @@ const v4 = `schemaVersion: 4\n${common
 async function read(yaml: string) {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-sources-'));
   try {
-    await writeFile(join(root, 'config.yaml'), yaml);
+    await writeMigratedConfiguration(root, yaml);
+    await writeCredentialFiles(root, 'jira-token');
     return (await readConfiguration(root)).configuration;
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -56,7 +58,7 @@ test('sources and destinations are independent', async () => {
   const configuration = await read(v4);
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) return;
-  assert.equal(configuration.effective.schemaVersion, 4);
+  assert.equal(configuration.effective.schemaVersion, 5);
   assert.deepEqual(
     configuration.effective.repositories.map(item => [item.repository, item.label]),
     [

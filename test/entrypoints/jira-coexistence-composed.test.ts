@@ -14,6 +14,7 @@ import { githubDoubles, manualClock, remoteIssue, ticket, withoutClaims, type Re
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from '../control/publication-doubles.js';
 import { jiraHttpWorld, jiraOrigin, type HttpCard } from './jira-http-world.js';
 import { untilHolds } from '../runner/budget.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // Jira ticket 10 (spec §1, §6.4-6.5, §7 "Coexistência"): the PRODUCTION composition of the Ticket sources and of the Jira adapter
 // (`composeProductionAccess` over the real config.yaml, the host HTTPS transport with its token file read on every request, and a raw
@@ -183,7 +184,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     | { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock>; access: AccessDependencies }
     | undefined;
   async function start(yaml: string) {
-    await writeFile(join(root, 'config.yaml'), yaml);
+    await writeMigratedConfiguration(root, yaml);
     const configuration = (await readConfiguration(root)).configuration;
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
     if (!configuration.valid) throw new Error('unreachable');

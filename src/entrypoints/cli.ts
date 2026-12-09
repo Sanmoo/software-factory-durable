@@ -223,7 +223,9 @@ export async function main(args: string[]): Promise<number> {
     if (command === 'doctor') {
       const report = await doctor(root);
       const errors = !report.configuration.valid
-        ? report.configuration.errors.map(error => `${error.code}: ${error.path}${'message' in error ? ` — ${error.message}` : ''}`).join('\n') + '\n'
+        ? report.configuration.errors
+            .map(error => `${error.code}: ${'file' in error ? `${error.file} ` : ''}${error.path}${'message' in error ? ` — ${error.message}` : ''}`)
+            .join('\n') + '\n'
         : '';
       console.log(
         json

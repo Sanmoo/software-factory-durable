@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { remainingMs, untilHolds } from '../runner/budget.js';
-import { prepareController } from './controller-configuration.js';
+import { controllerConfiguration, prepareController } from './controller-configuration.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { fixture } from './github-access.fixture.js';
 
 // The authenticated doctor through the CLI and the controller it asks: the process boundary of GitHub access. The adapters' access
@@ -38,11 +39,11 @@ function invoke(root: string, args: string[], fixturePath: string) {
 test('authenticated doctor is owned by the controller and never persists grants or uses the CLI personal identity', { timeout: remainingMs() }, async t => {
   const options = await fixture(t, 'controller');
   await prepareController(options.root);
-  const config = (await readFile(join(options.root, 'config.yaml'), 'utf8'))
+  const config = controllerConfiguration
     .replace('credentials/unused.pem', 'credentials/app.pem')
     .replace('repositories: []', 'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]')
     .replace('ticketSources: []', 'ticketSources: [{tracker: github, repository: acme/project, discover: true}]');
-  await writeFile(join(options.root, 'config.yaml'), config);
+  await writeMigratedConfiguration(options.root, config);
   const unavailable = await invoke(options.root, ['doctor', '--authenticated'], options.root).result;
   assert.equal(unavailable.code, 3);
   assert.match(unavailable.stderr, /CONTROLLER_UNAVAILABLE/);

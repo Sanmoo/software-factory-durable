@@ -180,7 +180,8 @@ test('secret values are refused in config.yaml and in factory.yaml', async () =>
 });
 
 test('a credential file the Factory definition cites must exist in the installation, or the definition is invalid', async () => {
-  const cited = definition.replace('model: builder-model}', 'model: builder-model, credentialFile: credentials/model.json}') +
+  const cited =
+    definition.replace('model: builder-model}', 'model: builder-model, credentialFile: credentials/model.json}') +
     'mcpServers:\n  - {id: docs, url: https://mcp.example.test/, tokenFile: credentials/mcp-token}\n';
   assert.deepEqual(await invalidOf({ 'config.yaml': installation, 'factory.yaml': cited }), [
     { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'models.builder.credentialFile' },
@@ -243,8 +244,7 @@ test('the config.yaml and factory.yaml written by `factory setup` are valid once
   const root = await mkdtemp(join(tmpdir(), 'factory-config-setup-'));
   try {
     await setup(root);
-    const fill = async (name: string, filled: (template: string) => string) =>
-      writeFile(join(root, name), filled(await readFile(join(root, name), 'utf8')));
+    const fill = async (name: string, filled: (template: string) => string) => writeFile(join(root, name), filled(await readFile(join(root, name), 'utf8')));
     await fill('config.yaml', template =>
       template.replace('appId: null', 'appId: 123').replace('awsProfile: null', 'awsProfile: factory').replace('installation: null', 'installation: acme'),
     );

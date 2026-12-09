@@ -12,8 +12,8 @@ Construir com a [baseline de desenvolvimento](development.md). Usar raiz explíc
 ```
 
 Use uma raiz curta e privada, preferencialmente conta dedicada. Setup cria somente
-`releases/`, `credentials/`, `data/`, `environments/`, `run/` (0700) e
-`config.yaml` (0600). Não cria banco operacional, lock/socket ou ambiente. Recursos
+`releases/`, `credentials/`, `data/`, `environments/`, `run/` (0700),
+`config.yaml` e `factory.yaml` (0600). Não cria banco operacional, lock/socket ou ambiente. Recursos
 preexistentes nunca são sobrescritos nem recebem chmod recursivo; symlinks/tipos
 incompatíveis nos paths conhecidos são recusados antes de criar filhos. A raiz é
 canonicalizada. Repetição não autoriza nenhum repo nem altera configuração,
@@ -22,31 +22,58 @@ registra serviços ou repara host. Corridas host adversariais não fazem parte d
 perfil confiável aprovado; não prometemos instalador resistente a atacantes locais.
 
 Setup retorna `SETUP_PREPARED` quando preparou/preservou recursos próprios e inclui
-`diagnostics`. O exemplo inicial é **deliberadamente incompleto** (models e App ID
-nulos), com `repositories: []` e `ticketSources: []`; seu diagnóstico não é verde.
+`diagnostics`. O exemplo inicial é **deliberadamente incompleto** (App ID no `config.yaml` e models no
+`factory.yaml` nulos), com `repositories: []` e `ticketSources: []`; seu diagnóstico não é verde.
 É preciso completar a configuração, não assumir que preparação é início operacional.
 
 ## `config.yaml`
 
-A release lê um único schema, `schemaVersion: 4`. Qualquer outro valor, ou a ausência dele, é recusado
-com `CONFIGURATION_SCHEMA_VERSION_NOT_4` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
-Um arquivo da versão 3 é recusado com a instrução de remover `operators` e declarar a versão 4: a versão 4 não tem lista de
-contas autorizadas. No GitHub, responde Perguntas, pede Reparos e abre um Reparo com review pedindo mudanças o desenvolvedor,
+A configuração fica em dois arquivos na raiz da instalação, lidos na partida:
+
+- `config.yaml`, a **Installation configuration** (`schemaVersion: 5`): o que depende do host, das contas e do custo:
+  `githubApp`, `sandboxes`, `dashboard`, `pollingSeconds` e `retentionDays`.
+- `factory.yaml`, a **Factory definition** (`schemaVersion: 1`): o comportamento da fábrica: `models`, `repositories`,
+  `dependencyRepositories`, `ticketSources`, `mcpServers`, `mcpProfiles` e `triager`.
+
+Para aplicar uma mudança em qualquer dos dois, o Operator reinicia a fábrica. A configuração efetiva, em
+`doctor --json` (`configuration.effective`), junta os dois arquivos. Os dois recusam valores com cara de segredo.
+
+- Um bloco no arquivo errado é recusado na chave dele com `CONFIGURATION_BLOCK_MISPLACED`, e a mensagem nomeia o arquivo certo.
+- Os erros do `factory.yaml` trazem `file: factory.yaml`, além do código e do caminho; nenhum erro ecoa o valor.
+- Um `factory.yaml` ausente, que não é arquivo regular (um symlink, por exemplo) ou que não é YAML válido é recusado com
+  `FACTORY_DEFINITION_UNREADABLE` em `factory.yaml`, e a fábrica não parte.
+- A Factory definition cita arquivos de credencial (`credentialFile` dos models, `tokenFile` das fontes Jira e dos MCP
+  servers) só pelo caminho `credentials/...`; o arquivo fica na instalação. Um arquivo citado que não existe torna a
+  definição inválida, com `CREDENTIAL_FILE_MISSING` no caminho que o cita.
+
+O `config.yaml` tem um único schema, `schemaVersion: 5`. Qualquer outro valor, ou a ausência dele, é recusado
+com `CONFIGURATION_SCHEMA_VERSION_NOT_5` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
+O `factory.yaml` tem um único schema, `schemaVersion: 1`; qualquer outro valor é recusado com
+`FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1`. Um `config.yaml` da versão 3 é recusado com a instrução de remover `operators`,
+mover os blocos da Factory definition e declarar a versão 5: não há lista de contas autorizadas. No GitHub, responde Perguntas, pede Reparos e abre um Reparo com review pedindo mudanças o desenvolvedor,
 a conta de usuário com associação `OWNER`, `MEMBER` ou `COLLABORATOR` com o repositório. Bots e comentários feitos por Apps
 são recusados com qualquer associação. No Jira, comanda quem pode comentar no Card.
 
-Exemplo sintético estruturalmente completo; não acessa os serviços indicados:
+### Migração de um `config.yaml` da versão 4
+
+Um `config.yaml` da versão 4 é recusado com `CONFIGURATION_SCHEMA_VERSION_NOT_5` e uma mensagem que lista os blocos que vão
+para o `factory.yaml`. Não existe comando de conversão; a migração é à mão:
+
+1. Parar a fábrica.
+2. Criar `factory.yaml` na raiz da instalação, com modo 0600 e `schemaVersion: 1`.
+3. Mover para ele, sem mudar o conteúdo, os blocos `models`, `repositories`, `dependencyRepositories`, `ticketSources`,
+   `mcpServers`, `mcpProfiles` e `triager` que existirem no `config.yaml`.
+4. Trocar `schemaVersion: 4` por `schemaVersion: 5` no `config.yaml`, que fica com `githubApp`, `sandboxes`, `dashboard`,
+   `pollingSeconds` e `retentionDays`.
+5. Rodar `factory doctor` e, com a configuração válida, reiniciar a fábrica.
+
+A configuração efetiva é a mesma da versão 4. Uma release que lê só a versão 4 recusa o `config.yaml` da versão 5: antes de
+um `upgrade rollback` para ela, desfazer a migração.
+
+Exemplo sintético estruturalmente completo; não acessa os serviços indicados. O `config.yaml`:
 
 ```yaml
-schemaVersion: 4
-models:
-  builder:
-    provider: provedor-explicito
-    model: modelo-builder
-    credentialFile: credentials/model.json # opcional; somente referência
-  standards: { provider: provedor-explicito, model: modelo-standards, thinkingLevel: high } # opcional; ver abaixo
-  spec: { provider: provedor-explicito, model: modelo-spec }
-  triager: { provider: provedor-explicito, model: modelo-triager } # obrigatório, mesmo sem Triagem; thinkingLevel padrão max
+schemaVersion: 5
 githubApp:
   appId: 123
   privateKeyFile: credentials/github-app.pem
@@ -56,6 +83,20 @@ sandboxes: # ordem de preferência para Trabalhos novos
     schemaVersion: 1
     awsProfile: factory # nome do perfil AWS; ver lambda-installation.md
     installation: acme
+```
+
+O `factory.yaml`:
+
+```yaml
+schemaVersion: 1
+models:
+  builder:
+    provider: provedor-explicito
+    model: modelo-builder
+    credentialFile: credentials/model.json # opcional; somente referência, e o arquivo precisa existir
+  standards: { provider: provedor-explicito, model: modelo-standards, thinkingLevel: high } # opcional; ver abaixo
+  spec: { provider: provedor-explicito, model: modelo-spec }
+  triager: { provider: provedor-explicito, model: modelo-triager } # obrigatório, mesmo sem Triagem; thinkingLevel padrão max
 repositories:
   - repository: owner/repo
     base: main
@@ -254,7 +295,7 @@ do binário, ou o perfil do Pi), `model` e `credential` (o tipo da credencial). 
 a fábrica só confirmou ao se recuperar, pelo recibo gravado, tem `credential: null`, e um Revisor nessa
 situação tem `profile: null`: o perfil só é conhecido no início ao vivo.
 
-Para trocar o Harness de um papel: parar a fábrica, editar `config.yaml` e reiniciar. A fábrica nunca
+Para trocar o Harness de um papel: parar a fábrica, editar `factory.yaml` e reiniciar. A fábrica nunca
 troca de Harness, de modelo ou de credencial por conta própria.
 
 ## Fontes de Tickets
@@ -291,7 +332,7 @@ nada e não vira Aviso.
 
 ## Triagem
 
-A Triagem é ligada por fonte, com o bloco `triage`. O upgrade nunca edita o `config.yaml`.
+A Triagem é ligada por fonte, com o bloco `triage`. O upgrade nunca edita o `config.yaml` nem o `factory.yaml`.
 
 ```yaml
 ticketSources:
@@ -431,7 +472,7 @@ repositories:
   servidor não aparece em `calls` não foi usado. O registro guarda só nomes e contagens, nunca argumentos
   nem resultados.
 - **Antes de voltar para uma release anterior**, tire `repositories[].mcpProfiles` da configuração: uma
-  release que não conhece o campo recusa o `config.yaml` inteiro.
+  release que não conhece o campo recusa a configuração inteira.
 
 ## O que doctor prova (e o que não prova)
 

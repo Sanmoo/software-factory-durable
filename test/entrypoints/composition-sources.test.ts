@@ -7,6 +7,7 @@ import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { composeProductionAccess, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
 import type { GitHubAccess } from '../../src/platform/github/index.js';
 import type { JiraRequest } from '../../src/issue-tracker/index.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // GitHub sources alone compose GitHub only, never opening a Jira credential nor creating
 // a Jira client; a Jira source composes the Jira adapter beside it, selected by the Ticket's origin, with discovery of new Jira Tickets as configured.
@@ -63,7 +64,8 @@ async function installation(yaml: string) {
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await writeFile(join(root, 'credentials', 'jira-token'), `${sentinel}\n`, { mode: 0o600 });
-  await writeFile(join(root, 'config.yaml'), yaml);
+  await writeFile(join(root, 'credentials', 'observabilidade-token'), `${sentinel}\n`, { mode: 0o600 });
+  await writeMigratedConfiguration(root, yaml);
   const configuration = (await readConfiguration(root)).configuration;
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');
@@ -214,7 +216,7 @@ async function triageInstallation(missing: ('rg' | 'bwrap')[]) {
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await writeFile(join(root, 'credentials', 'jira-token'), `${sentinel}\n`, { mode: 0o600 });
-  await writeFile(join(root, 'config.yaml'), v4);
+  await writeMigratedConfiguration(root, v4);
   const configuration = (await readConfiguration(root, { triageHost: async () => missing })).configuration;
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');
