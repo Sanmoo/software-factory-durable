@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { piProfileId } from '../../src/contracts/index.js';
-import { claudeCodeHarness, piHarness, type HarnessAdapter, type HarnessStartReceipt, type WithoutDirectory } from '../../src/workers/harness/index.js';
+import { claudeCodeHarness, piHarness, type HarnessAdapter, type HarnessStartReceipt, type SessionUsage, type WithoutDirectory } from '../../src/workers/harness/index.js';
 import { piSessions } from '../../src/workers/harness/sessions.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { startWorker, type Invocation } from '../../src/workers/worker-start.js';
@@ -26,6 +26,8 @@ type Contract<Profile extends { directory: string }> = {
   credential: string;
   /** The same profile whose credential the host cannot know, or null when every profile of this Harness has a known kind. */
   unknownCredential: ((profile: Profile) => Profile) | null;
+  /** A preserved session's usage in this Harness's format (one priced response and one unreadable line), and what it measures. */
+  usage: { lines: string[]; measured: SessionUsage };
 };
 
 function contract<Profile extends { directory: string }>(name: string, cases: Contract<Profile>) {
@@ -51,7 +53,12 @@ function contract<Profile extends { directory: string }>(name: string, cases: Co
       assert.equal(await cases.adapter.credentialKind(unknown as WithoutDirectory<Profile>), null);
     }
   });
+  test(`${name}: the usage of a preserved session is measured from its Harness's format, an unreadable line counted as a gap`, () => {
+    assert.deepEqual(cases.adapter.sessionUsage(Buffer.from(cases.usage.lines.join('\n')), 's-1'), cases.usage.measured);
+  });
 }
+
+const tokens = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0 };
 
 contract('pi', {
   adapter: piHarness,
@@ -68,6 +75,23 @@ contract('pi', {
   receipt: { harness: 'pi', profile: { id: piProfileId }, format: 'pi-session-jsonl-v3' },
   credential: 'factory-oauth',
   unknownCredential: null,
+  usage: {
+    lines: [
+      JSON.stringify({ type: 'session', version: 3, id: 's-1', timestamp: 't', cwd: '/workspace' }),
+      JSON.stringify({
+        type: 'message',
+        id: 'a1',
+        message: { role: 'assistant', provider: 'openai', model: 'gpt-6-luna', stopReason: 'stop', usage: { ...tokens, totalTokens: 6, cost: { total: 0.5 } } },
+      }),
+      '{not json',
+    ],
+    measured: {
+      state: 'read',
+      sessionId: 's-1',
+      entries: [{ id: 'a1', provider: 'openai', model: 'gpt-6-luna', outcome: 'ok', tokens: { ...tokens, total: 6 }, cost: 0.5 }],
+      malformed: 1,
+    },
+  },
 });
 
 contract('claude-code', {
@@ -82,6 +106,20 @@ contract('claude-code', {
   receipt: { harness: 'claude-code', profile: null, thinkingLevel: 'max', format: 'claude-code-native' },
   credential: 'api-key',
   unknownCredential: profile => ({ ...profile, credentialFile: join(profile.directory, 'absent.json') }),
+  usage: {
+    lines: [
+      JSON.stringify({ type: 'session', id: 's-1' }),
+      JSON.stringify({ type: 'response', id: 'msg_1', model: 'claude-any-id', tokens }),
+      JSON.stringify({ type: 'turn', id: 't-1', cost: 0.5 }),
+      '{not json',
+    ],
+    measured: {
+      state: 'read',
+      sessionId: 's-1',
+      entries: [{ id: 'msg_1', provider: 'anthropic', model: 'claude-any-id', outcome: 'ok', tokens: { ...tokens, total: 6 }, cost: 0.5 }],
+      malformed: 1,
+    },
+  },
 });
 
 /** The modules importing this one loads, in a fresh process. */

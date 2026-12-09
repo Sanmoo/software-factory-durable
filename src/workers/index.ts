@@ -31,7 +31,7 @@ export type { OpinionObservation } from './opinion-observation.js';
 import { observeQuestionRecord, type QuestionObservation } from './question-observation.js';
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
-export { claudeCodeUsage, sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
+export type { SessionUsage, SessionUsageEntry } from './session-usage.js';
 import { credentialKind } from './harness/index.js';
 import {
   harnessOf,

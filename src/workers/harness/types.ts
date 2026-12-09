@@ -65,6 +65,22 @@ export type HarnessAdapter<Profile extends { directory: string }> = {
   startReceipt(profile: Profile): HarnessStartReceipt;
   /** The kind of the profile's credential, as the host knows it before the worker starts (null: unknown); never its value. */
   credentialKind(profile: WithoutDirectory<Profile>): Promise<string | null>;
+  /** The usage of a preserved session, from the file in which this Harness records it; `sessionId` names it when that file does not. */
+  sessionUsage(data: Buffer, sessionId: string): SessionUsage;
 };
 /** The profile of each Harness without the directory only the worker has. */
 export type WithoutDirectory<Profile> = Profile extends unknown ? Omit<Profile, 'directory'> : never;
+
+export type SessionTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+export type SessionUsageEntry = {
+  id: string;
+  provider: string | null;
+  model: string | null;
+  outcome: 'ok' | 'error' | 'aborted' | 'other';
+  tokens: SessionTokens;
+  cost: number | null;
+};
+/** `integrity`: `verified` = the bytes match the hash recorded for this session; `unverified` = no hash was recorded (reviewer sessions). */
+export type SessionUsage =
+  | { state: 'read'; sessionId: string; entries: SessionUsageEntry[]; malformed: number; integrity?: 'verified' | 'unverified' }
+  | { state: 'lost' | 'unavailable' | 'altered'; code: string };

@@ -49,7 +49,7 @@ import { composeOpinion, createReadObserver, type SessionMode, observedRead, rec
 import { reviewerTools } from './reviewer-tools.js';
 import { readTicketTool, ticketTools } from './read-ticket.js';
 import { builderToolNames } from './session-ref.js';
-import type { ClaudeCodeUsageLine } from './session-usage.js';
+import type { ClaudeCodeUsageLine } from './harness/claude-code.js';
 import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
 import { bootSwapRefusal, verifyContinuedCopy, type ClaudeCodeProfile, type Invocation } from './worker-start.js';
 import { builderWrite } from './write.js';

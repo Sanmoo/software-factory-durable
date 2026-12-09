@@ -4,10 +4,10 @@
 // reporting it (the agent was killed) is found all the same.
 import { constants } from 'node:fs';
 import { lstat, open, readdir, rm } from 'node:fs/promises';
-import { triageAttemptPattern } from '../contracts/index.js';
+import { triageAttemptPattern, type Harness } from '../contracts/index.js';
 import { join } from 'node:path';
 import { agentProfileDirectory, profileSessionsDirectory, profileUsageRecord } from '../platform/host/index.js';
-import { claudeCodeUsage, sessionUsage, type SessionUsage } from './session-usage.js';
+import { sessionUsage, type SessionUsage } from './harness/index.js';
 import { triagerAttemptDirectory } from './triager.js';
 
 const maxUsageBytes = 64 * 1024 * 1024;
@@ -33,17 +33,17 @@ async function sessionsOf(root: string, attempt: string): Promise<Found> {
  * The file an attempt's usage is read from: the usage record an attempt on Claude Code keeps beside its session, never that native session;
  * otherwise its latest Pi session, which carries its own usage.
  */
-async function usageSource(root: string, attempt: string): Promise<{ path: string; bytes: number; claudeCode: boolean } | SessionUsage> {
+async function usageSource(root: string, attempt: string): Promise<{ path: string; bytes: number; harness: Harness } | SessionUsage> {
   const found = await sessionsOf(root, attempt);
   if (found.state === 'unavailable') return found;
   const record = profileUsageRecord(agentProfileDirectory(triagerAttemptDirectory(root, attempt)));
   try {
     const info = await lstat(record);
-    return info.isFile() ? { path: record, bytes: info.size, claudeCode: true } : { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
+    return info.isFile() ? { path: record, bytes: info.size, harness: 'claude-code' } : { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
   } catch (error) {
     if (!missing(error)) return { state: 'unavailable', code: 'TRIAGE_SESSION_UNREADABLE' };
   }
-  return found.state === 'found' ? { ...found.files.at(-1)!, claudeCode: false } : { state: 'lost', code: 'TRIAGE_SESSION_ABSENT' };
+  return found.state === 'found' ? { ...found.files.at(-1)!, harness: 'pi' } : { state: 'lost', code: 'TRIAGE_SESSION_ABSENT' };
 }
 /** `length` bytes of `path` from `offset`, without following a link. */
 async function readRange(path: string, offset: number, length: number): Promise<Buffer> {
@@ -93,7 +93,7 @@ export function createTriagerDetails(root: string) {
       if (file.bytes > maxUsageBytes) return { state: 'unavailable', code: 'TRIAGE_SESSION_TOO_LARGE' };
       try {
         const data = await readRange(file.path, 0, file.bytes);
-        const usage = file.claudeCode ? claudeCodeUsage(data) : sessionUsage(data, attempt);
+        const usage = sessionUsage(file.harness, data, attempt);
         // No hash was ever recorded for a Triager session or record: it is read as it is, never as verified.
         return usage.state === 'read' ? { ...usage, integrity: 'unverified' } : usage;
       } catch {

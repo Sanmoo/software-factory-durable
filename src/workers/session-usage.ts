@@ -1,10 +1,10 @@
-// Ticket 29 (spec §12.1): model usage of ONE preserved Pi session (JSONL v3), as the SDK itself recorded it per assistant message, usage
-// entry, compaction or branch summary. Read-only; the SDK's cost is its catalog-price estimate, never an invoice; no price is computed here.
+// Ticket 29 (spec §12.1): model usage of ONE preserved session, found and read confined here and measured by the adapter of its Harness
+// (`harness/`). Read-only; the Harness's cost is its catalog-price estimate, never an invoice; no price is computed here.
 import { createHash } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { z } from 'zod';
+import type { Harness } from '../contracts/index.js';
 import {
   invocationSession,
   invocationUsageRecord,
@@ -14,149 +14,22 @@ import {
   sessionFileLimits,
   workerRuntimeDirectory,
 } from '../platform/host/index.js';
+import { sessionUsage, type SessionUsage } from './harness/index.js';
 
-export type SessionTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
-export type SessionUsageEntry = {
-  id: string;
-  provider: string | null;
-  model: string | null;
-  outcome: 'ok' | 'error' | 'aborted' | 'other';
-  tokens: SessionTokens;
-  cost: number | null;
-};
-/** `integrity`: `verified` = the bytes match the hash recorded for this session; `unverified` = no hash was recorded (reviewer sessions). */
-export type SessionUsage =
-  | { state: 'read'; sessionId: string; entries: SessionUsageEntry[]; malformed: number; integrity?: 'verified' | 'unverified' }
-  | { state: 'lost' | 'unavailable' | 'altered'; code: string };
+export type { SessionTokens, SessionUsage, SessionUsageEntry } from './harness/index.js';
 
-const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
-const text = (value: unknown) => (typeof value === 'string' && value.length <= 256 ? value : null);
-
-/** Usage entries of a session file's content. An entry that carries a usage object we cannot read is counted as `malformed` (a gap). */
-export function sessionUsage(data: Buffer, sessionId: string): Extract<SessionUsage, { state: 'read' }> {
-  const entries: SessionUsageEntry[] = [];
-  let malformed = 0;
-  const lines = data.toString('utf8').split('\n');
-  for (let index = 1; index < lines.length; index++) {
-    const line = lines[index]!;
-    if (!line.trim()) continue;
-    let value: Record<string, unknown>;
-    try {
-      value = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      malformed++;
-      continue;
-    }
-    if (!value || typeof value !== 'object') {
-      malformed++;
-      continue;
-    }
-    const message = value.type === 'message' && value.message && typeof value.message === 'object' ? (value.message as Record<string, unknown>) : null;
-    const usage = (
-      message?.role === 'assistant'
-        ? message.usage
-        : value.type === 'usage' || value.type === 'compaction' || value.type === 'branch_summary'
-          ? value.usage
-          : undefined
-    ) as Record<string, unknown> | undefined;
-    if (usage === undefined) continue;
-    const id = text(value.id);
-    const input = count(usage?.input),
-      output = count(usage?.output),
-      cacheRead = count(usage?.cacheRead),
-      cacheWrite = count(usage?.cacheWrite);
-    if (!id || input === null || output === null || cacheRead === null || cacheWrite === null) {
-      malformed++;
-      continue;
-    }
-    const total = count(usage.totalTokens) ?? input + output + cacheRead + cacheWrite;
-    const cost = usage.cost && typeof usage.cost === 'object' ? count((usage.cost as Record<string, unknown>).total) : null;
-    const stop = message ? message.stopReason : undefined;
-    entries.push({
-      id,
-      provider: text(message?.provider ?? value.provider),
-      model: text(message?.model ?? value.model),
-      outcome: stop === 'error' ? 'error' : stop === 'aborted' ? 'aborted' : message ? 'ok' : 'other',
-      tokens: { input, output, cacheRead, cacheWrite, total },
-      cost,
-    });
-  }
-  return { state: 'read', sessionId, entries, malformed };
-}
-
-const tokenCount = z.number().int().nonnegative();
-const usageLine = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('session'), id: z.string().regex(/^[A-Za-z0-9-]{1,128}$/) }),
-  z.object({
-    type: z.literal('response'),
-    id: z.string().min(1).max(256),
-    model: z.string().max(256),
-    tokens: z.object({ input: tokenCount, output: tokenCount, cacheRead: tokenCount, cacheWrite: tokenCount }),
-  }),
-  z.object({ type: z.literal('turn'), id: z.string().min(1).max(256), cost: z.number().nonnegative() }),
-]);
-export type ClaudeCodeUsageLine = z.infer<typeof usageLine>;
-
-const usageLineOf = (text: string) => {
-  try {
-    return usageLine.safeParse(JSON.parse(text)).data;
-  } catch {
-    return undefined;
-  }
-};
-const responseEntry = (line: Extract<ClaudeCodeUsageLine, { type: 'response' }>): SessionUsageEntry => ({
-  id: line.id,
-  provider: 'anthropic',
-  model: line.model,
-  outcome: 'ok',
-  tokens: { ...line.tokens, total: line.tokens.input + line.tokens.output + line.tokens.cacheRead + line.tokens.cacheWrite },
-  cost: null,
-});
-
-/**
- * Usage of the record a worker on Claude Code keeps (`claude-code-session.ts`), never of its native session. Each response carries its
- * tokens. The Harness prices a turn as a whole: its estimate goes to the turn's last response and 0 to the others, and the responses of a
- * turn that never ended (its worker died) have no cost. A record with no session line names no session: unavailable.
- */
-export function claudeCodeUsage(data: Buffer): SessionUsage {
-  const entries: SessionUsageEntry[] = [];
-  let sessionId: string | undefined;
-  let malformed = 0;
-  let turn: SessionUsageEntry[] = [];
-  for (const text of data
-    .toString('utf8')
-    .split('\n')
-    .filter(item => item.trim())) {
-    const line = usageLineOf(text);
-    if (!line) malformed++;
-    else if (line.type === 'session') sessionId ??= line.id;
-    else if (line.type === 'response') {
-      turn.push(responseEntry(line));
-      entries.push(turn.at(-1)!);
-    } else {
-      for (const entry of turn) entry.cost = 0;
-      if (turn.length) turn.at(-1)!.cost = line.cost;
-      else if (line.cost > 0)
-        entries.push({
-          id: line.id,
-          provider: 'anthropic',
-          model: null,
-          outcome: 'other',
-          tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-          cost: line.cost,
-        });
-      turn = [];
-    }
-  }
-  return sessionId ? { state: 'read', sessionId, entries, malformed } : { state: 'unavailable', code: 'USAGE_RECORD_INVALID' };
+/** The usage the adapter of `harness` measures, with the integrity the caller established. */
+function measured(harness: Harness, data: Buffer, sessionId: string, integrity: 'verified' | 'unverified'): SessionUsage {
+  const usage = sessionUsage(harness, data, sessionId);
+  return usage.state === 'read' ? { ...usage, integrity } : usage;
 }
 
 /** The usage record of a Claude Code worker, read confined, with the integrity the caller established. */
 function claudeCodeRecordUsage(read: Awaited<ReturnType<typeof readConfinedFile>>, integrity: 'verified' | 'unverified'): SessionUsage {
   if (read.state === 'lost') return { state: 'lost', code: 'USAGE_RECORD_MISSING' };
   if (read.state !== 'read') return { state: 'unavailable', code: read.code };
-  const usage = claudeCodeUsage(read.data);
-  return usage.state === 'read' ? { ...usage, integrity } : usage;
+  // The record names its session itself.
+  return measured('claude-code', read.data, '', integrity);
 }
 
 /**
@@ -256,12 +129,11 @@ export async function observeSessionCopyUsage(
   if (copy.usage) {
     const record = await readCopy(root, copy.workId, `${copy.name}.usage.jsonl`, copy.usage.sha256, 'usage');
     if (!Buffer.isBuffer(record)) return record;
-    const usage = claudeCodeUsage(record);
-    return usage.state === 'read' ? { ...usage, integrity: copy.name.includes('--rv-') ? 'unverified' : 'verified' } : usage;
+    return measured('claude-code', record, '', copy.name.includes('--rv-') ? 'unverified' : 'verified');
   }
   const header = sessionHeader(data);
   if (!header) return { state: 'unavailable', code: 'SESSION_HEADER_INVALID' };
-  return { ...sessionUsage(data, header.id), integrity: 'verified' };
+  return measured('pi', data, header.id, 'verified');
 }
 
 /** Cache of hash-verified observations keyed by the file identity (ref, recorded hash, inode, size, mtime): a changed file is read again. */
@@ -304,7 +176,7 @@ export async function observeSessionUsage(
   if (read.state === 'lost') return { state: 'lost', code: read.code };
   if (read.state !== 'read') return { state: 'unavailable', code: read.code };
   if ('sha256' in session && read.sha256 !== session.sha256) return { state: 'altered', code: 'SESSION_HASH_MISMATCH' };
-  const result: SessionUsage = { ...sessionUsage(read.data, read.sessionId), integrity: 'sha256' in session ? 'verified' : 'unverified' };
+  const result = measured('pi', read.data, read.sessionId, 'sha256' in session ? 'verified' : 'unverified');
   if (key && cache) {
     if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
     cache.set(key, result);
@@ -336,5 +208,5 @@ export async function observeInvocationSessionUsage(
   const read = await readSessionFile(root, found.ref);
   if (read.state === 'lost') return { state: 'lost', code: read.code };
   if (read.state !== 'read') return { state: 'unavailable', code: read.code };
-  return { ...sessionUsage(read.data, read.sessionId), integrity: 'unverified' };
+  return measured('pi', read.data, read.sessionId, 'unverified');
 }
