@@ -6,8 +6,7 @@ import type { ControlInput, ControlReceipt, TriageAttempt, TriageInterventionRec
 import { holdsTriageCapacity, isTerminalTriageState } from '../rules/triage.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
-import { readInstallation } from './admission.js';
-import { requests as acceptedRequests } from './documents.js';
+import { readInstallation, readRequestRecord, requestIn } from './documents.js';
 import type { Session } from './store.js';
 import { readTriageRequest, readTriageRequests, ticketTriageRequests, transitionTriageRequestIn, triageRequests } from './triage-requests.js';
 
@@ -38,7 +37,7 @@ export async function acceptOnce<I extends ControlInput, R extends ControlReceip
   decide: (tx: Tx) => Promise<R>,
 ): Promise<R | Refused> {
   return session.commit(async tx => {
-    const accepted = await tx.doc(acceptedRequests, input.request_id, null);
+    const accepted = await requestIn(tx, input.request_id);
     const known = recordedReceipt<R>(accepted, input);
     if (known) return known;
     const receipt = await decide(tx);
@@ -264,7 +263,7 @@ export function createTriageInterventions(deps: {
   async function acceptComplete(input: Input & { operation: 'triage-complete' }) {
     const id = await named(input.request);
     return exclusive(async () => {
-      const accepted = await session.snapshot(acceptedRequests, input.request_id, BACKGROUND_CONTEXT);
+      const accepted = await readRequestRecord(session, input.request_id);
       const known = recordedReceipt<Receipt>(accepted ?? {}, input);
       if (known) return known;
       const done = await complete(input, id);

@@ -1,7 +1,6 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { LabelExitView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { guardedChange, ticketIndex, type WorkRecord } from './work-record.js';
+import { guardedChange, readTicketIndex, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import type { TicketAccessOf } from './ticket-access.js';
 
@@ -47,7 +46,7 @@ export function createLabelExitDesk(deps: { session: Session; ticketAccess: Tick
   }
   return {
     async pass() {
-      const index = await deps.session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+      const index = await readTicketIndex(deps.session);
       for (const work of await deps.readWorks()) {
         if (deps.stopped()) return;
         if (work.labelExit?.state === 'pending') await step(work, work.labelExit.label, index?.tickets[ticketKey(work.ticket)]?.current === work.work_id);

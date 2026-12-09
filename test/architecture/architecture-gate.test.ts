@@ -250,6 +250,30 @@ async function syntaxViolations(path: string, source: string) {
   }
 }
 
+test('the storage documents are imported only by their owners and by the storage migration', async () => {
+  const imports = [
+    "import { works } from './work-record.js'; export const token = works;",
+    "import { ticketIndex } from './work-record.js'; export const token = ticketIndex;",
+    "import { installation } from './documents.js'; export const token = installation;",
+    "import { requests as accepted } from './documents.js'; export const token = accepted;",
+    "export { requests } from '../durable/documents.js';",
+  ];
+  for (const source of imports) {
+    const result = await syntaxViolations('src/control/durable/conductor.ts', source);
+    assert.ok(
+      result.messages.some(message => message.ruleId === 'no-restricted-imports' && /storage document/.test(message.message)),
+      source,
+    );
+    assert.equal((await syntaxViolations('src/control/durable/migration.ts', source)).status, 0, source);
+  }
+  for (const owner of ['src/control/durable/work-record.ts', 'src/control/durable/documents.ts'])
+    assert.equal((await syntaxViolations(owner, "import { installation, requests } from './documents.js'; export { installation, requests };")).status, 0);
+  // What the owners offer (the guarded change, the readers, the types) is importable anywhere.
+  const helpers =
+    "import { guardedChange, type WorkRecord } from './work-record.js'; import { readRequest } from './documents.js'; export { guardedChange, readRequest }; export type W = WorkRecord;";
+  assert.equal((await syntaxViolations('src/control/durable/conductor.ts', helpers)).status, 0);
+});
+
 test('architecture syntax gate rejects real clocks in pure Control rules', async () => {
   const result = await syntaxViolations('src/control/rules/decision.ts', 'export const now = Date.now();');
   assert.equal(result.status, 1);

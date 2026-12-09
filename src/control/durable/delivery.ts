@@ -23,7 +23,7 @@ import {
   retryable,
   type MergeDecision,
 } from '../rules/delivery.js';
-import { guardedChange, reconcilableWork, ticketIndex, workExists, type WorkRecord } from './work-record.js';
+import { guardedChange, reconcilableWork, ticketIndexIn, workExists, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import { intendLabelExit } from './label-exit.js';
 import { rememberResult, resumeReopened } from './cycles.js';
@@ -63,7 +63,7 @@ export async function recordMergeObservation(
   input: { own: OwnPullRequestIdentity; observedAt: string | null; decision: MergeDecision | { outcome: 'unavailable'; reasons: string[] } },
 ): Promise<MergeRecord> {
   const recorded = await guardedChange(session, work_id, workExists, async (work, tx): Promise<MergeRecord> => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     const key = ticketKey(work.ticket);
     // Ticket 25: a cancelled cycle and an own PR closed without merge are still watched: a confirmed merge always prevails as delivery.
     // Review HIGH: merge always wins for the Work that OWNS the PR, current or not (a cancelled predecessor whose PR was kept by `new`).

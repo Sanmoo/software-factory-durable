@@ -13,7 +13,7 @@ import {
   type BudgetCounterName,
 } from '../rules/budget.js';
 import { allOf, guardedChange, openCurrentWork, ticketIndexIn, loadWork, type TicketIndex, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import { activeExecution } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import type { Session } from './store.js';
@@ -42,7 +42,7 @@ export async function grantBudget(
   limits: (repository: string) => Limits | undefined,
 ): Promise<Extract<ControlReceipt, { operation: 'grant' }> | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return JSON.parse(JSON.stringify(request.receipt)) as Extract<ControlReceipt, { operation: 'grant' }>;

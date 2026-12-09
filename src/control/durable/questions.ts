@@ -13,7 +13,7 @@ import { currentQuestion } from '../rules/divergence-records.js';
 import { nextSequencedRef } from './references.js';
 import { linkRequest } from './admission.js';
 import { currentExecution, guardedChange, openCurrentWork, ticketIndexIn, workExists, loadWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import type { Session } from './store.js';
 
 /**
@@ -260,7 +260,7 @@ export async function answerIn(
   input: { request_id: string; question_id: string; text: string; origin: AnswerOrigin; refusal?: string },
 ): Promise<AnswerReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   const ingress = ingressOf(input);
-  const request = await tx.doc(requests, input.request_id, null);
+  const request = await requestIn(tx, input.request_id);
   if (request.input) {
     if (JSON.stringify(request.input) !== JSON.stringify(ingress)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
     return JSON.parse(JSON.stringify(request.receipt)) as AnswerReceipt;

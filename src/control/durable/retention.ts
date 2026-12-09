@@ -30,7 +30,7 @@ import {
   type PlanFacts,
 } from '../rules/retention.js';
 import { guardedChange, loadWork, workExists, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import { initialCleanup } from './delivery.js';
 import type { Session } from './store.js';
 
@@ -447,7 +447,7 @@ async function command(
   decide: (tx: Tx) => Promise<CleanupReceipt>,
 ): Promise<CleanupReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as CleanupReceipt;

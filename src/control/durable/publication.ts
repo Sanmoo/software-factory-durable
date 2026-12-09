@@ -50,7 +50,7 @@ import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-sto
 import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest } from './admission.js';
 import { guardedChange, loadWork, openCurrentWork, reconcilableWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { desireJiraLink } from './jira-links.js';
@@ -907,7 +907,7 @@ export async function acceptPublicationReevaluation(
 ): Promise<Extract<ControlReceipt, { operation: 'reevaluate-publication' }> | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   type Receipt = Extract<ControlReceipt, { operation: 'reevaluate-publication' }>;
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as Receipt;

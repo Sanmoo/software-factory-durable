@@ -10,7 +10,7 @@ import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/depe
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest } from './admission.js';
 import { allOf, guardedChange, loadWork, openCurrentWork, type WorkRecord } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { baseHeadOf } from './repair.js';
 import type { Session } from './store.js';
@@ -271,7 +271,7 @@ export async function acceptReadinessAuthorization(
 ): Promise<Extract<ControlReceipt, { operation: 'authorize-readiness' }> | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   type Receipt = Extract<ControlReceipt, { operation: 'authorize-readiness' }>;
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as Receipt;

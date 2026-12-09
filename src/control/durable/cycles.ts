@@ -47,7 +47,7 @@ import {
   loadWork,
   type WorkRecord,
 } from './work-record.js';
-import { requests } from './documents.js';
+import { requestIn } from './documents.js';
 import type { TicketAccessOf } from './ticket-access.js';
 import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
@@ -103,7 +103,7 @@ async function command(
   decide: (tx: Parameters<Parameters<Session['commit']>[0]>[0]) => Promise<Receipt>,
 ): Promise<Receipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
-    const request = await tx.doc(requests, input.request_id, null);
+    const request = await requestIn(tx, input.request_id);
     if (request.input) {
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as Receipt;

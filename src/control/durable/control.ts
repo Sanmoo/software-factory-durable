@@ -48,13 +48,12 @@ import {
   recordTicketPresentation,
   readForgotten,
   readForgottenWork,
-  readInstallation,
   recordFactoryDefinitionPause,
-  readRequest,
   recordDependencies,
   recordEnvironment,
 } from './admission.js';
 import { readWork, readWorks, type WorkRecord } from './work-record.js';
+import { readInstallation, readRequest } from './documents.js';
 import { acceptForgetConfirm, acceptForgetPlan } from './forget.js';
 import { installationPaused, ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
