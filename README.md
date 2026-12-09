@@ -1,32 +1,105 @@
-# Software Factory Durable
+# Software Factory
 
-Repositório da Software Factory: proposta de transformação de tickets autorizados em PRs revisáveis,
-com agentes, controle local durável, validação e merge humano.
+Fábrica local que transforma tickets autorizados em PRs revisáveis, com agentes, controle durável, validação e merge humano.
 
-Comece pela [arquitetura da Software Factory](docs/architecture.md) para entender o produto, seus processos, módulos e como um Trabalho sobrevive a quedas.
+A fábrica cuida do intervalo entre duas decisões humanas: **"este Ticket pode ser implementado"** (uma label no issue
+tracker) e **"esta mudança pode entrar na base"** (o merge de um PR, feito por uma pessoa). Nesse meio-tempo, ela coordena
+um agente que escreve o código, dois que o revisam e as esperas por respostas humanas e pelo CI. O resultado é um PR pronto
+para revisão ou um Bloqueio que diz quem resolve e qual é o ato.
 
-## Planejamento aprovado
+Os termos em negrito abaixo têm sentido preciso no [glossário](GLOSSARY.md).
 
-- [PRD do MVP](.scratch/software-factory/prd.md).
-- [Spec técnica aprovada](.scratch/software-factory/spec.md).
-- [Mapa de decisões encerrado](.scratch/software-factory/map.md).
-- [Tickets e resoluções](.scratch/software-factory/issues/).
-- [Interfaces públicas e composição](.scratch/software-factory/module-public-interfaces.md).
-- [Matriz de aceite e validação incremental](.scratch/software-factory/acceptance-and-incremental-plan.md).
-- [Relatórios de pesquisa preservados](.scratch/software-factory/research/).
+## Como funciona
 
-O tracker é [Markdown local](docs/agents/issue-tracker.md), com a mesma convenção do PKM de origem.
-Os 26 tickets do mapa estão resolvidos; a migração preserva esse estado, não cria um backlog de implementação.
+```mermaid
+flowchart LR
+  label["Ticket recebe a<br/>label de admissão"] --> builder["Builder implementa<br/>num Sandbox"]
+  builder -- Pergunta --> dev(["Desenvolvedor responde<br/>no Ticket"])
+  dev --> builder
+  builder --> reviewers["Revisores de<br/>Spec e Standards"]
+  reviewers -- Achados --> builder
+  reviewers --> pr["PR draft, depois<br/>Pronto para revisão"]
+  pr -- "check falhou, conflito,<br/>feedback: Reparo" --> builder
+  pr --> merge(["merge humano:<br/>Entregue"])
+```
 
-## Estado do projeto
+1. O **Desenvolvedor** marca um Ticket do GitHub Issues ou do Jira com a label de admissão. Com as Dependências satisfeitas,
+   o Ticket vira um **Trabalho**: a unidade persistente daquele ciclo de entrega.
+2. Quando há capacidade livre, o **Builder** implementa o Trabalho num **Sandbox** descartável (MicroVM da AWS Lambda ou
+   Sandbox do Daytona), montado a partir de um Dockerfile do próprio repositório. Diante de uma ambiguidade, ele publica
+   uma **Pergunta** no Ticket, libera a capacidade e retoma a mesma sessão quando a resposta chega.
+3. Os **Revisores** de Spec e de Standards leem a proposta em paralelo, sem escrita. O Builder trata os achados, roda as
+   validações do repositório e abre o PR como draft.
+4. Check obrigatório falhando, conflito ou feedback no PR geram um **Reparo** no mesmo Trabalho. Commits humanos na branch
+   são incorporados sem perguntar.
+5. O Trabalho só é **Entregue** quando uma pessoa faz o merge e o GitHub o confirma.
 
-O primeiro incremento implementa setup/doctor offline e o gate local de desenvolvimento.
-O ticket 32 acrescenta a release (manifesto/integridades, skill packs, assets fixados), que roda
-sobre o Node do host na faixa que declara ([ADR 0015](docs/adr/0015-release-runs-on-the-host-node.md)), a instalação repetida/verificada e a composição de produção de execução/reviews/
-credenciais. A release com os assets reais ainda não foi construída nem homologada: boot, Docker/TLS,
-GitHub/modelos reais, jornada e piloto continuam provas futuras da spec e do plano de aceite.
+O loop de cada agente roda no host, no **Harness** escolhido por papel: o [Pi](https://github.com/earendil-works/pi) ou o
+Claude Code. As credenciais de modelo ficam no host; nenhum segredo entra no Sandbox.
 
-- [Comandos de desenvolvimento e arquitetura executável](docs/development.md).
-- [Preparação/configuração e diagnóstico offline](docs/local-installation.md).
+### Trabalhos empilhados
 
-[Proveniência, escopo e verificações da migração](docs/migrations/software-factory-from-pkm.md).
+Um Trabalho que depende de outro Trabalho da fábrica não precisa esperar o merge da Dependência: num repositório que liga a
+opção, ele começa sobre o PR aberto dela e os dois PRs formam uma
+[stack nativa do GitHub](docs/adr/0009-stacked-prs-use-the-github-native-stack.md). Trabalhos irmãos andam em paralelo e
+entram na pilha pelo topo, um de cada vez; quando a base muda, a fábrica refaz os rebases em cascata. Quem revisa vê a pilha
+na interface do próprio GitHub, que impede o merge fora de ordem. A opção vem desligada e só vale onde o GitHub oferece
+stacks; nos demais casos, o Trabalho espera o merge da Dependência.
+
+## Garantias
+
+- **Nenhum agente faz merge, aprova ou faz deploy.** Abrir PR não é entregar; quem decide é uma pessoa.
+- **O Trabalho sobrevive a quedas.** As decisões do controlador ficam em SQLite, a conversa do agente fica no host e o
+  código fica na branch remota. Antes de um Sandbox acabar, a fábrica confere que todo o trabalho chegou ao repositório;
+  se o Sandbox cai, a recuperação parte da branch.
+- **Limites explícitos.** Cada Trabalho tem orçamentos de correções, recuperações e continuações e um tempo limite por
+  Execução. Quando um deles acaba, o Trabalho para e espera a decisão de uma pessoa.
+- **Quem resolve, resolve onde já trabalha.** O Desenvolvedor age só pelo issue tracker e pelo GitHub. O **Operador** só
+  é chamado para bloqueios de infraestrutura, pela CLI `factory` ou pelo Painel.
+
+## Estado
+
+Projeto experimental, mantido por uma pessoa. A fábrica já entrega Trabalhos de ponta a ponta com Sandboxes na AWS Lambda
+e no Daytona, Harnesses Pi e Claude Code e Tickets do GitHub Issues ou do Jira. Ainda não há release publicada: a
+instalação é feita a partir do código-fonte. As próximas frentes estão no [roadmap](docs/roadmap.md).
+
+## Instalação
+
+Uma instalação pertence a um Operador e roda no host e nas contas dele; não é um SaaS. Ela precisa de:
+
+- um host Linux com Node 24;
+- uma GitHub App própria, instalada nos repositórios que a fábrica vai atender, com a branch base protegida;
+- uma conta AWS com Lambda MicroVMs ou uma organização no Daytona, onde rodam os Sandboxes;
+- acesso a um provedor de modelo pelo Pi ou uma assinatura da Anthropic para o Claude Code;
+- opcionalmente, um projeto do Jira Cloud como fonte de Tickets.
+
+O passo a passo começa no [guia de instalação](docs/local-installation.md) e segue nos guias de
+[Lambda](docs/lambda-installation.md), [Daytona](docs/daytona-installation.md) e [Jira](docs/jira-installation.md).
+Cada repositório atendido declara o seu ambiente conforme o [Contrato de ambiente](docs/environment-contract.md).
+
+## Documentação
+
+| Documento                              | Para quê                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------- |
+| [Arquitetura](docs/architecture.md)    | Atores, processos, módulos, ciclo de vida de um Trabalho e recuperação de falhas |
+| [Glossário](GLOSSARY.md)               | O vocabulário do produto e o nome de cada termo no código                        |
+| [Roadmap](docs/roadmap.md)             | Próximos temas, em ordem de prioridade                                           |
+| [ADRs](docs/adr/)                      | Decisões de arquitetura e de engenharia, com o contexto e as alternativas        |
+| [Features](features/)                  | Comportamento esperado, em Gherkin                                               |
+| [Desenvolvimento](docs/development.md) | Baseline de desenvolvimento, gates e grafo executável                            |
+
+## Desenvolvimento
+
+É um monólito modular em TypeScript sobre Node 24, com fronteiras entre módulos verificadas no gate.
+
+```sh
+npm ci
+npm run build
+npm run test:fast   # ciclo de TDD
+npm run test:ci     # validação por mudança, exigida antes de um PR
+```
+
+Toda mudança entra em `main` por pull request, com review e merge humanos
+([ADR 0003](docs/adr/0003-integration-by-pull-request.md)). Antes de contribuir, leia o [AGENTS.md](AGENTS.md) e os guias de
+[arquitetura](docs/guides/architecture.md), [padrões de código](docs/guides/coding-standards.md) e
+[estratégia de testes](docs/guides/testing-strategy.md).
