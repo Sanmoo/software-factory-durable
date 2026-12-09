@@ -35,7 +35,7 @@ import {
   unpublishedIncompleteReview,
 } from '../rules/recovery.js';
 import { newClaim, readWork, recordTicketPresentation, requests, ticketIndex, works, type WorkRecord } from './admission.js';
-import { observeJiraAuthorization } from './jira-evaluation.js';
+import type { TicketAccessOf } from './ticket-access.js';
 import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';
 import { createLabelExitDesk, intendLabelExit } from './label-exit.js';
@@ -851,6 +851,7 @@ async function liftRetiredResume(session: Session, work_id: string) {
 export function createCycleDesk(deps: {
   session: Session;
   access: AccessDependencies;
+  ticketAccess: TicketAccessOf;
   readWorks(): Promise<WorkRecord[]>;
   stopped(): boolean;
   readsPerCycle?: number;
@@ -868,18 +869,10 @@ export function createCycleDesk(deps: {
     failures.splice(0, Math.max(0, failures.length - 50));
   };
 
-  /** One complete read of the Ticket, at its ORIGIN: a Jira Work by its Card's entry label, never the GitHub one. Null: nothing concluded. */
+  /** One complete read of the Ticket, at its ORIGIN, under its tracker's rule (a Card by its source's entry label). */
   async function readAuthorization(work: WorkRecord) {
-    if (work.ticket.tracker === 'jira') {
-      const { observation, facts } = await observeJiraAuthorization(deps.access, work);
-      if (observation.kind === 'observed') await recordTicketPresentation(deps.session, work.work_id, observation.ticket).catch(() => 'unchanged');
-      return facts;
-    }
-    if (work.ticket.tracker !== 'github') return null;
-    const ticket = work.ticket;
-    const facts = await deps.access.tracker.readTicket(ticket).catch(() => null);
-    if (!facts) return null;
-    const observed = authorizationFacts({ configuredLabel: configured(work.repository.repository)?.label, ticket, facts });
+    const observed = await deps.ticketAccess(work.ticket).confirmAuthorization(work, deps.access);
+    if (observed.presentation) await recordTicketPresentation(deps.session, work.work_id, observed.presentation).catch(() => 'unchanged');
     // A closed issue may be the merge of the own pull request: it is read in this same pass before the closure counts.
     return observed.kind === 'withdrawn' && observed.codes.includes('TICKET_NOT_OPEN')
       ? closureWithdrawal(observed, await ownPullRequestOutcome(work))
@@ -887,7 +880,7 @@ export function createCycleDesk(deps: {
   }
   async function observeAuthorization(work: WorkRecord) {
     const observed = await readAuthorization(work);
-    if (!observed || observed.kind === 'unknown') return;
+    if (observed.kind === 'unknown') return;
     if ((await recordAuthorization(deps.session, work.work_id, observed)) === 'cancelled') deps.cancelled?.(work.work_id);
   }
   /** The own pull request as GitHub shows it now: `none` without one, `unread` when no read concluded. */

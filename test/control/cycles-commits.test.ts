@@ -15,7 +15,7 @@ import { evaluatePublication, recordDiscovery } from '../../src/control/durable/
 import { slots } from '../../src/control/durable/execution.js';
 import type { CodeRepository, PullRequestReopen } from '../../src/code-repository/index.js';
 import type { AccessDependencies } from '../../src/control/types.js';
-import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { githubDoubles, githubTicketAccessOf, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { deliveryRepository, merged, ownFacts, seedPublishedWork, store } from './delivery-fixture.js';
 
 // Storage-real cycle commits and desks (Pi Durable + SQLite). Doubled: GitHub (tracker reads, own PR reads, the reopen mutation). The
@@ -88,7 +88,14 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     stopped: () => false,
   });
   const cancelled: string[] = [];
-  const cycles = createCycleDesk({ session, access, readWorks: () => readWorks(session), stopped: () => false, cancelled: id => cancelled.push(id) });
+  const cycles = createCycleDesk({
+    session,
+    access,
+    ticketAccess: githubTicketAccessOf(github.tracker),
+    readWorks: () => readWorks(session),
+    stopped: () => false,
+    cancelled: id => cancelled.push(id),
+  });
   const cmd = <T extends string>(operation: T, request_id: string, id = work_id) => ({ request_id, operation, work_id: id, origin: 'local-cli' as const });
   const newDeps = { configured: () => scope, tracker: github.tracker };
   return {

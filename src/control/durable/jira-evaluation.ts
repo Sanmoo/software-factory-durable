@@ -1,6 +1,5 @@
-import type { JiraCandidateObservation, JiraTicketObservation, JiraTicketRef, JiraUnavailable } from '../../issue-tracker/index.js';
+import type { JiraCandidateObservation, JiraTicketObservation, JiraTicketRef } from '../../issue-tracker/index.js';
 import type { AccessDependencies, JiraOriginTracker, TicketSource } from '../types.js';
-import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { WorkRecord } from './admission.js';
 import { evaluateJiraCandidate, routeTicket, ticketUnverifiable, type JiraEvaluation, type RouteDecision } from '../rules/jira-admission.js';
@@ -122,33 +121,4 @@ export function jiraSourceOf(access: Pick<AccessDependencies, 'sources'>, work: 
   const { siteId } = work.ticket,
     { projectId } = work.authorization.basis;
   return access.sources.find((source): source is JiraSource => source.tracker === 'jira' && source.siteId === siteId && source.projectId === projectId);
-}
-const notComposed = (siteId: string): JiraUnavailable => ({
-  kind: 'unavailable',
-  source: 'jira-rest',
-  observedAt: new Date().toISOString(),
-  siteId,
-  completeness: 'incomplete',
-  code: 'JIRA_TRACKER_NOT_COMPOSED',
-  nextStep: 'This installation has no Jira adapter composed; nothing is read from the Card.',
-});
-const failedRead = (siteId: string): JiraUnavailable => ({
-  kind: 'unavailable',
-  source: 'jira-rest',
-  observedAt: new Date().toISOString(),
-  siteId,
-  completeness: 'incomplete',
-  code: 'POLLING_QUERY_FAILED',
-  nextStep: 'Unexpected failure while reading the Card; nothing is concluded.',
-});
-
-/** Jira ticket 04: one complete re-read by ID of a Jira Work's Card and what it concludes about its authorization (origin label). */
-export async function observeJiraAuthorization(access: Pick<AccessDependencies, 'sources' | 'trackers'>, work: Pick<WorkRecord, 'ticket' | 'authorization'>) {
-  if (work.ticket.tracker !== 'jira') throw new Error('TICKET_ORIGIN_NOT_JIRA');
-  const tracker = access.trackers?.jira;
-  const observation: JiraTicketObservation = !tracker
-    ? notComposed(work.ticket.siteId)
-    : await tracker.readTicket(work.ticket).catch(() => failedRead((work.ticket as JiraTicketRef).siteId));
-  const source = jiraSourceOf(access, work);
-  return { observation, facts: jiraAuthorizationFacts({ source, observation }) };
 }

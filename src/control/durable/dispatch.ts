@@ -11,8 +11,7 @@ import type {
   PublicationView,
   AdapterExecutionPorts,
 } from '../types.js';
-import { evaluateEntry, githubOnly, workBranchName } from '../rules/admission.js';
-import { observeJiraAuthorization } from './jira-evaluation.js';
+import { githubOnly, workBranchName } from '../rules/admission.js';
 import { dispatchBlockers, selectNext, stackedBase, startBranch, type StackDependencies, type OwnCycleFacts, type StackPlace } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
@@ -191,28 +190,12 @@ export function createDispatcher(deps: {
     last = { at: new Date().toISOString(), work_id, outcome, reasons };
   };
 
+  /** The Ticket re-read at its origin under its tracker's rule; a Card's presentation follows the key and URL read. */
   async function revalidateAuthorization(work: WorkRecord): Promise<{ ok: true; observedAt: string } | { ok: false; reasons: string[] }> {
-    // Jira ticket 04: a Jira Work is revalidated at its ORIGIN (the Card re-read by ID against its source label), never by GitHub rules.
-    if (work.ticket.tracker === 'jira') return revalidateJiraAuthorization(work);
-    const ticket = work.ticket;
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    let facts;
-    try {
-      facts = await deps.access.tracker.readTicket(ticket);
-    } catch {
-      return { ok: false, reasons: ['TICKET_READ_UNAVAILABLE'] };
-    }
-    const decision = evaluateEntry({ configuredLabel: configured?.label, listed: ticket, facts });
-    if (!decision.authorized) return { ok: false, reasons: decision.holds.map(hold => hold.code) };
-    return { ok: true, observedAt: facts.kind === 'observed' ? facts.observedAt : new Date().toISOString() };
-  }
-  /** Jira ticket 04: the Card re-read by ID against its source label (its presentation is updated from the same read). */
-  async function revalidateJiraAuthorization(work: WorkRecord): Promise<{ ok: true; observedAt: string } | { ok: false; reasons: string[] }> {
-    const observed = await observeJiraAuthorization(deps.access, work);
-    if (observed.observation?.kind === 'observed')
-      await recordTicketPresentation(session, work.work_id, observed.observation.ticket, 'controller-dispatch').catch(() => 'unchanged');
-    if (observed.facts.kind === 'authorized') return { ok: true, observedAt: observed.observation?.observedAt ?? new Date().toISOString() };
-    return { ok: false, reasons: observed.facts.kind === 'withdrawn' ? observed.facts.codes : [observed.facts.code] };
+    const confirmed = await deps.ticketAccess(work.ticket).confirmAuthorization(work, deps.access);
+    if (confirmed.presentation) await recordTicketPresentation(session, work.work_id, confirmed.presentation, 'controller-dispatch').catch(() => 'unchanged');
+    if (confirmed.kind === 'authorized') return { ok: true, observedAt: confirmed.observedAt };
+    return { ok: false, reasons: confirmed.kind === 'withdrawn' ? confirmed.codes : [confirmed.code] };
   }
   async function freshEvaluation(work: WorkRecord) {
     const attemptId = randomUUID();

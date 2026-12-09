@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { unavailableTicketAccess, type TicketAccess } from '../../src/control/durable/ticket-access.js';
+import { unavailableTicketAccess, type AdmittedWork, type AuthorizationConfiguration, type TicketAccess } from '../../src/control/durable/ticket-access.js';
 import { githubTicketAccess } from '../../src/control/durable/ticket-access-github.js';
 import { jiraTicketAccess } from '../../src/control/durable/ticket-access-jira.js';
-import { comment, githubDoubles, remoteIssue, ticket, type Remote } from './doubles.js';
-import { blockedBy, card, jiraDoubles, refOf, type JiraRemote } from './jira-doubles.js';
+import { comment, githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { blockedBy, card, jiraDoubles, jiraSource, refOf, relabel, site, type JiraRemote } from './jira-doubles.js';
 
 // The contract of the access to an admitted Ticket: one scenario, run against each implementation over its tracker double, proves that they
 // report the same facts the same way. A new implementation adds its world below and runs the same `contract`.
@@ -21,11 +21,26 @@ type TicketAccessWorld = {
   readsFail(): void;
   /** The same Ticket where the client's read is not composed, and the codes of the text and the comments then. */
   withoutClient(): { access: TicketAccess; text: string; comments: string };
+  /** The Work admitted from the Ticket and the configuration in force, where the Ticket carries its admission label. */
+  admitted: AdmittedWork;
+  configuration: AuthorizationConfiguration;
+  /** The admission label leaves the Ticket. */
+  withdrawLabel(): void;
+  /** The configuration without the Ticket's source, and the code that says so. */
+  unconfigured: { configuration: AuthorizationConfiguration; code: string };
+  /** The Ticket moves away from its source (a Card to another project), and the code that says so; absent: a tracker without the move. */
+  moveAway?(): string;
 };
 
 const textOf = (read: Awaited<ReturnType<TicketAccess['readText']>>) => {
   if (read.kind !== 'observed') return read;
   return read.text.kind === 'issue' ? read.text.issue.title : read.text.content.summary;
+};
+
+/** What a confirmation concludes, apart from how the tracker names the Ticket now. */
+const concluded = async (confirmation: ReturnType<TicketAccess['confirmAuthorization']>) => {
+  const { presentation: _presentation, ...rest } = await confirmation;
+  return rest;
 };
 
 function contract(name: string, world: () => TicketAccessWorld) {
@@ -57,6 +72,31 @@ function contract(name: string, world: () => TicketAccessWorld) {
     assert.equal(dependencies.problems.length > 0, true, 'an incomplete observation says why');
   });
 
+  test(`${name}: the authorization of a Ticket with its admission label is confirmed, and its withdrawal says why`, async () => {
+    const w = world();
+    const confirmed = await concluded(w.access.confirmAuthorization(w.admitted, w.configuration));
+    if (w.unread) {
+      assert.deepEqual(confirmed, { kind: 'unknown', code: w.unread });
+      return;
+    }
+    assert.equal(confirmed.kind, 'authorized');
+    w.withdrawLabel();
+    assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.configuration)), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
+  });
+
+  test(`${name}: a source no longer configured, a Ticket moved away or a read that fails concludes nothing`, async () => {
+    const w = world();
+    const unknown = w.unread ?? w.unconfigured.code;
+    assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.unconfigured.configuration)), { kind: 'unknown', code: unknown });
+    if (w.moveAway) {
+      const code = w.moveAway();
+      assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.configuration)), { kind: 'unknown', code: w.unread ?? code });
+    }
+    w.readsFail();
+    const failed = await w.access.confirmAuthorization(w.admitted, w.configuration);
+    assert.equal(failed.kind === 'unknown' && failed.code.length > 0, true);
+  });
+
   test(`${name}: without the client's read, nothing is read and the read says which client is missing`, async () => {
     const { access, text, comments } = world().withoutClient();
     assert.deepEqual(await access.readText(), { kind: 'unavailable', code: text });
@@ -86,9 +126,42 @@ const githubWorld = (): TicketAccessWorld & { remote: Remote } => {
       text: 'TICKET_TEXT_NOT_COMPOSED',
       comments: 'TICKET_COMMENTS_NOT_COMPOSED',
     }),
+    admitted: githubWork,
+    configuration: { repositories: [scope], sources: [] },
+    withdrawLabel: () => {
+      remote.issues[0]!.labels = [];
+    },
+    unconfigured: { configuration: { repositories: [], sources: [] }, code: 'REPOSITORY_NOT_CONFIGURED' },
   };
 };
 contract('GitHub', githubWorld);
+
+const evidence = { state: 'authorized', observedAt: '2026-12-01T00:00:00.000Z', tracking: 'label' } as const;
+const githubWork: AdmittedWork = {
+  repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+  authorization: {
+    ...evidence,
+    source: 'github-rest',
+    basis: { repositoryConfigured: true, issueState: 'open', label: { id: 55, name: 'ready-for-agent' } },
+    publication: { observedAt: evidence.observedAt, completeness: 'complete', associatedPullRequests: 0, limitations: [] },
+  },
+};
+const jiraWork: AdmittedWork = {
+  repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+  authorization: {
+    ...evidence,
+    source: 'jira-rest',
+    basis: {
+      sourceConfigured: true,
+      siteId: site.siteId,
+      projectId: '10010',
+      label: { name: 'factory-ready' },
+      route: { componentIds: ['10022'], repository: 'acme/project' },
+    },
+  },
+};
+const jiraConfiguration: AuthorizationConfiguration = { repositories: [scope], sources: [jiraSource()] };
+const jiraUnconfigured = { configuration: { repositories: [scope], sources: [] }, code: 'JIRA_SOURCE_NOT_CONFIGURED' };
 
 const pag = () => card('81017', 'PAG-42', { summary: 'Fix the login', description: 'The login fails.', links: [blockedBy('911', '81018', 'PAG-43')] });
 const notComposed = () => ({ access: unavailableTicketAccess(refOf(pag())), text: 'JIRA_TRACKER_NOT_COMPOSED', comments: 'JIRA_TRACKER_NOT_COMPOSED' });
@@ -105,6 +178,14 @@ contract('Jira', () => {
       (remote.listingFailures ??= []).push({ code: 'JIRA_COMMENTS_INCOMPLETE' });
     },
     withoutClient: notComposed,
+    admitted: jiraWork,
+    configuration: jiraConfiguration,
+    withdrawLabel: () => relabel(remote.cards[0]!, { remove: ['factory-ready'] }),
+    unconfigured: jiraUnconfigured,
+    moveAway: () => {
+      remote.cards[0]!.projectId = '20020';
+      return 'JIRA_PROJECT_CHANGED';
+    },
   };
 });
 
@@ -113,6 +194,11 @@ contract('Jira without its client', () => ({
   unread: 'JIRA_TRACKER_NOT_COMPOSED',
   readsFail: () => {},
   withoutClient: notComposed,
+  admitted: jiraWork,
+  configuration: jiraConfiguration,
+  withdrawLabel: () => {},
+  unconfigured: jiraUnconfigured,
+  moveAway: () => 'JIRA_TRACKER_NOT_COMPOSED',
 }));
 
 test('GitHub: the issue text is bounded and fingerprinted, and only the comments of developers and of the factory are selected', async () => {
@@ -139,4 +225,14 @@ test("Jira: the Card's text names the Card as Jira does now, and every comment o
     ['account acc-developer', 'Use the v2 endpoint.'],
     ['account acc-stranger', 'Me too.'],
   ]);
+});
+
+test('Jira: the confirmation of the authorization names the Card as Jira does now; a GitHub issue names nothing', async () => {
+  const remote: JiraRemote = { cards: [pag()] };
+  const doubles = jiraDoubles(remote);
+  remote.cards[0]!.key = 'OPS-7';
+  const card = await jiraTicketAccess(doubles.tracker)(refOf(pag())).confirmAuthorization(jiraWork, jiraConfiguration);
+  assert.deepEqual(card.presentation && [card.presentation.key, card.presentation.url], ['OPS-7', `${site.url}/browse/OPS-7`]);
+  const issue = await githubWorld().access.confirmAuthorization(githubWork, { repositories: [scope], sources: [] });
+  assert.equal(issue.presentation, undefined);
 });

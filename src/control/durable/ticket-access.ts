@@ -1,6 +1,7 @@
 import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { SelectedComment } from '../rules/ticket-comments.js';
-import type { TicketContent, TicketIssueText } from '../types.js';
+import type { AccessDependencies, TicketContent, TicketIssueText } from '../types.js';
+import type { WorkRecord } from './admission.js';
 
 // The access to an admitted Ticket: what the Control reads on the Ticket, from the tracker it came from. One implementation per tracker
 // only reports facts; what the Control does with them stays neutral. The implementation is resolved by the Ticket's persisted tracker, so
@@ -10,12 +11,26 @@ export type TicketUnavailable = { kind: 'unavailable'; code: string };
 /** A GitHub issue's title and body (the Builder reads the issue itself; the Reviewers get these), or a Card's whole text. */
 export type TicketTextRead = { kind: 'issue'; issue: TicketIssueText } | { kind: 'card'; content: TicketContent };
 
+/** What a Work recorded at admission that its tracker's authorization rule reads, and the configuration in force. */
+export type AdmittedWork = Pick<WorkRecord, 'repository' | 'authorization'>;
+export type AuthorizationConfiguration = Pick<AccessDependencies, 'repositories' | 'sources'>;
+/**
+ * Whether the Ticket is still Ready for agent, under its tracker's rule: `withdrawn` only from a complete read, `unknown` concludes nothing.
+ * `presentation`: the Ticket as its tracker names it now (a Card's key and URL), when the read names it.
+ */
+export type AuthorizationConfirmation = (
+  { kind: 'authorized'; observedAt: string } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string }
+) & {
+  presentation?: JiraTicketRef;
+};
+
 /** The reads of one admitted Ticket. A read that is not complete is `unavailable` (an incomplete Dependency observation), never empty. */
 export type TicketAccess = {
   readText(): Promise<{ kind: 'observed'; text: TicketTextRead } | TicketUnavailable>;
   /** The comments the Builder receives, selected under the tracker's rule (the bound is the Control's). */
   readComments(): Promise<{ kind: 'observed'; observedAt: string; selected: SelectedComment[] } | TicketUnavailable>;
   readDependencies(): Promise<DependencyObservation>;
+  confirmAuthorization(work: AdmittedWork, configuration: AuthorizationConfiguration): Promise<AuthorizationConfirmation>;
 };
 /** The access to a Ticket, resolved by its persisted tracker. */
 export type TicketAccessOf = (ticket: TicketRef) => TicketAccess;
@@ -46,5 +61,6 @@ export function unavailableTicketAccess(ticket: JiraTicketRef): TicketAccess {
     readComments: async () => unavailable,
     readDependencies: async () =>
       unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.'),
+    confirmAuthorization: async () => ({ kind: 'unknown', code: unavailable.code }),
   };
 }
