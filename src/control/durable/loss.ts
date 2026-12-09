@@ -54,7 +54,7 @@ export async function recordLossFrom(
     session: { invocationId: execution.invocationId, disposition: 'conserved-as-evidence' as const },
     marker: markerOf({ workId: work.work_id, boot, read }),
   };
-  // v2 ticket 12 (V2-17): the durable, visible record of the loss on the Work, written once per Execution and boot, with its history event,
+  // The durable, visible record of the loss on the Work, written once per Execution and boot, with its history event,
   // after the end of the Execution was recorded.
   const outcome = await guardedChange(deps.session, work.work_id, lostBoot(loss), recorded => {
     if (recorded.losses?.some(item => item.executionId === loss.executionId && item.boot === loss.boot)) return 'recorded' as const;

@@ -76,7 +76,7 @@ export default [
       ],
     },
   },
-  // Spec #755: the Work record and the documents module own the storage documents; everything else goes through what they offer. The
+  // The Work record and the documents module own the storage documents; everything else goes through what they offer. The
   // storage migration rewrites every document of a format at once and is the one named exception.
   {
     files: ['src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
