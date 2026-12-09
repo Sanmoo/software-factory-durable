@@ -12,6 +12,7 @@ import {
   allOf,
   currentExecution,
   guardedChange,
+  loadWork,
   openCurrentWork,
   readWork,
   reconcilableWork,
@@ -192,4 +193,14 @@ test('a failing domain predicate combined with a general one is stale and writes
     'both',
   );
   assert.equal(await branchOf(session, work_id), 'both');
+});
+
+test('a command that already opened its commit loads the Work there: missing is null, and its change is recorded with the commit', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  assert.equal(await session.commit(async tx => loadWork(tx, 'missing-work'), BACKGROUND_CONTEXT), null);
+  await session.commit(async tx => {
+    mark('in the command')((await loadWork(tx, work_id))!);
+  }, BACKGROUND_CONTEXT);
+  assert.equal(await branchOf(session, work_id), 'in the command');
 });

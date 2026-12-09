@@ -1,9 +1,7 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { AccessDependencies, ChecksEvaluation, ChecksView, ConfiguredRepository } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
 import { requiresBaseProtection } from '../rules/publication.js';
-import { readWork, ticketIndex, works, type WorkRecord } from './work-record.js';
+import { allOf, guardedChange, openCurrentWork, readWork, type WorkRecord } from './work-record.js';
 import { observeBaseMerge } from './base-merge.js';
 import type { Session } from './store.js';
 
@@ -67,13 +65,11 @@ export async function recordChecks(
   target: Pick<ChecksTarget, 'number' | 'nodeId'>,
   evaluation: ChecksEvaluation,
 ): Promise<'recorded' | 'stale'> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id) return 'stale' as const;
+  const sameTarget = (work: WorkRecord) => {
     const current = checksTarget(work);
-    if (!current || current.number !== target.number || current.nodeId !== target.nodeId) return 'stale' as const;
+    return !!current && current.number === target.number && current.nodeId === target.nodeId;
+  };
+  return guardedChange(session, work_id, allOf(openCurrentWork, sameTarget), work => {
     const previous = work.checks?.latest ?? null;
     const changed =
       !previous ||
@@ -94,7 +90,7 @@ export async function recordChecks(
           ),
       });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Equality of two explanations apart from their instants: an identical one is never rewritten (no commit). */
