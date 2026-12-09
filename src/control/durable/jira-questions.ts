@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { QuestionView } from '../types.js';
+import type { ConversationState } from '../rules/conversation.js';
 import { jiraQuestionComment } from '../rules/jira-conversation.js';
 import { withShortCommands } from '../rules/questions.js';
 import { works, type WorkRecord } from './admission.js';
@@ -50,22 +50,19 @@ export async function prepareJiraQuestions(session: Session, readWorks: () => Pr
   }
 }
 
-const publicationState = (effect: JiraCommentEffect): QuestionView['publication']['state'] => {
-  switch (effect.state) {
-    case 'intended':
-      return 'intended';
-    case 'attempting':
-      return 'attempting';
-    case 'published':
-      return 'published';
-    case 'unknown':
-      return 'ambiguous';
-    case 'pending':
-      return effect.diagnostic?.code === 'JIRA_COMMENT_MULTIPLE' || effect.diagnostic?.code === 'JIRA_COMMENT_SIMILAR' ? 'conflict' : 'ambiguous';
-    default:
-      return 'failed';
-  }
+/** The Jira comment's state in the conversation's states, as the Question shows it until the Jira adapter publishes it. */
+const questionState: Record<JiraCommentEffect['state'], ConversationState> = {
+  intended: 'intended',
+  attempting: 'attempting',
+  unknown: 'uncertain',
+  pending: 'uncertain',
+  failed: 'failed',
+  published: 'published',
+  withdrawn: 'withdrawn',
 };
+const conflicting = new Set(['JIRA_COMMENT_MULTIPLE', 'JIRA_COMMENT_SIMILAR']);
+const publicationState = (effect: JiraCommentEffect): ConversationState =>
+  effect.state === 'pending' && conflicting.has(effect.diagnostic?.code ?? '') ? 'conflict' : questionState[effect.state];
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 async function questionOf(tx: Tx, effect: JiraCommentEffect) {
@@ -93,10 +90,7 @@ export const jiraConversationOwners: { question: JiraCommentOwner; reply: JiraCo
       const before = publication.state;
       publication.state = publicationState(effect);
       publication.updatedAt = effect.updatedAt;
-      publication.nextStep =
-        effect.state === 'withdrawn'
-          ? 'The Question was no longer open when its Jira comment was due; it was not sent.'
-          : (effect.diagnostic?.nextStep ?? null);
+      publication.code = effect.diagnostic?.code ?? null;
       if (effect.state === 'published' && effect.comment) {
         publication.comment = { commentId: effect.comment.commentId, url: effect.comment.url };
         question.jira!.publishedAt = effect.comment.createdAt ?? null;

@@ -191,7 +191,12 @@ test(
     assert.deepEqual([question.code, question.json.kind], [2, 'question-not-found']);
 
     const status = await cli('status');
-    assert.deepEqual(status.json.questions, { open: 0, answered: 0, unpublished: 0 });
+    assert.deepEqual(status.json.questions, {
+      open: 0,
+      answered: 0,
+      unpublished: 0,
+      publications: { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 },
+    });
     assert.deepEqual(status.json.impediments.codes, { RECOVERY_BLOCKED: 1 });
     assert.equal(status.json.consumption.executions.total, 4);
     const page = await cli('history', work, '--limit', '2');

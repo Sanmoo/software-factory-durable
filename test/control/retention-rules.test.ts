@@ -108,10 +108,17 @@ test('AC3: needed evidence and resources in use are protected past the deadline;
     [
       'question effect',
       work(),
-      [{ questionId: 'q-2', state: 'answered', publication: { state: 'ambiguous' } as never }],
+      [{ questionId: 'q-2', state: 'answered', publication: { state: 'uncertain' } as never }],
       false,
       'EFFECT_UNSETTLED:question-publication:q-2',
     ],
+    ...(['conflict', 'failed'] as const).map((state): [string, Work, PlanFacts['questions'], boolean, string] => [
+      `question effect ${state}`,
+      work({ result: 'cancelled', cancellation: { state: 'ceased' } }),
+      [{ questionId: 'q-4', state: 'withdrawn', publication: { state } as never }],
+      false,
+      'EFFECT_UNSETTLED:question-publication:q-4',
+    ]),
     [
       'withdrawn question effect',
       work({ result: 'cancelled', cancellation: { state: 'ceased' } }),

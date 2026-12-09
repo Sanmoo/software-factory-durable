@@ -104,7 +104,8 @@ import { defaultRetentionDays, retentionProtections, type PlanFacts } from '../r
 import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
 import { queueOrder } from '../rules/repair.js';
-import { claimPending, unpublishedClaim } from '../rules/claims.js';
+import { unpublishedClaim } from '../rules/claims.js';
+import { conversationPending, type ConversationPublication } from '../rules/conversation.js';
 import { unverifiedBaseBranchOf } from '../rules/publication.js';
 import { boundedListWork, chainOf, compactWork, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
@@ -368,10 +369,10 @@ function conversationDesk(
     now: () => calendar.now(),
   });
 }
-/** The Claims not published yet, by their publication state. */
-function claimsByState(works: readonly WorkRecord[]): ControlStatus['claims'] {
+/** The comments not published yet (nor withdrawn), by their publication state. */
+function pendingByState(publications: readonly (ConversationPublication | null | undefined)[]): ControlStatus['claims'] {
   const counts = { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 };
-  for (const { claim } of works) if (claimPending(claim)) counts[claim.publication.state as keyof typeof counts] += 1;
+  for (const publication of publications) if (conversationPending(publication)) counts[publication!.state as keyof typeof counts] += 1;
   return counts;
 }
 /** The Jira adapter when this owner polls: the Jira desks need both (no adapter composed, or no polling: no Jira desk). */
@@ -500,6 +501,8 @@ export async function openControl(input: {
         })
       : undefined;
   const conversation = conversationDesk(options, state, () => stopped, calendar);
+  /** Settles once the comments' passes already asked for are done. */
+  const conversationIdle = () => Promise.all([desk?.idle(), conversation?.idle()]);
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
   // A Work cancelled by an answer or a Card's `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
   const interruptCancelled = (work_id: string) => {
@@ -672,7 +675,7 @@ export async function openControl(input: {
       record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
       paused: async () => (await readInstallation(state)).paused,
       heldSlots: () => heldSlots(state, adapters),
-      questionRecorded: () => desk?.kick(),
+      questionRecorded: () => conversation?.kick(),
       controllerRunId: controller_run_id,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
       unavailableAdapters: unavailableAdapters(options.runtimeInventory),
@@ -1222,8 +1225,9 @@ export async function openControl(input: {
           open: allQuestions.filter(item => item.state === 'open').length,
           answered: allQuestions.filter(item => item.state === 'answered').length,
           unpublished: allQuestions.filter(item => item.state === 'open' && item.publication.state !== 'published').length,
+          publications: pendingByState(allQuestions.map(item => item.publication)),
         },
-        claims: claimsByState(works),
+        claims: pendingByState(works.map(work => work.claim?.publication)),
         selection: { next: selection(works).next },
         polling: {
           ...polling,
@@ -1323,7 +1327,7 @@ export async function openControl(input: {
         // An administrative stop is clean only after the confirmed cessation and persistence of every own activity (spec §11.4).
         const uncertain = (await dispatcher?.stop())?.uncertain ?? 0;
         await investigations.stop();
-        await desk?.idle();
+        await conversationIdle();
         // Ticket 33 + 26: ONE outcome (single source) for the run result and its durable end: clean only for a requested stop whose own
         // activities ticket 26's dispatcher stop confirmed ceased and persisted; otherwise `uncertain`. The intention to stop never makes an
         // interruption clean; the next boot reconciles it (26). This end is the LAST commit of the run.
@@ -1339,7 +1343,7 @@ export async function openControl(input: {
         await polling.catch(() => {});
         await dispatcher?.stop().catch(() => {});
         await investigations.stop().catch(() => {});
-        await desk?.idle().catch(() => {});
+        await conversationIdle().catch(() => {});
         await state.close(BACKGROUND_CONTEXT).catch(() => {});
         return { kind: 'failed' };
       }

@@ -9,6 +9,7 @@ import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, Lis
 import type { QuestionAck, WorkerQuestion } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
+import { questionCommentBody } from '../../src/control/rules/questions.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite. Doubled: GitHub tracker/repository, clock and the execution boundaries
 // (Sandbox lifecycle, Workers activation with its question event, Builder credentials). NOT evidence of the real VM/worker/model/GitHub.
@@ -207,6 +208,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const activations = () => execution.calls.filter(call => call.kind === 'activate');
   return { github, execution, start, stop, list, byNumber, show, until, settle, cycle, activations, storagePath, control: () => current!.control };
 }
+/** The POSTs of Questions and replies so far (the Claims aside). */
+const posts = (h: { github: { calls: readonly { method: string; args?: unknown }[] } }) =>
+  withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length;
 const answer = (control: Control, request_id: string, question_id: string, text: string) =>
   control.accept({ request_id, operation: 'answer', question_id, text, origin: 'local-cli' }) as Promise<ControlReceipt>;
 
@@ -431,87 +435,96 @@ test('same identity with different content is a conflict that waits for the reco
   );
 });
 
-test('AC2: ambiguous publication is discovered before any repost; an incomplete search never proves absence; several candidates are never chosen', async t => {
+test('AC2: an uncertain publication is read before anything is sent again; an incomplete read decides nothing; the one own copy publishes it', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-created'] };
   const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(8), question: 'Ambiguous?' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'ambiguous');
+  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'uncertain');
   remote.incompleteSearches = 2;
   await h.cycle();
   await h.cycle();
-  assert.equal((await h.show(work.work_id)).questions[0]!.publication.state, 'ambiguous', 'incomplete discovery: no conclusion, no repost');
-  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
+  assert.equal((await h.show(work.work_id)).questions[0]!.publication.state, 'uncertain', 'incomplete read: no conclusion, no repost');
+  assert.equal(posts(h), 1);
   await h.cycle();
   const found = (await h.show(work.work_id)).questions[0]!;
   assert.equal(found.publication.state, 'published');
-  assert.equal(found.publication.comment!.commentId, remote.comments![3]![0]!.commentId, 'discovered, not reposted');
-  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
-  assert.deepEqual(
-    found.publication.attempts.map(item => item.outcome),
-    ['attempting', 'unknown', 'discovery-incomplete', 'discovery-incomplete', 'discovered'],
-  );
+  assert.equal(found.publication.comment!.commentId, remote.comments![3]![0]!.commentId, 'read, not reposted');
+  assert.deepEqual([posts(h), found.publication.failures], [1, 0]);
 });
 
 test("a Question GitHub's rate limit refused waits the window and is published after it, however many windows pass", async t => {
-  // Six refusals in a row: more than the bound of known failures, which a rate limit never counts against.
+  // Six refusals in a row: GitHub's own wait is never a failure, so the factory's wait between sends never grows.
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: Array.from({ length: 6 }, () => 'rate-limited' as const) };
   const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(20), question: 'Rate limited?' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
-  const posts = () => withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length;
   const publication = async () => (await h.show(work.work_id)).questions[0]!.publication;
   await h.until(async () => (await publication()).state === 'failed');
+  assert.equal((await publication()).code, 'GITHUB_RATE_LIMITED');
   await h.cycle();
   await h.cycle();
-  assert.equal(posts(), 1, 'nothing is sent again inside the window');
+  assert.equal(posts(h), 1, 'nothing is sent again inside the window');
   for (let window = 2; window <= 7; window++) {
     h.execution.jumpCalendar(120000);
-    await h.settle(async () => posts() === window, `POST ${window} after window ${window - 1}`);
+    await h.settle(async () => posts(h) === window, `POST ${window} after window ${window - 1}`);
   }
   await h.until(async () => (await publication()).state === 'published');
   const published = await publication();
-  assert.deepEqual(
-    published.attempts.filter(item => item.outcome === 'failed').map(item => item.code),
-    Array.from({ length: 6 }, () => 'GITHUB_RATE_LIMITED'),
-  );
+  assert.equal(published.failures, 0);
   assert.equal(published.comment!.commentId, remote.comments![3]![0]!.commentId);
 });
 
-test('AC2 + ticket 27 AC3/AC4: unknown outcome with a COMPLETE empty discovery is unconfirmed, never reposted; a late listing links it; local answer still works', async t => {
+test('a Question GitHub refused is sent again after a wait that grows up to its ceiling, and never abandoned', async t => {
+  // Six refusals in a row: more than the five the factory once gave up after.
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: Array.from({ length: 6 }, () => 'failed' as const) };
+  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(22), question: 'Refused?' }]);
+  await h.start();
+  await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
+  const work = (await h.byNumber())[3]!;
+  const publication = async () => (await h.show(work.work_id)).questions[0]!.publication;
+  await h.until(async () => (await publication()).failures === 1);
+  await h.settle(async () => posts(h) === 2, 'the first refusal waits nothing');
+  await h.until(async () => (await publication()).failures === 2);
+  await h.cycle();
+  assert.equal(posts(h), 2, 'the second refusal waits a minute');
+  for (let post = 3; post <= 7; post++) {
+    h.execution.jumpCalendar(15 * 60000);
+    await h.settle(async () => posts(h) === post, `POST ${post}`);
+  }
+  await h.until(async () => (await publication()).state === 'published');
+  const published = await publication();
+  assert.deepEqual([published.failures, posts(h), remote.comments![3]!.length], [6, 7, 1]);
+});
+
+test('AC2: an uncertain publication a COMPLETE read does not show is sent again with the same reference; a local answer still works', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-not-created'] };
   const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(9), question: 'Repost?' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'ambiguous');
+  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'uncertain');
   await h.cycle();
-  await h.cycle();
-  await h.cycle();
+  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published');
   const question = (await h.show(work.work_id)).questions[0]!;
-  assert.equal(question.publication.state, 'unconfirmed', 'the first (and later) empty listing is not proof of absence after a send');
-  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1, 'never reposted implicitly');
-  assert.deepEqual(
-    question.publication.attempts.map(item => item.outcome),
-    ['attempting', 'unknown', 'absent'],
-    'repeated identical observations are not re-recorded',
-  );
-  assert.match(question.publication.nextStep ?? '', /NOT reposted automatically/);
-  assert.equal(h.github.calls.filter(call => call.method === 'findQuestion').length >= 3, true, 'the safe read is repeated every cycle');
-  // The operator path stays open: the Question is answerable locally.
+  const sent = withoutClaims(h.github.calls).filter(call => call.method === 'postComment');
+  assert.equal(sent.length, 2, 'sent again once the complete read found no copy');
+  assert.deepEqual(sent[1]!.args, sent[0]!.args, 'the same reference, effect and text');
+  assert.deepEqual([question.publication.failures, remote.comments![3]!.length], [1, 1]);
+  assert.equal(question.publication.comment!.commentId, remote.comments![3]![0]!.commentId);
   const receipt = await answer(h.control(), 'local-27', qid(9), 'Proceed.');
   assert.equal((receipt as { outcome?: string }).outcome, 'accepted');
 });
 
-test('ticket 27 AC8 + ticket 25: a POST that may have landed before a CANCELLATION is still discovered (linked), and nothing new is ever posted for the cancelled Work', async t => {
+test('ticket 27 AC8 + ticket 25: a POST that may have landed before a CANCELLATION is still read (linked), and nothing new is ever posted for the cancelled Work', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-created'], incompleteSearches: 1000 };
   const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(29), question: 'Late?' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'ambiguous');
+  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'uncertain');
   const cancelled = (await h.control().accept({ request_id: 'cancel-27', operation: 'cancel', work_id: work.work_id, origin: 'local-cli' })) as {
     outcome?: string;
   };
@@ -521,30 +534,35 @@ test('ticket 27 AC8 + ticket 25: a POST that may have landed before a CANCELLATI
   await h.cycle();
   const question = (await h.show(work.work_id)).questions[0]!;
   assert.equal(question.state, 'withdrawn', 'the cancellation withdrew the Question');
-  assert.equal(question.publication.state, 'published', 'the late effect of the cancelled Work is reconciled by discovery');
+  assert.equal(question.publication.state, 'published', 'the late effect of the cancelled Work is reconciled by a read');
   assert.equal(question.publication.comment!.commentId, remote.comments![3]![0]!.commentId);
-  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1, 'never reposted after the cancellation');
+  assert.equal(posts(h), 1, 'never reposted after the cancellation');
   assert.equal(remote.comments![3]!.length, 1);
 });
 
-test('ticket 27 AC3/AC4: an unconfirmed publication whose comment appears in a later complete listing is linked (discovered), never reposted', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-not-created'] };
-  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(19), question: 'Late?' }]);
+test('two visible copies of the same reference are one Question: nothing more is sent, the status shows the conflict and one answer answers it', async t => {
+  // The first POST lands late, after the read that let the Question be sent again: two copies of the same Question on the Ticket.
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], postOutcomes: ['unknown-not-created', 'unknown-created'] };
+  const h = await harness(t, remote, [{ kind: 'ask', questionId: qid(19), question: 'Late?' }, { kind: 'complete' }]);
   await h.start();
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'ambiguous');
+  const publication = async () => (await h.show(work.work_id)).questions[0]!.publication;
+  await h.until(async () => (await publication()).state === 'uncertain');
   await h.cycle();
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'unconfirmed');
-  // The lost POST's comment becomes visible later (lagging listing): the next discovery links it.
-  (remote.comments ??= {})[3] = [
-    ...(remote.comments[3] ?? []),
-    comment(`<!-- software-factory:question:${qid(19)} -->\nLate?`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, 3, factoryAppId),
-  ];
+  await h.until(async () => posts(h) === 2 && (await publication()).state === 'uncertain');
+  remote.comments![3]!.push(comment(remote.comments![3]![0]!.body, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, 3, factoryAppId));
   await h.cycle();
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published');
-  assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 1);
-  assert.equal(remote.comments![3]!.length, 1);
+  await h.until(async () => (await publication()).state === 'conflict');
+  assert.equal((await publication()).code, 'COMMENT_MULTIPLE_COPIES');
+  const status = (await h.control().inspect({ kind: 'status' })) as ControlStatus;
+  assert.deepEqual(status.questions.publications, { intended: 0, attempting: 0, uncertain: 0, conflict: 1, failed: 0 });
+  await h.cycle();
+  assert.equal(posts(h), 2, 'a conflict sends nothing');
+  remote.comments![3]!.push(comment('/factory q1: Go on', operator));
+  await h.settle(async () => (await h.show(work.work_id)).questions[0]!.state === 'answered', 'answered');
+  const view = await h.show(work.work_id);
+  assert.deepEqual([view.questions.length, view.questions[0]!.answer!.text], [1, 'Go on']);
 });
 
 test('an answer while the controller is down is accepted after restart (dispatch still closed); removes only its impediment; a Ticket without the label blocks the resume', async t => {
@@ -749,6 +767,9 @@ test('a developer answers with the short form `/factory q<n>:` shown on the publ
   const posted = (remote.comments![3] ?? []).filter(item => item.viaApp === 1);
   assert.equal(posted.length, 1);
   assert.ok(posted[0]!.body.includes('```\n/factory q1: <your answer>\n```'), 'the exact short command to copy');
+  const { questionId, workId, executionId, content } = view.questions[0]!;
+  const body = questionCommentBody({ questionId, workId, executionId, question: content.question, context: content.context, ref: 'Q-1' });
+  assert.equal(posted[0]!.body, `<!-- software-factory:question:${questionId} -->\n${body}`, 'the text of before the seam, byte for byte');
   // A reference that is no Question of this Ticket: a reply that names the open one; nothing is answered.
   const unknown = comment('/factory q99: main', operator);
   remote.comments![3]!.push(unknown);

@@ -3,7 +3,7 @@
 // after it in their current record).
 import type { DivergenceView, PublicationView, QuestionView, WorkView } from '../types.js';
 import { workOneToTwo, workTwoToThree } from './dependency-records.js';
-import { workFourToFive } from './conversation-records.js';
+import { questionTwoToThree, workFourToFive } from './conversation-records.js';
 import { answerAuthorLabel } from './questions.js';
 import { blockLostCommit, latest, queueIncorporation, reconciliationImpediment } from './reconciliation.js';
 
@@ -120,5 +120,8 @@ export function currentWork<T extends { work?: unknown }>(version: number, value
   const four = version <= 3 ? workThreeToFour(three, asked) : three;
   return version <= 4 ? workFourToFive(four) : four;
 }
-/** A Question in its current record (v2), whatever version stores it. */
-export const currentQuestion = <T extends { question?: unknown }>(version: number, value: T): T => (version === 1 ? questionOneToTwo(value) : value);
+/** A Question in its current record (v3), whatever version stores it: the conversions of its path, in order. */
+export const currentQuestion = <T extends { question?: unknown }>(version: number, value: T): T => {
+  const two = version === 1 ? questionOneToTwo(value) : value;
+  return version <= 2 ? questionTwoToThree(two) : two;
+};

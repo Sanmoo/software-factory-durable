@@ -140,11 +140,7 @@ test('AC1/AC3/AC4 Question POST landed, controller killed before the result comm
   }, 'publication discovered');
   const work = await h.work();
   const [question] = (await h.show(work.work_id)).questions;
-  assert.deepEqual(
-    question!.publication.attempts.map(item => item.outcome),
-    ['attempting', 'discovered'],
-    'the crash-left attempt was discovered, not resent',
-  );
+  assert.equal(question!.publication.failures, 0, 'the crash-left attempt was read, not resent');
   assert.equal(question!.publication.comment!.commentId, persisted.comments![3]![0]!.commentId);
   assert.equal(withoutClaims(h.github.calls).filter(call => call.method === 'postComment').length, 0, 'no second POST after the restart');
   assert.equal(remote.comments![3]!.length, 1, 'no duplicate comment');

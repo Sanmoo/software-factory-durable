@@ -1421,23 +1421,9 @@ export type QuestionView = {
   /** `withdrawn`: closed unanswered (the cancellation of its Work, its subject resolved another way, or a publication divergence Question
    * retired by factory-storage-7-to-8); it can no longer be answered and protects nothing. */
   state: 'open' | 'answered' | 'withdrawn';
-  /** Ticket 27: `unconfirmed` = a possibly sent POST whose complete discovery found nothing (never reposted automatically; discovered again). */
-  publication: {
-    effectId: string;
-    state: 'intended' | 'attempting' | 'published' | 'ambiguous' | 'unconfirmed' | 'failed' | 'conflict';
-    updatedAt: string;
-    attempts: {
-      at: string;
-      outcome: 'attempting' | 'published' | 'failed' | 'unknown' | 'discovered' | 'absent' | 'discovery-incomplete' | 'multiple';
-      code?: string;
-      /** Self-revocation of the single-use publication credential after this attempt. */ revocation?: string;
-    }[];
-    /** GitHub: numeric comment id; Jira (ticket 06): the Card's comment id, mirrored from the Jira comment effect. */
-    comment: { commentId: number | string; url: string } | null;
-    nextStep: string | null;
-    /** A POST GitHub refused for a while (its rate limit): not attempted again before this instant (absent on earlier records). */
-    notBefore?: string | null;
-  };
+  /** Its comment on the Ticket, in the conversation seam's states (`rules/conversation.ts`). GitHub: numeric comment id; Jira (ticket 06): the
+   * Card's comment id, mirrored from the Jira comment effect. */
+  publication: ConversationPublication;
   answer: {
     text: string;
     sha256: string;
@@ -2618,7 +2604,8 @@ export type ControlStatus = {
   };
   queues: { normal: number; repair: number };
   dependencies: { satisfied: number; pending: number; inconclusive: number; notEvaluated: number };
-  questions: { open: number; answered: number; unpublished: number };
+  /** `publications`: the Questions whose comment is not published yet, counted by their publication state. */
+  questions: { open: number; answered: number; unpublished: number; publications: Record<Exclude<ConversationState, 'published' | 'withdrawn'>, number> };
   /** The Claims of the remembered Works not published yet, counted by their publication state (`factory list` names each Work's). */
   claims: Record<Exclude<ConversationState, 'published' | 'withdrawn'>, number>;
   selection: { next: string | null };

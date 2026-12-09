@@ -59,7 +59,7 @@ async function migrated(kind: Case) {
   const after = storage(await inspectStorage(path));
   assert.deepEqual(
     [after.format, after.operational, after.problems, after.documents['factory.work'], after.documents['factory.question']],
-    [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 2, versions: { 2: 2 } }],
+    [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 2, versions: { 3: 2 } }],
   );
   assert.deepEqual(after.preserved, before.preserved, 'the Works and Questions compared in their current record, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'receipts and the Ticket index as stored');
