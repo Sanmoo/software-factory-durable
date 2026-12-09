@@ -312,6 +312,70 @@ triager:
   `rg`. Faltando qualquer um, a configuração continua válida, os Works seguem como sem o bloco, e
   `doctor` traz o check `triage:prerequisites` bloqueado com o nome do que falta.
 
+### Perfis de tracker: o Triador lê outros Tickets
+
+Sem Perfil de tracker ativo, o Triador lê só o próprio Ticket e as referências dos bloqueadores abertos que a Factory entrega.
+Com um Perfil de tracker em `triager.mcpProfiles`, ele lê pelo MCP os Tickets que o Ticket cita e o conteúdo dos bloqueadores
+abertos, pode procurar duplicatas, e o Parecer diz o que não conseguiu ler. O próprio Ticket ele não relê pelo Perfil. O Parecer
+leva de outro Ticket só a referência e um resumo próprio; o que vier de fonte mais restrita que o Ticket não aparece nele. Ativar é
+escolha do operador: a Factory não tem ferramenta própria para ler outros Tickets.
+
+- **O escopo da conta é a barreira real; a lista `tools` é a segunda.** O MCP devolve tudo o que a conta vê, inclusive comentários
+  restritos, notas internas do JSM e repositórios privados, sem o filtro que o Host aplica ao próprio Ticket. Emita uma conta ou um
+  token só de leitura e com o menor escopo que cobre os Tickets das Ticket sources.
+- **Nunca `tools: all`.** O Host não sabe quais ferramentas escrevem; liste só as de leitura abaixo.
+- O token fica em `credentials/`, arquivo regular `0600` de uma linha, e vai como `Authorization: Bearer`. O cliente MCP da Factory
+  não envia outros cabeçalhos: o que o servidor só aceita por cabeçalho fica de fora.
+- Os mesmos Perfis podem ser ativados para o Builder (`repositories[].mcpProfiles`, abaixo), com o risco descrito ali. Este guia só
+  os recomenda para a Triagem.
+
+**Jira.** Servidor MCP remoto da Atlassian com a API key de uma service account só de leitura. A autenticação por API token no
+servidor MCP precisa ser habilitada pelo admin da organização. Dê à service account acesso só aos projetos das Ticket sources e
+deixe-a fora dos grupos e papéis que veem comentários restritos, níveis de segurança e notas internas do JSM.
+
+```yaml
+mcpServers:
+  - { id: atlassian, url: 'https://mcp.atlassian.com/v2/mcp?tools=all', tokenFile: credentials/atlassian-mcp-token }
+mcpProfiles:
+  - id: jira-leitura
+    server: atlassian
+    tools:
+      - getAccessibleAtlassianResources
+      - listJiraProjects
+      - getJiraIssue
+      - searchJiraIssuesUsingJql
+      - listJiraIssueRemoteIssueLinks
+triager:
+  mcpProfiles: [jira-leitura]
+```
+
+`?tools=all` só faz o servidor listar todas as ferramentas pelo nome; a seleção do Perfil continua valendo. Os cinco nomes são os
+que a listagem do servidor mostrou com a API key de uma service account.
+
+**GitHub.** Servidor MCP remoto do GitHub na URL só de leitura (toolsets padrão, que incluem `issues` e `repos`), com um PAT
+fine-grained só de leitura (`Issues: read`, `Metadata: read`) restrito aos repositórios cujo conteúdo pode aparecer nos Tickets das
+Ticket sources. Um PAT que alcança um repositório privado leva o conteúdo dele à sessão do Triador.
+
+```yaml
+mcpServers:
+  - { id: github, url: https://api.githubcopilot.com/mcp/readonly, tokenFile: credentials/github-mcp-token }
+mcpProfiles:
+  - { id: github-leitura, server: github, tools: [issue_read, search_issues, list_issues, search_repositories] }
+triager:
+  mcpProfiles: [github-leitura]
+```
+
+- Não foi verificado se o servidor remoto aceita PAT sem plano Copilot. Se não aceitar, rode o `github-mcp-server` em modo HTTP,
+  operado por Ops, com `--read-only`, e cadastre a URL dele no lugar; o Perfil é o mesmo.
+- **Lockdown mode**, desligado por padrão. Ele esconde, em repositórios públicos, o que foi escrito por quem não tem push no
+  repositório, inclusive relatos de bug de usuários externos, e o GitHub o descreve como filtro de melhor esforço, não fronteira de
+  autorização. No servidor remoto ele só liga pelo cabeçalho `X-MCP-Lockdown`, que a Factory não envia; para ligá-lo, use o
+  `github-mcp-server` operado por Ops com `--lockdown-mode`.
+
+Confira com `./factory doctor --json`: `configuration.valid` fica `true` com o Perfil em `triager.mcpProfiles`, e um id de
+Perfil não cadastrado ali dá `CONFIGURATION_INVALID`. O `doctor` não chama o servidor: a primeira Triagem é que mostra se a
+credencial e os nomes das ferramentas valem.
+
 ## Fontes externas do Builder (Perfis MCP)
 
 O Builder de um repositório usa as ferramentas dos Perfis MCP ativados para aquele repositório, em toda
