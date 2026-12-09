@@ -106,10 +106,11 @@ export function migrationRequestDecision(
 
 /**
  * The config.yaml schema versions a release validates, from its manifest `metadata.formats.configuration`: a list since the
- * Jira origin (`[1, 2]`), a single number before it (`1`). null: not declared or not readable, so no configuration can be verified for it.
+ * Jira origin (`[1, 2]`), a single number before it (`1`); with `factoryDefinition`, the factory.yaml ones (declared since the Factory
+ * definition). null: not declared or not readable, so no such file can be verified for it.
  */
-export function releaseConfigurationSupport(manifest: ReleaseManifest): number[] | null {
-  const declared = (manifest.metadata.formats as { configuration?: unknown } | undefined)?.configuration;
+export function releaseConfigurationSupport(manifest: ReleaseManifest, declaration: 'configuration' | 'factoryDefinition' = 'configuration'): number[] | null {
+  const declared = (manifest.metadata.formats as Record<string, unknown> | undefined)?.[declaration];
   if (Number.isSafeInteger(declared)) return [declared as number];
   if (Array.isArray(declared) && declared.length > 0 && declared.every(Number.isSafeInteger)) return [...(declared as number[])];
   return null;
@@ -160,13 +161,49 @@ export function rollbackConfigurationRefusal(
   };
 }
 
-/** Both rollback verdicts, data and configuration, reported whatever the outcome. */
+/**
+ * The applied copy of the Factory definition is pre-checked against the previous release by its actual schema version, as config.yaml is.
+ * `schemaVersion` null: the copy is not readable, which is left to the normal pre-checks.
+ */
+export function rollbackDefinitionRefusal(
+  declared: number[] | null,
+  copy: { commit: string; schemaVersion: number | null },
+  journal: RollbackJournal,
+  forward: string,
+): RollbackRefusal | null {
+  if (declared === null)
+    return {
+      code: 'ROLLBACK_DEFINITION_UNVERIFIABLE',
+      message: `Release ${journal.from.release} declares no readable Factory definition schema: the applied copy (commit ${copy.commit}) cannot be verified for it.`,
+      nextStep: `${forward} The rollback changed nothing.`,
+    };
+  if (copy.schemaVersion === null || declared.includes(copy.schemaVersion)) return null;
+  return {
+    code: 'ROLLBACK_DEFINITION_INCOMPATIBLE',
+    message: `The applied copy of the Factory definition (commit ${copy.commit}) is schema version ${copy.schemaVersion}; release ${journal.from.release} validates only ${declared.join(', ')}.`,
+    nextStep: `${forward} The rollback changed nothing and never rewrites the Factory definition, its applied copy or its branch.`,
+  };
+}
+
+/** Both rollback verdicts, data and configuration, reported whatever the outcome; and the applied copy's, when there is one. */
 export function rollbackPrechecks(
   dataRefusal: RollbackRefusal | null,
   configurationRefusal: RollbackRefusal | null,
   format: number | null,
   journal: RollbackJournal,
+  definition?: { commit: string; refusal: RollbackRefusal | null },
 ): Diagnostic[] {
+  const definitionChecks = definition
+    ? [
+        check(
+          'rollback:definition',
+          definition.refusal === null,
+          definition.refusal?.message ??
+            `The applied copy of the Factory definition (commit ${definition.commit}) declares a schema version release ${journal.from.release} validates.`,
+          definition.refusal?.nextStep ?? 'Nothing to do.',
+        ),
+      ]
+    : [];
   return [
     check(
       'rollback:storage',
@@ -180,5 +217,6 @@ export function rollbackPrechecks(
       configurationRefusal?.message ?? `config.yaml declares a schema version release ${journal.from.release} validates.`,
       configurationRefusal?.nextStep ?? 'Nothing to do.',
     ),
+    ...definitionChecks,
   ];
 }

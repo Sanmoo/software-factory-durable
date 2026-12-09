@@ -8,7 +8,7 @@ import { arch, homedir, platform, release as kernelRelease } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
 import { controlStorageCompatibility, factorySkillPackIds } from '../contracts/index.js';
-import { configurationSchemaVersion } from './configuration.js';
+import { configurationSchemaVersion, factoryDefinitionSchemaVersion } from './configuration.js';
 import {
   applicationRoot,
   latestContinuationPack,
@@ -587,6 +587,7 @@ export async function buildRelease(input: BuildInput) {
       formats: {
         releaseManifest: 1,
         configuration: [configurationSchemaVersion],
+        factoryDefinition: [factoryDefinitionSchemaVersion],
         sandboxConfiguration: 1,
         controlStorage: 'Pi Durable SqliteStorage on node:sqlite (FULL synchronous)',
         workerSessions: 'Pi coding-agent SessionManager JSONL v3 (context only)',

@@ -16,8 +16,10 @@ import {
   type TriageSettlement,
 } from '../../control/index.js';
 import { protocolVersion } from '../../protocol/index.js';
+import { createGitHubAccess } from '../../platform/github/index.js';
 import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { readConfiguration } from '../configuration.js';
+import { readAppliedDefinition, readConfiguration, type DefinitionReport, type DefinitionTipReader } from '../configuration.js';
+import { readDefinitionTip } from './definition-tip.js';
 import {
   applicationRoot,
   inspectRelease,
@@ -37,6 +39,7 @@ import {
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
+  rollbackDefinitionRefusal,
   rollbackPrechecks,
   rollbackStorageRefusal,
   slotsCheck,
@@ -63,6 +66,8 @@ export type UpgradeContext = {
   root: string;
   storagePath: string;
   target: UpgradeTarget;
+  /** How the tip of the definition branch is read: through GitHub with the App by default; tests pass the GitHub double. */
+  definitionTip?: DefinitionTipReader;
   /** Test seam: called after each durable step of apply/resume (journal written, migration committed, selection switched). */
   observe?: (step: 'journal' | 'migrated' | 'selected') => Promise<void> | void;
 };
@@ -269,8 +274,52 @@ function unselected(bundledNode: boolean): Diagnostic {
       );
 }
 
-/** Every compatibility verification of spec §11.4 step 3, read-only, BEFORE anything is changed. */
-async function compatibility(context: UpgradeContext, phase: 'before-migration' | 'after-migration') {
+const tipReader = (context: UpgradeContext): DefinitionTipReader =>
+  context.definitionTip ?? ((app, source) => readDefinitionTip(createGitHubAccess({ root: context.root, ...app }), source));
+const errorCodes = (errors: { code: string; path: string }[]) => errors.map(error => `${error.code} ${error.path}`).join(', ');
+
+/**
+ * The Factory definition of a repository against the target release (this one), whose start applies the tip when it is valid and otherwise
+ * runs the applied copy: the copy and the tip, each with its commit, and which one the target will run. Neither is written.
+ */
+async function definitionCheck(root: string, report: DefinitionReport, release: string): Promise<Diagnostic> {
+  const branch = `${report.repository}@${report.branch}`;
+  const copy = await readAppliedDefinition(root, report);
+  const copyValid = copy !== undefined && copy.errors.length === 0;
+  // The read tip is recorded in the report only when it was not applied: otherwise it is what the target runs.
+  const tip = report.tip;
+  const tipPart =
+    tip === undefined
+      ? `tip ${report.commit} of ${branch} is valid for release ${release}`
+      : 'unread' in tip
+        ? `the tip of ${branch} was not read (${tip.unread})`
+        : `tip ${tip.commit} of ${branch} is invalid for release ${release}: ${errorCodes(tip.errors)}`;
+  const copyPart =
+    copy === undefined
+      ? 'there is no applied copy'
+      : copyValid
+        ? `applied copy ${copy.commit} is valid for release ${release}`
+        : `applied copy ${copy.commit} is invalid for release ${release}: ${errorCodes(copy.errors)}`;
+  const runs =
+    tip === undefined
+      ? `release ${release} will run the tip ${report.commit}`
+      : copyValid
+        ? `release ${release} will run the applied copy ${copy.commit}`
+        : `release ${release} would have no valid Factory definition to run`;
+  return check(
+    'upgrade:definition',
+    tip === undefined || copyValid,
+    `Factory definition: ${tipPart}; ${copyPart}; ${runs}.`,
+    `To change the schema of the Factory definition, merge into ${branch} a factory.yaml valid for release ${release} before upgrading (check it with \`factory definition validate <file>\` of this release); the current release refuses it and keeps its copy. The upgrade never edits the Factory definition, its applied copy or its branch.`,
+    tip !== undefined,
+  );
+}
+
+/**
+ * Every compatibility verification of spec §11.4 step 3, read-only, BEFORE anything is changed. `readTip`: the Factory definition of a
+ * repository is decided on as the target's start would (the tip of its branch, else the applied copy); without it, the copy alone.
+ */
+async function compatibility(context: UpgradeContext, phase: 'before-migration' | 'after-migration', readTip?: DefinitionTipReader) {
   const { root, target } = context;
   const checks: Diagnostic[] = [];
   const support = releaseStorageSupport(target.manifest);
@@ -308,7 +357,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
     previous = selected;
   }
   // Configuration and worker profile of the target, exactly as its controller would validate them (no partial application).
-  const configuration = await readConfiguration(root);
+  const configuration = await readConfiguration(root, { readOnly: true, ...(readTip ? { definitionTip: readTip } : {}) });
   const models = configuration.configuration.valid ? productionModelChecks(configuration.configuration.effective.models) : [];
   // An accepted Harness not yet proven (`unverified`) is the doctor's warning, never an upgrade block.
   const modelsOk = models.every(item => item.status !== 'blocked');
@@ -327,6 +376,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       'Fix config.yaml or factory.yaml explicitly before upgrading; the upgrade never edits configuration.',
     ),
   );
+  if (readTip && configuration.definition) checks.push(await definitionCheck(root, configuration.definition, target.manifest.release));
   // Storage backend/schema, documents, registry, pause and stop evidence.
   const inspection = await inspectStorage(context.storagePath);
   const storageSummary = summary(inspection);
@@ -515,17 +565,25 @@ async function finish(context: UpgradeContext, journal: UpgradeJournal, command:
   });
 }
 
-/** The rollback verdict on config.yaml, read as the previous release would read it (an invalid config.yaml is left to the pre-checks). */
+/**
+ * The rollback verdicts on config.yaml and on the applied copy of the Factory definition (when a repository gives one), read as the
+ * previous release would read them (an invalid config.yaml or copy is left to the pre-checks).
+ */
 async function rollbackConfiguration(root: string, previous: ReleaseManifest, journal: UpgradeJournal, forward: string) {
   const declared = releaseConfigurationSupport(previous);
-  if (declared === null) return rollbackConfigurationRefusal(null, null, journal, forward);
   const configuration = await readConfiguration(root);
-  return rollbackConfigurationRefusal(
+  const configurationRefusal = rollbackConfigurationRefusal(
     declared,
-    configuration.configuration.valid ? configuration.configuration.effective.schemaVersion : null,
+    declared !== null && configuration.configuration.valid ? configuration.configuration.effective.schemaVersion : null,
     journal,
     forward,
   );
+  const copy = configuration.definition ? await readAppliedDefinition(root, configuration.definition) : undefined;
+  const definition = copy && {
+    commit: copy.commit,
+    refusal: rollbackDefinitionRefusal(releaseConfigurationSupport(previous, 'factoryDefinition'), copy, journal, forward),
+  };
+  return { configurationRefusal, definition };
 }
 
 /** The upgrade commands. The caller holds the canonical-storage flock (no controller runs) for the whole call. */
@@ -565,7 +623,11 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
     }
     if (command === 'resume') {
       // Re-verified before continuing: the target, the configuration and (while not migrated yet) the full storage compatibility.
-      const verified = await compatibility(context, journal.state === 'migrating' || journal.state === 'guarding' ? 'before-migration' : 'after-migration');
+      const verified = await compatibility(
+        context,
+        journal.state === 'migrating' || journal.state === 'guarding' ? 'before-migration' : 'after-migration',
+        tipReader(context),
+      );
       const blocked = verified.checks.filter(item => item.status === 'blocked' && item.id !== 'upgrade:previous');
       if (blocked.length)
         return report(command, 'UPGRADE_INCOMPATIBLE', context, {
@@ -599,9 +661,9 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
       `Keep ${journal.to.release} selected and correct forward with it; there is no reverse migration, and an earlier copy of the storage ` +
       'would not undo or safely replay what GitHub or Jira already received.';
     const dataRefusal = rollbackStorageRefusal(format, journal, forward);
-    const configurationRefusal = await rollbackConfiguration(root, recognized.manifest, journal, forward);
-    const rollbackChecks = rollbackPrechecks(dataRefusal, configurationRefusal, format, journal);
-    const refusal = dataRefusal ?? configurationRefusal;
+    const { configurationRefusal, definition } = await rollbackConfiguration(root, recognized.manifest, journal, forward);
+    const rollbackChecks = rollbackPrechecks(dataRefusal, configurationRefusal, format, journal, definition);
+    const refusal = dataRefusal ?? configurationRefusal ?? definition?.refusal;
     if (refusal) {
       return report(command, refusal.code, context, {
         journal,
@@ -643,7 +705,7 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
     });
   }
   if (open) return report(command, 'UPGRADE_IN_PROGRESS', context, { journal: open, nextStep: '`upgrade resume` or `upgrade rollback` first.' });
-  const verified = await compatibility(context, 'before-migration');
+  const verified = await compatibility(context, 'before-migration', tipReader(context));
   const blocked = verified.checks.filter(item => item.status === 'blocked');
   const fields = {
     checks: verified.checks,

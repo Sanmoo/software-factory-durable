@@ -6,6 +6,7 @@ import {
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
+  rollbackDefinitionRefusal,
   rollbackPrechecks,
   rollbackStorageRefusal,
   slotsCheck,
@@ -98,6 +99,24 @@ test("a release's configuration schema declaration: a number or a non-empty list
   assert.deepEqual(releaseConfigurationSupport(manifest({ configuration: [2, 3] })), [2, 3]);
   for (const formats of [undefined, {}, { configuration: [] }, { configuration: [2, 'x'] }, { configuration: 2.5 }, { configuration: '3' }])
     assert.equal(releaseConfigurationSupport(manifest(formats)), null, JSON.stringify(formats));
+  assert.deepEqual(releaseConfigurationSupport(manifest({ configuration: [5], factoryDefinition: [1, 2] }), 'factoryDefinition'), [1, 2]);
+  assert.equal(releaseConfigurationSupport(manifest({ configuration: [5] }), 'factoryDefinition'), null, 'a release before the Factory definition');
+});
+
+test('rollback refuses an applied copy whose schema version the previous release does not declare, or a release that declares none', () => {
+  const copy = { commit: 'c0ffee', schemaVersion: 2 };
+  assert.equal(rollbackDefinitionRefusal([1, 2], copy, journal, forward), null);
+  assert.equal(rollbackDefinitionRefusal([1], { ...copy, schemaVersion: null }, journal, forward), null, 'an unreadable copy is left to the pre-checks');
+  assert.deepEqual(rollbackDefinitionRefusal([1], copy, journal, forward), {
+    code: 'ROLLBACK_DEFINITION_INCOMPATIBLE',
+    message: 'The applied copy of the Factory definition (commit c0ffee) is schema version 2; release mvp-32.1 validates only 1.',
+    nextStep: `${forward} The rollback changed nothing and never rewrites the Factory definition, its applied copy or its branch.`,
+  });
+  assert.deepEqual(rollbackDefinitionRefusal(null, copy, journal, forward), {
+    code: 'ROLLBACK_DEFINITION_UNVERIFIABLE',
+    message: 'Release mvp-32.1 declares no readable Factory definition schema: the applied copy (commit c0ffee) cannot be verified for it.',
+    nextStep: `${forward} The rollback changed nothing.`,
+  });
 });
 
 test('rollback refuses a config.yaml whose schema version the previous release does not declare, or a release that declares none', () => {
@@ -137,6 +156,19 @@ test('both rollback verdicts, data and configuration, are reported whatever the 
       nextStep: 'Nothing to do.',
     },
   ]);
+  const definition = rollbackDefinitionRefusal([1], { commit: 'c0ffee', schemaVersion: 2 }, journal, forward);
+  assert.deepEqual(rollbackPrechecks(null, null, 2, journal, { commit: 'c0ffee', refusal: definition }).at(-1), {
+    id: 'rollback:definition',
+    status: 'blocked',
+    message: definition!.message,
+    nextStep: definition!.nextStep,
+  });
+  assert.deepEqual(rollbackPrechecks(null, null, 2, journal, { commit: 'c0ffee', refusal: null }).at(-1), {
+    id: 'rollback:definition',
+    status: 'ok',
+    message: 'The applied copy of the Factory definition (commit c0ffee) declares a schema version release mvp-32.1 validates.',
+    nextStep: 'Nothing to do.',
+  });
 });
 
 test('#459: a migration into format 5 is blocked while a Slot is held, with its diagnostic; any other upgrade is not concerned', () => {
