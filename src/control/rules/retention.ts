@@ -12,6 +12,7 @@ import type {
 import { occupying } from './cycles.js';
 import { concluded, retryable } from './delivery.js';
 import { awaitsAnswer } from './questions.js';
+import { conversationUnsettled } from './conversation.js';
 
 // Ticket 30 pure rules (spec §12.1/§12.3/§12.4): which details (logs, sessions) of a Work are retained, protected or eligible, and the
 // explicit cleanup plan of losses. No I/O, storage or clock: callers pass the facts and the instant (milliseconds).
@@ -33,6 +34,7 @@ type Work = Pick<
   | 'publication'
   | 'pendingRecovery'
   | 'retention'
+  | 'claim'
 >;
 type Facts = {
   running: boolean;
@@ -73,6 +75,7 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
     // `intended` was never sent (a POST begins only on an open Work): only a possibly sent POST is an effect to settle.
     else if (['attempting', 'ambiguous'].includes(question.publication.state)) reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
   }
+  if (work.claim && conversationUnsettled(work.claim.publication)) reasons.push(`EFFECT_UNSETTLED:claim:${work.claim.claimId}`);
   const readinessEffect = work.readiness?.effect;
   if (readinessEffect && (readinessEffect.state === 'intended' || readinessEffect.state === 'attempted'))
     reasons.push(`EFFECT_UNSETTLED:readiness:${readinessEffect.effectId}`);

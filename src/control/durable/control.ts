@@ -68,6 +68,8 @@ import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
+import { createConversation } from './conversation.js';
+import { githubConversation } from './conversation-github.js';
 import { recordRefusals, refusalStatus } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
@@ -102,7 +104,7 @@ import { defaultRetentionDays, retentionProtections, type PlanFacts } from '../r
 import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
 import { queueOrder } from '../rules/repair.js';
-import { unpublishedClaim } from '../rules/claims.js';
+import { claimPending, unpublishedClaim } from '../rules/claims.js';
 import { unverifiedBaseBranchOf } from '../rules/publication.js';
 import { boundedListWork, chainOf, compactWork, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
@@ -350,6 +352,12 @@ function triagePublications(
   const paused = async () => (await readInstallation(session)).paused;
   return createTriagePublications({ session, stopped, paused, publishers: { github: githubTriagePublisher(access), jira: jiraTriagePublisher(access) } });
 }
+/** The Claims not published yet, by their publication state. */
+function claimsByState(works: readonly WorkRecord[]): ControlStatus['claims'] {
+  const counts = { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 };
+  for (const { claim } of works) if (claimPending(claim)) counts[claim.publication.state as keyof typeof counts] += 1;
+  return counts;
+}
 /** The Jira adapter when this owner polls: the Jira desks need both (no adapter composed, or no polling: no Jira desk). */
 const pollingJira = (options: { access?: AccessDependencies | undefined; polling?: PollingOptions | undefined }) =>
   options.polling ? options.access?.trackers?.jira : undefined;
@@ -475,6 +483,17 @@ export async function openControl(input: {
           now: () => calendar.now(),
         })
       : undefined;
+  // The factory's comments through the conversation seam, the adapter chosen by each comment's destination.
+  const conversation =
+    options.access && options.polling
+      ? createConversation({
+          session: state,
+          adapters: { github: githubConversation(options.access.tracker) },
+          readWorks: () => readWorks(state),
+          stopped: () => stopped,
+          now: () => calendar.now(),
+        })
+      : undefined;
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
   // A Work cancelled by an answer or a Card's `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
   const interruptCancelled = (work_id: string) => {
@@ -551,6 +570,7 @@ export async function openControl(input: {
               work_id => dispatcher?.active(work_id) ?? false,
             );
             await settleFactoryQuestions(state, () => readWorks(state), configuredRepository, interruptCancelled);
+            await attributedTo('questions', async () => conversation?.pass());
             await attributedTo('questions', async () => desk?.cycle());
             await jiraInputs?.pass();
             // Jira ticket 08: the Works' links on their Cards (latest desired state, upsert by globalId), whatever the Work's result or cleanup.
@@ -1197,6 +1217,7 @@ export async function openControl(input: {
           answered: allQuestions.filter(item => item.state === 'answered').length,
           unpublished: allQuestions.filter(item => item.state === 'open' && item.publication.state !== 'published').length,
         },
+        claims: claimsByState(works),
         selection: { next: selection(works).next },
         polling: {
           ...polling,

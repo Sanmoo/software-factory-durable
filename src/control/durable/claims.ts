@@ -2,29 +2,24 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { claimOwed } from '../rules/claims.js';
 import { claimComment } from '../rules/jira-notices.js';
 import { works, type WorkRecord } from './admission.js';
-import { commentTransition, type ReplyUpdate } from './feedback.js';
-import { intendJiraComment, jiraComments, type JiraCommentOwner } from './jira-comments.js';
+import { intendJiraComment, jiraComments, type JiraCommentEffect, type JiraCommentOwner } from './jira-comments.js';
+import type { ConversationState } from '../rules/conversation.js';
 import { mirroringOwner } from './notices.js';
 import type { Session } from './store.js';
 
-/**
- * The publication transitions of the Work's Claim, as a Notice's. Before the attempt the Work is read again: a Claim whose Work ended or
- * whose label left is `withdrawn` and never sent.
- */
-export async function recordClaimPublication(session: Session, work_id: string, update: ReplyUpdate): Promise<string> {
-  return session.commit(async tx => {
-    const work: WorkRecord | null = (await tx.doc(works, work_id, null)).work;
-    const claim = work?.claim;
-    if (!work || !claim) return 'stale';
-    const at = new Date().toISOString();
-    const sendable = claim.publication.state === 'intended' || claim.publication.state === 'failed';
-    if (update.kind === 'begin' && sendable && !claimOwed(work)) {
-      Object.assign(claim.publication, { state: 'withdrawn', updatedAt: at });
-      return 'withdrawn';
-    }
-    return commentTransition(claim.publication, update, at);
-  }, BACKGROUND_CONTEXT);
-}
+/** The Jira comment's state in the conversation's states, as the Work's Claim shows it until the Jira adapter publishes it. */
+const claimState: Record<JiraCommentEffect['state'], ConversationState> = {
+  intended: 'intended',
+  attempting: 'attempting',
+  unknown: 'uncertain',
+  pending: 'uncertain',
+  failed: 'failed',
+  published: 'published',
+  withdrawn: 'withdrawn',
+};
+const conflicting = new Set(['JIRA_COMMENT_MULTIPLE', 'JIRA_COMMENT_SIMILAR']);
+const claimStateOf = (effect: JiraCommentEffect): ConversationState =>
+  effect.state === 'pending' && conflicting.has(effect.diagnostic?.code ?? '') ? 'conflict' : claimState[effect.state];
 
 /**
  * The Claims of Jira Works: a Claim still `intended` and without a Jira comment is, in one commit, intended as a recoverable comment on
@@ -62,4 +57,4 @@ export const jiraClaimOwner: JiraCommentOwner = mirroringOwner(async (tx, effect
   if (effect.purpose.kind !== 'claim') return null;
   const work: WorkRecord | null = (await tx.doc(works, effect.purpose.workId, null)).work;
   return work?.claim ? { publication: work.claim.publication, owed: () => claimOwed(work) } : null;
-});
+}, claimStateOf);

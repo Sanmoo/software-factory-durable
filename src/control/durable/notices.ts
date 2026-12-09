@@ -88,8 +88,9 @@ export const mirrored: Record<JiraCommentState, WorkNotice['publication']['state
  * A Jira comment owner that mirrors its effect on one publication of a Work: `target` finds it (null when it is gone), posted while it is
  * still owed, withdrawn otherwise, and the comment's state copied onto it.
  */
-export function mirroringOwner(
-  target: (tx: Tx, effect: JiraCommentEffect) => Promise<{ publication: WorkNotice['publication']; owed: () => boolean } | null>,
+export function mirroringOwner<P extends { state: string; code: string | null; updatedAt: string }>(
+  target: (tx: Tx, effect: JiraCommentEffect) => Promise<{ publication: P; owed: () => boolean } | null>,
+  stateOf: (effect: JiraCommentEffect) => P['state'] = effect => mirrored[effect.state],
 ): JiraCommentOwner {
   return {
     async wanted(tx, effect) {
@@ -101,7 +102,7 @@ export function mirroringOwner(
     },
     async observed(tx, effect) {
       const found = await target(tx, effect);
-      if (found) Object.assign(found.publication, { state: mirrored[effect.state], code: effect.diagnostic?.code ?? null, updatedAt: effect.updatedAt });
+      if (found) Object.assign(found.publication, { state: stateOf(effect), code: effect.diagnostic?.code ?? null, updatedAt: effect.updatedAt });
     },
   };
 }

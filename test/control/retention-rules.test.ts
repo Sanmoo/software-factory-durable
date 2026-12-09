@@ -351,6 +351,11 @@ test('every protection is named exactly and only while it holds; a settled Work 
     'EFFECT_UNSETTLED:publication',
   ]);
   assert.deepEqual(retentionProtections(work({ publication: { state: 'published' } as unknown as WorkView['publication'] }), none), []);
+  // A Claim whose send may have gone out, in conflict, or refused keeps its Work; one never sent, published or withdrawn does not.
+  const claimed = (state: string) => work({ claim: { claimId: 'c-1', publication: { state } } as unknown as WorkView['claim'] });
+  for (const state of ['attempting', 'uncertain', 'conflict', 'failed'])
+    assert.deepEqual(retentionProtections(claimed(state), none), ['EFFECT_UNSETTLED:claim:c-1'], state);
+  for (const state of ['intended', 'published', 'withdrawn']) assert.deepEqual(retentionProtections(claimed(state), none), [], state);
   assert.deepEqual(retentionProtections(work({ cancellation: { state: 'stopping' } }), none), ['CANCELLATION_STOPPING']);
   assert.deepEqual(retentionProtections(work({ result: 'closed-unmerged', pendingRecovery: {} }), none), ['RECOVERY_PENDING']);
   assert.deepEqual(retentionProtections(work({ result: 'delivered', pendingRecovery: {} }), none), [], 'a delivered cycle continues no recovery');

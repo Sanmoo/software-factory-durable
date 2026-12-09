@@ -1,5 +1,4 @@
 import type { IssueTracker } from '../../issue-tracker/index.js';
-import { claimPending } from '../rules/claims.js';
 import {
   countedFailures,
   publicationDue,
@@ -12,7 +11,6 @@ import type { QuestionView } from '../types.js';
 import type { WorkRecord } from './admission.js';
 import { fixGitHubQuestionRef, readQuestions, recordInputsCursor, recordPublication } from './questions.js';
 import { ingestComment, recordReplyPublication, type ReplyUpdate } from './feedback.js';
-import { recordClaimPublication } from './claims.js';
 import { mayOweNotices, recordNoticePublication, recordNotices } from './notices.js';
 import { noticeDestination } from '../rules/notices.js';
 import { readRefusals, recordRefusalPublication } from './refusals.js';
@@ -26,11 +24,9 @@ type QuestionSearch = Awaited<ReturnType<IssueTracker['findQuestion']>> | undefi
 type ReplySearch = Awaited<ReturnType<NonNullable<IssueTracker['findReply']>>> | undefined;
 type PostResult = Awaited<ReturnType<IssueTracker['postComment']>> | undefined;
 type PublicationUpdate = Parameters<typeof recordPublication>[2];
-/** A reply, a Notice or a Claim to publish: its publication and the operations on it. */
+/** A reply or a Notice to publish: its publication and the operations on it. */
 type OwnComment = {
   publication: { state: string; failures: number; notBefore?: string | null | undefined };
-  /** Known failures after which it is no longer attempted (a Claim is attempted on each pass while its Work exists). */
-  maxFailures?: number;
   record(update: ReplyUpdate): Promise<string>;
   find?(): Promise<ReplySearch>;
   post(): Promise<PostResult>;
@@ -165,7 +161,7 @@ export function createQuestionDesk(deps: {
 
   /** Whether a comment whose earlier POSTs failed may be POSTed again now: within its bound and past any wait for GitHub. */
   const retriable = (comment: OwnComment, state: string) =>
-    state === 'failed' && comment.publication.failures < (comment.maxFailures ?? maxKnownFailures) && due(comment.publication.notBefore);
+    state === 'failed' && comment.publication.failures < maxKnownFailures && due(comment.publication.notBefore);
   /** One reply or Notice: discovery after doubt, then at most one POST of a comment never sent or whose earlier POSTs failed (bounded). */
   async function publishOwn(comment: OwnComment) {
     let state = comment.publication.state;
@@ -191,26 +187,6 @@ export function createQuestionDesk(deps: {
           post: () => tracker.postComment(work.ticket, { kind: 'reply', replyId: id, body }, { effectId: publication.effectId, replyId: id }),
         });
       }
-    }
-  }
-
-  /**
-   * The Claim of each GitHub Work on its Ticket, recorded at admission: published once, withdrawn when no longer owed, and a failure does not
-   * stop the Work nor become an Impediment: it is attempted again on each pass.
-   */
-  async function publishClaims() {
-    for (const work of await deps.readWorks()) {
-      if (deps.stopped()) return;
-      const claim = work.claim;
-      if (!githubWork(work) || !claimPending(claim)) continue;
-      const { claimId, body, publication } = claim;
-      await publishOwn({
-        publication,
-        maxFailures: Infinity,
-        record: update => recordClaimPublication(session, work.work_id, update),
-        ...(tracker.findClaim ? { find: () => tracker.findClaim!(work.ticket, claimId) } : {}),
-        post: () => tracker.postComment(work.ticket, { kind: 'claim', claimId, body }, { effectId: publication.effectId, claimId }),
-      });
     }
   }
 
@@ -312,7 +288,6 @@ export function createQuestionDesk(deps: {
     /** Publication then ingestion; persistence failures propagate (the owner fails), adapter failures stay observations. */
     cycle: () =>
       serial(async () => {
-        await publishClaims();
         await publishPending();
         await ingestAnswers();
         await publishReplies();

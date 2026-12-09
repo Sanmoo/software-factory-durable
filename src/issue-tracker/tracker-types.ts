@@ -168,14 +168,17 @@ export type TicketTextObservation =
       body: string | null;
     }
   | TrackerUnavailable;
-/** Comments of THIS installation's App carrying the stable marker of the Question; several candidates are reported, never chosen. */
+/**
+ * Comments of THIS installation's App carrying the stable marker of the Question; several candidates are reported, never chosen. `body`: the
+ * candidate's text after the marker line, as the origin holds it now (somebody may have edited it).
+ */
 export type QuestionSearch =
   | {
       kind: 'observed';
       source: 'github-rest';
       observedAt: string;
       completeness: 'complete';
-      candidates: { commentId: number; url: string; createdAt: string }[];
+      candidates: { commentId: number; url: string; createdAt: string; body: string }[];
       limitations: string[];
     }
   | TrackerUnavailable;
