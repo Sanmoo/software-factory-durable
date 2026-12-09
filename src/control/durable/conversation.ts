@@ -155,7 +155,7 @@ const notices: ArtifactKind = {
     return notice ? { publication: notice.publication, owed: noticeOwed(work, notice) } : null;
   },
 };
-/** The replies to `/factory` commands, on the Work's GitHub Ticket: always owed once recorded. */
+/** The replies to `/factory` commands, on the Work's Ticket (only a GitHub comment command records one): always owed once recorded. */
 const replies: ArtifactKind = {
   pending: async work =>
     (work.feedback?.replies ?? []).flatMap(reply =>
@@ -163,7 +163,7 @@ const replies: ArtifactKind = {
         ? [
             {
               comment: { kind: 'reply' as const, id: reply.replyId, effectId: reply.publication.effectId, body: reply.body },
-              destination: work.ticket.tracker === 'github' ? work.ticket : null,
+              destination: work.ticket,
               publication: reply.publication,
               owed: true,
             },
