@@ -64,6 +64,8 @@ export type GateWorld = {
   correct?: (request: GateCorrection<string>) => Partial<GateCorrected>;
   /** The record of the nth check (from 1) answers `stale`. */
   staleCheck?: number;
+  /** The record of the nth check (from 1) fails. */
+  failedCheck?: number;
   /** The record of a correction's invocation answers `stale`. */
   staleInvocation?: boolean;
   /** How the Factory's checkpoint ends; it is not made when absent. */
@@ -111,7 +113,7 @@ export function gateOver(world: GateWorld) {
     },
     recordCheck: async check => {
       log.checks.push(check);
-      if (world.failedRecords && check.checkpoint !== undefined) throw new Error('storage failed');
+      if ((world.failedRecords && check.checkpoint !== undefined) || log.checks.length === world.failedCheck) throw new Error('storage failed');
       return log.checks.length === world.staleCheck ? 'stale' : 'recorded';
     },
     recordCorrection: async correction => {
