@@ -6,7 +6,7 @@ import { connect, protocolVersion } from '../protocol/index.js';
 import { createRecords } from '../records/index.js';
 import type { ReadResult, ToolContext, ToolProjection } from '../sandbox/index.js';
 import { startWorker } from './worker-start.js';
-import { workerSession } from './harness/sessions.js';
+import * as harness from './harness/index.js';
 import { createQuestionSender, createSecretPublisher, deliverSchema, profileSessionsDirectory, workerBootstrapSchema } from '../platform/host/index.js';
 import { containsSecret } from './secret-scan.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -243,7 +243,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
   // Absent (production) leaves the publisher's own default ACK wait (5000 ms); a Host policy may only shorten it (ticket 37).
   const secretPublisher = createSecretPublisher(process, bootstrap.context, signal, bootstrap.secretAckTimeoutMs, () => synchronizationLifetime.abort());
   try {
-    const receipt = await startWorker(bootstrap.profile, records, invocation);
+    const receipt = await startWorker(bootstrap.profile, records, invocation, harness);
     const sender = process.send?.bind(process);
     if (sender)
       await new Promise<void>((resolve, reject) => {
@@ -268,7 +268,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
       };
       const questions = bootstrap.context.role === 'builder' ? createQuestionSender(process, bootstrap.context, signal) : undefined;
       // The module runs the session of the profile's Harness, loaded only once the start receipt is synchronized.
-      return await workerSession(
+      return await harness.workerSession(
         {
           profile: bootstrap.profile,
           records,

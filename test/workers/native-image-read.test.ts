@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionManager } from '#factory-pi';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { workerLaunchSchema } from '../../src/platform/host/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';

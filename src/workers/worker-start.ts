@@ -11,9 +11,9 @@ import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
 import type { BuilderBudgetOverride, ReviewerBudgetOverride } from './oauth-qualification.js';
 import { present } from './optional-field.js';
-import { profileValid, startReceipt, type WorkerProfile } from './harness/index.js';
+import type { HarnessStart, WorkerProfile } from './harness/types.js';
 
-export type { ReviewerProfile, ClaudeCodeProfile } from './harness/index.js';
+export type { ReviewerProfile, ClaudeCodeProfile } from './harness/types.js';
 /** Optional tool policies are trusted Host inputs, never model/context claims. */
 export type Invocation = {
   context: ToolContext;
@@ -91,9 +91,17 @@ export async function verifyContinuedCopy(sessionsDirectory: string, expected: {
     throw new Error('WORKER_SESSION_INVALID');
 }
 
-/** Critical protected evidence, never admission or proof of group/FD isolation. */
-export async function startWorker(profile: WorkerProfile, records: Awaited<ReturnType<typeof createRecords>>, invocation: Invocation) {
-  if (!profileValid(profile)) throw new Error('WORKER_PROFILE_INVALID');
+/**
+ * Critical protected evidence, never admission or proof of group/FD isolation. `harness`: the Harness module, given by the caller because
+ * the sessions it runs start their worker here.
+ */
+export async function startWorker(
+  profile: WorkerProfile,
+  records: Awaited<ReturnType<typeof createRecords>>,
+  invocation: Invocation,
+  harness: HarnessStart<WorkerProfile>,
+) {
+  if (!harness.profileValid(profile)) throw new Error('WORKER_PROFILE_INVALID');
   for (const path of [profile.directory, profileSessionsDirectory(profile.directory)]) {
     const info = await lstat(path);
     if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || info.mode & 0o077) throw new Error('WORKER_PROFILE_NOT_PRIVATE');
@@ -116,7 +124,7 @@ export async function startWorker(profile: WorkerProfile, records: Awaited<Retur
   const pack = invocation.skillPack ? await loadSkillPack(skillPacks[invocation.skillPack].directory, invocation.skillPack) : undefined;
   if (pack && pack.id !== invocation.skillPack) throw new Error('WORKER_SKILL_PACK_DRIFT');
   const { phaseId, ...context } = invocation.context;
-  const { format, ...harness } = startReceipt(profile);
+  const { format, ...receipt } = harness.startReceipt(profile);
   return records.record(
     { ...context, callId: 'worker-start' },
     {
@@ -124,7 +132,7 @@ export async function startWorker(profile: WorkerProfile, records: Awaited<Retur
       kind: 'worker-start',
       suppliedContext: invocation.context,
       phaseId,
-      ...harness,
+      ...receipt,
       providerId: profile.providerId,
       modelId: profile.modelId,
       profileDirectory: profile.directory,

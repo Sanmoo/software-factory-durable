@@ -24,7 +24,7 @@ import { reviewerRead } from './read.js';
 import { builderWrite } from './write.js';
 import { builderBash } from './bash.js';
 import { builderEdit } from './edit.js';
-import { bootSwapRefusal, startWorker, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
+import { bootSwapRefusal, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import {
   builderHandoff,
@@ -110,17 +110,6 @@ export function catalogModel(runtime: ModelRuntime, profile: ReviewerProfile, oa
 export function sessionModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
   const model = catalogModel(runtime, profile, oauth);
   return oauth ? { ...model, contextWindow: oauthContextWindow } : model;
-}
-
-/** Private SDK component seam; not host activation or process proof. */
-export function createWorkerSession(options: Options) {
-  return {
-    async activate(invocation: Invocation) {
-      const snapshot = { ...invocation, copyOutput: invocation.copyOutput === true };
-      const receipt = await startWorker(options.profile, options.records, snapshot);
-      return executeSession(options, snapshot, receipt);
-    },
-  };
 }
 
 /** Why an interrupted qualified session closed (Host facts, never a model claim). Ticket 48: its own request/tool count. Ticket 57: a model

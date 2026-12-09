@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { reviewerRead } from '../../src/workers/read.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';

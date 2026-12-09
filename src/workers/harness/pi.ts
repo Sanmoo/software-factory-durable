@@ -1,5 +1,6 @@
 import { piProfileId } from '../../contracts/index.js';
-import type { HarnessAdapter, LegacyProfile, ReviewerProfile, SessionUsage, SessionUsageEntry } from './types.js';
+import type { HarnessAdapter } from './adapter.js';
+import type { LegacyProfile, ReviewerProfile, SessionUsage, SessionUsageEntry } from './types.js';
 
 const legacyValid = (profile: LegacyProfile) =>
   !!profile.apiKey &&
@@ -71,5 +72,7 @@ export const piHarness: HarnessAdapter<ReviewerProfile> = {
   },
   startReceipt: () => ({ harness: 'pi', profile: { id: piProfileId }, format: 'pi-session-jsonl-v3' }),
   credentialKind: async profile => ('auth' in profile ? profile.auth : 'api-key'),
+  workerSession: async (options, invocation, receipt) => (await import('../worker-session.js')).executeSession(options, invocation, receipt),
+  triagerSession: async options => (await import('../triager-session.js')).runTriagerSession(options),
   sessionUsage: piSessionUsage,
 };

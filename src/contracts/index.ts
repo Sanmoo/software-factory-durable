@@ -546,7 +546,7 @@ export {
   harnesses,
   harnessOf,
   workerThinkingLevels,
-  type ConfiguredHarness,
+  type ConfiguredModel,
   type Harness,
   type HarnessChoice,
   type HarnessRefusal,

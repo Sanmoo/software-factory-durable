@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { piProfileId } from '../../src/contracts/index.js';
-import { claudeCodeHarness, piHarness, type HarnessAdapter, type HarnessStartReceipt, type SessionUsage, type WithoutDirectory } from '../../src/workers/harness/index.js';
-import { piSessions } from '../../src/workers/harness/sessions.js';
+import { piProfileId, type Harness } from '../../src/contracts/index.js';
+import * as harness from '../../src/workers/harness/index.js';
+import type { HarnessStartReceipt, LaunchProfile, SessionUsage, WorkerProfile } from '../../src/workers/harness/index.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { startWorker, type Invocation } from '../../src/workers/worker-start.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
@@ -16,9 +16,8 @@ import { buildInProcess, reviewInProcess, triageInProcess } from './claude-code-
 import { attemptShell } from './claude-code-triager.fixture.js';
 import { offlineProfile, offlineProvider } from './offline-session.fixture.js';
 
-// The same cases run against each Harness adapter: what each one says of its profiles at the start of a worker.
-type Contract<Profile extends { directory: string }> = {
-  adapter: HarnessAdapter<Profile>;
+// The same cases run through the Harness module against each Harness adapter: what each one says of its profiles at the start of a worker.
+type Contract<Profile extends WorkerProfile> = {
   /** A valid profile, with the credential the test's directory holds. */
   profile(directory: string): Promise<Profile>;
   invalid: ((profile: Profile) => Profile)[];
@@ -30,7 +29,7 @@ type Contract<Profile extends { directory: string }> = {
   usage: { lines: string[]; measured: SessionUsage };
 };
 
-function contract<Profile extends { directory: string }>(name: string, cases: Contract<Profile>) {
+function contract<Profile extends WorkerProfile>(name: Harness, cases: Contract<Profile>) {
   const withProfile = async (t: { after(fn: () => Promise<void>): void }) => {
     const directory = await mkdtemp(join(tmpdir(), 'harness-contract-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -38,30 +37,29 @@ function contract<Profile extends { directory: string }>(name: string, cases: Co
   };
   test(`${name}: a profile of its Harness is valid; one without what that Harness needs is not`, async t => {
     const profile = await withProfile(t);
-    assert.equal(cases.adapter.profileValid(profile), true);
-    for (const refuse of cases.invalid) assert.equal(cases.adapter.profileValid(refuse(profile)), false);
+    assert.equal(harness.profileValid(profile), true);
+    for (const refuse of cases.invalid) assert.equal(harness.profileValid(refuse(profile)), false);
   });
   test(`${name}: the start receipt names the Harness, its runtime profile and the format of the session it preserves`, async t => {
-    assert.deepEqual(cases.adapter.startReceipt(await withProfile(t)), cases.receipt);
+    assert.deepEqual(harness.startReceipt(await withProfile(t)), cases.receipt);
   });
   test(`${name}: the kind of the profile's credential, as the host knows it before the worker starts`, async t => {
     const profile = await withProfile(t);
     const { directory: _, ...launched } = profile;
-    assert.equal(await cases.adapter.credentialKind(launched as WithoutDirectory<Profile>), cases.credential);
+    assert.equal(await harness.credentialKind(launched as LaunchProfile), cases.credential);
     if (cases.unknownCredential) {
       const { directory: __, ...unknown } = cases.unknownCredential(profile);
-      assert.equal(await cases.adapter.credentialKind(unknown as WithoutDirectory<Profile>), null);
+      assert.equal(await harness.credentialKind(unknown as LaunchProfile), null);
     }
   });
   test(`${name}: the usage of a preserved session is measured from its Harness's format, an unreadable line counted as a gap`, () => {
-    assert.deepEqual(cases.adapter.sessionUsage(Buffer.from(cases.usage.lines.join('\n')), 's-1'), cases.usage.measured);
+    assert.deepEqual(harness.sessionUsage(name, Buffer.from(cases.usage.lines.join('\n')), 's-1'), cases.usage.measured);
   });
 }
 
 const tokens = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0 };
 
 contract('pi', {
-  adapter: piHarness,
   profile: async directory => ({
     id: piProfileId,
     directory,
@@ -95,7 +93,6 @@ contract('pi', {
 });
 
 contract('claude-code', {
-  adapter: claudeCodeHarness,
   profile: async directory => {
     const credentialFile = join(directory, 'claude-code.json');
     await writeFile(credentialFile, JSON.stringify({ type: 'api-key', value: `sk-ant-api03-${'a'.repeat(40)}`, createdAt: new Date().toISOString() }));
@@ -133,13 +130,13 @@ process.stdout.write(JSON.stringify(loaded));`;
   return JSON.parse(stdout) as string[];
 }
 
-test('claude-code: its adapter never loads the index of the Pi SDK, which only a session of the Pi Harness loads', async () => {
+test('claude-code: the module and its adapters never load the index of the Pi SDK, which only a session of the Pi Harness loads', async () => {
   const piIndex = import.meta.resolve('#factory-pi');
   assert.ok((await loadedBy('../../src/workers/worker-session.js')).includes(piIndex), 'the probe sees a Pi session load the index');
-  assert.ok(!(await loadedBy('../../src/workers/harness/claude-code.js')).includes(piIndex));
+  assert.ok(!(await loadedBy('../../src/workers/harness/index.js')).includes(piIndex));
 });
 
-// The session of each role, run through the sessions of each Harness: a Builder whose model only answers, a Reviewer whose answer carries no verdict and a
+// The session of each role, run through the module on each Harness: a Builder whose model only answers, a Reviewer whose answer carries no verdict and a
 // Triager that ends without concluding end the same way on both Harnesses.
 type Outcome = Record<string, unknown>;
 type Sessions = {
@@ -172,7 +169,7 @@ const role = (name: ToolContext['role']): ToolContext => ({
   bootRef: 'contract-boot',
   phaseId: 'contract-phase',
 });
-/** A Pi session of the context's role through its adapter, as the worker process runs it: the offline profile, its start synchronized first. */
+/** A Pi session of the context's role through the Harness module, as the worker process runs it: the offline profile, its start synchronized first. */
 async function piSession(t: TestContext, context: ToolContext, policies: Partial<Invocation> = {}) {
   offlineProvider(t, () => ({ text: '' }));
   const f = await nativeOwner(context, { exec: () => assert.fail('no guest call') });
@@ -181,10 +178,10 @@ async function piSession(t: TestContext, context: ToolContext, policies: Partial
   await mkdir(join(profile.directory, 'sessions'), { recursive: true, mode: 0o700 });
   f.records.registerSecret(profile.apiKey);
   const invocation = { ...policies, context, prompt: 'Contract session.', signal: f.authority.signal };
-  const receipt = await startWorker(profile, f.records, invocation);
+  const receipt = await startWorker(profile, f.records, invocation, harness);
   const oauth = { factoryRoot: f.root, acknowledgeSecrets: async () => {}, registerSecret: () => {}, publicInputIsSafe: () => true };
   const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
-  return (await piSessions.workerSession({ profile, records: f.records, sandbox, oauth }, invocation, receipt)) as Outcome;
+  return (await harness.workerSession({ profile, records: f.records, sandbox, oauth }, invocation, receipt)) as Outcome;
 }
 
 sessions('pi', {
@@ -198,7 +195,7 @@ sessions('pi', {
     await mkdir(join(profile.directory, 'sessions'), { recursive: true, mode: 0o700 });
     const host = { requestClone: async () => assert.fail('no clone'), conclude: async () => assert.fail('no verdict') };
     const shell = attemptShell(directory);
-    return piSessions.triagerSession({ profile, prompt: 'Triage the Ticket.', shell, host, signal: new AbortController().signal });
+    return harness.triagerSession({ profile, prompt: 'Triage the Ticket.', shell, host, signal: new AbortController().signal });
   },
 });
 

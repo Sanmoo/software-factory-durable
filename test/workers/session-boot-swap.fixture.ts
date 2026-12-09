@@ -7,7 +7,7 @@ import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { offlineProvider } from './offline-session.fixture.js';
 

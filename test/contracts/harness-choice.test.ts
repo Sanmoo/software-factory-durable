@@ -51,6 +51,7 @@ test('a role on Claude Code runs its configured Anthropic model with its credent
 test('the provider anthropic goes with Claude Code and only with it', () => {
   const mismatch = { status: 'refused', code: 'HARNESS_PROVIDER_MISMATCH', field: 'provider' };
   assert.deepEqual(chooseHarness({ provider: 'anthropic', model: 'claude-any-id' }, pi), mismatch);
+  assert.deepEqual(chooseHarness({ provider: 'anthropic', model: 'claude-any-id', harness: 'pi' }, pi), mismatch);
   assert.deepEqual(chooseHarness({ ...claudeCode, provider: 'openai' }, pi), mismatch);
 });
 

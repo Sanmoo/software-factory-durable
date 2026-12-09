@@ -16,7 +16,7 @@ import {
   defaultWorkerThinkingLevel,
   workerThinkingLevels,
   chooseHarness,
-  type ConfiguredHarness,
+  type ConfiguredModel,
   type Diagnostic,
 } from '../contracts/index.js';
 
@@ -459,7 +459,7 @@ export async function inspectRelease(
 /**
  * Exact configured provider/model of every role against the release's single production worker profile (no fallback).
  */
-export function productionModelChecks(models: Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredHarness>): Diagnostic[] {
+export function productionModelChecks(models: Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredModel>): Diagnostic[] {
   const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
   const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
   return Object.entries(configured).map(([role, model]) => {

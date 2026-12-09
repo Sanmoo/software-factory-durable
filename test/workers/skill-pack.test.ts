@@ -14,7 +14,7 @@ import {
   skillPacks,
   triagerActivationPrompt,
 } from '../../src/workers/skill-pack.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';

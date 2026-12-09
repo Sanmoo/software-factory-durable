@@ -14,7 +14,7 @@ export type Harness = (typeof harnesses)[number];
 export const harnessOf = (harness: Harness | undefined): Harness => harness ?? 'pi';
 
 /** One role's `models` entry, as configured. */
-export type ConfiguredHarness = {
+export type ConfiguredModel = {
   provider: string;
   model: string;
   harness?: Harness | undefined;
@@ -49,7 +49,7 @@ export type HarnessRefusal =
  * The refusals that do not depend on the release, the ones the configuration itself gives: the provider anthropic goes with Claude Code
  * and only with it, a Claude Code model id is a plain name, and a role on Claude Code reads the file `factory login` writes.
  */
-export function harnessConfigurationRefusal(configured: ConfiguredHarness): Exclude<HarnessRefusal, { code: 'WORKER_PROFILE_UNSUPPORTED' }> | null {
+export function harnessConfigurationRefusal(configured: ConfiguredModel): Exclude<HarnessRefusal, { code: 'WORKER_PROFILE_UNSUPPORTED' }> | null {
   const claudeCode = configured.harness === 'claude-code';
   if (claudeCode !== (configured.provider === 'anthropic')) return { code: 'HARNESS_PROVIDER_MISMATCH', field: 'provider' };
   if (!claudeCode) return null;
@@ -63,7 +63,7 @@ export function harnessConfigurationRefusal(configured: ConfiguredHarness): Excl
  * pins. A refused role is never put on another Harness.
  */
 export function chooseHarness<P extends PinnedPi>(
-  configured: ConfiguredHarness,
+  configured: ConfiguredModel,
   pi: P,
 ): { status: 'chosen'; profile: HarnessChoice<P> } | ({ status: 'refused' } & HarnessRefusal) {
   const refusal = harnessConfigurationRefusal(configured);

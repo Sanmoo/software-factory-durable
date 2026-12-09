@@ -6,7 +6,7 @@ import { createRecords } from '../../src/records/index.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import type { Invocation } from '../../src/workers/worker-start.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import type { nativeOwner } from '../sandbox/native-owner.fixture.js';
 
 /** One streamed model turn: tool calls, or the closing text. */

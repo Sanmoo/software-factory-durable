@@ -10,7 +10,7 @@ import { agentProfileDirectory, mcpSourcesSchema, profileSessionsDirectory } fro
 import { activeMcpSources, type McpRegistration } from './mcp-selection.js';
 import type { TriagerHost } from './triager-tools.js';
 import type { ClaudeCodeProfile, ReviewerProfile } from './worker-start.js';
-import { triagerSession } from './harness/sessions.js';
+import { triagerSession } from './harness/index.js';
 
 export type { McpRegistration } from './mcp-selection.js';
 export type { TriagerHost } from './triager-tools.js';
