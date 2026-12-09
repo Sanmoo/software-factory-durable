@@ -9,6 +9,7 @@ import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // v2 ticket 15: `factory cleanup-images`, composed in-process over the in-memory accounts (the CLI itself would run `aws` and the Daytona SDK).
 const configuration = (sandbox: string) => `schemaVersion: 4
@@ -35,7 +36,7 @@ const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 async function installed(t: { after(fn: () => unknown): void }, sandbox: string) {
   const root = await mkdtemp(join(tmpdir(), 'factory-image-cleanup-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, 'config.yaml'), configuration(sandbox), { mode: 0o600 });
+  await writeMigratedConfiguration(root, configuration(sandbox), { mode: 0o600 });
   return root;
 }
 async function captured(run: () => Promise<number>) {

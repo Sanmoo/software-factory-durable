@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { composeProductionAccess } from '../../src/entrypoints/controller/composition.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { openControl, type ControlStatus, type ListView, type ShowView } from '../../src/control/index.js';
 import { manualClock } from '../control/doubles.js';
-import { prepareController } from './controller-configuration.js';
+import { controllerConfiguration, prepareController } from './controller-configuration.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { githubWorld, issue, pull } from './github-world-fixture.js';
 
 // What the owner composes for admission, run by import: `config.yaml` read by `readConfiguration`, the PRODUCTION access composition
@@ -18,9 +19,9 @@ test('the production access admits one durable Work per eligible Ticket across r
   const world = await githubWorld(t, { issues: [issue(1), issue(2), issue(3, { labels: [] })], pulls: [pull(20, { body: 'Fixes #2' })] });
   const root = world.root;
   await prepareController(root);
-  await writeFile(
-    join(root, 'config.yaml'),
-    (await readFile(join(root, 'config.yaml'), 'utf8'))
+  await writeMigratedConfiguration(
+    root,
+    controllerConfiguration
       .replace('credentials/unused.pem', 'credentials/app.pem')
       .replace('repositories: []', 'repositories: [{repository: acme/project, base: main, installationId: 2, workflows: false}]\npollingSeconds: 1')
       .replace('ticketSources: []', 'ticketSources: [{tracker: github, repository: acme/project, discover: true}]'),

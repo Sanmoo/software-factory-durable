@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { prepareController } from './controller-configuration.js';
+import { controllerConfiguration, prepareController } from './controller-configuration.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { githubWorld, issue } from './github-world-fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import type { ControlStatus, ListView, ShowView, WorkView } from '../../src/control/index.js';
@@ -63,9 +64,9 @@ test(
     });
     const root = world.root;
     await prepareController(root);
-    await writeFile(
-      join(root, 'config.yaml'),
-      (await readFile(join(root, 'config.yaml'), 'utf8'))
+    await writeMigratedConfiguration(
+      root,
+      controllerConfiguration
         .replace('credentials/unused.pem', 'credentials/app.pem')
         .replace(
           'repositories: []',

@@ -317,13 +317,13 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       configuration.configuration.valid && modelsOk,
       configuration.configuration.valid
         ? modelsOk
-          ? 'config.yaml is valid for the target release and names its worker profile for every role.'
+          ? 'config.yaml and factory.yaml are valid for the target release and name its worker profile for every role.'
           : `Worker profile unsupported: ${models
               .filter(item => item.status !== 'ok')
               .map(item => item.id)
               .join(', ')}.`
-        : `config.yaml is invalid for the target release: ${configuration.configuration.errors.map(error => `${error.code} ${error.path}${'message' in error ? ` (${error.message})` : ''}`).join('; ')}.`,
-      'Fix config.yaml explicitly before upgrading; the upgrade never edits configuration.',
+        : `config.yaml or factory.yaml is invalid for the target release: ${configuration.configuration.errors.map(error => `${error.code} ${'file' in error ? `${error.file} ` : ''}${error.path}${'message' in error ? ` (${error.message})` : ''}`).join('; ')}.`,
+      'Fix config.yaml or factory.yaml explicitly before upgrading; the upgrade never edits configuration.',
     ),
   );
   // Storage backend/schema, documents, registry, pause and stop evidence.

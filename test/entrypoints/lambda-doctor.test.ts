@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // v2 ticket 02: `factory doctor` of a Lambda installation, composed in-process over the in-memory account (the CLI itself would run `aws`).
 const lambda = (concurrency = 1) => `{adapter: lambda, concurrency: ${concurrency}, schemaVersion: 1, awsProfile: factory, installation: acme}`;
@@ -27,9 +28,9 @@ ticketSources:
 async function diagnose(t: { after(fn: () => unknown): void }, yaml: string, fake = lambdaAccountFake(), hostTools: readonly string[] = ['ssh', 'websocat']) {
   const root = await mkdtemp(join(tmpdir(), 'factory-lambda-doctor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, 'config.yaml'), yaml, { mode: 0o600 });
+  await writeMigratedConfiguration(root, yaml, { mode: 0o600 });
   const report = await doctor(root, { lambdaService: fake.service, hostTool: async executable => hostTools.includes(executable) });
-  assert.deepEqual(await readdir(root), ['config.yaml'], 'doctor writes nothing: no AWS credential or cache enters the installation');
+  assert.deepEqual(await readdir(root), ['config.yaml', 'factory.yaml'], 'doctor writes nothing: no AWS credential or cache enters the installation');
   return { report, fake, check: (id: string) => report.checks.find(item => item.id === id) };
 }
 

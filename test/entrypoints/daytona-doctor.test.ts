@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // `factory doctor` of an installation with a Daytona entry, composed in-process over the in-memory Daytona organization and AWS account.
 const lambda = '{adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory, installation: acme}';
@@ -29,7 +30,7 @@ ticketSources:
 async function diagnose(t: { after(fn: () => unknown): void }, yaml: string, { key = true, hostTools = ['ssh', 'websocat'] } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-daytona-doctor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, 'config.yaml'), yaml, { mode: 0o600 });
+  await writeMigratedConfiguration(root, yaml, { mode: 0o600 });
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   if (key) await writeFile(join(root, 'credentials', 'daytona-api-key'), 'dtn_' + 'test-key', { mode: 0o600 });
   const fake = daytonaAccountFake();

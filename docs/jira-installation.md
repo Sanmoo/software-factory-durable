@@ -29,13 +29,16 @@ chmod 600 /caminho/privado/factory/credentials/jira-token
 O token é lido pelo controlador a cada requisição Jira (trocar o conteúdo do arquivo troca o token, sem
 reinício). Ele vai apenas no cabeçalho de autenticação para a origem configurada: não entra em
 prompts, no agente, em observações, Records, comentários, logs, `status` ou `doctor`. Valores com
-formato de token (`ATATT…`) dentro do `config.yaml` fazem a configuração inteira ser recusada.
+formato de token (`ATATT…`) dentro do `config.yaml` ou do `factory.yaml` fazem a configuração inteira ser recusada.
 
-## 2. Configurar a fonte (`config.yaml`)
+## 2. Configurar a fonte (`factory.yaml`)
+
+A fonte fica na Factory definition, o `factory.yaml` da [instalação local](local-installation.md#configyaml). O
+`tokenFile` precisa existir na instalação: sem ele, a definição é recusada com `CREDENTIAL_FILE_MISSING`.
 
 ```yaml
-schemaVersion: 4
-# ... models, githubApp, sandbox como na instalação local ...
+schemaVersion: 1
+# ... models como na instalação local ...
 repositories:
   - { repository: equipe/payments-api, base: main, installationId: 456, workflows: false }
   - { repository: equipe/checkout-web, base: main, installationId: 456, workflows: false }

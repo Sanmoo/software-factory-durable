@@ -16,6 +16,7 @@ import { anthropicApi } from '../workers/anthropic-api.fixture.js';
 import { modelId } from '../workers/claude-code-guest.fixture.js';
 import { builderGh, githubWorld, issue } from './github-world-fixture.js';
 import { jiraHttpServer, jiraHttpWorld, jiraOrigin, type HttpCard } from './jira-http-world.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // The journey of one Ticket from `needs-triage` to its admitted Work, one case per origin, with
 // the Control restarted between the publication of the Verdict and the discovery of the admission label.
@@ -83,7 +84,7 @@ const sha = 'd'.repeat(40);
 type World = Awaited<ReturnType<typeof triageWorld>>;
 
 async function effectiveOf(root: string, yaml: string) {
-  await writeFile(join(root, 'config.yaml'), yaml);
+  await writeMigratedConfiguration(root, yaml);
   const { configuration } = await readConfiguration(root, { triageHost: async () => [] });
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) throw new Error('unreachable');
@@ -329,6 +330,8 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await writeFile(join(root, 'credentials', 'jira-token'), 'synthetic-jira-token\n', { mode: 0o600 });
+  // The installation holds the credential file the Factory definition cites; the Triager reads its own copy under its root.
+  await writeFile(join(root, 'credentials', 'claude-code.json'), '{}\n', { mode: 0o600 });
   const effective = await effectiveOf(root, jiraYaml);
   // The Card as a person left it: no component, `needs-triage` applied by a person (its changelog says so), one comment.
   const card: HttpCard = { id: '81042', key: 'PAG-42', projectId: '10010', labels: [], components: [], summary: 'Total errado no carrinho' };

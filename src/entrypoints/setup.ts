@@ -62,15 +62,21 @@ export async function setup(root: string): Promise<{ root: string; created: stri
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error(`Unsafe installation path: ${name}`);
     }
   }
+  return { root: canonicalRoot, created: [...created, ...(await createFiles(canonicalRoot))] };
+}
+
+/** Writes each initial file the installation lacks, never replacing one; the names of the files written. */
+async function createFiles(root: string): Promise<string[]> {
+  const created: string[] = [];
   for (const [name, text] of Object.entries(files)) {
     try {
-      await writeFile(join(canonicalRoot, name), text, { flag: 'wx', mode: 0o600 });
+      await writeFile(join(root, name), text, { flag: 'wx', mode: 0o600 });
       created.push(name);
     } catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
     }
   }
-  return { root: canonicalRoot, created };
+  return created;
 }
 
 /**

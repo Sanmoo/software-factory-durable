@@ -7,6 +7,7 @@ import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import type { UpgradeContext } from '../../src/entrypoints/controller/upgrade.js';
 import { controlStorageCompatibility } from '../../src/contracts/index.js';
 import { configurationSchemaVersion } from '../../src/entrypoints/configuration.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // I-local fixture (ticket 33): an installation root with SMALL synthetic release trees whose manifests are real (recognized by the real
 // verifyReleaseTree) and real launchers pinned by them. The trees carry no
@@ -92,7 +93,7 @@ export async function installation(
 ) {
   const root = await mkdtemp(join(tmpdir(), 'factory-upgrade-'));
   for (const name of ['releases', 'credentials', 'data', 'environments', 'run']) await mkdir(join(root, name), { mode: 0o700 });
-  await writeFile(join(root, 'config.yaml'), options.configuration ?? configuration, { mode: 0o600 });
+  await writeMigratedConfiguration(root, options.configuration ?? configuration, { mode: 0o600 });
   const storage = options.previousStorage === true ? storageDeclarations.current : (options.previousStorage ?? false);
   const previous = await fakeRelease(root, 'mvp-32.1', {
     storage,

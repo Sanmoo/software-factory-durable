@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { readDashboardPassword } from '../../src/entrypoints/dashboard-configuration.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // The optional `dashboard` block of config.yaml: where the Painel listens and whether it asks for a password.
 const current = (rest = '') => `schemaVersion: 4
@@ -27,7 +28,7 @@ async function installation(yaml: string) {
   const root = await mkdtemp(join(tmpdir(), 'factory-dashboard-'));
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
-  await writeFile(join(root, 'config.yaml'), yaml, { mode: 0o600 });
+  await writeMigratedConfiguration(root, yaml, { mode: 0o600 });
   return root;
 }
 async function read(yaml: string) {
@@ -113,7 +114,7 @@ test('the Painel password is read without its final line break and never reaches
   try {
     await writeFile(join(root, 'credentials', 'dashboard-password'), 'synthetic-dashboard-secret\n', { mode: 0o600 });
     assert.deepEqual(await readDashboardPassword(root, 'credentials/dashboard-password'), { status: 'ok', password: 'synthetic-dashboard-secret' });
-    await writeFile(join(root, 'config.yaml'), current(`dashboard:\n${auth}`), { mode: 0o600 });
+    await writeMigratedConfiguration(root, current(`dashboard:\n${auth}`), { mode: 0o600 });
     assert.doesNotMatch(JSON.stringify(await doctor(root, { triageHost: async () => [] })), /synthetic-dashboard-secret/);
   } finally {
     await rm(root, { recursive: true, force: true });

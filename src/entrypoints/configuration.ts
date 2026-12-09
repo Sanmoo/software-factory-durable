@@ -13,12 +13,7 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import {
-  configurationDocument,
-  parseFactoryDefinition,
-  parseInstallationConfiguration,
-  type FactoryDefinition,
-} from './configuration-schema.js';
+import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration, type FactoryDefinition } from './configuration-schema.js';
 
 export {
   configurationSchemaVersion,
@@ -121,7 +116,9 @@ const citedCredentialFiles = (definition: FactoryDefinition): [path: string, fil
   ...Object.entries(definition.models).flatMap(([role, model]): [string, string][] =>
     model.credentialFile ? [[`models.${role}.credentialFile`, model.credentialFile]] : [],
   ),
-  ...definition.ticketSources.flatMap((source, index): [string, string][] => (source.tracker === 'jira' ? [[`ticketSources.${index}.tokenFile`, source.tokenFile]] : [])),
+  ...definition.ticketSources.flatMap((source, index): [string, string][] =>
+    source.tracker === 'jira' ? [[`ticketSources.${index}.tokenFile`, source.tokenFile]] : [],
+  ),
   ...definition.mcpServers.flatMap((server, index): [string, string][] => (server.tokenFile ? [[`mcpServers.${index}.tokenFile`, server.tokenFile]] : [])),
 ];
 
@@ -141,6 +138,14 @@ export async function validateFactoryDefinition(root: string, input: unknown) {
     ),
   );
   return missing.flat().length ? { valid: false as const, errors: missing.flat() } : parsed;
+}
+
+/** The installation's factory.yaml, validated: the Factory definition, or its errors, each naming the file. */
+async function readFactoryDefinition(root: string) {
+  const read = await readDocument(join(root, 'factory.yaml'));
+  if (!read) return { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] };
+  const definition = await validateFactoryDefinition(root, read.document);
+  return definition.valid ? definition : { valid: false as const, errors: definition.errors.map(error => ({ file: 'factory.yaml', ...error })) };
 }
 
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
@@ -175,16 +180,11 @@ export async function readConfiguration(
   }
   const input = read.document;
   const parsed = parseInstallationConfiguration(input);
-  const definitionRead = await readDocument(join(root, 'factory.yaml'));
-  const definition = definitionRead ? await validateFactoryDefinition(root, definitionRead.document) : undefined;
-  const definitionErrors = !definition
-    ? [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }]
-    : definition.valid
-      ? []
-      : definition.errors.map(error => ({ file: 'factory.yaml', ...error }));
+  const definition = await readFactoryDefinition(root);
   const selection = selectSandboxAdapters(input);
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
-  if (!parsed.valid || !definition?.valid || selection.status !== 'selected' || errors.length > 0) {
+  if (!parsed.valid || !definition.valid || selection.status !== 'selected' || errors.length > 0) {
+    const definitionErrors = definition.valid ? [] : definition.errors;
     return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors] } };
   }
   const effective = { ...parsed.effective, ...definition.effective };

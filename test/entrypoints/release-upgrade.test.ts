@@ -9,6 +9,7 @@ import { questionId, storageWithPendingQuestion, writeFormatOne } from '../contr
 import { id, releaseBuild } from './release-fixture.js';
 import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // I-local: the REAL release builder output (emitted JS, manifest declaring storage format 8) extracted NEXT TO a
 // release on storage format 1 selected by its pinned launcher (a synthetic tree with a real manifest that still pins guest assets; it carries no code).
@@ -60,7 +61,7 @@ test('built release: extracted next to the previous one, explicit migration, swi
   const root = await installationRoot(t, 'root');
   const previous = await fakeRelease(root, 'mvp-32.1', { storage: false, skillPack: 'factory-skills-v4', legacyFiles: true });
   await writeFile(join(root, 'factory'), previous.launcher, { mode: 0o755 });
-  await writeFile(join(root, 'config.yaml'), configuration, { mode: 0o600 });
+  await writeMigratedConfiguration(root, configuration, { mode: 0o600 });
   await writeFile(join(root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });
   const source = join(work, 'source.sqlite');
   await storageWithPendingQuestion(source);

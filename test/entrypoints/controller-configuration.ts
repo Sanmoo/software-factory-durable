@@ -1,13 +1,8 @@
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { setup } from '../../src/entrypoints/setup.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
 
-/** Complete synthetic configuration; no repositories, credentials, models or sandbox are used by these tests. */
-export async function prepareController(root: string): Promise<void> {
-  await setup(root);
-  await writeFile(
-    join(root, 'config.yaml'),
-    `schemaVersion: 4
+/** Complete synthetic configuration, as a schema 4 document; no repositories, credentials, models or sandbox are used by these tests. */
+export const controllerConfiguration = `schemaVersion: 4
 models:
   builder: {provider: synthetic, model: unused}
   standards: {provider: synthetic, model: unused}
@@ -18,7 +13,10 @@ sandboxes:
   - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
 repositories: []
 ticketSources: []
-`,
-    { mode: 0o600 },
-  );
+`;
+
+/** A set-up installation holding `controllerConfiguration`, migrated into config.yaml and factory.yaml. */
+export async function prepareController(root: string): Promise<void> {
+  await setup(root);
+  await writeMigratedConfiguration(root, controllerConfiguration, { mode: 0o600 });
 }

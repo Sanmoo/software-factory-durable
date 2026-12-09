@@ -96,7 +96,7 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   );
   assert.ok(metadata.skillPacks.every((pack: { licenses: unknown[]; credits: string }) => pack.licenses.length > 0 && pack.credits));
   assert.equal(metadata.protocol.version, 1);
-  assert.deepEqual(metadata.formats.configuration, [4], 'the only config.yaml schema the release reads');
+  assert.deepEqual(metadata.formats.configuration, [5], 'the only config.yaml schema the release reads');
   assert.equal(metadata.runtime.lockfileSha256, sha(await readFile('package-lock.json')));
   assert.ok(metadata.runtime.packages.length > 100);
   assert.ok(metadata.runtime.packages.every((item: { integrity: string | null; license: string | null }) => item.integrity && item.license));
@@ -179,7 +179,8 @@ test('a release without a manifest fails closed before storage and independent o
   // Even with private paths prepared and a complete configuration, the controller refuses the release before storage.
   const prepared = spawnSync(join(manifestless, 'factory'), ['setup', '--json'], { encoding: 'utf8' });
   assert.match(prepared.stdout, /RELEASE_MANIFEST_MISSING/);
-  await writeFile(join(manifestless, 'config.yaml'), configuration(await readFile(join(manifestless, 'config.yaml'), 'utf8')));
+  for (const name of ['config.yaml', 'factory.yaml'])
+    await writeFile(join(manifestless, name), configuration(await readFile(join(manifestless, name), 'utf8')));
   const refused = spawnSync(join(manifestless, 'factory'), ['run'], { encoding: 'utf8' });
   assert.equal(refused.status, 2, refused.stderr);
   assert.match(refused.stderr, /"code":"RELEASE_INVALID".*RELEASE_MANIFEST_MISSING/);
