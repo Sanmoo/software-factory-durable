@@ -104,6 +104,7 @@ import { createReviewRound } from './review-round.js';
 import { updateTarget } from '../rules/repair.js';
 import { deliveredBaseOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
 import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
+import { codeOf } from '../rules/effect-failures.js';
 
 /** Jira ticket 04 -> 08 seam: own-PR correlation of a Jira Work (by publication marker and branch) arrives with ticket 08. */
 /** What a Work's PR description must refer to: `Closes #N` for a GitHub issue, the readable Card reference for a Jira Card (ticket 08). */
@@ -153,26 +154,25 @@ async function channelReportOf(
     () => ({ report: null, unread: 'CHANNEL_REPORT_UNREADABLE' }),
   );
 }
-export const codeOf = (error: unknown, fallback: string) => (error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback);
 // Executions whose grants are held in THIS process's memory: boot reconciliation of another run/Control in-process never relabels them.
 const liveExecutions = new Set<string>();
 export const isLiveCredentialExecution = (executionId: string) => liveExecutions.has(executionId);
 /** Executions measured by THIS process (credentials and duration evidence of another process are reconciled at boot, never these). */
 export const isLiveExecution = isLiveCredentialExecution;
-/** How the dispatcher follows ONE Execution running in THIS process (spec #667). Its result is recorded in the store, never returned here. */
+/** How the dispatcher follows ONE Execution running in THIS process. Its result is recorded in the store, never returned here. */
 export type ExecutionHandle = {
   readonly executionId: string;
   /** Ends when the Execution ends. */
   readonly done: Promise<void>;
-  /** Ticket 17/25: interrupts the activity scope; the first reason is kept. `not-running` once the Execution ended. */
+  /** Interrupts the activity scope; the first reason is kept. `not-running` once the Execution ended. */
   interrupt(reason: 'delivered' | 'cancelled'): 'interrupted' | 'not-running';
-  /** Tickets 10/25: withdraws the credentials (worker notified, revocation attempted); `not-active` before issuance or once ended. */
+  /** Withdraws the credentials (worker notified, revocation attempted); `not-active` before issuance or once ended. */
   withdraw(reason: Extract<CredentialWithdrawal, 'external-wait' | 'cancelled'>): Promise<'withdrawn' | 'not-active'>;
   /** Live monotonic duration since the start commit, or null before it or once ended. */
   elapsed(): number | null;
 };
 /**
- * The in-memory state of ONE Execution running in THIS process (spec #667): never persisted, since a restarted Control ceases the
+ * The in-memory state of ONE Execution running in THIS process: never persisted, since a restarted Control ceases the
  * interrupted Execution and settles it from durable evidence instead of adopting it.
  */
 type ExecutionState = {
@@ -183,15 +183,15 @@ type ExecutionState = {
   lifecycle: ReturnType<typeof credentialLifecycle> | undefined;
   /**
    * Set only once the Host actually activated the Builder: before that no worker request exists, so a failure or an owner stop
-   * is a PROVEN non-start (AC2: no consumption) and never an uncertain outcome.
+   * is a PROVEN non-start (no consumption) and never an uncertain outcome.
    */
   activated: boolean;
-  /** Ticket 26: whether Sandbox.start was ever requested by this Execution (before it, no boot of it can exist). */
+  /** Whether Sandbox.start was ever requested by this Execution (before it, no boot of it can exist). */
   startRequested: boolean;
   /**
-   * Ticket 17: why the activity scope was interrupted — the timeout (default) or a confirmed delivery (merge observed meanwhile).
-   * Ticket 25: `cancelled` — the operator cancelled the Work (its credentials were withdrawn first). The first reason is kept.
-   * v2 ticket 10 (V2-15): `environment-ended` — the sandbox confirmed that the environment of the own boot ended on its own.
+   * Why the activity scope was interrupted — the timeout (default) or a confirmed delivery (merge observed meanwhile);
+   * `cancelled` — the operator cancelled the Work (its credentials were withdrawn first); `environment-ended` — the sandbox confirmed
+   * that the environment of the own boot ended on its own. The first reason is kept.
    */
   interruption: ExecutionInterruption;
   environmentWatch: AbortController;
@@ -201,12 +201,12 @@ type ExecutionState = {
   startMono: number | null;
   timer: Promise<void> | undefined;
   /**
-   * The review loop of this Execution: an interruption/stop waits for it to settle (ticket 28: a retry that was never launched releases
+   * The review loop of this Execution: an interruption/stop waits for it to settle (a reviewer retry that was never launched releases
    * its reservation) before the end is recorded.
    */
   reviewTask: Promise<boolean> | undefined;
   endCode: string | null;
-  /** Operator decision 7: the refusals that end this Execution's boot as a loss, with the diagnostic of the last one. */
+  /** The refusals that end this Execution's boot as a loss, with the diagnostic of the last one. */
   gateLoss: { occasion: PreservationOccasion; refusal: GateRefusal; refusals: number } | null;
   /**
    * Set when this Execution failed because its tool channel could not be recovered with the environment alive. The environment is not
@@ -281,7 +281,7 @@ const visualEvidencePolicy = (on: boolean, workId: string) => (on ? { visualEvid
 export const observedBranch = (observation: DiscoveryObservation) =>
   observation.kind === 'observed' ? observation.branch : { state: 'unknown' as const, code: observation.code };
 
-/** The dispatcher's dependencies and the owner-stop seam the conductor of an Execution runs on (spec #667). */
+/** The dispatcher's dependencies and the owner-stop seam the conductor of an Execution runs on. */
 export type ConductorDependencies = {
   session: Session;
   access: AccessDependencies;
@@ -290,14 +290,14 @@ export type ConductorDependencies = {
   paused(): Promise<boolean>;
   questionRecorded?(): void;
   controllerRunId?: string;
-  /** Live duration/timeout clock (spec §5.7): local monotonic. */
+  /** Live duration/timeout clock: local monotonic. */
   clock: PollingClock;
   /** The owner stop: no new effect starts after it. */
   stopping: { readonly signal: AbortSignal };
   checkStop(): void;
   untilStopped<T>(promise: Promise<T>): Promise<T>;
   observe(work_id: string | null, outcome: string, reasons?: string[]): void;
-  /** Ticket 26: an administrative stop whose cessation could not be confirmed (the owner stop is then uncertain, never clean). */
+  /** An administrative stop whose cessation could not be confirmed (the owner stop is then uncertain, never clean). */
   countUncertainStop(): void;
   revalidateAuthorization(work: WorkRecord): Promise<{ ok: true; observedAt: string } | { ok: false; reasons: string[] }>;
   freshEvaluation(work: WorkRecord): Promise<{ attemptId: string; evaluation: DependencyEvaluation }>;
@@ -312,7 +312,7 @@ export type ConductorDependencies = {
 };
 
 /**
- * The conductor of an Execution, out of the dispatcher (#717): it owns the Execution's in-memory state, applies its effects and composes
+ * The conductor of an Execution: it owns the Execution's in-memory state, applies its effects and composes
  * the credential, the boot, the preservation gate, the phase machine, the review round and the activation plan. The dispatcher keeps the
  * pass, the admission, the Slots and the supervision, and follows each running Execution by the handle `conduct` returns.
  */

@@ -62,7 +62,7 @@ const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
   plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
 
 /**
- * The review round of an Execution, out of the dispatcher (#711): it depends only on the dispatcher's dependencies, the store and the
+ * The review round of an Execution: it depends only on the dispatcher's dependencies, the store and the
  * owner stop, never on the dispatcher's maps of running Executions.
  */
 export function createReviewRound(deps: {

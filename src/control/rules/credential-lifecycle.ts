@@ -1,12 +1,12 @@
 import type { BuilderGrant, RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionPorts } from '../types.js';
+import { codeOf, quietly } from './effect-failures.js';
 
 // The credential lifecycle of ONE active Execution: its initial issuance, the renewals before expiry, the withdrawal that revokes every
 // known grant once, and the stop of renewal. Everything that touches the world is an injected function; no I/O, clock or timer of its own.
 
 /** The largest delay a timer accepts. */
 const maxTimer = 2147483647;
-const codeOf = (error: unknown, fallback: string) => (error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback);
 /** A known grant: the initial one or the renewal of that sequence. */
 type GrantRef = 'initial' | number;
 type RenewalUpdate = Partial<CredentialGrantRecord & { delivery: 'delivered' | 'failed' | 'not-delivered' }>;
@@ -34,13 +34,12 @@ export type CredentialEffects = {
 };
 
 /**
- * Credential lifecycle of ONE active Execution (spec §8/§8.1, ticket 20), held in the memory of its execution task only. Renewal is a NEW
+ * Credential lifecycle of ONE active Execution, held in the memory of its execution task only. Renewal is a NEW
  * `issue` after the durable revalidation commit, delivered to the worker before expires_at (`marginMs` before it); the wait for it is a
  * deadline inside the Execution's existing task (no scheduler/broker). Withdrawal stops new deliveries/renewals and makes ONE revocation
  * attempt per known grant; outcomes are recorded distinctly and never claim cessation. `stopping`: the owner stop of the Execution.
  */
 export function credentialLifecycle({ effects, marginMs, stopping }: { effects: CredentialEffects; marginMs: number; stopping: AbortSignal }) {
-  const quietly = (recorded: Promise<unknown>) => recorded.catch(() => {});
   const known: { ref: GrantRef; grant: BuilderGrant; revoked: boolean }[] = [];
   const withdrawn = new AbortController();
   let current: BuilderGrant | undefined;
@@ -138,7 +137,7 @@ export function credentialLifecycle({ effects, marginMs, stopping }: { effects: 
     get withdrawn() {
       return withdrawn.signal.aborted;
     },
-    /** v2 ticket 06: the grant in force (the same-boot publication activation is launched with it; never after a withdrawal). */
+    /** The grant in force (the same-boot publication activation is launched with it; never after a withdrawal). */
     get current() {
       return withdrawn.signal.aborted ? undefined : current;
     },

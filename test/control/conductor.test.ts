@@ -15,7 +15,7 @@ import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './double
 import { executionClock } from './budget-doubles.js';
 import { app, checkpointCommit, executionDoubles, pushWip, type GuestWorkspace, type Script } from './publication-doubles.js';
 
-// Spec #667, seam 2: the conductor of ONE Execution called directly, without the Control. Real Pi Durable store in a temporary directory;
+// The conductor of ONE Execution called directly, without the Control. Real Pi Durable store in a temporary directory;
 // doubled: GitHub, the Sandbox and the Workers (`publication-doubles.ts`), and the Execution's monotonic clock (never slept).
 const main = 'b'.repeat(40);
 

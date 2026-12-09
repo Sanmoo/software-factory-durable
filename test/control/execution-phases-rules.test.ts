@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { advance, phaseCode, type ExecutionPhase } from '../../src/control/rules/execution-phases.js';
 
 // The phase machine of one Execution through its interface: from the current phase and an event, the named transition, the next phase
-// and the next action. Every expected step is written out from the spec #667 transitions, never computed the way the module does.
+// and the next action. Every expected step is written out by hand, never computed the way the module does.
 
 const phases: ExecutionPhase[] = ['prepare', 'start', 'revalidate', 'credential', 'activate', 'started', 'review', 'swap', 'publish', 'completed', 'stop'];
 const refused = { message: 'PHASE_TRANSITION_REFUSED' };

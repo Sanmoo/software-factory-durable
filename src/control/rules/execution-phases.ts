@@ -1,4 +1,4 @@
-// The phase machine of ONE Execution (spec #667): from the current phase and an event, the named transition, the next phase and the next
+// The phase machine of ONE Execution: from the current phase and an event, the named transition, the next phase and the next
 // action. Every phase change of the Execution goes through it; it holds no state, does no I/O and reads no clock.
 
 /** The phases of an Execution. Their names are recorded: a failure in a phase is held as `<PHASE>_<code>` and an owner stop observes it. */
