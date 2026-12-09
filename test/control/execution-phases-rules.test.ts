@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { advance, phaseCode, type ExecutionPhase } from '../../src/control/rules/execution-phases.js';
+
+// The phase machine of one Execution through its interface: from the current phase and an event, the named transition, the next phase
+// and the next action. Every expected step is written out from the spec #667 transitions, never computed the way the module does.
+
+const phases: ExecutionPhase[] = ['prepare', 'start', 'revalidate', 'credential', 'activate', 'started', 'review', 'swap', 'publish', 'completed', 'stop'];
+const refused = { message: 'PHASE_TRANSITION_REFUSED' };
+
+test('a prepared Execution boots: the phase goes from prepare to start', () => {
+  assert.deepEqual(advance('prepare', { kind: 'prepared' }), { transition: 'boot', phase: 'start', action: 'start-boot' });
+});
+
+test('a booted Execution revalidates its activation, then issues its credential', () => {
+  assert.deepEqual(advance('start', { kind: 'booted' }), { transition: 'revalidate', phase: 'revalidate', action: 'revalidate-activation' });
+  assert.deepEqual(advance('revalidate', { kind: 'revalidated' }), {
+    transition: 'issue-credential',
+    phase: 'credential',
+    action: 'issue-credential',
+  });
+});
+
+test('a confirmed credential opens a new session unless the activation resumes the preserved one (ADR-0016)', () => {
+  assert.deepEqual(advance('credential', { kind: 'credential-confirmed', resume: false }), {
+    transition: 'open-session',
+    phase: 'activate',
+    action: 'launch-new-session',
+  });
+  assert.deepEqual(advance('credential', { kind: 'credential-confirmed', resume: true }), {
+    transition: 'resume-preserved-session',
+    phase: 'activate',
+    action: 'launch-preserved-session',
+  });
+});
+
+test('a preserved session the Workers refuse falls back to a new session in the same activation', () => {
+  assert.deepEqual(advance('activate', { kind: 'session-refused' }), {
+    transition: 'fall-back-to-new-session',
+    phase: 'activate',
+    action: 'launch-new-session',
+  });
+});
+
+test('an activated Builder waits for the start receipt, then works with or without review rounds', () => {
+  assert.deepEqual(advance('activate', { kind: 'activated' }), { transition: 'await-start', phase: 'started', action: 'confirm-start' });
+  assert.deepEqual(advance('started', { kind: 'working', review: true }), { transition: 'open-review', phase: 'review', action: 'review-handoffs' });
+  assert.deepEqual(advance('started', { kind: 'working', review: false }), {
+    transition: 'await-completion',
+    phase: 'completed',
+    action: 'await-completion',
+  });
+  assert.deepEqual(advance('review', { kind: 'reviewed' }), { transition: 'end-review', phase: 'completed', action: 'await-completion' });
+});
+
+test('a planned boot swap goes back to a new activation of the same session', () => {
+  assert.deepEqual(advance('completed', { kind: 'boot-swap' }), { transition: 'swap-boot', phase: 'swap', action: 'swap-boot' });
+  assert.deepEqual(advance('swap', { kind: 'working', review: true }), {
+    transition: 'reactivate-after-swap',
+    phase: 'review',
+    action: 'review-handoffs',
+  });
+  assert.deepEqual(advance('swap', { kind: 'working', review: false }), {
+    transition: 'reactivate-after-swap',
+    phase: 'completed',
+    action: 'await-completion',
+  });
+});
+
+test('a completed Execution publishes in its boot, then ends by stopping the boot', () => {
+  assert.deepEqual(advance('completed', { kind: 'publishing' }), { transition: 'publish-in-boot', phase: 'publish', action: 'publish-in-boot' });
+  assert.deepEqual(advance('publish', { kind: 'published' }), { transition: 'end-publication', phase: 'completed', action: 'end-execution' });
+  assert.deepEqual(advance('completed', { kind: 'ended' }), { transition: 'stop', phase: 'stop', action: 'stop-boot' });
+});
+
+test('an owner stop during a boot swap is an administrative stop that keeps the swap phase', () => {
+  assert.deepEqual(advance('swap', { kind: 'owner-stop', activated: true }), {
+    transition: 'administrative-stop',
+    phase: 'swap',
+    action: 'administrative-stop',
+  });
+});
+
+test('an owner stop during the boot, before any activation, stops without consumption and keeps the start phase', () => {
+  assert.deepEqual(advance('start', { kind: 'owner-stop', activated: false }), {
+    transition: 'stop-before-activation',
+    phase: 'start',
+    action: 'stop-before-activation',
+  });
+});
+
+test('an owner stop at the activation phase is administrative even before the Host confirmed the activation', () => {
+  assert.deepEqual(advance('activate', { kind: 'owner-stop', activated: false }), {
+    transition: 'administrative-stop',
+    phase: 'activate',
+    action: 'administrative-stop',
+  });
+});
+
+test('an owner stop after the start and before the review checks the workspace for a Checkpoint before stopping', () => {
+  assert.deepEqual(advance('started', { kind: 'owner-stop', activated: true }), {
+    transition: 'administrative-stop',
+    phase: 'started',
+    action: 'administrative-stop',
+  });
+});
+
+test('the timeout during the preservation gate ends the Execution by timeout and keeps the completed phase', () => {
+  assert.deepEqual(advance('completed', { kind: 'interrupted', by: 'timeout' }), { transition: 'timeout', phase: 'completed', action: 'end-by-timeout' });
+});
+
+test('a cancellation, a confirmed delivery and an ended environment each end the Execution in the phase it was in', () => {
+  assert.deepEqual(advance('review', { kind: 'interrupted', by: 'cancelled' }), { transition: 'cancel', phase: 'review', action: 'end-cancelled' });
+  assert.deepEqual(advance('started', { kind: 'interrupted', by: 'delivered' }), { transition: 'deliver', phase: 'started', action: 'end-delivered' });
+  assert.deepEqual(advance('swap', { kind: 'interrupted', by: 'environment-ended' }), {
+    transition: 'environment-end',
+    phase: 'swap',
+    action: 'end-environment-ended',
+  });
+});
+
+test('every phase accepts an owner stop and an interruption', () => {
+  for (const phase of phases) {
+    assert.equal(advance(phase, { kind: 'owner-stop', activated: true }).phase, phase);
+    assert.equal(advance(phase, { kind: 'interrupted', by: 'timeout' }).phase, phase);
+  }
+});
+
+test('an event the current phase does not accept is refused', () => {
+  assert.throws(() => advance('start', { kind: 'prepared' }), refused);
+  assert.throws(() => advance('prepare', { kind: 'booted' }), refused);
+  assert.throws(() => advance('start', { kind: 'revalidated' }), refused);
+  assert.throws(() => advance('revalidate', { kind: 'credential-confirmed', resume: false }), refused);
+  assert.throws(() => advance('revalidate', { kind: 'credential-confirmed', resume: true }), refused);
+  assert.throws(() => advance('credential', { kind: 'session-refused' }), refused);
+  assert.throws(() => advance('credential', { kind: 'activated' }), refused);
+  assert.throws(() => advance('activate', { kind: 'working', review: true }), refused);
+  assert.throws(() => advance('review', { kind: 'working', review: false }), refused);
+  assert.throws(() => advance('started', { kind: 'reviewed' }), refused);
+  assert.throws(() => advance('review', { kind: 'boot-swap' }), refused);
+  assert.throws(() => advance('review', { kind: 'publishing' }), refused);
+  assert.throws(() => advance('completed', { kind: 'published' }), refused);
+  assert.throws(() => advance('publish', { kind: 'ended' }), refused);
+});
+
+test('a failure is held under the name of the phase it happened in', () => {
+  assert.equal(phaseCode('prepare', 'SANDBOX_REFUSED'), 'PREPARE_SANDBOX_REFUSED');
+  assert.equal(phaseCode('activate', 'UNEXPECTED_FAILURE'), 'ACTIVATE_UNEXPECTED_FAILURE');
+});

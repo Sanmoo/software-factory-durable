@@ -263,8 +263,8 @@
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > execute",
-      "complexity": 267,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 312."
+      "complexity": 260,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 312. Baixou para 260 no #716: a parada do dono e as interrupções passam a decidir pela ação da máquina de fases."
     },
     {
       "file": "src/control/durable/dispatch.ts",
@@ -299,8 +299,8 @@
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > execute > refused",
-      "complexity": 12,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12."
+      "complexity": 11,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12. Baixou para 11 no #716: o código da recusa vem do nome da fase, pela máquina de fases."
     },
     {
       "file": "src/control/durable/dispatch.ts",
