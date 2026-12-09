@@ -2698,7 +2698,7 @@ export interface Control {
     | { kind: 'work-not-found'; work_id: string; nextStep: string }
     | { kind: 'work-forgotten'; work_id: string; memory: ForgottenWork; notRecoverable: string[]; nextStep: string }
   >;
-  /** `uncertain`: stopped, but some own activity is not confirmed ceased or not durably settled (cessation unconfirmed, Slot held); the next boot reconciles it (ticket 26) and it is never a clean stop (ticket 33).
+  /** `uncertain`: stopped, but some own activity is not confirmed ceased or not durably settled (cessation unconfirmed, Slot held); the next boot reconciles it and it is never a clean stop.
    * `definition`: the run stopped to apply the Factory definition of that commit, and a new controller applies it at its start. */
   run(signal: AbortSignal): Promise<{ kind: 'clean' | 'failed' | 'uncertain'; definition?: string }>;
 }

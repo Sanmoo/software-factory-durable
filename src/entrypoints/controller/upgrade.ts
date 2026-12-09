@@ -320,7 +320,7 @@ const definitionChecks = async (root: string, report: DefinitionReport | undefin
   readTip && report ? [await definitionCheck(root, report, release)] : [];
 
 /**
- * Every compatibility verification of spec §11.4 step 3, read-only, BEFORE anything is changed. `readTip`: the Factory definition of a
+ * Every compatibility verification of the target release, read-only, BEFORE anything is changed. `readTip`: the Factory definition of a
  * repository is decided on as the target's start would (the tip of its branch, else the applied copy); without it, the copy alone.
  */
 async function compatibility(context: UpgradeContext, phase: 'before-migration' | 'after-migration', readTip?: DefinitionTipReader) {
