@@ -13,7 +13,7 @@ import { untilHolds } from '../runner/budget.js';
 
 // Jira ticket 09 (spec §5 "Percurso normal" / "Percurso interrompido"), flow level: real Control + Pi Durable + temporary SQLite. A Jira Work
 // publishes its own PR; GitHub then confirms the merge. Delivery is committed from GitHub alone (dequeued, cycle memory, link intent `delivered`,
-// delivery notice intent); the Card's link and notice follow when Jira answers, each confirmed on its own. Doubled: GitHub, Jira, clock,
+// Delivery report intent); the Card's link and report follow when Jira answers, each confirmed on its own (the report by the conversation seam). Doubled: GitHub, Jira, clock,
 // execution boundaries. Not evidence of a real Jira or GitHub.
 const cardUrl = 'https://equipe.atlassian.net/browse/PAG-42';
 const prUrl = 'https://github.com/acme/project/pull/4';
@@ -137,9 +137,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
     doubles.calls
       .filter(call => call.method === 'upsertRemoteLink')
       .map(call => call.args as { issueId: string; globalId: string; url: string; title: string });
-  const deliveryNotices = async () => ((await status()).jiraNotices?.unpublished ?? []).filter(item => item.purpose.kind === 'delivery');
+  const deliveryReport = async () => (await work()).deliveryReport;
   const accept = (input: Parameters<Control['accept']>[0]) => current!.control.accept(input);
-  return { remote, jiraRemote, jira: doubles, start, stop, accept, work, status, settle, cycles, merge, posts, upserts, deliveryNotices };
+  return { remote, jiraRemote, jira: doubles, start, stop, accept, work, status, settle, cycles, merge, posts, upserts, deliveryReport };
 }
 
 /** Never a Jira write other than the comment and the remote link (the doubles model no transition/assignee/resolution: any call is `unexpected:`). */
@@ -193,19 +193,16 @@ test('interrupted path: merged while Jira is down, delivery is committed alone; 
     status.jiraLinks!.pending.map(item => [item.globalId, item.desired, item.state, item.title]),
     [[`software-factory:work:${work_id}`, 'delivered', 'pending', 'Trabalho T-1 · Entregue']],
   );
-  const pending = await h.deliveryNotices();
-  assert.deepEqual(
-    pending.map(item => [item.logicalRef, item.state === 'published']),
-    [[`delivery:${work_id}`, false]],
-  );
-  assert.ok(pending[0]!.diagnostic, 'the pending notice carries its local diagnostic');
+  const pending = (await h.deliveryReport())!;
+  assert.deepEqual([pending.ref, pending.publication.state], ['T-1', 'uncertain']);
+  assert.equal(pending.publication.code, 'JIRA_UNAVAILABLE', 'the pending report carries its local diagnostic');
   assert.deepEqual(h.jira.comments['81017'] ?? [], [], 'nothing reached the Card');
   assert.ok(h.posts().length <= 1, 'an outage POST of unknown outcome is not repeated while the Card cannot be read');
   // Leaving the queue and cleanup never erase the pending effects: forget is refused while they are unsettled.
   const forget = await h.accept({ request_id: 'forget-1', operation: 'forget-plan', work_id, origin: 'local-cli' });
   const refusals = JSON.stringify(forget);
   assert.match(refusals, new RegExp(`EFFECT_UNSETTLED:jira-link:${work_id}`));
-  assert.match(refusals, /EFFECT_UNSETTLED:jira-notice:/);
+  assert.match(refusals, new RegExp(`EFFECT_UNSETTLED:delivery-report:${pending.publication.effectId}`));
   await h.stop();
   const before = h.posts().length;
   // Jira back: the POST is accepted but its answer is lost; the next pass reconciles it from the Card's comments (no second POST).
@@ -214,7 +211,7 @@ test('interrupted path: merged while Jira is down, delivery is committed alone; 
   h.jiraRemote.commentOutcomes = ['lost'];
   await h.start();
   await h.settle(
-    async () => (await h.status()).jiraLinks?.pending.length === 0 && (await h.deliveryNotices()).length === 0,
+    async () => (await h.status()).jiraLinks?.pending.length === 0 && (await h.deliveryReport())?.publication.state === 'published',
     'link and notice settled after restart',
   );
   await h.cycles(2);
@@ -239,7 +236,9 @@ test('two copies of the notice: ambiguity is shown, nothing is re-sent, the Work
   await h.start();
   await h.settle(async () => (await h.status()).jiraLinks?.confirmed === 1, 'own PR linked');
   h.merge();
-  await h.settle(async () => (await h.deliveryNotices()).some(item => item.diagnostic?.code === 'JIRA_COMMENT_MULTIPLE'), 'ambiguity diagnosed');
+  await h.settle(async () => (await h.deliveryReport())?.publication.code === 'COMMENT_MULTIPLE_COPIES', 'ambiguity diagnosed');
+  assert.equal((await h.deliveryReport())?.publication.state, 'conflict');
+  assert.equal((await h.status()).reports.conflict, 1, 'status counts the Delivery report with the reports');
   await h.cycles(3);
   assert.equal(h.posts().length, 1, 'no blind re-POST');
   assert.equal(h.jira.comments['81017']!.length, 2);

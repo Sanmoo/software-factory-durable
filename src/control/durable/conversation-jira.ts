@@ -1,5 +1,13 @@
 import type { JiraOriginTracker } from '../types.js';
-import { claimComment, ledBy, type FactoryCommentContent } from '../rules/jira-notices.js';
+import {
+  claimComment,
+  deliveryReportComment,
+  headedComment,
+  incorporationReportComment,
+  ledBy,
+  workNoticeComment,
+  type FactoryCommentContent,
+} from '../rules/jira-notices.js';
 import { questionContent } from '../rules/jira-conversation.js';
 import type { ConversationAdapter, ConversationComment } from './conversation.js';
 
@@ -12,6 +20,12 @@ import type { ConversationAdapter, ConversationComment } from './conversation.js
 const contents: Partial<Record<ConversationComment['kind'], (ref: string, body: string) => FactoryCommentContent>> = {
   claim: (ref, body) => claimComment({ ref, body }),
   question: questionContent,
+  notice: (ref, body) => workNoticeComment({ ref, body }),
+  refusal: (ref, body) => headedComment('Impedimento', { ref, body }),
+  reply: (ref, body) => headedComment('Orientação', { ref, body }),
+  cancellation: (ref, body) => headedComment('Cancelamento', { ref, body }),
+  report: (ref, body) => incorporationReportComment({ ref, body }),
+  delivery: (ref, body) => deliveryReportComment({ ref, body }),
 };
 /** Jira holds 32,767 characters in a comment; the header line takes its share. */
 const jiraCommentLimit = 32767 - 100;

@@ -15,13 +15,13 @@ import { claimOwed, claimPending } from '../rules/claims.js';
 import { noticeDestination } from '../rules/notices.js';
 import { questionCommentBody } from '../rules/questions.js';
 import { jiraQuestionBody } from '../rules/jira-conversation.js';
-import type { IncorporationReport, QuestionView } from '../types.js';
+import type { CardReply, IncorporationReport, QuestionView } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { nextSequencedRef } from './references.js';
 import { githubReportTarget, reportHistory } from './incorporation-reports.js';
 import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';
 import { cardStep, fixQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
-import { admissionRefusals, readRefusals, type RefusalRecord } from './refusals.js';
+import { admissionRefusals, readCardRefusals, readRefusals, type CardRefusalRecord, type RefusalRecord } from './refusals.js';
 import type { Session } from './store.js';
 
 // The conversation seam: every comment the factory publishes on a tracker goes through ONE publication state machine
@@ -35,7 +35,11 @@ import type { Session } from './store.js';
  * short reference (`R-17`) of an adapter that heads its comments with one, fixed before the comment's first send.
  */
 export type ConversationComment = {
-  kind: 'claim' | 'question' | 'notice' | 'reply' | 'report';
+  /**
+   * `refusal`: the Notice of a refused admission; `cancellation`: the reply to `/factory cancel` on a Jira Card; `delivery`: the Delivery
+   * report of a Jira Work.
+   */
+  kind: 'claim' | 'question' | 'notice' | 'refusal' | 'reply' | 'cancellation' | 'report' | 'delivery';
   id: string;
   effectId: string;
   body: string;
@@ -105,11 +109,10 @@ type ArtifactKind = {
   locate(tx: Tx, work: WorkRecord, id: string): Promise<Located | null>;
 };
 
-/** Where the GitHub report goes, as a destination: a Ticket, or the own pull request; null for a Card's (the Jira desk publishes it). */
-function reportDestination(work: WorkRecord, report: IncorporationReport): ConversationDestination | null {
+/** Where the report goes, as a destination: the own pull request, or the Work's Ticket (a Jira Card too). */
+function reportDestination(work: WorkRecord, report: IncorporationReport): ConversationDestination {
   const target = githubReportTarget(work, report);
-  if (!target) return null;
-  return target.kind === 'ticket' ? target.ticket : { ...target, tracker: 'github' };
+  return target?.kind === 'pull-request' ? { ...target, tracker: 'github' } : work.ticket;
 }
 
 /** The Claim on the Work's Ticket, owed while the Work is open with its label. */
@@ -176,16 +179,23 @@ const questionComments: ArtifactKind = {
   },
 };
 /**
- * The Notices, on the Work's GitHub Ticket or on its own pull request (of any Work: the destination chooses the adapter). Owed while the
- * Work still owes its Impediment. A Notice on a Jira Card is still the Jira comment desk's (no destination here).
+ * The Notices, on the Work's Ticket (a Jira Card too) or on its own pull request (of any Work: the destination chooses the adapter). Owed
+ * while the Work still owes its Impediment.
  */
 const notices: ArtifactKind = {
+  prefix: 'A',
   pending: async work =>
     (work.notices ?? []).flatMap(notice =>
       conversationPending(notice.publication)
         ? [
             {
-              comment: { kind: 'notice' as const, id: notice.noticeId, effectId: notice.publication.effectId, body: notice.body },
+              comment: {
+                kind: 'notice' as const,
+                id: notice.noticeId,
+                effectId: notice.publication.effectId,
+                body: notice.body,
+                ...(notice.ref ? { ref: notice.ref } : {}),
+              },
               destination: noticeDestination(work, notice),
               publication: notice.publication,
               owed: noticeOwed(work, notice),
@@ -195,10 +205,10 @@ const notices: ArtifactKind = {
     ),
   locate: async (_tx, work, id) => {
     const notice = work.notices?.find(item => item.noticeId === id);
-    return notice ? { publication: notice.publication, owed: noticeOwed(work, notice) } : null;
+    return notice ? { publication: notice.publication, owed: noticeOwed(work, notice), holder: notice } : null;
   },
 };
-/** The replies to `/factory` commands, on the Work's Ticket (only a GitHub comment command records one): always owed once recorded. */
+/** The replies to `/factory` commands of a GitHub Ticket, on that Ticket: always owed once recorded. */
 const replies: ArtifactKind = {
   pending: async work =>
     (work.feedback?.replies ?? []).flatMap(reply =>
@@ -218,17 +228,42 @@ const replies: ArtifactKind = {
     return reply ? { publication: reply.publication, owed: true } : null;
   },
 };
+/** The replies to the `/factory` comments of a Jira Card, on that Card, under the reference their receipts name: always owed once recorded. */
+const replyComment = (reply: CardReply): ConversationComment => ({
+  kind: reply.cancel ? 'cancellation' : 'reply',
+  id: reply.replyId,
+  effectId: reply.publication.effectId,
+  body: reply.body,
+  ref: reply.ref,
+});
+const cardReplies: ArtifactKind = {
+  pending: async work =>
+    (work.cardReplies ?? []).flatMap(reply =>
+      conversationPending(reply.publication) ? [{ comment: replyComment(reply), destination: work.ticket, publication: reply.publication, owed: true }] : [],
+    ),
+  locate: async (_tx, work, id) => {
+    const reply = work.cardReplies?.find(item => item.replyId === id);
+    return reply ? { publication: reply.publication, owed: true } : null;
+  },
+};
 /**
- * The Incorporation reports, on the Work's own pull request (whatever its tracker) or on its GitHub Ticket: always owed, never withdrawn;
- * the first publication enters the Work history. A report on a Jira Card is still the Jira comment desk's (no destination here).
+ * The Incorporation reports, on the Work's own pull request (whatever its tracker) or on its Ticket (a Jira Card too): always owed, never
+ * withdrawn; the first publication enters the Work history.
  */
 const reports: ArtifactKind = {
+  prefix: 'I',
   pending: async work =>
     (work.incorporationReports ?? []).flatMap(report =>
       conversationPending(report.publication)
         ? [
             {
-              comment: { kind: 'report' as const, id: report.reportId, effectId: report.publication.effectId, body: report.body },
+              comment: {
+                kind: 'report' as const,
+                id: report.reportId,
+                effectId: report.publication.effectId,
+                body: report.body,
+                ...(report.ref ? { ref: report.ref } : {}),
+              },
               destination: reportDestination(work, report),
               publication: report.publication,
               owed: true,
@@ -240,10 +275,25 @@ const reports: ArtifactKind = {
     const report = work.incorporationReports?.find(item => item.reportId === id);
     if (!report) return null;
     const url = () => report.publication.comment?.url ?? report.reportId;
-    return { publication: report.publication, owed: true, published: () => reportHistory(work, 'incorporation-report-published', report, url()) };
+    return {
+      publication: report.publication,
+      owed: true,
+      published: () => reportHistory(work, 'incorporation-report-published', report, url()),
+      holder: report,
+    };
   },
 };
-const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, replies, reports];
+/** The Delivery report of a Jira Work, on its Card, headed by the Work's reference: once per Work, always owed, never withdrawn. */
+const deliveries: ArtifactKind = {
+  pending: async work => {
+    const report = work.deliveryReport;
+    if (!report || !conversationPending(report.publication)) return [];
+    const { body, ref, publication } = report;
+    return [{ comment: { kind: 'delivery', id: work.work_id, effectId: publication.effectId, body, ref }, destination: work.ticket, publication, owed: true }];
+  },
+  locate: async (_tx, work) => (work.deliveryReport ? { publication: work.deliveryReport.publication, owed: true } : null),
+};
+const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, replies, cardReplies, reports, deliveries];
 
 /** The comments of a Work still to publish or decide, each found again in its Work inside a commit. */
 async function workComments(work: WorkRecord, session: Session): Promise<Owed[]> {
@@ -264,19 +314,28 @@ async function workComments(work: WorkRecord, session: Session): Promise<Owed[]>
         });
   return owed;
 }
-/** The Notices of the refused Tickets, on those Tickets: owed while the refusal still stands for the reason each one tells. */
-function refusalComments(records: readonly RefusalRecord[]): Owed[] {
+/**
+ * The Notices of the refused Tickets and Jira Cards (`book`: where the refusal record keeps them), on those Tickets: owed while the refusal
+ * still stands for the reason each one tells.
+ */
+function refusalComments(records: readonly (RefusalRecord | CardRefusalRecord)[], book: 'tickets' | 'cards'): Owed[] {
   return records.flatMap(record =>
     record.notices.flatMap(notice =>
       conversationPending(notice.publication)
         ? [
             {
-              comment: { kind: 'notice' as const, id: notice.noticeId, effectId: notice.publication.effectId, body: notice.body },
+              comment: {
+                kind: 'refusal' as const,
+                id: notice.noticeId,
+                effectId: notice.publication.effectId,
+                body: notice.body,
+                ...(notice.ref ? { ref: notice.ref } : {}),
+              },
               destination: record.ticket,
               publication: notice.publication,
               owed: record.current?.reasonKey === notice.key,
               locate: async (tx: Tx) => {
-                const current = (await tx.doc(admissionRefusals)).tickets[record.ticketKey];
+                const current = (await tx.doc(admissionRefusals))[book]?.[record.ticketKey];
                 const found = current?.notices.find(item => item.noticeId === notice.noticeId);
                 return current && found ? { publication: found.publication, owed: current.current?.reasonKey === found.key } : null;
               },
@@ -358,11 +417,11 @@ export function createConversation(deps: {
     const publication = awaitsRead(owed.publication, clock().at) ? await read(adapter, owed) : owed.publication;
     if (publication && mayBegin(publication, clock().at, owed.owed) && !deps.stopped()) await send(adapter, owed);
   }
-  /** The intent of each Notice a GitHub Work owes (one in its cycle, or an ended one its label did not restart), recorded before any is published. */
+  /** The intent of each Notice a Work owes (one in its cycle, or an ended one its label did not restart), recorded before any is published. */
   async function recordOwedNotices() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (work.ticket.tracker === 'github' && mayOweNotices(work)) await recordNotices(session, work.work_id);
+      if (mayOweNotices(work)) await recordNotices(session, work.work_id);
     }
   }
 
@@ -374,7 +433,7 @@ export function createConversation(deps: {
         if (deps.stopped()) return;
         await turn(owed);
       }
-    for (const owed of refusalComments(await readRefusals(session))) {
+    for (const owed of [...refusalComments(await readRefusals(session), 'tickets'), ...refusalComments(await readCardRefusals(session), 'cards')]) {
       if (deps.stopped()) return;
       await turn(owed);
     }

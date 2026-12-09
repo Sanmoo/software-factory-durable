@@ -26,7 +26,8 @@ function find(tracker: GitHubTracker, destination: ConversationDestination & { t
   if (comment.kind === 'report') return tracker.findReport?.(reportTarget(destination), comment.id) ?? null;
   if ('kind' in destination) return null;
   if (comment.kind === 'question') return tracker.findQuestion(destination, comment.id);
-  const search = { claim: tracker.findClaim, notice: tracker.findNotice, reply: tracker.findReply }[comment.kind];
+  // A refused admission's Notice is a Notice on GitHub, under the Notice's marker.
+  const search = { claim: tracker.findClaim, notice: tracker.findNotice, refusal: tracker.findNotice, reply: tracker.findReply }[comment.kind as string];
   return search?.call(tracker, destination, comment.id) ?? null;
 }
 /** ONE POST of the comment under its kind's marker; null when the tracker composes none for it. */
@@ -36,8 +37,10 @@ function post(tracker: GitHubTracker, destination: ConversationDestination & { t
   if ('kind' in destination) return null;
   if (comment.kind === 'question') return tracker.postComment(destination, { kind: 'question', questionId: id, body }, { effectId, questionId: id });
   if (comment.kind === 'claim') return tracker.postComment(destination, { kind: 'claim', claimId: id, body }, { effectId, claimId: id });
-  if (comment.kind === 'notice') return tracker.postComment(destination, { kind: 'notice', noticeId: id, body }, { effectId, noticeId: id });
-  return tracker.postComment(destination, { kind: 'reply', replyId: id, body }, { effectId, replyId: id });
+  if (comment.kind === 'notice' || comment.kind === 'refusal')
+    return tracker.postComment(destination, { kind: 'notice', noticeId: id, body }, { effectId, noticeId: id });
+  if (comment.kind === 'reply') return tracker.postComment(destination, { kind: 'reply', replyId: id, body }, { effectId, replyId: id });
+  return null;
 }
 
 function readOf(search: QuestionSearch, body: string): ConversationRead {

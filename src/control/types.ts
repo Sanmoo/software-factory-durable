@@ -1648,6 +1648,9 @@ export type WorkNotice = {
   body: string;
   /** Told on the Work's own pull request (a GitHub comment, also for a Jira Work) instead of on the Ticket. */
   onPullRequest?: true;
+  /** The short reference (`A-3`; `I-…` on a refused Card) the Notice is told under on a destination that heads its comments with one (a Jira
+   * Card), fixed in the commit of its first send or when it was recorded; absent until then, and on GitHub. */
+  ref?: string;
   recordedAt: string;
   publication: ConversationPublication;
 };
@@ -1678,9 +1681,30 @@ export type IncorporationReport = {
   destination: IncorporationReportDestination;
   publishedTip: string;
   body: string;
+  /** The short reference (`I-4`) the report is told under on a Jira Card, fixed in the commit of its first send; absent until then, and elsewhere. */
+  ref?: string;
   recordedAt: string;
   publication: ConversationPublication;
 };
+/**
+ * The reply to a `/factory` comment of the Work's Jira Card: guidance for one that did not apply, or the outcome of `/factory cancel`
+ * (`cancel`). Recorded with the receipt of its comment, under the short reference (`R-1a2b3c4d`) the receipt names, and published through the
+ * conversation seam; always owed once recorded.
+ */
+export type CardReply = {
+  replyId: string;
+  request_id: string;
+  cancel?: true;
+  ref: string;
+  body: string;
+  recordedAt: string;
+  publication: ConversationPublication;
+};
+/**
+ * The Delivery report of a Jira Work, on its Card, recorded in the commit that confirmed the merge of its own pull request: once per Work,
+ * never withdrawn, published through the conversation seam. `ref` is the Work's short reference (`T-17`), which heads it.
+ */
+export type DeliveryReport = { ref: string; body: string; recordedAt: string; publication: ConversationPublication };
 /** The Claim shown as not published ("Reivindicação não publicada"): the operator resolves it, and it is not an Impediment. */
 export type UnpublishedClaimView = {
   state: Exclude<ConversationState, 'published' | 'withdrawn'>;
@@ -2079,6 +2103,10 @@ export type WorkView = {
   claim?: WorkClaim | null;
   /** The Incorporation reports of the human changes the Factory incorporated (absent on earlier records), most recent last, bounded. */
   incorporationReports?: IncorporationReport[];
+  /** The replies to the `/factory` comments of the Work's Jira Card (absent before storage format 9, and on GitHub), most recent last. */
+  cardReplies?: CardReply[];
+  /** The Delivery report of a Jira Work whose own pull request was merged (absent until then, and on GitHub). */
+  deliveryReport?: DeliveryReport;
   /** Presentation only, derived on each read (never stored): the Claim the factory could not publish yet, while it retries. */
   unpublishedClaim?: UnpublishedClaimView | null;
   /** Presentation only, derived on each read from the configuration in force (never stored): present only when the base branch is not verified. */
@@ -3347,6 +3375,8 @@ export type JiraImpedimentView = {
   notice: 'notify' | 'already-notified' | 'local';
   localCode: string | null;
   reasons: string[];
+  /** The Notice that tells the Card's refusal now (held in the admission refusal record, as a refused Ticket's); null while none does. */
+  told: { ref: string; state: ConversationState; url: string | null } | null;
 };
 /** Jira ticket 05: one recoverable Jira comment effect (any purpose) as the status shows it. */
 export type JiraCommentView = {

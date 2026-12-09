@@ -88,9 +88,23 @@ export const isClaimComment = (text: string) => text.startsWith(`[Software Facto
  * `[Software Factory · Entrega T-17] O PR foi integrado a main: <URL>`. Its header names the Work, so it is told once per Work.
  */
 export function deliveryComment(input: { workRef: string; base: string; url: string }): FactoryCommentContent {
-  const header = reservedHeader('Entrega', input.workRef);
-  return { header, lines: [`${header} O PR foi integrado a ${input.base}: ${input.url}`] };
+  return deliveryReportComment({ ref: input.workRef, body: deliveryReportBody(input) });
 }
+/** The text of the Delivery report after its header: where the own pull request was integrated. */
+export const deliveryReportBody = (input: { base: string; url: string }) => `O PR foi integrado a ${input.base}: ${input.url}`;
+/** The Delivery report on the Card: one line, its text after the reserved header that names the Work (`T-17`). */
+export function deliveryReportComment(input: { ref: string; body: string }): FactoryCommentContent {
+  const header = reservedHeader('Entrega', input.ref);
+  return { header, lines: [`${header} ${input.body}`] };
+}
+
+/** A comment led by the reserved header of `kind` on a line of its own, then the lines of its text (the rest of a Notice, a reply). */
+export function headedComment(kind: string, input: { ref: string; body: string }): FactoryCommentContent {
+  const header = reservedHeader(kind, input.ref);
+  return { header, lines: [header, ...input.body.split('\n')] };
+}
+/** The text of a headed comment after its header line: what its artifact records, the adapter heading it again. */
+export const headedBody = (content: FactoryCommentContent) => content.lines.slice(1).join('\n');
 
 /** Whether a comment's first line is led by `header` (alone, or followed by a space and the rest of that line). */
 export const ledBy = (text: string, header: string) => {

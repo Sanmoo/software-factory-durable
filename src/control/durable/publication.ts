@@ -779,7 +779,7 @@ export async function recordDiscovery(
         history(work, 'publication-linked', input.executionId, `#${decision.pullRequest.number}:${decision.pullRequest.headSha}`);
         const concluded = concludeReconciliation(work, publication, decision.pullRequest.headSha, at, input.executionId);
         // The developer is told what happened to their push: recorded with the link, published once after it.
-        if (concluded) await intendIncorporationReport(tx, work, concluded, decision.pullRequest.headSha);
+        if (concluded) intendIncorporationReport(work, concluded, decision.pullRequest.headSha);
       } else if (decision.outcome === 'absent' && work.result !== 'open') {
         // Cancelled / closed-unmerged: the attempted effect is reconciled, nothing is requested again.
         const code = work.result === 'cancelled' ? 'WORK_CANCELLED' : 'PULL_REQUEST_CLOSED_UNMERGED';

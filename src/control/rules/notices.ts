@@ -387,18 +387,16 @@ function refusalNotice(work: NoticeFacts): DueNotice[] {
   return [{ key, code: 'NEW_CYCLE_REFUSED', owner: 'developer', body }];
 }
 
-/** A GitHub conversation a comment is posted on: a Ticket issue, or a pull request (its URL says which). */
-export type GitHubConversation = Extract<WorkView['ticket'], { tracker: 'github' }>;
 /** What decides where a Notice goes: the Work's Ticket, repository and own pull request. */
 type DestinationFacts = Pick<WorkView, 'ticket'> & {
   repository: Pick<WorkView['repository'], 'repository' | 'repositoryId'>;
   publication?: { pullRequest?: { pullRequestId: number; nodeId: string; number: number; url: string } | null | undefined } | null | undefined;
 };
 /**
- * Where a Notice of the Work is published on GitHub: its own pull request's conversation (the issue comments endpoint serves pull requests,
- * also for a Jira Work), or its Ticket issue; null when neither exists (a Jira Work's Notice on its Card is published by the Jira desk).
+ * Where a Notice of the Work is published: its own pull request's conversation on GitHub (the issue comments endpoint serves pull requests,
+ * also for a Jira Work), or its Ticket (a GitHub issue or a Jira Card); null when its pull request does not exist yet.
  */
-export function noticeDestination(work: DestinationFacts, notice: { onPullRequest?: true | undefined }): GitHubConversation | null {
+export function noticeDestination(work: DestinationFacts, notice: { onPullRequest?: true | undefined }): WorkView['ticket'] | null {
   const pull = work.publication?.pullRequest;
   if (notice.onPullRequest)
     return pull
@@ -412,5 +410,5 @@ export function noticeDestination(work: DestinationFacts, notice: { onPullReques
           url: pull.url,
         }
       : null;
-  return work.ticket.tracker === 'github' ? work.ticket : null;
+  return work.ticket;
 }

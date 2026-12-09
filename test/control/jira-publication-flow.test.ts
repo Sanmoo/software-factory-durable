@@ -267,8 +267,14 @@ test('closed without merge: the same link (globalId, URL) only changes its title
     [`software-factory:work:${work_id}`]: { url: 'https://github.com/acme/project/pull/4', title: 'Trabalho T-1 · PR fechado sem merge', id: '20001' },
   });
   assert.deepEqual(
-    h.jira.methods().filter(method => method.startsWith('unexpected:') || method === 'publishComment'),
+    h.jira.methods().filter(method => method.startsWith('unexpected:')),
     [],
+  );
+  // The only comment is the Notice of the closure, which asks to reopen the pull request (jira-delivery-flow checks its text).
+  assert.ok(
+    h.jira.calls
+      .filter(call => call.method === 'publishComment')
+      .every(call => (call.args as { lines: string[] }).lines[0]!.startsWith('[Software Factory · Aviso ')),
   );
 });
 

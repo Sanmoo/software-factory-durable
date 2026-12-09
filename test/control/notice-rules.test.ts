@@ -475,7 +475,7 @@ const pullConversation = {
   url: 'https://github.com/acme/project/pull/4',
 };
 
-test("a Notice told on the pull request goes to the Work's own pull request conversation, for a GitHub and a Jira Work alike; any other to the GitHub Ticket", () => {
+test("a Notice told on the pull request goes to the Work's own pull request conversation, for a GitHub and a Jira Work alike; any other to the Work's Ticket, a Jira Card too", () => {
   const jira = { tracker: 'jira', siteId: 's', issueId: '10001', key: 'PAG-1', url: 'https://acme.atlassian.net/browse/PAG-1' };
   assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), { onPullRequest: true }), pullConversation);
   assert.deepEqual(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), { onPullRequest: true }), pullConversation);
@@ -484,7 +484,7 @@ test("a Notice told on the pull request goes to the Work's own pull request conv
   const neverPublished = unpublished as unknown as Parameters<typeof noticeDestination>[0];
   assert.equal(noticeDestination(neverPublished, { onPullRequest: true }), null, 'no publication at all: nothing to post on');
   assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), {}), destinationTicket);
-  assert.equal(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), {}), null, "a Jira Card's Notice is the Jira desk's");
+  assert.deepEqual(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), {}), jira, "a Jira Work's Notice goes on its Card");
 });
 
 test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once per Base, that the Factory resolves it after the Base merge; also for a Jira Card', () => {

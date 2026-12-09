@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDoc } from '@earendil-works/pi-durable';
-import type { GitHubTicketRef } from '../../issue-tracker/index.js';
+import type { GitHubTicketRef, JiraTicketRef } from '../../issue-tracker/index.js';
 import { refusalsOneToTwo } from '../rules/conversation-records.js';
 import { refusalVerdict, ticketKey, type Hold, type RefusalVerdict } from '../rules/admission.js';
 import type { CandidateView, RefusedTicketView, RepositoryRefusals, WorkNotice } from '../types.js';
@@ -23,10 +23,24 @@ export type RefusalRecord = {
   updatedAt: string;
 };
 /**
- * Storage format 4 document: the admission refusals by Ticket, with the Notice each one owes. Version 2 = storage format 9: the Notices'
- * publication in the conversation seam's states; a version 1 record is converted only by the explicitly requested factory-storage-8-to-9.
+ * A Jira Card the Factory did not admit (its evaluation stays in `factory.jira-impediment`): the impediment it is told now (`current`, null once
+ * the Card's label is gone or it became eligible) and the Notices that tell it, the latest last, as a refused Ticket's. A Notice heads its
+ * comment with the short reference (`ref`) it was recorded under.
  */
-export const admissionRefusals = defineDoc<{ tickets: Record<string, RefusalRecord> }>({
+export type CardRefusalRecord = {
+  ticketKey: string;
+  ticket: JiraTicketRef;
+  current: { reasonKey: string } | null;
+  notices: (WorkNotice & { ref: string })[];
+  updatedAt: string;
+};
+type Refusals = { tickets: Record<string, RefusalRecord>; cards?: Record<string, CardRefusalRecord> };
+/**
+ * Storage format 4 document: the admission refusals by Ticket, with the Notice each one owes. Version 2 = storage format 9: the Notices'
+ * publication in the conversation seam's states, and the refused Jira Cards (`cards`), whose Notices left the Jira comment document; a version
+ * 1 record is converted only by the explicitly requested factory-storage-8-to-9.
+ */
+export const admissionRefusals = defineDoc<Refusals>({
   kind: 'factory.admission-refusal',
   version: 2,
   scope: 'session',
@@ -34,7 +48,7 @@ export const admissionRefusals = defineDoc<{ tickets: Record<string, RefusalReco
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
     if (fromVersion !== 1) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
-    return refusalsOneToTwo(value) as unknown as { tickets: Record<string, RefusalRecord> };
+    return refusalsOneToTwo(value) as unknown as Refusals;
   },
 });
 
@@ -142,6 +156,51 @@ export async function recordRefusals(session: Session, round: RefusalRound): Pro
 export async function readRefusals(session: Session): Promise<RefusalRecord[]> {
   return Object.values((await session.snapshot(admissionRefusals, BACKGROUND_CONTEXT))?.tickets ?? {});
 }
+/** The records of the refused Jira Cards, as the conversation seam lists their Notices (a copy). */
+export async function readCardRefusals(session: Session): Promise<CardRefusalRecord[]> {
+  return Object.values((await session.snapshot(admissionRefusals, BACKGROUND_CONTEXT))?.cards ?? {});
+}
+
+/**
+ * Inside the commit of a Card's evaluation: what it says of the Card's refusal. `tell` = the impediment is told (a new Notice, under `ref`,
+ * when the Card's latest one does not tell it); `stands` = the impediment stands, told already or not provably to the Card's audience; `gone` =
+ * the Card is not refused any more (nothing is recorded for a Card never refused). Every Notice not sent for another impediment is withdrawn.
+ */
+export function recordCardRefusal(
+  cards: Record<string, CardRefusalRecord>,
+  ticket: JiraTicketRef & { key: string },
+  outcome: { kind: 'tell'; reasonKey: string; body: string; ref: string } | { kind: 'stands'; reasonKey: string } | { kind: 'gone' },
+  at: string,
+) {
+  const key = ticketKey(ticket);
+  // A Card never refused is not recorded when it is found not refused.
+  if (outcome.kind === 'gone' && !cards[key]) return;
+  cards[key] ??= { ticketKey: key, ticket, current: null, notices: [], updatedAt: at };
+  const record = cards[key];
+  record.ticket = ticket;
+  record.current = outcome.kind === 'gone' ? null : { reasonKey: outcome.reasonKey };
+  for (const notice of record.notices) if (notice.key !== record.current?.reasonKey) withdrawUnsent(notice, at);
+  if (outcome.kind === 'tell')
+    record.notices = [
+      ...record.notices,
+      {
+        noticeId: randomUUID(),
+        key: outcome.reasonKey,
+        code: 'JIRA_ADMISSION_IMPEDIMENT',
+        owner: 'developer' as const,
+        body: outcome.body,
+        ref: outcome.ref,
+        recordedAt: at,
+        publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
+      },
+    ].slice(-keptNotices);
+  record.updatedAt = at;
+}
+/** The impediment a Card was told last, by its latest Notice not withdrawn: the same one is not told again while it stands. */
+export const cardNotified = (record: CardRefusalRecord | undefined) => {
+  const latest = record?.notices.at(-1);
+  return latest && latest.publication.state !== 'withdrawn' ? latest.key : null;
+};
 
 function viewOf(record: RefusalRecord & { current: NonNullable<RefusalRecord['current']> }): RefusedTicketView {
   const { current } = record;

@@ -2,13 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { IncorporationSummary } from '../../contracts/index.js';
 import type { ReportTarget } from '../../issue-tracker/index.js';
 import { incorporationReportBody, incorporationReportDestination } from '../rules/incorporation-report.js';
-import { incorporationReportComment } from '../rules/jira-notices.js';
 import type { ExecutionView, IncorporationReport, ReconciliationView } from '../types.js';
 import type { WorkRecord } from './admission.js';
-import { intendJiraComment } from './jira-comments.js';
-import type { Session } from './store.js';
-
-type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 
 /** Reports kept per Work, most recent last. */
 const kept = 20;
@@ -51,25 +46,16 @@ function newReport(work: WorkRecord, inForce: ReconciliationView, publishedTip: 
 
 /**
  * Inside the commit that links the tip a reconciliation published (its reconciliation consumed): records ONCE the Incorporation report of
- * that human change, before any effect. A Jira Work without an own pull request also intends, in this commit, the comment on its Card.
- * A discard incorporated nothing and tells nothing.
+ * that human change, before any effect; the conversation seam publishes it. A discard incorporated nothing and tells nothing.
  */
-export async function intendIncorporationReport(tx: Tx, work: WorkRecord, inForce: ReconciliationView, publishedTip: string): Promise<void> {
+export function intendIncorporationReport(work: WorkRecord, inForce: ReconciliationView, publishedTip: string): void {
   if (inForce.mode !== 'incorporate' || (work.incorporationReports ?? []).some(item => item.divergenceId === inForce.divergenceId)) return;
   const report = newReport(work, inForce, publishedTip);
   work.incorporationReports = [...(work.incorporationReports ?? []), report].slice(-kept);
   reportHistory(work, 'incorporation-report-recorded', report, `${report.reportId}:${report.destination.kind}`);
-  if (report.destination.kind === 'ticket' && work.ticket.tracker === 'jira')
-    await intendJiraComment(tx, {
-      destination: work.ticket,
-      purpose: { kind: 'incorporation-report', workId: work.work_id, reportId: report.reportId },
-      refPrefix: 'I',
-      sequenced: true,
-      content: ref => incorporationReportComment({ ref, body: report.body }),
-    });
 }
 
-/** Where the GitHub desk publishes the report: the own pull request, or a GitHub Ticket; null for a Card's (the Jira desk publishes it). */
+/** Where the report goes on GitHub: the own pull request, or a GitHub Ticket; null for a Card's (the Jira adapter publishes it). */
 export function githubReportTarget(work: WorkRecord, report: IncorporationReport): ReportTarget | null {
   const { destination } = report;
   if (destination.kind === 'pull-request')

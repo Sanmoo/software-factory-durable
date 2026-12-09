@@ -7,14 +7,18 @@ import { join } from 'node:path';
 import { openStore } from '../../src/control/durable/store.js';
 import { initialize } from '../../src/control/durable/admission.js';
 import { jiraNoticeStatus, noticeJiraImpediments, readJiraNotices } from '../../src/control/durable/jira-impediments.js';
+import { createConversation } from '../../src/control/durable/conversation.js';
+import { jiraConversation } from '../../src/control/durable/conversation-jira.js';
+import type { Session } from '../../src/control/durable/store.js';
 import type { JiraCandidateEvaluation, JiraSourceEvaluation } from '../../src/control/durable/jira-evaluation.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
 import type { JiraOriginTracker, TicketSource } from '../../src/control/types.js';
 import type { JiraCommentPost, JiraTicketRef, JiraVisibleComment } from '../../src/issue-tracker/index.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Jira ticket 05 (spec §3 step 4, §4 last paragraph) on real SQLite storage: the refused Card is told once per impediment, the comment is
-// persisted before its POST and, after a lost answer or a crash, reconciled against every visible comment before any new POST.
+// Jira ticket 05 (spec §3 step 4, §4 last paragraph) on real SQLite storage: the refused Card is told once per impediment by a Notice the
+// admission refusal record holds, which the conversation seam publishes with the Jira adapter: persisted before its POST and, after a lost
+// answer or a crash, reconciled against every visible comment before any new POST.
 const source: Extract<TicketSource, { tracker: 'jira' }> = {
   tracker: 'jira',
   siteId: 'site-A',
@@ -53,7 +57,7 @@ const round = (...candidates: JiraCandidateEvaluation[]): JiraSourceEvaluation =
   deferred: [],
 });
 
-type Post = 'ok' | 'lost-created' | 'lost-not-created' | 'refused' | 'hang';
+type Post = 'ok' | 'lost-created' | 'lost-not-created' | 'twice' | 'refused' | 'hang';
 /** In-memory Jira site: comments per issue, every POST recorded (positive control), knobs for lost answers and partial listings. */
 function jiraSite() {
   const comments: Record<string, JiraVisibleComment[]> = {};
@@ -78,7 +82,8 @@ function jiraSite() {
       if (outcome === 'refused') return { kind: 'failed', observedAt: at, code: 'JIRA_FORBIDDEN', nextStep: 'Grant Add comments.' };
       if (outcome === 'lost-not-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'reconcile' };
       const commentId = create(ticket.issueId, comment.lines);
-      if (outcome === 'lost-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'reconcile' };
+      if (outcome === 'twice') create(ticket.issueId, comment.lines);
+      if (outcome === 'lost-created' || outcome === 'twice') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'reconcile' };
       return {
         kind: 'published',
         observedAt: at,
@@ -148,18 +153,39 @@ async function storage(t: { after(fn: () => Promise<void>): void }) {
   };
   return { open };
 }
+/** One poll round of the source, then one pass of the conversation seam over the refused Cards' Notices. */
+function rounds(session: Session, tracker: JiraOriginTracker) {
+  const conversation = createConversation({
+    session,
+    adapters: { jira: jiraConversation(tracker) },
+    readWorks: async () => [],
+    stopped: () => false,
+    now: () => Date.now(),
+  });
+  return async (evaluation: JiraSourceEvaluation) => {
+    await noticeJiraImpediments({ session, source, evaluation });
+    await conversation.pass();
+  };
+}
+/** The Notice that tells each recorded Card now, as `status` shows it. */
+const told = async (session: Session) => (await readJiraNotices(session)).impediments.map(item => item.told?.state ?? null);
 
 test('a refused Card is told once per impediment, again for a new reason, never after its label is gone; the diagnosis stays visible', async t => {
   const site = jiraSite();
   const { open } = await storage(t);
   const store = await open();
   try {
-    const notice = (evaluation: JiraSourceEvaluation) => noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation });
+    const notice = rounds(store.session, site.tracker);
     await notice(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 1, 'positive control: the first notice is POSTed');
     const [header, ...body] = site.posts[0]!.lines;
     assert.match(header!, /^\[Software Factory · Impedimento I-[0-9a-f]{8}\]$/);
-    assert.ok(body.includes('- No component routes; set one routed component.'));
+    assert.deepEqual(body, [
+      'The Software Factory did not start a Work for this Card:',
+      '- No component routes; set one routed component.',
+      'This notice is not repeated while the same impediment persists; the next poll reads the Card again.',
+    ]);
+    assert.deepEqual(await told(store.session), ['published']);
     await notice(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 1, 'the same impediment is not told twice');
     await notice(round(candidate(pag42, divergent)));
@@ -172,18 +198,14 @@ test('a refused Card is told once per impediment, again for a new reason, never 
     assert.equal(site.posts.length, 2, 'label gone or unverifiable: nothing is POSTed');
     const view = await readJiraNotices(store.session);
     assert.deepEqual(
-      view.impediments.map(item => [item.ticket.key, item.decision, item.notice, item.localCode]),
+      view.impediments.map(item => [item.ticket.key, item.decision, item.notice, item.localCode, item.told]),
       [
-        ['PAG-42', 'not-candidate', 'local', 'JIRA_NOTICE_NOT_CANDIDATE'],
-        ['PAG-43', 'unverifiable', 'local', 'JIRA_NOTICE_UNVERIFIABLE'],
+        ['PAG-42', 'not-candidate', 'local', 'JIRA_NOTICE_NOT_CANDIDATE', null],
+        ['PAG-43', 'unverifiable', 'local', 'JIRA_NOTICE_UNVERIFIABLE', null],
       ],
     );
-    assert.deepEqual(
-      view.comments.map(item => item.state),
-      ['published', 'published'],
-    );
+    assert.deepEqual(view.comments, [], 'nothing goes through the Jira comment document');
     const status = await jiraNoticeStatus(store.session);
-    assert.equal(status.jiraNotices?.published, 2);
     assert.deepEqual(
       status.jiraNotices?.impediments.map(item => item.reasons),
       [[], ['JIRA_COMPONENTS_UNVERIFIABLE']],
@@ -196,15 +218,13 @@ test('a refused Card is told once per impediment, again for a new reason, never 
 test('a POST accepted with its answer lost is confirmed after a restart by the one matching comment, with zero extra POSTs', async t => {
   const site = jiraSite();
   site.outcomes.push('lost-created');
+  site.knobs.listing = 'incomplete';
   const { open } = await storage(t);
   let store = await open();
   try {
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
+    await rounds(store.session, site.tracker)(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 1);
-    assert.deepEqual(
-      (await readJiraNotices(store.session)).comments.map(item => item.state),
-      ['unknown'],
-    );
+    assert.deepEqual(await told(store.session), ['uncertain']);
   } finally {
     await store.close();
   }
@@ -212,29 +232,26 @@ test('a POST accepted with its answer lost is confirmed after a restart by the o
   try {
     // A human copied the header: another account's comment proves nothing.
     site.create('81017', site.posts[0]!.lines, 'acc-human');
-    await noticeJiraImpediments({
-      session: store.session,
-      tracker: site.tracker,
-      source,
-      evaluation: {
+    site.knobs.listing = 'complete';
+    const unavailable: JiraSourceEvaluation = {
+      kind: 'unavailable',
+      siteId: 'site-A',
+      projectId: '10010',
+      listing: {
         kind: 'unavailable',
+        source: 'jira-rest',
+        observedAt: '2026-11-21T10:00:00.000Z',
         siteId: 'site-A',
-        projectId: '10010',
-        listing: {
-          kind: 'unavailable',
-          source: 'jira-rest',
-          observedAt: '2026-11-21T10:00:00.000Z',
-          siteId: 'site-A',
-          completeness: 'incomplete',
-          code: 'JIRA_UNAVAILABLE',
-          nextStep: 'x',
-        },
+        completeness: 'incomplete',
+        code: 'JIRA_UNAVAILABLE',
+        nextStep: 'x',
       },
-    });
+    };
+    await rounds(store.session, site.tracker)(unavailable);
     assert.equal(site.posts.length, 1, 'zero extra POSTs');
-    const [effect] = (await readJiraNotices(store.session)).comments;
-    assert.equal(effect!.state, 'published');
-    assert.equal(effect!.comment?.commentId, site.comments['81017']![0]!.commentId);
+    const [notice] = (await readJiraNotices(store.session)).impediments;
+    assert.equal(notice!.told?.state, 'published');
+    assert.equal(notice!.told?.url, `${pag42.url}?focusedCommentId=${site.comments['81017']![0]!.commentId}`);
   } finally {
     await store.close();
   }
@@ -244,45 +261,34 @@ test('zero matches in a complete read re-POSTs exactly once with the same refere
   const site = jiraSite();
   site.outcomes.push('lost-not-created');
   const { open } = await storage(t);
-  let store = await open();
+  const store = await open();
   try {
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
-  } finally {
-    await store.close();
-  }
-  store = await open();
-  try {
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
+    const notice = rounds(store.session, site.tracker);
+    await notice(round(candidate(pag42, routeNone)));
+    await notice(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 2, 'exactly one re-POST');
     assert.deepEqual(site.posts[1]!.lines, site.posts[0]!.lines, 'same logical reference and content');
-    assert.deepEqual(
-      (await readJiraNotices(store.session)).comments.map(item => item.state),
-      ['published'],
-    );
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
+    assert.deepEqual(await told(store.session), ['published']);
+    await notice(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 2);
   } finally {
     await store.close();
   }
 });
 
-test('two copies, a partial listing or denied access keep the effect pending with a diagnosis and no blind POST', async t => {
+test('two copies, a partial listing or denied access hold the Notice with no blind POST: a conflict, or uncertain until a complete read', async t => {
   for (const variant of ['two', 'incomplete', 'forbidden'] as const) {
     const site = jiraSite();
-    site.outcomes.push(variant === 'two' ? 'lost-created' : 'lost-not-created');
+    site.outcomes.push(variant === 'two' ? 'twice' : 'lost-not-created');
     const { open } = await storage(t);
     const store = await open();
     try {
-      const notice = () => noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
-      await notice();
-      if (variant === 'two') site.create('81017', site.posts[0]!.lines);
-      else site.knobs.listing = variant;
-      await notice();
-      await notice();
+      const notice = rounds(store.session, site.tracker);
+      if (variant !== 'two') site.knobs.listing = variant;
+      await notice(round(candidate(pag42, routeNone)));
+      await notice(round(candidate(pag42, routeNone)));
       assert.equal(site.posts.length, 1, `${variant}: no blind POST`);
-      const [effect] = (await readJiraNotices(store.session)).comments;
-      assert.equal(effect!.state, 'pending', variant);
-      assert.equal(effect!.diagnostic?.code, { two: 'JIRA_COMMENT_MULTIPLE', incomplete: 'JIRA_UNAVAILABLE', forbidden: 'JIRA_FORBIDDEN' }[variant]);
+      assert.deepEqual(await told(store.session), [{ two: 'conflict', incomplete: 'uncertain', forbidden: 'conflict' }[variant]], variant);
     } finally {
       await store.close();
     }
@@ -294,87 +300,26 @@ test('a crash between the attempt and the answer is reconciled at the next start
   site.outcomes.push('hang');
   const { open } = await storage(t);
   let store = await open();
-  const hung = noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
+  const hung = rounds(store.session, site.tracker)(round(candidate(pag42, routeNone)));
   void hung.catch(() => {});
   await untilHolds('the POST was sent', () => site.posts.length === 1);
-  assert.deepEqual(
-    (await readJiraNotices(store.session)).comments.map(item => item.state),
-    ['attempting'],
-    'persisted before the POST',
-  );
+  assert.deepEqual(await told(store.session), ['attempting'], 'persisted before the POST');
   await store.close();
   store = await open();
   try {
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
+    const notice = rounds(store.session, site.tracker);
+    await notice(round(candidate(pag42, routeNone)));
     assert.equal(site.posts.length, 2, 'complete empty read after the interrupted attempt: one re-POST');
-    assert.deepEqual(
-      (await readJiraNotices(store.session)).comments.map(item => item.state),
-      ['published'],
-    );
+    assert.deepEqual(await told(store.session), ['published']);
 
     site.outcomes.push('refused');
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(card('81018', 'PAG-43'), divergent)) });
+    await notice(round(candidate(card('81018', 'PAG-43'), divergent)));
     assert.equal(site.posts.length, 3);
-    await noticeJiraImpediments({
-      session: store.session,
-      tracker: site.tracker,
-      source,
-      evaluation: round(candidate(card('81018', 'PAG-43'), { decision: 'not-candidate', reasons: [] })),
-    });
+    await notice(round(candidate(card('81018', 'PAG-43'), { decision: 'not-candidate', reasons: [] })));
     assert.equal(site.posts.length, 3, 'label gone: the refused notice is withdrawn, not retried');
-    assert.deepEqual(
-      (await readJiraNotices(store.session)).comments.map(item => item.state),
-      ['published', 'withdrawn'],
-    );
-    await noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(card('81018', 'PAG-43'), divergent)) });
+    assert.deepEqual(await told(store.session), ['published', null]);
+    await notice(round(candidate(card('81018', 'PAG-43'), divergent)));
     assert.equal(site.posts.length, 4, 'label back with the same reason: told, since the withdrawn notice never reached the Card');
-  } finally {
-    await store.close();
-  }
-});
-
-test('known refusals and uncertain POSTs never abandon a comment: it stays pending and visible, retried with bounded backoff, never blindly', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-21T10:00:00.000Z') });
-  const site = jiraSite();
-  const { open } = await storage(t);
-  const store = await open();
-  try {
-    const notice = () => noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(pag42, routeNone)) });
-    const effect = async () => (await readJiraNotices(store.session)).comments[0]!;
-    site.outcomes.push(...Array<Post>(7).fill('refused'));
-    await notice();
-    await notice();
-    assert.equal(site.posts.length, 2, 'the first refusal is retried on the next pass');
-    await notice();
-    assert.equal(site.posts.length, 2, 'then the retry waits (backoff), never a tight loop');
-    for (let refusal = 3; refusal <= 7; refusal++) {
-      t.mock.timers.tick(15 * 60_000);
-      await notice();
-      assert.equal(site.posts.length, refusal, 'the backoff is bounded: a later pass retries');
-    }
-    const refused = await effect();
-    assert.equal(refused.state, 'failed', 'still pending after more refusals than the old limit, never abandoned');
-    assert.equal(refused.diagnostic?.code, 'JIRA_FORBIDDEN');
-    assert.match(refused.diagnostic?.nextStep ?? '', /pending/);
-    t.mock.timers.tick(15 * 60_000);
-    await notice();
-    assert.equal((await effect()).state, 'published', 'sent once Jira accepts it');
-
-    // Uncertain POSTs, each found absent in a complete read: the same reference is sent again with backoff, forever pending, never abandoned.
-    const other = card('81018', 'PAG-43');
-    const noticeOther = () => noticeJiraImpediments({ session: store.session, tracker: site.tracker, source, evaluation: round(candidate(other, routeNone)) });
-    const posted = site.posts.length;
-    site.outcomes.push(...Array<Post>(5).fill('lost-not-created'));
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      t.mock.timers.tick(15 * 60_000);
-      await noticeOther();
-      assert.equal(site.posts.length, posted + attempt);
-    }
-    t.mock.timers.tick(15 * 60_000);
-    await noticeOther();
-    const uncertain = (await readJiraNotices(store.session)).comments.find(item => item.destination.issueId === '81018')!;
-    assert.equal(uncertain.state, 'published', 'after five uncertain POSTs the sixth is still sent, never abandoned');
-    assert.equal(new Set(site.posts.slice(posted).map(item => item.lines[0])).size, 1, 'always the same logical reference');
   } finally {
     await store.close();
   }

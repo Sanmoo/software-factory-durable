@@ -10,7 +10,7 @@ import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualCl
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
-// Flow level: real Control (poller, Jira comment desk, dispatcher, Pi Durable + SQLite) over the GitHub and Jira doubles and the
+// Flow level: real Control (poller, conversation seam with the Jira adapter, dispatcher, Pi Durable + SQLite) over the GitHub and Jira doubles and the
 // file-backed Sandbox host double. A Jira Work that waits for a native act or for the operator is told so on its origin Card. Not evidence
 // of a real Jira site or of a VM.
 type Refusal = { status: 'failure'; code: string };
@@ -115,4 +115,15 @@ test('a refused start of a Jira Work is noticed on its Card as the operator’s,
   assert.match(notice!, /Who resolves it: the operator of the Software Factory installation\./);
   assert.match(notice!, /Removing the label `factory-ready` from this Card cancels the Work\.$/);
   assert.doesNotMatch(notice!, noFactoryCommand);
+});
+
+test('a Jira Work’s Notice whose Impediment leaves before Jira accepts it is withdrawn and never sent again', async t => {
+  const remote: Remote = { pulls: {}, issues: [], environment: { kind: 'missing', commit: 'b'.repeat(40) } };
+  const h = await harness(t, remote, { cards: [card('81017', 'PAG-42')], commentOutcomes: ['refused', 'refused'] });
+  await h.until(async () => h.posts().length === 2 && (await h.work()).notices?.[0]?.publication.state === 'failed', 'refused twice, waiting');
+  remote.environment = { kind: 'declared', commit: 'c'.repeat(40), sha256: declaredEnvironmentSha256, declaration: declaredEnvironment };
+  await h.until(async () => (await h.work()).notices?.[0]?.publication.state === 'withdrawn', 'withdrawn once its Impediment left');
+  await h.cycle();
+  assert.equal(h.posts().length, 2, 'never sent after its reason left');
+  assert.deepEqual(h.notices(), []);
 });
