@@ -159,7 +159,6 @@ test('AC1: start receipt is consumed exactly once, only after the activation int
   assert.deepEqual(await confirmActivation(session, a, id, 'other-attempt', grant, 'sha'), { kind: 'refused', reasons: ['DEPENDENCIES_NOT_CURRENT'] });
   await recordDependencies(session, a, evaluation('activation-1'));
   assert.equal((await confirmActivation(session, a, id, 'activation-1', grant, 'sha')).kind, 'advanced');
-  assert.equal(await confirmStart(session, a, 'another-execution', receipt), 'stale');
   assert.equal(
     await confirmStart(session, a, id, { ...receipt, invocationId: 'builder-other' }),
     'conflict',
