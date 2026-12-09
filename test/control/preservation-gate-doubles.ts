@@ -1,0 +1,139 @@
+import type { PreservationObservation } from '../../src/contracts/index.js';
+import type { OriginObservation } from '../../src/control/types.js';
+import type { OriginComparison } from '../../src/control/rules/boot-notice.js';
+import type { PushActivity } from '../../src/control/rules/publication.js';
+import {
+  preservationGate,
+  type GateCorrected,
+  type GateCorrection,
+  type GateEffects,
+  type GateOriginRead,
+  type TipFacts,
+} from '../../src/control/rules/preservation-gate.js';
+
+// The preservation gate over doubles of every effect, with no I/O: what the guest shows at each check, what Control's reads of
+// `origin` answer, and a log of every call the gate made to its world.
+
+export const head = 'a'.repeat(40),
+  other = 'b'.repeat(40);
+export const branch = 'factory/3-x',
+  base = 'stack-base',
+  remote = 'https://github.com/acme/project.git';
+export const app = { login: 'factory-app[bot]', id: 42 };
+export const guest = (patch: Partial<Extract<PreservationObservation, { status: 'observed' }>> = {}): PreservationObservation => ({
+  status: 'observed',
+  head,
+  modified: 0,
+  untracked: 0,
+  stashes: 0,
+  remote: { state: 'present', sha: head },
+  ...patch,
+});
+export const tip = (sha: string): OriginObservation => ({ state: 'present', sha });
+export const pushed = (after: string, actor: { login: string; id: number } | null, before = '0'.repeat(40)) => ({
+  before,
+  after,
+  type: 'push',
+  actor,
+  at: 't',
+});
+export const activityOf = (entries: ReturnType<typeof pushed>[], truncated = false): PushActivity => ({ state: 'complete', entries, truncated });
+export const compared = (from: string, to: string, behindBy: number): OriginComparison => ({
+  state: 'complete',
+  from,
+  to,
+  behindBy,
+  truncated: false,
+  commits: [],
+});
+
+type Read = Parameters<GateEffects<string>['readOrigin']>[0];
+export type GateWorld = {
+  /** What the guest shows, one per check; the last one stays. */
+  observations: PreservationObservation[];
+  /** What Control's own reads of the Work branch answer, one per read; the last one stays. */
+  origins?: OriginObservation[];
+  /** Control's comparison of a commit with the branch tip, by the commit compared. */
+  comparisons?: Record<string, OriginComparison>;
+  /** The push activity a read that asks for it brings. */
+  activity?: PushActivity;
+  facts?: Partial<Omit<TipFacts, 'activity'>>;
+  grant?: string | null;
+  pullRequest?: boolean;
+  /** How a correction ends; it completes with the session unchanged when absent. */
+  correct?: (request: GateCorrection<string>) => Partial<GateCorrected>;
+  /** The record of the nth check (from 1) answers `stale`. */
+  staleCheck?: number;
+  /** The record of a correction's invocation answers `stale`. */
+  staleInvocation?: boolean;
+};
+
+/** The gate of one Execution over `world`, and the log of its calls. */
+export function gateOver(world: GateWorld) {
+  const log = {
+    observed: 0,
+    reads: [] as Read[],
+    compares: [] as [string, string][],
+    checks: [] as Parameters<GateEffects<string>['recordCheck']>[0][],
+    corrections: [] as Parameters<GateEffects<string>['recordCorrection']>[0][],
+    launched: [] as GateCorrection<string>[],
+    sleeps: [] as number[],
+    waits: 0,
+    stops: 0,
+    events: [] as [string, string[]][],
+    activities: [] as string[],
+  };
+  const next = <T>(list: T[], index: number) => list[Math.min(index, list.length - 1)]!;
+  let ids = 0;
+  const readOrigin = async (read: Read): Promise<GateOriginRead> => {
+    log.reads.push(read);
+    const origin = next(world.origins ?? [tip(head)], log.reads.length - 1);
+    const comparison = read.compareFrom ? (world.comparisons?.[read.compareFrom] ?? null) : null;
+    return { origin, comparison, activity: read.activity ? world.activity : undefined };
+  };
+  const effects: GateEffects<string> = {
+    observe: async () => next(world.observations, log.observed++),
+    readOrigin,
+    compare: async (from, over) => {
+      log.compares.push([from, over]);
+      return world.comparisons?.[from] ?? null;
+    },
+    tipFacts: async () => ({ human: [], preserved: [], app, ...world.facts }),
+    recordCheck: async check => {
+      log.checks.push(check);
+      return log.checks.length === world.staleCheck ? 'stale' : 'recorded';
+    },
+    recordCorrection: async correction => {
+      log.corrections.push(correction);
+      return world.staleInvocation && !correction.status ? 'stale' : 'recorded';
+    },
+    grant: () => (world.grant === undefined ? 'grant' : world.grant),
+    pullRequest: async () => world.pullRequest ?? false,
+    correct: async request => {
+      log.launched.push(request);
+      return { status: 'completed', code: null, session: request.session, ...world.correct?.(request) };
+    },
+    sleep: async ms => {
+      log.sleeps.push(ms);
+    },
+    wait: promise => {
+      log.waits += 1;
+      return promise;
+    },
+    checkStop: () => {
+      log.stops += 1;
+    },
+    id: () => `invocation-${++ids}`,
+    activity: async event => {
+      log.activities.push(event);
+    },
+    observed: (event, detail) => {
+      log.events.push([event, detail]);
+    },
+  };
+  return { log, gate: preservationGate({ branch, base, remote, effects }) };
+}
+
+/** The decision of one check of what the guest shows, with Control's own read of `origin` answering `origin`. */
+export const decide = async (observation: PreservationObservation, origin: OriginObservation = tip(head)) =>
+  (await gateOver({ observations: [observation], origins: [origin] }).gate.check()).decision;

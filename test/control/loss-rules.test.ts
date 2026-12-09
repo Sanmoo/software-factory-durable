@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { confirmedAt, lossDetail, lossLimit, markerOf, recordLossOn } from '../../src/control/rules/loss.js';
 import { planCleanup } from '../../src/control/rules/delivery.js';
 import { sessionDecision } from '../../src/control/rules/continuation.js';
-import { gateDecision } from '../../src/control/rules/preservation.js';
+import { decide } from './preservation-gate-doubles.js';
 import type { ExecutionView, LossRecord } from '../../src/control/types.js';
 
 // v2 ticket 12 (V2-16, V2-17, V2-02 Remover): pure rules of the visible loss and of the loss marker ref.
@@ -96,13 +96,13 @@ test('a loss is recorded once per Execution and boot, bounded, and its one line 
   );
 });
 
-test('NEGATIVE (V2-16): a marker ref holding the guest HEAD never satisfies the gate: only the Work BRANCH on origin does', () => {
+test('NEGATIVE (V2-16): a marker ref holding the guest HEAD never satisfies the gate: only the Work BRANCH on origin does', async () => {
   // The guest's own `ls-remote` of the Work branch and Control's own read both show the older tip, although the marker ref holds HEAD.
   const observation = { status: 'observed' as const, head: lost, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present' as const, sha: published } };
-  assert.deepEqual(gateDecision({ observation, origin: { state: 'present', sha: published } }).outcome, 'refused');
-  assert.equal((gateDecision({ observation, origin: { state: 'present', sha: published } }) as { code: string }).code, 'HEAD_NOT_PUBLISHED');
+  assert.deepEqual((await decide(observation, { state: 'present', sha: published })).outcome, 'refused');
+  assert.equal(((await decide(observation, { state: 'present', sha: published })) as { code: string }).code, 'HEAD_NOT_PUBLISHED');
   // Even a guest that CLAIMS the branch is at HEAD is refused while Control's read of the branch does not confirm it.
-  const claimed = gateDecision({ observation: { ...observation, remote: { state: 'present', sha: lost } }, origin: { state: 'present', sha: published } });
+  const claimed = await decide({ ...observation, remote: { state: 'present', sha: lost } }, { state: 'present', sha: published });
   assert.deepEqual([claimed.outcome, (claimed as { code: string }).code], ['refused', 'REMOTE_UNCONFIRMED']);
   // And the confirmed commit of a loss with a marker is the branch tip, not the marker's commit.
   assert.equal(loss().confirmed.commit, published);

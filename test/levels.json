@@ -40,6 +40,7 @@
     "test/control/origin-divergence-rules.test.ts",
     "test/control/override41-rules.test.ts",
     "test/control/partial-review-recovery-rules.test.ts",
+    "test/control/preservation-gate.test.ts",
     "test/control/preservation-rules.test.ts",
     "test/control/publication-rules.test.ts",
     "test/control/publication61-rules.test.ts",

@@ -48,6 +48,9 @@ Limites de um Work, fixados na sua admissão: correções, recuperações e cont
 **Execution timeout** (Tempo limite):
 Duração máxima de uma Execution, configurada por repositório. Uma Execution que a ultrapassa é interrompida.
 
+**Preservation gate** (Gate de preservação):
+Checagem que a fábrica faz antes de um Sandbox acabar, para confirmar no repositório todo o trabalho do Builder; o que ela recusa volta ao Builder para correção, ou vira Checkpoint quando já não há sessão do Builder, e três recusas seguidas são uma Perda.
+
 **Loss** (Perda):
 Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
 
