@@ -94,15 +94,19 @@ function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined)
   );
 }
 
-/** The owner's exit code: a clean stop to apply a Factory definition asks the launcher for a new owner, whose start applies it. */
-function exitCode(end: Awaited<ReturnType<Control['run']>>) {
+/**
+ * The owner's exit code: a clean stop to apply a Factory definition keeps it as the applied copy and asks the launcher for a new owner,
+ * whose start applies it, or a newer valid tip of the branch.
+ */
+async function exitCode(end: Awaited<ReturnType<Control['run']>>, definition: ReturnType<typeof watchFactoryDefinition> | undefined) {
   if (end.kind !== 'clean') return 1;
   if (!end.definition) return 0;
+  await definition?.stopped(end.definition);
   console.error(
     JSON.stringify({
       code: 'FACTORY_DEFINITION_APPLYING',
       commit: end.definition,
-      message: `Stopped cleanly to apply the Factory definition ${end.definition}; the launcher starts a new controller, which applies the tip of the branch.`,
+      message: `Stopped cleanly to apply the Factory definition ${end.definition}; the launcher starts a new controller, which applies it.`,
     }),
   );
   return newFactoryDefinitionExitCode;
@@ -222,10 +226,8 @@ async function own(root: string): Promise<number> {
   const running = control.run(stop.signal);
   let server;
   try {
-    server = await serveControl(paths.endpoint, withFactoryDefinition(control, definition?.report), runId, () => stop.abort());
-    const end = await running;
-    if (end.kind === 'clean' && end.definition) await definition?.stopped(end.definition);
-    return exitCode(end);
+    server = await serveControl(paths.endpoint, withFactoryDefinition(control, definition), runId, () => stop.abort());
+    return await exitCode(await running, definition);
   } finally {
     await server?.close();
     stop.abort();

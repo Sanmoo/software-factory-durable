@@ -388,7 +388,7 @@ export class FactoryWorld {
         executionClock: this.executionClock.clock,
         ...(watch ? { definition: watch } : {}),
       });
-      const composed = { ...run, control: withFactoryDefinition(run.control, watch?.report) };
+      const composed = { ...run, control: withFactoryDefinition(run.control, watch) };
       return { ...composed, relaunched: this.relaunchOnApplication(composed, watch) };
     };
     const run = await compose();
