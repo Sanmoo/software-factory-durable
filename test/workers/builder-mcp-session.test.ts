@@ -254,3 +254,26 @@ test('an MCP call counts in the tool calls of the Builder budget: once they are 
   assert.equal(budget.exhausted(), 'tools');
   assert.equal(source.calls.length, 1, 'the call over the budget never reached the server');
 });
+
+test('each MCP call of the Builder is a capture of its Records: server, tool and arguments, without the source token, and its result under the same callId', async t => {
+  const source = await mcpSource(t, { token: sourceToken });
+  const b = await builder(t, [() => call('mcp__fonte__buscar_erros', { consulta: `cart ${sourceToken}` })]);
+  const result = await b.session.activate('Implement the Ticket.', { mcp: b.sources(source.url, 'all') });
+  assert.equal(result.status, 'completed');
+  assert.ok('mcpCalls' in result);
+  assert.deepEqual(result.mcpCalls, { fonte: 1 });
+  const found = await b.f.records.find({ workId: context.workId, invocationId: context.invocationId });
+  const texts = await Promise.all(
+    found.captures.map(async capture => ({
+      callId: capture.context.callId,
+      text: (await b.f.records.read({ reference: capture.reference, offset: 0, limit: 65536 })).data.toString(),
+    })),
+  );
+  const calls = texts.filter(item => item.text.includes('"kind":"mcp-call"'));
+  assert.equal(calls.length, 1);
+  const recorded = JSON.parse(calls[0]!.text) as { event: unknown };
+  assert.deepEqual(recorded.event, { kind: 'mcp-call', server: 'fonte', tool: 'buscar_erros', arguments: { consulta: 'cart █' } });
+  assert.ok(!texts.some(item => item.text.includes(sourceToken)), 'the token is in no capture');
+  const resultCapture = texts.find(item => item.text.startsWith('3 erros para buscar_erros'));
+  assert.equal(resultCapture?.callId, calls[0]!.callId, 'the result is recorded under the callId of its call');
+});

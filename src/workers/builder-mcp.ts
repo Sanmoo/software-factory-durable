@@ -19,9 +19,8 @@ type Options = {
  * The copy of an MCP result: recorded whole in this worker's Records, then written by the Sandbox owner into a new file of the guest
  * through the tool projection (the Records root is the installation's, shared with the owner). The file's guest path and size.
  */
-async function copyMcpResult(options: Options, context: ToolContext, text: string, signal: AbortSignal) {
+async function copyMcpResult(options: Options, context: ToolContext, callId: string, text: string, signal: AbortSignal) {
   const { phaseId: _phase, ...captureContext } = context;
-  const callId = randomUUID();
   try {
     const output = await options.records.openOutput({ ...captureContext, callId });
     let capture: Awaited<ReturnType<typeof output.finish>>;
@@ -60,11 +59,23 @@ export async function builderMcp(options: Options, invocation: Invocation, signa
   if (!invocation.mcp) return noMcp;
   if (invocation.context.role !== 'builder') throw new Error('WORKER_POLICY_ROLE_DENIED');
   const tokens: string[] = [];
+  const { phaseId: _phase, ...captureContext } = invocation.context;
   const mcp = await openMcpTools(
     invocation.mcp,
     signal,
     text => tokens.some(token => text.includes(token)) || options.questions?.containsSecret(text) === true,
-    (text, callSignal) => copyMcpResult(options, invocation.context, text, callSignal),
+    {
+      // Each call is a capture of the Records (through their secret filter), its outcome or the copy of its result under the same callId.
+      async call(server, tool, args) {
+        const callId = randomUUID();
+        await options.records.record({ ...captureContext, callId }, { kind: 'mcp-call', server, tool, arguments: args });
+        return callId;
+      },
+      async outcome(callId, server, tool, outcome) {
+        await options.records.record({ ...captureContext, callId }, { kind: 'mcp-call', server, tool, outcome });
+      },
+      copy: (callId, text, callSignal) => copyMcpResult(options, invocation.context, callId, text, callSignal),
+    },
   );
   for (const token of mcp.secrets) {
     tokens.push(token);

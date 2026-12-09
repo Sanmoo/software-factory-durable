@@ -131,3 +131,49 @@ test('the session declares the selected tools the server offers, and none it doe
     ['mcp__fonte__consultar_trace'],
   );
 });
+
+test('with a journal, every call is recorded before it reaches the server; a refused or failed call gets its outcome, a result its copy, under the same callId', async t => {
+  const source = await mcpSource(t);
+  const stop = new AbortController();
+  const entries: unknown[][] = [];
+  let next = 0;
+  let recordable = true;
+  const client = sourceClient(
+    { server: 'fonte', url: source.url, tokenFile: null, tools: ['buscar_erros'] },
+    null,
+    { requestTimeoutMs: 300, startupTimeoutMs: 5000 },
+    stop.signal,
+    {
+      async call(...entry) {
+        if (!recordable) throw new Error('disk full');
+        entries.push(['call', ...entry, source.calls.length]);
+        return `call-${++next}`;
+      },
+      async outcome(...entry) {
+        entries.push(['outcome', ...entry]);
+      },
+      async copy(callId, text) {
+        entries.push(['copy', callId, text]);
+        return { path: '/artifacts/x.txt', bytes: text.length };
+      },
+    },
+  );
+  t.after(() => client.close());
+  await assert.rejects(client.call('apagar_dados', { consulta: 'tudo' }, stop.signal), /^Error: MCP_TOOL_NOT_IN_PROFILE$/);
+  await client.call('buscar_erros', { consulta: 'cart' }, stop.signal);
+  source.mode('slow');
+  await assert.rejects(client.call('buscar_erros', { consulta: 'lenta' }, stop.signal), /^Error: MCP_SOURCE_TIMEOUT: /);
+  assert.deepEqual(entries, [
+    ['call', 'fonte', 'apagar_dados', { consulta: 'tudo' }, 0],
+    ['outcome', 'call-1', 'fonte', 'apagar_dados', 'MCP_TOOL_NOT_IN_PROFILE'],
+    ['call', 'fonte', 'buscar_erros', { consulta: 'cart' }, 0],
+    ['copy', 'call-2', '3 erros para buscar_erros: TypeError em cart.js'],
+    ['call', 'fonte', 'buscar_erros', { consulta: 'lenta' }, 1],
+    ['outcome', 'call-3', 'fonte', 'buscar_erros', 'MCP_SOURCE_TIMEOUT'],
+  ]);
+  source.mode('ok');
+  recordable = false;
+  const before = source.calls.length;
+  await assert.rejects(client.call('buscar_erros', { consulta: 'cart' }, stop.signal), /^Error: MCP_CALL_NOT_RECORDED: /);
+  assert.equal(source.calls.length, before, 'a call that could not be recorded is not made');
+});
