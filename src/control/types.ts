@@ -1659,7 +1659,8 @@ export type WorkNotice = {
   noticeId: string;
   key: string;
   code: string;
-  owner: 'developer' | 'operator';
+  /** `none`: nobody acts, the Notice only explains what the Factory resolves by itself. */
+  owner: ImpedimentOwner;
   body: string;
   /** Told on the Work's own pull request (a GitHub comment, also for a Jira Work) instead of on the Ticket. */
   onPullRequest?: true;

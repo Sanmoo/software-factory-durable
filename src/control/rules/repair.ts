@@ -273,7 +273,10 @@ const stackMoves: readonly RepairReason['code'][] = ['BASE_UPDATE_REQUIRED', 'BA
 /** A correction that only moves a Stacked Work onto its new base: required for the merge, so never charged to the budget. */
 export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => stackMoves.includes(item.code));
-/** A correction that only rebases onto the trunk a Work whose Base was delivered: decided from the Works' records, no pull request to read. */
+/**
+ * A correction that only rebases onto the trunk a Work whose Base was delivered, with or without its own pull request: decided from the
+ * Works' records, without reading a pull request.
+ */
 export const ontoTrunkOnly = (reasons: readonly RepairReason[] | undefined) => Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_MERGED');
 /**
  * Whether a Repair may resume from the Work's publication: its own published pull request, or, for a Repair onto the trunk, its verified

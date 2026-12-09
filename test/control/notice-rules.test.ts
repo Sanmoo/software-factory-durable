@@ -492,10 +492,7 @@ test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once p
   const stack = { base: 'w-base', ticket: '#1', basePullRequest: 7, trunkConflict };
   const [notice, ...rest] = noticesDue(work({ stack }));
   assert.deepEqual(rest, []);
-  assert.deepEqual(
-    [notice!.key, notice!.code, notice!.owner, notice!.onPullRequest],
-    ['STACK_TRUNK_CONFLICT:w-base', 'STACK_TRUNK_CONFLICT', 'developer', true],
-  );
+  assert.deepEqual([notice!.key, notice!.code, notice!.owner, notice!.onPullRequest], ['STACK_TRUNK_CONFLICT:w-base', 'STACK_TRUNK_CONFLICT', 'none', true]);
   assert.equal(
     notice!.body,
     [
