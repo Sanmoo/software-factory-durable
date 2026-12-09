@@ -78,7 +78,11 @@ contract('GitHub', () => {
     effectId: '7a1d3c2e-0000-4000-8000-000000000002',
     body: 'The Software Factory took this Ticket and works on it while it has the label `ready-for-agent`. To take it away from the Software Factory, remove the label.',
   };
-  const faults = { incomplete: { code: 'GITHUB_QUERY_FAILED' }, denied: { code: 'GITHUB_ACCESS_DENIED' }, wait: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 } };
+  const faults = {
+    incomplete: { code: 'GITHUB_QUERY_FAILED' },
+    denied: { code: 'GITHUB_ACCESS_DENIED' },
+    wait: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 },
+  };
   return {
     adapter: githubConversation(tracker),
     destination: ticket(3),

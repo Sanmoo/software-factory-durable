@@ -45,6 +45,7 @@ export function unpublishedClaim(claim: WorkClaim | null | undefined): Unpublish
   const { state, code, failures } = claim.publication;
   if (state === 'published' || state === 'withdrawn' || code === null) return null;
   // A Claim sent again after a failure stays shown until a read publishes it.
-  if (state === 'intended' || state === 'attempting') return failures > 0 ? { state, code, owner: 'operator', failures, nextStep: unpublishedNextStep.failed(code) } : null;
+  if (state === 'intended' || state === 'attempting')
+    return failures > 0 ? { state, code, owner: 'operator', failures, nextStep: unpublishedNextStep.failed(code) } : null;
   return { state, code, owner: 'operator', failures, nextStep: unpublishedNextStep[state](code) };
 }

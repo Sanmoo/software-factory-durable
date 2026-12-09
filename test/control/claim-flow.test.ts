@@ -89,10 +89,7 @@ test('an uncertain send that a complete read does not find is sent again with th
   await h.until(async () => h.sends().length === 2, 'the first absence is sent again at once');
   await h.cycle();
   const waiting = await h.claim();
-  assert.deepEqual(
-    [waiting.publication.state, waiting.publication.failures, waiting.publication.code],
-    ['intended', 2, 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND'],
-  );
+  assert.deepEqual([waiting.publication.state, waiting.publication.failures, waiting.publication.code], ['intended', 2, 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND']);
   await h.cycle();
   assert.equal(h.sends().length, 2, 'nothing is sent inside the wait');
   h.jumpCalendar(60_000);
@@ -122,7 +119,12 @@ test('an uncertain send with several copies of the Claim is a conflict: nothing 
 
 test('a Claim the tracker refuses is never abandoned: it waits longer after each refusal, up to the ceiling, and is published once accepted', async t => {
   const refusals = 7;
-  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3)], environment: missing, claimOutcomes: Array.from({ length: refusals }, () => 'failed' as const) });
+  const h = await harness(t, {
+    pulls: {},
+    issues: [remoteIssue(3)],
+    environment: missing,
+    claimOutcomes: Array.from({ length: refusals }, () => 'failed' as const),
+  });
   await h.until(async () => (await h.claim()).publication.state === 'failed', 'the first send is refused');
   assert.deepEqual([(await h.work()).unpublishedClaim?.state, (await h.status()).claims.failed], ['failed', 1]);
   for (let sent = 2; sent <= refusals + 1; sent++) {

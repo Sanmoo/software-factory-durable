@@ -75,7 +75,7 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
     // `intended` was never sent (a POST begins only on an open Work): only a possibly sent POST is an effect to settle.
     else if (['attempting', 'ambiguous'].includes(question.publication.state)) reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
   }
-  if (work.claim && conversationUnsettled(work.claim.publication)) reasons.push(`EFFECT_UNSETTLED:claim:${work.claim.claimId}`);
+  reasons.push(...claimProtections(work));
   const readinessEffect = work.readiness?.effect;
   if (readinessEffect && (readinessEffect.state === 'intended' || readinessEffect.state === 'attempted'))
     reasons.push(`EFFECT_UNSETTLED:readiness:${readinessEffect.effectId}`);
@@ -93,6 +93,10 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
   if (work.retention?.removals.some(item => item.outcome === 'intended')) reasons.push('DETAIL_REMOVAL_UNSETTLED');
   return [...new Set(reasons)];
 }
+
+/** The Claim whose send may have gone out, conflicts or was refused: the comment is owed, so its Work is kept. */
+const claimProtections = ({ claim }: Pick<Work, 'claim'>) =>
+  claim && conversationUnsettled(claim.publication) ? [`EFFECT_UNSETTLED:claim:${claim.claimId}`] : [];
 
 /** A resource cleanup still in progress: waiting, an automatically retried resource, or an explicit plan not swept yet. */
 function cleanupPending(cleanup: Work['cleanup']): boolean {

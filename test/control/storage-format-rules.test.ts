@@ -175,5 +175,8 @@ test('rules: format 9 is format 8 with another identity and the Works in version
     { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.work version 4 does not belong to format 9.' },
   ]);
   const { 9: _nine, ...beforeConversation } = knownFormats;
-  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }, beforeConversation), { format: null, problems: [] });
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }, beforeConversation), {
+    format: null,
+    problems: [],
+  });
 });

@@ -93,7 +93,10 @@ test('format 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9: the explicit migration
   const migrated = await migrateStorage(path, { upgradeId: 'up-3', release: 'jira-1', previousRelease: 'mvp-44.1', expectedDigest: before.preserved!.digest });
   assert.deepEqual(
     [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
-    ['migrated', 'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9'],
+    [
+      'migrated',
+      'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9',
+    ],
   );
   const after = storage(await inspectStorage(path));
   assert.deepEqual([after.format, after.operational, after.problems], [9, 'ready', []]);

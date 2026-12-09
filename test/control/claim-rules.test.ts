@@ -72,10 +72,7 @@ const claim = (publication: Partial<WorkClaim['publication']>): WorkClaim => ({
 
 test('a Claim that failed to publish is shown as unpublished, with its state, its code and the operator as owner', () => {
   const shown = unpublishedClaim(claim({ state: 'failed', failures: 2, code: 'GITHUB_ACCESS_DENIED' }));
-  assert.deepEqual(
-    { ...shown, nextStep: undefined },
-    { state: 'failed', code: 'GITHUB_ACCESS_DENIED', owner: 'operator', failures: 2, nextStep: undefined },
-  );
+  assert.deepEqual({ ...shown, nextStep: undefined }, { state: 'failed', code: 'GITHUB_ACCESS_DENIED', owner: 'operator', failures: 2, nextStep: undefined });
   assert.equal(
     shown!.nextStep,
     'The factory could not publish the Claim on the Ticket (GITHUB_ACCESS_DENIED) and sends it again, with a growing wait, while the Work exists: ' +

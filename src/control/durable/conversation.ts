@@ -4,6 +4,7 @@ import {
   awaitsRead,
   conversationTransition,
   mayBegin,
+  type ConversationClock,
   type ConversationOutcome,
   type ConversationPublication,
   type ConversationRead,
@@ -78,39 +79,44 @@ export function createConversation(deps: {
 }) {
   const { session } = deps;
 
+  /** The instant of a transition, read from the injected calendar. */
+  const clock = (): ConversationClock => {
+    const ms = deps.now();
+    return { at: new Date(ms).toISOString(), after: seconds => new Date(ms + seconds * 1000).toISOString() };
+  };
   /** One outcome on the comment's publication, in a commit that reads its Work again; null when the outcome no longer applies. */
   function record(work_id: string, comment: ConversationComment, outcome: (owed: boolean) => ConversationOutcome) {
     return session.commit(async tx => {
       const work: WorkRecord | null = (await tx.doc(works, work_id, null)).work;
       const found = work ? artifacts[comment.kind].locate(work, comment.id) : null;
       if (!found) return null;
-      const next = conversationTransition(found.publication, outcome(found.owed), new Date(deps.now()).toISOString());
+      const next = conversationTransition(found.publication, outcome(found.owed), clock());
       if (!next) return null;
       Object.assign(found.publication, next);
       return next;
     }, BACKGROUND_CONTEXT);
   }
-  const read = (adapter: ConversationAdapter, owed: Owed) => adapter.read(owed.destination, owed.comment).catch(unexpectedRead);
-
-  /** One comment: a read when its send may have gone out, then at most one send, confirmed by the read that follows it. */
+  /** A fresh read of the destination, recorded on the comment's publication. */
+  async function read(work_id: string, adapter: ConversationAdapter, owed: Owed) {
+    const observed = await adapter.read(owed.destination, owed.comment).catch(unexpectedRead);
+    return record(work_id, owed.comment, () => ({ kind: 'read', read: observed }));
+  }
+  /** The attempt committed before ONE send, and the send confirmed only by the read that follows it. */
+  async function send(work_id: string, adapter: ConversationAdapter, owed: Owed) {
+    const { comment } = owed;
+    const begun = await record(work_id, comment, still => ({ kind: 'begin', owed: still, fits: fits(adapter, comment.body) }));
+    if (begun?.state !== 'attempting') return;
+    const sent = await adapter.send(owed.destination, comment).catch(unexpectedSend);
+    const after = await record(work_id, comment, () => ({ kind: 'sent', sent }));
+    if (after?.state === 'attempting') await read(work_id, adapter, owed);
+  }
+  /** One comment: a read when its send may have gone out, then at most one send. */
   async function turn(work: WorkRecord, owed: Owed) {
     const adapter = deps.adapters[owed.destination.tracker];
     if (!adapter) return;
-    const { comment } = owed;
-    let publication: ConversationPublication | null = owed.publication;
-    if (awaitsRead(publication, deps.now())) {
-      const observed = await read(adapter, owed);
-      publication = await record(work.work_id, comment, () => ({ kind: 'read', read: observed }));
-    }
-    const listed = artifacts[comment.kind].locate(work, comment.id);
-    if (!publication || !listed || !mayBegin(publication, deps.now(), listed.owed) || deps.stopped()) return;
-    const begun = await record(work.work_id, comment, still => ({ kind: 'begin', owed: still, fits: fits(adapter, comment.body) }));
-    if (begun?.state !== 'attempting') return;
-    const sent = await adapter.send(owed.destination, comment).catch(unexpectedSend);
-    const after = await record(work.work_id, comment, () => ({ kind: 'sent', sent }));
-    if (after?.state !== 'attempting') return;
-    const observed = await read(adapter, owed);
-    await record(work.work_id, comment, () => ({ kind: 'read', read: observed }));
+    const publication = awaitsRead(owed.publication, clock().at) ? await read(work.work_id, adapter, owed) : owed.publication;
+    const listed = artifacts[owed.comment.kind].locate(work, owed.comment.id);
+    if (publication && listed && mayBegin(publication, clock().at, listed.owed) && !deps.stopped()) await send(work.work_id, adapter, owed);
   }
 
   return {
