@@ -1,13 +1,14 @@
-import type { PreservationObservation } from '../../contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
 import type { FactoryAppIdentity, OriginObservation, PreservationOccasion, PreservationView, PublicationView, SessionRef } from '../types.js';
 import type { OriginComparison } from './boot-notice.js';
 import { reconciliationInForce } from './reconciliation.js';
 import { pushedByApp, type PushActivity } from './publication.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 import {
+  checkpointRefusal,
+  checkpointUnkept,
   gateCorrectionPush,
   gateRefusalLimit,
-  unpublishedHeads,
   unpublishedRefusal,
   type GateDecision,
   type GateLease,
@@ -19,13 +20,16 @@ import {
 // over, and the loop that returns a refusal to the Builder until it accepts or three refusals end the boot. Everything that touches the
 // world is an injected function; no I/O, clock or randomness of its own.
 
+/** What Control's own read of `origin` showed of the Work branch, in a refusal. */
+const originShown = (origin: OriginObservation | null) =>
+  origin?.state === 'present' ? origin.sha : origin?.state === 'absent' ? 'branch absent' : origin?.code;
 /**
  * V2-06: preservation is concluded only when the guest's workspace is clean (untracked files that are not ignored included), it holds no
  * stash, and its HEAD is the tip of the Work branch as `ls-remote` answered it in the guest AND as Control's own read of `origin` shows
  * it. Dirty workspace, stash, unpublished commit, unavailable remote and a tip Control cannot confirm each refuse under their own reason;
- * the local state comes first because it is what the Builder corrects first.
+ * the local state comes first because it is what the Builder corrects first. A null `origin` (not read) confirms nothing.
  */
-function gateDecision({ observation, origin }: { observation: PreservationObservation; origin: OriginObservation }): GateDecision {
+function gateDecision({ observation, origin }: { observation: PreservationObservation; origin: OriginObservation | null }): GateDecision {
   const refused = (code: GateRefusalCode, detail: string): GateDecision => ({ outcome: 'refused', code, detail: detail.slice(0, 400) });
   if (observation.status !== 'observed') return refused('GATE_OBSERVATION_UNAVAILABLE', `the guest workspace could not be observed (${observation.code})`);
   const { head, remote } = observation;
@@ -35,11 +39,8 @@ function gateDecision({ observation, origin }: { observation: PreservationObserv
   if (remote.state === 'unavailable') return refused('REMOTE_UNAVAILABLE', 'origin did not answer ls-remote from the guest');
   if (remote.state === 'absent') return refused('HEAD_NOT_PUBLISHED', `HEAD ${head} is not published: the Work branch does not exist on origin`);
   if (remote.sha !== head) return refused('HEAD_NOT_PUBLISHED', `HEAD ${head} is not the tip of the Work branch on origin (${remote.sha})`);
-  if (origin.state !== 'present' || origin.sha !== head) {
-    return refused(
-      'REMOTE_UNCONFIRMED',
-      `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (${origin.state === 'present' ? origin.sha : origin.state === 'absent' ? 'branch absent' : origin.code})`,
-    );
+  if (origin?.state !== 'present' || origin.sha !== head) {
+    return refused('REMOTE_UNCONFIRMED', `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (${originShown(origin)})`);
   }
   return { outcome: 'accepted', commit: head };
 }
@@ -91,8 +92,9 @@ const capturesLease = (decision: GateDecision, current: GateLease | null) => cur
  * The lease of a return of control: kept once taken; else the origin tip Control read for an unpublished HEAD, marked human unless it is
  * the Factory's own (`humanTip`).
  */
-const gateLease = (current: GateLease | null, decision: GateDecision, origin: OriginObservation, facts: TipFacts): GateLease | null =>
-  current ?? (unpublishedRefusal(decision) && origin.state === 'present' ? { sha: origin.sha, human: humanTip(origin.sha, facts) } : null);
+const gateLease = (current: GateLease | null, decision: GateDecision, origin: OriginObservation | null, facts: TipFacts): GateLease | null =>
+  // An unpublished HEAD is always checked on Control's read of origin.
+  current ?? (unpublishedRefusal(decision) && origin!.state === 'present' ? { sha: origin!.sha, human: humanTip(origin!.sha, facts) } : null);
 /**
  * An acceptance over a human lease stands only when Control's own comparison of the human tip with the accepted commit shows the tip is
  * an ancestor of it. A comparison that shows otherwise is a replaced human tip; one that is missing or did not conclude confirms nothing.
@@ -119,7 +121,7 @@ function humanTipCheck(decision: GateDecision, lease: GateLease | null, comparis
  * a while (its rate limit, its transport): the window GitHub gave, a minute when it gave none. Nothing is wrong with the workspace, so the
  * Builder has nothing to correct and the refusal never counts toward the loss. Null for any other refusal.
  */
-function gateWaitSeconds(refusal: GateRefusal, origin: OriginObservation): number | null {
+function gateWaitSeconds(refusal: GateRefusal, origin: OriginObservation | null): number | null {
   if (refusal.code !== 'REMOTE_UNCONFIRMED') return null;
   // Only an origin Control could not read carries why.
   const { cause, waitSeconds } = origin as { cause?: string; waitSeconds?: number };
@@ -131,13 +133,24 @@ const endingRefusals: readonly GateRefusalCode[] = ['REMOTE_DIVERGED', 'HUMAN_TI
 /** Whether a refusal that is no wait for GitHub ends the return of control as a loss: the last refusal, or a divergence. */
 const endsReturn = (attempt: number, refusal: GateRefusal) => attempt >= gateRefusalLimit || endingRefusals.includes(refusal.code);
 
+/** A workspace the guest could observe. */
+type Observed = Extract<PreservationObservation, { status: 'observed' }>;
+/** The HEAD a refusal saw outside origin (local commits, or a branch not yet on origin), if any. */
+const unpublishedHeads = (observation: PreservationObservation): string[] =>
+  observation.status === 'observed' && !(observation.remote.state === 'present' && observation.remote.sha === observation.head) ? [observation.head] : [];
+/** The HEAD the guest showed; null when it could not be observed. */
+const headOf = (observation: PreservationObservation) => (observation.status === 'observed' ? observation.head : null);
 /**
- * The origin tip the checkpoint is published over, like the correction push: only a HEAD that origin does not have is leased, on the tip
- * Control read; a published HEAD, a branch that does not exist yet or a read that failed push without force. So does every tip that is
- * not the Factory's own (`humanTip`): no lease replaces it, and the checkpoint is published only if it already contains that tip.
+ * The refusals of a workspace that holds work nobody committed or stashed: the ones the Factory's own checkpoint can save, when no Builder
+ * session is left to be asked. Every other refusal is no workspace to save.
  */
-export const checkpointLease = (observation: PreservationObservation, origin: OriginObservation | null, facts: TipFacts): string | null =>
-  unpublishedHeads(observation).length > 0 && origin?.state === 'present' && !humanTip(origin.sha, facts) ? origin.sha : null;
+const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT'];
+/**
+ * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
+ * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.
+ */
+const checkpointPublished = (observation: Observed, origin: OriginObservation | null): string | null =>
+  origin?.state === 'present' ? origin.sha : observation.remote.state === 'present' ? observation.remote.sha : null;
 
 /**
  * What the Builder Host allows in a correction activation (`pushPolicy`): HEAD to the Work branch, leased on the tip Control read; over a
@@ -232,12 +245,25 @@ export type GateEffects<Grant> = {
   compare(from: string, base: string): Promise<OriginComparison | null>;
   /** The tips the Work records as human, the commits the gate confirmed and the Factory App (`TipFacts` without the activity). */
   tipFacts(): Promise<Omit<TipFacts, 'activity'>>;
-  recordCheck(check: { occasion: PreservationOccasion; decision: GateDecision; lease: GateLease | null; discarded: string[] }): Promise<unknown>;
+  /** `checkpoint`: the check after the Factory's checkpoint, and whether it accepted the commit that checkpoint published. */
+  recordCheck(check: {
+    occasion: PreservationOccasion;
+    decision: GateDecision;
+    lease: GateLease | null;
+    discarded: string[];
+    checkpoint?: boolean;
+  }): Promise<unknown>;
   recordCorrection(correction: { invocationId: string; status?: GateCorrected['status']; code?: string | null }): Promise<unknown>;
   /** The Builder's grant in force, null once withdrawn. */
   grant(): Grant | null;
   /** Whether the Work has a pull request, which the correction must not touch. */
   pullRequest(): Promise<boolean>;
+  /**
+   * The Factory's own checkpoint of the workspace, published with `grant` over `lease` (else without force); `published` is the commit
+   * known on origin it scans from.
+   */
+  checkpoint(request: { lease: string | null; published: string | null; grant: Grant }): Promise<CheckpointOutcome>;
+  recordCheckpoint(outcome: CheckpointOutcome): Promise<unknown>;
   /** Launches the correction activation (a fresh session when the continuation is refused) and awaits its end. */
   correct(request: GateCorrection<Grant>): Promise<GateCorrected>;
   sleep(ms: number): Promise<void>;
@@ -250,12 +276,18 @@ export type GateEffects<Grant> = {
 };
 export type GateOutcome =
   { outcome: 'accepted' } | { outcome: 'lost'; occasion: PreservationOccasion; refusal: GateRefusal; refusals: number } | { outcome: 'stale' };
-/** One check: what the guest showed, the decision, Control's read of `origin` (`ORIGIN_NOT_READ` when the refusal needed none) and the push activity read with it. */
-export type GateCheck = { observation: PreservationObservation; decision: GateDecision; origin: OriginObservation; activity?: PushActivity | undefined };
+/**
+ * A single check with no Builder session left to correct it. `nothing-unpublished`: the boot holds nothing but its clone, and nothing was
+ * recorded. `checked`: the refusal left once the Factory's checkpoint did what it could (null when nothing is lost) and the commit that
+ * checkpoint saved. `stale`: the Execution moved on.
+ */
+export type CheckOutcome =
+  { outcome: 'nothing-unpublished' } | { outcome: 'checked'; refusal: GateRefusal | null; saved: string | null } | { outcome: 'stale' };
+/** One check: what the guest showed, the decision, Control's read of `origin` (null when the refusal needed none) and the push activity read with it. */
+type GateCheck = { observation: PreservationObservation; decision: GateDecision; origin: OriginObservation | null; activity?: PushActivity | undefined };
 
 /** The refusals whose check reads `origin`: one the guest claims published, and an unpublished HEAD, whose correction is leased on that read. */
 const originRefusals: readonly string[] = ['REMOTE_UNCONFIRMED', 'HEAD_NOT_PUBLISHED'];
-const notRead: OriginObservation = { state: 'unknown', code: 'ORIGIN_NOT_READ' };
 const accepted = (decision: GateDecision): decision is Extract<GateDecision, { outcome: 'accepted' }> => decision.outcome === 'accepted';
 
 /**
@@ -272,8 +304,8 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
   async function check(lease: GateLease | null = null, leasing = false): Promise<GateCheck> {
     const observation = await effects.observe();
     // gateDecision never accepts an origin it was not given: everything the guest itself reports as not preserved is refused here.
-    const unread = gateDecision({ observation, origin: notRead }) as Extract<GateDecision, { outcome: 'refused' }>;
-    if (!originRefusals.includes(unread.code)) return { observation, decision: unread, origin: notRead };
+    const unread = gateDecision({ observation, origin: null }) as Extract<GateDecision, { outcome: 'refused' }>;
+    if (!originRefusals.includes(unread.code)) return { observation, decision: unread, origin: null };
     const compareFrom = lease?.human ? lease.sha : undefined;
     const { origin, comparison, activity } = await effects.readOrigin({ compareFrom, activity: leasing && capturesLease(unread, lease) });
     const decision = leaseDivergence(gateDecision({ observation, origin }), origin, lease?.sha ?? null);
@@ -364,5 +396,55 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     }
     return { outcome: 'lost', occasion, refusal: refusal!, refusals: attempt };
   }
-  return { gate, check, tipFacts };
+  /** A single check observed, with no activity: no Builder runs to show it to. */
+  const observedOnce = (decision: GateDecision) =>
+    effects.observed(accepted(decision) ? 'preservation-accepted' : 'preservation-refused', [accepted(decision) ? decision.commit : decision.code]);
+  /**
+   * The checkpoint of a workspace a refusal found holding uncommitted work, with the Builder's grant in force: leased like the correction
+   * push, only for a HEAD origin does not have, on the tip Control read, and never over a tip that is not the Factory's own
+   * (`humanTip`), which it is published over only if it already contains it.
+   */
+  async function checkpoint(observation: Observed): Promise<CheckpointOutcome> {
+    const grant = effects.grant();
+    if (grant === null) return { status: 'unavailable', code: 'CREDENTIALS_WITHDRAWN' };
+    if (unpublishedHeads(observation).length === 0) return effects.checkpoint({ lease: null, published: checkpointPublished(observation, null), grant });
+    const { origin, activity } = await effects.readOrigin({ compareFrom: undefined, activity: true });
+    const lease = origin.state === 'present' && !humanTip(origin.sha, await tipFacts(activity)) ? origin.sha : null;
+    return effects.checkpoint({ lease, published: checkpointPublished(observation, origin), grant });
+  }
+  /**
+   * The work nobody committed, saved by the Factory itself and checked again: an acceptance of the commit it published is recorded as the
+   * checkpoint it is. What it cannot save stays refused, with why; so does what a published checkpoint left out (a stash entry that did
+   * not apply on top of it), while the checkpoint stays the Work's preservation.
+   */
+  async function checkpointed(occasion: PreservationOccasion, observation: Observed, refusal: GateRefusal) {
+    const outcome = await checkpoint(observation);
+    await effects.recordCheckpoint(outcome).catch(() => {});
+    effects.observed('preservation-checkpoint', [outcome.status === 'pushed' ? outcome.commit : outcome.code]);
+    if (outcome.status !== 'pushed') return { refusal: checkpointRefusal(refusal, outcome), saved: null };
+    const { decision } = await check();
+    const confirmed = accepted(decision) && decision.commit === outcome.commit;
+    await effects.recordCheck({ occasion, decision, lease: null, discarded: [], checkpoint: confirmed }).catch(() => {});
+    observedOnce(decision);
+    if (!accepted(decision)) return { refusal: { code: decision.code, detail: decision.detail }, saved: null };
+    return { refusal: outcome.unkept ? checkpointUnkept(outcome.unkept) : null, saved: outcome.commit };
+  }
+  /**
+   * The gate checked once, when no Builder session is left to be asked to correct a refusal: Control ends the boot itself (`boot-end`), or
+   * the Builder of a substitute session is what failed (`substitute-end`). Work nobody committed is saved by the Factory's checkpoint and
+   * checked again. A clean workspace at `cloned`, the very commit the boot cloned, holds nothing the Builder made: nothing to confirm and
+   * nothing to lose.
+   */
+  async function checkOnce(occasion: PreservationOccasion, cloned?: string): Promise<CheckOutcome> {
+    const { observation, decision } = await check();
+    const refusal = accepted(decision) ? null : { code: decision.code, detail: decision.detail };
+    const uncommitted = refusal !== null && uncommittedRefusals.includes(refusal.code);
+    if (refusal && !uncommitted && headOf(observation) === cloned) return { outcome: 'nothing-unpublished' };
+    if ((await effects.recordCheck({ occasion, decision, lease: null, discarded: [] })) === 'stale') return { outcome: 'stale' };
+    observedOnce(decision);
+    if (!uncommitted) return { outcome: 'checked', refusal, saved: null };
+    // Only an observed workspace is refused for uncommitted work.
+    return { outcome: 'checked', ...(await checkpointed(occasion, observation as Observed, refusal!)) };
+  }
+  return { gate, checkOnce };
 }
