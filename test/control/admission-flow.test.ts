@@ -454,7 +454,8 @@ test('a refusal Notice whose outcome was unknown is found on the Ticket by its m
   assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 1]);
 });
 
-test('a refusal Notice that the search proves was never created is sent again, once', async t => {
+// The send again after the wait, under the same reference, is conversation-flow's (it moves the calendar).
+test('a refusal Notice that the search proves was never created waits before it is sent again', async t => {
   const remote: Remote = { issues: [remoteIssue(1)], pulls: { 1: [foreignPull(41)] }, postOutcomes: ['unknown-not-created'] };
   const h = await harness(t, remote);
   const { time } = await h.start();
@@ -462,10 +463,10 @@ test('a refusal Notice that the search proves was never created is sent again, o
   assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['uncertain', 0, 1]);
   time.advance();
   await time.sleeping();
-  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 2]);
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['intended', 0, 1]);
   time.advance();
   await time.sleeping();
-  assert.deepEqual([notices(remote, 1).length, posts(h)], [1, 2], 'what was sent is not sent again');
+  assert.deepEqual([notices(remote, 1).length, posts(h)], [0, 1], 'nothing is sent inside the wait');
 });
 
 test('an association that could not be read admits nothing and is not told as a refusal', async t => {

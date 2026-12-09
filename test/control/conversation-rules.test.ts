@@ -90,6 +90,12 @@ test('an incomplete read decides nothing: an attempt becomes uncertain, an uncer
   assert.equal(read('conflict', incomplete)?.state, 'conflict');
 });
 
+test("an incomplete read keeps a conflict's diagnosis", () => {
+  const conflict = publication('conflict', { code: 'COMMENT_EDITED' });
+  const held = conversationTransition(conflict, { kind: 'read', read: { kind: 'incomplete', code: 'GITHUB_QUERY_FAILED', waitSeconds: 60 } }, now);
+  assert.deepEqual(held, { ...conflict, notBefore: minutesLater(1), updatedAt: at });
+});
+
 test('a complete read without a copy after an uncertain send sends the same reference again, after the wait', () => {
   const absent = conversationTransition(publication('uncertain', { failures: 1 }), { kind: 'read', read: { kind: 'complete', copies: [] } }, now);
   assert.deepEqual(absent, {
@@ -99,6 +105,13 @@ test('a complete read without a copy after an uncertain send sends the same refe
     notBefore: minutesLater(1),
     updatedAt: at,
   });
+});
+
+test('a send accepted and then not found by the read is sent again only after a minute, with the same reference', () => {
+  const accepted = conversationTransition(publication('attempting'), { kind: 'sent', sent: { kind: 'accepted' } }, now)!;
+  const absent = conversationTransition(accepted, { kind: 'read', read: { kind: 'complete', copies: [] } }, now);
+  assert.deepEqual([absent?.state, absent?.failures, absent?.notBefore], ['intended', 1, minutesLater(1)]);
+  assert.equal(mayBegin(absent!, at, true), false);
 });
 
 test('several own copies, an edited own copy or a denied read is a conflict: nothing is sent, the code says why', () => {

@@ -128,6 +128,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
   const doubles = jiraDoubles(jira);
   const calls: Call[] = [];
   const execution = ports(world, calls, options.asks ?? 1);
+  // The calendar of the waits between sends: advanced by the test, never slept.
+  const skew = { ms: 0 };
+  execution.calendar = { now: () => Date.now() + skew.ms };
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
@@ -173,7 +176,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
   const posts = () => doubles.calls.filter(call => call.method === 'publishComment').map(call => (call.args as { lines: string[] }).lines);
   const activations = () => calls.filter(call => call.kind === 'activate');
   const request = (request_id: string) => current!.control.inspect({ kind: 'request', request_id }) as Promise<{ receipt: Record<string, unknown> | null }>;
-  return { jira: doubles, calls, start, stop, work, show, settle, posts, activations, request, control: () => current!.control };
+  return { jira: doubles, calls, start, stop, work, show, settle, posts, activations, request, skew, control: () => current!.control };
 }
 const question = async (h: Awaited<ReturnType<typeof harness>>) => (await h.show()).questions[0];
 
@@ -281,7 +284,9 @@ test('an uncertain Question POST is reconciled: confirmed by its one own copy; a
   await h.settle('first POST attempted', async () => h.posts().length === 1);
   // Someone copies the header while the outcome is unknown: it is not the Factory's account, so the next complete read finds the Question absent.
   h.jira.write('81017', '[Software Factory · Pergunta Q-1]\nThe Software Factory needs an answer', { accountId: 'acc-human' });
-  await h.settle('reposted with the same reference', async () => h.posts().length === 2);
+  await h.settle('the read finds no own copy', async () => (await question(h))?.publication.state === 'intended');
+  h.skew.ms += 60_000;
+  await h.settle('reposted with the same reference, after a minute', async () => h.posts().length === 2);
   assert.deepEqual(
     h.posts().map(lines => lines[0]),
     ['[Software Factory · Pergunta Q-1]', '[Software Factory · Pergunta Q-1]'],

@@ -506,8 +506,11 @@ test('AC2: an uncertain publication a COMPLETE read does not show is sent again 
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
   await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'uncertain');
+  await h.settle(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'intended', 'the read finds no copy');
   await h.cycle();
-  await h.until(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published');
+  assert.equal(posts(h), 1, 'not sent again at once');
+  h.execution.jumpCalendar(60000);
+  await h.settle(async () => (await h.show(work.work_id)).questions[0]!.publication.state === 'published', 'sent again after a minute');
   const question = (await h.show(work.work_id)).questions[0]!;
   const sent = withoutClaims(h.github.calls).filter(call => call.method === 'postComment');
   assert.equal(sent.length, 2, 'sent again once the complete read found no copy');
@@ -548,9 +551,9 @@ test('two visible copies of the same reference are one Question: nothing more is
   await h.until(async () => (await h.byNumber())[3]?.execution?.slot.held === false);
   const work = (await h.byNumber())[3]!;
   const publication = async () => (await h.show(work.work_id)).questions[0]!.publication;
-  await h.until(async () => (await publication()).state === 'uncertain');
-  await h.cycle();
-  await h.until(async () => posts(h) === 2 && (await publication()).state === 'uncertain');
+  await h.settle(async () => (await publication()).state === 'intended', 'the read finds no copy');
+  h.execution.jumpCalendar(60000);
+  await h.settle(async () => posts(h) === 2 && (await publication()).state === 'uncertain', 'sent again after a minute');
   remote.comments![3]!.push(comment(remote.comments![3]![0]!.body, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, 3, factoryAppId));
   await h.cycle();
   await h.until(async () => (await publication()).state === 'conflict');

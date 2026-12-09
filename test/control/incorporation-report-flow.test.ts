@@ -215,7 +215,10 @@ test('an Incorporation report whose uncertain send a complete read does not find
   const h = await harness(t, remote, incorporation({ kind: 'publish', publish: leasedPublish, end: 'success' }));
   remote.graph = { [updated]: [human], [reconciled]: [updated] };
   await h.humanPushBeforeUpdate();
-  await h.settle(reportState(h, 'published'), 'published by the second send');
+  await h.settle(reportState(h, 'uncertain'), 'the send is uncertain');
+  await h.settle(reportState(h, 'intended'), 'the read does not find the send');
+  h.skew.ms += 60_000;
+  await h.settle(reportState(h, 'published'), 'published by the second send, after a minute');
   const { reportId } = (await h.work()).incorporationReports![0]!;
   assert.deepEqual(reportSends(h), [reportId, reportId]);
   assert.equal(reportsOnPull(remote).length, 1);

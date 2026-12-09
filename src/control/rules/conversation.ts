@@ -42,40 +42,48 @@ export type ConversationOutcome =
 export const conversationBackoffSeconds = (failures: number) => (failures <= 0 ? 0 : Math.min(2 ** Math.min(failures - 1, 4) - 1, 15) * 60);
 
 const due = (publication: ConversationPublication, at: string) => !publication.notBefore || publication.notBefore <= at;
+// The states a read decides.
+const readable: ConversationState[] = ['attempting', 'uncertain', 'conflict'];
 /** A comment whose send may have gone out: only a read decides it. */
-export const awaitsRead = (publication: ConversationPublication, at: string) =>
-  ['attempting', 'uncertain', 'conflict'].includes(publication.state) && due(publication, at);
+export const awaitsRead = (publication: ConversationPublication, at: string) => readable.includes(publication.state) && due(publication, at);
 /** A comment never sent, or refused, may begin its send now: past its wait, or at once when it is no longer owed (it is withdrawn). */
 export const mayBegin = (publication: ConversationPublication, at: string, owed: boolean) =>
   (publication.state === 'intended' || publication.state === 'failed') && (!owed || due(publication, at));
 /** A comment still to publish or to decide: it keeps its Work from being forgotten while it is not settled. */
 export const conversationUnsettled = (publication: Pick<ConversationPublication, 'state'> | null | undefined) =>
-  !!publication && ['attempting', 'uncertain', 'conflict', 'failed'].includes(publication.state);
+  !!publication && (readable.includes(publication.state) || publication.state === 'failed');
 export const conversationPending = (publication: Pick<ConversationPublication, 'state'> | null | undefined) =>
   !!publication && publication.state !== 'published' && publication.state !== 'withdrawn';
 
 /** The instant of a transition, and the instant `seconds` after it. */
 export type ConversationClock = { at: string; after(seconds: number): string };
 /** One more unsuccessful send: the wait grows with the count. */
-const unsuccessful = (publication: ConversationPublication, state: ConversationState, code: string, now: ConversationClock): ConversationPublication => {
+const unsuccessful = (
+  publication: ConversationPublication,
+  state: ConversationState,
+  code: string,
+  now: ConversationClock,
+  leastSeconds = 0,
+): ConversationPublication => {
   const failures = publication.failures + 1;
-  return { ...publication, state, failures, code, notBefore: now.after(conversationBackoffSeconds(failures)), updatedAt: now.at };
+  return { ...publication, state, failures, code, notBefore: now.after(Math.max(leastSeconds, conversationBackoffSeconds(failures))), updatedAt: now.at };
 };
 
 function afterRead(publication: ConversationPublication, read: ConversationRead, now: ConversationClock): ConversationPublication {
   const { at } = now;
   if (read.kind === 'denied') return { ...publication, state: 'conflict', code: read.code, notBefore: null, updatedAt: at };
   if (read.kind === 'incomplete') {
-    // Nothing is decided; the tracker's wait holds the next read and is not a failure.
+    // Nothing is decided; the tracker's wait holds the next read and is not a failure. A conflict keeps its diagnosis.
     const state = publication.state === 'attempting' ? 'uncertain' : publication.state;
-    return { ...publication, state, code: read.code, notBefore: read.waitSeconds ? now.after(read.waitSeconds) : null, updatedAt: at };
+    const code = state === 'conflict' ? publication.code : read.code;
+    return { ...publication, state, code, notBefore: read.waitSeconds ? now.after(read.waitSeconds) : null, updatedAt: at };
   }
   const [copy, ...others] = read.copies;
   if (others.length) return { ...publication, state: 'conflict', code: 'COMMENT_MULTIPLE_COPIES', notBefore: null, updatedAt: at };
   if (copy && !copy.exact) return { ...publication, state: 'conflict', code: 'COMMENT_EDITED', notBefore: null, updatedAt: at };
   if (copy) return { ...publication, state: 'published', comment: copy.comment, code: null, notBefore: null, updatedAt: at };
-  // A complete read without a copy: the same reference is sent again, after the wait.
-  return unsuccessful(publication, 'intended', 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND', now);
+  // A complete read without a copy: the same reference is sent again, after the wait, and never at once (the comment may not show yet).
+  return unsuccessful(publication, 'intended', 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND', now, 60);
 }
 
 function afterSend(publication: ConversationPublication, sent: ConversationSent, now: ConversationClock): ConversationPublication {
@@ -90,14 +98,14 @@ function afterSend(publication: ConversationPublication, sent: ConversationSent,
 /**
  * The next publication of a comment after one outcome, or null when the outcome does not apply to its state (a stale turn). The read decides
  * only a comment whose send may have gone out; a send begins only from `intended` or `failed`, and a comment no longer owed is withdrawn
- * instead, a comment larger than the destination holds is refused and never sent.
+ * instead, and one larger than the destination holds is not sent: it fails with `COMMENT_TOO_LARGE` and is tried again after the wait.
  */
 export function conversationTransition(
   publication: ConversationPublication,
   outcome: ConversationOutcome,
   now: ConversationClock,
 ): ConversationPublication | null {
-  if (outcome.kind === 'read') return ['attempting', 'uncertain', 'conflict'].includes(publication.state) ? afterRead(publication, outcome.read, now) : null;
+  if (outcome.kind === 'read') return readable.includes(publication.state) ? afterRead(publication, outcome.read, now) : null;
   if (outcome.kind === 'sent') return publication.state === 'attempting' ? afterSend(publication, outcome.sent, now) : null;
   if (publication.state !== 'intended' && publication.state !== 'failed') return null;
   if (!outcome.owed) return { ...publication, state: 'withdrawn', updatedAt: now.at };
