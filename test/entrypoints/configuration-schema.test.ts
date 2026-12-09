@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
-import { migrated } from './configuration.fixture.js';
+import { migrated } from './configuration-migration.fixture.js';
 
 // The config.yaml and factory.yaml schemas decided on the text alone: reading the files, the Sandbox block, the cited credential files and
 // the exit code are in configuration.test.ts. The cases are written as one schema 4 document, migrated into the two files.
