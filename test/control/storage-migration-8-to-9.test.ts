@@ -323,7 +323,9 @@ async function migratedJira(state: string, code: string | null) {
     extra: [{ kind: 'factory.jira-comment', version: 1, value: jiraComments as unknown as JsonObject }],
   });
   const before = storage(await inspectStorage(path));
-  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.jira-comment']);
+  // Format 9 also rewrites the Question in the seam's states.
+  const rewritten = ['factory.work', 'factory.question', 'factory.jira-comment'];
+  const bytes = storedBytesExceptInstallation(path, rewritten);
   const options = {
     upgradeId: `up-9-jira-${state}-${code}`,
     release: 'conversation-1',
@@ -335,7 +337,7 @@ async function migratedJira(state: string, code: string | null) {
   const after = storage(await inspectStorage(path));
   assert.deepEqual([after.format, after.operational, after.problems], [9, 'ready', []]);
   assert.deepEqual(after.preserved, before.preserved, 'the Claim moved onto its Work, and everything else, are kept');
-  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.jira-comment']), bytes, 'every other document as stored');
+  assert.deepEqual(storedBytesExceptInstallation(path, rewritten), bytes, 'every other document as stored');
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied');
   const documents = await storedDocuments(path);
   const work = documents.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
