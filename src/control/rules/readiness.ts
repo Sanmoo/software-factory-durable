@@ -1,5 +1,6 @@
 import type {
   ChecksEvaluation,
+  StackTrunkConflict,
   DependencyState,
   ExecutionView,
   Impediment,
@@ -31,6 +32,8 @@ export type ReadinessFacts = {
   correction: { consumed: boolean } | null;
   pendingRecovery: unknown;
   scopeUpdates?: Pick<ScopeUpdateView, 'state'>[] | undefined;
+  /** A Stacked Work's conflict only with the trunk (`STACK_TRUNK_CONFLICT`): it waits for the Base's merge and is no readiness conflict. */
+  stack?: { trunkConflict?: StackTrunkConflict | null | undefined } | null | undefined;
 };
 
 const limitationsNote = 'Human review/approval is a human stage: it is never read as a blocker and never performed by the Factory; merge is human only.';
@@ -95,6 +98,15 @@ const unsettled = (execution: ExecutionView | null) =>
 const reviewedHead = (verified: NonNullable<PublicationView['verified']>) => verified.basisHead ?? verified.head;
 /** The Dependencies as readiness sees them: a Stacked Work may be ready while its Base is open (GitHub keeps its merge behind the Base's). */
 const dependencyStanding = (latest: Parameters<typeof startable>[0] | null) => (latest && startable(latest) ? 'satisfied' : (latest?.conclusion ?? null));
+/**
+ * Absence of conflict must be CONFIRMED (tri-state): unknown mergeability is uncertain, never a pass and never a repair trigger. GitHub keeps
+ * the merge behind a Stacked Work's conflict only with the trunk, which counts only when recorded at the head these checks read.
+ */
+function conflictReason(checks: ChecksEvaluation, read: boolean, facts: ReadinessFacts): 'MERGE_CONFLICT' | 'MERGEABILITY_UNKNOWN' | null {
+  if (!read || checks.conflict === 'unknown') return 'MERGEABILITY_UNKNOWN';
+  if (checks.conflict === 'none') return null;
+  return facts.stack?.trunkConflict?.head === checks.pullRequest.headSha ? null : 'MERGE_CONFLICT';
+}
 /**
  * Spec §9.2 steps 1-5 and §9.3: one evaluation from the given facts. Every unmet condition is an independent reason (none hides another).
  * `ready` only with no reason at all; any confirmed reason makes it `not-ready`; otherwise an uncertain one makes it `unknown`.
@@ -169,10 +181,8 @@ export function evaluateReadiness(input: {
     }
     if (!checks.reasons.length && checks.outcome !== 'satisfied' && checks.outcome !== 'not-applicable')
       add('checks', 'uncertain', 'CHECKS_NOT_SATISFIED', checks.outcome);
-    // Absence of conflict must be CONFIRMED (tri-state): unknown mergeability is uncertain, never a pass and never a repair trigger.
-    if (!read) add('conflict', 'uncertain', 'MERGEABILITY_UNKNOWN');
-    else if (checks.conflict === 'conflict') add('conflict', 'confirmed', 'MERGE_CONFLICT');
-    else if (checks.conflict === 'unknown') add('conflict', 'uncertain', 'MERGEABILITY_UNKNOWN');
+    const conflict = conflictReason(checks, read, facts);
+    if (conflict) add('conflict', conflict === 'MERGE_CONFLICT' ? 'confirmed' : 'uncertain', conflict);
   }
   // Every pertinent impediment of the Work (authorization, question, limits, publication, recovery, timeout...), each independent.
   for (const impediment of facts.impediments.slice(0, 32)) add('impediment', 'confirmed', impediment.code, impediment.questionId);

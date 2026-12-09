@@ -1003,6 +1003,48 @@ test('a Stacked Work whose pull request conflicts only with the trunk (it contai
   assert.deepEqual([work.stack?.trunkConflict?.baseHead, work.stack?.trunkConflict?.head], ['d'.repeat(40), divergedHead]);
 });
 
+test('a Stacked Work in STACK_TRUNK_CONFLICT is ready for human review: GitHub keeps its merge behind the conflict', async t => {
+  const { h, ids } = await trunkConflictPair(t);
+  const work = await showOf(h, ids[2]!);
+  assert.deepEqual([work.readiness?.internal, work.readiness?.flag.observed], ['ready', 'ready']);
+  assert.ok(!work.readiness?.latest.reasons.some(item => item.area === 'conflict'), 'the conflict only with the trunk does not count');
+});
+
+test('a Work above one in STACK_TRUNK_CONFLICT stacks over it', async t => {
+  const { h } = await publishedPair(t, {
+    top: true,
+    heads: { 2: divergedHead },
+    execution: remote => {
+      remote.graph = { [divergedHead]: ['d'.repeat(40)] };
+      conflicting(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2]);
+  const works = await h.byNumber();
+  assert.equal(works[2]!.stack?.trunkConflict?.code, 'STACK_TRUNK_CONFLICT');
+  assert.deepEqual([works[3]!.dependencies.latest!.conclusion, works[3]!.dependencies.latest!.stackedOn?.label], ['pending', '#2']);
+});
+
+test('a Work in STACK_TRUNK_CONFLICT, ready at a head the Work above does not contain, moves it by the base update Repair', async t => {
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    heads: { 2: divergedHead, 3: topHead },
+    execution: remote => {
+      remote.graph = { [divergedHead]: ['d'.repeat(40)] };
+      conflicting(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2, 3]);
+  const below = await showOf(h, ids[2]!);
+  assert.deepEqual([below.stack?.trunkConflict?.code, below.readiness?.internal, below.correction], ['STACK_TRUNK_CONFLICT', 'ready', null]);
+  assert.deepEqual(
+    (await correctionOf(h, ids[3]!))?.reasons?.map(item => [item.code, item.subject, item.baseTip]),
+    [['BASE_UPDATE_REQUIRED', 'factory/2-b', divergedHead]],
+  );
+});
+
 test('a stacked pull request conflicting whose ancestry with the Base could not be read gets the conflict Repair of today', async t => {
   let shared: Remote | undefined;
   const { h, ids } = await publishedPair(t, {
@@ -1023,6 +1065,10 @@ test('a stacked pull request conflicting whose ancestry with the Base could not 
     [['MERGE_CONFLICT', 'factory/1-a']],
   );
   assert.equal(work.stack?.trunkConflict ?? null, null);
+  assert.ok(
+    work.readiness?.latest.reasons.some(item => item.code === 'MERGE_CONFLICT'),
+    'any other conflict still keeps it from being ready',
+  );
 });
 
 test('a Stacked Work in STACK_TRUNK_CONFLICT still gets the Repair of a failed required check, without the conflict', async t => {

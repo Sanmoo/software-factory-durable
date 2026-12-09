@@ -83,7 +83,7 @@ _Avoid_: evidência (sozinha), anexo
 A fábrica não admite um Ticket com a label de admissão enquanto um PR que não é dela o fecha por uma palavra de fechamento ou o vincula em Development e não foi abandonado (fechado sem merge; reaberto, volta a contar). Um PR que só cita o Ticket não recusa a admissão, em nenhum estado, porque a citação fica na timeline para sempre. Um PR mergeado que fecha ou vincula o Ticket continua recusando: o que fazer é decisão de uma pessoa. Também não admite um Ticket com sub-issues, abertas ou fechadas: a fábrica trabalha nas sub-issues, nunca na issue mãe, e um Work aberto cujo Ticket ganha sub-issues é cancelado como na retirada da label. A recusa é dita no Ticket por um Aviso e aparece em `status`, com o código e o próximo passo, enquanto durar; uma leitura incompleta das associações ou das sub-issues não admite nada e não é uma recusa dita.
 
 **Ready for human review** (Pronto para revisão humana):
-Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido.
+Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido; num Stacked Work que já contém a sua Base, um conflito só com o tronco não conta.
 
 **Delivered** (Entregue):
 Work cujo merge foi confirmado no GitHub.

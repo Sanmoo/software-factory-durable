@@ -1,0 +1,24 @@
+# 0021. Um conflito só com o tronco num Trabalho empilhado espera o merge da Base e não impede a Prontidão
+
+Status: aceita (spec de #661, 2026-12-09; implementada em #704, #705 e #702).
+
+**Contexto.** Numa stack nativa (ADR 0009), o GitHub calcula o conflito do PR de cima contra o tronco. Quando o tronco anda, o PR de um Trabalho empilhado fica `CONFLICTING` mesmo que a branch dele já contenha a ponta da Base. A fábrica abria então um Reparo `MERGE_CONFLICT` contra a branch da Base, que não mudava nada, gastava uma correção e deixava o Trabalho parado em `REPAIR_EVENT_ALREADY_TREATED`. Fora de Pronto, ele também não servia de Base para quem empilha acima, e a pilha inteira parava. E quando a Base era mergeada sem que o GitHub conseguisse rebasear o PR de cima, o conflito real com o tronco não tinha saída: o Reparo mirava a branch da Base, já apagada.
+
+**Decisão.** Com a Base aberta, um conflito só com o tronco espera o merge da Base.
+
+- Quando o PR empilhado está `CONFLICTING` e o head dele já contém o head atual da Base, a fábrica não abre Reparo, não gasta correção e não bloqueia o Trabalho. O estado `STACK_TRUNK_CONFLICT` aparece no `show` e no Painel; não é um Impediment.
+- Na Prontidão, esse conflito não conta: com o resto atendido, o Trabalho fica Pronto para revisão humana, serve de Base para quem empilha acima e dispara a cascata `BASE_UPDATE_REQUIRED`. O GitHub continua barrando o merge do PR de cima enquanto o conflito existir. Qualquer outro conflito continua impedindo a Prontidão.
+- Depois do merge da Base, o `BASE_MERGED` passa a valer também para um Trabalho com PR: com a Base Entregue, `merge_commit_sha` informado, o PR aberto com base no tronco, `automatic_base_change_succeeded` sem troca de base por pessoa depois dele e o head igual ao registrado, a fábrica rebaseia os commits do Trabalho sobre o commit do merge e resolve o conflito. Como os outros Reparos de movimento da pilha, ele é isento do orçamento de correções.
+
+**Razão.** O conflito é do PR de cima com o tronco, e a Base vai trazer o tronco para baixo dele quando for mergeada. Até lá, nada que a fábrica faça no Trabalho de cima resolve o conflito sem misturar o que é da Base com o que é dele. A revisão do PR de cima em paralelo com a Base é o ganho do empilhamento, e o merge não corre risco porque o próprio GitHub o barra.
+
+**Opções consideradas.**
+
+- **Reparar contra o tronco com a Base aberta.** Põe na branch do Trabalho commits do tronco que não estão na Base, e o PR de cima passa a mostrar mudanças que não são dele.
+- **Atualizar a Base sobre o tronco.** Dá um novo head ao PR da Base, já Pronto, por causa do Trabalho de cima: a Base perde a Prontidão e volta à revisão sem ter mudado de intenção.
+
+**Consequências.**
+
+- Um Trabalho empilhado pode ficar Pronto com o PR `CONFLICTING`; o `show` e o Painel explicam que a fábrica resolve o conflito depois do merge da Base.
+- O estado deixa de valer quando o PR não conflita mais, quando o head da Base muda ou quando a Base é entregue.
+- Sem migração: um Trabalho já parado em `REPAIR_EVENT_ALREADY_TREATED` por esse conflito é reclassificado na próxima avaliação.

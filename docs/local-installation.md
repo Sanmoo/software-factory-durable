@@ -835,6 +835,9 @@ head atual da Base aberta (a mesma leitura `compare`, feita também com a Base f
 tronco: a fábrica não abre Reparo `MERGE_CONFLICT` contra a Base, não gasta correção e espera o merge da Base. O `show`
 (`stack.trunkConflict`) e o Painel mostram o estado `STACK_TRUNK_CONFLICT`, com a explicação de que a fábrica resolve o
 conflito depois do merge da Base. Não é um Bloqueio: um Reparo de check ou de review continua admitido, sem o conflito.
+Esse conflito não conta na Prontidão: com o resto atendido, o Trabalho fica Pronto para revisão humana, e o próprio GitHub
+continua barrando o merge do PR enquanto o conflito existir. Assim, ele serve de Base para quem empilha acima, e quando fica
+Pronto num head que o Trabalho de cima não contém, este recebe o Reparo `BASE_UPDATE_REQUIRED` de sempre.
 Um Trabalho que tinha parado em `REPAIR_EVENT_ALREADY_TREATED` por esse conflito é reclassificado na avaliação seguinte.
 O estado some quando o PR deixa de conflitar, quando o head da Base muda ou quando a Base é entregue. Sem a leitura da
 ancestralidade, ou com a Base num head que o Trabalho não contém, o conflito segue para o Reparo `MERGE_CONFLICT` de
