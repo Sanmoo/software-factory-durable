@@ -760,10 +760,10 @@ export async function recordDiscovery(
       }
       const link = async (pull: Parameters<typeof own>[0]) => {
         publication.pullRequest = own(pull, at);
-        publication.description = descriptionCheck(
-          pull.body,
-          input.card ? { workId: work.work_id, card: input.card } : { workId: work.work_id, ticketNumber: input.ticketNumber! },
-        );
+        publication.description = descriptionCheck(pull.body, {
+          ...(input.card ? { workId: work.work_id, card: input.card } : { workId: work.work_id, ticketNumber: input.ticketNumber! }),
+          ...(input.evidence ? { evidence: { repository: work.repository.repository, observation: input.evidence } } : {}),
+        });
         work.pullRequest = { number: pull.number, url: pull.url };
         // Jira ticket 08 (spec §5): fixing the own PR (draft included) records, in THIS commit, the intent of the Work's link on its Card.
         await desireJiraLink(tx, { work, url: pull.url, desired: 'open' });

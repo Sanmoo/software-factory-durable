@@ -7,9 +7,8 @@ import { openControl } from '../../src/control/index.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
-import { app, executionDoubles, facts, leasedPublish, ownPull, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
-import { observedPull } from './readiness-seed.js';
-import { pushDenied, type PushPolicy } from '../../src/workers/index.js';
+import { app, evidenceCommandOf, executionDoubles, publishOwn, publishWithEvidence, pushAs, type Activation, type Script } from './publication-doubles.js';
+import type { PushPolicy } from '../../src/workers/index.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite, with ticket 13's REAL review rounds and end-of-Execution verification.
@@ -328,38 +327,6 @@ test('a Work held by a denied base protection read publishes after a restart tha
   });
 });
 
-/** The evidence command of a publication request: the fenced block of its evidence step (none when the request carries no such step). */
-const evidenceCommandOf = (prompt: string) => /Visual evidence: [^\n]*\n```\n([\s\S]*?)\n```/.exec(prompt)?.[1];
-/**
- * The Builder of a publication that left `files` in /artifacts/evidence/: it runs the exact evidence command, which its Host guard must
- * allow, and that command leaves an orphan commit at the evidence ref; the body embeds each image by that commit. The own PR is then
- * observed clean (ticket 15) for readiness.
- */
-const publishWithEvidence = (files: string[]) => (remote: Remote, activation: Activation) => {
-  const { workId, branch, head } = facts(activation.prompt);
-  let body = ownPull(workId, branch, head).body!;
-  const command = evidenceCommandOf(activation.prompt);
-  if (files.length && command) {
-    assert.equal(pushDenied(command, activation.pushPolicy as PushPolicy), null, 'the Host guard allows the exact evidence command');
-    const ref = /'(refs\/factory\/evidence\/[^']+)'$/.exec(command)![1]!;
-    const commit = 'c'.repeat(40);
-    (remote.evidence ??= {})[ref] = { commit, files };
-    body += `\n## Visual evidence\n${files.map(file => `![${file}](https://github.com/acme/project/raw/${commit}/${file})`).join('\n')}`;
-  }
-  leasedPublish(remote, activation);
-  remote.pulls[3]!.find(item => item.headRef === branch)!.body = body;
-  const observed = observedPull({ headSha: head, recheckHead: head });
-  observed.pullRequest = {
-    ...observed.pullRequest,
-    pullRequestId: 9004,
-    nodeId: 'PR_node4',
-    number: 4,
-    url: 'https://github.com/acme/project/pull/4',
-    headRef: branch,
-  };
-  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
-  (remote.pullRequests ??= {})[4] = observed;
-};
 const readyForHumanReview = async (h: Awaited<ReturnType<typeof harness>>) => {
   await h.settle(async () => (await h.work()).readiness?.flag.observed === 'ready', 'ready for human review');
   return h.work();
@@ -431,4 +398,24 @@ test('Visual evidence: without files in /artifacts/evidence/ nothing is pushed t
   assert.equal(remote.evidence, undefined);
   const last = publicationOf(work).discoveries.at(-1)!;
   assert.deepEqual([last.outcome, last.reasons, last.evidence?.state], ['linked', [], 'absent'], 'the read only says what it found');
+});
+
+test("Visual evidence: an evidence commit with a file the program never accepts is detected by Control's check and blocks the publication", async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const entries = [
+    { name: 'screen.png', size: 1000, regular: true },
+    { name: 'run.sh', size: 10, regular: false },
+  ];
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishWithEvidence(['screen.png'], { entries }), end: 'success' },
+  ]);
+  await h.start();
+  await h.settle(async () => (await h.work()).publication?.state === 'blocked', 'publication blocked');
+  const work = await h.work();
+  assert.deepEqual(publicationOf(work).reasons, ['DESCRIPTION_NONCONFORMANT:VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT+VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT']);
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['PUBLICATION_BLOCKED'],
+  );
 });

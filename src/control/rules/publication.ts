@@ -625,6 +625,8 @@ export function decideDiscovery(input: {
   wipPushes?: boolean;
   /** The repository's configuration in force: false when the Operator accepted a base branch without a pull request rule (absent: required). */
   requireBaseProtection?: boolean;
+  /** Visual evidence on: what Control read at the Work's evidence ref, for the description check of the own PR. */
+  evidence?: DescriptionEvidence | undefined;
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
   const { expect, observation } = input;
@@ -771,10 +773,10 @@ export function decideDiscovery(input: {
     } else if (tip.state === 'present' && tip.sha !== pull.headSha) reasons.push('REMOTE_BRANCH_CHANGED');
     else if (tip.state === 'absent' && pull.state === 'open') reasons.push('REMOTE_BRANCH_MISSING');
     if (!pull.draft && pull.state === 'open') reasons.push('PULL_REQUEST_NOT_DRAFT');
-    const description = descriptionCheck(
-      pull.body,
-      expect.card ? { workId: expect.workId, card: expect.card } : { workId: expect.workId, ticketNumber: expect.ticketNumber! },
-    );
+    const description = descriptionCheck(pull.body, {
+      ...(expect.card ? { workId: expect.workId, card: expect.card } : { workId: expect.workId, ticketNumber: expect.ticketNumber! }),
+      evidence: input.evidence,
+    });
     if (!description.conformant) reasons.push(`DESCRIPTION_NONCONFORMANT:${description.reasons.join('+')}`);
     if (reasons.length) return blocked(reasons, pull);
     const unpreserved = known
@@ -903,7 +905,7 @@ export const descriptionLimits = Object.freeze({ chars: 6000, fencedLines: 30 })
  */
 export function descriptionCheck(
   body: string | null,
-  input: { workId: string; evidence?: DescriptionEvidence } & DescriptionTicket,
+  input: { workId: string; evidence?: DescriptionEvidence | undefined } & DescriptionTicket,
 ): { conformant: boolean; reasons: string[] } {
   if (!body?.trim()) return { conformant: false, reasons: ['DESCRIPTION_MISSING'] };
   const reasons: string[] = [];

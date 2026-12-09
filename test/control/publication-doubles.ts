@@ -8,7 +8,9 @@ import { createHash } from 'node:crypto';
 import {
   builderToolNames,
   compareSessionProfile,
+  pushDenied,
   type BuilderDirective,
+  type PushPolicy,
   type HandoffEvent,
   type Invocation,
   type WorkerQuestion,
@@ -16,7 +18,7 @@ import {
 } from '../../src/workers/index.js';
 import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
 import { emptyChannelReport, lastingEnvironment, reachable, type Remote } from './doubles.js';
-import { summary } from './readiness-fixtures.js';
+import { observedPull, summary } from './readiness-fixtures.js';
 export { summary };
 
 export const app = { login: 'factory-app[bot]', id: 41898282 };
@@ -655,3 +657,40 @@ export async function updateScope(control: Control, workId: string) {
   });
   assert.equal((accepted as { outcome?: string }).outcome, 'accepted');
 }
+
+/** The evidence command of a publication request: the fenced block of its evidence step (none when the request carries no such step). */
+export const evidenceCommandOf = (prompt: string) => /Visual evidence: [^\n]*\n```\n([\s\S]*?)\n```/.exec(prompt)?.[1];
+/**
+ * The Builder of a publication that left `files` in /artifacts/evidence/: it runs the exact evidence command, which its Host guard must
+ * allow, and that command leaves an orphan commit at the evidence ref; the body embeds each image by that commit. The own PR is then
+ * observed clean (ticket 15) for readiness. `linked`: the commit the body links instead (a wrong link); `entries`: the tree GitHub
+ * serves for the evidence commit instead of the files (a commit the program did not write).
+ */
+export const publishWithEvidence =
+  (files: string[], options: { linked?: string; entries?: { name: string; size: number; regular: boolean }[] } = {}) =>
+  (remote: Remote, activation: Activation) => {
+    const { workId, branch, head } = facts(activation.prompt);
+    let body = ownPull(workId, branch, head).body!;
+    const command = evidenceCommandOf(activation.prompt);
+    if (files.length && command) {
+      assert.equal(pushDenied(command, activation.pushPolicy as PushPolicy), null, 'the Host guard allows the exact evidence command');
+      const ref = /'(refs\/factory\/evidence\/[^']+)'$/.exec(command)![1]!;
+      const commit = 'c'.repeat(40);
+      (remote.evidence ??= {})[ref] = { commit, files, ...(options.entries ? { entries: options.entries } : {}) };
+      const linked = options.linked ?? commit;
+      body += `\n## Visual evidence\n${files.map(file => `![${file}](https://github.com/acme/project/raw/${linked}/${file})`).join('\n')}`;
+    }
+    leasedPublish(remote, activation);
+    remote.pulls[3]!.find(item => item.headRef === branch)!.body = body;
+    const observed = observedPull({ headSha: head, recheckHead: head });
+    observed.pullRequest = {
+      ...observed.pullRequest,
+      pullRequestId: 9004,
+      nodeId: 'PR_node4',
+      number: 4,
+      url: 'https://github.com/acme/project/pull/4',
+      headRef: branch,
+    };
+    observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+    (remote.pullRequests ??= {})[4] = observed;
+  };
