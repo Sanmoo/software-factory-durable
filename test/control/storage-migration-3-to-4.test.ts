@@ -80,8 +80,9 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
 
   // The path goes on to format 5 (factory-storage-4-to-5), which only retires the installation-wide Slots record (no Slot held), and to
   // format 6 (factory-storage-5-to-6), format 7 (factory-storage-6-to-7), format 8 (factory-storage-7-to-8) and format 9 (factory-storage-8-to-9), which rewrite every Work, and
-  // every Question in format 8, in its current record (compared by the preserved digest below).
-  const slots = ['factory.slots', 'factory.work', 'factory.question'];
+  // every Question in format 8, in its current record (compared by the preserved digest below); format 9 moves the short references out of
+  // the Jira comment document, to the installation (also compared by the digest).
+  const slots = ['factory.slots', 'factory.work', 'factory.question', 'factory.jira-comment'];
   const keptBefore = storedBytesExceptInstallation(path, slots);
   const migrated = await migrateStorage(path, { upgradeId: 'up-4', release: 'triage-1', previousRelease: 'jira-1', expectedDigest: before.preserved!.digest });
   assert.deepEqual(
@@ -100,12 +101,14 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
     'no document created: no Triage request, no other record',
   );
   assert.equal(after.documents['factory.triage-request'], undefined);
-  // The installation: version 9, its format identity 9 and this path's records; pause, history, earlier records and lifecycle as they were.
+  // The installation: version 9, its format identity 9, this path's records and the short references the Jira comment document counted;
+  // pause, history, earlier records and lifecycle as they were.
   const installationAfter = await installationOf(path);
   assert.equal(installationAfter.version, 9);
   const { storage: identityBefore, ...restBefore } = installationBefore.value;
-  const { storage: identityAfter, ...restAfter } = installationAfter.value;
+  const { storage: identityAfter, references, ...restAfter } = installationAfter.value;
   assert.deepEqual(restAfter, restBefore);
+  assert.deepEqual(references, { Q: 1 });
   const [record, next, sixth, seventh, eighth, last, ...unexpected] = ((identityAfter as JsonObject).migrations as JsonObject[]).slice(
     ((identityBefore as JsonObject).migrations as JsonObject[]).length,
   );

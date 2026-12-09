@@ -48,7 +48,8 @@ test('factory-storage-6-to-7 rewrites the access evidence of every Work as neutr
   await writeFormatSix(source, path, { patch: { 'factory.work': recordedBefore } });
   const before = storage(await inspectStorage(path));
   assert.deepEqual([before.format, before.operational, before.documents['factory.work']], [6, 'migration-required', { count: 2, versions: { 2: 2 } }]);
-  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question']);
+  // The path ends with factory-storage-8-to-9, which moves the short references out of the Jira comment document (kept by the digest).
+  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']);
 
   const options = { upgradeId: 'up-7', release: 'access-1', previousRelease: 'dependencies-1', expectedDigest: before.preserved!.digest };
   const migrated = await migrateStorage(path, options);
@@ -59,7 +60,11 @@ test('factory-storage-6-to-7 rewrites the access evidence of every Work as neutr
   const after = storage(await inspectStorage(path));
   assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [9, 'ready', [], { count: 2, versions: { 5: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');
-  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'receipts and the Ticket index as stored');
+  assert.deepEqual(
+    storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']),
+    bytes,
+    'receipts and the Ticket index as stored',
+  );
 
   const { principals: _principals, ...kept } = principalsEvaluation;
   const works = (await storedDocuments(path)).filter(item => item.kind === 'factory.work').map(item => item.value.work as WorkView);
