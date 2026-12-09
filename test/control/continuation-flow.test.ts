@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import { requestCorrection } from '../../src/control/durable/control.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { SessionObservation, WorkerQuestion, WorkerSessionRef } from '../../src/workers/index.js';
-import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock and the execution boundaries (Sandbox lifecycle,
@@ -321,9 +321,9 @@ test('AC1: after an answer the compatible recorded session is CONTINUED with `co
     ],
   );
   // The Control never reads the Ticket's documents/links to resume (no collector): only tracking, authorization, dependencies, Questions and
-  // the comments of the Ticket, once, with the first Execution.
+  // the comments of the Ticket, once, with the first Execution (the Claim's own reads aside).
   assert.ok(
-    h.github.calls.every(call =>
+    withoutClaims(h.github.calls).every(call =>
       [
         'findQuestion',
         'listCandidates',
