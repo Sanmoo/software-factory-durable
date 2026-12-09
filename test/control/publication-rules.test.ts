@@ -620,6 +620,8 @@ test('Visual evidence: the publication request carries the evidence step and its
   assert.match(on.prompt, /Visual evidence/);
   assert.ok(on.prompt.includes('/artifacts/evidence/'));
   assert.ok(on.prompt.includes('https://github.com/acme/project/raw/<commit>/<file>'), 'the link form the body embeds');
+  assert.ok(on.prompt.includes('of `kind` image as ![<file>]'), 'an image is embedded');
+  assert.ok(on.prompt.includes('of `kind` link as [<file>]'), 'a video is linked, never embedded');
   assert.match(on.prompt, /empty or absent, skip/i, 'no files: nothing to run');
   // The branch already holds the verified commit: no branch push, but the evidence of this head is still published.
   const pushed = publicationPrompt({ ...input, visualEvidence: true, expectedRemote: { state: 'present', sha: head } });

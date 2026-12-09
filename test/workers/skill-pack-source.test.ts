@@ -258,7 +258,8 @@ test('Visual evidence: implement and pr publish it only when the Factory names i
   assertRules(await text('skills/pr/SKILL.md'), [
     '## Visual evidence',
     'When the request has a Visual evidence step, run its exact command first, alone',
-    '`![<file>](https://github.com/<repo>/raw/<commit>/<file>)`',
+    'Embed each accepted file of `kind` image as `![<file>](https://github.com/<repo>/raw/<commit>/<file>)`',
+    'link each one of `kind` link (a video) as `[<file>](<the same URL>)`',
     'never link a refused file, another commit or a local path',
     'Without that step, or without accepted files, omit the section',
   ]);
