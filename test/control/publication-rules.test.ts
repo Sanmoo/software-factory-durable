@@ -491,6 +491,62 @@ test('AC3: the description is short summary/validation/risk with the marker and 
   assert.deepEqual(reasons(`${body}\n${'x'.repeat(7000)}`), ['DESCRIPTION_TOO_LONG']);
 });
 
+// Visual evidence: every own-repository `raw` link of the body points to the evidence commit Control read at the Work's evidence ref, and that
+// commit holds only allowed files within the limits.
+const evidenceCommit = 'c'.repeat(40);
+const evidenceRefName = `refs/factory/evidence/${workId}/${head}`;
+const shot = { name: 'screen.png', size: 1000, regular: true };
+const present = (files = [shot]) => ({ state: 'present' as const, ref: evidenceRefName, commit: evidenceCommit, files });
+const evidenceReasons = (text: string, observation: Parameters<typeof descriptionCheck>[1]['evidence']) =>
+  descriptionCheck(text, { workId, ticketNumber: 3, ...(observation ? { evidence: observation } : {}) }).reasons;
+const raw = (target: string, repository = 'acme/project') =>
+  `${body}\n## Visual evidence\n![screen.png](https://github.com/${repository}/raw/${target}/screen.png)`;
+
+test('Visual evidence: an own raw link is accepted only to the evidence commit declared at the ref, any other with its own reason', () => {
+  const observation = (state: ReturnType<typeof present>) => ({ repository: 'acme/project', observation: state });
+  assert.deepEqual(evidenceReasons(raw(evidenceCommit), observation(present())), []);
+  assert.deepEqual(evidenceReasons(raw(evidenceCommit, 'Acme/Project'), observation(present())), [], 'GitHub names are case-insensitive');
+  assert.deepEqual(evidenceReasons(raw('e'.repeat(40)), observation(present())), ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT']);
+  assert.deepEqual(evidenceReasons(raw('main'), observation(present())), ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], 'a branch is not the commit');
+  assert.deepEqual(
+    evidenceReasons(`${raw(evidenceCommit)}\n[run.webm](https://raw.githubusercontent.com/acme/project/${'e'.repeat(40)}/run.webm)`, observation(present())),
+    ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'],
+    'the raw host is a raw link too, and one link outside the commit is enough',
+  );
+  assert.deepEqual(evidenceReasons(raw('e'.repeat(40), 'other/project'), observation(present())), [], 'another repository is not the own one');
+  assert.deepEqual(evidenceReasons(raw('e'.repeat(40)), undefined), [], 'not read (Visual evidence off): the check of today');
+  // Without a declared commit there is nothing an own raw link may point to; an unreadable ref is never read as a declared commit.
+  const absent = { repository: 'acme/project', observation: { state: 'absent' as const, ref: evidenceRefName } };
+  const unknown = { repository: 'acme/project', observation: { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED' } };
+  assert.deepEqual(evidenceReasons(raw(evidenceCommit), absent), ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT']);
+  assert.deepEqual(evidenceReasons(raw(evidenceCommit), unknown), ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT']);
+  assert.deepEqual(evidenceReasons(body, absent), [], 'no raw link, nothing to point');
+  assert.deepEqual(evidenceReasons(body, unknown), []);
+});
+
+test('Visual evidence: an evidence commit with a file not allowed or beyond the limits is not conformant, and no link may point to it', () => {
+  const MB = 1024 * 1024;
+  const at = (files: (typeof shot)[]) => ({ repository: 'acme/project', observation: present(files) });
+  const notConformant = ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT', 'VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'];
+  assert.deepEqual(evidenceReasons(body, at([shot, { name: 'run.mp4', size: 10 * MB, regular: true }])), [], 'a video at the file limit is allowed');
+  assert.deepEqual(evidenceReasons(body, at([{ ...shot, name: 'run.sh' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a type not allowed');
+  assert.deepEqual(evidenceReasons(body, at([{ ...shot, name: 'noext' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'no extension');
+  assert.deepEqual(evidenceReasons(body, at([{ ...shot, name: '.png' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a name the program refuses');
+  assert.deepEqual(evidenceReasons(body, at([{ ...shot, regular: false }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'not a regular file');
+  assert.deepEqual(evidenceReasons(body, at([{ ...shot, size: 10 * MB + 1 }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'over the file limit');
+  const eleven = Array.from({ length: 11 }, (_, index) => ({ ...shot, name: `s${index}.png` }));
+  assert.deepEqual(evidenceReasons(body, at(eleven.slice(0, 10))), []);
+  assert.deepEqual(evidenceReasons(body, at(eleven)), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'over the file count');
+  const big = (name: string, size: number) => ({ ...shot, name, size });
+  assert.deepEqual(evidenceReasons(body, at([big('a.png', 10 * MB), big('b.png', 10 * MB), big('c.png', 5 * MB)])), [], 'exactly the round limit');
+  assert.deepEqual(
+    evidenceReasons(body, at([big('a.png', 10 * MB), big('b.png', 10 * MB), big('c.png', 5 * MB + 1)])),
+    ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'],
+    'over the round limit',
+  );
+  assert.deepEqual(evidenceReasons(raw(evidenceCommit), at([{ ...shot, name: 'run.sh' }])), notConformant);
+});
+
 // Jira ticket 08 (spec §5): a Jira Work's PR is found on its own branch only; ownership is the same rule (marker, App author, branch, base,
 // repository) and only one own candidate in a complete read is linked. The description carries a readable Card reference, never a closing keyword.
 const card = { key: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' };

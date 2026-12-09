@@ -15,16 +15,37 @@ const adapter = (root: string, executable: string) =>
 const selection = { repo: worldScope, repositoryId: 3, workId, head };
 const base = { issues: [], pulls: [] };
 
-test('readVisualEvidence finds the commit the evidence ref of the Work and head points to, under a read-only grant, and nothing of another head', async t => {
+const tree = [
+  { path: 'screen.png', mode: '100644', type: 'blob', size: 1000 },
+  { path: 'run.sh', mode: '100755', type: 'blob', size: 10 },
+  { path: 'nested', mode: '040000', type: 'tree' },
+];
+
+test('readVisualEvidence finds the commit the evidence ref of the Work and head points to and its files, under a read-only grant, and nothing of another head', async t => {
   const world = await githubWorld(t, {
     ...base,
     factoryRefs: { [ref]: 'c'.repeat(40), [visualEvidenceRef(workId, 'b'.repeat(40))!]: 'd'.repeat(40), [`${ref}0`]: 'e'.repeat(40) },
+    trees: { ['c'.repeat(40)]: tree },
   });
-  assert.deepEqual(await adapter(world.root, world.executable).readVisualEvidence!(selection), { state: 'present', ref, commit: 'c'.repeat(40) });
+  assert.deepEqual(await adapter(world.root, world.executable).readVisualEvidence!(selection), {
+    state: 'present',
+    ref,
+    commit: 'c'.repeat(40),
+    files: [
+      { name: 'screen.png', size: 1000, regular: true },
+      { name: 'run.sh', size: 10, regular: false },
+      { name: 'nested', size: 0, regular: false },
+    ],
+  });
   assert.deepEqual(
     (await world.trace()).filter(entry => entry.permissions).map(entry => entry.permissions?.contents),
     ['read'],
   );
+});
+
+test("the evidence commit's tree not readable is unknown, never a commit without files", async t => {
+  const world = await githubWorld(t, { ...base, factoryRefs: { [ref]: 'c'.repeat(40) } });
+  assert.equal((await adapter(world.root, world.executable).readVisualEvidence!(selection)).state, 'unknown');
 });
 
 test('without the evidence ref the read is absent; an unreadable listing is unknown, never absent; an identity the Factory never issues reads nothing', async t => {
