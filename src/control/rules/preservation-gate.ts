@@ -287,8 +287,11 @@ export type CheckOutcome =
 type GateCheck = { observation: PreservationObservation; decision: GateDecision; origin: OriginObservation | null; activity?: PushActivity | undefined };
 
 /** The refusals whose check reads `origin`: one the guest claims published, and an unpublished HEAD, whose correction is leased on that read. */
-const originRefusals: readonly string[] = ['REMOTE_UNCONFIRMED', 'HEAD_NOT_PUBLISHED'];
+const originRefusals: readonly GateRefusalCode[] = ['REMOTE_UNCONFIRMED', 'HEAD_NOT_PUBLISHED'];
 const accepted = (decision: GateDecision): decision is Extract<GateDecision, { outcome: 'accepted' }> => decision.outcome === 'accepted';
+/** The event a check is observed under, with the commit it accepted or the code it refused. */
+const checkEvent = (decision: GateDecision): [string, string[]] =>
+  accepted(decision) ? ['preservation-accepted', [decision.commit]] : ['preservation-refused', [decision.code]];
 
 /**
  * The preservation gate of one Execution, on its Work branch `branch`; `base` is the branch it started over and `remote` the token of the
@@ -356,9 +359,9 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
   /** The check recorded with the Execution and observed; false when the Execution moved on. */
   async function recorded(occasion: PreservationOccasion, decision: GateDecision, lease: GateLease | null, discarded: string[]) {
     if ((await effects.recordCheck({ occasion, decision, lease, discarded })) === 'stale') return false;
-    const event = accepted(decision) ? 'preservation-accepted' : 'preservation-refused';
+    const [event, detail] = checkEvent(decision);
     await effects.activity(event);
-    effects.observed(event, [accepted(decision) ? decision.commit : decision.code]);
+    effects.observed(event, detail);
     return true;
   }
   /**
@@ -397,8 +400,7 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     return { outcome: 'lost', occasion, refusal: refusal!, refusals: attempt };
   }
   /** A single check observed, with no activity: no Builder runs to show it to. */
-  const observedOnce = (decision: GateDecision) =>
-    effects.observed(accepted(decision) ? 'preservation-accepted' : 'preservation-refused', [accepted(decision) ? decision.commit : decision.code]);
+  const observedOnce = (decision: GateDecision) => effects.observed(...checkEvent(decision));
   /**
    * The checkpoint of a workspace a refusal found holding uncommitted work, with the Builder's grant in force: leased like the correction
    * push, only for a HEAD origin does not have, on the tip Control read, and never over a tip that is not the Factory's own
