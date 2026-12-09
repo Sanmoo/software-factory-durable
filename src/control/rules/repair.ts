@@ -238,24 +238,29 @@ export function unpublishedRepairImpediment(input: { workId: string; correctionI
   });
 }
 
+/** The reason that replays the Work's own commits onto the trunk after the delivery of its Base, when present. */
+const mergedBase = (reasons: readonly RepairReason[]) => reasons.find(item => item.code === 'BASE_MERGED' && item.upstream);
 /**
  * Whether the repair must update the branch (conflict, strict, or its Base's new head), onto which tip (null = unknown) and which branch:
  * the one a base update names (a Base's branch, maybe not the Execution's base), or null for the Execution's base. `baseTip`: the base tip
  * the Factory read when the repair started (`RepairRequest.baseTip`); a conflict or strict update goes onto it, so a base that only advanced
- * after the reasons were recorded is used as it is now. A Base update goes onto exactly the Base head found ready, never a newer one.
+ * after the reasons were recorded is used as it is now. A Base update goes onto exactly the Base head found ready, never a newer one, and a
+ * Repair onto the trunk onto exactly the Base's merge commit, whatever else it carries.
  * `ancestors`: every tip that must still be an ancestor of the fetched base (otherwise the base was rewritten).
  */
 export function updateTarget(
   reasons: readonly RepairReason[],
   baseTip: string | null = null,
 ): { tip: string | null; branch: string | null; ancestors: string[] } | null {
-  const base = reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED');
-  const targeted = base ? [base] : reasons.filter(item => onTheBase.includes(item.code));
+  const pinned = pinnedReason(reasons);
+  const targeted = pinned ? [pinned] : reasons.filter(item => onTheBase.includes(item.code));
   if (!targeted.length) return null;
   const tips = targeted.map(item => item.baseTip).filter((tip): tip is string => tip !== null);
-  const tip = (base ? null : baseTip) ?? tips[0] ?? null;
-  return { tip, branch: base?.subject ?? null, ancestors: [...new Set(tip ? [...tips, tip] : tips)] };
+  const tip = (pinned ? null : baseTip) ?? tips[0] ?? null;
+  return { tip, branch: pinned?.code === 'BASE_UPDATE_REQUIRED' ? pinned.subject : null, ancestors: [...new Set(tip ? [...tips, tip] : tips)] };
 }
+/** The reason whose own tip the update goes onto: the Base update, else the Repair onto the trunk. */
+const pinnedReason = (reasons: readonly RepairReason[]) => reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED') ?? mergedBase(reasons);
 /** The latest commit someone else pushed to the Work branch, recorded with the repair request so it updates by merge and keeps it. */
 export function repairHumanTip(publication: Parameters<typeof humanTips>[0]): Pick<RepairRequest, 'humanTip'> {
   const tip = humanTips(publication).at(-1);
@@ -279,8 +284,6 @@ export const repairablePublication = (publication: { state: string; pullRequest:
 /** A discovery of the publication still ahead holds an Execution back, except the Repair onto the trunk that replaces that publication. */
 export const discoveryAhead = (publication: { state: string } | null | undefined, repair: { reasons: readonly RepairReason[] } | null | undefined) =>
   publication?.state === 'awaiting-discovery' && !ontoTrunkOnly(repair?.reasons);
-/** The reason that replays the Work's own commits onto the trunk after the delivery of its Base, when present. */
-const mergedBase = (reasons: readonly RepairReason[]) => reasons.find(item => item.code === 'BASE_MERGED' && item.upstream);
 
 /**
  * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule; always a rebase

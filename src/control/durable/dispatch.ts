@@ -4156,15 +4156,19 @@ export function createDispatcher(deps: {
     // An uncertain/ineligible fresh read decides nothing (never admits on stale reasons, never withdraws).
     const fresh0 = repairTriggers({ checks: evaluation, publication: work.publication, readiness: work.readiness ?? null });
     // (Ticket 23: a correction of human requests only does not depend on the checks being conclusive.)
-    // (Nor does a base update of a Stacked Work: its own reason is the comparison with its Base, read by the repair pass.)
+    // (Nor does a base update of a Stacked Work, or its rebase onto the trunk: read by the repair pass from its Base and the Works' records.)
     if (
       fresh0.kind === 'none' &&
       !fresh0.certain &&
-      (work.correction?.reasons ?? []).some(item => !isHumanReason(item) && item.code !== 'BASE_UPDATE_REQUIRED')
+      (work.correction?.reasons ?? []).some(item => !isHumanReason(item) && item.code !== 'BASE_UPDATE_REQUIRED' && item.code !== 'BASE_MERGED')
     )
       return { kind: 'repair-not-revalidated', reasons: fresh0.why };
-    const observed = await observeRepair(session, work.work_id, () =>
-      deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase()),
+    // With the Works' records: a Repair onto the trunk the reasons join is decided from the delivery of the Base.
+    const observed = await observeRepair(
+      session,
+      work.work_id,
+      () => deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase()),
+      await deps.readWorks(),
     );
     const fresh = await readWork(session, work.work_id);
     const correction = fresh?.correction ?? null;

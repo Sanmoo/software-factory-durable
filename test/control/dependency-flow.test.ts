@@ -468,6 +468,7 @@ async function publishedPair(
     if (own) Object.assign(work, { publication: readyPublication(work.work_id, { headSha: own }), execution: basisExecution(undefined, own) });
     Object.assign(work.publication!, { branch, base });
     Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch, base });
+    work.pullRequest = { number, url: `https://github.com/acme/project/pull/${number}` };
     work.branch = branch;
     work.execution!.request.base = base;
   };
@@ -1332,6 +1333,59 @@ test('in a stack of three, the Work above waits for the Repair onto the trunk be
     [['BASE_UPDATE_REQUIRED', 'factory/2-b', topHead, repairedHead]],
     '#3 follows by the existing cascade',
   );
+});
+
+/** The `factory repair` an operator asked for #2 before its Base's merge was recognized, still waiting for a correction. */
+function explicitRepairPending(work: WorkRecord) {
+  const at = new Date().toISOString();
+  const feedback = {
+    ...{ feedbackId: 'repair-r1', origin: 'local-cli' as const, author: null, url: null, version: divergedHead, submittedAt: at },
+    ...{ sha256: 'a'.repeat(64), content: 'Rebase onto main and resolve the conflict.', comments: [] },
+  };
+  work.feedback = {
+    ...{ pullRequestCursor: null, observedAt: null, ignored: [] },
+    requests: [
+      {
+        ...{ feedbackId: 'repair-r1', code: 'EXPLICIT_REPAIR' as const, feedback, recordedAt: at, recordedHead: divergedHead, state: 'pending' as const },
+        ...{ correctionId: null, closedAt: null, outcome: null },
+      },
+    ],
+  };
+}
+/** An operator's CHANGES_REQUESTED review of #8 at #2's head, submitted after the Works were admitted. */
+const changesRequested = (remote: Remote) => {
+  const review = {
+    ...{ reviewId: 801, author: { id: 7, login: 'operator-one', type: 'User' }, state: 'CHANGES_REQUESTED', commitId: divergedHead },
+    ...{
+      submittedAt: new Date(Date.now() + 1000).toISOString(),
+      body: 'Rename the flag.',
+      url: 'https://github.com/acme/project/pull/8#pullrequestreview-801',
+    },
+  };
+  (remote.feedback ??= {})[8] = { reviews: [review] } as NonNullable<Remote['feedback']>[number];
+};
+
+test("after its Base's merge without GitHub's rebase, every Repair asked for the Work goes with BASE_MERGED onto the trunk and is charged once", async t => {
+  const cases: [string, Parameters<typeof mergedBase>[2], string][] = [
+    ['factory repair', { stacked: explicitRepairPending }, 'EXPLICIT_REPAIR'],
+    ['a failed required check', { meanwhile: remote => failing(remote, 8) }, 'REQUIRED_CHECK_FAILED'],
+    ['a human review', { meanwhile: changesRequested }, 'HUMAN_CHANGES_REQUESTED'],
+  ];
+  for (const [label, options, code] of cases) {
+    const { h, ids } = await retargetedWithoutRebase(t, retargetOnly, { configured: { correctionLimit: 1 }, ...options });
+    const work = await showOf(h, ids[2]!);
+    const repair = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].at(-1)!;
+    assert.deepEqual(
+      [repair.request.base, repair.request.repair?.reasons.map(item => item.code).sort()],
+      ['main', ['BASE_MERGED', code].sort()],
+      `${label}: one Execution over the trunk, with both reasons`,
+    );
+    const merged = repair.request.repair?.reasons.find(item => item.code === 'BASE_MERGED');
+    assert.deepEqual([merged?.baseTip, merged?.upstream], [mergeCommit, 'd'.repeat(40)], `${label}: onto the merge commit`);
+    assert.equal(repair.charge?.counter, 'corrections', `${label}: a reason besides BASE_MERGED is charged`);
+    assert.ok(!work.history.some(item => item.event === 'execution-released' && item.detail === 'ORIGIN_BASE_ABSENT'), `${label}: never the deleted Base`);
+    await h.stop();
+  }
 });
 
 test("without the merge commit GitHub reports, or with a person's base change after GitHub's, the retarget is not adopted: nothing is repaired", async t => {
