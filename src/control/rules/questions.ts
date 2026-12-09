@@ -3,7 +3,6 @@ import type { QuestionView, WorkView } from '../types.js';
 import { fenced, scopeSection, ticketBriefSection, type ScopeText, type TicketBrief } from './continuation.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { isDeveloperAssociation } from './ticket-comments.js';
-import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 
 // Pure rules for durable Questions (spec §5.5/§11.3): command parsing, authorization of the author, answer acceptance, destination,
 // published text and the explicit recovery instruction. No I/O, clock or randomness: callers supply every fact.
@@ -128,18 +127,6 @@ export function validateQuestionRequest(input: { questionId: unknown; question: 
   if (`${input.question}\n${input.context}`.includes(questionMarkerPrefix)) return { valid: false, code: 'QUESTION_MARKER_FORBIDDEN' };
   return { valid: true };
 }
-
-/**
- * When (ms) a publication GitHub refused for a while (nothing was sent) is attempted again: after the window GitHub gave, a minute when it
- * gave none. Null for any other failure, which waits for nothing and is bounded instead.
- */
-export function publicationNotBefore(failure: { code: string; waitSeconds?: number | undefined }, nowMs: number): number | null {
-  if (!isGitHubWait(failure.code)) return null;
-  return nowMs + (failure.waitSeconds ?? githubWaitDefaultSeconds) * 1000;
-}
-/** Whether the wait a publication records for GitHub is over at `nowMs` (no wait recorded: due; an unreadable one: due, never stuck). */
-export const publicationDue = (notBeforeMs: number | null | undefined, nowMs: number): boolean =>
-  notBeforeMs === null || notBeforeMs === undefined || !Number.isFinite(notBeforeMs) || notBeforeMs <= nowMs;
 
 export type RecoveredQuestion =
   { kind: 'question'; questionId: string; sha256: string; intact: boolean; refused: string | null } | { kind: 'absent' } | { kind: 'uncertain'; code: string };

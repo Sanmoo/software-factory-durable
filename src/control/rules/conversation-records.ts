@@ -1,5 +1,5 @@
 import type { ConversationState } from './conversation.js';
-import type { QuestionView, WorkClaim } from '../types.js';
+import type { QuestionView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 
 // The records the conversation seam reads, converted by `factory-storage-8-to-9` from the publication states of before the seam. The

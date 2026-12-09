@@ -302,7 +302,7 @@ function olderDocuments(documents: { kind: string; key?: string; value: JsonObje
         ? { ...item, version: format < 8 ? 1 : 2, value: olderQuestion(item.value) }
         : item.kind === 'factory.admission-refusal' && format < 9
           ? { ...item, version: 1 }
-        : item,
+          : item,
   );
   if (format >= 5) return older;
   const held = Object.assign({}, ...documents.filter(item => item.kind === 'factory.slots').map(item => item.value.held as JsonObject)) as JsonObject;
