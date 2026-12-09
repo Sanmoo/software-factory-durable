@@ -142,6 +142,7 @@ import {
   publicationStep,
   preservedTip,
   requiresBaseProtection,
+  usesVisualEvidence,
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
@@ -575,6 +576,10 @@ function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'
 const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiredBaseProtection(configured) ? { base } : {});
 /** The requirement of the configuration in force (a repository no longer configured decides nothing: its discovery is incomplete). */
 const requiredBaseProtection = (configured: ConfiguredRepository | undefined) => requiresBaseProtection(configured?.requireBaseProtection);
+/** Whether the configuration in force has Visual evidence on for the repository (a repository no longer configured has it off). */
+const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
+/** The evidence policy of a publication activation: the Work whose evidence ref it may write, only with Visual evidence on. */
+const evidencePolicy = (on: boolean, workId: string) => (on ? { evidence: workId } : {});
 
 /** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
 const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
@@ -1788,6 +1793,7 @@ export function createDispatcher(deps: {
       verified: { reviewedRound: requested.verified.reviewedRound, gates: requested.verified.gates, requiredChecks: requested.verified.requiredChecks },
       recreated: prepared.recreated?.notice ?? null,
       findings: publicationFindings(current, requested.verified.executionId),
+      visualEvidence: visualEvidenceOf(configuredScope(work)),
     });
     if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
@@ -2592,6 +2598,7 @@ export function createDispatcher(deps: {
         remote: publicationRemote(work.repository.repository),
         verified: { reviewedRound: recorded.verified.reviewedRound, gates: recorded.verified.gates, requiredChecks: recorded.verified.requiredChecks },
         findings: publicationFindings(fresh, recorded.verified.executionId),
+        visualEvidence: visualEvidenceOf(configuredScope(work)),
       });
       const grant = lifecycle?.current;
       if (prompt.kind === 'too-large' || !grant) {
@@ -2624,6 +2631,7 @@ export function createDispatcher(deps: {
               head: request.head,
               remote: publicationRemote(work.repository.repository),
               expected: request.expectedRemote.state === 'present' ? request.expectedRemote.sha : null,
+              ...evidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
             },
           },
           { credential: grant.delivery },
@@ -3318,6 +3326,7 @@ export function createDispatcher(deps: {
                 head: execution.request.publication.head,
                 remote: publicationRemote(work.repository.repository),
                 expected: execution.request.publication.expectedRemote.state === 'present' ? execution.request.publication.expectedRemote.sha : null,
+                ...evidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
               },
             }
           : {}),

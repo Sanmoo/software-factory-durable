@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  usesVisualEvidence,
   attemptsOf,
   classifyCandidate,
   decideDiscovery,
@@ -19,6 +20,7 @@ import {
   type CandidateFacts,
 } from '../../src/control/rules/publication.js';
 import type { ExecutionView, PublicationView, VerificationTreatment } from '../../src/control/types.js';
+import { visualEvidenceCommand } from '../../src/contracts/index.js';
 
 // Rule level (R): pure publication decisions of ticket 14 (spec §9.1). No I/O; the verification is ticket 13's record, consumed as data.
 const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
@@ -586,6 +588,47 @@ test('AC1/AC5: the publication request names the exact commit, branch, base, lea
       updated.prompt.includes('Do NOT create a pull request: #4') &&
       !updated.prompt.includes('gh pr create'),
   );
+});
+
+test('Visual evidence: the publication request carries the evidence step and its exact command only when the repository has it on', () => {
+  const input = {
+    reason: 'PUBLISH_ONLY_SESSION',
+    pullRequest: null,
+    executionId: 'e2',
+    previousExecutionId: 'e1',
+    skillDirectory: '/s',
+    repository: 'acme/project',
+    base: 'main',
+    branch,
+    head,
+    marker,
+    ticket: { number: 3, url: 'https://github.com/acme/project/issues/3' },
+    workId,
+    checkout: '/workspace/checkout',
+    expectedRemote: { state: 'absent' as const },
+    verified: { reviewedRound: 1, gates: [], requiredChecks: [] },
+  };
+  const command = visualEvidenceCommand({
+    checkout: '/workspace/checkout',
+    remote: 'https://github.com/acme/project.git',
+    ref: `refs/factory/evidence/${workId}/${head}`,
+  });
+  const on = publicationPrompt({ ...input, visualEvidence: true });
+  assert.ok(on.kind === 'prompt');
+  assert.ok(on.prompt.includes(`\n${command}\n`), 'the exact command, fenced on its own line');
+  assert.ok(on.prompt.indexOf(command) < on.prompt.indexOf('/skills/pr/SKILL.md'), 'before the body is drafted: the body links need its commit');
+  assert.match(on.prompt, /Visual evidence/);
+  assert.ok(on.prompt.includes('/artifacts/evidence/'));
+  assert.ok(on.prompt.includes('https://github.com/acme/project/raw/<commit>/<file>'), 'the link form the body embeds');
+  assert.match(on.prompt, /empty or absent, skip/i, 'no files: nothing to run');
+  // The branch already holds the verified commit: no branch push, but the evidence of this head is still published.
+  const pushed = publicationPrompt({ ...input, visualEvidence: true, expectedRemote: { state: 'present', sha: head } });
+  assert.ok(pushed.kind === 'prompt' && pushed.prompt.includes(command));
+  const off = publicationPrompt({ ...input, visualEvidence: false });
+  assert.ok(off.kind === 'prompt');
+  assert.doesNotMatch(off.prompt, /Visual evidence|\/artifacts\/evidence|python3|refs\/factory/);
+  assert.deepEqual(publicationPrompt(input), off, 'absent is off: the request of today');
+  assert.deepEqual([undefined, true, false].map(usesVisualEvidence), [true, true, false], 'a repository has it on unless it sets false');
 });
 
 test('Jira ticket 04: a Jira Work publishes with a readable Card reference and never a GitHub closing keyword or issue number', () => {

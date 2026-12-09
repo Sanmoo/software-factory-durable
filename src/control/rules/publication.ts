@@ -1,4 +1,12 @@
-import { protectionUnavailableOnPlanCode, publicationMarkerPrefix, treatmentMarks, unknownTreatmentDetail } from '../../contracts/index.js';
+import {
+  protectionUnavailableOnPlanCode,
+  publicationMarkerPrefix,
+  treatmentMarks,
+  unknownTreatmentDetail,
+  visualEvidenceCommand,
+  visualEvidenceDirectory,
+  visualEvidenceRef,
+} from '../../contracts/index.js';
 import type {
   BranchObservation,
   DivergenceComparison,
@@ -566,6 +574,8 @@ export function reevaluationGuidance(reasons: readonly string[], work: { workId:
 
 /** Whether a repository's `requireBaseProtection` requires base protection for publication: only an explicit false turns it off. */
 export const requiresBaseProtection = (requireBaseProtection: boolean | undefined) => requireBaseProtection !== false;
+/** Whether a repository's `visualEvidence` has Visual evidence on: only an explicit false turns it off. */
+export const usesVisualEvidence = (visualEvidence: boolean | undefined) => visualEvidence !== false;
 
 /**
  * What a Work of a repository whose configuration in force does not require base protection says of its base branch: publication neither
@@ -967,6 +977,8 @@ export function publicationPrompt(input: {
   recreated?: RecreatedContext | null;
   /** The findings of the verification with what the Builder declared about each ({@link publicationFindings}); none: no list. */
   findings?: readonly VerificationTreatment[];
+  /** The repository has Visual evidence on (ADR 0021): the request carries the evidence step and its exact command; absent: off. */
+  visualEvidence?: boolean;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const lease = input.expectedRemote.state === 'absent' ? '' : input.expectedRemote.sha;
   // Ticket 18 (real run q18-v3): the remote is the CONFIGURED repository's URL, never the guest-writable checkout's `origin` (it may be
@@ -998,6 +1010,7 @@ export function publicationPrompt(input: {
           `3. Do NOT create a pull request: #${input.pullRequest} follows your branch. Update its description once: gh pr edit ${input.pullRequest} --repo ${input.repository} --body-file /artifacts/publication/pr-body.md`,
         ];
   const steps = [
+    ...evidenceStep(input, remote),
     `1. Read ${input.skillDirectory}/skills/pr/SKILL.md with the read tool and draft the body into /artifacts/publication/pr-body.md exactly as it says. Its FIRST line must be:`,
     fenced(input.marker),
     `   and ${link}. This activation is PUBLISH-ONLY: do not change, commit, amend, rebase or reset anything in ${input.checkout} ` +
@@ -1055,6 +1068,23 @@ export function publicationFindings(
   if (!work) return [];
   const verifying = [work.execution, ...work.previousExecutions].find(execution => execution?.executionId === executionId);
   return verifying?.review?.verification?.treatments ?? [];
+}
+
+/**
+ * The Visual evidence step of the publication request, before the body is drafted (its links need the evidence commit): the exact
+ * command the Builder Host push policy allows besides the branch push. Nothing when the repository has it off.
+ */
+function evidenceStep(input: { visualEvidence?: boolean; workId: string; head: string; checkout: string; repository: string }, remote: string): string[] {
+  const ref = input.visualEvidence ? visualEvidenceRef(input.workId, input.head) : null;
+  if (!ref) return [];
+  return [
+    `Before step 1, Visual evidence: if ${visualEvidenceDirectory}/ holds the images or videos you produced because the repository or the Ticket asks for them, ` +
+      'publish them once with this exact command, ALONE as its own bash call (the Factory publishes them to a hidden ref of the repository, never to a branch); ' +
+      'if the directory is empty or absent, skip this step:',
+    fenced(visualEvidenceCommand({ checkout: input.checkout, remote, ref })),
+    '   It prints one JSON line with the evidence `commit` and the `accepted` and `refused` files (each refusal with its reason). In the body embed each accepted ' +
+      `image as ![<file>](https://github.com/${input.repository}/raw/<commit>/<file>) and link each video with the same URL; never link a refused file or another commit.`,
+  ];
 }
 
 /** Step 2 of the publication request: no push when the remote already holds the verified commit, else one push with an explicit lease. */
