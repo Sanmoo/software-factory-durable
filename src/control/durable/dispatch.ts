@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { BuilderGrant, ChannelReport, GitHubScope, PinnedEnvironment } from '../../contracts/index.js';
+import type { ChannelReport, GitHubScope, PinnedEnvironment } from '../../contracts/index.js';
 import { attributed } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
@@ -166,6 +166,7 @@ import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
 import { channelWorkspaceNote, gateCorrectionPush, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
 import { humanTips, preservationGate, preservedHeads, type GateCorrected, type GateCorrection, type GateOriginRead } from '../rules/preservation-gate.js';
+import { credentialLifecycle as credentialRules } from '../rules/credential-lifecycle.js';
 import { substituteEffects, substitutePackage, substituteVersions, type SubstituteBoot } from '../rules/substitute.js';
 import { bootConsumption } from '../rules/inspection.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
@@ -231,7 +232,6 @@ import { observeBaseMerge } from './base-merge.js';
 import { evaluateChecks } from '../rules/checks.js';
 
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
-const maxTimer = 2147483647;
 /** Ticket 24 (review LOW): refused revalidations tolerated in ONE dispatch pass before it ends (each costs Ticket/graph reads). A refused
  * Work keeps its position, so as long as this many Works ahead keep being refused the ones behind wait: the cap bounds reads, not order. */
 export const refusalsPerPass = 4;
@@ -344,12 +344,7 @@ export const isLiveCredentialExecution = (executionId: string) => liveExecutions
 /** Executions measured by THIS process (credentials and duration evidence of another process are reconciled at boot, never these). */
 export const isLiveExecution = isLiveCredentialExecution;
 
-/**
- * Credential lifecycle of ONE active Execution (spec §8/§8.1, ticket 20), held in the memory of its execution task only. Renewal is a NEW
- * `issue` after the durable revalidation commit, delivered with `Workers.deliver` before expires_at; the wait for it is a deadline inside
- * the Execution's existing task (no scheduler/broker). Withdrawal stops new deliveries/renewals and makes ONE revocation attempt per known
- * grant; outcomes are recorded distinctly and never claim cessation.
- */
+/** The credential lifecycle of ONE active Execution (`credential-lifecycle.ts`), its effects bound to the store, the ports and the calendar. */
 function credentialLifecycle(deps: {
   session: Session;
   ports: ExecutionPorts;
@@ -360,163 +355,25 @@ function credentialLifecycle(deps: {
   stopping: AbortSignal;
 }) {
   const { session, ports, work_id, executionId } = deps;
-  const margin = Math.max(0, (ports.credentialRenewal?.beforeExpirySeconds ?? 600) * 1000);
-  const calendar = ports.calendar ?? Date;
-  const sleep = ports.calendar?.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
-  const known: { ref: 'initial' | number; grant: BuilderGrant; revoked: boolean }[] = [];
-  const withdrawn = new AbortController();
-  let current: BuilderGrant | undefined;
-  let worker: string | undefined;
-  let issuing: Promise<unknown> | undefined;
-  let renewing: Promise<boolean> | undefined;
-  let withdrawing: Promise<void> | undefined;
-  let renewal = true;
-  const notify = async () => {
-    if (!worker) return;
-    const result = await ports.workers
-      .deliver(worker, { kind: 'withdraw-credential' })
-      .catch(() => ({ status: 'failure' as const, code: 'CREDENTIAL_WITHDRAWAL_UNCERTAIN' }));
-    await recordWorkerNotice(session, work_id, executionId, result.status === 'failure' ? result.code : result.status).catch(() => {});
-  };
-  const revoke = async (entry: (typeof known)[number]) => {
-    if (entry.revoked) return;
-    entry.revoked = true; // one attempt per grant; never repeated automatically
-    // Durable intent BEFORE the request: a crash meanwhile is later reported as attempted with unknown outcome, not as a lost value.
-    await recordRevocationIntent(session, work_id, executionId, entry.ref).catch(() => {});
-    const result = await ports.credentials
-      .revoke(entry.grant)
-      .catch(() => ({ kind: 'unknown' as const, code: 'REVOCATION_CALL_FAILED', nextStep: 'Revocation call failed; outcome unknown.' }));
-    await recordRevocation(session, work_id, executionId, entry.ref, result).catch(() => {});
-  };
-  const stop = async (code: string) => {
-    renewal = false;
-    await stopRenewal(session, work_id, executionId, code).catch(() => {});
-  };
-
-  async function renew(): Promise<boolean> {
-    const begun = await beginRenewal(session, work_id, executionId, { repositoryConfigured: deps.repositoryConfigured() });
-    if (begun.kind !== 'begun') {
-      if (!withdrawn.signal.aborted) await stop(`RENEWAL_REFUSED_${begun.reasons[0]}`);
-      return false;
-    }
-    // A withdrawal or owner stop that began while the intent was committed: nothing is issued.
-    if (withdrawn.signal.aborted || deps.stopping.aborted) {
-      await recordRenewal(session, work_id, executionId, begun.sequence, { outcome: 'not-attempted', code: 'CREDENTIALS_WITHDRAWN' }).catch(() => {});
-      return false;
-    }
-    let grant: BuilderGrant;
-    try {
-      grant = await ports.credentials.issue(deps.context);
-    } catch (error) {
-      const code = codeOf(error, 'CREDENTIAL_ISSUANCE_FAILED');
-      await recordRenewal(session, work_id, executionId, begun.sequence, {
-        outcome: (error as { outcome?: string }).outcome === 'known-rejected' ? 'failed' : 'unknown',
-        code,
-      }).catch(() => {});
-      await stop(code);
-      return false;
-    }
-    const entry = { ref: begun.sequence, grant, revoked: false };
-    known.push(entry); // known BEFORE any await: a concurrent withdrawal revokes it
-    const recorded = await recordRenewal(session, work_id, executionId, begun.sequence, { outcome: 'issued', metadata: grant.metadata }).catch(
-      () => 'stale' as const,
-    );
-    if (recorded !== 'active' || withdrawn.signal.aborted || !worker) {
-      await recordRenewal(session, work_id, executionId, begun.sequence, { delivery: 'not-delivered' }).catch(() => {});
-      await revoke(entry);
-      return false;
-    }
-    const delivered = await ports.workers
-      .deliver(worker, { kind: 'credential', credential: grant.delivery })
-      .catch(() => ({ status: 'failure' as const, code: 'CREDENTIAL_DELIVERY_UNCERTAIN' }));
-    if (delivered.status !== 'delivered') {
-      await recordRenewal(session, work_id, executionId, begun.sequence, { delivery: 'failed' }).catch(() => {});
-      await revoke(entry);
-      await stop('code' in delivered ? delivered.code : 'CREDENTIAL_DELIVERY_FAILED');
-      return false;
-    }
-    await recordRenewal(session, work_id, executionId, begun.sequence, { delivery: 'delivered' }).catch(() => {});
-    current = grant;
-    const expiry = Date.parse(grant.metadata.expiresAt);
-    if (!Number.isFinite(expiry)) {
-      await stop('GRANT_EXPIRY_INVALID');
-      return false;
-    }
-    // A renewal that is already due again would loop: renewal stops, visibly, instead of hammering the issuer.
-    if (expiry - margin <= calendar.now()) {
-      await stop('GRANT_LIFETIME_BELOW_RENEWAL_MARGIN');
-      return false;
-    }
-    return true;
-  }
-
-  return {
-    get withdrawn() {
-      return withdrawn.signal.aborted;
+  return credentialRules({
+    marginMs: Math.max(0, (ports.credentialRenewal?.beforeExpirySeconds ?? 600) * 1000),
+    stopping: deps.stopping,
+    effects: {
+      issue: () => ports.credentials.issue(deps.context),
+      revoke: grant => ports.credentials.revoke(grant),
+      deliver: (worker, directive) => ports.workers.deliver(worker, directive),
+      beginRenewal: () => beginRenewal(session, work_id, executionId, { repositoryConfigured: deps.repositoryConfigured() }),
+      recordRenewal: (sequence, update) => recordRenewal(session, work_id, executionId, sequence, update),
+      stopRenewal: code => stopRenewal(session, work_id, executionId, code),
+      withdraw: reason => withdrawCredentials(session, work_id, executionId, reason),
+      recordRevocationIntent: ref => recordRevocationIntent(session, work_id, executionId, ref),
+      recordRevocation: (ref, result) => recordRevocation(session, work_id, executionId, ref, result),
+      recordWorkerNotice: notice => recordWorkerNotice(session, work_id, executionId, notice),
+      now: () => (ports.calendar ?? Date).now(),
+      ms: instant => Date.parse(instant),
+      sleep: ports.calendar?.sleep ?? ((ms, signal) => delay(ms, undefined, { signal })),
     },
-    /** v2 ticket 06: the grant in force (the same-boot publication activation is launched with it; never after a withdrawal). */
-    get current() {
-      return withdrawn.signal.aborted ? undefined : current;
-    },
-    /** Initial issuance, visible to a concurrent withdrawal while in flight (its grant is then revoked, never delivered). */
-    async issueInitial(): Promise<BuilderGrant> {
-      const pending = ports.credentials.issue(deps.context).then(grant => {
-        known.push({ ref: 'initial', grant, revoked: false });
-        current = grant;
-        return grant;
-      });
-      issuing = pending.catch(() => {});
-      return pending;
-    },
-    /** The live recipient, set once the Builder was activated. A withdrawal that already ran reaches it immediately. */
-    async attach(name: string) {
-      worker = name;
-      if (withdrawing) {
-        await withdrawing;
-        await notify();
-      }
-    },
-    /** Waits for `done` while renewing the current grant before its expiry, as long as the activity stays authorized. */
-    async renewWhile<T>(done: Promise<T>): Promise<T> {
-      const finished = new AbortController();
-      void done.then(
-        () => finished.abort(),
-        () => finished.abort(),
-      );
-      const signal = AbortSignal.any([finished.signal, withdrawn.signal, deps.stopping]);
-      while (renewal && !signal.aborted && current) {
-        const expiry = Date.parse(current.metadata.expiresAt);
-        if (!Number.isFinite(expiry)) {
-          await stop('GRANT_EXPIRY_INVALID');
-          break;
-        }
-        const wait = Math.min(maxTimer, Math.max(0, expiry - margin - calendar.now()));
-        try {
-          await sleep(wait, signal);
-        } catch {
-          break;
-        }
-        renewing = renew();
-        const continued = await renewing.catch(() => false);
-        renewing = undefined;
-        if (!continued) break;
-      }
-      return done;
-    },
-    /** Withdraws the activity's credentials once (first reason kept) and tries to revoke every known grant exactly once. */
-    withdraw(reason: CredentialWithdrawal, options: { notifyWorker: boolean }) {
-      return (withdrawing ??= (async () => {
-        withdrawn.abort();
-        renewal = false;
-        await withdrawCredentials(session, work_id, executionId, reason).catch(() => {});
-        await issuing;
-        await renewing?.catch(() => {});
-        // New commands of a still-running Builder lose the credential before the revocation attempts.
-        if (options.notifyWorker && worker) await notify();
-        for (const entry of known) await revoke(entry);
-      })());
-    },
-  };
+  });
 }
 
 /** How long an administrative stop waits for the session its Builder left (a local read) before ending without it. */
