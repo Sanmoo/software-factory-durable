@@ -3,6 +3,7 @@ import { impediment } from './impediment-owner.js';
 import { bootNoticeDue, newBootNotice, originContinuity, type OriginComparison } from './boot-notice.js';
 import { gateCorrectionPush, gateRefusedCode } from './preservation.js';
 import { bootCapacityWait, environmentEndedCode, isBootCapacityRefusal } from './recovery.js';
+import { codeOf, quietly } from './effect-failures.js';
 import type { inheritedFindings } from './review.js';
 import type {
   BootDuration,
@@ -140,14 +141,12 @@ export type OriginRead = { kind: 'observed'; branch: BranchObservation; comparis
 type SwapEnd = { status: 'lost' | 'blocked' | 'held' | 'failed'; code: string | null };
 type SwapReturn = { kind: 'return' } | { kind: 'continued'; handle: Handle; firstRound: number };
 const returned = { kind: 'return' } as const;
-const codeOf = (error: unknown, fallback: string) => (error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback);
-const quietly = (recorded: Promise<unknown>) => recorded.catch(() => {});
 /**
  * The session ref after a Host-initiated activation CONTINUED the working session (a gate correction, a swap notice): identity, hash and
  * size are the latest activation's (the file grew), the profile stays the WORKING activation's. Those activations run without the handoff
  * policy, so the Workers record their ref with a tool set that lacks `handoff`; recorded as the Execution's session it made the next
- * resume, planned with the handoff policy, see a different tool set and REPLACE the session (V2-10; observed in a real account on
- * 2026-11-21: `replace`/`SESSION_INCOMPATIBLE`, differences `tools`, after a correction the gate then accepted).
+ * resume, planned with the handoff policy, see a different tool set and REPLACE the session (`replace`/`SESSION_INCOMPATIBLE`,
+ * differences `tools`, after a correction the gate then accepted).
  */
 export const continuedBy = (working: SessionRef, latest: SessionRef): SessionRef => ({ ...latest, profile: working.profile });
 const noticeStatus = (result: Completion) => (result.status === 'success' ? 'completed' : result.status === 'question' ? 'question' : 'failure');
@@ -265,7 +264,7 @@ export function bootRotation(input: {
   };
 
   /**
-   * v2 ticket 09 (V2-13): the working Builder is told that the swap is due. Nothing is interrupted: its Host lets the call in flight
+   * The working Builder is told that the swap is due. Nothing is interrupted: its Host lets the call in flight
    * return and then ends the activation `boot-swap` with the session preserved. A delivery that fails changes nothing here: the boot
    * clock goes on to the interruption and, at the end of the boot, to the loss path.
    */
@@ -293,7 +292,7 @@ export function bootRotation(input: {
   /**
    * The clock of one boot, started when its start was requested: at the margin the swap becomes due; with half the margin left a call
    * that has not returned is interrupted by the sandbox; at the maximum duration the boot is over and whatever the gate did not accept
-   * is lost (the loss path of the environment that ended, V2-13).
+   * is lost (the loss path of the environment that ended).
    */
   function arm() {
     clock.abort();
@@ -325,7 +324,7 @@ export function bootRotation(input: {
     return effects.stop({ ...own, reason }).catch(() => ({ status: 'indeterminate' as const, cessationConfirmed: false as const, code: 'STOP_UNAVAILABLE' }));
   }
   /**
-   * v2 ticket 09 (V2-14): one ended boot of this Work enters its ledger; the limit against loops is decided in that same commit. `loss`
+   * One ended boot of this Work enters its ledger; the limit against loops is decided in that same commit. `loss`
    * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
    */
   async function noteEnd(end: 'loss' | 'end', code: string = environmentEndedCode) {
@@ -408,7 +407,7 @@ export function bootRotation(input: {
     return returned;
   }
   /**
-   * Operator decision 5, extended to the swap (final review, should-fix 5): a refusal of the service for capacity started nothing and
+   * A refusal of the service for capacity started nothing and
    * the work is on `origin`, so the Execution waits (15 s, 60 s, then 300 s repeated) and tries again by itself: no impediment and no
    * operational recovery. The Execution's own timeout still applies to the wait; an interruption ends it at once.
    */
@@ -427,10 +426,6 @@ export function bootRotation(input: {
       await fx.wait(fx.renewWhile(fx.capacitySleep(waitSeconds * 1000)));
     }
   }
-  /**
-   * The same session continues in the new boot, starting with the fixed notice of the new boot (V2-11: it is the first activation it
-   * sees there). Review rounds go on after the ones this Execution already used; the session holds the findings delivered so far.
-   */
   /** What the continued session reads first in the new boot, and the record of the new-boot notice (null when it is not due). */
   function continuationOf(
     next: Extract<StartResult, { status: 'success' }>,
@@ -454,6 +449,10 @@ export function bootRotation(input: {
       : null;
     return { prompt, bootNotice };
   }
+  /**
+   * The same session continues in the new boot, starting with the fixed notice of the new boot (it is the first activation it
+   * sees there). Review rounds go on after the ones this Execution already used; the session holds the findings delivered so far.
+   */
   async function continueIn(
     next: Extract<StartResult, { status: 'success' }>,
     read: Extract<ReturnType<typeof originContinuity>, { outcome: 'continuous' }>,
@@ -489,13 +488,13 @@ export function bootRotation(input: {
   }
   /** The new boot starts at the tip of the Work branch on `origin`, only once the old one ceased; then the session continues in it. */
   async function replace(preserved: PreservationView, oldBoot: string, session: SessionRef, interrupted: boolean, fx: SwapEffects) {
-    // V2-11: continuity is a fact of `origin`; the new boot starts at the tip (the confirmed commit, or whatever descends from it).
+    // Continuity is a fact of `origin`; the new boot starts at the tip (the confirmed commit, or whatever descends from it).
     const origin = await fx.readFrom(preserved.commit);
     const read =
       'branch' in origin
         ? originContinuity({ preserved, branch, origin: origin.branch, comparison: origin.comparison })
         : { outcome: 'unknown' as const, code: origin.code };
-    // Not continuous (or unread): the next Execution's own read of origin decides it (ticket 08), as after any interruption.
+    // Not continuous (or unread): the next Execution's own read of origin decides it, as after any interruption.
     if (!('branch' in origin) || read.outcome !== 'continuous')
       return endWithoutBoot(fx, session, 'failed', 'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS', notContinuousDetail(read));
     const next = await startNext(read.startCommit, fx);
@@ -524,7 +523,7 @@ export function bootRotation(input: {
     const swapping = { session: noticedSession };
     const gate = await fx.gate('planned-swap', swapping);
     const session = swapping.session;
-    // V2-13 with Operator decision 7: the gate did not accept, so the loss path applies at once (the boot is ended as a loss, the loss
+    // The gate did not accept, so the loss path applies at once (the boot is ended as a loss, the loss
     // is recorded on the Work and a substitute session resumes from the last push through the queue).
     if (gate === 'lost') {
       await fx.endAsLoss(gateRefusedCode);
@@ -536,7 +535,7 @@ export function bootRotation(input: {
       return returned;
     }
     if (!(await cease(fx))) return returned;
-    // V2-14: two boots in a row that published nothing block the Work instead of a third boot (decided in the ledger's commit).
+    // Two boots in a row that published nothing block the Work instead of a third boot (decided in the ledger's commit).
     const endTip = { state: 'present' as const, sha: preserved.commit };
     const ended = await effects.recordBootEnd({ boot: own.boot, executionId, begin, end: 'planned-swap', startTip, endTip, at: effects.at() });
     if (ended !== 'stale' && ended.outcome === 'blocked') return endWithoutBoot(fx, session, 'blocked', noProgressCode);
@@ -571,7 +570,7 @@ export function bootRotation(input: {
     stop,
     noteEnd,
     /**
-     * v2 ticket 09 (V2-10, V2-13, V2-14): the planned swap of this Execution's boot. The working session yielded; the swap notice is its
+     * The planned swap of this Execution's boot. The working session yielded; the swap notice is its
      * OWN activation of that same session, in the boot that is about to end (publish the work in progress); the preservation gate must
      * accept; the cessation of the old boot must be confirmed; ONLY THEN is the new boot started (never two boots of one Work), at the
      * tip of the Work branch on `origin`, and the same session continues in it after the fixed new-boot notice. Work, Execution, Slot,
@@ -587,7 +586,7 @@ export function bootRotation(input: {
       await fx.activity('boot-swap-due');
       effects.observe('boot-swap-due', interrupted ? ['CALL_INTERRUPTED'] : []);
       // The swap notice goes to the session that is doing the work (continued, in the old boot). Without its preserved session the
-      // gate still decides, and its refusals go to the preservation session of ticket 07.
+      // gate still decides, and its refusals go to the preservation session.
       const session = yielded.session ? await notify(yielded.session, interrupted, own, fx) : null;
       if (session === 'stale') return returned;
       return afterNotice(session, own, interrupted, fx);

@@ -58,7 +58,7 @@ export function observedSessionPolicies(policies: ExecutionView['request']['poli
 export const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
 
 /**
- * The activation plan of an Execution, out of the dispatcher (#712): it depends only on the dispatcher's dependencies, the store and the
+ * The activation plan of an Execution: it depends only on the dispatcher's dependencies, the store and the
  * dispatcher's read of a dropped tool channel's report and of the configured scope, never on the dispatcher's maps of running Executions.
  */
 export function createActivationPlan(deps: {

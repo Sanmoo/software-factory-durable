@@ -55,7 +55,8 @@ import { checksTarget, recordChecks } from './checks.js';
 import { observeBaseMerge } from './base-merge.js';
 import { evaluateChecks } from '../rules/checks.js';
 import { visualEvidenceOf } from './activation-plan.js';
-import { codeOf, createConductor, descriptionTicket, observedBranch, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
+import { codeOf } from '../rules/effect-failures.js';
+import { createConductor, descriptionTicket, observedBranch, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
 
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
 /** Ticket 24 (review LOW): refused revalidations tolerated in ONE dispatch pass before it ends (each costs Ticket/graph reads). A refused
