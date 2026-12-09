@@ -190,7 +190,7 @@ async function interruptedSession(root: string, sessionsDirectory: string, sessi
   if (session) return { session };
   return (await sessionNeverWritten(root, sessionsDirectory, file).catch(() => false)) ? { sessionAbsent: true as const } : {};
 }
-/** #670: the code of a worker's refusal (only a failure carries a code), else the uncertain end. */
+/** The code of a worker's refusal (only a failure carries a code), else the uncertain end. */
 const refusedOrUncertain = (result: object) =>
   'code' in result && typeof result.code === 'string' && isWorkerRefusal(result.code) ? result.code : 'WORKER_EXECUTION_UNCERTAIN';
 const startedInvocation = z.strictObject({ executionId: z.string(), invocationId: z.string() });
@@ -303,7 +303,7 @@ export function secretChannelEndCode(reason: SecretChannelFailure): string {
 
 /** Spawn only inside the existing correlated boot owner. Failures after claiming
  * remain uncertain: caller retains its invocation tombstone and must not retry.
- * Except a worker's refusal (#670, `isWorkerRefusal`): thrown before any model request
+ * Except a worker's refusal (`isWorkerRefusal`): thrown before any model request
  * or tool call, it ends the Execution with its own code. */
 export async function launchWorker(
   host: HostedWorkerBoot,
@@ -514,7 +514,7 @@ function superviseWorker(
       }
     }
   });
-  // #670: a refusal the worker reports, in any phase, ends the Execution with its code; any other error stays uncertain (`lost`).
+  // A refusal the worker reports, in any phase, ends the Execution with its code; any other error stays uncertain (`lost`).
   child.on('message', message => {
     const parsed = z.strictObject({ kind: z.literal('worker-error'), code: z.string() }).safeParse(message);
     if (!parsed.success || !isWorkerRefusal(parsed.data.code) || resulted) return;

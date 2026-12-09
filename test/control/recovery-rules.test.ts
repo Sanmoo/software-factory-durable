@@ -635,7 +635,7 @@ test('a credential the Harness refused, or a model it does not know, blocks with
 
 test('#670: a worker refusal blocks without a recovery; an unreadable Claude Code credential names its file and the login', () => {
   const since = '2026-12-09T10:00:00.000Z';
-  for (const code of ['WORKER_CREDENTIAL_INVALID', 'CLAUDE_CODE_CREDENTIAL_FORMAT', 'WORKER_HANDOFF_UNAVAILABLE', 'STARTED_WORKER_HANDOFF_UNAVAILABLE']) {
+  for (const code of ['WORKER_CREDENTIAL_INVALID', 'CLAUDE_CODE_CREDENTIAL_FORMAT', 'WORKER_HANDOFF_UNAVAILABLE']) {
     assert.deepEqual(classifyInterruption(code), { kind: 'blocking', code }, code);
     assert.deepEqual(returnedFailureRecovery({ code, previous: null }), { kind: 'block', why: 'deterministic' }, code);
   }

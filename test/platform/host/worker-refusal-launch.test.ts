@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, test } from 'node:test';
 
-// #670: the real Host launch against a doubled worker process that speaks the IPC channel; only the spawn is doubled.
+// The real Host launch against a doubled worker process that speaks the IPC channel; only the spawn is doubled.
 type Script = (child: FakeChild) => void;
 class FakeChild extends EventEmitter {
   connected = true;

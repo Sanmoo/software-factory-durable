@@ -392,7 +392,7 @@ export function blockedRequestImpediment(workId: string, reference: string, code
   );
 }
 
-// #670: the worker refused the role's Claude Code credential file before opening the session.
+// The worker refused the role's Claude Code credential file before opening the session.
 const unreadableCredential =
   'The worker could not read the Claude Code credential of the role (the `credentialFile` of `models.<role>`): it must be an absolute path to a ' +
   'regular file of this user, mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`';

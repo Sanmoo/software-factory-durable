@@ -14,6 +14,11 @@ import {
   ownedImpediment,
 } from '../../src/control/rules/impediment-owner.js';
 import { repairCodes } from '../../src/control/rules/repair.js';
+import { workerRefusalCodes } from '../../src/contracts/index.js';
+
+test('every worker refusal is a failure repeating cannot fix, for the operator', () => {
+  for (const code of workerRefusalCodes) assert.equal(catalogedFailure(code), 'operator', code);
+});
 
 const owners = ['developer', 'operator', 'none'];
 
