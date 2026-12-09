@@ -280,7 +280,7 @@
     },
     {
       "path": "skills/triage/AGENT-BRIEF.md",
-      "sha256": "ddf84506ef754b891da57fc0bfad9b011389c60bd73663e1bc4ec20b5dba703e",
+      "sha256": "5a33a2a33027358cbe13f91f0ad7b36a2693a3563e600ef5f3d86e19a52b0a8f",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
