@@ -151,7 +151,7 @@ export type Remote = {
   /** The same, for the Incorporation reports only (consumed one per postReport). */
   reportOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
   /** The same, for the Claims only: a Claim's POST never takes an outcome meant for another comment. */
-  claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
+  claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited' | 'transport-failed')[];
   /** Consumed one per findClaim: the read answers unavailable with this code (and GitHub's wait); absent = a complete read. */
   claimSearches?: (Unavailable | undefined)[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
@@ -612,11 +612,13 @@ export function githubDoubles(remote: Remote) {
                   : `software-factory:claim:${posted.claimId}`;
           const created = comment(`<!-- ${marker} -->\n${posted.body}`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, ref.number, factoryAppId);
           const kept = posted.kind === 'claim' ? (remote.claims ??= {}) : (remote.comments ??= {});
-          if (outcome !== 'unknown-not-created' && outcome !== 'failed' && outcome !== 'rate-limited')
+          if (outcome !== 'unknown-not-created' && outcome !== 'failed' && outcome !== 'rate-limited' && outcome !== 'transport-failed')
             kept[ref.number] = [...(kept[ref.number] ?? []), created];
           if (outcome === 'failed') return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic' };
           if (outcome === 'rate-limited')
             return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_RATE_LIMITED', waitSeconds: 120, nextStep: 'synthetic' };
+          if (outcome === 'transport-failed')
+            return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
           if (outcome) return { kind: 'unknown' as const, observedAt: observedAt(), code: 'GITHUB_TRANSPORT_UNAVAILABLE', nextStep: 'synthetic' };
           return { kind: 'published' as const, observedAt: observedAt(), commentId: created.commentId, url: created.url, createdAt: created.createdAt };
         },

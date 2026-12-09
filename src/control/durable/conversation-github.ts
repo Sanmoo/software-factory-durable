@@ -1,6 +1,6 @@
 import type { CommentResult, IssueTracker, QuestionSearch, ReportTarget } from '../../issue-tracker/index.js';
 import type { ConversationRead, ConversationSent } from '../rules/conversation.js';
-import { githubWaitDefaultSeconds, isGitHubWait } from '../rules/github-wait.js';
+import { githubWaitDefaultSeconds } from '../rules/github-wait.js';
 import { questionCommentBody } from '../rules/questions.js';
 import { sameCommentText } from '../rules/triage-publication.js';
 import type { ConversationAdapter, ConversationComment, ConversationDestination } from './conversation.js';
@@ -14,34 +14,55 @@ const githubCommentLimit = 60000 - 100;
 
 type GitHubTracker = Pick<IssueTracker, 'postComment' | 'findClaim' | 'findQuestion' | 'findNotice' | 'findReply' | 'findReport' | 'postReport'>;
 
-/** GitHub's own wait (its rate limit), which holds the next send and is never a failure; a refusal without a window waits the default one. */
+/**
+ * GitHub's own wait (its rate limit or Retry-After), which holds the next send and is never a failure; a rate limit without a window waits the
+ * default one. A transport that did not answer is a failure like any other: the factory's growing wait counts it.
+ */
 const waitOf = (failure: { code: string; waitSeconds?: number | undefined }) =>
-  failure.waitSeconds ? { waitSeconds: failure.waitSeconds } : isGitHubWait(failure.code) ? { waitSeconds: githubWaitDefaultSeconds } : {};
+  failure.waitSeconds ? { waitSeconds: failure.waitSeconds } : failure.code === 'GITHUB_RATE_LIMITED' ? { waitSeconds: githubWaitDefaultSeconds } : {};
+
+type Target = ConversationDestination & { tracker: 'github' };
+/** How one kind of comment is searched and sent on GitHub, under its own marker; undefined when the tracker composes none for the target. */
+type Marked = {
+  find(target: Target, id: string): Promise<QuestionSearch> | undefined;
+  post(target: Target, comment: ConversationComment): Promise<CommentResult> | undefined;
+};
 
 /** The report's target on GitHub: its own pull request, or the Ticket. */
-const reportTarget = (destination: ConversationDestination & { tracker: 'github' }): ReportTarget =>
-  'kind' in destination ? destination : { kind: 'ticket', ticket: destination };
+const reportTarget = (target: Target): ReportTarget => ('kind' in target ? target : { kind: 'ticket', ticket: target });
+/** Only a report goes to a pull request: every other kind is on the Ticket. */
+const onTicket = <T>(target: Target, act: (ticket: Exclude<Target, { kind: 'pull-request' }>) => T) => ('kind' in target ? undefined : act(target));
 
-/** The marked search of the comment's kind on its destination; null when the tracker composes none for it. */
-function find(tracker: GitHubTracker, destination: ConversationDestination & { tracker: 'github' }, comment: ConversationComment) {
-  if (comment.kind === 'report') return tracker.findReport?.(reportTarget(destination), comment.id) ?? null;
-  if ('kind' in destination) return null;
-  if (comment.kind === 'question') return tracker.findQuestion(destination, comment.id);
+function markedKinds(tracker: GitHubTracker): Partial<Record<ConversationComment['kind'], Marked>> {
   // A refused admission's Notice is a Notice on GitHub, under the Notice's marker.
-  const search = { claim: tracker.findClaim, notice: tracker.findNotice, refusal: tracker.findNotice, reply: tracker.findReply }[comment.kind as string];
-  return search?.call(tracker, destination, comment.id) ?? null;
-}
-/** ONE POST of the comment under its kind's marker; null when the tracker composes none for it. */
-function post(tracker: GitHubTracker, destination: ConversationDestination & { tracker: 'github' }, comment: ConversationComment) {
-  const { id, effectId, body } = comment;
-  if (comment.kind === 'report') return tracker.postReport?.(reportTarget(destination), { reportId: id, body }, { effectId, reportId: id }) ?? null;
-  if ('kind' in destination) return null;
-  if (comment.kind === 'question') return tracker.postComment(destination, { kind: 'question', questionId: id, body }, { effectId, questionId: id });
-  if (comment.kind === 'claim') return tracker.postComment(destination, { kind: 'claim', claimId: id, body }, { effectId, claimId: id });
-  if (comment.kind === 'notice' || comment.kind === 'refusal')
-    return tracker.postComment(destination, { kind: 'notice', noticeId: id, body }, { effectId, noticeId: id });
-  if (comment.kind === 'reply') return tracker.postComment(destination, { kind: 'reply', replyId: id, body }, { effectId, replyId: id });
-  return null;
+  const notice: Marked = {
+    find: (target, id) => onTicket(target, ticket => tracker.findNotice?.(ticket, id)),
+    post: (target, { id, effectId, body }) =>
+      onTicket(target, ticket => tracker.postComment(ticket, { kind: 'notice', noticeId: id, body }, { effectId, noticeId: id })),
+  };
+  return {
+    claim: {
+      find: (target, id) => onTicket(target, ticket => tracker.findClaim?.(ticket, id)),
+      post: (target, { id, effectId, body }) =>
+        onTicket(target, ticket => tracker.postComment(ticket, { kind: 'claim', claimId: id, body }, { effectId, claimId: id })),
+    },
+    question: {
+      find: (target, id) => onTicket(target, ticket => tracker.findQuestion(ticket, id)),
+      post: (target, { id, effectId, body }) =>
+        onTicket(target, ticket => tracker.postComment(ticket, { kind: 'question', questionId: id, body }, { effectId, questionId: id })),
+    },
+    notice,
+    refusal: notice,
+    reply: {
+      find: (target, id) => onTicket(target, ticket => tracker.findReply?.(ticket, id)),
+      post: (target, { id, effectId, body }) =>
+        onTicket(target, ticket => tracker.postComment(ticket, { kind: 'reply', replyId: id, body }, { effectId, replyId: id })),
+    },
+    report: {
+      find: (target, id) => tracker.findReport?.(reportTarget(target), id),
+      post: (target, { id, effectId, body }) => tracker.postReport?.(reportTarget(target), { reportId: id, body }, { effectId, reportId: id }),
+    },
+  };
 }
 
 function readOf(search: QuestionSearch, body: string): ConversationRead {
@@ -61,16 +82,17 @@ function sentOf(result: CommentResult): ConversationSent {
 }
 
 export function githubConversation(tracker: GitHubTracker): ConversationAdapter {
+  const kinds = markedKinds(tracker);
   return {
     commentLimit: githubCommentLimit,
     format: 'markdown',
     async read(destination, comment) {
-      const search = destination.tracker === 'github' ? find(tracker, destination, comment) : null;
+      const search = destination.tracker === 'github' ? kinds[comment.kind]?.find(destination, comment.id) : undefined;
       if (!search) return { kind: 'incomplete', code: 'CONVERSATION_READ_NOT_COMPOSED' };
       return readOf(await search, comment.body);
     },
     async send(destination, comment) {
-      const sent = destination.tracker === 'github' ? post(tracker, destination, comment) : null;
+      const sent = destination.tracker === 'github' ? kinds[comment.kind]?.post(destination, comment) : undefined;
       if (!sent) return { kind: 'failed', code: 'CONVERSATION_SEND_NOT_COMPOSED' };
       return sentOf(await sent);
     },
