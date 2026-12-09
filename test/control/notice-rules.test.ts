@@ -486,3 +486,33 @@ test("a Notice told on the pull request goes to the Work's own pull request conv
   assert.deepEqual(noticeDestination(destinationWork({ pullRequest: destinationPull }), {}), destinationTicket);
   assert.equal(noticeDestination(destinationWork({ ticket: jira, pullRequest: destinationPull }), {}), null, "a Jira Card's Notice is the Jira desk's");
 });
+
+test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once per Base, that the Factory resolves it after the Base merge; also for a Jira Card', () => {
+  const trunkConflict = { code: 'STACK_TRUNK_CONFLICT' as const, baseHead: 'd'.repeat(40), head: 'e'.repeat(40), since: at, nextStep: '' };
+  const stack = { base: 'w-base', ticket: '#1', basePullRequest: 7, trunkConflict };
+  const [notice, ...rest] = noticesDue(work({ stack }));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    [notice!.key, notice!.code, notice!.owner, notice!.onPullRequest],
+    ['STACK_TRUNK_CONFLICT:w-base', 'STACK_TRUNK_CONFLICT', 'developer', true],
+  );
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'GitHub shows this pull request as conflicting, but the conflict is only with the trunk: the pull request already contains the head of ' +
+        'its Base, pull request #7 (#1), and GitHub computes the conflict of a stacked pull request against the trunk.',
+      '',
+      'Nobody needs to resolve it by hand: the Software Factory resolves it after pull request #7 is merged. Meanwhile this pull request can be ' +
+        'reviewed; GitHub keeps it from being merged while the conflict lasts.',
+    ].join('\n'),
+  );
+  // Told once while it is stacked on that Base, whatever its heads; nothing without the state.
+  assert.deepEqual(noticesDue(work({ stack: { ...stack, trunkConflict: { ...trunkConflict, head: 'f'.repeat(40) } }, told: [notice!.key] })), []);
+  assert.deepEqual(noticesDue(work({ stack: { ...stack, trunkConflict: null } })), []);
+  assert.deepEqual(noticesDue(work({ result: 'closed-unmerged', stack })), []);
+  // A Jira Work is told on the same GitHub pull request, with the same text.
+  const jira = { ticket: { tracker: 'jira' as const }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never };
+  assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
+});
