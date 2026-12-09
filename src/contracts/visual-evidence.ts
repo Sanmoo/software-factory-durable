@@ -1,3 +1,4 @@
+import { factoryCommitIdentity } from './commit-identity.js';
 import { workIdPattern } from './work-id.js';
 /**
  * Visual evidence (ADR 0021): the Builder of a publication activation publishes the files it left in `/artifacts/evidence/` as ONE orphan
@@ -35,6 +36,9 @@ export const visualEvidenceName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const program = String.raw`
 import json, os, re, stat, subprocess, sys
 directory, checkout, remote, ref = sys.argv[1:5]
+identity = ${JSON.stringify(factoryCommitIdentity)}
+# The commit never depends on a Git identity configured in the guest.
+os.environ.update({"GIT_AUTHOR_NAME": identity["name"], "GIT_AUTHOR_EMAIL": identity["email"], "GIT_COMMITTER_NAME": identity["name"], "GIT_COMMITTER_EMAIL": identity["email"]})
 def git(*args, data=None):
     run = subprocess.run(["git", "-C", checkout, *args], input=data, capture_output=True)
     if run.returncode != 0:
