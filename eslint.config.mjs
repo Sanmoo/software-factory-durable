@@ -32,7 +32,7 @@ export default [
   { ignores: ['node_modules/**', 'dist/**', '.git/**', '.worktrees/**', '.claude/**', '.scratch/**', 'pi-sdk/**'] },
   // A suppression that no longer suppresses anything fails: its entry in scripts/test-runner/lint-tolerated.json is void.
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
-  // The ecosystem's rule set (adopted in S2 of ADOPTION-PLAN.md); the architecture rules below stay as they were.
+  // The ecosystem's rule set (adopted in S2 of docs/engineering-harness-adoption/plan.md); the architecture rules below stay as they were.
   ...tseslint.configs.recommended.map(config => ({ ...config, files: ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'] })),
   {
     files: ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],

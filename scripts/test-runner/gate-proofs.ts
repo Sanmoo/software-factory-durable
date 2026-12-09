@@ -1,7 +1,7 @@
 // Gate Proofs: for each quality gate, one deliberate violation in a disposable copy, the Entry Point of the gate's tier run
 // over it, and the red result attributed by scripts/test-runner/proof-attribution.ts. Kept out of both Entry Points; run it with
 // the pinned Node: `node scripts/test-runner/gate-proofs.ts [gate id...] [--evidence <file>]`. The evidence it writes is
-// run output, not committed; GATE-PROOFS.md records each proof's row.
+// run output, not committed; docs/gate-proofs.md records each proof's row.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

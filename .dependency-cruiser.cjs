@@ -104,7 +104,7 @@ module.exports = {
       // The Daytona SDK is reached only by the Daytona adapter, loaded on demand.
       ['daytona', '^src/sandbox/daytona/', '(^|/)@daytona/sdk(/|$)'],
       // Ownership of an SDK binds production code (src/); tests and fixtures may load the real SDK they exercise
-      // (maintainer decision, ADOPTION-PLAN.md S1, declared with the exclusion fix that first made these package targets visible).
+      // (maintainer decision, docs/engineering-harness-adoption/plan.md S1, declared with the exclusion fix that first made these package targets visible).
     ].map(([sdk, owner, dependency]) => ({ name: `sdk:${sdk}-owner`, severity: 'error', from: { path: '^src/', pathNot: owner }, to: { path: dependency } })),
     { name: 'no-cycles', severity: 'error', from: {}, to: { circular: true } },
     ...zones.map(zone => ({

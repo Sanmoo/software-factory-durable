@@ -1,5 +1,5 @@
 {
-  "$comment": "Tolerance policy of the Static metrics quality gate: one entry per function of src/ above complexity 10 at adoption, identified by file and function (the chain of named declarations that contain it; anonymous functions by kind and ordinal in their container), at the recorded value. Changed only by a reviewed change approved as ADOPTION-PLAN.md: a function that lowers its complexity lowers or removes its entry in the same change; a run never rewrites the policy. Duplication and cycles tolerate nothing. Read by scripts/test-runner/static-metrics.ts.",
+  "$comment": "Tolerance policy of the Static metrics quality gate: one entry per function of src/ above complexity 10 at adoption, identified by file and function (the chain of named declarations that contain it; anonymous functions by kind and ordinal in their container), at the recorded value. Changed only by a reviewed change approved as docs/engineering-harness-adoption/plan.md: a function that lowers its complexity lowers or removes its entry in the same change; a run never rewrites the policy. Duplication and cycles tolerate nothing. Read by scripts/test-runner/static-metrics.ts.",
   "schemaVersion": 1,
   "complexity": [
     {

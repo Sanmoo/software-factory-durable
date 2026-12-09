@@ -1,6 +1,6 @@
 # Estratégia de testes
 
-Decisão do operador no ticket 36 (`.scratch/software-factory-mvp/issues/36-tiered-parallel-test-runner.md`), reconciliada com a adoção do engineering harness ([ADOPTION-PLAN.md](../../ADOPTION-PLAN.md)).
+Decisão do operador no ticket 36 (`.scratch/software-factory-mvp/issues/36-tiered-parallel-test-runner.md`), reconciliada com a adoção do engineering harness ([plano da adoção](../engineering-harness-adoption/plan.md)). A prova de cada quality gate adotado fica registrada em [docs/gate-proofs.md](../gate-proofs.md): quem adota ou prova de novo um quality gate acrescenta ali a linha da prova.
 
 ## Intenção
 

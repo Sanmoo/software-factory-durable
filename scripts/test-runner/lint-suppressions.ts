@@ -1,5 +1,5 @@
 // Lint suppressions as tolerated findings: every ESLint directive in the code that turns a rule off is a finding the Lint quality
-// gate hides, so it must match one entry of scripts/test-runner/lint-tolerated.json (approved in ADOPTION-PLAN.md). A directive
+// gate hides, so it must match one entry of scripts/test-runner/lint-tolerated.json (approved in docs/engineering-harness-adoption/plan.md). A directive
 // with no entry fails, an entry with no directive is stale and fails, and two directives never share one entry. Pure: the caller
 // reads the files. Only real comments count (from the TypeScript parser), never text inside strings or templates.
 import ts from 'typescript';

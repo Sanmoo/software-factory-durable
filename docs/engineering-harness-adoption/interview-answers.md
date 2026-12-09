@@ -21,4 +21,4 @@ Confirmadas pelo mantenedor na entrevista de adoção de 2026-11-21/22 (acceptan
 8h. Orçamento: validação por mudança ≤ 15 min; integral às 03:30 sobre `main`, ≤ 2 h; o `TMPDIR` curto é pré-requisito documentado.
 8i. Mutation: pendente, com a decisão de runner, cadência ou escopo em aberto.
 8j. Avoided terms: Work → job; Slot → seat; Repair → hotfix ("lane" fica de fora).
-9. Plano aprovado pelo mantenedor em 2026-11-22, como registrado em `ADOPTION-PLAN.md`.
+9. Plano aprovado pelo mantenedor em 2026-11-22, como registrado em [plan.md](plan.md).
