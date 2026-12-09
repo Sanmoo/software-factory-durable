@@ -50,6 +50,7 @@ test('check verifies every compatibility point read-only; apply refuses a requir
       'upgrade:stop',
       'upgrade:triage',
       'upgrade:slots',
+      'upgrade:jira-comments',
       'upgrade:protocol',
       'upgrade:profiles',
     ],
