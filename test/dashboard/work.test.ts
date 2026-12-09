@@ -232,6 +232,18 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
   assert.match(jira.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre PAG-6<\/b>/, 'a Card Base is named by its key');
 });
 
+test('a pending Work that did not stack says why in the Dependency dimension, beside its pending Dependency', async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const waiting = (notStacked: object) => ({
+    ...work,
+    work: { ...work.work, dependencies: { latest: { conclusion: 'pending', notStacked }, lastComplete: null } },
+  });
+  const unobserved = await rendered('/works/w-1', { show: waiting({ code: 'STACKS_UNOBSERVED', readCode: 'GITHUB_RATE_LIMITED' }) });
+  assert.match(unobserved.text, /<dt>Dependência<\/dt>\s*<dd><b>pending · não empilhou: STACKS_UNOBSERVED \(GITHUB_RATE_LIMITED\)<\/b>/);
+  const notReady = await rendered('/works/w-1', { show: waiting({ code: 'BASE_NOT_READY' }) });
+  assert.match(notReady.text, /<dt>Dependência<\/dt>\s*<dd><b>pending · não empilhou: BASE_NOT_READY<\/b>/);
+});
+
 test("a Work of a repository that does not require base protection says its base branch was not verified by the Operator's decision", async () => {
   const work = show as Extract<ShowView, { kind: 'work' }>;
   const unverifiedBaseBranch = { code: 'BASE_PROTECTION_NOT_REQUIRED' as const, branch: 'main', message: 'The base branch is not verified.' };

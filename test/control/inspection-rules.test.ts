@@ -1640,6 +1640,13 @@ test('a listed Work that outgrew its page is compacted, or, when even that does 
     },
   );
   assert.deepEqual(boundedListWork(listed({}), () => false).dependencies, { latest: null });
+  const notStacked = { code: 'STACKS_UNOBSERVED', readCode: 'GITHUB_RATE_LIMITED' };
+  const waiting = listed({ dependencies: { latest: { conclusion: 'pending', notStacked, evaluationId: 'ev' } as never, lastComplete: null } });
+  assert.deepEqual(
+    boundedListWork(waiting, () => false).dependencies,
+    { latest: { conclusion: 'pending', notStacked } },
+    'the summary keeps why the Work did not stack',
+  );
 });
 
 test('boot consumption sums only measured boots; a running, unknown or unreported boot makes it a lower bound, never zero', () => {

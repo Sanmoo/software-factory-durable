@@ -28,6 +28,14 @@ function waiting(work: ListWorkSummary, phase: Phase): string | null {
 /** The Base the Work started over, by its label. */
 const startedOver = (work: ListWorkSummary) => work.dependencies.latest?.stackedOn?.label ?? null;
 
+/** Where a pending Work stands on a stack: over its Base, or why it did not stack (with the code of the read of native stacks, if any). */
+function stackPlace(work: ListWorkSummary, base: string | null): string | null {
+  if (base) return `empilhado sobre ${base}`;
+  const reason = work.dependencies.latest?.notStacked;
+  if (!reason) return null;
+  return `pending · não empilhou: ${reason.readCode ? `${reason.code} (${reason.readCode})` : reason.code}`;
+}
+
 const trunkConflict = (nextStep: string, base: string | null): Dimension => ({
   name: 'Dependência',
   value: `empilhado sobre ${base ?? 'a Base'} · STACK_TRUNK_CONFLICT`,
@@ -40,7 +48,8 @@ function dependency(work: ListWorkSummary): Dimension {
   // The Base registered on the stack (the Work right below, maybe not the Dependency), else the one it started over.
   const base = work.stack?.ticket ?? startedOver(work);
   if (work.stack?.trunkConflict) return trunkConflict(work.stack.trunkConflict.nextStep, base);
-  if (conclusion === 'pending' && base) return { name: 'Dependência', value: `empilhado sobre ${base}`, neutral: false, note: null };
+  const stacking = conclusion === 'pending' ? stackPlace(work, base) : null;
+  if (stacking) return { name: 'Dependência', value: stacking, neutral: false, note: null };
   return { name: 'Dependência', value: conclusion ?? 'não avaliada', neutral: conclusion !== 'pending' && conclusion !== 'inconclusive', note: null };
 }
 

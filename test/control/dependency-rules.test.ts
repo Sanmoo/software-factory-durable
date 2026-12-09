@@ -417,20 +417,30 @@ test('a Work stacks on its pending direct Dependency when it is an own Work of t
   assert.equal(startable({ conclusion: 'inconclusive', stackedOn: base!, reasons: [] }), false);
 });
 
-test('a Work waits for the merge when its Dependencies do not allow stacking', () => {
+/** Why the rule did not stack the Work, if it says so. */
+const refusal = (overrides: Partial<Parameters<typeof stackBase>[0]> = {}) => {
+  const place = placing(overrides);
+  return place && 'notStacked' in place ? place.notStacked.code : null;
+};
+
+test('a Work waits for the merge when its Dependencies do not allow stacking, and the rule says why', () => {
   const two = evaluate(observe([dependency(299), dependency(298)]), { [key(299)]: own('w-299'), [key(298)]: own('w-298') });
   const external = evaluate(observe([dependency(299)]));
-  for (const [label, overrides] of [
-    ['two pending Dependencies, each in its own pile', { result: two, bases: { 'w-299': ready, 'w-298': ready } }],
-    ['two pending Dependencies, one of them out of the pile', { result: two, bases: { 'w-299': { ...ready, below: 'w-297' }, 'w-298': ready } }],
-    ['an external Dependency (an issue whose pull request a person opened included)', { result: external }],
-    ['an own Dependency of another repository', { bases: { 'w-299': { ...ready, repositoryId: 4 } } }],
-    ['a Base without its own pull request', { bases: { 'w-299': { ...ready, pullRequest: null } } }],
-    ['a Base not ready for human review', { bases: { 'w-299': { ...ready, ready: false } } }],
-    ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }],
-    ['a Base whose record is missing', { bases: {} }],
-    ['a satisfied evaluation', { result: evaluate(observe([])) }],
-    ['an inconclusive evaluation', { result: evaluate(observe([dependency(299)], [problem('read')]), { [key(299)]: own('w-299') }) }],
+  for (const [label, overrides, code] of [
+    ['two pending Dependencies, each in its own pile', { result: two, bases: { 'w-299': ready, 'w-298': ready } }, 'NOT_ONE_PILE'],
+    [
+      'two pending Dependencies, one of them out of the pile',
+      { result: two, bases: { 'w-299': { ...ready, below: 'w-297' }, 'w-298': ready } },
+      'NOT_ONE_PILE',
+    ],
+    ['an external Dependency (an issue whose pull request a person opened included)', { result: external }, 'DEPENDENCY_NOT_LINKED'],
+    ['an own Dependency of another repository', { bases: { 'w-299': { ...ready, repositoryId: 4 } } }, 'BASE_OTHER_REPOSITORY'],
+    ['a Base without its own pull request', { bases: { 'w-299': { ...ready, pullRequest: null } } }, 'BASE_NOT_PUBLISHED'],
+    ['a Base not ready for human review', { bases: { 'w-299': { ...ready, ready: false } } }, 'BASE_NOT_READY'],
+    ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }, 'BASE_NOT_OPEN'],
+    ['a Base whose record is missing', { bases: {} }, 'BASE_NOT_OPEN'],
+    ['a satisfied evaluation', { result: evaluate(observe([])) }, null],
+    ['an inconclusive evaluation', { result: evaluate(observe([dependency(299)], [problem('read')]), { [key(299)]: own('w-299') }) }, null],
     [
       'an own Dependency over an external one of the same pile, even an external one that names a Work',
       {
@@ -443,9 +453,23 @@ test('a Work waits for the merge when its Dependencies do not allow stacking', (
         },
         bases: { 'w-299': { ...ready, below: 'w-298' }, 'w-298': ready },
       },
+      'DEPENDENCY_NOT_LINKED',
     ],
-  ] as const)
+  ] as const) {
     assert.equal(stacking(overrides), null, label);
+    assert.equal(refusal(overrides), code, label);
+  }
+});
+
+test('when several conditions fail, the reason is the first one in the order the rule decides', () => {
+  const external = evaluate(observe([dependency(299), dependency(5)]), { [key(299)]: own('w-299') });
+  for (const [label, overrides, code] of [
+    ['an external Dependency beside a Base not open', { result: external, bases: { 'w-299': { ...ready, open: false } } }, 'DEPENDENCY_NOT_LINKED'],
+    ['a Base not open, of another repository', { bases: { 'w-299': { ...ready, open: false, repositoryId: 4 } } }, 'BASE_NOT_OPEN'],
+    ['a Base not published, of another repository', { bases: { 'w-299': { ...ready, pullRequest: null, repositoryId: 4 } } }, 'BASE_NOT_PUBLISHED'],
+    ['a Base of another repository, not ready', { bases: { 'w-299': { ...ready, repositoryId: 4, ready: false } } }, 'BASE_OTHER_REPOSITORY'],
+  ] as const)
+    assert.equal(refusal(overrides), code, label);
 });
 
 test('a satisfied Dependency does not keep a Work from stacking on its pending one, whatever its tracker', () => {
@@ -496,6 +520,7 @@ test('with several pending Dependencies in the same pile, a Work stacks over the
   const bases = { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } };
   assert.equal(stacking({ result, bases })?.pullRequest, 310, 'over the highest, though the lower one is not ready');
   assert.equal(stacking({ result, bases: { ...bases, 'w-299': { ...bases['w-299'], ready: false } } }), null, 'the highest not ready: it waits');
+  assert.equal(refusal({ result, bases: { ...bases, 'w-299': { ...bases['w-299'], ready: false } } }), 'BASE_NOT_READY');
   const between = { ...bases, 'w-299': { ...ready, below: 'w-300' }, 'w-300': { ...ready, below: 'w-298' } };
   assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
 });
@@ -584,8 +609,10 @@ test('a Work that did not start stacked over the delivered Base waits for its Do
     ],
     ['a satisfied evaluation', { result: evaluate(observe([])) }],
     ['an inconclusive evaluation', { result: evaluate(observe([dependency(299)], [problem('read')]), { [key(299)]: own('w-299') }) }],
-  ] as const)
-    assert.equal(releasing(overrides), null, label);
+  ] as const) {
+    const place = releasing(overrides);
+    assert.equal(place && 'released' in place ? place : null, null, label);
+  }
   const waiting = evaluate(observe([dependency(299)]), { [key(299)]: own('w-299') });
   assert.deepEqual(
     dependencyImpediments(waiting, 'now').map(item => item.code),

@@ -81,9 +81,9 @@ async function withReadyCard(
   const first = await h.byKey();
   const waiting = first['PAG-2']!.dependencies.latest!;
   assert.deepEqual(
-    [waiting.conclusion, waiting.reasons.map(reason => reason.code), waiting.stackedOn],
-    ['pending', ['OWN_TICKET_NOT_DONE'], undefined],
-    'a Card blocked by a Card without a ready pull request is admitted and waits',
+    [waiting.conclusion, waiting.reasons.map(reason => reason.code), waiting.stackedOn, waiting.notStacked],
+    ['pending', ['OWN_TICKET_NOT_DONE'], undefined, configured.stackedPullRequests ? { code: 'BASE_NOT_PUBLISHED' } : undefined],
+    'a Card blocked by a Card without a ready pull request is admitted and waits, and with stacking on it says why it did not stack',
   );
   const base = first['PAG-1']!.work_id;
   await h.stop();

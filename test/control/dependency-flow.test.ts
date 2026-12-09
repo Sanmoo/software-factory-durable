@@ -370,23 +370,31 @@ async function withReadyBase(t: { after(fn: () => Promise<void>): void }, remote
   const h = await harness(t, remote, configured);
   await (await h.start()).time.sleeping();
   const base = (await h.byNumber())[2]!.work_id;
+  const unpublished = (await h.byNumber())[1]!.dependencies.latest!.notStacked;
   await h.stop();
   const opened = await openStore(h.storagePath);
   await seedReady(opened.session, base);
   await opened.close();
   await (await h.start()).time.sleeping();
+  const notReady = (await h.byNumber())[1]!.dependencies.latest!.notStacked;
   for (let round = 0; round < 5 && (await h.byNumber())[2]!.readiness?.flag.observed !== 'ready'; round++) await h.cycle();
   assert.equal((await h.byNumber())[2]!.readiness?.flag.observed, 'ready', 'the Base is ready for human review');
   await h.cycle();
-  return { h, base };
+  return { h, base, before: { unpublished, notReady } };
 }
 
 test('with stackedPullRequests on, a Work whose only pending Dependency is an own Work ready for human review stacks over its pull request', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)] };
-  const { h, base } = await withReadyBase(t, remote, { ...scope, stackedPullRequests: true });
+  const { h, base, before } = await withReadyBase(t, remote, { ...scope, stackedPullRequests: true });
+  assert.deepEqual(
+    before,
+    { unpublished: { code: 'BASE_NOT_PUBLISHED' }, notReady: { code: 'BASE_NOT_READY' } },
+    'before it stacks, each evaluation says why it did not',
+  );
   const work = (await h.byNumber())[1]!;
   const latest = work.dependencies.latest!;
   assert.equal(latest.conclusion, 'pending', 'stacking never satisfies the Dependency');
+  assert.equal(latest.notStacked, undefined, 'a stacked Work has nothing to explain');
   assert.deepEqual(latest.stackedOn, { work_id: base, label: '#2', url: remoteIssue(2).ref.url, pullRequest: 7, branch: 'factory/3-abcdef12' });
   assert.deepEqual([work.impediments, work.dispatch.reasons], [[], ['EXECUTION_NOT_ENABLED']]);
   assert.equal((await h.list()).selection.next, work.work_id);
@@ -398,18 +406,27 @@ test('with stackedPullRequests on, a Work whose only pending Dependency is an ow
 });
 
 test('without native stacks in the repository, or with stackedPullRequests off, the Work waits for the merge of its ready Base', async t => {
-  for (const [label, remote, configured] of [
-    ['stacks API 404', { stacks: { [scope.repository]: 'unsupported' } }, { ...scope, stackedPullRequests: true }],
-    ['option off', {}, scope],
+  for (const [label, remote, configured, notStacked] of [
+    ['stacks API 404', { stacks: { [scope.repository]: 'unsupported' } }, { ...scope, stackedPullRequests: true }, { code: 'STACKS_UNSUPPORTED' }],
+    // #664: an own Base, published and ready, while the read of the stacks API is not observed.
+    [
+      'stacks API rate limited',
+      { stacks: { [scope.repository]: { code: 'GITHUB_RATE_LIMITED' } } },
+      { ...scope, stackedPullRequests: true },
+      { code: 'STACKS_UNOBSERVED', readCode: 'GITHUB_RATE_LIMITED' },
+    ],
+    ['option off', {}, scope, undefined],
   ] as const) {
-    const { h } = await withReadyBase(t, { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)], ...remote }, configured);
+    const { h, before } = await withReadyBase(t, { pulls: {}, issues: [remoteIssue(1, { blockedBy: [2] }), remoteIssue(2)], ...remote }, configured);
     const work = (await h.byNumber())[1]!;
     assert.equal(work.dependencies.latest!.stackedOn, undefined, label);
+    assert.deepEqual(work.dependencies.latest!.notStacked, notStacked, label);
     assert.deepEqual(
       work.impediments.map(item => item.code),
       ['DEPENDENCY_PENDING'],
       label,
     );
+    if (!notStacked) assert.deepEqual(before, { unpublished: undefined, notReady: undefined }, 'with the option off, never a reason');
     await h.stop();
   }
 });

@@ -19,6 +19,7 @@ import type {
   HistoryEntryView,
   InspectionFilter,
   InspectionRole,
+  DependencyEvaluation,
   ListWorkSummary,
   ObservationView,
   PageView,
@@ -862,6 +863,12 @@ export function boundedListWork<T extends WorkView & { phase: ChainView['phase']
   return fits(compact) ? compact : { ...listSummary(work), phase: work.phase, heldExecution: work.heldExecution };
 }
 
+/** What the compact listing keeps of the latest Dependency evaluation: its conclusion and where the Work stands on a stack, or why not. */
+const latestSummary = ({ conclusion, stackedOn, notStacked }: DependencyEvaluation): ListWorkSummary['dependencies']['latest'] => ({
+  conclusion,
+  ...(stackedOn ? { stackedOn } : {}),
+  ...(notStacked ? { notStacked } : {}),
+});
 /** A Work's bounded `list` form; nothing that grows with its history, Questions or rounds (that stays in `show`/`history`). */
 function listSummary(work: WorkView): ListWorkSummary {
   const { execution, dependencies, readiness, stack, bootDeferral } = work;
@@ -880,9 +887,7 @@ function listSummary(work: WorkView): ListWorkSummary {
     impediments: work.impediments.map(({ code, nextStep }) => ({ code, nextStep })),
     execution: execution ? { executionId: execution.executionId, state: execution.state, dispatch: { phase: execution.dispatch.phase } } : null,
     dependencies: {
-      latest: dependencies.latest
-        ? { conclusion: dependencies.latest.conclusion, ...(dependencies.latest.stackedOn ? { stackedOn: dependencies.latest.stackedOn } : {}) }
-        : null,
+      latest: dependencies.latest ? latestSummary(dependencies.latest) : null,
     },
     ...(readiness ? { readiness: { internal: readiness.internal, flag: { observed: readiness.flag.observed } } } : {}),
     ...(stack

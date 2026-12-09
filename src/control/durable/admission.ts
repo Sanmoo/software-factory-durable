@@ -517,20 +517,22 @@ const stackedStarts = (work: WorkRecord): string[] => startedOver(work).filter(b
 /** Whether the Work's last Execution started over another branch than the trunk: it started stacked. */
 const startedStacked = (work: WorkRecord): boolean => (startedOver(work).at(-1) ?? null) !== null;
 
+/** What the read of GitHub's native stacks in the repository observed (none: nothing could read it). */
+export type StackSupport = { kind: 'supported' } | { kind: 'unsupported' } | { kind: 'unavailable'; code: string } | undefined;
 /**
- * The Base a Work may start stacked over now, or the delivered Base that released it, or null (the pure `stackBase` over the Work records),
- * in a repository with `stackedPullRequests` on. Before the Work's first start stacked, GitHub must offer native stacks in the repository
- * (`supported`, read only then): without them the Work waits for the merge.
+ * The Base a Work may start stacked over now, the delivered Base that released it, or why it did not stack (the pure `stackBase` over the
+ * Work records), in a repository with `stackedPullRequests` on; null when nothing is pending. Before the Work's first start stacked, GitHub
+ * must offer native stacks in the repository (`support`, read only then): without them the Work waits for the merge.
  */
 export async function stackBaseFor(
   session: Session,
   work_id: string,
   result: StackDependencies,
-  supported: () => Promise<boolean>,
+  support: () => Promise<StackSupport>,
 ): Promise<StackPlace | null> {
   const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
   if (!work) return null;
-  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: stackedStarts(work) }, result, supported);
+  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: stackedStarts(work) }, result, support);
 }
 /** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
 async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
@@ -545,13 +547,17 @@ async function stackOver(
   session: Session,
   target: { repositoryId: number; started: boolean; startedOver: readonly string[] },
   result: StackDependencies,
-  supported: () => Promise<boolean>,
+  support: () => Promise<StackSupport>,
 ): Promise<StackPlace | null> {
   if (result.conclusion !== 'pending') return null;
   const blockers = await withOwnWorks(session, result.blockers);
   const found = stackBase({ result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) });
-  // A release follows a start stacked: native stacks were read before it.
-  return found && ('released' in found || target.started || (await supported())) ? found : null;
+  // Native stacks are read only for a first start stacked: a release follows a start stacked, read before it.
+  if (!found || !('stackedOn' in found) || target.started) return found;
+  const read = await support();
+  if (read?.kind === 'supported') return found;
+  if (read?.kind === 'unsupported') return { notStacked: { code: 'STACKS_UNSUPPORTED' } };
+  return { notStacked: { code: 'STACKS_UNOBSERVED', ...(read ? { readCode: read.code } : {}) } };
 }
 
 /** The last complete evaluation after `evaluation`: itself when complete and conclusive, otherwise the previous one. */

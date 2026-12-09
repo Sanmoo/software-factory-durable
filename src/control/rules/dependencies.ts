@@ -60,6 +60,8 @@ export type DependencyConclusion = {
   stackedOn?: StackBase;
   /** Set when the delivery of the Base the Work started stacked over released it: the Dependencies of its pile stay pending. */
   released?: StackRelease;
+  /** Why a pending Work of a repository with `stackedPullRequests` on did not stack (a diagnostic, never an Impediment). */
+  notStacked?: NotStacked;
 };
 /** The Base a Stacked Work starts over: how its Ticket is named (`#12`, `PAG-1`), its URL and the branch of its open pull request. */
 export type StackBase = { work_id: string; label: string; url: string; pullRequest: number; branch: string };
@@ -68,8 +70,27 @@ export type StackBase = { work_id: string; label: string; url: string; pullReque
  * that hold the Work no longer: they stay pending, without satisfying anything.
  */
 export type StackRelease = { work_id: string; label: string; url: string; tickets: string[] };
-/** Where the stack rule places a Work: stacked over an open Base, or released by the delivery of the Base it started over. */
-export type StackPlace = { stackedOn: StackBase } | { released: StackRelease };
+/**
+ * Why a pending Work did not stack, the first condition that failed in the order the rule decides; `STACKS_UNSUPPORTED` and
+ * `STACKS_UNOBSERVED` come from the read of GitHub's native stacks, the latter with the code of that read (`readCode`) when it has one.
+ */
+export type NotStacked = {
+  code:
+    | 'DEPENDENCY_NOT_LINKED'
+    | 'NOT_ONE_PILE'
+    | 'BASE_NOT_OPEN'
+    | 'BASE_NOT_PUBLISHED'
+    | 'BASE_OTHER_REPOSITORY'
+    | 'BASE_NOT_READY'
+    | 'STACKS_UNSUPPORTED'
+    | 'STACKS_UNOBSERVED';
+  readCode?: string;
+};
+/**
+ * Where the stack rule places a pending Work: stacked over an open Base, released by the delivery of the Base it started over, or neither,
+ * and why.
+ */
+export type StackPlace = { stackedOn: StackBase } | { released: StackRelease } | { notStacked: NotStacked };
 /** What the stack rule reads of one Dependency, whatever its tracker; an own one not linked to its Work yet is found by its index key. */
 export type StackBlocker = Pick<BlockerView, 'ticket' | 'url' | 'label' | 'classification' | 'work_id' | 'satisfied'>;
 /** The Dependencies the stack rule judges: an evaluation's conclusion and its blockers. */
@@ -108,14 +129,22 @@ const pileOf = (bases: StackInput['bases'], work_id: string) => {
  * Where a Work (in a repository with `stackedPullRequests` on) stands on a stack. It may start over the open pull request of its Dependency:
  * every pending direct Dependency an own Work, all in the same pile, and the highest of them (which contains the others) of the same
  * destination with its own pull request open and ready for human review. Ready decides only the start: once the Work started stacked
- * (`started`), it stays stacked. A Work that started stacked over a Base now Delivered is released instead (`release`).
+ * (`started`), it stays stacked. A Work that started stacked over a Base now Delivered is released instead (`release`). Otherwise the
+ * pending Work is not stacked, with the first condition that failed; any other conclusion has no place (null).
  */
 export function stackBase(input: StackInput): StackPlace | null {
-  const pending = pendingOwn(input.result);
+  if (input.result.conclusion !== 'pending') return null;
+  const pending = input.result.blockers.filter(item => !item.satisfied);
+  // The delivery of a Base the Work started over releases it before any reason not to stack.
+  const refused = (code: NotStacked['code']): StackPlace => release(input) ?? { notStacked: { code } };
+  if (!pending.every(item => item.work_id && item.classification === 'own')) return refused('DEPENDENCY_NOT_LINKED');
   const blocker = pending.find(item => pending.every(other => pileOf(input.bases, item.work_id!).includes(other.work_id!)));
-  const base = blocker ? input.bases[blocker.work_id!] : undefined;
-  if (!blocker || !base?.open || !base.pullRequest || base.repositoryId !== input.repositoryId) return release(input);
-  if (!base.ready && !input.started) return null;
+  if (!blocker) return refused('NOT_ONE_PILE');
+  const base = input.bases[blocker.work_id!];
+  if (!base?.open) return refused('BASE_NOT_OPEN');
+  if (!base.pullRequest) return refused('BASE_NOT_PUBLISHED');
+  if (base.repositoryId !== input.repositoryId) return refused('BASE_OTHER_REPOSITORY');
+  if (!base.ready && !input.started) return { notStacked: { code: 'BASE_NOT_READY' } };
   return {
     stackedOn: {
       work_id: blocker.work_id!,
@@ -133,7 +162,6 @@ export function stackBase(input: StackInput): StackPlace | null {
  * never started over it waits for the Done (ADR 0020).
  */
 function release(input: StackInput): StackPlace | null {
-  if (input.result.conclusion !== 'pending') return null;
   const pending = input.result.blockers.filter(item => !item.satisfied && item.classification === 'own');
   const delivered = pending.find(item => {
     const base = input.bases[item.work_id!];
@@ -143,11 +171,6 @@ function release(input: StackInput): StackPlace | null {
   const pile = pileOf(input.bases, delivered.work_id!);
   const tickets = pending.flatMap(item => (item.ticket && pile.includes(item.work_id!) ? [item.ticket] : []));
   return { released: { work_id: delivered.work_id!, label: delivered.label, url: delivered.url, tickets } };
-}
-/** The pending Dependencies of a pending evaluation when every one is an own Work; otherwise none. */
-function pendingOwn(result: StackDependencies): StackBlocker[] {
-  const pending = result.conclusion === 'pending' ? result.blockers.filter(item => !item.satisfied) : [];
-  return pending.every(item => item.work_id && item.classification === 'own') ? pending : [];
 }
 /** The Work right below this one in its pile: the recorded Base once it went on a stack, else the Base it started over; null otherwise. */
 export const stackedBase = (work: {
