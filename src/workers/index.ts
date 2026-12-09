@@ -24,6 +24,7 @@ import type { Invocation } from './worker-start.js';
 import type { WorkerIpc } from './worker-process.js';
 import { handoffSummarySchema } from './handoff.js';
 import { hostPushPolicy } from './push-policy.js';
+export { pushDenied, type PushPolicy } from './push-policy.js';
 import { resolvedDeclarationsSchema } from './gates.js';
 import { opinionSchema } from './review.js';
 import { observeOpinionRecord, type OpinionObservation } from './opinion-observation.js';

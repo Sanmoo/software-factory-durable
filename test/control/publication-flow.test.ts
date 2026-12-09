@@ -9,7 +9,7 @@ import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type
 import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { app, executionDoubles, facts, leasedPublish, ownPull, publishOwn, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
-import { pushDenied, type PushPolicy } from '../../src/workers/push-policy.js';
+import { pushDenied, type PushPolicy } from '../../src/workers/index.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite, with ticket 13's REAL review rounds and end-of-Execution verification.
