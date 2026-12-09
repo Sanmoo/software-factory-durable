@@ -160,7 +160,7 @@ export async function guardedChange<T>(
   change: (work: WorkRecord, tx: Tx) => T | Promise<T>,
 ): Promise<T | 'stale'> {
   return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
+    const work = await loadWork(tx, work_id);
     if (!work || !(await predicate(work, tx))) return 'stale' as const;
     return change(work, tx);
   }, BACKGROUND_CONTEXT);

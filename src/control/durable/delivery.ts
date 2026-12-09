@@ -141,7 +141,7 @@ export async function recordMergeObservation(
   return recorded === 'stale' ? { kind: 'stale' } : recorded;
 }
 
-/** Ticket 30: a delivered Work, or a cancelled Work under an operator-confirmed explicit cleanup not yet swept. */
+/** A delivered Work, or a cancelled Work under an operator-confirmed explicit cleanup not yet swept. */
 const underCleanup = (work: WorkRecord) =>
   !!work.cleanup && (explicitCancelledCleanup(work) || (work.result === 'delivered' && work.delivery?.state === 'delivered'));
 const onDelivered = <T>(session: Session, work_id: string, change: (work: WorkRecord, cleanup: CleanupView) => T) =>
