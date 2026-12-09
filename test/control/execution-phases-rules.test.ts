@@ -200,6 +200,27 @@ test('an end the preservation gate or the boot swap already recorded settles the
   assert.throws(() => advance('stop', { kind: 'settled' }), refused);
 });
 
+test('what origin showed the preparation blocks the Execution before any boot', () => {
+  assert.deepEqual(advance('prepare', { kind: 'blocked', origin: { cause: 'base-absent', branch: 'feature', base: 'Base' } }), {
+    transition: 'block',
+    phase: 'prepare',
+    action: 'end-blocked',
+  });
+});
+
+test('an end the preparation already recorded settles the Execution before any boot', () => {
+  assert.deepEqual(advance('prepare', { kind: 'settled', observed: { outcome: 'origin-rewrite-requeued', reasons: ['ORIGIN_HISTORY_REWRITTEN'] } }), {
+    transition: 'settle',
+    phase: 'prepare',
+    action: 'end-settled',
+  });
+});
+
+test('an unexpected error holds the Execution from any phase, in the phase it happened in', () => {
+  for (const phase of ['prepare', 'start', 'revalidate', 'credential', 'activate', 'started', 'review', 'swap', 'publish', 'completed', 'stop'] as const)
+    assert.deepEqual(advance(phase, { kind: 'failed', code: 'BOOM', provenNonStart: false }), { transition: 'fail', phase, action: 'hold' });
+});
+
 test('a failure is held under the name of the phase it happened in', () => {
   assert.equal(phaseCode('prepare', 'SANDBOX_REFUSED'), 'PREPARE_SANDBOX_REFUSED');
   assert.equal(phaseCode('activate', 'UNEXPECTED_FAILURE'), 'ACTIVATE_UNEXPECTED_FAILURE');
