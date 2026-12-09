@@ -71,26 +71,24 @@ test('every refusal of a check carries its exact diagnostic, bounded to 400 char
 });
 
 test('a check reads `origin` only for a HEAD the guest claims published or an unpublished one, never its push activity, and a read that does not conclude confirms nothing', async () => {
-  for (const observation of [guest({ modified: 1 }), guest({ remote: { state: 'unavailable' } }), { status: 'unavailable' as const, code: 'X' }]) {
+  for (const observation of [guest({ remote: { state: 'unavailable' } }), { status: 'unavailable' as const, code: 'X' }]) {
     const { log, gate } = gateOver({ observations: [observation] });
-    assert.deepEqual((await gate.check()).origin, unread);
+    await gate.checkOnce('boot-end');
     assert.deepEqual(log.reads, [], 'what the guest itself refuses spends no read');
   }
   const unpublished = gateOver({ observations: [guest({ remote: { state: 'present', sha: other } })], origins: [tip(other)], activity: activityOf([]) });
-  const checked = await unpublished.gate.check();
-  assert.deepEqual([checked.origin, checked.activity], [tip(other), undefined]);
+  await unpublished.gate.checkOnce('boot-end');
   assert.deepEqual(unpublished.log.reads, [{ compareFrom: undefined, activity: false }]);
   const failed = gateOver({ observations: [guest()], origins: [unread] });
-  const { decision } = await failed.gate.check();
-  assert.equal(decision.outcome === 'refused' && decision.code, 'REMOTE_UNCONFIRMED');
-  // A check records and corrects nothing: it is the caller's to record.
-  assert.deepEqual([failed.log.checks, failed.log.launched, failed.log.stops, failed.log.waits], [[], [], 0, 0]);
-});
-
-test("what tells whose a tip is: the Work's recorded tips and confirmed commits, the Factory App and the push activity read", async () => {
-  const { gate } = gateOver({ observations: [guest()], facts: { human: [human], preserved: [wip] } });
-  const activity = activityOf([pushed(wip, app)]);
-  assert.deepEqual(await gate.tipFacts(activity), { human: [human], preserved: [wip], app, activity });
+  assert.deepEqual(await failed.gate.checkOnce('substitute-end'), {
+    outcome: 'checked',
+    refusal: { code: 'REMOTE_UNCONFIRMED', detail: `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (ORIGIN_NOT_READ)` },
+    saved: null,
+  });
+  // A single check is recorded and observed with no activity; nothing goes back to a Builder, and no wait or stop is the gate's own.
+  assert.deepEqual(codes(failed.log), ['REMOTE_UNCONFIRMED']);
+  assert.deepEqual(failed.log.events, [['preservation-refused', ['REMOTE_UNCONFIRMED']]]);
+  assert.deepEqual([failed.log.activities, failed.log.launched, failed.log.corrections, failed.log.stops, failed.log.waits], [[], [], [], 0, 0]);
 });
 
 test('an acceptance is recorded and observed, and nothing is returned to the Builder', async () => {
@@ -464,4 +462,186 @@ test('the instruction returned to the Builder is exactly this text, for every oc
   const { log, gate } = gateOver({ observations: [guest({ untracked: 1 }), guest()] });
   await gate.gate('question', returned());
   assert.match(log.launched[0]!.prompt, /no pull request is needed to publish work in progress; do not open one here/i);
+});
+
+// The single check, when no Builder session is left to correct a refusal: the Factory's checkpoint and the check after it.
+const saved = '3'.repeat(40);
+const pushedCheckpoint = (unkept?: string) => ({ status: 'pushed' as const, commit: saved, ...(unkept ? { unkept } : {}) });
+/** A workspace dirty on top of `on`, saved by a checkpoint that the check after it finds on origin. */
+const dirtyThenSaved = (dirty: object, world: object = {}) =>
+  gateOver({
+    observations: [guest(dirty), guest({ head: saved, remote: { state: 'present', sha: saved } })],
+    origins: [tip(saved)],
+    checkpoint: pushedCheckpoint(),
+    ...world,
+  });
+
+test('a single check that accepts records and observes the commit, saves nothing and makes no checkpoint', async () => {
+  const { log, gate } = gateOver({ observations: [guest()] });
+  assert.deepEqual(await gate.checkOnce('substitute-end'), { outcome: 'checked', refusal: null, saved: null });
+  assert.deepEqual(log.checks, [{ occasion: 'substitute-end', decision: { outcome: 'accepted', commit: head }, lease: null, discarded: [] }]);
+  assert.deepEqual([log.events, log.activities, log.checkpoints, log.checkpointRecords], [[['preservation-accepted', [head]]], [], [], []]);
+});
+
+test('each refusal of a workspace with uncommitted work leads to the checkpoint, and the check after it records the commit it saved as a checkpoint', async () => {
+  for (const [dirty, code] of [
+    [{ modified: 1 }, 'WORKSPACE_MODIFIED'],
+    [{ untracked: 2 }, 'WORKSPACE_UNTRACKED'],
+    [{ stashes: 1 }, 'STASH_PRESENT'],
+  ] as const) {
+    const { log, gate } = dirtyThenSaved(dirty);
+    assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved });
+    assert.deepEqual(codes(log), [code, saved]);
+    assert.deepEqual(log.checks[1], { occasion: 'boot-end', decision: { outcome: 'accepted', commit: saved }, lease: null, discarded: [], checkpoint: true });
+    assert.deepEqual(log.checkpointRecords, [pushedCheckpoint()]);
+    assert.deepEqual(log.events, [
+      ['preservation-refused', [code]],
+      ['preservation-checkpoint', [saved]],
+      ['preservation-accepted', [saved]],
+    ]);
+    assert.deepEqual(log.activities, []);
+  }
+});
+
+test('no other refusal has a workspace to save: it is the refusal left, with no checkpoint', async () => {
+  for (const observation of [
+    guest({ remote: { state: 'unavailable' } }),
+    guest({ remote: { state: 'present', sha: other } }),
+    { status: 'unavailable' as const, code: 'X' },
+  ]) {
+    const { log, gate } = gateOver({ observations: [observation], origins: [tip(other)] });
+    const checked = await gate.checkOnce('boot-end');
+    assert.equal(checked.outcome === 'checked' && checked.refusal?.code, codes(log)[0]);
+    assert.deepEqual([log.checkpoints, log.checkpointRecords, log.checks.length], [[], [], 1]);
+  }
+});
+
+test("the checkpoint of an unpublished HEAD is leased on the origin tip Control read when it is the Factory's own work in progress, never on a human tip", async () => {
+  const leaseOver = async (world: object) => {
+    const { log, gate } = dirtyThenSaved({ modified: 1, remote: { state: 'present', sha: wip } }, { origins: [tip(wip), tip(saved)], ...world });
+    await gate.checkOnce('boot-end');
+    return { request: log.checkpoints[0], reads: log.reads };
+  };
+  const confirmed = await leaseOver({ facts: { preserved: [wip] } });
+  assert.deepEqual(confirmed.request, { lease: wip, published: wip, grant: 'grant' });
+  assert.deepEqual(confirmed.reads[0], { compareFrom: undefined, activity: true }, 'the checkpoint reads the push activity with the origin tip');
+  assert.equal((await leaseOver({ activity: activityOf([pushed(wip, app)]) })).request!.lease, wip, 'the Factory App moved the branch to it');
+  assert.equal((await leaseOver({})).request!.lease, null, 'a tip nobody proves the Factory pushed is human');
+  assert.equal((await leaseOver({ facts: { human: [wip], preserved: [wip] } })).request!.lease, null, 'a recorded human tip, even one confirmed before');
+  // origin moved away from what the guest saw: the lease is on Control's read, and so is the scan.
+  assert.deepEqual((await leaseOver({ facts: { preserved: [other] }, origins: [tip(other), tip(saved)] })).request, {
+    lease: other,
+    published: other,
+    grant: 'grant',
+  });
+});
+
+test('the checkpoint of a published HEAD reads nothing and pushes without force; one Control could not read the tip for scans from what the guest saw', async () => {
+  const published = dirtyThenSaved({ modified: 1 }, { facts: { preserved: [head] } });
+  await published.gate.checkOnce('boot-end');
+  assert.deepEqual(published.log.checkpoints, [{ lease: null, published: head, grant: 'grant' }]);
+  assert.deepEqual(published.log.reads.length, 1, 'only the check after the checkpoint reads origin');
+  for (const [remote, origin, scanned] of [
+    [{ state: 'absent' }, { state: 'absent' }, null],
+    [{ state: 'unavailable' }, unread, null],
+    [{ state: 'absent' }, unread, null],
+  ] as const) {
+    const { log, gate } = dirtyThenSaved({ modified: 1, remote }, { origins: [origin, tip(saved)], facts: { preserved: [head] } });
+    await gate.checkOnce('boot-end');
+    assert.deepEqual(log.checkpoints, [{ lease: null, published: scanned, grant: 'grant' }]);
+    assert.equal(log.facts, 0, 'whose a tip is is asked only of a tip Control read');
+  }
+  const unavailable = dirtyThenSaved({ modified: 1, remote: { state: 'present', sha: wip } }, { origins: [unread, tip(saved)], facts: { preserved: [wip] } });
+  await unavailable.gate.checkOnce('boot-end');
+  assert.deepEqual(unavailable.log.checkpoints, [{ lease: null, published: wip, grant: 'grant' }]);
+});
+
+test('a checkpoint that left a stash entry out is saved and still a refusal: what it left out, under the stash reason', async () => {
+  const left = 'stash entry 0 does not apply on top of the checkpoint and was left out of it';
+  const { log, gate } = dirtyThenSaved({ stashes: 1, modified: 1 }, { checkpoint: pushedCheckpoint(left) });
+  assert.deepEqual(await gate.checkOnce('substitute-end'), { outcome: 'checked', refusal: { code: 'STASH_PRESENT', detail: left }, saved });
+  assert.equal(log.checks[1]!.checkpoint, true);
+});
+
+test('a checkpoint that was refused or not made is a refusal that keeps the gate code and says why, and nothing is checked again', async () => {
+  const refusalOf = async (world: object) => {
+    const { log, gate } = gateOver({ observations: [guest({ modified: 2 })], ...world });
+    const checked = await gate.checkOnce('boot-end');
+    assert.deepEqual([log.checks.length, log.checkpointRecords.length], [1, 1]);
+    assert.equal(log.events[1]![0], 'preservation-checkpoint');
+    return { checked, log };
+  };
+  const modified = '2 tracked path(s) with uncommitted changes';
+  const refused = await refusalOf({ checkpoint: { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret: config.txt' } });
+  assert.deepEqual(refused.checked, {
+    outcome: 'checked',
+    refusal: {
+      code: 'WORKSPACE_MODIFIED',
+      detail: `${modified}; the Factory's checkpoint of it was refused (SECRET_FOUND): 1 file(s) with a possible secret: config.txt`,
+    },
+    saved: null,
+  });
+  assert.deepEqual(refused.log.events[1], ['preservation-checkpoint', ['SECRET_FOUND']]);
+  const failed = await refusalOf({ checkpoint: { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_FAILED' } });
+  assert.deepEqual(failed.checked, {
+    outcome: 'checked',
+    refusal: { code: 'WORKSPACE_MODIFIED', detail: `${modified}; the Factory's checkpoint of it was not made (CHECKPOINT_CHANNEL_FAILED)` },
+    saved: null,
+  });
+  // Without the Builder's grant in force there is nothing to push it with.
+  const withdrawn = await refusalOf({ grant: null });
+  assert.deepEqual(withdrawn.log.checkpoints, []);
+  assert.deepEqual(withdrawn.log.checkpointRecords, [{ status: 'unavailable', code: 'CREDENTIALS_WITHDRAWN' }]);
+  assert.equal(
+    withdrawn.checked.outcome === 'checked' && withdrawn.checked.refusal?.detail,
+    `${modified}; the Factory's checkpoint of it was not made (CREDENTIALS_WITHDRAWN)`,
+  );
+});
+
+test('the check after a checkpoint that does not find it on origin is the refusal left, and saves nothing', async () => {
+  const refused = dirtyThenSaved({ modified: 1 }, { origins: [tip(head)] });
+  const checked = await refused.gate.checkOnce('boot-end');
+  assert.equal(checked.outcome === 'checked' && checked.refusal?.code, 'REMOTE_UNCONFIRMED');
+  assert.equal(checked.outcome === 'checked' && checked.saved, null);
+  assert.equal(refused.log.checks[1]!.checkpoint, false);
+  // An acceptance of another commit is no acceptance of the checkpoint, though nothing is left refused.
+  const elsewhere = gateOver({ observations: [guest({ modified: 1 }), guest()], checkpoint: pushedCheckpoint() });
+  assert.deepEqual(await elsewhere.gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved });
+  assert.equal(elsewhere.log.checks[1]!.checkpoint, false);
+});
+
+test('the records of the checkpoint and of the check after it failing lose nothing the single check found', async () => {
+  const { log, gate } = dirtyThenSaved({ modified: 1 }, { failedRecords: true });
+  assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved });
+  assert.deepEqual(log.events.at(-1), ['preservation-accepted', [saved]]);
+});
+
+test('a single check the Execution no longer takes is stale: nothing is observed and no checkpoint is made', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ modified: 1 })], staleCheck: 1, checkpoint: pushedCheckpoint() });
+  assert.deepEqual(await gate.checkOnce('substitute-end'), { outcome: 'stale' });
+  assert.deepEqual([log.events, log.checkpoints, log.checkpointRecords], [[], [], []]);
+});
+
+test('a clean workspace at the very commit the boot cloned holds nothing but its clone: nothing is recorded, observed or saved', async () => {
+  // origin moved on, or Control could not read it: either refusal is nothing the Builder made.
+  for (const [observation, origin] of [
+    [guest({ remote: { state: 'present', sha: other } }), tip(other)],
+    [guest(), unread],
+  ] as const) {
+    const { log, gate } = gateOver({ observations: [observation], origins: [origin] });
+    assert.deepEqual(await gate.checkOnce('boot-end', head), { outcome: 'nothing-unpublished' });
+    assert.deepEqual([log.checks, log.events, log.checkpoints], [[], [], []]);
+  }
+});
+
+test('nothing but the clone is never an accepted check, a workspace with uncommitted work, another commit, an unobserved workspace or a check that names no clone', async () => {
+  const outcome = async (observation: PreservationObservation, cloned?: string) =>
+    (await gateOver({ observations: [observation], origins: [tip(other)] }).gate.checkOnce('boot-end', cloned)).outcome;
+  assert.equal(await outcome(guest({ head: other, remote: { state: 'present', sha: other } }), other), 'checked', 'accepted');
+  assert.equal(await outcome(guest({ modified: 1, remote: { state: 'present', sha: other } }), head), 'checked');
+  assert.equal(await outcome(guest({ untracked: 1, remote: { state: 'present', sha: other } }), head), 'checked');
+  assert.equal(await outcome(guest({ stashes: 1, remote: { state: 'present', sha: other } }), head), 'checked');
+  assert.equal(await outcome(guest({ remote: { state: 'present', sha: other } }), other), 'checked');
+  assert.equal(await outcome({ status: 'unavailable', code: 'X' }), 'checked');
+  assert.equal(await outcome(guest({ remote: { state: 'present', sha: other } })), 'checked');
 });

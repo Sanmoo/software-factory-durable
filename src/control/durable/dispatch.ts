@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { BuilderGrant, ChannelReport, GitHubScope, PinnedEnvironment } from '../../contracts/index.js';
 import { attributed } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
-import type { CheckpointOutcome, PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
+import type { PreservationObservation, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import {
@@ -162,25 +162,11 @@ import { bootSchedule, noProgressCode, swapContinuationPrompt, swapNoticePrompt 
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
+import { channelWorkspaceNote, gateCorrectionPush, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
 import {
-  channelWorkspaceNote,
-  checkpointPublished,
-  checkpointRefusal,
-  checkpointUnkept,
-  checkpointable,
-  gateCorrectionPush,
-  unpublishedHeads,
-  gateLossReason,
-  gateRefusedCode,
-  unpublishedLossReason,
-  type GateRefusal,
-} from '../rules/preservation.js';
-import {
-  checkpointLease,
   humanTips,
   preservationGate as gateOf,
   preservedHeads,
-  type GateCheck,
   type GateCorrected,
   type GateCorrection,
   type GateOriginRead,
@@ -2450,7 +2436,7 @@ export function createDispatcher(deps: {
      * Control is about to end this boot ITSELF outside a return of control (a failure, a budget end, a timeout, a stop of the
      * controller). That destroys whatever is not on `origin`, so the environment, still alive, is checked ONCE with the same preservation
      * check, and nobody is left to correct a refusal. Published and clean is no loss: the commit is confirmed and the next boot continues
-     * from it. Work left uncommitted is saved by the Factory's own checkpoint (`checkpointed`), which then counts as published. Anything
+     * from it. Work left uncommitted is saved by the Factory's own checkpoint (the gate's `checkOnce`), which then counts as published. Anything
      * else, and anything the checkpoint could not save, is a loss, declared under `why`; it is recorded by `settleUnpublished` once the
      * Execution's end is on the record. Before any Builder ran, the boot holds nothing but its clone.
      */
@@ -2486,6 +2472,19 @@ export function createDispatcher(deps: {
           const fresh = await readWork(session, work.work_id);
           return Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication);
         },
+        checkpoint: ({ lease, published, grant }) =>
+          ports.sandbox
+            .checkpoint({
+              environment: environment!,
+              boot: boot!,
+              repository: work.repository.repository,
+              branch: execution.request.branch,
+              lease,
+              published,
+              credential: grant.delivery,
+            })
+            .catch(() => ({ status: 'unavailable' as const, code: 'CHECKPOINT_FAILED' })),
+        recordCheckpoint: outcome => recordGateCheckpoint(session, work.work_id, executionId, outcome),
         correct: request => correctPreservation(request),
         sleep: ms => clock.sleep(ms, activitySignal),
         wait,
@@ -2495,80 +2494,22 @@ export function createDispatcher(deps: {
         observed: (event, detail) => observe(work.work_id, event, detail),
       },
     });
-    /** The Factory's own checkpoint of the workspace a refusal found: the Builder's grant in force publishes it, leased like the correction push. */
-    const makeCheckpoint = async (observation: PreservationObservation): Promise<CheckpointOutcome> => {
-      const grant = lifecycle?.current;
-      if (!grant) return { status: 'unavailable', code: 'CREDENTIALS_WITHDRAWN' };
-      const branch = execution.request.branch;
-      const read = unpublishedHeads(observation).length
-        ? await readOrigin(work, branch, undefined, work.repository.base, { activity: true }).catch(() => null)
-        : null;
-      const origin = read?.kind === 'observed' ? read.branch : null;
-      return ports.sandbox
-        .checkpoint({
-          environment: environment!,
-          boot: boot!,
-          repository: work.repository.repository,
-          branch,
-          lease: origin ? checkpointLease(observation, origin, await preservation.tipFacts(read?.kind === 'observed' ? read.activity : undefined)) : null,
-          published: checkpointPublished(observation, origin),
-          credential: grant.delivery,
-        })
-        .catch(() => ({ status: 'unavailable' as const, code: 'CHECKPOINT_FAILED' }));
-    };
-    /** The gate again, after the checkpoint published `commit`: an acceptance of that commit is recorded on the Work as the checkpoint it is. */
-    const recheck = async (occasion: PreservationOccasion, commit: string): Promise<GateRefusal | null> => {
-      const branch = execution.request.branch;
-      const { decision } = await preservation.check();
-      const accepted = decision.outcome === 'accepted' && decision.commit === commit;
-      await recordGateCheck(session, work.work_id, executionId, { occasion, boot: boot!, branch, decision, checkpoint: accepted }).catch(
-        () => 'stale' as const,
-      );
-      observe(work.work_id, decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused', [
-        decision.outcome === 'accepted' ? decision.commit : decision.code,
-      ]);
-      return decision.outcome === 'refused' ? { code: decision.code, detail: decision.detail } : null;
-    };
     /**
      * No Builder session is left to be asked to correct a refusal: Control is about to end the boot itself. Work that nobody committed
-     * is not lost for that, with the environment still alive: the Factory commits and publishes it, and the gate runs again. What it
-     * cannot save stays refused, with why, for the loss to record; so does what a published checkpoint left out (a stash entry that did
-     * not apply on top of it), while the checkpoint stays the Work's preservation.
+     * is not lost for that, with the environment still alive: the gate's single check saves it by the Factory's checkpoint. What it
+     * cannot save is the loss this boot ends with.
      */
-    const checkpointed = async (occasion: PreservationOccasion, checked: GateCheck): Promise<GateRefusal | null> => {
-      const { observation, decision } = checked;
-      if (decision.outcome !== 'refused') return null;
-      const refusal = { code: decision.code, detail: decision.detail };
-      if (!checkpointable(decision)) return refusal;
-      const outcome = await makeCheckpoint(observation);
-      await recordGateCheckpoint(session, work.work_id, executionId, outcome).catch(() => 'stale' as const);
-      observe(work.work_id, 'preservation-checkpoint', [outcome.status === 'pushed' ? outcome.commit : outcome.code]);
-      if (outcome.status !== 'pushed') return checkpointRefusal(refusal, outcome);
-      const rechecked = await recheck(occasion, outcome.commit);
-      if (!rechecked) checkpointSaved = outcome.commit;
-      return rechecked ?? (outcome.unkept ? checkpointUnkept(outcome.unkept) : null);
-    };
     const checkBeforeStop = async (why: string) => {
       if (!environment || !boot || !activated || unpublished || gateLoss || bootCeased) return;
-      const branch = execution.request.branch;
-      const checked = await preservation.check();
-      const { observation, decision } = checked;
-      // A clean workspace at the very commit this boot cloned holds nothing the Builder made: nothing to confirm and nothing to lose.
-      if (
-        decision.outcome === 'refused' &&
-        observation.status === 'observed' &&
-        observation.head === bootStartCommit &&
-        observation.modified + observation.untracked + observation.stashes === 0
-      ) {
-        observe(work.work_id, 'boot-end-nothing-unpublished', [observation.head]);
+      const checked = await preservation.checkOnce('boot-end', bootStartCommit ?? undefined);
+      if (checked.outcome === 'stale') return;
+      if (checked.outcome === 'nothing-unpublished') {
+        observe(work.work_id, 'boot-end-nothing-unpublished', [bootStartCommit!]);
         await recordBootEndCheck(session, work.work_id, executionId, { boot, outcome: 'nothing-unpublished', reason: null }).catch(() => 'stale' as const);
         return;
       }
-      await recordGateCheck(session, work.work_id, executionId, { occasion: 'boot-end', boot, branch, decision }).catch(() => 'stale' as const);
-      observe(work.work_id, decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused', [
-        decision.outcome === 'accepted' ? decision.commit : decision.code,
-      ]);
-      const refusal = await checkpointed('boot-end', checked);
+      const { refusal, saved } = checked;
+      if (saved) checkpointSaved = saved;
       if (refusal) unpublished = { reason: unpublishedLossReason({ why, refusal }), refusal };
       await recordBootEndCheck(session, work.work_id, executionId, {
         boot,
@@ -3954,17 +3895,10 @@ export function createDispatcher(deps: {
           // Builder is what failed): work left uncommitted is saved by the Factory's own checkpoint, and what it cannot save is a loss,
           // visible, under the failure's own code. (A channel that could not be recovered is already a loss of its own, recorded below.)
           if (substitute && completed.status === 'failure' && !channelLost && environment && boot && !interrupted()) {
-            const checked = await wait(preservation.check());
-            const { decision } = checked;
-            if (
-              (await recordGateCheck(session, work.work_id, executionId, { occasion: 'substitute-end', boot, branch: execution.request.branch, decision })) ===
-              'stale'
-            )
-              return;
-            observe(work.work_id, decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused', [
-              decision.outcome === 'accepted' ? decision.commit : decision.code,
-            ]);
-            const refusal = await wait(checkpointed('substitute-end', checked));
+            const checked = await wait(preservation.checkOnce('substitute-end'));
+            if (checked.outcome !== 'checked') return;
+            const { refusal, saved } = checked;
+            if (saved) checkpointSaved = saved;
             if (refusal) {
               gateLoss = { occasion: 'substitute-end', refusal, refusals: 1 };
               await endAsLoss(failureCode ?? 'UNEXPECTED_FAILURE');

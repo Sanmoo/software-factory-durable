@@ -1,5 +1,5 @@
-import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
-import type { OriginObservation, PreservationOccasion, PreservationView } from '../types.js';
+import type { CheckpointOutcome } from '../../contracts/index.js';
+import type { PreservationOccasion, PreservationView } from '../types.js';
 
 // The facts of the preservation gate its callers share with it (preservation-gate.ts runs the gate): its refusals, the Factory's
 // checkpoint, the records of a check and the reasons of a loss. No I/O, clock or randomness: callers supply every fact.
@@ -27,22 +27,6 @@ export const unpublishedRefusal = (decision: GateDecision) => decision.outcome =
  * correction integrates it under the Builder's work and publishes over exactly it; the lease never authorizes replacing it.
  */
 export type GateLease = { sha: string; human: boolean };
-/** The HEAD a refusal saw outside origin (local commits, or a branch not yet on origin), if any. */
-export const unpublishedHeads = (observation: PreservationObservation): string[] =>
-  observation.status === 'observed' && !(observation.remote.state === 'present' && observation.remote.sha === observation.head) ? [observation.head] : [];
-/** The refusals of a workspace that holds work nobody committed or stashed: the ones the Factory's own checkpoint can save. */
-const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT'];
-/**
- * Whether the Factory itself should commit and publish the workspace: its work is uncommitted and no Builder session is left to be
- * asked (the callers are the ones that end a boot without a return of control). Every other refusal is no workspace to save.
- */
-export const checkpointable = (decision: GateDecision): boolean => decision.outcome === 'refused' && uncommittedRefusals.includes(decision.code);
-/**
- * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
- * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.
- */
-export const checkpointPublished = (observation: PreservationObservation, origin: OriginObservation | null): string | null =>
-  origin?.state === 'present' ? origin.sha : observation.status === 'observed' && observation.remote.state === 'present' ? observation.remote.sha : null;
 /** The refusal the loss records when the checkpoint did not save the work: the refusal of the gate, then why the Factory could not commit it. */
 export function checkpointRefusal(refusal: GateRefusal, outcome: Exclude<CheckpointOutcome, { status: 'pushed' }>): GateRefusal {
   const cause = outcome.status === 'refused' ? `refused (${outcome.code}): ${outcome.detail}` : `not made (${outcome.code})`;

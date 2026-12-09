@@ -1,4 +1,4 @@
-import type { PreservationObservation } from '../../src/contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
 import type { OriginObservation } from '../../src/control/types.js';
 import type { OriginComparison } from '../../src/control/rules/boot-notice.js';
 import type { PushActivity } from '../../src/control/rules/publication.js';
@@ -66,17 +66,24 @@ export type GateWorld = {
   staleCheck?: number;
   /** The record of a correction's invocation answers `stale`. */
   staleInvocation?: boolean;
+  /** How the Factory's checkpoint ends; it is not made when absent. */
+  checkpoint?: CheckpointOutcome;
+  /** The records of the checkpoint and of the check after it fail. */
+  failedRecords?: boolean;
 };
 
 /** The gate of one Execution over `world`, and the log of its calls. */
 export function gateOver(world: GateWorld) {
   const log = {
     observed: 0,
+    facts: 0,
     reads: [] as Read[],
     compares: [] as [string, string][],
     checks: [] as Parameters<GateEffects<string>['recordCheck']>[0][],
     corrections: [] as Parameters<GateEffects<string>['recordCorrection']>[0][],
     launched: [] as GateCorrection<string>[],
+    checkpoints: [] as Parameters<GateEffects<string>['checkpoint']>[0][],
+    checkpointRecords: [] as CheckpointOutcome[],
     sleeps: [] as number[],
     waits: 0,
     stops: 0,
@@ -98,9 +105,13 @@ export function gateOver(world: GateWorld) {
       log.compares.push([from, over]);
       return world.comparisons?.[from] ?? null;
     },
-    tipFacts: async () => ({ human: [], preserved: [], app, ...world.facts }),
+    tipFacts: async () => {
+      log.facts += 1;
+      return { human: [], preserved: [], app, ...world.facts };
+    },
     recordCheck: async check => {
       log.checks.push(check);
+      if (world.failedRecords && check.checkpoint !== undefined) throw new Error('storage failed');
       return log.checks.length === world.staleCheck ? 'stale' : 'recorded';
     },
     recordCorrection: async correction => {
@@ -109,6 +120,15 @@ export function gateOver(world: GateWorld) {
     },
     grant: () => (world.grant === undefined ? 'grant' : world.grant),
     pullRequest: async () => world.pullRequest ?? false,
+    checkpoint: async request => {
+      log.checkpoints.push(request);
+      return world.checkpoint ?? { status: 'unavailable', code: 'CHECKPOINT_NOT_MADE' };
+    },
+    recordCheckpoint: async outcome => {
+      log.checkpointRecords.push(outcome);
+      if (world.failedRecords) throw new Error('storage failed');
+      return 'recorded';
+    },
     correct: async request => {
       log.launched.push(request);
       return { status: 'completed', code: null, session: request.session, ...world.correct?.(request) };
@@ -134,6 +154,9 @@ export function gateOver(world: GateWorld) {
   return { log, gate: preservationGate({ branch, base, remote, effects }) };
 }
 
-/** The decision of one check of what the guest shows, with Control's own read of `origin` answering `origin`. */
-export const decide = async (observation: PreservationObservation, origin: OriginObservation = tip(head)) =>
-  (await gateOver({ observations: [observation], origins: [origin] }).gate.check()).decision;
+/** The decision of one check of what the guest shows, with Control's own read of `origin` answering `origin`, as the single check records it. */
+export async function decide(observation: PreservationObservation, origin: OriginObservation = tip(head)) {
+  const { log, gate } = gateOver({ observations: [observation], origins: [origin] });
+  await gate.checkOnce('boot-end');
+  return log.checks[0]!.decision;
+}
