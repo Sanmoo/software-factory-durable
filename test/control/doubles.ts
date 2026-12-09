@@ -151,7 +151,9 @@ export type Remote = {
   /** The same, for the Incorporation reports only (consumed one per postReport). */
   reportOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
   /** The same, for the Claims only: a Claim's POST never takes an outcome meant for another comment. */
-  claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed')[];
+  claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
+  /** Consumed one per findClaim: the read answers unavailable with this code (and GitHub's wait); absent = a complete read. */
+  claimSearches?: (Unavailable | undefined)[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
   incompleteSearches?: number;
   /** Number of next readInputs calls that are incomplete (unavailable). */
@@ -304,9 +306,11 @@ export function foreignPull(number: number, overrides: Partial<PullRequestCandid
   };
 }
 
-/** The calls of the tracker double but the POSTs of Claims: what a test of another comment, or of the reads, looks at. */
+/** The calls of the tracker double but the POSTs and reads of Claims: what a test of another comment, or of the other reads, looks at. */
 export const withoutClaims = <T extends { method: string; args?: unknown }>(calls: readonly T[]) =>
-  calls.filter(call => !(call.method === 'postComment' && (call.args as { comment: { kind: string } }).comment.kind === 'claim'));
+  calls.filter(
+    call => call.method !== 'findClaim' && !(call.method === 'postComment' && (call.args as { comment: { kind: string } }).comment.kind === 'claim'),
+  );
 
 export function githubDoubles(remote: Remote) {
   const calls: { method: string; at: number; args?: unknown }[] = [];
@@ -374,7 +378,7 @@ export function githubDoubles(remote: Remote) {
     completeness: 'complete' as const,
     candidates: (kept?.[number] ?? [])
       .filter(item => item.viaApp === factoryAppId && item.body.startsWith(`<!-- ${marker} -->\n`))
-      .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
+      .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt, body: item.body.slice(marker.length + 10) })),
     limitations: ['synthetic'],
   });
   /** What the feedback read lists of pull request `number` (an unreadable one lists nothing). */
@@ -569,7 +573,7 @@ export function githubDoubles(remote: Remote) {
           }
           const candidates = (remote.comments?.[ref.number] ?? [])
             .filter(item => item.viaApp === factoryAppId && item.body.startsWith(`<!-- software-factory:question:${questionId} -->\n`))
-            .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt }));
+            .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt, body: item.body.slice(item.body.indexOf('\n') + 1) }));
           return {
             kind: 'observed' as const,
             source: 'github-rest' as const,
@@ -585,7 +589,14 @@ export function githubDoubles(remote: Remote) {
     findReply: (ref, replyId) => track('findReply', () => ownMarked(ref.number, `software-factory:reply:${replyId}`), { number: ref.number, replyId }),
     findNotice: (ref, noticeId) => track('findNotice', () => ownMarked(ref.number, `software-factory:notice:${noticeId}`), { number: ref.number, noticeId }),
     findClaim: (ref, claimId) =>
-      track('findClaim', () => ownMarked(ref.number, `software-factory:claim:${claimId}`, remote.claims), { number: ref.number, claimId }),
+      track(
+        'findClaim',
+        () => {
+          const fault = remote.claimSearches?.shift();
+          return fault ? failure(ref.repository, fault) : ownMarked(ref.number, `software-factory:claim:${claimId}`, remote.claims);
+        },
+        { number: ref.number, claimId },
+      ),
     postComment: (ref, posted, effect) =>
       track(
         'postComment',
@@ -625,7 +636,7 @@ export function githubDoubles(remote: Remote) {
             completeness: 'complete' as const,
             candidates: listed
               .filter(item => item.viaApp === factoryAppId && item.body.startsWith(marker))
-              .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt })),
+              .map(item => ({ commentId: item.commentId, url: item.url, createdAt: item.createdAt, body: item.body.slice(marker.length) })),
             limitations: ['synthetic'],
           };
         },

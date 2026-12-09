@@ -51,6 +51,7 @@ import type {
 } from '../sandbox/index.js';
 import type { TriageIntendedEffect, TriageOutcome, VerdictCategory, VerdictError } from './rules/triage-verdict.js';
 import type { TriageActivationText } from './rules/triage-prompt.js';
+import type { ConversationPublication, ConversationState } from './rules/conversation.js';
 import type { NewCycleRefusalCode } from './rules/new-cycle.js';
 import type { PublicationMode, RouteFallback } from './rules/triage-publication.js';
 import type {
@@ -1674,14 +1675,14 @@ export type WorkNotice = {
   publication: Omit<FeedbackReply['publication'], 'state'> & { state: FeedbackReply['publication']['state'] | 'withdrawn' };
 };
 /**
- * The Claim on the Work's Ticket: one per Work, recorded at its admission and published as a Notice is (intent before the effect, discovery
- * after doubt), but retried on each pass while the Work exists; `withdrawn` when the Work ended or its label left before anything was sent.
+ * The Claim on the Work's Ticket: one per Work, recorded at its admission and published through the conversation seam (intent before the
+ * effect, confirmed by a read, never abandoned); `withdrawn` when the Work ended or its label left before anything was sent.
  */
 export type WorkClaim = {
   claimId: string;
   body: string;
   recordedAt: string;
-  publication: WorkNotice['publication'];
+  publication: ConversationPublication;
 };
 /** Where an Incorporation report goes: the Work's own pull request (whatever its tracker), or its Ticket when it has none. */
 export type IncorporationReportDestination = { kind: 'pull-request'; number: number; url: string } | { kind: 'ticket' };
@@ -1701,7 +1702,13 @@ export type IncorporationReport = {
   publication: WorkNotice['publication'];
 };
 /** The Claim shown as not published ("Reivindicação não publicada"): the operator resolves it, and it is not an Impediment. */
-export type UnpublishedClaimView = { code: string; owner: 'operator'; failures: number; nextStep: string };
+export type UnpublishedClaimView = {
+  state: Exclude<ConversationState, 'published' | 'withdrawn'>;
+  code: string;
+  owner: 'operator';
+  failures: number;
+  nextStep: string;
+};
 /** The base branch publication does not verify, because the Operator turned `requireBaseProtection` off for the Work's repository. */
 export type UnverifiedBaseBranchView = { code: 'BASE_PROTECTION_NOT_REQUIRED'; branch: string; message: string };
 /** The correction under way (identity kept across its activations, charged once at its confirmed start). Ticket 22 fields are absent on
@@ -2612,6 +2619,8 @@ export type ControlStatus = {
   queues: { normal: number; repair: number };
   dependencies: { satisfied: number; pending: number; inconclusive: number; notEvaluated: number };
   questions: { open: number; answered: number; unpublished: number };
+  /** The Claims of the remembered Works not published yet, counted by their publication state (`factory list` names each Work's). */
+  claims: Record<Exclude<ConversationState, 'published' | 'withdrawn'>, number>;
   selection: { next: string | null };
   polling: Omit<PollingView, 'repositories' | 'sources'> & {
     /** `refusals` is absent while no Ticket of the repository is refused. */

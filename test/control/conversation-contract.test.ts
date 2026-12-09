@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { TicketRef } from '../../src/issue-tracker/index.js';
+import type { ConversationAdapter, ConversationComment } from '../../src/control/durable/conversation.js';
+import { githubConversation } from '../../src/control/durable/conversation-github.js';
+import { githubDoubles, remoteIssue, ticket, type Remote } from './doubles.js';
+
+// The contract of the conversation seam: one scenario, run against each adapter over its tracker double, proves that the adapters
+// report the same facts the same way. A new adapter adds its world below and runs the same `contract`.
+
+/** One tracker double behind an adapter, with the faults the scenario asks of it. */
+type ConversationWorld = {
+  adapter: ConversationAdapter;
+  destination: TicketRef;
+  comment: ConversationComment;
+  /** The next read of the destination's comments fails: incomplete, denied to the factory, or incomplete with the tracker's wait. */
+  readFails(kind: 'incomplete' | 'denied' | 'wait'): void;
+  /** The next send is refused, nothing created, with the tracker's wait. */
+  sendWaits(): void;
+  /** Somebody edits the factory's copy on the tracker. */
+  editCopy(): void;
+};
+
+function contract(name: string, world: () => ConversationWorld) {
+  test(`${name}: a complete read without a send finds no copy; the copy the send created is recognised as the factory's, exact`, async () => {
+    const w = world();
+    assert.deepEqual(await w.adapter.read(w.destination, w.comment), { kind: 'complete', copies: [] });
+    assert.deepEqual(await w.adapter.send(w.destination, w.comment), { kind: 'accepted' });
+    const read = await w.adapter.read(w.destination, w.comment);
+    assert.equal(read.kind, 'complete');
+    assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true]);
+  });
+
+  test(`${name}: two sends of the same reference are two copies; an edited copy is not exact`, async () => {
+    const w = world();
+    await w.adapter.send(w.destination, w.comment);
+    await w.adapter.send(w.destination, w.comment);
+    const two = await w.adapter.read(w.destination, w.comment);
+    assert.deepEqual(two.kind === 'complete' && two.copies.map(copy => copy.exact), [true, true]);
+    w.editCopy();
+    const edited = await w.adapter.read(w.destination, w.comment);
+    assert.deepEqual(edited.kind === 'complete' && edited.copies.map(copy => copy.exact), [false, true]);
+  });
+
+  test(`${name}: an incomplete read, a denied read and the tracker's wait are reported as such, never as an absence`, async () => {
+    const w = world();
+    w.readFails('incomplete');
+    const incomplete = await w.adapter.read(w.destination, w.comment);
+    assert.equal(incomplete.kind, 'incomplete');
+    assert.equal(incomplete.kind === 'incomplete' && incomplete.waitSeconds, undefined);
+    w.readFails('denied');
+    assert.equal((await w.adapter.read(w.destination, w.comment)).kind, 'denied');
+    w.readFails('wait');
+    const waiting = await w.adapter.read(w.destination, w.comment);
+    assert.equal(waiting.kind === 'incomplete' && waiting.waitSeconds! > 0, true);
+    w.sendWaits();
+    const refused = await w.adapter.send(w.destination, w.comment);
+    assert.equal(refused.kind === 'failed' && refused.waitSeconds! > 0, true);
+    assert.deepEqual(await w.adapter.read(w.destination, w.comment), { kind: 'complete', copies: [] }, 'the refused send created nothing');
+  });
+
+  test(`${name}: the adapter declares the size it holds, and a comment of that size is sent whole`, async () => {
+    const w = world();
+    assert.equal(Number.isInteger(w.adapter.commentLimit) && w.adapter.commentLimit > 0, true);
+    const largest = { ...w.comment, body: 'x'.repeat(w.adapter.commentLimit) };
+    assert.deepEqual(await w.adapter.send(w.destination, largest), { kind: 'accepted' });
+    const read = await w.adapter.read(w.destination, largest);
+    assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true]);
+  });
+}
+
+contract('GitHub', () => {
+  const remote: Remote = { issues: [remoteIssue(3)], pulls: {} };
+  const { tracker } = githubDoubles(remote);
+  const comment: ConversationComment = {
+    kind: 'claim',
+    id: '7a1d3c2e-0000-4000-8000-000000000001',
+    effectId: '7a1d3c2e-0000-4000-8000-000000000002',
+    body: 'The Software Factory took this Ticket and works on it while it has the label `ready-for-agent`. To take it away from the Software Factory, remove the label.',
+  };
+  const faults = { incomplete: { code: 'GITHUB_QUERY_FAILED' }, denied: { code: 'GITHUB_ACCESS_DENIED' }, wait: { code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 } };
+  return {
+    adapter: githubConversation(tracker),
+    destination: ticket(3),
+    comment,
+    readFails: kind => (remote.claimSearches ??= []).push(faults[kind]),
+    sendWaits: () => (remote.claimOutcomes ??= []).push('rate-limited'),
+    editCopy: () => {
+      const copy = remote.claims![3]![0]!;
+      copy.body = `${copy.body} (edited)`;
+    },
+  };
+});

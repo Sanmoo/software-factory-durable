@@ -90,6 +90,13 @@ function commentIdentity(comment: QuestionComment, effect: CommentEffect) {
     return { id: comment.claimId, correlated: 'claimId' in effect && effect.claimId === comment.claimId, marker: claimMarker, grant: notice };
   return null;
 }
+/** One own comment led by `marker`, as a search reports it: its identity and the text after the marker line. */
+const markedCandidate = (comment: TrackerComment, marker: string) => ({
+  commentId: comment.commentId,
+  url: comment.url,
+  createdAt: comment.createdAt,
+  body: comment.body.slice(marker.length + 1),
+});
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const graphLimitations = [
   'Only native blocked_by relations are read; prose, "Depends on", labels, duplicates and the inverse blocking relation are never substitutes.',
@@ -357,11 +364,7 @@ export function createIssueTracker(options: {
       source: 'github-rest',
       observedAt: read.observedAt,
       completeness: 'complete',
-      candidates: ownMarked(read.value, marker, options.github.appId).map(comment => ({
-        commentId: comment.commentId,
-        url: comment.url,
-        createdAt: comment.createdAt,
-      })),
+      candidates: ownMarked(read.value, marker, options.github.appId).map(comment => markedCandidate(comment, marker)),
       limitations: ["Only comments performed by this installation's App with the exact marker count; a listing is not an atomic snapshot."],
     };
   }
@@ -471,7 +474,7 @@ export function createIssueTracker(options: {
         source: 'github-rest',
         observedAt: read.observedAt,
         completeness: 'complete',
-        candidates: ownQuestions(read.value, questionId).map(comment => ({ commentId: comment.commentId, url: comment.url, createdAt: comment.createdAt })),
+        candidates: ownQuestions(read.value, questionId).map(comment => markedCandidate(comment, questionMarker(questionId))),
         limitations: ["Only comments performed by this installation's App with the exact marker line count; a listing is not an atomic snapshot."],
       };
     },

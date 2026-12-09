@@ -70,14 +70,26 @@ const claim = (publication: Partial<WorkClaim['publication']>): WorkClaim => ({
   publication: { effectId: 'e-1', state: 'intended', failures: 0, comment: null, code: null, updatedAt: at, ...publication },
 });
 
-test('a Claim that failed to publish is shown as unpublished, with its code and the operator as owner', () => {
+test('a Claim that failed to publish is shown as unpublished, with its state, its code and the operator as owner', () => {
   const shown = unpublishedClaim(claim({ state: 'failed', failures: 2, code: 'GITHUB_ACCESS_DENIED' }));
-  assert.deepEqual({ ...shown, nextStep: undefined }, { code: 'GITHUB_ACCESS_DENIED', owner: 'operator', failures: 2, nextStep: undefined });
+  assert.deepEqual(
+    { ...shown, nextStep: undefined },
+    { state: 'failed', code: 'GITHUB_ACCESS_DENIED', owner: 'operator', failures: 2, nextStep: undefined },
+  );
   assert.equal(
     shown!.nextStep,
-    'The factory could not publish the Claim on the Ticket (GITHUB_ACCESS_DENIED) and retries it on each pass while the Work exists: ' +
+    'The factory could not publish the Claim on the Ticket (GITHUB_ACCESS_DENIED) and sends it again, with a growing wait, while the Work exists: ' +
       "check the factory's credential and permission to comment on the tracker, and the tracker's availability.",
   );
+});
+
+test('a Claim in doubt after a send, or in conflict, is shown as unpublished with its state and what the operator does', () => {
+  const uncertain = unpublishedClaim(claim({ state: 'uncertain', code: 'GITHUB_TRANSPORT_UNAVAILABLE' }));
+  assert.deepEqual([uncertain?.state, uncertain?.code], ['uncertain', 'GITHUB_TRANSPORT_UNAVAILABLE']);
+  assert.match(uncertain!.nextStep, /reads the Ticket again before anything else/);
+  const conflict = unpublishedClaim(claim({ state: 'conflict', code: 'COMMENT_MULTIPLE_COPIES' }));
+  assert.deepEqual([conflict?.state, conflict?.code], ['conflict', 'COMMENT_MULTIPLE_COPIES']);
+  assert.match(conflict!.nextStep, /sends nothing more for the Claim \(COMMENT_MULTIPLE_COPIES\)/);
 });
 
 test('a failed Claim whose tracker does not count failures (Jira) is shown as unpublished', () => {
@@ -88,8 +100,9 @@ test('a Jira Claim under a new attempt is not shown as unpublished, since Jira c
   assert.equal(unpublishedClaim(claim({ state: 'attempting', failures: 0, code: 'JIRA_FORBIDDEN' })), null);
 });
 
-test('a Claim retried after a failure stays unpublished until it is published', () => {
-  assert.equal(unpublishedClaim(claim({ state: 'attempting', failures: 1, code: 'GITHUB_ACCESS_DENIED' }))?.code, 'GITHUB_ACCESS_DENIED');
+test('a Claim sent again after a failure stays unpublished until it is published', () => {
+  assert.equal(unpublishedClaim(claim({ state: 'attempting', failures: 1, code: 'GITHUB_ACCESS_DENIED' }))?.state, 'attempting');
+  assert.equal(unpublishedClaim(claim({ state: 'intended', failures: 1, code: 'COMMENT_ABSENT_AFTER_UNCERTAIN_SEND' }))?.state, 'intended');
   assert.equal(unpublishedClaim(claim({ state: 'published', failures: 1, comment: { commentId: 1, url: 'u' } })), null);
   assert.equal(unpublishedClaim(claim({ state: 'withdrawn', failures: 1, code: 'GITHUB_ACCESS_DENIED' })), null);
 });
@@ -104,7 +117,7 @@ test('a Claim not yet attempted, one without a failure code, or none at all, is 
 
 test('a Claim is pending until it is published or withdrawn', () => {
   assert.equal(claimPending(claim({})), true);
-  assert.equal(claimPending(claim({ state: 'failed', failures: 1, code: 'GITHUB_ACCESS_DENIED' })), true);
+  for (const state of ['attempting', 'uncertain', 'conflict', 'failed'] as const) assert.equal(claimPending(claim({ state })), true, state);
   assert.equal(claimPending(claim({ state: 'published', comment: { commentId: 1, url: 'u' } })), false);
   assert.equal(claimPending(claim({ state: 'withdrawn' })), false);
   assert.equal(claimPending(null), false);

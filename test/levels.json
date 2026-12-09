@@ -15,6 +15,7 @@
     "test/control/channel-report-rules.test.ts",
     "test/control/checks-rules.test.ts",
     "test/control/claim-rules.test.ts",
+    "test/control/conversation-rules.test.ts",
     "test/control/continuation-rules.test.ts",
     "test/control/continuation48-rules.test.ts",
     "test/control/cycles-rules.test.ts",
