@@ -43,8 +43,16 @@ async function readToken(path: string): Promise<string> {
 }
 
 const withheldOutput = 'TOOL_OUTPUT_WITHHELD: the output carried a Factory credential and was not delivered.';
-/** Writes the whole text of a result where the agent can read it: that file and its size; it throws `MCP_RESULT_NOT_COPIED` when it could not. */
-export type McpResultCopy = (text: string, signal: AbortSignal) => Promise<{ path: string; bytes: number }>;
+/**
+ * Where the calls of a session are recorded, each under its own `callId`. `call`: the call as asked, before anything of it reaches the
+ * server (it throws when it could not record it, and then the call is not made). `outcome`: how a call without a result ended. `copy`:
+ * writes the whole text of a result where the agent can read it: that file and its size; it throws `MCP_RESULT_NOT_COPIED` when it could not.
+ */
+export type McpJournal = {
+  call(server: string, tool: string, args: Record<string, unknown>): Promise<string>;
+  outcome(callId: string, server: string, tool: string, outcome: string): Promise<void>;
+  copy(callId: string, text: string, signal: AbortSignal): Promise<{ path: string; bytes: number }>;
+};
 
 const told = (code: string, reason: string) =>
   new Error(`${code}: ${reason} The Factory did not retry this call; go on without it, or try it once more later.`);
@@ -69,7 +77,7 @@ type Limits = Pick<McpSources, 'requestTimeoutMs' | 'startupTimeoutMs'>;
  * One server: its connection (made again when it was lost, at most once per call) and the single gate every call to it goes through.
  * Exported for its own test only: the session never names a tool outside the profile, so the gate is driven directly there.
  */
-export function sourceClient(source: Source, token: string | null | Error, limits: Limits, signal: AbortSignal, copy?: McpResultCopy) {
+export function sourceClient(source: Source, token: string | null | Error, limits: Limits, signal: AbortSignal, journal?: McpJournal) {
   let client: McpClient | undefined;
   const selected = (name: string) => source.tools === 'all' || source.tools.includes(name);
   async function connected() {
@@ -99,28 +107,42 @@ export function sourceClient(source: Source, token: string | null | Error, limit
       }
     },
     async call(name: string, args: Record<string, unknown>, callSignal: AbortSignal) {
-      // The selection holds at the call, not only in what was declared to the model.
-      if (!selected(name)) throw new Error('MCP_TOOL_NOT_IN_PROFILE');
+      if (!journal) return attempt(name, args, callSignal);
+      const callId = await journal.call(source.server, name, args).catch(() => {
+        throw told('MCP_CALL_NOT_RECORDED', 'the Factory could not record this call, so it was not made.');
+      });
       try {
-        const result = await (await connected()).callTool(name, args, { signal: callSignal, timeoutMs: limits.requestTimeoutMs });
-        const parts = toLlmContent(result);
-        const { content } = await limitMcpContent(parts);
-        const output = content.map(part => (part.type === 'text' ? part.text : '[image omitted]')).join('\n');
-        if (result.isError) throw new McpError(0, output);
-        const details = { server: source.server, tool: name };
-        if (!copy) return { content: [{ type: 'text' as const, text: output }], details };
-        // The copy is part of the call: there is no result without it.
-        const whole = parts.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n');
-        const { path, bytes } = await copy(whole, callSignal);
-        const where = `[The whole result: ${path} (${bytes} bytes). Read the rest there; copy that file to preserve it.]`;
-        return { content: [{ type: 'text' as const, text: `${output}\n\n${where}` }], details: { ...details, path } };
+        return await attempt(name, args, callSignal, callId);
       } catch (error) {
-        if (callSignal.aborted) throw error;
-        throw failure(error, limits.requestTimeoutMs);
+        const code = callSignal.aborted ? 'ABORTED' : (/^[A-Z_]+/.exec(error instanceof Error ? error.message : '')?.[0] ?? 'MCP_CALL_FAILED');
+        // The call already failed: a lost outcome record must not replace the error the agent is told.
+        await journal.outcome(callId, source.server, name, code).catch(() => {});
+        throw error;
       }
     },
     close: async () => void (await client?.close().catch(() => {})),
   };
+  async function attempt(name: string, args: Record<string, unknown>, callSignal: AbortSignal, callId?: string) {
+    // The selection holds at the call, not only in what was declared to the model.
+    if (!selected(name)) throw new Error('MCP_TOOL_NOT_IN_PROFILE');
+    try {
+      const result = await (await connected()).callTool(name, args, { signal: callSignal, timeoutMs: limits.requestTimeoutMs });
+      const parts = toLlmContent(result);
+      const { content } = await limitMcpContent(parts);
+      const output = content.map(part => (part.type === 'text' ? part.text : '[image omitted]')).join('\n');
+      if (result.isError) throw new McpError(0, output);
+      const details = { server: source.server, tool: name };
+      if (!journal || callId === undefined) return { content: [{ type: 'text' as const, text: output }], details };
+      // The copy is part of the call: there is no result without it.
+      const whole = parts.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n');
+      const { path, bytes } = await journal.copy(callId, whole, callSignal);
+      const where = `[The whole result: ${path} (${bytes} bytes). Read the rest there; copy that file to preserve it.]`;
+      return { content: [{ type: 'text' as const, text: `${output}\n\n${where}` }], details: { ...details, path } };
+    } catch (error) {
+      if (callSignal.aborted) throw error;
+      throw failure(error, limits.requestTimeoutMs);
+    }
+  }
 }
 
 const openSchema = { type: 'object', additionalProperties: true, properties: {} };
@@ -180,22 +202,24 @@ function sourceTools(
 /**
  * Connects to the servers of the active profiles and returns their selected tools for ONE session. A server that does not answer costs
  * the session its start-up time at most: the session goes on without it. `secrets`: the tokens read. `withheld` says whether a text carries a value the
- * session never hands to the model (the tokens among them): an answer or error that does is withheld whole. `copy`: where the whole text of
- * each result is written, after that check, before the call answers. `calls`: the calls made, per server (names and counts only).
+ * session never hands to the model (the tokens among them): an answer or error that does is withheld whole. `journal`: where each call and its
+ * outcome are recorded, and where the whole text of each result is written, after that check, before the call answers. `calls`: the calls
+ * made, per server (names and counts only).
  */
-export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean, copy?: McpResultCopy) {
-  const checkedCopy: McpResultCopy | undefined =
-    copy &&
-    ((text, callSignal) => {
+export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean, journal?: McpJournal) {
+  const checked: McpJournal | undefined = journal && {
+    ...journal,
+    copy(callId, text, callSignal) {
       if (withheld(text)) throw new Error(withheldOutput);
-      return copy(text, callSignal);
-    });
+      return journal.copy(callId, text, callSignal);
+    },
+  };
   const taken = new Set<string>();
   const calls: Record<string, number> = {};
   const opened = await Promise.all(
     (mcp?.sources ?? []).map(async source => {
       const token = source.tokenFile ? await readToken(source.tokenFile).catch(() => new Error('MCP_CREDENTIAL_UNREADABLE')) : null;
-      const client = sourceClient(source, token, mcp!, signal, checkedCopy);
+      const client = sourceClient(source, token, mcp!, signal, checked);
       return { source, token, client, catalogue: await client.catalogue() };
     }),
   );
