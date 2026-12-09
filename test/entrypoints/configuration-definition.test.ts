@@ -1,0 +1,122 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readConfiguration } from '../../src/entrypoints/configuration.js';
+import { readDefinitionTip } from '../../src/entrypoints/controller/definition-tip.js';
+import { createGitHubAccess } from '../../src/platform/github/index.js';
+import { lambdaEntry, migrated } from './configuration.fixture.js';
+import { githubWorld, type World } from './github-world-fixture.js';
+import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
+
+// The Factory definition read from its repository at the start: the controller's reading of the tip of the branch through the GitHub
+// double (the App installed only in the definition repository, outside `repositories`), and the applied copy the installation keeps.
+// Reading without the tip reader is what `doctor` and `upgrade` see: the copy alone.
+
+const definitionRepository = { name: 'acme/factory-definition', id: 9, installation: 7 };
+const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+const installation = `schemaVersion: 5
+githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
+sandboxes:
+  - ${lambdaEntry}
+definition: {repository: acme/factory-definition, branch: main, installationId: 7}
+`;
+const definition = (model: string) =>
+  migrated(`schemaVersion: 4
+models:
+  builder: {provider: example, model: ${model}}
+  standards: {provider: example, model: standards-model}
+  spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
+repositories:
+  - {repository: owner/project, base: main, installationId: 456, workflows: false}
+ticketSources: []
+`).definition;
+const invalidDefinition = 'schemaVersion: 1\nmodels: {}\n';
+const refused = [
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.builder' },
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.standards' },
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.spec' },
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.triager' },
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'repositories' },
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'ticketSources' },
+];
+
+async function installationOf(t: Parameters<typeof githubWorld>[0], world: Partial<World>) {
+  const gh = await githubWorld(t, { issues: [], pulls: [], repositories: [definitionRepository], refs: { main: first }, ...world });
+  await writeFile(join(gh.root, 'config.yaml'), installation, { mode: 0o600 });
+  const offline = { lambdaService: lambdaAccountFake().service, hostTool: async () => true };
+  return {
+    gh,
+    root: gh.root,
+    /** The start: the tip of the branch, then the copy. */
+    start: () =>
+      readConfiguration(gh.root, {
+        ...offline,
+        definitionTip: (app, source) => readDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, ...app }), source),
+      }),
+    /** What doctor reads: the copy alone. */
+    offline: () => readConfiguration(gh.root, offline),
+  };
+}
+const builderOf = (result: Awaited<ReturnType<typeof readConfiguration>>) =>
+  result.configuration.valid ? result.configuration.effective.models.builder.model : result.configuration.errors;
+
+test('a valid tip is applied at the start, and the installation keeps it as a private copy with its commit', async t => {
+  const { root, start, offline } = await installationOf(t, { definitionFiles: { [first]: definition('tip-model') } });
+  const started = await start();
+  assert.equal(builderOf(started), 'tip-model');
+  assert.deepEqual(started.definition, { repository: 'acme/factory-definition', branch: 'main', installationId: 7, commit: first });
+  assert.equal((await stat(join(root, 'factory.applied.json'))).mode & 0o777, 0o600);
+  const read = await offline();
+  assert.equal(builderOf(read), 'tip-model', 'without the branch, the copy');
+  assert.deepEqual(read.definition, started.definition);
+});
+
+test('an invalid tip keeps the applied copy, and the start and doctor name the tip commit and its error codes', async t => {
+  const { gh, start, offline } = await installationOf(t, { definitionFiles: { [first]: definition('applied-model'), [second]: invalidDefinition } });
+  await start();
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  const started = await start();
+  assert.equal(builderOf(started), 'applied-model');
+  assert.deepEqual(started.definition, {
+    repository: 'acme/factory-definition',
+    branch: 'main',
+    installationId: 7,
+    commit: first,
+    tip: { commit: second, errors: refused },
+  });
+  assert.deepEqual((await offline()).definition, started.definition, 'doctor reads the refused tip the start recorded');
+});
+
+test('with GitHub out, the start runs the applied copy and says the branch was not read', async t => {
+  const { gh, start } = await installationOf(t, { definitionFiles: { [first]: definition('applied-model') } });
+  await start();
+  await gh.update(world => {
+    world.transportFailures = ['/git/matching-refs'];
+  });
+  const started = await start();
+  assert.equal(builderOf(started), 'applied-model');
+  assert.equal(started.definition?.commit, first);
+  assert.deepEqual(started.definition?.tip, { unread: 'GITHUB_TRANSPORT_UNAVAILABLE' });
+});
+
+test('without an applied copy, an invalid or unreadable tip refuses the start with the reason, and nothing is copied', async t => {
+  const { gh, root, start, offline } = await installationOf(t, { definitionFiles: { [first]: invalidDefinition } });
+  const invalid = await start();
+  assert.equal(invalid.configuration.valid, false);
+  assert.ok(
+    !invalid.configuration.valid && invalid.configuration.errors.some(error => 'commit' in error && error.commit === first),
+    JSON.stringify(invalid.configuration),
+  );
+  await gh.update(world => {
+    world.transportFailures = ['/git/matching-refs'];
+  });
+  const unread = await start();
+  assert.ok(!unread.configuration.valid && unread.configuration.errors.some(error => error.code === 'FACTORY_DEFINITION_BRANCH_UNREAD'));
+  const doctor = await offline();
+  assert.ok(!doctor.configuration.valid && doctor.configuration.errors.some(error => error.code === 'FACTORY_DEFINITION_NOT_APPLIED'));
+  await assert.rejects(readFile(join(root, 'factory.applied.json')), { code: 'ENOENT' });
+});

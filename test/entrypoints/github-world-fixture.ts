@@ -82,6 +82,8 @@ export type World = {
   /** The `.factory/` directory per repository name (path relative to it → entry; null = absent: 404), served by the contents API at
    * ?ref=<commit>; default `defaultFactoryDirectory`. */
   factoryDirectories?: Record<string, Record<string, WorldFactoryEntry> | null>;
+  /** The text of factory.yaml at the root of a repository, per commit, served by the contents API at ?ref=<that commit> (absent = 404). */
+  definitionFiles?: Record<string, string>;
   /** The `.factory/` directory per repository name and commit, served at ?ref=<that commit> before `factoryDirectories` (null = absent). */
   factoryDirectoriesAt?: Record<string, Record<string, Record<string, WorldFactoryEntry> | null>>;
   issues: WorldIssue[];
@@ -608,6 +610,10 @@ exit "\${response%%"
     const compared = checks.compare?.[rest.slice('/compare/'.length)];
     if (compared) body = compared; else notFound();
   }
+  } else if (rest === '/contents/factory.yaml') {
+  const text = (world.definitionFiles ?? {})[url.searchParams.get('ref') ?? ''];
+  if (text === undefined) { status = 404; body = { message: 'Not Found' }; }
+  else body = { type: 'file', encoding: 'base64', content: Buffer.from(text).toString('base64'), size: Buffer.byteLength(text), path: 'factory.yaml', sha: 'f'.repeat(40) };
   } else if (rest === '/contents/.factory' || rest.startsWith('/contents/.factory/')) {
   // The .factory/ directory as GitHub's contents API serves it: a listing per directory (a submodule listed as a file, as GitHub does),
   // and each file, symlink or submodule on its own.
