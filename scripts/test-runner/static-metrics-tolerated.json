@@ -1847,7 +1847,7 @@
     {
       "file": "src/workers/push-policy.ts",
       "function": "pushDenied",
-      "complexity": 18,
+      "complexity": 17,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
     },
     {
