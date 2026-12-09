@@ -55,7 +55,7 @@ function tombstone(work: WorkRecord, feedbackId: string) {
   const feedback = feedbackOf(work);
   if (!(feedback.settled ?? []).includes(feedbackId)) feedback.settled = [...(feedback.settled ?? []), feedbackId].slice(-500);
 }
-/** Inside a commit: the intent of the Factory's reply to a developer's comment command, published on the Ticket by the question desk. */
+/** Inside a commit: the intent of the Factory's reply to a developer's comment command, published on the Ticket by the conversation seam. */
 function intendReply(work: WorkRecord, input: { request_id: string; source: FeedbackReply['source']; body: string }) {
   const record = feedbackOf(work);
   const at = new Date().toISOString();
@@ -258,7 +258,7 @@ export async function acceptRepairRequest(
         };
       }
     }
-    // A developer's comment command is answered on the Ticket (intent here, in the SAME commit; published by the question desk).
+    // A developer's comment command is answered on the Ticket (intent here, in the SAME commit; published by the conversation seam).
     if (work && input.origin.kind === 'github-comment')
       intendReply(work, {
         request_id: input.request_id,
@@ -451,43 +451,6 @@ export function createFeedbackDesk(deps: FeedbackDependencies & { readWorks(): P
       spacing.keepOnly(read);
     },
   };
-}
-
-export type ReplyUpdate =
-  | { kind: 'begin' }
-  | { kind: 'published'; comment: { commentId: number; url: string } }
-  | { kind: 'failed'; code: string; notBefore?: string | null }
-  | { kind: 'unknown'; code: string }
-  | { kind: 'discovered'; comment: { commentId: number; url: string } }
-  | { kind: 'absent' }
-  | { kind: 'undetermined'; code: string };
-/** Reply publication transitions (intent → attempt → observation; discovery after doubt, never a blind republication). */
-export async function recordReplyPublication(session: Session, work_id: string, replyId: string, update: ReplyUpdate): Promise<string> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const reply = work?.feedback?.replies?.find(item => item.replyId === replyId);
-    if (!reply) return 'stale';
-    return commentTransition(reply.publication, update, new Date().toISOString());
-  }, BACKGROUND_CONTEXT);
-}
-
-/** A POST that created nothing: counted against the bound, unless GitHub refused it for a while (its rate limit), which waits its window. */
-function failedTransition(publication: { failures: number }, update: Extract<ReplyUpdate, { kind: 'failed' }>, at: string) {
-  const notBefore = update.notBefore ?? null;
-  Object.assign(publication, { state: 'failed', failures: publication.failures + (notBefore ? 0 : 1), code: update.code, notBefore, updatedAt: at });
-}
-/** One transition of the publication of a Factory comment (a reply or a Notice), in the caller's commit; `stale` when it does not apply. */
-export function commentTransition(publication: Omit<FeedbackReply['publication'], 'state'> & { state: string }, update: ReplyUpdate, at: string): string {
-  if (update.kind === 'begin') {
-    if (publication.state !== 'intended' && publication.state !== 'failed') return 'stale';
-    Object.assign(publication, { state: 'attempting', updatedAt: at });
-  } else if (update.kind === 'published' || update.kind === 'discovered')
-    Object.assign(publication, { state: 'published', comment: update.comment, code: null, updatedAt: at });
-  else if (update.kind === 'failed') failedTransition(publication, update, at);
-  else if (update.kind === 'unknown' || update.kind === 'undetermined') Object.assign(publication, { state: 'ambiguous', code: update.code, updatedAt: at });
-  // Discovery proved no comment exists: it may be attempted again (the same intent).
-  else Object.assign(publication, { state: 'intended', updatedAt: at });
-  return publication.state;
 }
 
 /** Inside a commit: the Work's pending human requests that were folded into `correction` become part of it (identity kept). */

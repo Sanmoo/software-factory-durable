@@ -436,7 +436,7 @@ test('the store holds the refusal document only once a Ticket was refused, and a
   ({ time } = await h.start());
   await time.sleeping();
   await h.stop();
-  assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '1': 1 } }, problems: [], format: 9 });
+  assert.deepEqual(await refusalDocument(h.storagePath), { document: { count: 1, versions: { '2': 1 } }, problems: [], format: 9 });
 });
 
 /** The posts of Notices the Control sent to the Ticket, and what the refusal says of its Notice. */
@@ -448,7 +448,7 @@ test('a refusal Notice whose outcome was unknown is found on the Ticket by its m
   const h = await harness(t, remote);
   const { time } = await h.start();
   await time.sleeping();
-  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['ambiguous', 1, 1]);
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['uncertain', 1, 1]);
   time.advance();
   await time.sleeping();
   assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 1]);
@@ -459,7 +459,7 @@ test('a refusal Notice that the search proves was never created is sent again, o
   const h = await harness(t, remote);
   const { time } = await h.start();
   await time.sleeping();
-  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['ambiguous', 0, 1]);
+  assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['uncertain', 0, 1]);
   time.advance();
   await time.sleeping();
   assert.deepEqual([await toldState(h), notices(remote, 1).length, posts(h)], ['published', 1, 2]);

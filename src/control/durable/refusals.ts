@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDoc } from '@earendil-works/pi-durable';
 import type { GitHubTicketRef } from '../../issue-tracker/index.js';
+import { refusalsOneToTwo } from '../rules/conversation-records.js';
 import { refusalVerdict, ticketKey, type Hold, type RefusalVerdict } from '../rules/admission.js';
 import type { CandidateView, RefusedTicketView, RepositoryRefusals, WorkNotice } from '../types.js';
-import { commentTransition, type ReplyUpdate } from './feedback.js';
 import type { Session } from './store.js';
 
 // The admission refusals of Tickets that have no Work: a Ticket with the admission label that the Factory does not admit for a reason a
 // person lifts on GitHub is told on the Ticket by a Notice, once per reason, and listed by `status` while the refusal stands. The Notice is the
-// Work's own: intent recorded before the effect, discovery after doubt, never sent once its reason is gone.
+// Work's own: intent recorded before the effect, published through the conversation seam, never sent once its reason is gone.
 
 /** A pull request that claims the Ticket, as much of it as `status` lists. */
 type Claim = Pick<NonNullable<Hold['pullRequests']>[number], 'number' | 'url' | 'state' | 'merged'>;
@@ -22,13 +22,20 @@ export type RefusalRecord = {
   notices: WorkNotice[];
   updatedAt: string;
 };
-/** Storage format 4 document: the admission refusals by Ticket, with the Notice each one owes. */
+/**
+ * Storage format 4 document: the admission refusals by Ticket, with the Notice each one owes. Version 2 = storage format 9: the Notices'
+ * publication in the conversation seam's states; a version 1 record is converted only by the explicitly requested factory-storage-8-to-9.
+ */
 export const admissionRefusals = defineDoc<{ tickets: Record<string, RefusalRecord> }>({
   kind: 'factory.admission-refusal',
-  version: 1,
+  version: 2,
   scope: 'session',
   initial: () => ({ tickets: {} }),
   checkpointWhen: () => true,
+  migrate: (value, fromVersion) => {
+    if (fromVersion !== 1) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    return refusalsOneToTwo(value) as unknown as { tickets: Record<string, RefusalRecord> };
+  },
 });
 
 /** Notices kept per Ticket, Tickets kept in all, and what `status` lists: the document and the view stay bounded however many Tickets are refused. */
@@ -131,27 +138,9 @@ export async function recordRefusals(session: Session, round: RefusalRound): Pro
   }, BACKGROUND_CONTEXT);
 }
 
-/** The records of the Tickets, as the Notice desk reads them (a copy: the desk records what it did through `recordRefusalPublication`). */
+/** The records of the Tickets, as the conversation seam lists their Notices (a copy: it records what it did in its own commits). */
 export async function readRefusals(session: Session): Promise<RefusalRecord[]> {
   return Object.values((await session.snapshot(admissionRefusals, BACKGROUND_CONTEXT))?.tickets ?? {});
-}
-
-/**
- * The publication transitions of the Notice of a refusal, as a Work's Notices. Before the attempt the refusal is read again: a Notice whose
- * reason is not the Ticket's now is `withdrawn` and never sent.
- */
-export async function recordRefusalPublication(session: Session, key: string, noticeId: string, update: ReplyUpdate): Promise<string> {
-  return session.commit(async tx => {
-    const record = (await tx.doc(admissionRefusals)).tickets[key];
-    const notice = record?.notices.find(item => item.noticeId === noticeId);
-    if (!record || !notice) return 'stale';
-    const at = new Date().toISOString();
-    if (update.kind === 'begin' && unsent(notice) && record.current?.reasonKey !== notice.key) {
-      Object.assign(notice.publication, { state: 'withdrawn', updatedAt: at });
-      return 'withdrawn';
-    }
-    return commentTransition(notice.publication, update, at);
-  }, BACKGROUND_CONTEXT);
 }
 
 function viewOf(record: RefusalRecord & { current: NonNullable<RefusalRecord['current']> }): RefusedTicketView {

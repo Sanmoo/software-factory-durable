@@ -11,6 +11,7 @@ import { controlStorageCompatibility } from '../../contracts/index.js';
 import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.js';
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
 import { currentQuestion, currentWork, type AskedQuestion } from '../rules/divergence-records.js';
+import { refusalsOneToTwo } from '../rules/conversation-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -29,6 +30,7 @@ export const currentFormat = controlStorageCompatibility.format;
  */
 export type FormatTable = Record<number, Record<string, number>>;
 const questionOne = { 'factory.question': 1 };
+const refusalOne = { 'factory.admission-refusal': 1 };
 const original = { 'factory.request': 1, 'factory.ticket-index': 1, 'factory.work': 1, 'factory.slots': 1, 'factory.question': 1 };
 const formats: FormatTable = {
   1: { 'factory.installation': 1, ...original },
@@ -38,13 +40,13 @@ const formats: FormatTable = {
   // format 6 differs from format 5 only by `factory.installation` v6 and `factory.work` v2 (Dependency evaluations in the current record);
   // format 7 differs from format 6 only by `factory.installation` v7 and `factory.work` v3 (access evidence as neutral text); format 8 differs
   // from format 7 only by `factory.installation` v8, `factory.work` v4 and `factory.question` v2 (no divergence waits for a Question).
-  4: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
-  5: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 5, 'factory.work': 1 },
-  6: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 6, 'factory.work': 2 },
-  7: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 7, 'factory.work': 3 },
-  // Format 9 differs from format 8 only by `factory.installation` v9, `factory.work` v5 and `factory.question` v3 (the conversation seam's
-  // publication states).
-  8: { ...controlStorageCompatibility.documents, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
+  4: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
+  5: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 5, 'factory.work': 1 },
+  6: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 6, 'factory.work': 2 },
+  7: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 7, 'factory.work': 3 },
+  // Format 9 differs from format 8 only by `factory.installation` v9, `factory.work` v5, `factory.question` v3 and `factory.admission-refusal`
+  // v2 (the conversation seam's publication states).
+  8: { ...controlStorageCompatibility.documents, ...refusalOne, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -106,7 +108,7 @@ export const supportedMigrations = [
     from: 8,
     to: 9,
     changes:
-      "factory.installation v8 → v9, factory.work v4 → v5 and factory.question v2 → v3: the storage format identity becomes 9; every Work is rewritten with its Claim's publication, and every Question with its own, in the conversation seam's states (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; a Question's known failures, GitHub's own waits aside, become its failures, and none is abandoned; reference, wait, comment and code are kept); nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); nothing is published nor withdrawn; every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -243,7 +245,9 @@ const preservedLine = (kind: string, key: string | undefined, version: number, v
     ? `${kind}:${key ?? ''}:${canonical(currentWork(version, value, asked))}\n`
     : kind === 'factory.question'
       ? `${kind}:${key ?? ''}:${canonical(currentQuestion(version, value))}\n`
-      : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+      : kind === 'factory.admission-refusal'
+        ? `${kind}:${key ?? ''}:${canonical(version === 1 ? refusalsOneToTwo(value) : value)}\n`
+        : `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
 /** Open and answered Questions, counted in their current record as the digest reads them: one factory-storage-7-to-8 withdraws is not open. */
 const questionCounts = (stored: readonly JsonObject[]) => {
   const states = stored.map(value => (value.question as JsonObject | null)?.state);

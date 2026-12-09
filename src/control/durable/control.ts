@@ -70,7 +70,7 @@ import { readTriageRequests } from './triage-requests.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
-import { recordRefusals, refusalStatus } from './refusals.js';
+import { readRefusals, recordRefusals, refusalStatus, type RefusalRecord } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
@@ -375,6 +375,13 @@ function pendingByState(publications: readonly (ConversationPublication | null |
   for (const publication of publications) if (conversationPending(publication)) counts[publication!.state as keyof typeof counts] += 1;
   return counts;
 }
+/** What `status` counts of the Works' comments not published yet, by artifact; the Notices include those of the refused Tickets. */
+const conversationStatus = (works: readonly WorkRecord[], refusals: readonly RefusalRecord[]) => ({
+  claims: pendingByState(works.map(work => work.claim?.publication)),
+  notices: pendingByState([...works.flatMap(work => work.notices ?? []), ...refusals.flatMap(record => record.notices)].map(item => item.publication)),
+  replies: pendingByState(works.flatMap(work => work.feedback?.replies ?? []).map(item => item.publication)),
+  reports: pendingByState(works.flatMap(work => work.incorporationReports ?? []).map(item => item.publication)),
+});
 /** The Jira adapter when this owner polls: the Jira desks need both (no adapter composed, or no polling: no Jira desk). */
 const pollingJira = (options: { access?: AccessDependencies | undefined; polling?: PollingOptions | undefined }) =>
   options.polling ? options.access?.trackers?.jira : undefined;
@@ -497,7 +504,6 @@ export async function openControl(input: {
           tracker: options.access.tracker,
           readWorks: () => readWorks(state),
           stopped: () => stopped,
-          now: () => calendar.now(),
         })
       : undefined;
   const conversation = conversationDesk(options, state, () => stopped, calendar);
@@ -1227,7 +1233,7 @@ export async function openControl(input: {
           unpublished: allQuestions.filter(item => item.state === 'open' && item.publication.state !== 'published').length,
           publications: pendingByState(allQuestions.map(item => item.publication)),
         },
-        claims: pendingByState(works.map(work => work.claim?.publication)),
+        ...conversationStatus(works, await readRefusals(state)),
         selection: { next: selection(works).next },
         polling: {
           ...polling,

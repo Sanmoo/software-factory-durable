@@ -5,6 +5,7 @@ import type {
   ExplicitCleanupItem,
   ExplicitCleanupPlan,
   ExplicitCleanupSelection,
+  FeedbackView,
   QuestionView,
   RetentionView,
   WorkView,
@@ -35,7 +36,9 @@ type Work = Pick<
   | 'pendingRecovery'
   | 'retention'
   | 'claim'
->;
+  | 'notices'
+  | 'incorporationReports'
+> & { feedback?: { replies?: FeedbackView['replies'] } | null | undefined };
 type Facts = {
   running: boolean;
   questions: Pick<QuestionView, 'questionId' | 'state' | 'publication'>[];
@@ -75,7 +78,7 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
     // A comment that may have been sent, conflicts or was refused is still owed or to decide; `intended` is never sent once the Work closed.
     else if (conversationUnsettled(question.publication)) reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
   }
-  reasons.push(...claimProtections(work));
+  reasons.push(...conversationProtections(work));
   const readinessEffect = work.readiness?.effect;
   if (readinessEffect && (readinessEffect.state === 'intended' || readinessEffect.state === 'attempted'))
     reasons.push(`EFFECT_UNSETTLED:readiness:${readinessEffect.effectId}`);
@@ -94,9 +97,13 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
   return [...new Set(reasons)];
 }
 
-/** The Claim whose send may have gone out, conflicts or was refused: the comment is owed, so its Work is kept. */
-const claimProtections = ({ claim }: Pick<Work, 'claim'>) =>
-  claim && conversationUnsettled(claim.publication) ? [`EFFECT_UNSETTLED:claim:${claim.claimId}`] : [];
+/** Each comment of the Work whose send may have gone out, conflicts or was refused: the comment is owed, so its Work is kept. */
+const conversationProtections = ({ claim, notices, incorporationReports, feedback }: Pick<Work, 'claim' | 'notices' | 'incorporationReports' | 'feedback'>) => [
+  ...(claim && conversationUnsettled(claim.publication) ? [`EFFECT_UNSETTLED:claim:${claim.claimId}`] : []),
+  ...(notices ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:notice:${item.noticeId}`),
+  ...(feedback?.replies ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:reply:${item.replyId}`),
+  ...(incorporationReports ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:report:${item.reportId}`),
+];
 
 /** A resource cleanup still in progress: waiting, an automatically retried resource, or an explicit plan not swept yet. */
 function cleanupPending(cleanup: Work['cleanup']): boolean {

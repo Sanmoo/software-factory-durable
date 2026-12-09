@@ -1,3 +1,4 @@
+import type { ConversationState } from './conversation.js';
 import type { QuestionView, WorkClaim } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 
@@ -7,21 +8,41 @@ import { isGitHubWait } from './github-wait.js';
 export const conversationMigration = 'factory-storage-8-to-9';
 
 /** A publication state of before the seam, in the seam's states: a send in doubt is `uncertain`; every other state keeps its name. */
-const conversationStateOf = (state: string) => (state === 'ambiguous' ? 'uncertain' : state);
+const conversationStateOf = (state: string) => (state === 'ambiguous' ? 'uncertain' : state) as ConversationState;
 
-type Work = { claim?: WorkClaim | null };
+type Published = { publication: { state: string } };
+type Work = { claim?: Published | null; notices?: Published[]; feedback?: { replies?: Published[] } | null; incorporationReports?: Published[] };
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+/** Every comment a Work publishes through the seam, as stored. */
+const workComments = (work: Work): Published[] => [
+  ...(work.claim ? [work.claim] : []),
+  ...(work.notices ?? []),
+  ...(work.feedback?.replies ?? []),
+  ...(work.incorporationReports ?? []),
+];
+/** Rewrites each publication in the seam's states, in place; whether one changed. */
+function convert(comments: readonly Published[]) {
+  let changed = false;
+  for (const { publication } of comments) {
+    const state = conversationStateOf(publication.state);
+    if (state === publication.state) continue;
+    publication.state = state;
+    changed = true;
+  }
+  return changed;
+}
+
 /**
- * `factory.work` v4 → v5: the Claim's publication in the seam's states. Its reference, its failures, its wait, its comment and its code are
- * kept; a Claim in doubt (`ambiguous`) is `uncertain`, so the next read decides it.
+ * `factory.work` v4 → v5: the publication of the Work's Claim, Notices, replies to `/factory` commands and Incorporation reports in the seam's
+ * states. Their references, failures, waits, comments and codes are kept; one in doubt (`ambiguous`) is `uncertain`, so the next read decides
+ * it. A refused one past the bound of before is `failed` still, and is sent again after the wait.
  */
 export function workFourToFive<T extends { work?: unknown }>(value: T): T {
   const recorded = value.work as Work | null | undefined;
-  const state = recorded?.claim?.publication.state as string | undefined;
-  if (!recorded?.claim || state === undefined || conversationStateOf(state) === state) return value;
+  if (!recorded || !workComments(recorded).some(item => conversationStateOf(item.publication.state) !== item.publication.state)) return value;
   const work = copy(recorded);
-  work.claim!.publication.state = conversationStateOf(state) as WorkClaim['publication']['state'];
+  convert(workComments(work));
   return { ...value, work };
 }
 
@@ -71,4 +92,11 @@ export function questionTwoToThree<T extends { question?: unknown }>(value: T): 
   if (!recorded?.publication) return value;
   const question = copy(recorded);
   return { ...value, question: { ...question, publication: questionPublicationOf(question.publication, Boolean(question.jira)) } };
+}
+
+type Refusals = { tickets: Record<string, { notices: Published[] }> };
+/** `factory.admission-refusal` v1 → v2: the publication of each refused Ticket's Notices in the seam's states, as a Work's Notices. */
+export function refusalsOneToTwo<T>(value: T): T {
+  const converted = copy(value) as Refusals;
+  return convert(Object.values(converted.tickets ?? {}).flatMap(record => record.notices)) ? (converted as T) : value;
 }
