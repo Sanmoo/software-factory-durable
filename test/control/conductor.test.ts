@@ -9,6 +9,7 @@ import { admitTicket, initialize, recordDependencies } from '../../src/control/d
 import { readWork, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { admitExecution } from '../../src/control/durable/execution.js';
 import { createConductor, type ExecutionHandle } from '../../src/control/durable/conductor.js';
+import { createOwnerStop } from '../../src/control/durable/owner-stop.js';
 import { ticketOf } from '../../src/control/durable/ticket-comments.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation } from '../../src/control/types.js';
@@ -41,9 +42,9 @@ async function harness(
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-conductor-'));
   const opened = await openStore(join(dir, 'control.sqlite'));
-  const stopping = new AbortController();
+  const ownerStop = createOwnerStop();
   t.after(async () => {
-    stopping.abort();
+    ownerStop.stop();
     await opened.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -82,7 +83,6 @@ async function harness(
   const awaited = new Map<string, () => void>();
   /** Resolves when the conductor next observes `outcome`; no polling. */
   const observation = (outcome: string) => new Promise<void>(resolve => awaited.set(outcome, resolve));
-  let uncertainStops = 0;
   const conduct = createConductor({
     session,
     access,
@@ -90,22 +90,11 @@ async function harness(
     readWorks: async () => [(await readWork(session, work_id))!],
     paused: async () => false,
     clock: mono.clock,
-    stopping,
-    checkStop: () => {
-      if (stopping.signal.aborted) throw new Error('OWNER_STOPPING');
-    },
-    untilStopped: promise =>
-      stopping.signal.aborted
-        ? Promise.reject(new Error('OWNER_STOPPING'))
-        : new Promise((resolve, reject) => {
-            stopping.signal.addEventListener('abort', () => reject(new Error('OWNER_STOPPING')), { once: true });
-            promise.then(resolve, reject);
-          }),
+    ownerStop,
     observe: (_work, outcome, reasons = []) => {
       observed.push({ outcome, reasons });
       awaited.get(outcome)?.();
     },
-    countUncertainStop: () => void uncertainStops++,
     revalidateAuthorization: async () => ({ ok: true, observedAt: new Date().toISOString() }),
     freshEvaluation,
     appIdentity: async () => app,
@@ -138,7 +127,7 @@ async function harness(
   };
   const record = async () => (await readWork(session, work_id))!;
   const kinds = () => doubles.calls.map(call => call.kind);
-  return { doubles, mono, stopping, observed, observation, start, record, kinds, uncertain: () => uncertainStops };
+  return { doubles, mono, ownerStop, observed, observation, start, record, kinds, uncertain: () => ownerStop.stop().uncertain };
 }
 
 /** A promise and the function that settles it: the moment a double reaches a step. */
@@ -162,14 +151,14 @@ test('an owner stop during the boot, before any activation: no credential is iss
   h.doubles.sandbox.start = async () => {
     h.doubles.calls.push({ kind: 'start' });
     requested.reached();
-    await new Promise(resolve => h.stopping.signal.addEventListener('abort', resolve, { once: true }));
+    await new Promise(resolve => h.ownerStop.signal.addEventListener('abort', resolve, { once: true }));
     throw new Error('SANDBOX_START_ABORTED');
   };
   const handle = await h.start();
   await requested.promise;
   assert.equal(handle.elapsed(), null, 'no start was confirmed yet');
   assert.equal(await handle.withdraw('external-wait'), 'not-active', 'no credential was issued yet');
-  h.stopping.abort();
+  h.ownerStop.stop();
   await ended(handle);
   const execution = (await h.record()).execution!;
   assert.equal(execution.state, 'held');
@@ -195,7 +184,7 @@ test('an owner stop during a planned boot swap: the swap completes into the new 
     if (input.reason === 'planned-swap') {
       h.doubles.calls.push({ kind: 'swap-start' });
       swapRequested.reached();
-      await new Promise(resolve => h.stopping.signal.addEventListener('abort', resolve, { once: true }));
+      await new Promise(resolve => h.ownerStop.signal.addEventListener('abort', resolve, { once: true }));
     }
     return start(input);
   };
@@ -205,7 +194,7 @@ test('an owner stop during a planned boot swap: the swap completes into the new 
   h.mono.advance(3000_000);
   await swapRequested.promise;
   assert.equal(handle.elapsed(), 3000_000);
-  h.stopping.abort();
+  h.ownerStop.stop();
   await ended(handle);
   const work = await h.record();
   const execution = work.execution!;
@@ -263,7 +252,7 @@ test('an owner stop before the first review round: the Factory checkpoints the d
   const handle = await h.start();
   await working;
   assert.equal(handle.elapsed(), 0);
-  h.stopping.abort();
+  h.ownerStop.stop();
   await ended(handle);
   const work = await h.record();
   const execution = work.execution!;

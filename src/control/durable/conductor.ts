@@ -27,6 +27,7 @@ import { stackedBase, startable } from '../rules/dependencies.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { recordEnvironment } from './admission.js';
 import { currentExecution, guardedChange, readWork, type WorkRecord } from './work-record.js';
+import type { OwnerStop } from './owner-stop.js';
 import {
   beginRenewal,
   blockBeforeStart,
@@ -293,13 +294,9 @@ export type ConductorDependencies = {
   controllerRunId?: string;
   /** Live duration/timeout clock: local monotonic. */
   clock: PollingClock;
-  /** The owner stop: no new effect starts after it. */
-  stopping: { readonly signal: AbortSignal };
-  checkStop(): void;
-  untilStopped<T>(promise: Promise<T>): Promise<T>;
+  /** The owner stop, the same instance as the dispatcher's: no new effect starts after it. */
+  ownerStop: OwnerStop;
   observe(work_id: string | null, outcome: string, reasons?: string[]): void;
-  /** An administrative stop whose cessation could not be confirmed (the owner stop is then uncertain, never clean). */
-  countUncertainStop(): void;
   revalidateAuthorization(work: WorkRecord): Promise<{ ok: true; observedAt: string } | { ok: false; reasons: string[] }>;
   freshEvaluation(work: WorkRecord): Promise<{ attemptId: string; evaluation: DependencyEvaluation }>;
   appIdentity(): Promise<FactoryAppIdentity | null>;
@@ -318,20 +315,7 @@ export type ConductorDependencies = {
  * pass, the admission, the Slots and the supervision, and follows each running Execution by the handle `conduct` returns.
  */
 export function createConductor(deps: ConductorDependencies) {
-  const {
-    session,
-    ports,
-    clock,
-    stopping,
-    checkStop,
-    untilStopped,
-    observe,
-    revalidateAuthorization,
-    freshEvaluation,
-    appIdentity,
-    discover,
-    configuredScope,
-  } = deps;
+  const { session, ports, clock, ownerStop, observe, revalidateAuthorization, freshEvaluation, appIdentity, discover, configuredScope } = deps;
   /** The guest's workspace as the sandbox's fixed program observes it for the preservation gate; it never throws. */
   async function observePreservation(
     work: WorkRecord,
@@ -375,7 +359,16 @@ export function createConductor(deps: ConductorDependencies) {
     readOriginOf(deps.access, work, branch, compareFrom, base, options.activity);
 
   type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
-  const reviewRound = createReviewRound({ session, access: deps.access, ports, readWorks: () => deps.readWorks(), clock, stopping, checkStop, observe });
+  const reviewRound = createReviewRound({
+    session,
+    access: deps.access,
+    ports,
+    readWorks: () => deps.readWorks(),
+    clock,
+    stopping: ownerStop,
+    checkStop: ownerStop.check,
+    observe,
+  });
   /**
    * A Work whose Base was delivered while its commits stood only on its branch continues that branch onto the trunk: reviewed against the
    * Base's merge commit, where its own commits are replayed. `before`: its earlier Executions, oldest first;
@@ -611,10 +604,10 @@ export function createConductor(deps: ConductorDependencies) {
     };
     // Activity scope of THIS Execution: the timeout interrupts it (Builder and reviewers) without stopping the owner.
     const interrupt = new AbortController();
-    const activitySignal = AbortSignal.any([stopping.signal, interrupt.signal]);
+    const activitySignal = AbortSignal.any([ownerStop.signal, interrupt.signal]);
     const interrupted = () => interrupt.signal.aborted;
     const wait = <T>(promise: Promise<T>): Promise<T> =>
-      untilStopped(
+      ownerStop.until(
         new Promise<T>((resolve, reject) => {
           const abort = () => reject(new Error('EXECUTION_TIMEOUT'));
           if (interrupt.signal.aborted) {
@@ -659,7 +652,7 @@ export function createConductor(deps: ConductorDependencies) {
     const armTimeout = (timeoutSeconds: number | null) => {
       if (timeoutSeconds === null) return; // no timeout: no implicit cut of any length
       state.timer = (async () => {
-        const signal = AbortSignal.any([timerStop.signal, stopping.signal]);
+        const signal = AbortSignal.any([timerStop.signal, ownerStop.signal]);
         while (!signal.aborted) {
           const ms = elapsed()!;
           if (timeoutReached(timeoutSeconds, ms)) {
@@ -744,7 +737,7 @@ export function createConductor(deps: ConductorDependencies) {
         correct: request => correctPreservation(request),
         sleep: ms => clock.sleep(ms, activitySignal),
         wait,
-        checkStop,
+        checkStop: ownerStop.check,
         id: randomUUID,
         activity,
         observed: (event, detail) => observe(work.work_id, event, detail),
@@ -864,7 +857,7 @@ export function createConductor(deps: ConductorDependencies) {
         await blockLivePublication(session, work.work_id, executionId, [prompt.kind === 'too-large' ? 'PROMPT_TOO_LARGE' : 'CREDENTIALS_WITHDRAWN']);
         return;
       }
-      checkStop();
+      ownerStop.check();
       const invocationId = randomUUID();
       const request = await beginLivePublication(session, work.work_id, executionId, invocationId);
       if (request === 'stale') return;
@@ -896,7 +889,7 @@ export function createConductor(deps: ConductorDependencies) {
           { credential: grant.delivery },
         );
       } catch (error) {
-        if (interrupted() || stopping.signal.aborted) throw error;
+        if (interrupted() || ownerStop.signal.aborted) throw error;
         await settleLivePublication(session, work.work_id, executionId, { status: 'not-started', code: codeOf(error, 'PUBLICATION_ACTIVATION_FAILED') });
         return;
       }
@@ -948,13 +941,13 @@ export function createConductor(deps: ConductorDependencies) {
       let continuing = request.session;
       const launched = await launch(continuing)
         .catch(error => {
-          if (!continuing || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
+          if (!continuing || interrupted() || ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
           observe(work.work_id, 'preservation-correction-fresh-session', [codeOf(error, 'CONTINUATION_REFUSED')]);
           continuing = null;
           return launch(null);
         })
         .catch(error => {
-          if (interrupted() || stopping.signal.aborted) throw error;
+          if (interrupted() || ownerStop.signal.aborted) throw error;
           return codeOf(error, 'PRESERVATION_ACTIVATION_FAILED');
         });
       if (typeof launched === 'string') return { status: 'not-started', code: launched, session: request.session };
@@ -1038,7 +1031,7 @@ export function createConductor(deps: ConductorDependencies) {
       const watch = (state.environmentWatch = new AbortController());
       if (!state.environment || !state.boot) return;
       void ports.sandbox
-        .awaitEnvironmentEnd({ environment: state.environment, boot: state.boot, signal: AbortSignal.any([watch.signal, stopping.signal]) })
+        .awaitEnvironmentEnd({ environment: state.environment, boot: state.boot, signal: AbortSignal.any([watch.signal, ownerStop.signal]) })
         .then(
           observed => {
             if (!observed || watch.signal.aborted || interrupt.signal.aborted) return;
@@ -1079,7 +1072,7 @@ export function createConductor(deps: ConductorDependencies) {
       },
     });
     try {
-      checkStop();
+      ownerStop.check();
       // Ticket 50: an operator remedy accepted with a retry (recreate the divergent artifact seeds) is applied by THIS preparation only.
       const remedy = work.startRemedy ?? null;
       const pinned = await executionEnvironment(work, executionId, configured, execution.request.base);
@@ -1241,7 +1234,7 @@ export function createConductor(deps: ConductorDependencies) {
         return;
       }
       enter({ kind: 'prepared' });
-      checkStop();
+      ownerStop.check();
       state.startRequested = true;
       bootClock.starting(originAtStart, clone.commit);
       const started = await ports.sandbox.start({
@@ -1274,7 +1267,7 @@ export function createConductor(deps: ConductorDependencies) {
       }
       // Revalidation immediately before activation: authorization and a FRESH dependency evaluation of THIS attempt.
       enter({ kind: 'booted' });
-      checkStop();
+      ownerStop.check();
       const authorization = await revalidateAuthorization(work);
       const { attemptId, evaluation } = await freshEvaluation(work);
       const refuse = async (reasons: string[]) => {
@@ -1385,7 +1378,7 @@ export function createConductor(deps: ConductorDependencies) {
         return;
       }
       enter({ kind: 'revalidated' });
-      checkStop();
+      ownerStop.check();
       // Durable issuance intent BEFORE the call: an issued token is never unknown to the authority.
       if ((await recordIssuance(session, work.work_id, executionId, { requestedAt: new Date().toISOString(), outcome: 'requested' })) !== 'recorded') {
         observe(work.work_id, 'stale');
@@ -1405,7 +1398,7 @@ export function createConductor(deps: ConductorDependencies) {
         ports,
         work_id: work.work_id,
         executionId,
-        stopping: stopping.signal,
+        stopping: ownerStop.signal,
         context,
         repositoryConfigured: () =>
           deps.access.repositories.some(
@@ -1472,7 +1465,7 @@ export function createConductor(deps: ConductorDependencies) {
         return;
       }
       enter({ kind: 'credential-confirmed', resume: Boolean(plan.continuation) });
-      checkStop(); // owner stop: the catch below withdraws and attempts revocation
+      ownerStop.check(); // owner stop: the catch below withdraws and attempts revocation
       if (state.lifecycle.withdrawn) {
         await withdrawnBeforeActivation();
         return;
@@ -1484,7 +1477,7 @@ export function createConductor(deps: ConductorDependencies) {
         startCommitted = resolve;
       });
       const onQuestion = async (request: WorkerQuestion) => {
-        if (!(await untilStopped(startConfirmed))) return { status: 'refused' as const, code: 'START_NOT_CONFIRMED' };
+        if (!(await ownerStop.until(startConfirmed))) return { status: 'refused' as const, code: 'START_NOT_CONFIRMED' };
         const outcome = await registerQuestion(session, {
           work_id: work.work_id,
           executionId,
@@ -1584,7 +1577,7 @@ export function createConductor(deps: ConductorDependencies) {
       // A recovery whose preserved session the Workers refuse starts a new session with the recovery instruction, and records the refusal.
       let handle = await launchBuilder(prompt, plan.continuation).catch(async error => {
         const fallback = plan.fallback;
-        if (!fallback || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
+        if (!fallback || interrupted() || ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
         const code = codeOf(error, 'SESSION_RESUMPTION_REFUSED');
         enter({ kind: 'session-refused' });
         const sha256 = createHash('sha256').update(fallback.prompt).digest('hex');
@@ -1608,7 +1601,7 @@ export function createConductor(deps: ConductorDependencies) {
           return Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication);
         },
         recordNotice: notice => recordSwapNotice(session, work.work_id, executionId, notice),
-        checkStop,
+        checkStop: ownerStop.check,
         interrupted,
         activateNotice: ({ environment: own, boot: oldBoot, invocationId, prompt, session: continued, credential }) =>
           ports.workers.activate(
@@ -1706,7 +1699,7 @@ export function createConductor(deps: ConductorDependencies) {
       await state.lifecycle.attach(handle.worker);
       try {
         enter({ kind: 'activated' });
-        const start = await untilStopped(handle.started);
+        const start = await ownerStop.until(handle.started);
         // The local monotonic clock of this Execution starts with the start receipt observation (never another process's origin).
         const startMark = clock.monotonic();
         let consumed: Awaited<ReturnType<typeof confirmStart>> | undefined;
@@ -1889,7 +1882,7 @@ export function createConductor(deps: ConductorDependencies) {
               try {
                 await publishInBoot(checkout.path);
               } catch (error) {
-                if (interrupted() || stopping.signal.aborted) throw error;
+                if (interrupted() || ownerStop.signal.aborted) throw error;
                 observe(work.work_id, 'in-boot-publication-failed', [codeOf(error, 'IN_BOOT_PUBLICATION_FAILED')]);
               }
               enter({ kind: 'published' });
@@ -1981,7 +1974,7 @@ export function createConductor(deps: ConductorDependencies) {
       await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed', budgetEnd);
       observe(work.work_id, stop?.cessationConfirmed ? 'ended-slot-released' : 'ended-cessation-unconfirmed');
     } catch (error) {
-      const ending = interrupted() && !stopping.signal.aborted ? enter({ kind: 'interrupted', by: state.interruption }).action : null;
+      const ending = interrupted() && !ownerStop.signal.aborted ? enter({ kind: 'interrupted', by: state.interruption }).action : null;
       if (ending === 'end-cancelled') {
         // Ticket 25 (spec §5.4/§12.3): the prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
         // the activity signal). A request already sent may conclude; nothing is rolled back. The end is recorded, the own boot stopped and the
@@ -2067,7 +2060,7 @@ export function createConductor(deps: ConductorDependencies) {
         return;
       }
       await questionUncertain().catch(() => {});
-      if (stopping.signal.aborted) {
+      if (ownerStop.signal.aborted) {
         await state.reviewTask?.catch(() => {});
         const administrative = enter({ kind: 'owner-stop', activated: state.activated }).action === 'administrative-stop';
         // Final review, must-fix 1: a graceful stop of the controller ends this boot too. Checked first, while the environment is alive.
@@ -2090,14 +2083,14 @@ export function createConductor(deps: ConductorDependencies) {
           // An end that could not be recorded here leaves the loss to the reconciliation of the next controller start.
           await settleUnpublished(stop).catch(() => {});
           if (forced) {
-            deps.countUncertainStop();
+            ownerStop.countUncertain();
             if ((await readWork(session, work.work_id))?.execution?.state !== 'ended')
               await hold(
                 'ADMINISTRATIVE_STOP_FORCED',
                 'The own boot had to be terminated forcibly (grace period expired): not a clean stop; the next controller boot reconciles it as an interruption.',
               ).catch(() => {});
           } else if (!settled) {
-            deps.countUncertainStop();
+            ownerStop.countUncertain();
             await hold(
               'ADMINISTRATIVE_STOP_CESSATION_UNCONFIRMED',
               'The owner stopped; the cessation of this activity (or its durable end) is not confirmed. ' +
@@ -2113,7 +2106,7 @@ export function createConductor(deps: ConductorDependencies) {
               () => {},
             );
           } else {
-            deps.countUncertainStop();
+            ownerStop.countUncertain();
             await hold(
               'OWNER_STOPPED_BEFORE_ACTIVATION_CESSATION_UNCONFIRMED',
               'The owner stopped before activation; no worker was launched and the reservation was released without consumption. The own boot cessation is not confirmed, so the Slot is kept (ticket 26).',
