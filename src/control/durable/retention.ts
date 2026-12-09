@@ -29,7 +29,7 @@ import {
   type DetailDecision,
   type PlanFacts,
 } from '../rules/retention.js';
-import { works, type WorkRecord } from './work-record.js';
+import { guardedChange, loadWork, workExists, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { initialCleanup } from './delivery.js';
 import type { Session } from './store.js';
@@ -102,13 +102,8 @@ function refresh(work: WorkRecord, view: RetentionView, input: { now: number; pr
         .slice(0, 300)}): ` +
       'their environment is kept (nothing is followed or repaired); inspect or remove that file as the administrator, then the next sweep copies the rest and removes the environment.';
 }
-async function onWork<T>(session: Session, work_id: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>): Promise<T | 'stale'> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return 'stale' as const;
-    return change(work, tx);
-  }, BACKGROUND_CONTEXT);
-}
+const onWork = <T>(session: Session, work_id: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>) =>
+  guardedChange(session, work_id, workExists, change);
 
 /** Preservation result of one recorded Builder session (a preserved copy is never replaced or downgraded). */
 export async function recordSessionPreservation(session: Session, work_id: string, entry: PreservedSessionView) {
@@ -479,7 +474,7 @@ const receiptOf = (input: CleanupInput, outcome: CleanupReceipt['outcome'], reas
  */
 export async function acceptCleanupPlan(session: Session, input: CleanupInput & { operation: 'cleanup-plan' }, facts: (work: WorkRecord) => PlanFacts) {
   return command(session, input, async tx => {
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     if (!work) return receiptOf(input, 'not-applied', 'WORK_NOT_FOUND', null);
     const current = facts(work);
     const computed = planExplicitCleanup(work, input.select, current);
@@ -520,7 +515,7 @@ export async function acceptCleanupPlan(session: Session, input: CleanupInput & 
  */
 export async function acceptCleanupConfirm(session: Session, input: CleanupInput & { operation: 'cleanup-confirm' }, facts: (work: WorkRecord) => PlanFacts) {
   return command(session, input, async tx => {
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     if (!work) return receiptOf(input, 'not-applied', 'WORK_NOT_FOUND', null);
     const view = retentionOf(work);
     const plan = view.plans.find(item => item.planId === input.plan_id);

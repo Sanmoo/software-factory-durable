@@ -11,7 +11,6 @@ import type {
   ObservedStackStop,
   StackStop,
 } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
 import {
   failingReconciliation,
   lostCommit,
@@ -50,7 +49,7 @@ import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest } from './admission.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { guardedChange, loadWork, openCurrentWork, reconcilableWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -198,22 +197,9 @@ function reviewIncompleteOf(work: WorkRecord): string | null {
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 /** `reconcile`: the discovery/observation commits, also allowed on a cancelled or closed-unmerged Work (review MED: never a request/advance). */
-async function onWork<T>(session: Session, work_id: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>, reconcile = false): Promise<T | 'stale'> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    // Ticket 25: a cancelled Work's attempted publication is still reconciled (publicationStep gates what may happen to it).
-    const ended = work?.result === 'cancelled' || work?.result === 'closed-unmerged';
-    if (
-      !work ||
-      !(work.result === 'open' || (reconcile && ended)) ||
-      (index.tickets[ticketKey(work.ticket)]?.current !== work_id && !(reconcile && work.result === 'cancelled'))
-    )
-      return 'stale' as const;
-    return change(work, tx);
-  }, BACKGROUND_CONTEXT);
-}
+// Ticket 25: a cancelled Work's attempted publication is still reconciled (publicationStep gates what may happen to it).
+const onWork = <T>(session: Session, work_id: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>, reconcile = false) =>
+  guardedChange(session, work_id, reconcile ? reconcilableWork : openCurrentWork, change);
 
 /**
  * The native stack a Stacked Work's own pull request joined, right above its Base's: recorded once, while that pull request is still its
@@ -904,9 +890,6 @@ export function markReconciliationExecution(work: WorkRecord, execution: Executi
   Object.assign(inForce, { state: 'executing', executionId: execution.executionId });
 }
 
-/** The Work is open and the current cycle of its Ticket. */
-const openCurrent = (index: { tickets: Record<string, { current: string } | undefined> }, work: WorkRecord) =>
-  work.result === 'open' && index.tickets[ticketKey(work.ticket)]?.current === work.work_id;
 /** A blocked publication that already has a pending re-evaluation. */
 type Publication = NonNullable<WorkRecord['publication']>;
 const reevaluationPending = (publication: Publication): publication is Publication & { reevaluation: NonNullable<Publication['reevaluation']> } =>
@@ -929,14 +912,13 @@ export async function acceptPublicationReevaluation(
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as Receipt;
     }
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     const base = { kind: 'durable' as const, request_id: input.request_id, operation: 'reevaluate-publication' as const, work_id: input.work_id };
     const refuse = (code: string): Receipt => ({ ...base, outcome: 'not-applied', reason: code, nextStep: null });
     const publication = work?.publication ?? null;
     let receipt: Receipt;
     if (!work) receipt = refuse('WORK_NOT_FOUND');
-    else if (!openCurrent(index, work)) receipt = refuse('WORK_NOT_CURRENT');
+    else if (!(await openCurrentWork(work, tx))) receipt = refuse('WORK_NOT_CURRENT');
     else if (!publication) receipt = refuse('PUBLICATION_NOT_BLOCKED');
     else if (reevaluationPending(publication)) {
       receipt = { ...base, outcome: 'already-covered', reason: null, nextStep: `Re-evaluation ${publication.reevaluation.request_id} is already pending.` };

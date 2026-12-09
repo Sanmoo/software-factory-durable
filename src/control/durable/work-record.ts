@@ -126,6 +126,14 @@ export const allOf =
   };
 
 /**
+ * Loads the Work, for change, inside a commit the caller already opened: a command that records its request in the same commit and refuses
+ * with its own codes, never `'stale'`. The general predicates still apply as `predicate(work, tx)`.
+ */
+export async function loadWork(tx: Tx, work_id: string): Promise<WorkRecord | null> {
+  return (await tx.doc(works, work_id, null)).work;
+}
+
+/**
  * The guarded change on one Work: in one commit, loads the Work and applies `change` only when it exists and `predicate` holds; otherwise
  * returns `'stale'` and writes nothing.
  */

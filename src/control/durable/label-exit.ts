@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { LabelExitView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { guardedChange, ticketIndex, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import type { TicketAccessOf } from './ticket-access.js';
 
@@ -17,10 +17,12 @@ export function intendLabelExit(work: WorkRecord, at: string) {
 
 export function createLabelExitDesk(deps: { session: Session; ticketAccess: TicketAccessOf; readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
   function record(work_id: string, change: (exit: LabelExitView, at: string) => void) {
-    return deps.session.commit(async tx => {
-      const exit = (await tx.doc(works, work_id, null)).work?.labelExit;
-      if (exit?.state === 'pending') change(exit, new Date().toISOString());
-    }, BACKGROUND_CONTEXT);
+    return guardedChange(
+      deps.session,
+      work_id,
+      work => work.labelExit?.state === 'pending',
+      work => change(work.labelExit!, new Date().toISOString()),
+    );
   }
   /** One pass over one pending exit: settled by the read, or one removal sent. `current`: the Work is still its Ticket's current cycle. */
   async function step(work: WorkRecord, label: string, current: boolean) {

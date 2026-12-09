@@ -1,5 +1,4 @@
 import { impediment } from '../rules/impediment-owner.js';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type {
   CleanupOutcome,
   CleanupView,
@@ -24,7 +23,7 @@ import {
   retryable,
   type MergeDecision,
 } from '../rules/delivery.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { guardedChange, reconcilableWork, ticketIndex, workExists, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import { intendLabelExit } from './label-exit.js';
 import { rememberResult, resumeReopened } from './cycles.js';
@@ -63,17 +62,15 @@ export async function recordMergeObservation(
   work_id: string,
   input: { own: OwnPullRequestIdentity; observedAt: string | null; decision: MergeDecision | { outcome: 'unavailable'; reasons: string[] } },
 ): Promise<MergeRecord> {
-  return session.commit(async tx => {
+  const recorded = await guardedChange(session, work_id, workExists, async (work, tx): Promise<MergeRecord> => {
     const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const key = work ? ticketKey(work.ticket) : '';
+    const key = ticketKey(work.ticket);
     // Ticket 25: a cancelled cycle and an own PR closed without merge are still watched: a confirmed merge always prevails as delivery.
     // Review HIGH: merge always wins for the Work that OWNS the PR, current or not (a cancelled predecessor whose PR was kept by `new`).
-    const watched = work?.result === 'open' || work?.result === 'closed-unmerged' ? index.tickets[key]?.current === work_id : work?.result === 'cancelled';
-    if (!work || !watched || ownPullRequestOf(work)?.pullRequestId !== input.own.pullRequestId) {
+    // Checked inside the change, not as its predicate: a read that cannot be recorded still writes its lastReadAt.
+    if (!(await reconcilableWork(work, tx)) || ownPullRequestOf(work)?.pullRequestId !== input.own.pullRequestId) {
       // Review MED-HIGH: every read advances lastReadAt, so a Work that cannot be recorded never sorts first again (no starvation).
-      if (work?.delivery) work.delivery.lastReadAt = new Date().toISOString();
+      if (work.delivery) work.delivery.lastReadAt = new Date().toISOString();
       return { kind: 'stale' as const };
     }
     const at = new Date().toISOString();
@@ -140,22 +137,20 @@ export async function recordMergeObservation(
     return decision.outcome === 'merged'
       ? { kind: 'delivered' as const, duringActivity: delivery.merge!.duringActivity }
       : { kind: 'observed' as const, outcome: decision.outcome };
-  }, BACKGROUND_CONTEXT);
+  });
+  return recorded === 'stale' ? { kind: 'stale' } : recorded;
 }
 
-async function onDelivered<T>(session: Session, work_id: string, change: (work: WorkRecord, cleanup: CleanupView) => T): Promise<T | 'stale'> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    // Ticket 30: or a cancelled Work under an operator-confirmed explicit cleanup not yet swept.
-    if (!work || !work.cleanup || (!explicitCancelledCleanup(work) && (work.result !== 'delivered' || work.delivery?.state !== 'delivered')))
-      return 'stale' as const;
-    const result = change(work, work.cleanup);
-    work.cleanup.state = cleanupState({ eligible: work.cleanup.eligibility.eligible, resources: work.cleanup.resources });
-    work.cleanup.nextStep = cleanupNextStep(work.cleanup);
+/** Ticket 30: a delivered Work, or a cancelled Work under an operator-confirmed explicit cleanup not yet swept. */
+const underCleanup = (work: WorkRecord) =>
+  !!work.cleanup && (explicitCancelledCleanup(work) || (work.result === 'delivered' && work.delivery?.state === 'delivered'));
+const onDelivered = <T>(session: Session, work_id: string, change: (work: WorkRecord, cleanup: CleanupView) => T) =>
+  guardedChange(session, work_id, underCleanup, work => {
+    const result = change(work, work.cleanup!);
+    work.cleanup!.state = cleanupState({ eligible: work.cleanup!.eligibility.eligible, resources: work.cleanup!.resources });
+    work.cleanup!.nextStep = cleanupNextStep(work.cleanup!);
     return result;
-  }, BACKGROUND_CONTEXT);
-}
+  });
 
 /**
  * One cleanup evaluation (a sweep): eligibility revalidated now, the plan recomputed from the current records and merged into the recorded

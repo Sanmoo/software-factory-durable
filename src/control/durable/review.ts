@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Harness, ProposalIdentity, ReviewerRole, ReviewOpinion, StartProfile } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView } from '../types.js';
@@ -14,7 +13,7 @@ import {
   type ReviewPlan,
 } from '../rules/review.js';
 import { failureLabel, notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
-import { works, type WorkRecord } from './work-record.js';
+import { allOf, currentExecution, guardedChange, type WorkRecord } from './work-record.js';
 import { budgetHistory } from './execution.js';
 import { questions } from './questions.js';
 import type { Session } from './store.js';
@@ -35,14 +34,12 @@ export async function withRound<T>(
   round: number,
   mutate: (state: { work: WorkRecord; execution: ExecutionView; current: ReviewRoundView | undefined }) => T,
 ): Promise<T | 'stale'> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.state !== 'started' || !execution.slot.held) return 'stale' as const;
+  const suspended = (work: WorkRecord) => work.execution!.state === 'started' && work.execution!.slot.held;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), suspended), work => {
+    const execution = work.execution!;
     const current = execution.review?.rounds.find(item => item.round === round);
     return mutate({ work, execution, current });
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -342,15 +339,14 @@ export function recordDelivery(
  * durable rounds, with the Questions referenced by authorizations read in the SAME commit. Presence/correlation only, never semantics.
  */
 export async function recordVerification(session: Session, work_id: string, executionId: string, input: { sources: string[] }) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.state !== 'started' || !execution.review) return 'stale' as const;
+  const reviewed = (work: WorkRecord) => work.execution!.state === 'started' && !!work.execution!.review;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), reviewed), async (work, tx) => {
+    const execution = work.execution!;
+    const review = execution.review!;
     // R-CAND v2: treatments of findings delivered by the Executions this one continues after a Question are known and validated.
     const inherited = inheritedRounds(execution, work.previousExecutions ?? []);
     const referenced = new Set(
-      [...inherited, ...execution.review.rounds]
+      [...inherited, ...review.rounds]
         .flatMap(round => [...(round.declarations?.treatments ?? []), ...(round.declarations?.gates ?? [])])
         .flatMap(item => (item.authorization?.kind === 'question' ? [item.authorization.questionId] : [])),
     );
@@ -364,13 +360,13 @@ export async function recordVerification(session: Session, work_id: string, exec
     const verification = verifyExecution({
       at: new Date().toISOString(),
       workId: work_id,
-      rounds: execution.review.rounds,
+      rounds: review.rounds,
       inherited,
       rebased: rebaseBasis(work, execution),
       question: id => known.get(id) ?? null,
       source: reference => sources.has(reference),
     });
-    execution.review.verification = verification;
+    review.verification = verification;
     history(
       work,
       'review-verified',
@@ -378,5 +374,5 @@ export async function recordVerification(session: Session, work_id: string, exec
       `${verification.status}${verification.reasons.length ? `:${verification.reasons.slice(0, 8).join(',')}` : ''}`.slice(0, 512),
     );
     return JSON.parse(JSON.stringify(verification)) as typeof verification;
-  }, BACKGROUND_CONTEXT);
+  });
 }

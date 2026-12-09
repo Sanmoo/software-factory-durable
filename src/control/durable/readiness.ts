@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { AccessDependencies, ChecksEvaluation, ControlInput, ControlReceipt, ReadinessEffect, ReadinessEvaluation, ReadinessView } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
 import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
@@ -10,7 +9,7 @@ import type { TicketAccessOf } from './ticket-access.js';
 import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest } from './admission.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { allOf, guardedChange, loadWork, openCurrentWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { baseHeadOf } from './repair.js';
@@ -35,20 +34,18 @@ export const observedFlag = (checks: ChecksEvaluation | null | undefined, number
     : 'unknown';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
-async function onWork<T>(session: Session, work_id: string, nodeId: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>): Promise<T | 'stale'> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id || checksTarget(work)?.nodeId !== nodeId)
-      return 'stale' as const;
-    return change(work, tx);
-  }, BACKGROUND_CONTEXT);
-}
+/** The checks node of the Work's own pull request is the readiness's domain predicate. */
+const onWork = <T>(session: Session, work_id: string, nodeId: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>) =>
+  guardedChange(
+    session,
+    work_id,
+    allOf(openCurrentWork, work => checksTarget(work)?.nodeId === nodeId),
+    change,
+  );
 /** The current head of a Stacked Work's open Base pull request, for its conflict only with the trunk. */
 const baseHeadIn = (base: WorkRecord | null | undefined) => baseHeadOf(base)?.head ?? null;
 const baseOf = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.find(item => item.work_id === work.stack?.base);
-const committedBaseHead = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadIn((await tx.doc(works, work.stack.base, null)).work) : null);
+const committedBaseHead = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadIn(await loadWork(tx, work.stack.base)) : null);
 const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-readiness' }>['event'], at: string, detail: string) =>
   work.history.push({ at, event, origin: 'controller-readiness', detail: detail.slice(0, 512) });
 
@@ -279,8 +276,7 @@ export async function acceptReadinessAuthorization(
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return copy(request.receipt) as Receipt;
     }
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     const refuse = (code: string): Receipt => ({
       kind: 'durable',
       request_id: input.request_id,
@@ -294,7 +290,7 @@ export async function acceptReadinessAuthorization(
     const last = view?.effects.at(-1);
     let receipt: Receipt;
     if (!work) receipt = refuse('WORK_NOT_FOUND');
-    else if (work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work.work_id) receipt = refuse('WORK_NOT_CURRENT');
+    else if (!(await openCurrentWork(work, tx))) receipt = refuse('WORK_NOT_CURRENT');
     else if (!view) receipt = refuse('READINESS_NOT_EVALUATED');
     else if (unsettled(view.effect)) receipt = refuse('CONVERSION_PENDING_DISCOVERY');
     else if (last?.state !== 'not-applied') receipt = refuse('NOTHING_TO_AUTHORIZE');
