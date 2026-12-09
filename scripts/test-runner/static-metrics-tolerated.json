@@ -149,8 +149,8 @@
     {
       "file": "src/control/durable/control.ts",
       "function": "openControl > run",
-      "complexity": 24,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 24."
+      "complexity": 22,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 24; baixada a 22 ao esperar as passadas da conversa por conversationIdle."
     },
     {
       "file": "src/control/durable/control.ts",
@@ -573,22 +573,10 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 89; baixada a 76 ao tirar a conclusão da reconciliação para concludeReconciliation e o histórico do bloqueio para blockHistory; a 74 ao tirar o impedimento dos efeitos fora do escopo para guestEffectBeyondScope."
     },
     {
-      "file": "src/control/durable/question-desk.ts",
-      "function": "createQuestionDesk > publishPending",
-      "complexity": 17,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25."
-    },
-    {
       "file": "src/control/durable/questions.ts",
       "function": "answerIn",
       "complexity": 17,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19, como `acceptAnswer > arrow#1`; a mesma função, extraída com o nome `answerIn`."
-    },
-    {
-      "file": "src/control/durable/questions.ts",
-      "function": "recordPublication > arrow#1",
-      "complexity": 24,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25."
     },
     {
       "file": "src/control/durable/questions.ts",

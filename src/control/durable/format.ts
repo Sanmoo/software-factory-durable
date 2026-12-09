@@ -42,8 +42,9 @@ const formats: FormatTable = {
   5: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 5, 'factory.work': 1 },
   6: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 6, 'factory.work': 2 },
   7: { ...controlStorageCompatibility.documents, ...questionOne, 'factory.installation': 7, 'factory.work': 3 },
-  // Format 9 differs from format 8 only by `factory.installation` v9 and `factory.work` v5 (the conversation seam's publication states).
-  8: { ...controlStorageCompatibility.documents, 'factory.installation': 8, 'factory.work': 4 },
+  // Format 9 differs from format 8 only by `factory.installation` v9, `factory.work` v5 and `factory.question` v3 (the conversation seam's
+  // publication states).
+  8: { ...controlStorageCompatibility.documents, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -105,7 +106,7 @@ export const supportedMigrations = [
     from: 8,
     to: 9,
     changes:
-      "factory.installation v8 → v9 and factory.work v4 → v5: the storage format identity becomes 9; every Work is rewritten with its Claim's publication in the conversation seam's states (a Claim in doubt becomes uncertain, so the next read decides it; its reference, failures, wait, comment and code are kept); nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+      "factory.installation v8 → v9, factory.work v4 → v5 and factory.question v2 → v3: the storage format identity becomes 9; every Work is rewritten with its Claim's publication, and every Question with its own, in the conversation seam's states (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; a Question's known failures, GitHub's own waits aside, become its failures, and none is abandoned; reference, wait, comment and code are kept); nothing is published nor withdrawn; every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];

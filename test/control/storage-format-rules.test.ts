@@ -167,12 +167,15 @@ test('rules: format 8 is format 7 with another identity, the Works in version 4 
   ]);
 });
 
-test('rules: format 9 is format 8 with another identity and the Works in version 5; a Work of version 4 in it is mixed, and a release that knows no format 9 finds none', () => {
-  assert.deepEqual(knownFormats[9], { ...knownFormats[8], 'factory.installation': 9, 'factory.work': 5 });
-  const questions = { 'factory.question': { 2: 1 } };
+test('rules: format 9 is format 8 with another identity, the Works in version 5 and the Questions in version 3; an older one in it is mixed, and a release that knows no format 9 finds none', () => {
+  assert.deepEqual(knownFormats[9], { ...knownFormats[8], 'factory.installation': 9, 'factory.work': 5, 'factory.question': 3 });
+  const questions = { 'factory.question': { 3: 1 } };
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }), { format: 9, problems: [] });
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 4: 1, 5: 1 }, ...questions }).problems, [
     { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.work version 4 does not belong to format 9.' },
+  ]);
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, 'factory.question': { 2: 1, 3: 1 } }).problems, [
+    { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.question version 2 does not belong to format 9.' },
   ]);
   const { 9: _nine, ...beforeConversation } = knownFormats;
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }, beforeConversation), {

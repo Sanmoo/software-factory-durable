@@ -7,32 +7,26 @@ import type { ControlReceipt, QuestionView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import type { BudgetCounterName } from '../rules/budget.js';
 import type { StopCode } from '../rules/stop-question.js';
-import {
-  answerDecision,
-  questionDestination,
-  questionDiscoveryNext,
-  questionNeedsDiscovery,
-  validateQuestionRequest,
-  withShortCommands,
-} from '../rules/questions.js';
+import { answerDecision, questionDestination, validateQuestionRequest, withShortCommands } from '../rules/questions.js';
 import { currentQuestion } from '../rules/divergence-records.js';
 import { nextSequencedRef } from './jira-comments.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
 
 /**
- * Durable Question records, one document per worker-assigned identity. Version 2 = storage format 8: no divergence Question is open. An
- * older Question is converted only by the explicitly requested factory-storage-7-to-8, which rewrites every Question in its commit.
+ * Durable Question records, one document per worker-assigned identity. Version 3 = storage format 9: the publication in the conversation
+ * seam's states (version 2 = format 8, no divergence Question is open). An older Question is converted only by the explicitly requested
+ * factory-storage-7-to-8 and 8-to-9, which rewrite every Question in their commit.
  */
 export const questions = defineDocFamily<{ question: QuestionView | null }, null>({
   kind: 'factory.question',
-  version: 2,
+  version: 3,
   scope: 'session',
   family: true,
   initial: () => ({ question: null }),
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
-    if (fromVersion !== 1) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    if (![1, 2].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
     return currentQuestion(fromVersion, value) as unknown as { question: QuestionView | null };
   },
 });
@@ -138,7 +132,7 @@ export function recordQuestionDocument(
     content: { question: request.question, context: request.context, sha256: request.sha256, reference: { ...request.reference } },
     destination,
     state: 'open',
-    publication: { effectId: randomUUID(), state: 'intended', updatedAt: now, attempts: [], comment: null, nextStep: null },
+    publication: { effectId: randomUUID(), state: 'intended', failures: 0, comment: null, code: null, updatedAt: now },
     answer: null,
     ignored: [],
   };
@@ -331,81 +325,14 @@ export async function answerIn(
   return JSON.parse(JSON.stringify(receipt)) as typeof receipt;
 }
 
-type PublicationUpdate =
-  | { kind: 'begin' }
-  | { kind: 'result'; outcome: 'published'; comment: { commentId: number; url: string }; revocation?: string }
-  | { kind: 'result'; outcome: 'failed' | 'unknown'; code: string; nextStep: string; revocation?: string; notBefore?: string | null }
-  | { kind: 'discovery'; outcome: 'discovered'; comment: { commentId: number; url: string } }
-  | { kind: 'discovery'; outcome: 'absent' | 'discovery-incomplete' | 'multiple'; code?: string };
-/** A POST that created nothing (`failed`, waiting until `notBefore` when GitHub refused it for a while) or whose outcome is unknown. */
-function unsent(publication: QuestionView['publication'], update: Extract<PublicationUpdate, { outcome: 'failed' | 'unknown' }>) {
-  publication.state = update.outcome === 'failed' ? 'failed' : 'ambiguous';
-  publication.nextStep = update.nextStep;
-  publication.notBefore = update.notBefore ?? null;
-}
-/** Publication effect transitions (intent -> attempt -> observation; discovery after uncertainty). Returns the new state or `stale`. */
-export async function recordPublication(
-  session: Session,
-  questionId: string,
-  update: PublicationUpdate,
-): Promise<QuestionView['publication']['state'] | 'stale'> {
-  return session.commit(async tx => {
-    const document = await tx.doc(questions, questionId, null);
-    const question = document.question;
-    if (!question) return 'stale' as const;
-    const publication = question.publication;
-    const now = new Date().toISOString();
-    const attempt = (outcome: QuestionView['publication']['attempts'][number]['outcome'], code?: string) => {
-      const revocation = update.kind === 'result' && update.revocation ? { revocation: update.revocation } : {};
-      publication.attempts = keep([...publication.attempts, { at: now, outcome, ...(code ? { code } : {}), ...revocation }]);
-      publication.updatedAt = now;
-    };
-    const published = async (comment: { commentId: number; url: string }) => {
-      publication.state = 'published';
-      publication.comment = comment;
-      publication.nextStep = null;
-      const work = (await tx.doc(works, question.workId, null)).work;
-      work?.history.push({ at: now, event: 'question-published', origin: 'controller-publication', questionId, detail: comment.url });
-      // Comments up to the Question's own comment can never answer it: start reading after it.
-      const cursor = work?.inputs?.cursor ?? 0;
-      if (work && typeof cursor === 'number' && cursor < comment.commentId) work.inputs = { cursor: comment.commentId };
-    };
-    if (update.kind === 'begin') {
-      if (publication.state !== 'intended' && publication.state !== 'failed') return 'stale' as const;
-      // Ticket 27/25: the attempt commit re-checks the Work: after a cancellation (or any closure) nothing new is sent.
-      if ((await tx.doc(works, question.workId, null)).work?.result !== 'open') return 'stale' as const;
-      publication.state = 'attempting';
-      attempt('attempting');
-    } else if (update.kind === 'result') {
-      if (publication.state !== 'attempting') return 'stale' as const;
-      attempt(update.outcome, update.outcome === 'published' ? undefined : update.code);
-      if (update.outcome === 'published') await published(update.comment);
-      else unsent(publication, update);
-    } else {
-      if (!questionNeedsDiscovery(publication.state)) return 'stale' as const;
-      const next = questionDiscoveryNext(
-        publication.state,
-        update.outcome === 'discovery-incomplete'
-          ? { kind: 'incomplete' }
-          : { kind: 'observed', candidates: update.outcome === 'discovered' ? 1 : update.outcome === 'multiple' ? 2 : 0 },
-      );
-      // Still unconfirmed after another complete empty listing (re-discovered every cycle): no new attempt entry.
-      if (next === 'unconfirmed' && publication.state === 'unconfirmed' && publication.attempts.at(-1)?.outcome === 'absent') return publication.state;
-      attempt(update.outcome, update.outcome === 'discovered' ? undefined : update.code);
-      if (next === 'published' && update.outcome === 'discovered') await published(update.comment);
-      else if (next === 'conflict') {
-        publication.state = 'conflict';
-        publication.nextStep = 'Several comments carry this Question marker; none is chosen. Operator must inspect the Ticket (keep one, decide explicitly).';
-      } else if (next === 'unconfirmed') {
-        publication.state = 'unconfirmed';
-        publication.nextStep =
-          `A POST of this Question may have reached GitHub, but a complete listing does not show its marker: it is NOT reposted automatically ` +
-          `(a lost answer or a lagging listing never proves absence); the marker is searched again on every cycle. Operator: inspect the Ticket; the Question ` +
-          `stays answerable locally with \`factory answer ${questionId} <text>\`.`;
-      } else publication.state = next;
-    }
-    return publication.state;
-  }, BACKGROUND_CONTEXT);
+/**
+ * In the commit that saw its comment published: the Work's history says so, and the comments up to the Question's own can never answer it,
+ * so the Work's comment listing starts after it.
+ */
+export function questionPublished(work: WorkRecord, questionId: string, comment: { commentId: number | string; url: string }, at: string) {
+  work.history.push({ at, event: 'question-published', origin: 'controller-publication', questionId, detail: comment.url });
+  const cursor = work.inputs?.cursor ?? 0;
+  if (typeof comment.commentId === 'number' && typeof cursor === 'number' && cursor < comment.commentId) work.inputs = { cursor: comment.commentId };
 }
 
 /**

@@ -252,7 +252,7 @@ async function ask(tx: Tx, work: WorkRecord, subject: Subject, limits: (reposito
     content: { ...text, sha256: questionSha256(text.question, text.context), reference: { workId: work.work_id, id: questionId } },
     destination: { kind: 'issue', ticket: work.ticket },
     state: 'open',
-    publication: { effectId: randomUUID(), state: 'intended', updatedAt: at, attempts: [], comment: null, nextStep: null },
+    publication: { effectId: randomUUID(), state: 'intended', failures: 0, comment: null, code: null, updatedAt: at },
     answer: null,
     ignored: [],
   };

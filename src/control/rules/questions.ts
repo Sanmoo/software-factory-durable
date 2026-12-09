@@ -129,34 +129,6 @@ export function validateQuestionRequest(input: { questionId: unknown; question: 
   return { valid: true };
 }
 
-/** Ticket 27: a publication attempt (`begin` committed right before the POST) may have reached GitHub; only discovery decides it. */
-export type QuestionPublicationState = 'intended' | 'attempting' | 'published' | 'ambiguous' | 'unconfirmed' | 'failed' | 'conflict';
-export type QuestionDiscovery = { kind: 'incomplete' } | { kind: 'observed'; candidates: number };
-/**
- * Ticket 27 (spec §5.5/§9.1, operator decision "an uncertain effect is discovered, never blindly repeated"): the publication state after
- * ONE discovery of the Question marker following a possibly sent POST. Exactly one own comment = published (linked, never reposted);
- * several = conflict (none chosen); an incomplete read concludes nothing; a COMPLETE empty listing is NOT proof of absence after a send
- * (lost transport, lagging listing): `unconfirmed`, discovered again on later cycles and never reposted automatically.
- */
-export function questionDiscoveryNext(state: QuestionPublicationState, discovery: QuestionDiscovery): QuestionPublicationState {
-  if (state !== 'attempting' && state !== 'ambiguous' && state !== 'unconfirmed') return state;
-  if (discovery.kind === 'incomplete') return state === 'attempting' ? 'ambiguous' : state;
-  if (discovery.candidates === 1) return 'published';
-  if (discovery.candidates > 1) return 'conflict';
-  return 'unconfirmed';
-}
-/** States whose effect may exist on GitHub: discovered (a safe read) before anything else, every pass. */
-export const questionNeedsDiscovery = (state: QuestionPublicationState) => state === 'attempting' || state === 'ambiguous' || state === 'unconfirmed';
-/**
- * Whether a POST may be sent now: only a Question never sent (`intended`), or one whose every earlier POST was a KNOWN failure (GitHub
- * refused it or it was refused locally: nothing was created), within a bound. Never after an unknown outcome.
- */
-export function questionPublishAllowed(state: QuestionPublicationState, knownFailures: number, maxKnownFailures = 5): boolean {
-  return state === 'intended' || (state === 'failed' && knownFailures < maxKnownFailures);
-}
-/** The known failures of a publication that count against its bound: a POST GitHub refused for a while (its rate limit) only waits. */
-export const countedFailures = (attempts: readonly { outcome: string; code?: string | undefined }[]): number =>
-  attempts.filter(item => item.outcome === 'failed' && !isGitHubWait(item.code)).length;
 /**
  * When (ms) a publication GitHub refused for a while (nothing was sent) is attempted again: after the window GitHub gave, a minute when it
  * gave none. Null for any other failure, which waits for nothing and is bounded instead.

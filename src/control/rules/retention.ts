@@ -72,8 +72,8 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
   }
   for (const question of facts.questions) {
     if (awaitsAnswer(question, work)) reasons.push(`QUESTION_OPEN:${question.questionId}`);
-    // `intended` was never sent (a POST begins only on an open Work): only a possibly sent POST is an effect to settle.
-    else if (['attempting', 'ambiguous'].includes(question.publication.state)) reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
+    // A comment that may have been sent, conflicts or was refused is still owed or to decide; `intended` is never sent once the Work closed.
+    else if (conversationUnsettled(question.publication)) reasons.push(`EFFECT_UNSETTLED:question-publication:${question.questionId}`);
   }
   reasons.push(...claimProtections(work));
   const readinessEffect = work.readiness?.effect;

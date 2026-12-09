@@ -285,13 +285,21 @@ const workVersion = (format: OlderFormat) => (format === 8 ? 4 : format === 7 ? 
  * stores a Work as version 4, format 7 as version 3, format 6 as version 2, and before format 6 a Work is version 1 (its value is then a valid
  * version-1 one). Before format 5 the Slots are ONE installation-wide record (v1, no key): the held Slots of every adapter record, together.
  */
+/** A Question as a format before 9 writes it: its publication in the states of before the conversation seam, with its attempts and next step. */
+const olderQuestion = (value: JsonObject): JsonObject => {
+  const question = value.question as (JsonObject & { publication: JsonObject }) | null;
+  if (!question) return value;
+  const { failures: _failures, code: _code, state, ...publication } = question.publication;
+  const older = { ...publication, state: state === 'uncertain' ? 'ambiguous' : state, attempts: [], nextStep: null };
+  return { ...value, question: { ...question, publication: older } } as JsonObject;
+};
 function olderDocuments(documents: { kind: string; key?: string; value: JsonObject; version: number }[], format: OlderFormat) {
   const work = (value: JsonObject) => (format >= 7 ? value : withPrincipals(format < 5 ? olderWork(value) : value));
   const older = beforeJira(documents, format).map(item =>
     item.kind === 'factory.work'
       ? { ...item, version: workVersion(format), value: work(item.value) }
-      : item.kind === 'factory.question' && format < 8
-        ? { ...item, version: 1 }
+      : item.kind === 'factory.question'
+        ? { ...item, version: format < 8 ? 1 : 2, value: olderQuestion(item.value) }
         : item,
   );
   if (format >= 5) return older;

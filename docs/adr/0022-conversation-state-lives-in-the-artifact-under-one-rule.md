@@ -11,7 +11,7 @@ Status: aceita (spec de #668, 2026-12-09; implementação começa em #718).
 - Depois de um envio incerto, uma cópia própria confirma, uma leitura incompleta não decide nada e uma leitura completa sem cópia permite reenviar com a **mesma referência**, depois da espera. Várias cópias, uma cópia editada ou uma leitura negada deixam o comentário em `conflict`, sem envio.
 - Nenhum comentário devido é abandonado: a espera entre envios cresce, 0, 1, 3, 7 e depois 15 minutos. A espera pedida pelo tracker vale antes e não conta como falha. O limite de 5 falhas do GitHub deixa de existir.
 - O estado de publicação de cada comentário fica no artefato que o publica. O documento de efeitos de comentário do Jira é aposentado.
-- O formato de armazenamento 9 traz os estados novos, com migração explícita pelo `factory upgrade` (`factory-storage-8-to-9`). Os estados antigos são convertidos sem perda: `ambiguous` vira `uncertain`, e a referência, as falhas, a espera, o comentário e o código são mantidos. Uma release anterior recusa o formato 9.
+- O formato de armazenamento 9 traz os estados novos, com migração explícita pelo `factory upgrade` (`factory-storage-8-to-9`). Os estados antigos são convertidos sem perda: `ambiguous` e o `unconfirmed` da Pergunta viram `uncertain`, e a referência, as falhas, a espera, o comentário e o código são mantidos. As tentativas de uma Pergunta viram a contagem de falhas (a espera do GitHub fora), e uma Pergunta que tinha desistido depois de 5 falhas volta a `failed` e é reenviada. Uma release anterior recusa o formato 9.
 
 **Razão.** Uma regra só é escrita, testada e mudada num lugar, e o operador lê os mesmos estados qualquer que seja o tracker. Reenviar depois de uma leitura completa sem cópia aceita, no pior caso, uma cópia visual duplicada, nunca um segundo efeito lógico: a referência é a mesma, e a leitura seguinte vê as duas cópias e para em `conflict`. Já um comentário parado para sempre deixa o Trabalho esperando uma Pergunta que ninguém vê.
 
@@ -24,4 +24,4 @@ Status: aceita (spec de #668, 2026-12-09; implementação começa em #718).
 
 - No GitHub, a mudança é visível: um envio incerto sem cópia é reenviado, e um comentário recusado nunca desiste. Isso reverte a decisão do ticket 27 de nunca repetir um envio incerto.
 - A retenção não esquece um Trabalho enquanto um comentário dele está em `attempting`, `uncertain`, `conflict` ou `failed`.
-- Os artefatos entram no seam um a um, na mesma migração do formato 9. A Reivindicação do GitHub é o primeiro.
+- Os artefatos entram no seam um a um, na mesma migração do formato 9. A Reivindicação do GitHub é o primeiro, e a Pergunta do GitHub vem em seguida.

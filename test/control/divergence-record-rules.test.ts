@@ -230,7 +230,7 @@ test('only an open Question about a remote change of the publication is withdraw
   ];
   for (const value of kept) assert.equal(questionOneToTwo(value), value);
   assert.deepEqual(currentQuestion(1, question({})), question({ state: 'withdrawn' }));
-  assert.deepEqual(currentQuestion(2, question({})), question({}), 'version 2 is never converted again');
+  assert.deepEqual(currentQuestion(3, question({})), question({}), 'the current version is never converted again');
 });
 
 test('a discard honoured from an answer waives the compared commits too, keeps the last 100 waived, and leases exactly that tip', () => {

@@ -151,7 +151,7 @@ test('a release that knows no Triage refuses the storage in format 4, even with 
         { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.installation version 9 is not part of any known format.' },
         // Nor does it know the Works and the Question rewritten in their current record (format 9).
         ...[1, 2].map(() => ({ code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.work version 5 is not part of any known format.' })),
-        { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.question version 2 is not part of any known format.' },
+        { code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED', detail: 'factory.question version 3 is not part of any known format.' },
       ],
     ],
   );

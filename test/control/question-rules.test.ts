@@ -8,11 +8,7 @@ import {
   questionCommentBody,
   questionRefReplyBody,
   questionDestination,
-  questionDiscoveryNext,
-  questionNeedsDiscovery,
   interruptedEnd,
-  questionPublishAllowed,
-  countedFailures,
   publicationDue,
   publicationNotBefore,
   answerAuthorLabel,
@@ -20,7 +16,6 @@ import {
   recoveredQuestionDecision,
   recoveryPrompt,
   validateQuestionRequest,
-  type QuestionPublicationState,
 } from '../../src/control/rules/questions.js';
 
 // Rules level (Q11): deterministic functions over canonical inputs; no SQLite, GitHub or clock.
@@ -225,38 +220,9 @@ test('review 2: only an unedited comment written after the Question was recorded
   assert.deepEqual(commentEligibility({ commentId: 60, createdAt: Number.NaN, updatedAt: 2000 }, question), { eligible: false, code: 'COMMENT_TIME_INVALID' });
 });
 
-test('ticket 27 AC3/AC4 (cut battery, rule level): after a possibly sent POST only discovery decides; a complete empty listing is unconfirmed, never a repost', () => {
-  const sent: QuestionPublicationState[] = ['attempting', 'ambiguous', 'unconfirmed'];
-  for (const state of sent) {
-    assert.equal(questionNeedsDiscovery(state), true, state);
-    assert.equal(questionPublishAllowed(state, 0), false, `${state}: never a POST before discovery`);
-    assert.equal(questionDiscoveryNext(state, { kind: 'observed', candidates: 1 }), 'published', `${state}: one own comment is linked`);
-    assert.equal(questionDiscoveryNext(state, { kind: 'observed', candidates: 3 }), 'conflict', `${state}: several are never chosen`);
-    assert.equal(questionDiscoveryNext(state, { kind: 'observed', candidates: 0 }), 'unconfirmed', `${state}: an empty listing is not absence after a send`);
-    assert.notEqual(questionDiscoveryNext(state, { kind: 'observed', candidates: 0 }), 'intended');
-  }
-  // Incomplete reads conclude nothing (a crash-left attempt becomes ambiguous; the others stay).
-  assert.deepEqual(
-    sent.map(state => questionDiscoveryNext(state, { kind: 'incomplete' })),
-    ['ambiguous', 'ambiguous', 'unconfirmed'],
-  );
-  // Settled or never-sent states are not discovered and are not changed by a discovery.
-  for (const state of ['intended', 'published', 'failed', 'conflict'] as const) {
-    assert.equal(questionNeedsDiscovery(state), false, state);
-    assert.equal(questionDiscoveryNext(state, { kind: 'observed', candidates: 0 }), state);
-  }
-  // Cut "before send": the intent (Question commit) without the attempt commit was never sent -> one POST. Known failures (nothing created) are
-  // bounded; a conflict or a published comment is never posted again.
-  assert.equal(questionPublishAllowed('intended', 0), true);
-  assert.deepEqual(
-    [questionPublishAllowed('failed', 4), questionPublishAllowed('failed', 5), questionPublishAllowed('conflict', 0), questionPublishAllowed('published', 0)],
-    [true, false, false, false],
-  );
-});
-
-test("a publication GitHub's rate limit refused waits the window and is attempted again, without counting against the bound", () => {
+test("a publication GitHub's rate limit refused waits the window and is attempted again", () => {
   const now = 1_000_000;
-  // The window GitHub gave; a minute when it gave none; any other failure has no wait (it is bounded instead).
+  // The window GitHub gave; a minute when it gave none; any other failure has no wait of GitHub's.
   assert.equal(publicationNotBefore({ code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 }, now), 1_420_000);
   assert.equal(publicationNotBefore({ code: 'GITHUB_RATE_LIMITED' }, now), 1_060_000);
   assert.equal(publicationNotBefore({ code: 'GITHUB_ACCESS_DENIED', waitSeconds: 420 }, now), null);
@@ -269,16 +235,6 @@ test("a publication GitHub's rate limit refused waits the window and is attempte
       [false, true],
     ],
   );
-  const failed = (code: string) => ({ outcome: 'failed', code });
-  const attempts = [
-    { outcome: 'attempting' },
-    ...Array.from({ length: 6 }, () => failed('GITHUB_RATE_LIMITED')),
-    failed('GITHUB_ACCESS_DENIED'),
-    { outcome: 'unknown', code: 'GITHUB_TRANSPORT_UNAVAILABLE' },
-  ];
-  assert.equal(countedFailures(attempts), 1, 'six rate-limited POSTs leave the bound untouched');
-  assert.equal(countedFailures([{ outcome: 'failed', code: 'X' }, { outcome: 'failed' }, { outcome: 'unknown' }]), 2, 'only failures count');
-  assert.equal(questionPublishAllowed('failed', countedFailures(attempts)), true);
 });
 
 test('ticket 27 AC5 (rule level): only a POSITIVE finding changes the ordinary path; intact = recorded/bound; live refusal honored; found-but-lost content blocks', () => {

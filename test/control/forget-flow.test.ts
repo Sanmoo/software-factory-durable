@@ -197,7 +197,7 @@ async function seedContent(h: Harness) {
       content: { question: 'QUESTION CONTENT', context: 'QUESTION CONTEXT', sha256: 'x', reference: { workId: h.work_id, id: 'r' } },
       destination: { kind: 'issue', ticket: ticket(3) },
       state: 'answered',
-      publication: { effectId: 'p', state: 'published', updatedAt: 'x', attempts: [], comment: null, nextStep: null },
+      publication: { effectId: 'p', state: 'published', failures: 0, comment: null, code: null, updatedAt: 'x' },
       answer: {
         text: 'ANSWER CONTENT',
         sha256: 'x',

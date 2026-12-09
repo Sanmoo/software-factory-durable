@@ -139,7 +139,7 @@ export async function settleBranchAbsent(
       },
       destination: { kind: 'issue', ticket: work.ticket },
       state: 'open',
-      publication: { effectId: randomUUID(), state: 'intended', updatedAt: at, attempts: [], comment: null, nextStep: null },
+      publication: { effectId: randomUUID(), state: 'intended', failures: 0, comment: null, code: null, updatedAt: at },
       answer: null,
       ignored: [],
     };
