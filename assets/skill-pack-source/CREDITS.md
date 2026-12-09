@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v20
+# Credits and licenses — factory-skills-v21
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -96,6 +96,10 @@
   pull request and does not block the publication; not adopting a requirement finding no longer needs the operator's answered question (the
   Builder may still ask), and an unreviewed `fixed` or an uncorrelated authorization shows in the pull request as a divergence. The
   prompt templates point at this version's guest paths. v1–v19 are unchanged.
+- `factory-skills-v21` (21.0.0) = `factory-skills-v20` with a required source in the Builder's reach cited, not transcribed: `triage` and
+  its `AGENT-BRIEF.md` cite such a source by its key or URL and why the work needs it, without its content in the Verdict body or in the
+  acceptance criteria; a source in the same tracker that an MCP server listed in the Builder's reach reads counts as in reach, and
+  transcription is only for a source outside that reach. The prompt templates point at this version's guest paths. v1–v20 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

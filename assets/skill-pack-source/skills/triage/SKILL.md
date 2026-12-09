@@ -112,9 +112,12 @@ The Verdict is the only thing the Builder gets from the Triage. It does not rece
 tools or your notes: what is not written in the published Verdict does not exist for it.
 
 - **Reach of the Builder.** `ready-for-agent` requires that every source the work needs is in the Ticket or behind a link the Builder
-  of that destination reaches. That reach is exactly what the activation prompt lists, nothing more. The results of your own tools
-  (your clones and your MCP tools) never reach the Builder. For a needed source outside that reach, or when in doubt, transcribe the
-  approved content into the Verdict or conclude `needs-info`. Never point the Builder at something it cannot open.
+  of that destination reaches. That reach is exactly what the activation prompt lists, nothing more. A source in the same tracker that
+  an MCP server listed in that reach reads counts as in reach. The results of your own tools (your clones and your MCP tools) never
+  reach the Builder. Cite a required source in reach by its key or URL and say why the work needs it, without its content: do not
+  reproduce it in the Verdict, neither in the body nor in the acceptance criteria, because a copy can diverge from the source and
+  becomes a second specification. Transcription is only for a source outside the reach: for a needed source outside that reach,
+  transcribe the approved content into the Verdict or conclude `needs-info`. Never point the Builder at something it cannot open.
 - **Observed and inferred, apart.** Say what you read and where, and separately what you conclude from it.
 - **Evidence** may cite a file path and a literal excerpt, pinned to the commit you read: it is the record of what was observed.
 - **The brief** (what to do and the acceptance criteria) is behavioural, without file paths or line numbers, so that it survives
