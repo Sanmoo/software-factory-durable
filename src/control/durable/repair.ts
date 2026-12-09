@@ -18,7 +18,7 @@ import {
 } from '../rules/repair.js';
 import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { readyForHumanReview } from '../rules/readiness.js';
-import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../rules/stack-rebase.js';
+import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, stackTrunkConflict, trunkConflictQuery, type BaseHead } from '../rules/stack-rebase.js';
 import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
 import type { CodeRepository } from '../../code-repository/index.js';
@@ -67,9 +67,11 @@ export async function observeRepair(
     const work = document.work;
     if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id)
       return { outcome: 'stale' as const, correctionId: null, reasons: [] };
+    const now = new Date().toISOString();
+    const base = work.stack ? (await tx.doc(works, work.stack.base, null)).work : null;
+    refreshTrunkConflict(work, base, now);
     // An active (reserved/started/held/not ceased) Execution: new facts wait for its next safe activation (no parallel writer).
     if (activeExecution(work.execution ?? null)) return { outcome: 'busy' as const, correctionId: work.correction?.correctionId ?? null, reasons: [] };
-    const now = new Date().toISOString();
     const event = (name: 'repair-consolidated' | 'repair-withdrawn' | 'repair-repeated' | 'repair-continued', detail: string) =>
       work.history.push({
         at: now,
@@ -121,7 +123,7 @@ export async function observeRepair(
       noteWaiting(work, now);
       return { outcome: 'closed' as const, correctionId, reasons: [closure.outcome] };
     }
-    const observed = observedTriggers(work, work.stack ? (await tx.doc(works, work.stack.base, null)).work : null, listing, now);
+    const observed = observedTriggers(work, base, listing, now);
     // Ticket 23: human triggers join the observed ones — pending requests open/extend a correction only on the Work's published own PR.
     const published = work.publication?.state === 'published';
     const human = humanReasons(published ? requests : requests.filter(item => item.state === 'in-correction'), work.correction?.correctionId ?? null, head);
@@ -205,10 +207,27 @@ export async function observeRepair(
 function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: readonly WorkRecord[], now: string): TriggerOutcome {
   const merged = baseMergedReason({ ...work, executions: executionsOf(work) }, listing, now);
   if (merged) return { kind: 'triggers', reasons: [merged] };
-  const checked = repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null });
+  const checked = trunkConflictOut(
+    work,
+    repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null }),
+  );
   const stacked = stackRebaseReason(work, baseHeadOf(base));
   if (stacked.kind === 'triggers') return { kind: 'triggers', reasons: [...(checked.kind === 'triggers' ? checked.reasons : []), stacked.reason] };
   return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
+}
+
+/** Re-read on each observation: it ends when the pull request stops conflicting, the Base's head changes or the Base is Delivered. */
+function refreshTrunkConflict(work: WorkRecord, base: WorkRecord | null, now: string) {
+  if (!work.stack) return;
+  const trunkConflict = stackTrunkConflict(work, baseHeadOf(base), now, work.stack.trunkConflict);
+  if (trunkConflict || work.stack.trunkConflict) work.stack.trunkConflict = trunkConflict;
+}
+
+/** A conflict only with the trunk is no repair: it waits for the Base's merge, and without other reasons nothing remains, certainly. */
+function trunkConflictOut(work: WorkRecord, checked: TriggerOutcome): TriggerOutcome {
+  if (!work.stack?.trunkConflict || checked.kind !== 'triggers') return checked;
+  const reasons = checked.reasons.filter(item => item.code !== 'MERGE_CONFLICT');
+  return reasons.length ? { kind: 'triggers', reasons } : { kind: 'none', certain: true, why: ['STACK_TRUNK_CONFLICT'] };
 }
 
 /**
@@ -261,7 +280,7 @@ async function recordStackAncestry(deps: { stacks?: StackComparison; session: Se
   const stack = work.stack;
   const repo = deps.stacks?.repo(work.repository.repository);
   if (!stack || !repo || !deps.stacks?.repository.compareCommits) return;
-  const query = stackRebaseQuery(work, baseHeadOf(listing.find(item => item.work_id === stack.base)));
+  const query = ancestryQuery(work, baseHeadOf(listing.find(item => item.work_id === stack.base)));
   if (!query || ancestryAnswers(stack.ancestry, query)) return;
   const compared = await deps.stacks.repository.compareCommits(repo, query.baseHead, query.head).catch(() => null);
   if (compared?.state !== 'complete') return;
@@ -271,6 +290,8 @@ async function recordStackAncestry(deps: { stacks?: StackComparison; session: Se
     current.stack.ancestry = { ...query, contained: compared.status === 'ahead' || compared.status === 'identical', at: new Date().toISOString() };
   }, BACKGROUND_CONTEXT);
 }
+/** The heads to compare: for the rebase onto a ready Base, else for a conflict that may be only with the trunk. */
+const ancestryQuery = (work: WorkRecord, base: BaseHead | null) => stackRebaseQuery(work, base) ?? trunkConflictQuery(work, base);
 type StackComparison = { repository: Pick<CodeRepository, 'compareCommits'>; repo(repository: string): GitHubScope | undefined };
 
 /** History of the fresh revalidation that let the repair proceed to admission (its reasons, as read immediately before). */

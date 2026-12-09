@@ -1748,6 +1748,12 @@ export type RepairUpdate = 'rebase' | 'merge';
 /** The recorded comparison of a Stacked Work's Base head with its own head: `contained` when the first is an ancestor of the second. */
 export type StackAncestry = { baseHead: string; head: string; contained: boolean; at: string };
 /**
+ * `STACK_TRUNK_CONFLICT`: the Stacked Work's pull request conflicts on GitHub while its head (`head`) already contains its open Base's head
+ * (`baseHead`). In a native stack GitHub computes that conflict against the trunk: no Repair against the Base resolves it, so the Factory
+ * waits for the Base's merge. Not an Impediment. `since`: when first seen at these two heads.
+ */
+export type StackTrunkConflict = { code: 'STACK_TRUNK_CONFLICT'; baseHead: string; head: string; since: string; nextStep: string };
+/**
  * Why a Stacked Work stopped, waiting for an act of the developer on GitHub (or the removal of its label): a Work below it in its pile closed
  * without merge or cancelled (`stopped`; `dependency`: whether it is one of the Work's Dependencies), its own pull request taken off its stack
  * by a person, or its join refused by a stack a person arranged. `since`: when this stop began.
@@ -2097,9 +2103,18 @@ export type WorkView = {
    * The native GitHub stack the Factory put this Stacked Work's pull request on, right above its Base's pull request. `base`: the Base's
    * work_id (the Work right below, maybe not its Dependency); `ticket`: the Base's Ticket as shown (`#n` or a Jira key); `stack`: the stack's
    * number on GitHub, null while the pull request, retargeted to the stack's top, waits to contain that top's head before it joins.
-   * `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes).
+   * `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes). `trunkConflict`: its
+   * pull request conflicts only with the trunk (absent or null: it does not, or that is not known).
    */
-  stack?: { base: string; ticket?: string; basePullRequest: number; stack: number | null; at: string; ancestry?: StackAncestry | null } | null;
+  stack?: {
+    base: string;
+    ticket?: string;
+    basePullRequest: number;
+    stack: number | null;
+    at: string;
+    ancestry?: StackAncestry | null;
+    trunkConflict?: StackTrunkConflict | null;
+  } | null;
   /** The stop of this Stacked Work behind its `STACK_STOPPED` Impediment; absent or null: it is not stopped. */
   stackStop?: StackStop | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
@@ -2510,7 +2525,7 @@ export type ListWorkSummary = Pick<
   execution: (Pick<ExecutionView, 'executionId' | 'state'> & { dispatch: Pick<ExecutionView['dispatch'], 'phase'> }) | null;
   dependencies: { latest: Pick<DependencyEvaluation, 'conclusion' | 'stackedOn'> | null };
   readiness?: { internal: ReadinessView['internal']; flag: Pick<ReadinessView['flag'], 'observed'> } | null;
-  stack?: Pick<NonNullable<WorkView['stack']>, 'ticket'> | null;
+  stack?: Pick<NonNullable<WorkView['stack']>, 'ticket' | 'trunkConflict'> | null;
   bootDeferral?: Pick<NonNullable<WorkView['bootDeferral']>, 'code'> | null;
   unpublishedClaim?: WorkView['unpublishedClaim'];
   omitted?: { nextStep: string };
