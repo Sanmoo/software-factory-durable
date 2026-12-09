@@ -5,7 +5,8 @@ import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink, writeFil
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeCodeUsage, createWorkers, sessionUsage } from '../../src/workers/index.js';
+import { createWorkers } from '../../src/workers/index.js';
+import { claudeCodeHarness, piHarness } from '../../src/workers/harness/index.js';
 import { observeSessionCopyUsage } from '../../src/workers/session-usage.js';
 import { preserveSessionWithUsage } from '../../src/records/index.js';
 import { profileUsageRecord, recordWorkerLaunch, sessionNeverWritten } from '../../src/platform/host/index.js';
@@ -31,7 +32,8 @@ test('AC6/AC7 session usage: assistant messages (errors/aborts included), usage 
       '',
     ].join('\n'),
   );
-  const result = sessionUsage(data, 's');
+  const result = piHarness.sessionUsage(data, 's');
+  assert.ok(result.state === 'read');
   assert.deepEqual(
     result.entries.map(item => [item.id, item.outcome, item.cost, item.model]),
     [
@@ -200,7 +202,7 @@ test("a Claude Code usage record: each turn's cost on its last response, a turn 
       line({ type: 'response', id: 'msg_4', model: 'claude-x', tokens }),
     ].join('\n'),
   );
-  const read = claudeCodeUsage(data);
+  const read = claudeCodeHarness.sessionUsage(data, '');
   assert.ok(read.state === 'read');
   assert.deepEqual([read.sessionId, read.malformed], ['s-1', 2]);
   assert.deepEqual(
@@ -212,7 +214,10 @@ test("a Claude Code usage record: each turn's cost on its last response, a turn 
       ['msg_4', 'ok', 20, null],
     ],
   );
-  assert.deepEqual(claudeCodeUsage(Buffer.from(line({ type: 'turn', id: 't', cost: 1 }))), { state: 'unavailable', code: 'USAGE_RECORD_INVALID' });
+  assert.deepEqual(claudeCodeHarness.sessionUsage(Buffer.from(line({ type: 'turn', id: 't', cost: 1 })), ''), {
+    state: 'unavailable',
+    code: 'USAGE_RECORD_INVALID',
+  });
 });
 
 test('a Records copy of a Claude Code session is measured by the copy of its usage record, both hash-checked', async t => {
