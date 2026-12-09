@@ -24,7 +24,7 @@ import {
 const originShown = (origin: OriginObservation | null) =>
   origin?.state === 'present' ? origin.sha : origin?.state === 'absent' ? 'branch absent' : origin?.code;
 /**
- * V2-06: preservation is concluded only when the guest's workspace is clean (untracked files that are not ignored included), it holds no
+ * Preservation is concluded only when the guest's workspace is clean (untracked files that are not ignored included), it holds no
  * stash, and its HEAD is the tip of the Work branch as `ls-remote` answered it in the guest AND as Control's own read of `origin` shows
  * it. Dirty workspace, stash, unpublished commit, unavailable remote and a tip Control cannot confirm each refuse under their own reason;
  * the local state comes first because it is what the Builder corrects first. A null `origin` (not read) confirms nothing.
@@ -190,7 +190,7 @@ const occasionText: Record<PreservationOccasion, string> = {
 };
 
 /**
- * V2-07: the refusal returned to the Builder, in the same return of control, for correction. It names the reason, the ONE push the Builder
+ * The refusal returned to the Builder, in the same return of control, for correction. It names the reason, the ONE push the Builder
  * Host allows in this activation, and says that publishing work in progress needs no pull request and never authorizes versioning
  * secrets or improper data.
  */
@@ -219,7 +219,7 @@ function gateCorrectionPrompt(input: {
   ].join('\n');
 }
 
-/** The commits the gate confirmed on `origin` for a Work: the Factory's own history on the Work branch (V2-08). */
+/** The commits the gate confirmed on `origin` for a Work: the Factory's own history on the Work branch. */
 export const preservedHeads = (work: { preservation?: PreservationView | undefined }): string[] => [...(work.preservation?.heads ?? [])];
 /** Control's own read of the Work branch on `origin`: its tip (`unknown` when the read did not conclude), the comparison from `compareFrom`, the push activity when asked. */
 export type GateOriginRead = { origin: OriginObservation; comparison: OriginComparison | null; activity: PushActivity | undefined };
