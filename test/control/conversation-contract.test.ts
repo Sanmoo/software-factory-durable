@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { TicketRef } from '../../src/issue-tracker/index.js';
-import type { ConversationAdapter, ConversationComment } from '../../src/control/durable/conversation.js';
+import { initialize } from '../../src/control/durable/admission.js';
+import { createConversation, type ConversationAdapter, type ConversationComment } from '../../src/control/durable/conversation.js';
+import { admissionRefusals, readCardRefusals, readRefusals } from '../../src/control/durable/refusals.js';
+import { openStore } from '../../src/control/durable/store.js';
+import type { WorkNotice } from '../../src/control/types.js';
 import { githubConversation } from '../../src/control/durable/conversation-github.js';
 import { jiraConversation } from '../../src/control/durable/conversation-jira.js';
 import { githubDoubles, remoteIssue, ticket, type Remote } from './doubles.js';
@@ -21,7 +29,48 @@ type ConversationWorld = {
   sendWaits(): void;
   /** Somebody edits the factory's copy on the tracker. */
   editCopy(): void;
+  /** Where the admission refusal record keeps a refused Ticket of this tracker, whose Notice the seam publishes on `destination`. */
+  refusals: 'tickets' | 'cards';
 };
+
+/**
+ * One pass of the seam over the adapter, publishing the Notices of one refused Ticket on the world's destination (each under its own reason,
+ * all still owed); then the Notices as recorded.
+ */
+async function seamPass(t: { after(fn: () => Promise<void>): void }, w: ConversationWorld, bodies: string[]) {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-conversation-contract-'));
+  const store = await openStore(join(dir, 'control.sqlite'));
+  t.after(async () => {
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await initialize(store.session);
+  const at = new Date().toISOString();
+  const notices: WorkNotice[] = bodies.map((body, n) => ({
+    noticeId: `7a1d3c2e-0000-4000-8000-00000000003${n}`,
+    key: 'refused',
+    code: 'REFUSED',
+    owner: 'developer',
+    body,
+    ref: `A-${n + 1}`,
+    recordedAt: at,
+    publication: { effectId: `7a1d3c2e-0000-4000-8000-00000000004${n}`, state: 'intended', failures: 0, comment: null, code: null, updatedAt: at },
+  }));
+  await store.session.commit(async tx => {
+    const record = { ticketKey: 'refused', ticket: w.destination, current: { reasonKey: 'refused' }, notices, updatedAt: at };
+    (await tx.doc(admissionRefusals))[w.refusals] = { refused: record } as never;
+  }, BACKGROUND_CONTEXT);
+  const conversation = createConversation({
+    session: store.session,
+    adapters: { [w.destination.tracker]: w.adapter },
+    readWorks: async () => [],
+    stopped: () => false,
+    now: () => Date.now(),
+  });
+  await conversation.pass();
+  const records = w.refusals === 'tickets' ? await readRefusals(store.session) : await readCardRefusals(store.session);
+  return records[0]!.notices;
+}
 
 function contract(name: string, world: () => ConversationWorld) {
   test(`${name}: a complete read without a send finds no copy; the copy the send created is recognised as the factory's, exact`, async () => {
@@ -69,6 +118,21 @@ function contract(name: string, world: () => ConversationWorld) {
     const read = await w.adapter.read(w.destination, largest);
     assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true]);
   });
+
+  test(`${name}: the seam never sends a comment larger than the adapter holds; it fails as too large and is tried again after the wait`, async t => {
+    const w = world();
+    const { commentLimit, commentMaxLines } = w.adapter;
+    const lines = commentMaxLines === undefined ? [] : [Array.from({ length: commentMaxLines + 1 }, () => 'x').join('\n')];
+    const notices = await seamPass(t, w, ['It fits.', 'x'.repeat(commentLimit + 1), ...lines]);
+    assert.deepEqual(
+      notices.map(({ publication }) => [publication.state, publication.code, publication.failures]),
+      [['published', null, 0], ...notices.slice(1).map(() => ['failed', 'COMMENT_TOO_LARGE', 1])],
+    );
+    for (const { noticeId, body, ref, publication } of notices) {
+      const read = await w.adapter.read(w.destination, { kind: 'refusal', id: noticeId, effectId: publication.effectId, body, ...(ref ? { ref } : {}) });
+      assert.equal(read.kind === 'complete' && read.copies.length, publication.state === 'published' ? 1 : 0, 'only the comment that fits was sent');
+    }
+  });
 }
 
 const claim: ConversationComment = {
@@ -97,6 +161,7 @@ contract('GitHub', () => {
       const copy = remote.claims![3]![0]!;
       copy.body = `${copy.body} (edited)`;
     },
+    refusals: 'tickets',
   };
 });
 
@@ -150,6 +215,7 @@ contract('Jira', () => {
       const copy = doubles.claims[pag.issueId]![0]!;
       copy.text = `${copy.text} (edited)`;
     },
+    refusals: 'cards',
   };
 });
 
