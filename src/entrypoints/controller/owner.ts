@@ -3,7 +3,7 @@ import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePor
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { readConfiguration, watchFactoryDefinition, type FactoryDefinitionReport, type FactoryDefinitionTip } from '../configuration.js';
+import { factoryDefinitionBranch, readConfiguration, watchFactoryDefinition, type FactoryDefinitionReport } from '../configuration.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
@@ -72,7 +72,7 @@ async function composePorts(
 function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined) {
   const tip = report?.tip;
   if (!report || !tip || report.commit === null) return;
-  const branch = `${report.repository}@${report.branch}`;
+  const branch = factoryDefinitionBranch(report);
   console.error(
     JSON.stringify(
       'unread' in tip
@@ -93,12 +93,6 @@ function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined)
   );
 }
 
-/** The Factory definition of a repository, whose branch tip is read again each polling cycle; a valid new one is applied by a new owner. */
-const followDefinition = (
-  root: string,
-  report: FactoryDefinitionReport | undefined,
-  readTip: (source: FactoryDefinitionReport) => Promise<FactoryDefinitionTip>,
-) => report && watchFactoryDefinition(root, report, () => readTip(report));
 /** The owner's exit code: a clean stop to apply a Factory definition asks the launcher for a new owner, whose start applies it. */
 function exitCode(end: Awaited<ReturnType<Control['run']>>) {
   if (end.kind !== 'clean') return 1;
@@ -202,7 +196,9 @@ async function own(root: string): Promise<number> {
     terminate();
   });
   const effective = validated.configuration.effective;
-  const definition = followDefinition(paths.root, validated.definition, tip => readFactoryDefinitionTip(github, tip));
+  // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one is applied by a new owner.
+  const report = validated.definition;
+  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report));
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
