@@ -52,7 +52,8 @@ async function migrated(kind: Case) {
     [before.format, before.operational, before.documents['factory.work'], before.documents['factory.question']],
     [7, 'migration-required', { count: 2, versions: { 3: 2 } }, { count: 2, versions: { 1: 2 } }],
   );
-  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question']);
+  // The path ends with factory-storage-8-to-9, which moves the short references out of the Jira comment document (kept by the digest).
+  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']);
   const options = { upgradeId: `up-8-${kind}`, release: 'incorporation-1', previousRelease: 'access-1', expectedDigest: before.preserved!.digest };
   const result = await migrateStorage(path, options);
   assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-7-to-8,factory-storage-8-to-9']);
@@ -62,7 +63,11 @@ async function migrated(kind: Case) {
     [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 2, versions: { 3: 2 } }],
   );
   assert.deepEqual(after.preserved, before.preserved, 'the Works and Questions compared in their current record, and everything else, are kept');
-  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'receipts and the Ticket index as stored');
+  assert.deepEqual(
+    storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']),
+    bytes,
+    'receipts and the Ticket index as stored',
+  );
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied', 'an interrupted upgrade completes it without writing again');
   const documents = await storedDocuments(path);
   const work = documents.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;

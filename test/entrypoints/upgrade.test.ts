@@ -304,8 +304,8 @@ test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5,fac
   const { root, context, previous, target } = await rootWithFormatThree(t);
   const before = await snapshot(root, context.storagePath);
   // factory-storage-4-to-5 retires the installation-wide Slots record (no Slot is held) and factory-storage-5-to-6, 6-to-7, 7-to-8 and 8-to-9 rewrite every Work (and 7-to-8 every Question)
-  // (kept by the preserved digest); every other document stays as stored.
-  const rewritten = ['factory.slots', 'factory.work', 'factory.question'];
+  // (kept by the preserved digest), and 8-to-9 moves the short references out of the Jira comment document; every other document stays as stored.
+  const rewritten = ['factory.slots', 'factory.work', 'factory.question', 'factory.jira-comment'];
   const bytes = storedBytesExceptInstallation(context.storagePath, rewritten);
   const checked = await upgrade(context, 'check');
   assert.deepEqual([checked.code, blocked(checked), checked.migration.required, checked.storage!.format], ['UPGRADE_MIGRATION_REQUIRED', [], fromThree, 3]);
