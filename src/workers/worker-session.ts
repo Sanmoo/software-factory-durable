@@ -97,7 +97,7 @@ export function sessionRefusal(
   return undefined;
 }
 
-/** The profile's catalog model, refused as configuration when it is not there or an OAuth profile cannot speak its API (#687). */
+/** The profile's catalog model, refused as configuration when it is not there or an OAuth profile cannot speak its API. */
 export function catalogModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
   const model = runtime.getModel(profile.providerId, profile.modelId);
   if (!model) throw new Error('WORKER_MODEL_NOT_FOUND');

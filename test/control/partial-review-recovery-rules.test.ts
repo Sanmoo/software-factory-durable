@@ -148,7 +148,7 @@ test('AC2/AC3: only a failure with known cessation, transient cause, unchanged p
   assert.equal(notRetried(code({ ...view('spec', 1), ...failed('REVIEWER_OUTCOME_UNCERTAIN', 'unconfirmed') })), 'REVIEWER_CESSATION_UNCONFIRMED');
   assert.equal(notRetried(code({ ...view('spec', 1), ...failed('REVIEWER_UNAVAILABLE', 'never-started') })), 'REVIEWER_FAILURE_NOT_TRANSIENT');
   assert.equal(notRetried(code({ ...view('spec', 1), ...failed('OPINION_NOT_CORRELATED') })), 'REVIEWER_FAILURE_NOT_TRANSIENT');
-  // #687: a Pi model the profile cannot use is configuration; repeating it in the round would fail the same way.
+  // A Pi model the profile cannot use is configuration; repeating it in the round would fail the same way.
   for (const model of ['WORKER_MODEL_NOT_FOUND', 'WORKER_MODEL_OAUTH_UNSUPPORTED'])
     assert.equal(notRetried(code({ ...view('spec', 1), ...failed(model) })), 'REVIEWER_FAILURE_NOT_TRANSIENT', model);
   assert.equal(notRetried(code(failure, { now: observed('j') })), 'PROPOSAL_CHANGED', 'changed content: never on the old input');
