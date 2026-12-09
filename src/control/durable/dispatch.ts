@@ -441,7 +441,7 @@ export function createDispatcher(deps: {
   }
   /**
    * A Work blocked because its Base's branch is gone from `origin`, on each pass: the block lifts once the Work starts over another branch
-   * (its Dependencies changed, its Base Delivered) or once that branch is back. Returns whether `origin` was read.
+   * (its Dependencies changed, its Base Delivered) or once that branch is back. Returns whether `origin` was asked.
    */
   async function superviseBaseAbsent(work: WorkRecord): Promise<boolean> {
     const absent = work.baseAbsent;

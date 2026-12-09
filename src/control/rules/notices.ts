@@ -1,5 +1,5 @@
 import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
-import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
+import type { BaseAbsence, Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
@@ -15,7 +15,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
   ticket?: Pick<WorkView['ticket'], 'tracker'>;
   stackStop?: StackStop | null | undefined;
-  baseAbsent?: { branch: string; base: string; since: string } | null | undefined;
+  baseAbsent?: BaseAbsence | null | undefined;
   stack?: Pick<NonNullable<WorkView['stack']>, 'base' | 'ticket' | 'basePullRequest' | 'trunkConflict'> | null | undefined;
   publication?:
     | {

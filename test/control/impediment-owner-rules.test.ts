@@ -40,6 +40,7 @@ test("the owner follows the exit: a decision about the Work is the developer's, 
   assert.equal(impedimentOwner('QUESTION_PENDING'), 'developer');
   assert.equal(impedimentOwner('PULL_REQUEST_CLOSED_UNMERGED'), 'developer');
   assert.equal(impedimentOwner('ENVIRONMENT_DECLARATION_INVALID'), 'developer');
+  assert.equal(impedimentOwner('ORIGIN_BASE_ABSENT'), 'developer');
   assert.equal(impedimentOwner('CORRECTION_LIMIT_REACHED'), 'developer');
   assert.equal(impedimentOwner('GLOBAL_PAUSE'), 'operator');
   assert.equal(impedimentOwner('DEPENDENCY_PENDING'), 'none');
