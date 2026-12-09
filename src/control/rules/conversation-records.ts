@@ -104,8 +104,8 @@ const unsuccessful = (effect: StoredJiraComment) =>
 
 const jiraState = (effect: StoredJiraComment, code: string | null): ConversationState =>
   effect.state === 'pending' && conflicting.has(code ?? '') ? 'conflict' : (jiraStates[effect.state] ?? (effect.state as ConversationState));
-/** A Claim's Jira comment as the Claim's publication: its state, its unsuccessful attempts, its wait, its comment and its diagnosis. */
-function jiraPublication(effect: StoredJiraComment): ConversationPublication {
+/** A Jira comment as its artifact's publication (a Claim's, a Notice's): its state, its unsuccessful attempts, its wait, its comment and its diagnosis. */
+export function jiraPublication(effect: StoredJiraComment): ConversationPublication {
   const code = effect.diagnostic?.code ?? null;
   const state = jiraState(effect, code);
   return {

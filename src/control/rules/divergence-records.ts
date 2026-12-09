@@ -4,6 +4,7 @@
 import type { DivergenceView, PublicationView, QuestionView, WorkView } from '../types.js';
 import { workOneToTwo, workTwoToThree } from './dependency-records.js';
 import { questionTwoToThree, workFourToFive, type ClaimComments, type QuestionComments } from './conversation-records.js';
+import { workCardComments, type CardComments } from './card-comment-records.js';
 import { answerAuthorLabel } from './questions.js';
 import { blockLostCommit, latest, queueIncorporation, reconciliationImpediment } from './reconciliation.js';
 
@@ -113,13 +114,20 @@ export function workThreeToFour<T extends { work?: unknown }>(value: T, asked: A
 /**
  * A Work in its current record (v5), whatever version stores it: the conversions of its path, in order. `asked`: its divergence Question as
  * stored, which the 7→8 conversion reads for an answer given before the upgrade; `claimComments`: the Jira comment of its Claim, which the
- * 8→9 conversion moves onto the Claim (the migration and its preserved digest pass both).
+ * 8→9 conversion moves onto the Claim, and `cardComments`, those of its other Card comments, moved onto their artifacts (the migration and
+ * its preserved digest pass both).
  */
-export function currentWork<T extends { work?: unknown }>(version: number, value: T, asked: AskedQuestion = nothingAsked, claimComments?: ClaimComments): T {
+export function currentWork<T extends { work?: unknown }>(
+  version: number,
+  value: T,
+  asked: AskedQuestion = nothingAsked,
+  claimComments?: ClaimComments,
+  cardComments?: CardComments,
+): T {
   const two = version === 1 ? workOneToTwo(value) : value;
   const three = version <= 2 ? workTwoToThree(two) : two;
   const four = version <= 3 ? workThreeToFour(three, asked) : three;
-  return version <= 4 ? workFourToFive(four, claimComments) : four;
+  return version <= 4 ? workCardComments(workFourToFive(four, claimComments), cardComments) : four;
 }
 /**
  * A Question in its current record (v3), whatever version stores it: the conversions of its path, in order. `questionComments`: the Jira

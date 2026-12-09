@@ -3,12 +3,14 @@ import { installation, works, type ControllerRunEnd } from './admission.js';
 import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
 import {
   askedQuestions,
+  cardMove,
   claimMove,
   claimedWork,
   currentFormat,
   inspectStorage,
   migrationPath,
   migrationPathId,
+  movableWork,
   namedQuestionComment,
   preservedCanonical,
   questionMove,
@@ -19,6 +21,7 @@ import {
 } from './format.js';
 import { currentQuestion, currentWork, divergenceMigration } from '../rules/divergence-records.js';
 import { conversationMigration } from '../rules/conversation-records.js';
+import type { CardRefusal } from '../rules/card-comment-records.js';
 import { jiraComments } from './jira-comments.js';
 import { questions } from './questions.js';
 import { admissionRefusals } from './refusals.js';
@@ -75,20 +78,30 @@ async function workNeighbours(storagePath: string, path: readonly { id: string }
   const stored = await storedDocuments(storagePath, 'factory.work');
   const jira = path.some(step => step.id === conversationMigration) ? await storedSingleton(storagePath, 'factory.jira-comment') : null;
   const claimed = new Set(stored.flatMap(({ version, value }) => claimedWork('factory.work', version, value) ?? []));
-  const { claimComments, moved } = claimMove(jira, claimed);
-  return { stored, asked, claimComments, moved, jiraComments: jira };
+  const claims = claimMove(jira, claimed);
+  const cards = cardMove(jira, movableWorks(stored), jira ? await storedSingleton(storagePath, 'factory.jira-impediment') : null);
+  const moved = new Set([...claims.moved, ...cards.moved]);
+  return { stored, asked, claimComments: claims.claimComments, cardComments: cards.cardComments, cards: cards.cards, moved, jiraComments: jira };
 }
+/** The Works stored before the seam, by id: the ones the Jira comments of their Cards may move onto. */
+const movableWorks = (stored: readonly { version: number; value: JsonObject }[]) =>
+  new Map(
+    stored.flatMap(({ version, value }) => {
+      const work = movableWork('factory.work', version, value);
+      return work ? [[work.work_id as string, work] as const] : [];
+    }),
+  );
 /**
  * The Works whose conversion reads another document (see `workNeighbours`), in their current record: the definition converts a Work alone,
  * so the commit stores these as the preserved digest reads them.
  */
 async function worksConvertedWithNeighbours(storagePath: string, path: readonly { id: string }[]) {
-  const { stored, asked, claimComments, moved, jiraComments: jira } = await workNeighbours(storagePath, path);
+  const { stored, asked, claimComments, cardComments, cards, moved, jiraComments: jira } = await workNeighbours(storagePath, path);
   const converted = stored.flatMap(({ key, version, value }) => {
-    const current = currentWork(version, value, asked, claimComments);
+    const current = currentWork(version, value, asked, claimComments, cardComments);
     return JSON.stringify(current) === JSON.stringify(currentWork(version, value)) ? [] : [[key, current.work as JsonObject] as const];
   });
-  return { works: new Map(converted), moved, jiraComments: jira };
+  return { works: new Map(converted), cards, moved, jiraComments: jira };
 }
 /**
  * 8→9: the Jira comment each Jira Question names moves onto it (`moved`: their effect ids). The Questions whose conversion reads it, in their
@@ -107,19 +120,24 @@ async function questionsConvertedWithComments(storagePath: string, jira: JsonObj
 }
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 /**
- * 8→9: the Claims' Jira comments leave the Jira comment document for their Claims, and its short references for the installation; a storage
- * without that document is never given one.
+ * 8→9: the Jira comments of Claims and of the other artifacts of Works leave the Jira comment document for their artifacts, those of the
+ * refused Cards for the admission refusal record, and its short references for the installation; a storage without that document is never
+ * given one.
  */
 async function moveJiraComments(
   tx: Tx,
   current: { references?: Record<string, number> },
-  neighbours: { moved: ReadonlySet<string>; jiraComments: JsonObject | null },
+  neighbours: { moved: ReadonlySet<string>; cards: Record<string, CardRefusal>; jiraComments: JsonObject | null },
 ) {
   if (!neighbours.moved.size && !neighbours.jiraComments?.sequences) return;
   const comments = await tx.doc(jiraComments);
   for (const effectId of neighbours.moved) delete comments.effects[effectId];
   current.references = { ...(comments.sequences ?? {}), ...(current.references ?? {}) };
   delete comments.sequences;
+  if (Object.keys(neighbours.cards).length) {
+    const refusals = await tx.doc(admissionRefusals);
+    refusals.cards = { ...(refusals.cards ?? {}), ...(neighbours.cards as unknown as NonNullable<typeof refusals.cards>) };
+  }
 }
 /**
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a

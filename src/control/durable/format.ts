@@ -20,6 +20,7 @@ import {
   type QuestionComments,
   type StoredJiraComment,
 } from '../rules/conversation-records.js';
+import { movedCardComments, movedCardRefusals, type CardComments, type CardRefusal, type StoredCardComment } from '../rules/card-comment-records.js';
 
 /**
  * Ticket 33 (spec §11.4): the Control storage FORMATS this release knows, read through the public Pi Durable Storage contract.
@@ -116,7 +117,7 @@ export const supportedMigrations = [
     from: 8,
     to: 9,
     changes:
-      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis, and the Jira comment of each Jira Question onto the Question, keeping the Question's short reference and publication instant; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis, and the Jira comment of each Jira Question onto the Question, keeping the Question's short reference and publication instant; the Jira comments of each Jira Work's Notices and Incorporation reports move onto them, those of the replies to its Card's /factory comments and of its delivery notice become the Work's Card replies and Delivery report, and those of the refused Cards' impediment notices become their Notices in the refusal record (one record per refused Card, with the impediment its latest evaluation tells), each with its reference, state, unsuccessful attempts, wait and diagnosis; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -246,10 +247,16 @@ async function durableSchema(database: SqliteDatabase): Promise<number | 'fresh'
 
 /**
  * What a preserved line reads of the other documents: the Questions (a Work's 7→8 conversion reads its divergence Question), and the Jira
- * comments of Claims and of Questions that `factory-storage-8-to-9` moves onto their Works and Questions (`moved`: their effect ids, which
- * leave the Jira comment document).
+ * comments that `factory-storage-8-to-9` moves onto their Works and Questions, of their Claims, Questions and other artifacts (`moved`: the
+ * effect ids of every comment that leaves the Jira comment document, the refused Cards' too).
  */
-export type Neighbours = { asked: AskedQuestion; claimComments: ClaimComments; questionComments: QuestionComments; moved: ReadonlySet<string> };
+export type Neighbours = {
+  asked: AskedQuestion;
+  claimComments: ClaimComments;
+  questionComments: QuestionComments;
+  cardComments: CardComments;
+  moved: ReadonlySet<string>;
+};
 /**
  * The Jira comments of Claims that move onto their Works, from the stored Jira comment document and the Works stored before the seam that
  * hold a Claim (`claimed`).
@@ -274,11 +281,38 @@ export const namedQuestionComment = (kind: string, version: number, value: JsonO
   return question?.jira?.effectId ?? null;
 };
 /** Everything `factory-storage-8-to-9` moves out of the Jira comment document, together. */
-export const jiraMoves = (claims: Pick<Neighbours, 'claimComments' | 'moved'>, asked: ReturnType<typeof questionMove>) => ({
+export const jiraMoves = (
+  claims: Pick<Neighbours, 'claimComments' | 'moved'>,
+  asked: ReturnType<typeof questionMove>,
+  cards: Pick<ReturnType<typeof cardMove>, 'cardComments' | 'moved'>,
+) => ({
   claimComments: claims.claimComments,
   questionComments: asked.questionComments,
-  moved: new Set([...claims.moved, ...asked.moved]),
+  cardComments: cards.cardComments,
+  moved: new Set([...claims.moved, ...asked.moved, ...cards.moved]),
 });
+/**
+ * The other Jira comments that move out of the Jira comment document: those of the Works stored before the seam (`works`, by id) onto their
+ * Notices, reports, replies and Delivery report, and the refused Cards' Notices onto the admission refusal record (`cards`), each Card with the
+ * impediment its stored evaluation (`impediments`: `factory.jira-impediment`) still tells.
+ */
+export function cardMove(
+  jiraComments: JsonObject | null,
+  works: ReadonlyMap<string, JsonObject>,
+  impediments: JsonObject | null,
+): { cardComments: CardComments; cards: Record<string, CardRefusal>; moved: ReadonlySet<string> } {
+  const effects = Object.values((jiraComments?.effects ?? {}) as Record<string, StoredCardComment>);
+  const byWork = movedCardComments(effects, works as ReadonlyMap<string, never>);
+  const cards = movedCardRefusals(effects, (impediments?.tickets ?? {}) as never);
+  const moved = [
+    ...[...byWork.values()].flat().map(effect => effect.effectId),
+    ...Object.values(cards).flatMap(card => card.notices.map(notice => notice.noticeId as string)),
+  ];
+  return { cardComments: workId => byWork.get(workId), cards, moved: new Set(moved) };
+}
+/** A Work stored before the seam: the one the Jira comments of its Card may move onto. */
+export const movableWork = (kind: string, version: number, value: JsonObject): JsonObject | null =>
+  kind === 'factory.work' && version <= 4 ? ((value.work as JsonObject | null) ?? null) : null;
 /** The Works stored before the seam that hold a Claim: the ones a Claim's Jira comment may move onto. */
 export const claimedWork = (kind: string, version: number, value: JsonObject): string | null => {
   const work = kind === 'factory.work' && version <= 4 ? (value.work as JsonObject | null) : null;
@@ -293,6 +327,7 @@ function acrossDocuments() {
   let jiraComments: JsonObject | null = null;
   const claimed = new Set<string>();
   const named = new Set<string>();
+  const card = { works: new Map<string, JsonObject>(), impediments: null as JsonObject | null, refused: {} as JsonObject };
   return {
     see(kind: string, version: number, value: JsonObject) {
       const comment = namedQuestionComment(kind, version, value);
@@ -302,10 +337,29 @@ function acrossDocuments() {
       if (kind === 'factory.jira-comment') Object.assign(references, value.sequences ?? {});
       const work = claimedWork(kind, version, value);
       if (work) claimed.add(work);
+      seeCards(card, kind, version, value);
     },
-    moves: () => jiraMoves(claimMove(jiraComments, claimed), questionMove(jiraComments, named)),
+    moves() {
+      const cards = cardMove(jiraComments, card.works, card.impediments);
+      Object.assign(card.refused, cards.cards);
+      return jiraMoves(claimMove(jiraComments, claimed), questionMove(jiraComments, named), cards);
+    },
     referencesLine: () => `references:${canonical(references)}\n`,
+    /** The refused Cards, held by the admission refusal record or, before format 9, by the Jira comment document (read after `moves`). */
+    cardsLine: () => `refused-cards:${canonical(card.refused)}\n`,
   };
+}
+/** What the Cards' comments move reads of one document: the Works before the seam, the Cards' evaluations, the refused Cards recorded. */
+function seeCards(
+  card: { works: Map<string, JsonObject>; impediments: JsonObject | null; refused: JsonObject },
+  kind: string,
+  version: number,
+  value: JsonObject,
+) {
+  const work = movableWork(kind, version, value);
+  if (work) card.works.set(work.work_id as string, work);
+  if (kind === 'factory.jira-impediment') card.impediments = value;
+  if (kind === 'factory.admission-refusal') Object.assign(card.refused, value.cards ?? {});
 }
 /**
  * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
@@ -313,15 +367,21 @@ function acrossDocuments() {
  */
 const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, neighbours: Neighbours) => {
   const current = currentRecords[kind];
+  // A refusal record without a refused Ticket is no line: factory-storage-8-to-9 writes one to hold the refused Cards.
+  if (kind === 'factory.admission-refusal' && !Object.keys((value.tickets as JsonObject | undefined) ?? {}).length) return '';
   if (current) return `${kind}:${key ?? ''}:${canonical(current(version, value, neighbours))}\n`;
   const kept = kind === 'factory.jira-comment' ? jiraCommentsAfterMove(value, neighbours.moved) : value;
   return `${kind}:${key ?? ''}:${version}:${canonical(kept)}\n`;
 };
 /** The kinds the digest compares in their current record, without their version: the migrations that rewrite them keep that record. */
 const currentRecords: Record<string, (version: number, value: JsonObject, neighbours: Neighbours) => JsonObject> = {
-  'factory.work': (version, value, neighbours) => currentWork(version, value, neighbours.asked, neighbours.claimComments),
+  'factory.work': (version, value, neighbours) => currentWork(version, value, neighbours.asked, neighbours.claimComments, neighbours.cardComments),
   'factory.question': (version, value, neighbours) => currentQuestion(version, value, neighbours.questionComments),
-  'factory.admission-refusal': (version, value) => (version === 1 ? refusalsOneToTwo(value) : value),
+  // The refused Cards are compared on a line of their own, wherever they are stored.
+  'factory.admission-refusal': (version, value) => {
+    const { cards: _cards, ...tickets } = version === 1 ? refusalsOneToTwo(value) : value;
+    return tickets;
+  },
 };
 /** Open and answered Questions, counted in their current record as the digest reads them: one factory-storage-7-to-8 withdraws is not open. */
 const questionCounts = (stored: readonly JsonObject[]) => {
@@ -462,6 +522,7 @@ export async function examine(
   const neighbours = { asked: askedQuestions(storedQuestions), ...across.moves() };
   for (const line of lines) digest.update(line(neighbours));
   digest.update(across.referencesLine());
+  digest.update(across.cardsLine());
   Object.assign(counts, questionCounts(storedQuestions));
   const decided = decideFormat(installationVersion, Object.fromEntries(Object.entries(documents).map(([kind, entry]) => [kind, entry.versions])), table);
   const detected = decided.format;
