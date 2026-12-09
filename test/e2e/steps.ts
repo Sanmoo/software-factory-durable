@@ -735,8 +735,9 @@ When('o Jira volta a aceitar os comentários da fábrica', function (this: Facto
 Given('o GitHub recusa os comentários da fábrica', function (this: FactoryWorld) {
   return this.githubRefusesComments();
 });
-When('o GitHub volta a aceitar os comentários da fábrica', function (this: FactoryWorld) {
-  return this.githubRefusesComments(false);
+When('o GitHub volta a aceitar os comentários da fábrica', async function (this: FactoryWorld) {
+  await this.githubRefusesComments(false);
+  return this.commentWaitPasses();
 });
 Then('o Ticket/card recebe um comentário com a Reivindicação', function (this: FactoryWorld) {
   return ticketGetsClaim(this);

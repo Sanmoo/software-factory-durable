@@ -509,6 +509,12 @@ export class FactoryWorld {
     return at.toISOString();
   }
 
+  /** The factory's longest wait between two sends of a refused comment (15 minutes) passes once on its calendar, while it waits. */
+  async commentWaitPasses() {
+    const { session } = await this.factory();
+    await this.calendarReaches(new Date(Date.now() + session.calendar + 15 * 60_000).toISOString());
+  }
+
   /** The factory's calendar reaches `instant`: it jumps once, while the factory waits, never with each polling cycle. */
   async calendarReaches(instant: string) {
     const { session } = await this.factory();
