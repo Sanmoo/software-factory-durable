@@ -1,11 +1,11 @@
 import { visualEvidenceCommand, visualEvidenceRef } from '../contracts/index.js';
 /**
- * Review HIGH (Builder-side guard, Host policy — the Control-side preservation check before linking is the enforcement): the ONLY Git push a
+ * Builder-side guard, Host policy (the Control-side preservation check before linking is the enforcement): the ONLY Git push a
  * Builder Bash command may contain is the exact command Control derived for its publication activation, with the lease oid Control recorded
  * (`--force-with-lease=refs/heads/<own>:<expected>`, empty only to create the branch). Any other push form (bare/`-f`/`+refspec`/`-u`,
  * a recaptured lease, another ref) and any GitHub API/HTTP write to git refs is refused before it reaches the guest. Outside a publication
  * activation no push is allowed at all. Not a sandbox: a guard against a model repeating a rejected push with a new expectation.
- * The ONE sanctioned exception to ticket 14's no-wrapper/no-parser rule (supervisor sign-off, ticket 21); reuse it, never duplicate it.
+ * The ONE sanctioned exception to the rule of no command wrapper or parser; reuse it, never duplicate it.
  * Visual evidence (ADR 0021): a publication activation whose policy names `evidence` (the Work id) may ALSO run exactly the evidence
  * command Control derived for that Work and head (`allowedEvidencePush`); any variation of it carries a push and is refused like any other.
  */
