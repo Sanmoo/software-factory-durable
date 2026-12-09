@@ -194,6 +194,11 @@ const merged = { code: 'BASE_MERGED' as const, subject: 'main', headSha: head, b
 
 test("the Repair onto the trunk replays only the Work's own commits onto the Base's merge commit, always by rebase, human commits included", () => {
   assert.deepEqual(updateTarget([merged]), { tip: mergeCommit, branch: null, ancestors: [mergeCommit] });
+  assert.deepEqual(
+    updateTarget([reason('MERGE_CONFLICT'), merged], '8'.repeat(40)),
+    { tip: mergeCommit, branch: null, ancestors: [mergeCommit] },
+    'with other reasons, onto the merge commit, never the trunk tip read when the Repair started',
+  );
   for (const configured of ['rebase', 'merge'] as const) {
     assert.equal(updateStrategy([merged], configured), 'rebase', configured);
     assert.equal(updateStrategy([merged], configured, true), 'rebase', `${configured}, over a commit someone else pushed`);

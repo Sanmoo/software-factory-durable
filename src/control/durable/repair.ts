@@ -201,16 +201,18 @@ export async function observeRepair(
 
 /**
  * The effective impediments of the own pull request, and for a Stacked Work the rebase onto its Base (`base`: the Base's record) when that
- * Base is ready at a head the Work does not contain; a comparison not yet read leaves an otherwise empty observation uncertain. Before its
- * own pull request exists, the rebase onto the trunk once the Base it is published over was Delivered (found in `listing`).
+ * Base is ready at a head the Work does not contain; a comparison not yet read leaves an otherwise empty observation uncertain. Once the
+ * Base it is published over was Delivered (found in `listing`), the rebase onto the trunk, which every other reason joins.
  */
 function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: readonly WorkRecord[], now: string): TriggerOutcome {
-  const merged = baseMergedReason({ ...work, executions: executionsOf(work) }, listing, now);
-  if (merged) return { kind: 'triggers', reasons: [merged] };
   const checked = trunkConflictOut(
     work,
     repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null }),
   );
+  const merged = baseMergedReason({ ...work, executions: executionsOf(work) }, listing, now);
+  // Any other reason goes with it onto the trunk; the rebase onto the merge commit is what resolves a conflict there.
+  if (merged)
+    return { kind: 'triggers', reasons: [merged, ...(checked.kind === 'triggers' ? checked.reasons.filter(item => item.code !== 'MERGE_CONFLICT') : [])] };
   const stacked = stackRebaseReason(work, baseHeadOf(base));
   if (stacked.kind === 'triggers') return { kind: 'triggers', reasons: [...(checked.kind === 'triggers' ? checked.reasons : []), stacked.reason] };
   return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
