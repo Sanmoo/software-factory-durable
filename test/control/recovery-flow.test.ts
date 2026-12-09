@@ -383,12 +383,17 @@ for (const [code, fix] of [
       [work.execution!.end!.code, work.pendingRecovery, work.queue.pending, work.budget!.recoveries.consumed, h.current().doubles.calls('activate').length],
       [code, null, false, 0, 1],
     );
-    // What `factory history` shows: the end of the Execution and the block name the refusal.
+    // What `factory history` and `factory show` show: the end of the Execution and the block name the refusal.
     for (const event of ['execution-ended', 'recovery-blocked'])
       assert.ok(
         work.history.some(item => item.event === event && 'detail' in item && item.detail === code),
         event,
       );
+    const shown = (await h.current().control.inspect({ kind: 'show', work_id: work.work_id })) as Extract<ShowView, { kind: 'work' }>;
+    assert.deepEqual(
+      shown.chain.executions.map(item => [item.outcome, item.code]),
+      [['failure', code]],
+    );
     const blocked = work.impediments.filter(item => item.code === 'RECOVERY_BLOCKED');
     assert.equal(blocked.length, 1);
     assert.ok(
