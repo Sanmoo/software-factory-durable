@@ -105,11 +105,11 @@ import { awaitingExecution, reconciliationInForce } from '../rules/reconciliatio
 import { comparisonBase, knownRemote, preservationTips } from '../rules/divergence.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
-import { bootSchedule, noProgressCode, swapContinuationPrompt, swapNoticePrompt } from '../rules/boot-rotation.js';
+import { bootRotation, bootSchedule, continuedBy, type SwapEffects } from '../rules/boot-rotation.js';
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
-import { channelWorkspaceNote, gateCorrectionPush, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
+import { channelWorkspaceNote, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
 import { humanTips, preservationGate, preservedHeads, type GateCorrected, type GateCorrection, type GateOriginRead } from '../rules/preservation-gate.js';
 import { credentialLifecycle as credentialRules } from '../rules/credential-lifecycle.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
@@ -129,7 +129,7 @@ import {
 import { purposeOf } from './execution.js';
 import { installationCapacity, onAdapter, recordedSandbox } from './adapters.js';
 import type { SessionRef } from '../types.js';
-import { bootCapacityWait, environmentEndedCode, isBootCapacityRefusal, refusedWithoutActivity } from '../rules/recovery.js';
+import { environmentEndedCode, refusedWithoutActivity } from '../rules/recovery.js';
 import { recordEnvironmentEnd } from './environment-end.js';
 import { readEnvironmentAt } from './environment-read.js';
 import { environmentCommit, startedBase } from '../rules/environment.js';
@@ -202,14 +202,6 @@ const summedCalls = (sum: Record<string, number> | undefined, more: Record<strin
 };
 /** The Workers' refusal of a session it was asked to continue (missing, damaged or incompatible copy): the caller may fall back to a fresh one. */
 const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
-/**
- * The session ref after a Host-initiated activation CONTINUED the working session (a gate correction, a swap notice): identity, hash and
- * size are the latest activation's (the file grew), the profile stays the WORKING activation's. Those activations run without the handoff
- * policy, so the Workers record their ref with a tool set that lacks `handoff`; recorded as the Execution's session it made the next
- * resume, planned with the handoff policy, see a different tool set and REPLACE the session (V2-10; observed in a real account on
- * 2026-11-21: `replace`/`SESSION_INCOMPATIBLE`, differences `tools`, after a correction the gate then accepted).
- */
-const continuedBy = (working: SessionRef, latest: SessionRef): SessionRef => ({ ...latest, profile: working.profile });
 /**
  * What a dropped tool channel left on a boot, as its adapter reports it. A boot whose adapter is not recorded cannot be asked: what its
  * channel left is unknown, never an empty report.
@@ -921,22 +913,6 @@ export function createDispatcher(deps: {
     let phase = 'prepare';
     let environment: EnvironmentRef | undefined;
     let boot: BootRef | undefined;
-    // The clock of the CURRENT boot, from the sandbox's boot duration. It is not the Execution timeout: that clock
-    // keeps running across a swap.
-    const schedule = bootSchedule(ports.sandbox.bootDuration);
-    let bootMono = 0;
-    let bootBegin: 'start' | 'planned-swap' = 'start';
-    let bootStartTip: OriginObservation = { state: 'unknown', code: 'ORIGIN_NOT_READ' };
-    /** The commit the CURRENT boot cloned (Control's read of `origin`); null with a persistent disk. */
-    let bootStartCommit: string | null = null;
-    let bootClock = new AbortController();
-    /** `working`: the Builder activation doing the work of this Execution, while it runs (the only one a swap is asked of). */
-    const rotation: { due: boolean; requested: boolean; interrupted: boolean; working: { worker: string; invocationId: string } | null } = {
-      due: false,
-      requested: false,
-      interrupted: false,
-      working: null,
-    };
     // A Question recorded by THIS Execution whose activation then failed or became uncertain: explicit impediment, never a silent wait.
     const questionUncertain = async () => {
       for (const id of (await readWork(session, work.work_id))?.questions ?? []) {
@@ -1119,8 +1095,6 @@ export function createDispatcher(deps: {
     let unpublished: { reason: string; refusal: GateRefusal } | null = null;
     /** The commit the Factory's own checkpoint published and the gate accepted in this boot (what the loss of an unrecoverable channel says it saved). */
     let checkpointSaved: string | null = null;
-    /** The boot `boot` names already ceased with its work confirmed on `origin` (a planned swap between its two boots): nothing is left to check or lose. */
-    let bootCeased = false;
     /**
      * The preservation gate of this Execution (`preservation-gate.ts`), over the guest's workspace as the sandbox's fixed program observes
      * it and Control's own reads of `origin`. Its waits are this Execution's: an interruption ends them.
@@ -1176,11 +1150,11 @@ export function createDispatcher(deps: {
      * cannot save is the loss this boot ends with.
      */
     const checkBeforeStop = async (why: string) => {
-      if (!environment || !boot || !activated || unpublished || gateLoss || bootCeased) return;
-      const checked = await preservation.checkOnce('boot-end', bootStartCommit ?? undefined);
+      if (!environment || !boot || !activated || unpublished || gateLoss || bootClock.ceased) return;
+      const checked = await preservation.checkOnce('boot-end', bootClock.startCommit ?? undefined);
       if (checked.outcome === 'stale') return;
       if (checked.outcome === 'nothing-unpublished') {
-        observe(work.work_id, 'boot-end-nothing-unpublished', [bootStartCommit!]);
+        observe(work.work_id, 'boot-end-nothing-unpublished', [bootClock.startCommit!]);
         await recordBootEndCheck(session, work.work_id, executionId, { boot, outcome: 'nothing-unpublished', reason: null }).catch(() => 'stale' as const);
         return;
       }
@@ -1209,7 +1183,7 @@ export function createDispatcher(deps: {
           elapsed(),
           'ended-unpublished',
         ).catch(() => {});
-      if (stop?.cessationConfirmed) await noteBootEnd(lost ? 'loss' : 'end');
+      if (stop?.cessationConfirmed) await bootClock.noteEnd(lost ? 'loss' : 'end');
     };
     /**
      * The live basis evaluated for its publication in this boot, unless the Base the Execution started over was delivered meanwhile: then
@@ -1426,9 +1400,9 @@ export function createDispatcher(deps: {
       const reason = gateLossReason(gateLoss!);
       if (boot) await recordEnvironmentEnd(session, work.work_id, executionId, boot, { reason, terminatedAt: null }).catch(() => {});
       // v2 ticket 09 (V2-13, V2-14): a planned swap that was open ends as lost, and the lost boot enters the Work's ledger.
-      await noteBootEnd('loss', code);
+      await bootClock.noteEnd('loss', code);
       const ended = await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed()).catch(() => ({ kind: 'stale' as const }));
-      const stop = await stopOwnBoot('loss');
+      const stop = await bootClock.stop('loss');
       await lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
       if (boot && ended.kind === 'advanced')
         await recordLossOf(
@@ -1449,64 +1423,6 @@ export function createDispatcher(deps: {
     // that cannot be read is retried at the stop.
     const channelReport = async () =>
       environment && boot ? (await readChannelReport(work.work_id, executionId, environment, boot, execution.adapter)).report : null;
-    /**
-     * v2 ticket 09 (V2-13): the working Builder is told that the swap is due. Nothing is interrupted: its Host lets the call in flight
-     * return and then ends the activation `boot-swap` with the session preserved. A delivery that fails changes nothing here: the boot
-     * clock goes on to the interruption and, at the end of the boot, to the loss path.
-     */
-    const requestYield = async () => {
-      if (!rotation.due || rotation.requested || !rotation.working) return;
-      rotation.requested = true;
-      const delivered = await ports.workers
-        .deliver(rotation.working.worker, { kind: 'boot-swap' })
-        .catch(() => ({ status: 'failure' as const, code: 'DELIVERY_UNCONFIRMED' }));
-      observe(work.work_id, 'boot-swap-requested', [delivered.status === 'failure' ? delivered.code : delivered.status]);
-      // Not delivered (the worker had not started yet, or its channel did not answer): asked again with half the margin left.
-      if (delivered.status === 'failure') rotation.requested = false;
-    };
-    const setWorking = (working: typeof rotation.working) => {
-      rotation.working = working;
-      rotation.requested = false;
-      if (working) void requestYield().catch(() => {});
-    };
-    /**
-     * The clock of one boot, started when its start was requested: at the margin the swap becomes due; with half the margin left a call
-     * that has not returned is interrupted by the sandbox; at the maximum duration the boot is over and whatever the gate did not accept
-     * is lost (the loss path of the environment that ended, V2-13).
-     */
-    const armBootClock = () => {
-      bootClock.abort();
-      bootClock = new AbortController();
-      Object.assign(rotation, { due: false, requested: false, interrupted: false });
-      const signal = AbortSignal.any([bootClock.signal, stopping.signal, interrupt.signal]);
-      const origin = bootMono;
-      const until = async (offset: number) => {
-        for (let left = offset - (clock.monotonic() - origin); left > 0 && !signal.aborted; left = offset - (clock.monotonic() - origin))
-          await clock.sleep(left, signal);
-      };
-      void (async () => {
-        await until(schedule.marginAtMs);
-        if (signal.aborted) return;
-        rotation.due = true;
-        await requestYield();
-        await until(schedule.interruptAtMs);
-        if (signal.aborted) return;
-        await requestYield();
-        if (rotation.working && environment && boot && ports.sandbox.interruptCalls) {
-          const result = await ports.sandbox
-            .interruptCalls({ environment, boot, invocationId: rotation.working.invocationId })
-            .catch(() => ({ status: 'unavailable' as const, code: 'INTERRUPTION_FAILED' }));
-          // Only a call that was really cut is told to the session as interrupted.
-          rotation.interrupted = result.status === 'interrupted' && result.calls > 0;
-          observe(work.work_id, 'boot-swap-call-interrupted', [result.status === 'interrupted' ? String(result.calls) : result.code]);
-        }
-        await until(schedule.endAtMs);
-        if (signal.aborted) return;
-        environmentEnd = { reason: 'BOOT_DURATION_REACHED', terminatedAt: null };
-        interruption.reason = 'environment-ended';
-        interrupt.abort();
-      })().catch(() => {});
-    };
     // v2 ticket 10 (V2-15): the sandbox watches the environment (Control keeps no watchdog over silent work). Its confirmed cessation
     // interrupts the whole activity scope of this Execution: Builder, reviewers and the publication activation. One watch per boot.
     const watchEnvironment = () => {
@@ -1523,36 +1439,35 @@ export function createDispatcher(deps: {
         () => {},
       );
     };
-    /**
-     * v2 ticket 09 (V2-14): one ended boot of this Work enters its ledger; the limit against loops is decided in that same commit. `loss`
-     * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
-     */
-    const noteBootEnd = async (end: 'loss' | 'end', code: string = environmentEndedCode) => {
-      if (!boot) return;
-      const endTip: OriginObservation =
-        end === 'end'
-          ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }
-          : await readOrigin(work, execution.request.branch, undefined, execution.request.base).then(
-              read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code }),
-              () => ({ state: 'unknown' as const, code: 'ORIGIN_READ_FAILED' }),
-            );
-      if (end === 'loss') await endSwap(session, work.work_id, executionId, { status: 'lost', code }).catch(() => {});
-      await recordBootEnd(
-        session,
-        work.work_id,
-        { boot, executionId, begin: bootBegin, end, startTip: bootStartTip, endTip, at: new Date().toISOString() },
-        execution.request.branch,
-      ).catch(() => {});
-    };
-    const stopOwnBoot = async (reason: string) => {
-      bootClock.abort();
-      return environment && boot
-        ? (await channelReport(),
-          ports.sandbox
-            .stop({ environment, boot, reason })
-            .catch(() => ({ status: 'indeterminate' as const, cessationConfirmed: false as const, code: 'STOP_UNAVAILABLE' })))
-        : undefined;
-    };
+    // The clock of the CURRENT boot, from the sandbox's boot duration. It is not the Execution timeout: that clock
+    // keeps running across a swap.
+    const bootClock = bootRotation({
+      schedule: bootSchedule(ports.sandbox.bootDuration),
+      executionId,
+      branch: execution.request.branch,
+      remote: publicationRemote(work.repository.repository),
+      checkoutPath: guestCheckoutPath,
+      scope: activitySignal,
+      effects: {
+        monotonic: () => clock.monotonic(),
+        sleep: (ms, signal) => clock.sleep(ms, signal),
+        own: () => (environment && boot ? { environment, boot } : null),
+        deliver: (worker, directive) => ports.workers.deliver(worker, directive),
+        interruptCalls: input => ports.sandbox.interruptCalls?.(input),
+        channelReport,
+        stop: input => ports.sandbox.stop(input),
+        durationReached: () => {
+          environmentEnd = { reason: 'BOOT_DURATION_REACHED', terminatedAt: null };
+          interruption.reason = 'environment-ended';
+          interrupt.abort();
+        },
+        readTip: () => readOrigin(work, execution.request.branch, undefined, execution.request.base),
+        endSwap: outcome => endSwap(session, work.work_id, executionId, outcome),
+        recordBootEnd: entry => recordBootEnd(session, work.work_id, entry, execution.request.branch),
+        at: () => new Date().toISOString(),
+        observe: (event, reasons) => observe(work.work_id, event, reasons),
+      },
+    });
     try {
       checkStop();
       // Ticket 50: an operator remedy accepted with a retry (recreate the divergent artifact seeds) is applied by THIS preparation only.
@@ -1720,9 +1635,7 @@ export function createDispatcher(deps: {
       checkStop();
       startRequested = true;
       const pass = passes.get(work.work_id);
-      bootMono = clock.monotonic();
-      bootStartTip = originAtStart;
-      bootStartCommit = clone.commit;
+      bootClock.starting(originAtStart, clone.commit);
       const started = await ports.sandbox.start({
         environment,
         configuration: ports.configuration,
@@ -1736,7 +1649,7 @@ export function createDispatcher(deps: {
       boot = started.boot;
       watchEnvironment();
       // v2 ticket 09 (V2-12): the boot's own clock starts with it.
-      armBootClock();
+      bootClock.arm();
       // v2 ticket 06: a boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
       const bootPack = started.seeds?.find(seed => seed.name.startsWith('factory/skill-pack/'));
       if (!pack && bootPack) pack = bootPack;
@@ -1757,7 +1670,7 @@ export function createDispatcher(deps: {
       const authorization = await revalidateAuthorization(work);
       const { attemptId, evaluation } = await freshEvaluation(work);
       const refuse = async (reasons: string[]) => {
-        const stop = await stopOwnBoot('activation revalidation refused');
+        const stop = await bootClock.stop('activation revalidation refused');
         if (stop?.cessationConfirmed) await releaseBeforeStart(session, work.work_id, executionId, reasons);
         else
           await hold(
@@ -1840,7 +1753,7 @@ export function createDispatcher(deps: {
       }
       if (plan.kind === 'insufficient') {
         // Spec §5.5/§6.1: insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context.
-        const stop = await stopOwnBoot('recovery context insufficient');
+        const stop = await bootClock.stop('recovery context insufficient');
         const nextStep = `The resumption context is insufficient (${plan.reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again after the Ticket is shortened (\`continue\`) or end the Work (\`end\`).`;
         const code = plan.reasons.some(reason => reason.includes('TOO_LARGE')) ? 'PROMPT_TOO_LARGE' : 'RECOVERY_CONTEXT_INSUFFICIENT';
         if (stop?.cessationConfirmed) await blockBeforeStart(session, work.work_id, executionId, code, nextStep);
@@ -1904,7 +1817,7 @@ export function createDispatcher(deps: {
           await refuse(['WORK_CANCELLED']);
           return;
         }
-        await stopOwnBoot('credentials withdrawn before activation');
+        await bootClock.stop('credentials withdrawn before activation');
         await hold(
           'ACTIVATION_CREDENTIALS_WITHDRAWN',
           'The activity credentials were withdrawn before activation; the Builder was not activated. No charge was consumed; the Slot is kept (ticket 26).',
@@ -2064,307 +1977,114 @@ export function createDispatcher(deps: {
         observe(work.work_id, 'recovery-session-refused', [code]);
         return launchBuilder(fallback.prompt, null);
       });
-      /**
-       * v2 ticket 09 (V2-10, V2-13, V2-14): the planned swap of this Execution's boot. The working session yielded; the swap notice is its
-       * OWN activation of that same session, in the boot that is about to end (publish the work in progress); the preservation gate must
-       * accept; the cessation of the old boot must be confirmed; ONLY THEN is the new boot started (never two boots of one Work), at the
-       * tip of the Work branch on `origin`, and the same session continues in it after the fixed new-boot notice. Work, Execution, Slot,
-       * timeout clock and budget charge are untouched; nothing is admitted and no operational recovery is consumed.
-       */
-      const plannedSwap = async (
-        yielded: Extract<WorkerCompletion, { status: 'boot-swap' }>,
-      ): Promise<{ kind: 'return' } | { kind: 'continued'; handle: Handle; firstRound: number }> => {
-        const oldBoot = boot!,
-          own = environment!;
-        const branch = execution.request.branch;
-        const remote = publicationRemote(work.repository.repository);
-        const callInterrupted = rotation.interrupted;
-        if (
-          (await beginSwap(session, work.work_id, executionId, {
-            fromBoot: oldBoot,
-            yieldedInvocationId: execution.invocationId,
-            interrupted: callInterrupted,
-          })) === 'stale'
-        ) {
-          observe(work.work_id, 'stale');
-          return { kind: 'return' };
-        }
-        await activity('boot-swap-due');
-        observe(work.work_id, 'boot-swap-due', callInterrupted ? ['CALL_INTERRUPTED'] : []);
-        let continued = yielded.session ?? null;
-        // The swap notice goes to the session that is doing the work (continued, in the old boot). Without its preserved session the
-        // gate still decides, and its refusals go to the preservation session of ticket 07.
-        if (continued) {
-          const invocationId = randomUUID();
-          const credential = lifecycle?.current;
+      /** What the planned swap of this Execution's boot touches besides the boot clock (`boot-rotation.ts`). */
+      const swapEffects: SwapEffects = {
+        beginSwap: input => beginSwap(session, work.work_id, executionId, input),
+        invocationId: () => execution.invocationId,
+        setInvocation: invocationId => {
+          execution.invocationId = invocationId;
+        },
+        newId: randomUUID,
+        activity,
+        credential: () => lifecycle?.current,
+        pullRequest: async () => {
           const fresh = await readWork(session, work.work_id);
-          const prompt = swapNoticePrompt({
-            branch,
-            push: gateCorrectionPush(branch, remote),
-            secondsLeft: Math.max(0, (schedule.endAtMs - (clock.monotonic() - bootMono)) / 1000),
-            interrupted: callInterrupted,
-            pullRequest: Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication),
-          });
-          if (!credential) await recordSwapNotice(session, work.work_id, executionId, { invocationId, status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' });
-          // The invocation is recorded BEFORE the launch: an activation of this Execution is never unknown to the authority.
-          else if ((await recordSwapNotice(session, work.work_id, executionId, { invocationId })) === 'stale') {
-            observe(work.work_id, 'stale');
-            return { kind: 'return' };
-          } else {
-            checkStop();
-            let notifier: Handle | null = null;
-            try {
-              notifier = await ports.workers.activate(
-                {
-                  context: {
-                    workId: work.work_id,
-                    executionId,
-                    invocationId,
-                    role: 'builder',
-                    environmentRef: own,
-                    bootRef: oldBoot,
-                    phaseId: 'builder-swap-notice',
-                  },
-                  prompt,
-                  signal: activitySignal,
-                  ...ports.builder,
-                  ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-                  pushPolicy: { branch, head: checkout.baseCommit, expected: null, remote, wip: true },
-                  ...workingTicket(work, execution.request),
-                  continuation: { session: continued },
-                },
-                { credential: credential.delivery },
-              );
-            } catch (error) {
-              if (interrupted() || stopping.signal.aborted) throw error;
-              await recordSwapNotice(session, work.work_id, executionId, {
+          return Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication);
+        },
+        recordNotice: notice => recordSwapNotice(session, work.work_id, executionId, notice),
+        checkStop,
+        interrupted,
+        activateNotice: ({ environment: own, boot: oldBoot, invocationId, prompt, session: continued, credential }) =>
+          ports.workers.activate(
+            {
+              context: {
+                workId: work.work_id,
+                executionId,
                 invocationId,
-                status: 'not-started',
-                code: codeOf(error, 'SWAP_NOTICE_ACTIVATION_FAILED'),
-              });
-            }
-            if (notifier) {
-              await lifecycle!.attach(notifier.worker);
-              try {
-                await wait(notifier.started);
-                await activity('boot-swap-notice-started');
-                const result = await wait(lifecycle!.renewWhile(notifier.completed));
-                await recordSwapNotice(session, work.work_id, executionId, {
-                  invocationId,
-                  status: result.status === 'success' ? 'completed' : result.status === 'question' ? 'question' : 'failure',
-                  code: result.status === 'failure' ? result.code : result.status === 'boot-swap' ? 'SWAP_NOTICE_YIELDED' : null,
-                });
-                // The notice is part of the session from here on; a notice that failed leaves the session as the work left it.
-                if (result.status !== 'failure' && result.session) continued = continuedBy(continued, result.session);
-              } finally {
-                notifier.close();
-              }
-            }
-          }
-        }
-        const swapping = { session: continued };
-        const gate = await gateBeforeReturn('planned-swap', swapping);
-        continued = swapping.session;
-        // V2-13 with Operator decision 7: the gate did not accept, so the loss path applies at once (the boot is ended as a loss, the loss
-        // is recorded on the Work and a substitute session resumes from the last push through the queue).
-        if (gate === 'lost') {
-          await endAsLoss(gateRefusedCode);
-          return { kind: 'return' };
-        }
-        const preserved = gate === 'accepted' ? ((await readWork(session, work.work_id))?.preservation ?? null) : null;
-        if (!preserved) {
-          await endSwap(session, work.work_id, executionId, { status: 'held', code: gate === 'stale' ? 'STALE' : 'PRESERVATION_NOT_RECORDED' }).catch(() => {});
-          return { kind: 'return' };
-        }
-        // Cessation confirmed BEFORE anything else starts: never two boots of one Work at the same time.
-        environmentWatch.abort();
-        const stop = await lifecycle!.renewWhile(stopOwnBoot('planned-swap'));
-        if (!stop?.cessationConfirmed) {
-          await endSwap(session, work.work_id, executionId, { status: 'held', code: 'BOOT_SWAP_CESSATION_UNCONFIRMED' }).catch(() => {});
-          await hold(
-            'BOOT_SWAP_CESSATION_UNCONFIRMED',
-            'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
-              '(never two boots of one Work at once). The Slot is kept; the next controller boot reconciles it (ticket 26).',
-          );
-          return { kind: 'return' };
-        }
-        bootCeased = true;
-        // The Execution ends here instead of continuing: its old boot ceased, so the Slot is released at once.
-        const endWithoutBoot = async (status: 'blocked' | 'failed', code: string, detail = code) => {
-          timerStop.abort();
-          await endSwap(session, work.work_id, executionId, { status, code: detail }).catch(() => {});
+                role: 'builder',
+                environmentRef: own,
+                bootRef: oldBoot,
+                phaseId: 'builder-swap-notice',
+              },
+              prompt,
+              signal: activitySignal,
+              ...ports.builder,
+              ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
+              pushPolicy: {
+                branch: execution.request.branch,
+                head: checkout.baseCommit,
+                expected: null,
+                remote: publicationRemote(work.repository.repository),
+                wip: true,
+              },
+              ...workingTicket(work, execution.request),
+              continuation: { session: continued },
+            },
+            { credential: credential.delivery },
+          ),
+        activateSuccessor: ({ invocationId, boot: next, prompt, first, findings, session: continued, credential }) =>
+          ports.workers.activate(
+            {
+              context: {
+                workId: work.work_id,
+                executionId,
+                invocationId,
+                role: 'builder',
+                environmentRef: environment!,
+                bootRef: next,
+                phaseId: 'builder-continuation',
+              },
+              prompt,
+              signal: activitySignal,
+              ...builderPolicies,
+              ...handoffPolicy(first, findings),
+              continuation: { session: continued },
+            },
+            { credential: credential.delivery },
+            { question: onQuestion },
+          ),
+        attach: worker => lifecycle!.attach(worker),
+        wait,
+        renewWhile: promise => lifecycle!.renewWhile(promise),
+        gate: gateBeforeReturn,
+        endAsLoss,
+        preservation: async () => (await readWork(session, work.work_id))?.preservation ?? null,
+        unwatch: () => environmentWatch.abort(),
+        hold: (code, nextStep, detail) => hold(code, nextStep, false, detail),
+        stopTimeout: () => timerStop.abort(),
+        recordEnd: async (code, continued) => {
           await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed(), continued);
           endCode = code;
-          await lifecycle!.withdraw('ended', { notifyWorker: false });
-          await releaseAfterCessation(session, work.work_id, executionId, 'confirmed');
-          observe(work.work_id, `boot-swap-${status}`, [detail]);
-          return { kind: 'return' as const };
-        };
-        // V2-14: two boots in a row that published nothing block the Work instead of a third boot (decided in the ledger's commit).
-        const ended = await recordBootEnd(
-          session,
-          work.work_id,
-          {
-            boot: oldBoot,
-            executionId,
-            begin: bootBegin,
-            end: 'planned-swap',
-            startTip: bootStartTip,
-            endTip: { state: 'present', sha: preserved.commit },
-            at: new Date().toISOString(),
-          },
-          branch,
-        );
-        if (ended !== 'stale' && ended.outcome === 'blocked') return endWithoutBoot('blocked', noProgressCode);
-        // Without the preserved session there is nothing to continue: the work is on origin, and a substitute resumes it through the queue.
-        if (!continued) return endWithoutBoot('failed', 'BOOT_SWAP_SESSION_NOT_PRESERVED');
-        // V2-11: continuity is a fact of `origin`; the new boot starts at the tip (the confirmed commit, or whatever descends from it).
-        const origin = await readOrigin(work, branch, preserved.commit);
-        const read =
-          origin.kind === 'observed'
-            ? originContinuity({ preserved, branch, origin: origin.branch, comparison: origin.comparison })
-            : { outcome: 'unknown' as const, code: origin.code };
-        // Not continuous (or unread): the next Execution's own read of origin decides it (ticket 08), as after any interruption.
-        if (origin.kind !== 'observed' || read.outcome !== 'continuous')
-          return endWithoutBoot(
-            'failed',
-            'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS',
-            `BOOT_SWAP_ORIGIN_NOT_CONTINUOUS:${read.outcome === 'continuous' ? 'UNREAD' : 'code' in read ? read.code : read.outcome}`,
-          );
-        // Operator decision 5, extended to the swap (final review, should-fix 5): a refusal of the service for capacity started nothing and
-        // the work is on `origin`, so the Execution waits (15 s, 60 s, then 300 s repeated) and tries again by itself: no impediment and no
-        // operational recovery. The Execution's own timeout still applies to the wait; an interruption ends it at once.
-        let next: Awaited<ReturnType<ExecutionPorts['sandbox']['start']>>;
-        for (let attempt = 0; ; attempt += 1) {
-          checkStop();
-          bootMono = clock.monotonic();
-          next = await lifecycle!.renewWhile(
-            ports.sandbox.start({
-              environment: own,
-              configuration: ports.configuration,
-              ...(pass ? { pass } : {}),
-              checkout: { repository: work.repository.repository, installationId: configured.installationId, commit: read.startCommit, branch },
-              reason: 'planned-swap',
-            }),
-          );
-          if (next.status !== 'failure' || !isBootCapacityRefusal(`START_${next.code}`)) break;
-          const waitSeconds = bootCapacityWait(attempt);
-          if (
-            (await recordSwapStartWait(session, work.work_id, executionId, {
-              code: `START_${next.code}`,
-              detail: next.detail ?? null,
-              attempt,
-              waitSeconds,
-            })) === 'stale'
-          ) {
-            observe(work.work_id, 'stale');
-            return { kind: 'return' };
-          }
-          observe(work.work_id, 'boot-swap-capacity-wait', [`START_${next.code}`, String(waitSeconds)]);
-          await wait(lifecycle!.renewWhile(clock.sleep(waitSeconds * 1000, activitySignal)));
-        }
-        // A definitive refusal started nothing: the Execution ends and comes back through the queue. An indeterminate one may have.
-        if (next.status === 'failure') return endWithoutBoot('failed', 'BOOT_SWAP_START_REFUSED', `BOOT_SWAP_START_REFUSED:${next.code}`);
-        if (next.status !== 'success') {
-          await endSwap(session, work.work_id, executionId, { status: 'held', code: `BOOT_SWAP_START_${next.code}` }).catch(() => {});
-          await hold(
-            `BOOT_SWAP_START_${next.code}`,
-            'The boot that replaces the swapped one did not become operational and its state is not known; no automatic retry. Observe/stop the environment explicitly.',
-            false,
-            next.detail,
-          );
-          return { kind: 'return' };
-        }
-        boot = next.boot;
-        bootCeased = false;
-        bootBegin = 'planned-swap';
-        bootStartTip = origin.branch;
-        bootStartCommit = read.startCommit;
-        watchEnvironment();
-        armBootClock();
-        const abandon = async () => {
-          observe(work.work_id, 'stale');
-          await stopOwnBoot('boot swap abandoned');
-          return { kind: 'return' as const };
-        };
-        if ((await completeSwap(session, work.work_id, executionId, { fromBoot: oldBoot, toBoot: next.boot, commit: preserved.commit })) === 'stale')
-          return abandon();
-        // Interrupted while the boot started (timeout, cancellation, delivery): the ordinary interruption stops this new boot.
-        if (interrupted()) throw new Error('EXECUTION_TIMEOUT');
-        // V2-11: the same session continues, starting with the fixed notice of the new boot (it is the first activation it sees there).
-        const due = bootNoticeDue({ lastSeen: oldBoot, boot: next.boot });
-        const artifacts = { restored: [...(next.artifacts?.restored ?? [])], lost: (next.artifacts?.lost.length ?? 0) > 0 };
-        const notice = newBootNotice({
-          branch,
-          checkout: checkout.path,
-          startCommit: read.startCommit,
-          confirmed: read.confirmed,
-          commits: read.commits,
-          truncated: read.truncated,
-          artifacts,
-        });
-        const prompt = `${due ? `${notice}\n\n` : ''}${swapContinuationPrompt({ interrupted: callInterrupted })}`;
-        // Review rounds go on after the ones this Execution already used; the session holds the findings delivered so far.
-        const shown = (await readWork(session, work.work_id))?.execution;
-        const first = 1 + Math.max(0, ...[...earlier, ...(shown ? [shown] : [])].flatMap(item => item.review?.rounds ?? []).map(item => item.round));
-        const findings = findingsOf([
-          ...roundsInherited(execution, earlier),
-          ...(shown?.review?.rounds ?? []).filter(round => (round.kind ?? 'review') === 'review' && round.delivery?.outcome === 'delivered'),
-        ]);
-        const credential = lifecycle?.current;
-        if (!credential) throw new Error('CREDENTIALS_WITHDRAWN');
-        const invocationId = randomUUID();
-        if (
-          (await recordSwapContinuation(session, work.work_id, executionId, {
-            boot: next.boot,
-            invocationId,
-            bootNotice: due
-              ? {
-                  boot: next.boot,
-                  previousBoot: oldBoot,
-                  startCommit: read.startCommit,
-                  confirmed: read.confirmed,
-                  commits: read.commits.length,
-                  restored: artifacts.restored,
-                  lost: artifacts.lost,
-                }
-              : null,
-          })) === 'stale'
-        )
-          return abandon();
-        // The Builder invocation of this Execution is now the one that continues the session (Questions and receipts are correlated with it).
-        execution.invocationId = invocationId;
-        checkStop();
-        const successor = await ports.workers.activate(
-          {
-            context: {
-              workId: work.work_id,
-              executionId,
-              invocationId,
-              role: 'builder',
-              environmentRef: own,
-              bootRef: next.boot,
-              phaseId: 'builder-continuation',
-            },
-            prompt,
-            signal: activitySignal,
-            ...builderPolicies,
-            ...handoffPolicy(first, findings),
-            continuation: { session: continued },
-          },
-          { credential: credential.delivery },
-          { question: onQuestion },
-        );
-        await lifecycle!.attach(successor.worker);
-        try {
-          await wait(successor.started);
-        } catch (error) {
-          successor.close();
-          throw error;
-        }
-        await activity('boot-swap-continued');
-        observe(work.work_id, 'boot-swapped', [next.boot]);
-        return { kind: 'continued', handle: successor, firstRound: first };
+        },
+        withdraw: () => lifecycle!.withdraw('ended', { notifyWorker: false }),
+        release: () => releaseAfterCessation(session, work.work_id, executionId, 'confirmed'),
+        readFrom: commit => readOrigin(work, execution.request.branch, commit),
+        start: commit =>
+          ports.sandbox.start({
+            environment: environment!,
+            configuration: ports.configuration,
+            ...(pass ? { pass } : {}),
+            checkout: { repository: work.repository.repository, installationId: configured.installationId, commit, branch: execution.request.branch },
+            reason: 'planned-swap',
+          }),
+        recordStartWait: input => recordSwapStartWait(session, work.work_id, executionId, input),
+        capacitySleep: ms => clock.sleep(ms, activitySignal),
+        booted: next => {
+          boot = next;
+          watchEnvironment();
+        },
+        completeSwap: input => completeSwap(session, work.work_id, executionId, input),
+        rounds: async () => {
+          const shown = (await readWork(session, work.work_id))?.execution;
+          return {
+            first: 1 + Math.max(0, ...[...earlier, ...(shown ? [shown] : [])].flatMap(item => item.review?.rounds ?? []).map(item => item.round)),
+            findings: findingsOf([
+              ...roundsInherited(execution, earlier),
+              ...(shown?.review?.rounds ?? []).filter(round => (round.kind ?? 'review') === 'review' && round.delivery?.outcome === 'delivered'),
+            ]),
+          };
+        },
+        recordContinuation: input => recordSwapContinuation(session, work.work_id, executionId, input),
       };
       activated = true;
       await lifecycle.attach(handle.worker);
@@ -2400,7 +2120,7 @@ export function createDispatcher(deps: {
         let mcpCalls: Record<string, number> | undefined;
         let overage: true | undefined;
         for (;;) {
-          setWorking({ worker: handle.worker, invocationId: execution.invocationId });
+          bootClock.working({ worker: handle.worker, invocationId: execution.invocationId });
           if (ports.reviews && handle.handoffs) {
             phase = 'review';
             const handoffs = handle.handoffs,
@@ -2436,7 +2156,7 @@ export function createDispatcher(deps: {
               if (stopped) {
                 timerStop.abort();
                 await checkBeforeStop(stopped.why);
-                const stop = await stopOwnBoot(stopReasonOf(`${stopped.code}: waiting for ${stopped.waiting}`));
+                const stop = await bootClock.stop(stopReasonOf(`${stopped.code}: waiting for ${stopped.waiting}`));
                 const { decision } = await reconcileExecution(
                   { session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
                   shown!,
@@ -2457,7 +2177,7 @@ export function createDispatcher(deps: {
           phase = 'completed';
           // Renewal happens only while waiting for THIS activity; it never restarts, replays or recovers the Builder.
           const outcome: WorkerCompletion = await wait(lifecycle.renewWhile(handle.completed));
-          setWorking(null);
+          bootClock.working(null);
           mcpCalls = summedCalls(mcpCalls, outcome.mcpCalls);
           overage = anyOverage(overage, outcome.overage);
           if (outcome.status !== 'boot-swap') {
@@ -2465,7 +2185,7 @@ export function createDispatcher(deps: {
             break;
           }
           phase = 'swap';
-          const swapped = await plannedSwap(outcome);
+          const swapped = await bootClock.swap(outcome, swapEffects);
           if (swapped.kind === 'return') return;
           handle.close();
           handle = swapped.handle;
@@ -2612,7 +2332,7 @@ export function createDispatcher(deps: {
       if (!lossStop) await lifecycle.withdraw('ended', { notifyWorker: false });
       phase = 'stop';
       // Ticket 47: the budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
-      const stop = await stopOwnBoot(stopReasonOf('builder execution ended'));
+      const stop = await bootClock.stop(stopReasonOf('builder execution ended'));
       if (lossStop) await lifecycle.withdraw('ended', { notifyWorker: false });
       // The environment was alive and its tool channel gone, so ending its boot loses what it held and `origin` does not, unless the
       // check made before the stop (the Factory's own channel, and its checkpoint) found it on `origin`: the reason says which. One loss
@@ -2629,7 +2349,7 @@ export function createDispatcher(deps: {
       // v2 ticket 09 (V2-14): every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;
       // a boot ended with its channel unrecoverable, or with unpublished work, is a loss like any other.
       if (channelLost) {
-        if (stop?.cessationConfirmed) await noteBootEnd('loss');
+        if (stop?.cessationConfirmed) await bootClock.noteEnd('loss');
       } else await settleUnpublished(stop);
       // Ticket 48: after a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery.
       const budgetEnd =
@@ -2656,7 +2376,7 @@ export function createDispatcher(deps: {
         const ended = await recordEnd(session, work.work_id, executionId, 'stopped', 'WORK_CANCELLED', null, elapsed()).catch(() => ({
           kind: 'stale' as const,
         }));
-        const stop = await stopOwnBoot('work cancelled');
+        const stop = await bootClock.stop('work cancelled');
         if (ended.kind === 'advanced')
           await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
         else
@@ -2674,7 +2394,7 @@ export function createDispatcher(deps: {
         // credentials are withdrawn/revoked, its own boot stopped and the Slot released only after confirmed cessation (cleanup waits for it).
         await lifecycle?.withdraw('delivered', { notifyWorker: true }).catch(() => {});
         await recordEnd(session, work.work_id, executionId, 'failure', 'WORK_DELIVERED', null, elapsed()).catch(() => {});
-        const stop = await stopOwnBoot('work delivered');
+        const stop = await bootClock.stop('work delivered');
         await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
         observe(work.work_id, stop?.cessationConfirmed ? 'delivered-slot-released' : 'delivered-cessation-unconfirmed', ['WORK_DELIVERED']);
         return;
@@ -2690,12 +2410,12 @@ export function createDispatcher(deps: {
         await lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
         if (boot && observed) await recordEnvironmentEnd(session, work.work_id, executionId, boot, observed).catch(() => {});
         // v2 ticket 09 (V2-13, V2-14): a swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
-        await noteBootEnd('loss');
+        await bootClock.noteEnd('loss');
         const ended = await recordEnd(session, work.work_id, executionId, 'failure', environmentEndedCode, null, elapsed()).catch(() => ({
           kind: 'stale' as const,
         }));
         await questionUncertain().catch(() => {});
-        const stop = await stopOwnBoot('environment ended');
+        const stop = await bootClock.stop('environment ended');
         // v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
         // any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
         // marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
@@ -2723,7 +2443,7 @@ export function createDispatcher(deps: {
         await checkBeforeStop('the Execution reached its timeout').catch(() => {});
         if (!unpublished) await lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
         await recordEnd(session, work.work_id, executionId, 'timeout', 'EXECUTION_TIMEOUT', null, elapsed()).catch(() => {});
-        const stop = await stopOwnBoot(stopReasonOf('execution timeout'));
+        const stop = await bootClock.stop(stopReasonOf('execution timeout'));
         await lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
         await settleUnpublished(stop).catch(() => {});
         await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
@@ -2744,7 +2464,7 @@ export function createDispatcher(deps: {
         if (activated || phase === 'activate') {
           // Ticket 26 (spec §11.4): administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
           // end was persisted; it then continues in a new Execution without a recovery charge. Otherwise it stays an interruption.
-          const stop = await stopOwnBoot(stopReasonOf('administrative stop'));
+          const stop = await bootClock.stop(stopReasonOf('administrative stop'));
           await lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
           const forced = stop?.status === 'success' && stop.termination === 'forced';
           const settled = stop?.cessationConfirmed ? await administrativeStop(work, executionId, environment!, boot!, forced).catch(() => false) : false;
@@ -2766,7 +2486,7 @@ export function createDispatcher(deps: {
             ).catch(() => {});
           }
         } else {
-          const stop = await stopOwnBoot('owner stopped before activation');
+          const stop = await bootClock.stop('owner stopped before activation');
           // Nothing was booted, or the own boot cessation is confirmed: the Slot can be released. Otherwise no worker was launched
           // (the reservation is released without consumption) but the Slot is kept, exactly like a refused revalidation.
           if (environment === undefined || !startRequested || stop?.cessationConfirmed) {
@@ -2797,7 +2517,7 @@ export function createDispatcher(deps: {
     } finally {
       timerStop.abort();
       environmentWatch.abort();
-      bootClock.abort();
+      bootClock.disarm();
       lifecycles.delete(work.work_id);
       interrupts.delete(work.work_id);
       liveExecutions.delete(executionId);

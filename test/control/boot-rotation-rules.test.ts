@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   bootLoopDecision,
+  bootRotation,
   bootSchedule,
   noProgressCode,
+  type BootClockEffects,
+  type OriginRead,
+  type SwapEffects,
   noProgressImpediment,
   rememberBoot,
   swapContinuationPrompt,
@@ -205,4 +209,708 @@ test('the continuation after a swap is exactly this text, and names an interrupt
       '\n',
     ),
   );
+});
+
+// The clock of the boots of one Execution and its planned swap, through `bootRotation` over doubles of every effect. The log keeps every
+// call in order; the fake monotonic clock advances by what each wait asks for.
+type Session = NonNullable<Parameters<SwapEffects['gate']>[1]['session']>;
+type Handle = Awaited<ReturnType<SwapEffects['activateSuccessor']>>;
+type Completion = Awaited<Handle['completed']>;
+type Grant = NonNullable<ReturnType<SwapEffects['credential']>>;
+const ref = <T>(value: string) => value as unknown as T;
+const sessionOf = (name: string, profile = 'working'): Session => ({ ref: name, profile }) as unknown as Session;
+const grant = { metadata: {}, delivery: { token: 't' } } as unknown as Grant;
+const at = '2026-12-09T10:00:00.000Z';
+const confirmed = { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' } as const;
+const tipText = (tip: BootLedgerEntry['startTip']) => (tip.state === 'present' ? tip.sha.slice(0, 1) : tip.state === 'unknown' ? tip.code : 'absent');
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+type RotationWorld = {
+  noBoot?: true;
+  delivery?: { status: 'delivered' } | { status: 'failure'; code: string } | Error;
+  /** Undefined: the sandbox cannot interrupt a call. */
+  interrupt?: { status: 'interrupted'; calls: number } | { status: 'unavailable'; code: string } | Error;
+  stops?: (typeof confirmed | { status: 'indeterminate'; code: string; cessationConfirmed: false } | Error)[];
+  tip?: OriginRead | Error;
+  ledger?: ReturnType<typeof bootLoopDecision> | 'stale';
+  /** Waits that never end on their own (they end with their signal). */
+  holdClock?: true;
+  /** How far each wait of the boot clock advances the clock, in order (`hold`: it ends with its signal); then each wait is exact. */
+  wakes?: (number | 'hold')[];
+};
+
+function rotationOver(world: RotationWorld = {}) {
+  const log: string[] = [];
+  const state: { now: number; own: ReturnType<BootClockEffects['own']>; hold: boolean; waits: number[]; nextSteps: string[] } = {
+    now: 0,
+    own: world.noBoot ? null : { environment: ref<never>('env-1'), boot: ref<never>('boot-1') },
+    hold: world.holdClock ?? false,
+    waits: [],
+    nextSteps: [],
+  };
+  const wakes = [...(world.wakes ?? [])];
+  const scope = new AbortController();
+  const effects: BootClockEffects = {
+    monotonic: () => state.now,
+    sleep: (ms, signal) =>
+      new Promise((resolve, reject) => {
+        state.waits.push(ms);
+        const wake = wakes.shift() ?? (state.hold ? 'hold' : ms);
+        if (wake === 'hold') return signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        state.now += wake;
+        resolve();
+      }),
+    own: () => state.own,
+    deliver: async (worker, directive) => {
+      log.push(`deliver ${worker} ${directive.kind}`);
+      if (world.delivery instanceof Error) throw world.delivery;
+      return world.delivery ?? { status: 'delivered' };
+    },
+    interruptCalls: input => {
+      if (world.interrupt === undefined) return undefined;
+      log.push(`interrupt ${input.boot as unknown as string} ${input.invocationId}`);
+      return world.interrupt instanceof Error ? Promise.reject(world.interrupt) : Promise.resolve(world.interrupt);
+    },
+    channelReport: async () => {
+      log.push('channel report');
+    },
+    stop: async input => {
+      log.push(`stop ${input.boot as unknown as string} ${input.reason}`);
+      const next = world.stops?.shift() ?? confirmed;
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    durationReached: () => log.push('duration reached'),
+    readTip: async () => {
+      log.push('read tip');
+      if (world.tip instanceof Error) throw world.tip;
+      return world.tip ?? { kind: 'observed', branch: { state: 'present', sha: c }, comparison: null };
+    },
+    endSwap: async outcome => {
+      await new Promise(resolve => setImmediate(resolve));
+      log.push(`end swap ${outcome.status} ${outcome.code}`);
+    },
+    recordBootEnd: async entry => {
+      await new Promise(resolve => setImmediate(resolve));
+      log.push(`ledger ${entry.boot} ${entry.executionId} ${entry.begin}->${entry.end} ${tipText(entry.startTip)}..${tipText(entry.endTip)} ${entry.at}`);
+      return world.ledger ?? { outcome: 'proceed' };
+    },
+    at: () => at,
+    observe: (event, reasons = []) => log.push(`observe ${event} ${reasons.join(',')}`.trim()),
+  };
+  const rotation = bootRotation({
+    schedule: bootSchedule({ maxSeconds: 100, rotationMarginSeconds: 20 }),
+    executionId: 'exec-1',
+    branch: 'factory/work-1',
+    remote: 'https://github.com/o/r.git',
+    checkoutPath: '/workspace/checkout',
+    scope: scope.signal,
+    effects,
+  });
+  return { rotation, log, state, scope };
+}
+
+type SwapWorld = {
+  begun?: 'begun' | 'stale';
+  credentials?: (Grant | undefined)[];
+  noticeRecord?: 'recorded' | 'stale';
+  notice?: Completion | Error;
+  gate?: 'accepted' | 'lost' | 'stale';
+  /** What the gate leaves as the session that returned control. */
+  gated?: Session | null;
+  preserved?: { commit: string; branch: string } | null;
+  origin?: OriginRead;
+  starts?: Awaited<ReturnType<SwapEffects['start']>>[];
+  startWait?: 'recorded' | 'stale';
+  completed?: 'completed' | 'stale';
+  continuation?: 'recorded' | 'stale';
+  interrupted?: boolean;
+  successorStart?: Error;
+  /** Runs when the notice is activated. */
+  onNotice?: () => void;
+};
+
+function swapOver(over: ReturnType<typeof rotationOver>, world: SwapWorld = {}) {
+  const { log, state } = over;
+  let ids = 0;
+  const prompts: string[] = [];
+  const handle = (worker: string, completed: Completion | Error, started?: Error): Handle =>
+    ({
+      worker,
+      started: started ? Promise.reject(started) : Promise.resolve({}),
+      completed: completed instanceof Error ? Promise.reject(completed) : Promise.resolve(completed),
+      close: () => log.push(`close ${worker}`),
+    }) as unknown as Handle;
+  const fx: SwapEffects = {
+    beginSwap: async input => (log.push(`begin swap ${input.fromBoot} ${input.yieldedInvocationId} ${input.interrupted}`), world.begun ?? 'begun'),
+    invocationId: () => 'inv-1',
+    setInvocation: id => log.push(`invocation ${id}`),
+    newId: () => `id-${++ids}`,
+    activity: async event => {
+      log.push(`activity ${event}`);
+    },
+    credential: () => (world.credentials?.length ? world.credentials.shift() : grant),
+    pullRequest: async () => (log.push('read pull request'), false),
+    recordNotice: async notice => (
+      log.push(`notice ${notice.invocationId} ${notice.status ?? 'launched'} ${notice.code ?? ''}`.trim()),
+      world.noticeRecord ?? 'recorded'
+    ),
+    checkStop: () => log.push('check stop'),
+    interrupted: () => world.interrupted ?? false,
+    activateNotice: async input => {
+      log.push(`activate notice ${input.boot as unknown as string} ${input.invocationId} ${(input.session as unknown as { ref: string }).ref}`);
+      prompts.push(input.prompt);
+      world.onNotice?.();
+      if (world.notice instanceof Error) throw world.notice;
+      return handle('notice-worker', world.notice ?? ({ status: 'success', session: sessionOf('after-notice', 'notice') } as Completion));
+    },
+    activateSuccessor: async input => {
+      log.push(
+        `activate successor ${input.boot as unknown as string} ${input.invocationId} ${(input.session as unknown as { ref: string }).ref} ${input.first}`,
+      );
+      prompts.push(input.prompt);
+      return handle('successor', { status: 'success' } as Completion, world.successorStart);
+    },
+    attach: async worker => {
+      log.push(`attach ${worker}`);
+    },
+    wait: promise => promise,
+    renewWhile: promise => (log.push('renew'), promise),
+    gate: async (occasion, returned) => {
+      log.push(`gate ${occasion} ${(returned.session as unknown as { ref: string } | null)?.ref ?? 'none'}`);
+      if (world.gated !== undefined) returned.session = world.gated;
+      return world.gate ?? 'accepted';
+    },
+    endAsLoss: async code => {
+      log.push(`end as loss ${code}`);
+    },
+    preservation: async () =>
+      (world.preserved === undefined ? { commit: a, branch: 'factory/work-1' } : world.preserved) as Awaited<ReturnType<SwapEffects['preservation']>>,
+    unwatch: () => log.push('unwatch'),
+    hold: async (code, nextStep, detail) => {
+      state.nextSteps.push(nextStep);
+      log.push(`hold ${code} ${detail ?? ''}`.trim());
+    },
+    stopTimeout: () => log.push('stop timeout'),
+    recordEnd: async (code, session) => log.push(`end ${code} ${(session as unknown as { ref: string } | null)?.ref ?? 'none'}`),
+    withdraw: async () => {
+      log.push('withdraw');
+    },
+    release: async () => log.push('release'),
+    start: async commit => {
+      log.push(`start ${commit.slice(0, 1)} at ${state.now}`);
+      return world.starts?.shift() ?? { status: 'success', boot: ref<never>('boot-2') };
+    },
+    recordStartWait: async input => (log.push(`start wait ${input.code} ${input.attempt} ${input.waitSeconds}`), world.startWait ?? 'recorded'),
+    capacitySleep: async ms => {
+      log.push(`capacity sleep ${ms}`);
+    },
+    booted: boot => {
+      log.push(`booted ${boot as unknown as string}`);
+      state.own = { environment: ref<never>('env-1'), boot };
+    },
+    readFrom: async commit => (log.push(`read origin from ${commit.slice(0, 1)}`), world.origin ?? { kind: 'observed', branch: tip(a), comparison: null }),
+    completeSwap: async input => (log.push(`complete swap ${input.fromBoot}->${input.toBoot} ${input.commit.slice(0, 1)}`), world.completed ?? 'completed'),
+    rounds: async () => ({ first: 3, findings: [] }),
+    recordContinuation: async input => (
+      log.push(`continuation ${input.boot} ${input.invocationId} ${input.bootNotice ? `notice ${JSON.stringify(input.bootNotice)}` : 'no notice'}`),
+      world.continuation ?? 'recorded'
+    ),
+  };
+  return { fx, prompts };
+}
+const yielded = { session: sessionOf('working') };
+
+test('the swap becomes due at the margin, the call in flight is interrupted with half the margin left, and the boot ends at its maximum duration', async () => {
+  const { rotation, log } = rotationOver({ interrupt: { status: 'interrupted', calls: 2 } });
+  rotation.starting(tip(a), a);
+  rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  rotation.arm();
+  await flush();
+  assert.deepEqual(log, [
+    'deliver w1 boot-swap',
+    'observe boot-swap-requested delivered',
+    'interrupt boot-1 inv-1',
+    'observe boot-swap-call-interrupted 2',
+    'duration reached',
+  ]);
+});
+
+test('a yield that was not delivered is asked again with half the margin left, and an interruption that cut nothing is not told to the session', async () => {
+  for (const interrupt of [{ status: 'interrupted' as const, calls: 0 }, { status: 'unavailable' as const, code: 'NOT_RUNNING' }, new Error('down')]) {
+    const over = rotationOver({ delivery: { status: 'failure', code: 'WORKER_NOT_STARTED' }, interrupt });
+    over.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+    over.rotation.arm();
+    await flush();
+    const reported = interrupt instanceof Error ? 'INTERRUPTION_FAILED' : interrupt.status === 'interrupted' ? '0' : interrupt.code;
+    assert.deepEqual(over.log, [
+      'deliver w1 boot-swap',
+      'observe boot-swap-requested WORKER_NOT_STARTED',
+      'deliver w1 boot-swap',
+      'observe boot-swap-requested WORKER_NOT_STARTED',
+      'interrupt boot-1 inv-1',
+      `observe boot-swap-call-interrupted ${reported}`,
+      'duration reached',
+    ]);
+    const { fx } = swapOver(over, { begun: 'stale' });
+    await over.rotation.swap(yielded, fx);
+    assert.equal(over.log.at(-2), 'begin swap boot-1 inv-1 false');
+  }
+});
+
+test('a delivery that throws counts as unconfirmed, and nothing is interrupted without a working session or a sandbox that can', async () => {
+  const thrown = rotationOver({ delivery: new Error('channel down') });
+  thrown.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  thrown.rotation.arm();
+  await flush();
+  assert.deepEqual(thrown.log.slice(0, 2), ['deliver w1 boot-swap', 'observe boot-swap-requested DELIVERY_UNCONFIRMED']);
+  assert.equal(thrown.log.at(-1), 'duration reached');
+  const idle = rotationOver({ interrupt: { status: 'interrupted', calls: 1 } });
+  idle.rotation.arm();
+  await flush();
+  assert.deepEqual(idle.log, ['duration reached']);
+  const unable = rotationOver();
+  unable.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  unable.rotation.arm();
+  await flush();
+  assert.deepEqual(unable.log, ['deliver w1 boot-swap', 'observe boot-swap-requested delivered', 'duration reached']);
+  const bootless = rotationOver({ noBoot: true, interrupt: { status: 'interrupted', calls: 1 } });
+  bootless.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  bootless.rotation.arm();
+  await flush();
+  assert.deepEqual(bootless.log, ['deliver w1 boot-swap', 'observe boot-swap-requested delivered', 'duration reached']);
+});
+
+test('a working session that starts after the swap became due is asked at once; none is asked before the margin or once it ended', async () => {
+  const over = rotationOver({ holdClock: true });
+  over.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  over.rotation.arm();
+  await flush();
+  assert.deepEqual(over.log, []);
+  const due = rotationOver();
+  due.rotation.arm();
+  await flush();
+  due.rotation.working({ worker: 'w2', invocationId: 'inv-2' });
+  await flush();
+  due.rotation.working(null);
+  await flush();
+  assert.deepEqual(due.log, ['duration reached', 'deliver w2 boot-swap', 'observe boot-swap-requested delivered']);
+  // Already asked: the same working session is not asked twice.
+  const asked = rotationOver({ holdClock: true });
+  asked.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  asked.rotation.arm();
+  await flush();
+  asked.rotation.disarm();
+  asked.rotation.working(null);
+  await flush();
+  assert.deepEqual(asked.log, []);
+});
+
+test('the boot clock stops with its boot, with a new arming and with the scope of the Execution', async () => {
+  for (const end of ['disarm', 'stop', 'scope', 'rearm'] as const) {
+    const over = rotationOver();
+    over.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+    over.rotation.arm();
+    if (end === 'disarm') over.rotation.disarm();
+    if (end === 'stop') await over.rotation.stop('ended');
+    if (end === 'scope') over.scope.abort();
+    if (end === 'rearm') over.rotation.arm();
+    await flush();
+    assert.equal(over.log.filter(line => line === 'duration reached').length, end === 'rearm' ? 1 : 0, end);
+  }
+});
+
+test('each wait of the boot clock is what is left of the boot, from the moment its start was requested', async () => {
+  const over = rotationOver();
+  over.state.now = 5_000;
+  over.rotation.starting(tip(a), a);
+  over.state.now = 7_000;
+  over.rotation.arm();
+  await flush();
+  assert.equal(over.state.now, 105_000);
+  assert.deepEqual(over.state.waits, [78_000, 10_000, 10_000]);
+  assert.deepEqual(over.log, ['duration reached']);
+  // A wait that ends early is followed by one for what is left.
+  const early = rotationOver({ wakes: [40_000] });
+  early.state.now = 5_000;
+  early.rotation.starting(tip(a), a);
+  early.state.now = 7_000;
+  early.rotation.arm();
+  await flush();
+  assert.deepEqual(early.state.waits, [78_000, 38_000, 10_000, 10_000]);
+});
+
+test('a new arming starts the next boot clean: the swap is not due, no yield is pending and no call is interrupted', async () => {
+  const over = rotationOver({ interrupt: { status: 'interrupted', calls: 1 } });
+  over.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  over.rotation.arm();
+  await flush();
+  // Armed again for the same working session: it is asked again at the new margin.
+  over.rotation.starting(tip(a), a);
+  over.rotation.arm();
+  await flush();
+  assert.equal(over.log.filter(line => line === 'deliver w1 boot-swap').length, 2);
+  over.state.hold = true;
+  over.rotation.starting(tip(a), a);
+  over.rotation.arm();
+  over.rotation.working({ worker: 'w2', invocationId: 'inv-2' });
+  await flush();
+  assert.ok(!over.log.includes('deliver w2 boot-swap'));
+  const { fx } = swapOver(over, { begun: 'stale' });
+  await over.rotation.swap(yielded, fx);
+  assert.equal(over.log.at(-2), 'begin swap boot-1 inv-1 false');
+});
+
+test('a clock stopped before half the margin interrupts nothing and does not end the boot', async () => {
+  const over = rotationOver({ interrupt: { status: 'interrupted', calls: 1 }, wakes: [80_000, 'hold'] });
+  over.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  over.rotation.arm();
+  await flush();
+  over.rotation.disarm();
+  await flush();
+  assert.deepEqual(over.log, ['deliver w1 boot-swap', 'observe boot-swap-requested delivered']);
+});
+
+test('a boot that ceased in a swap is the new boot once it started; none ceased before', async () => {
+  const over = rotationOver({ holdClock: true });
+  assert.equal(over.rotation.ceased, false);
+  assert.equal(over.rotation.startCommit, null);
+});
+
+test('stopping the own boot reads the channel report first, and a stop that fails is indeterminate; without a boot nothing is stopped', async () => {
+  const over = rotationOver({ stops: [new Error('down')] });
+  assert.deepEqual(await over.rotation.stop('builder execution ended'), { status: 'indeterminate', cessationConfirmed: false, code: 'STOP_UNAVAILABLE' });
+  assert.deepEqual(over.log, ['channel report', 'stop boot-1 builder execution ended']);
+  assert.deepEqual(await rotationOver().rotation.stop('x'), confirmed);
+  const bootless = rotationOver({ noBoot: true });
+  assert.equal(await bootless.rotation.stop('x'), undefined);
+  assert.deepEqual(bootless.log, []);
+});
+
+test('an ordinary end of the boot enters the ledger without reading origin; a lost one reads the tip and ends an open swap as lost', async () => {
+  const ordinary = rotationOver();
+  ordinary.rotation.starting(tip(a), a);
+  await ordinary.rotation.noteEnd('end');
+  assert.deepEqual(ordinary.log, [`ledger boot-1 exec-1 start->end a..ORIGIN_NOT_READ ${at}`]);
+  const lost = rotationOver();
+  await lost.rotation.noteEnd('loss');
+  assert.deepEqual(lost.log, ['read tip', 'end swap lost SANDBOX_ENVIRONMENT_ENDED', `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..c ${at}`]);
+  const coded = rotationOver({ tip: { kind: 'unavailable', code: 'ORIGIN_NOT_READ_X' } });
+  await coded.rotation.noteEnd('loss', 'PRESERVATION_GATE_REFUSED');
+  assert.deepEqual(coded.log.slice(1), [
+    'end swap lost PRESERVATION_GATE_REFUSED',
+    `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_NOT_READ_X ${at}`,
+  ]);
+  const failed = rotationOver({ tip: new Error('down') });
+  await failed.rotation.noteEnd('loss');
+  assert.equal(failed.log.at(-1), `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_READ_FAILED ${at}`);
+  const bootless = rotationOver({ noBoot: true });
+  await bootless.rotation.noteEnd('loss');
+  assert.deepEqual(bootless.log, []);
+});
+
+test('the planned swap that is due: notice, gate, confirmed cessation, ledger, new boot at the tip, and the same session continues; the timeout keeps running', async () => {
+  const over = rotationOver({ interrupt: { status: 'interrupted', calls: 1 }, holdClock: true });
+  over.state.now = 10_000;
+  over.rotation.starting(tip(b), b);
+  const { fx, prompts } = swapOver(over);
+  over.state.now = 30_000;
+  const result = await over.rotation.swap(yielded, fx);
+  assert.equal(result.kind, 'continued');
+  assert.equal(result.kind === 'continued' && result.firstRound, 3);
+  assert.equal(result.kind === 'continued' && result.handle.worker, 'successor');
+  assert.deepEqual(over.log, [
+    'begin swap boot-1 inv-1 false',
+    'activity boot-swap-due',
+    'observe boot-swap-due',
+    'read pull request',
+    'notice id-1 launched',
+    'check stop',
+    'activate notice boot-1 id-1 working',
+    'attach notice-worker',
+    'activity boot-swap-notice-started',
+    'renew',
+    'notice id-1 completed',
+    'close notice-worker',
+    'gate planned-swap after-notice',
+    'unwatch',
+    'channel report',
+    'renew',
+    'stop boot-1 planned-swap',
+    `ledger boot-1 exec-1 start->planned-swap b..a ${at}`,
+    'read origin from a',
+    'check stop',
+    'start a at 30000',
+    'renew',
+    'booted boot-2',
+    'complete swap boot-1->boot-2 a',
+    `continuation boot-2 id-2 notice ${JSON.stringify({ boot: 'boot-2', previousBoot: 'boot-1', startCommit: a, confirmed: a, commits: 0, restored: [], lost: false })}`,
+    'invocation id-2',
+    'check stop',
+    'activate successor boot-2 id-2 after-notice 3',
+    'attach successor',
+    'activity boot-swap-continued',
+    'observe boot-swapped boot-2',
+  ]);
+  assert.ok(!over.log.includes('stop timeout'));
+  assert.match(prompts[0]!, /You have about 80 seconds/);
+  // The new boot's clock is armed from the request of its start.
+  assert.deepEqual(over.state.waits, [80_000]);
+  assert.doesNotMatch(prompts[0]!, /interrupted by the Factory/);
+  // The fixed new-boot notice first (the boot changed), then the continuation of the same session.
+  assert.ok(prompts[1]!.startsWith('Factory notice (new boot)'));
+  assert.ok(prompts[1]!.includes(`Starting commit: ${a} (the tip of factory/work-1 on origin, checked out in /workspace/checkout)`));
+  assert.ok(prompts[1]!.endsWith(`\n\n${swapContinuationPrompt({ interrupted: false })}`));
+  // The new boot is the Execution's own: its start, commit and the boot clock are the new boot's.
+  assert.equal(over.rotation.ceased, false);
+  assert.equal(over.rotation.startCommit, a);
+  await over.rotation.noteEnd('end');
+  assert.equal(over.log.at(-1), `ledger boot-2 exec-1 planned-swap->end a..ORIGIN_NOT_READ ${at}`);
+});
+
+test('the notice tells an interrupted call, and the continuation without a new-boot notice when the boot is the same', async () => {
+  const over = rotationOver({ interrupt: { status: 'interrupted', calls: 1 } });
+  over.rotation.working({ worker: 'w1', invocationId: 'inv-1' });
+  over.rotation.arm();
+  await flush();
+  over.log.length = 0;
+  const { fx, prompts } = swapOver(over, { starts: [{ status: 'success', boot: ref<never>('boot-1') }] });
+  await over.rotation.swap(yielded, fx);
+  assert.equal(over.log[0], 'begin swap boot-1 inv-1 true');
+  assert.equal(over.log[2], 'observe boot-swap-due CALL_INTERRUPTED');
+  assert.match(prompts[0]!, /interrupted by the Factory/);
+  assert.match(prompts[0]!, /You have about 0 seconds/);
+  assert.ok(over.log.includes('continuation boot-1 id-2 no notice'));
+  // The new boot's clock runs too: the call of the session still working there is interrupted again.
+  await flush();
+  assert.equal(over.log.filter(line => line.startsWith('interrupt ')).length, 1);
+  assert.match(prompts[1]!, /^continue\n/);
+  assert.match(prompts[1]!, /A call was interrupted before the swap/);
+});
+
+test('the swap is abandoned when the swap record or the continuation went stale: the new boot is stopped', async () => {
+  for (const world of [{ completed: 'stale' as const }, { continuation: 'stale' as const }]) {
+    const over = rotationOver({ holdClock: true });
+    const { fx } = swapOver(over, world);
+    assert.deepEqual(await over.rotation.swap(yielded, fx), { kind: 'return' });
+    assert.deepEqual(over.log.slice(-3), ['observe stale', 'channel report', 'stop boot-2 boot swap abandoned']);
+    assert.ok(!over.log.some(line => line.startsWith('activate successor')));
+  }
+});
+
+test('the end of the boot without confirmed cessation holds the Execution: no ledger and no new boot', async () => {
+  const over = rotationOver({ stops: [{ status: 'indeterminate', code: 'STOP_TIMEOUT', cessationConfirmed: false }] });
+  const { fx } = swapOver(over);
+  assert.deepEqual(await over.rotation.swap(yielded, fx), { kind: 'return' });
+  assert.deepEqual(over.log.slice(-5), [
+    'channel report',
+    'renew',
+    'stop boot-1 planned-swap',
+    'end swap held BOOT_SWAP_CESSATION_UNCONFIRMED',
+    'hold BOOT_SWAP_CESSATION_UNCONFIRMED',
+  ]);
+  assert.deepEqual(over.state.nextSteps, [
+    'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
+      '(never two boots of one Work at once). The Slot is kept; the next controller boot reconciles it (ticket 26).',
+  ]);
+  assert.equal(over.rotation.ceased, false);
+});
+
+test('the end of the boot with confirmed cessation that the ledger blocks ends the Execution without a boot', async () => {
+  const blocked = rotationOver({ ledger: { outcome: 'blocked', code: noProgressCode, boots: ['boot-0', 'boot-1'], tip: a } });
+  const blockedFx = swapOver(blocked).fx;
+  assert.deepEqual(await blocked.rotation.swap(yielded, blockedFx), { kind: 'return' });
+  assert.deepEqual(blocked.log.slice(-7), [
+    `ledger boot-1 exec-1 start->planned-swap ORIGIN_NOT_READ..a ${at}`,
+    'stop timeout',
+    `end swap blocked ${noProgressCode}`,
+    `end ${noProgressCode} after-notice`,
+    'withdraw',
+    'release',
+    `observe boot-swap-blocked ${noProgressCode}`,
+  ]);
+  assert.equal(blocked.rotation.ceased, true);
+  // A stale ledger does not block.
+  const stale = rotationOver({ ledger: 'stale' });
+  assert.equal((await stale.rotation.swap(yielded, swapOver(stale).fx)).kind, 'continued');
+});
+
+test('without the preserved session nothing is noticed and nothing continues: the Execution ends without a boot', async () => {
+  const over = rotationOver();
+  const { fx } = swapOver(over);
+  await over.rotation.swap({}, fx);
+  assert.ok(!over.log.some(line => line.startsWith('activate notice')));
+  assert.ok(over.log.includes('gate planned-swap none'));
+  assert.deepEqual(over.log.slice(-4), [
+    'end BOOT_SWAP_SESSION_NOT_PRESERVED none',
+    'withdraw',
+    'release',
+    'observe boot-swap-failed BOOT_SWAP_SESSION_NOT_PRESERVED',
+  ]);
+  // The session the gate left is the one that continues.
+  const gated = rotationOver({ holdClock: true });
+  await gated.rotation.swap({}, swapOver(gated, { gated: sessionOf('gate-session') }).fx);
+  assert.ok(gated.log.includes('activate successor boot-2 id-1 gate-session 3'));
+});
+
+test('the gate decides before any stop: lost ends the boot as a loss, stale or unrecorded leaves the swap held', async () => {
+  const cases = [
+    { world: { gate: 'lost' as const }, last: 'end as loss PRESERVATION_GATE_REFUSED' },
+    { world: { gate: 'stale' as const }, last: 'end swap held STALE' },
+    { world: { preserved: null }, last: 'end swap held PRESERVATION_NOT_RECORDED' },
+  ];
+  for (const { world, last } of cases) {
+    const over = rotationOver();
+    assert.deepEqual(await over.rotation.swap(yielded, swapOver(over, world).fx), { kind: 'return' });
+    assert.equal(over.log.at(-1), last);
+    assert.ok(!over.log.some(line => line.startsWith('stop ')));
+  }
+});
+
+test('a swap record that went stale ends the swap before anything else', async () => {
+  const over = rotationOver();
+  assert.deepEqual(await over.rotation.swap(yielded, swapOver(over, { begun: 'stale' }).fx), { kind: 'return' });
+  assert.deepEqual(over.log, ['begin swap boot-1 inv-1 false', 'observe stale']);
+});
+
+test('the notice is not launched without a credential or over a stale record, and a failed launch is recorded unless the Execution ends', async () => {
+  const withdrawn = rotationOver();
+  await withdrawn.rotation.swap(yielded, swapOver(withdrawn, { credentials: [undefined] }).fx);
+  assert.ok(withdrawn.log.includes('notice id-1 not-started CREDENTIALS_WITHDRAWN'));
+  assert.ok(withdrawn.log.includes('gate planned-swap working'));
+  assert.ok(!withdrawn.log.some(line => line.startsWith('activate notice')));
+  const stale = rotationOver();
+  assert.deepEqual(await stale.rotation.swap(yielded, swapOver(stale, { noticeRecord: 'stale' }).fx), { kind: 'return' });
+  assert.deepEqual(stale.log.slice(-2), ['notice id-1 launched', 'observe stale']);
+  for (const [error, code] of [
+    [new Error('WORKER_LAUNCH_INVALID'), 'WORKER_LAUNCH_INVALID'],
+    [new Error('not a code'), 'SWAP_NOTICE_ACTIVATION_FAILED'],
+    [new Error('failed: WORKER_LAUNCH_INVALID'), 'SWAP_NOTICE_ACTIVATION_FAILED'],
+    [new Error('WORKER_LAUNCH_INVALID at launch'), 'SWAP_NOTICE_ACTIVATION_FAILED'],
+  ] as const) {
+    const failed = rotationOver();
+    await failed.rotation.swap(yielded, swapOver(failed, { notice: error }).fx);
+    assert.ok(failed.log.includes(`notice id-1 not-started ${code}`));
+    assert.ok(failed.log.includes('gate planned-swap working'));
+  }
+  const ending = rotationOver();
+  const thrown = new Error('WORKER_LAUNCH_INVALID');
+  await assert.rejects(ending.rotation.swap(yielded, swapOver(ending, { notice: thrown, onNotice: () => ending.scope.abort() }).fx), thrown);
+});
+
+test('what the notice ended with is recorded, and only a notice that did not fail continues the session', async () => {
+  const cases: [Completion, string, string][] = [
+    [{ status: 'question', session: sessionOf('asked', 'notice') } as unknown as Completion, 'notice id-1 question', 'gate planned-swap asked'],
+    [{ status: 'failure', code: 'BUDGET', session: sessionOf('failed') } as unknown as Completion, 'notice id-1 failure BUDGET', 'gate planned-swap working'],
+    [{ status: 'boot-swap', session: sessionOf('yielded') } as unknown as Completion, 'notice id-1 failure SWAP_NOTICE_YIELDED', 'gate planned-swap yielded'],
+    [{ status: 'success' } as unknown as Completion, 'notice id-1 completed', 'gate planned-swap working'],
+  ];
+  for (const [notice, recorded, gate] of cases) {
+    const over = rotationOver();
+    let gated: unknown;
+    const { fx } = swapOver(over, { notice });
+    const gateOf = fx.gate;
+    fx.gate = async (occasion, returned) => ((gated = returned.session), gateOf(occasion, returned));
+    await over.rotation.swap(yielded, fx);
+    assert.ok(over.log.includes(recorded), recorded);
+    assert.ok(over.log.includes(gate), gate);
+    // The continued session keeps the profile of the session that does the work.
+    if (gate !== 'gate planned-swap working') assert.equal((gated as { profile: string }).profile, 'working');
+  }
+});
+
+test('an origin that does not continue the confirmed commit ends the Execution without a new boot', async () => {
+  const cases: [OriginRead, string][] = [
+    [{ kind: 'unavailable', code: 'ORIGIN_NOT_READ_RATE' }, 'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS:ORIGIN_NOT_READ_RATE'],
+    [{ kind: 'observed', branch: { state: 'absent' }, comparison: null }, 'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS:ORIGIN_BRANCH_ABSENT'],
+    [{ kind: 'observed', branch: tip(b), comparison: null }, 'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS:ORIGIN_COMPARISON_NOT_READ'],
+  ];
+  for (const [origin, detail] of cases) {
+    const over = rotationOver();
+    await over.rotation.swap(yielded, swapOver(over, { origin }).fx);
+    assert.deepEqual(over.log.slice(-6), [
+      'stop timeout',
+      `end swap failed ${detail}`,
+      'end BOOT_SWAP_ORIGIN_NOT_CONTINUOUS after-notice',
+      'withdraw',
+      'release',
+      `observe boot-swap-failed ${detail}`,
+    ]);
+    assert.ok(!over.log.some(line => line.startsWith('start ')));
+  }
+  const wrongBranch = rotationOver();
+  await wrongBranch.rotation.swap(yielded, swapOver(wrongBranch, { preserved: { commit: a, branch: 'other' } }).fx);
+  assert.ok(wrongBranch.log.includes('end swap failed BOOT_SWAP_ORIGIN_NOT_CONTINUOUS:PRESERVED_BRANCH_CHANGED'));
+});
+
+test('a refusal for capacity waits and starts again; a definitive refusal ends the Execution and an indeterminate start holds it', async () => {
+  const capacity = rotationOver({ holdClock: true });
+  const quota = { status: 'failure' as const, code: 'INSUFFICIENT_MEMORY_FOR_BOOT' };
+  const retried = swapOver(capacity, { starts: [quota, quota] });
+  await capacity.rotation.swap(yielded, retried.fx);
+  const waits = capacity.log.filter(line => line.startsWith('start') || line.startsWith('capacity') || line.startsWith('observe boot-swap-capacity'));
+  assert.deepEqual(waits, [
+    'start a at 0',
+    'start wait START_INSUFFICIENT_MEMORY_FOR_BOOT 0 15',
+    'observe boot-swap-capacity-wait START_INSUFFICIENT_MEMORY_FOR_BOOT,15',
+    'capacity sleep 15000',
+    'start a at 0',
+    'start wait START_INSUFFICIENT_MEMORY_FOR_BOOT 1 60',
+    'observe boot-swap-capacity-wait START_INSUFFICIENT_MEMORY_FOR_BOOT,60',
+    'capacity sleep 60000',
+    'start a at 0',
+  ]);
+  const stale = rotationOver();
+  assert.deepEqual(await stale.rotation.swap(yielded, swapOver(stale, { starts: [quota], startWait: 'stale' }).fx), { kind: 'return' });
+  assert.equal(stale.log.at(-1), 'observe stale');
+  const refused = rotationOver();
+  await refused.rotation.swap(yielded, swapOver(refused, { starts: [{ status: 'failure', code: 'IMAGE_MISSING' }] }).fx);
+  assert.equal(refused.log.at(-1), 'observe boot-swap-failed BOOT_SWAP_START_REFUSED:IMAGE_MISSING');
+  assert.ok(refused.log.includes('end BOOT_SWAP_START_REFUSED after-notice'));
+  const unknown = rotationOver();
+  await unknown.rotation.swap(yielded, swapOver(unknown, { starts: [{ status: 'indeterminate', code: 'TIMEOUT', detail: 'no answer' } as never] }).fx);
+  assert.deepEqual(unknown.log.slice(-2), ['end swap held BOOT_SWAP_START_TIMEOUT', 'hold BOOT_SWAP_START_TIMEOUT no answer']);
+  assert.deepEqual(unknown.state.nextSteps, [
+    'The boot that replaces the swapped one did not become operational and its state is not known; no automatic retry. Observe/stop the environment explicitly.',
+  ]);
+  assert.equal(unknown.rotation.ceased, true);
+});
+
+test('a start refused for capacity records the detail it gave', async () => {
+  const over = rotationOver();
+  const detail: string[] = [];
+  const { fx } = swapOver(over, { starts: [{ status: 'failure', code: 'INSUFFICIENT_MEMORY_FOR_BOOT', detail: 'quota' } as never] });
+  const record = fx.recordStartWait;
+  fx.recordStartWait = input => (detail.push(String(input.detail)), record(input));
+  await over.rotation.swap(yielded, fx);
+  const none = rotationOver();
+  const noneFx = swapOver(none, { starts: [{ status: 'failure', code: 'INSUFFICIENT_MEMORY_FOR_BOOT' }] }).fx;
+  const recordNone = noneFx.recordStartWait;
+  noneFx.recordStartWait = input => (detail.push(String(input.detail)), recordNone(input));
+  await none.rotation.swap(yielded, noneFx);
+  assert.deepEqual(detail, ['quota', 'null']);
+});
+
+test('the continuation fails as the Execution: interrupted, withdrawn, or a successor that did not start (it is closed)', async () => {
+  const interrupted = rotationOver();
+  await assert.rejects(interrupted.rotation.swap(yielded, swapOver(interrupted, { interrupted: true }).fx), /EXECUTION_TIMEOUT/);
+  const withdrawn = rotationOver();
+  await assert.rejects(withdrawn.rotation.swap(yielded, swapOver(withdrawn, { credentials: [grant, undefined] }).fx), /CREDENTIALS_WITHDRAWN/);
+  const notStarted = rotationOver({ holdClock: true });
+  const failure = new Error('WORKER_NOT_STARTED');
+  await assert.rejects(notStarted.rotation.swap(yielded, swapOver(notStarted, { successorStart: failure }).fx), failure);
+  assert.equal(notStarted.log.at(-1), 'close successor');
+});
+
+test('the new-boot notice of the continuation says what was restored and that earlier artifacts were lost', async () => {
+  const over = rotationOver({ holdClock: true });
+  const started = { status: 'success' as const, boot: ref<never>('boot-2'), artifacts: { restored: ['spec/v1'], from: null, lost: [ref<never>('boot-0')] } };
+  const { fx, prompts } = swapOver(over, { starts: [started] });
+  await over.rotation.swap(yielded, fx);
+  assert.ok(
+    over.log.includes(
+      `continuation boot-2 id-2 notice ${JSON.stringify({ boot: 'boot-2', previousBoot: 'boot-1', startCommit: a, confirmed: a, commits: 0, restored: ['spec/v1'], lost: true })}`,
+    ),
+  );
+  assert.match(prompts[1]!, /spec\/v1/);
 });
