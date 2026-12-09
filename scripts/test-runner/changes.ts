@@ -41,7 +41,7 @@ export function changedSet(root: string, base: string, git: Git = gitIn(root), l
   if (committed === undefined || working === undefined || untracked === undefined) return { widened: 'the changed files cannot be listed', base };
   const files = [...new Set([...names(committed), ...names(working), ...names(untracked)])].sort();
   const deleted = files.filter(file => !existsSync(join(root, file)));
-  const texts: Record<string, { base: string; work?: string }> = {};
+  const texts: NonNullable<Change['lists']> = {};
   for (const list of lists.filter(file => files.includes(file))) {
     const text = git(['show', `${compared}:${list}`]);
     if (text === undefined) return { widened: `the base ${list} cannot be read at ${compared.slice(0, 12)}`, base };

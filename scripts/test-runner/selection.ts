@@ -614,10 +614,11 @@ export function planValidation(
         })
       : [];
   const scopedChecks = new Set(configuration.flatMap(item => item.scope.checks));
-  const selects = ({ scope, files }: (typeof configuration)[number], test: string) =>
-    scope.tests === 'changed-entries' ? files.some(list => changedEntries(list, change)!.includes(test)) : matchesAny(test, scope.tests);
-  // The tests a configuration scope selects run under the tests check of their level; they are input to no other check.
-  const declaredTests = allTests.filter(test => configuration.some(item => selects(item, test)));
+  // Not widened, so wideningReason compared every changed list.
+  const listed = configuration.flatMap(item => (item.scope.tests === 'changed-entries' ? item.files.flatMap(list => changedEntries(list, change) ?? []) : []));
+  const declaredTests = allTests.filter(
+    test => listed.includes(test) || configuration.some(({ scope }) => scope.tests !== 'changed-entries' && matchesAny(test, scope.tests)),
+  );
   let affected: string[] | undefined, reached: string[] | undefined, composition: CompositionDecision[] | undefined;
   // Composition tests a change reaches only outside src/entrypoints/: left to integral validation, whose failure still blocks it.
   let deferred: string[] = [];
