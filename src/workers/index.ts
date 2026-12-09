@@ -32,7 +32,7 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export { claudeCodeUsage, sessionUsage, type SessionUsage, type SessionUsageEntry } from './session-usage.js';
-import { readClaudeCodeCredential } from './claude-code.js';
+import { credentialKind } from './harness/index.js';
 import {
   harnessOf,
   runtimeProfileOf,
@@ -45,6 +45,8 @@ import {
 } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
+/** The Harness module: each Harness's adapter, and the module that picks the adapter of a profile. */
+export * as harness from './harness/index.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
 export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
 export { builderSkillPack, builderSkillPacks, skillPackContinues, skillPacks, type SkillPackId } from './skill-pack.js';
@@ -197,13 +199,7 @@ const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObj
 type Started = z.infer<typeof startSchema> & { harness: Harness; profile: StartProfile };
 /** The profile a launch runs, as the host knows it when its worker starts; a Claude Code credential's kind is read from its file, never its value. */
 export async function startProfileOf(profile: WorkerLaunch['profile']): Promise<StartProfile> {
-  const credential =
-    profile.harness === 'claude-code'
-      ? ((await readClaudeCodeCredential(profile.credentialFile).catch(() => null))?.type ?? null)
-      : 'auth' in profile
-        ? profile.auth
-        : 'api-key';
-  return { runtime: runtimeProfileOf(profile), model: profile.modelId, credential };
+  return { runtime: runtimeProfileOf(profile), model: profile.modelId, credential: await credentialKind(profile) };
 }
 const mcpCalls = mcpCallsSchema.optional();
 const overage = overageSchema;

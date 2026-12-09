@@ -11,55 +11,9 @@ import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
 import type { BuilderBudgetOverride, ReviewerBudgetOverride } from './oauth-qualification.js';
 import { present } from './optional-field.js';
-import { defaultWorkerThinkingLevel, harnessOf, piProfileId, type WorkerThinkingLevel } from '../contracts/index.js';
+import { profileValid, startReceipt, type WorkerProfile } from './harness/index.js';
 
-type ReviewerModel = {
-  id: string;
-  name: string;
-  reasoning: boolean;
-  input: ('text' | 'image')[];
-  cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
-  contextWindow: number;
-  maxTokens: number;
-};
-type LegacyProfile = {
-  /** The profile's Harness (absent: the Pi, the only one this release runs). */
-  harness?: 'pi';
-  id: typeof piProfileId;
-  directory: string;
-  systemPrompt: string;
-  providerId: string;
-  modelId: string;
-  apiKey: string;
-  provider: { api: 'openai-completions'; baseUrl: string; models: ReviewerModel[] };
-};
-export type ReviewerProfile =
-  | LegacyProfile
-  | {
-      harness?: 'pi';
-      id: typeof piProfileId;
-      directory: string;
-      systemPrompt: string;
-      auth: 'factory-oauth';
-      providerId: 'openai';
-      modelId: 'gpt-6-luna';
-      api: 'openai-responses';
-      /** #48: the role's configured reasoning level; absent means the release default (maximum). */
-      thinkingLevel?: WorkerThinkingLevel;
-    };
-/** A Builder on the Claude Code Harness: an Anthropic model by id, with the credential the role's file holds. */
-export type ClaudeCodeProfile = {
-  harness: 'claude-code';
-  directory: string;
-  systemPrompt: string;
-  providerId: 'anthropic';
-  modelId: string;
-  /** The role's configured reasoning level, sent as the effort level of the same name; absent means the release default (maximum). */
-  thinkingLevel?: WorkerThinkingLevel;
-  credentialFile: string;
-  /** The loopback double of the Anthropic API that tests run against; absent, the binary's own API. */
-  baseUrl?: string;
-};
+export type { ReviewerProfile, ClaudeCodeProfile } from './harness/index.js';
 /** Optional tool policies are trusted Host inputs, never model/context claims. */
 export type Invocation = {
   context: ToolContext;
@@ -137,29 +91,8 @@ export async function verifyContinuedCopy(sessionsDirectory: string, expected: {
     throw new Error('WORKER_SESSION_INVALID');
 }
 
-const claudeCodeValid = (profile: ClaudeCodeProfile) =>
-  profile.providerId === 'anthropic' && !!profile.modelId && !!profile.systemPrompt && !!profile.credentialFile;
-const legacyValid = (profile: LegacyProfile) =>
-  !!profile.apiKey &&
-  !!profile.provider.models?.some(model => model.id === profile.modelId) &&
-  Object.keys(profile.provider).every(key => ['api', 'baseUrl', 'models'].includes(key));
-const oauthValid = (profile: Exclude<ReviewerProfile, LegacyProfile>) =>
-  profile.auth === 'factory-oauth' && profile.providerId === 'openai' && profile.modelId === 'gpt-6-luna' && profile.api === 'openai-responses';
-/** The profile names a model of its Harness and provider, with what that Harness needs to reach it. */
-function profileValid(profile: ReviewerProfile | ClaudeCodeProfile): boolean {
-  if (profile.harness === 'claude-code') return claudeCodeValid(profile);
-  if (profile.id !== piProfileId || !profile.providerId || !profile.modelId || !profile.systemPrompt) return false;
-  return 'apiKey' in profile ? legacyValid(profile) : oauthValid(profile);
-}
-
-/** What the start receipt says of the Harness: the Claude Code session runs the binary the release pins, not the Pi package. */
-const harnessReceipt = (profile: ReviewerProfile | ClaudeCodeProfile) =>
-  profile.harness === 'claude-code'
-    ? { harness: 'claude-code' as const, profile: null, thinkingLevel: profile.thinkingLevel ?? defaultWorkerThinkingLevel, format: 'claude-code-native' }
-    : { harness: harnessOf(profile.harness), profile: { id: piProfileId }, format: 'pi-session-jsonl-v3' };
-
 /** Critical protected evidence, never admission or proof of group/FD isolation. */
-export async function startWorker(profile: ReviewerProfile | ClaudeCodeProfile, records: Awaited<ReturnType<typeof createRecords>>, invocation: Invocation) {
+export async function startWorker(profile: WorkerProfile, records: Awaited<ReturnType<typeof createRecords>>, invocation: Invocation) {
   if (!profileValid(profile)) throw new Error('WORKER_PROFILE_INVALID');
   for (const path of [profile.directory, profileSessionsDirectory(profile.directory)]) {
     const info = await lstat(path);
@@ -183,7 +116,7 @@ export async function startWorker(profile: ReviewerProfile | ClaudeCodeProfile, 
   const pack = invocation.skillPack ? await loadSkillPack(skillPacks[invocation.skillPack].directory, invocation.skillPack) : undefined;
   if (pack && pack.id !== invocation.skillPack) throw new Error('WORKER_SKILL_PACK_DRIFT');
   const { phaseId, ...context } = invocation.context;
-  const { format, ...harness } = harnessReceipt(profile);
+  const { format, ...harness } = startReceipt(profile);
   return records.record(
     { ...context, callId: 'worker-start' },
     {
