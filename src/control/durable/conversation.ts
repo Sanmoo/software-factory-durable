@@ -13,7 +13,7 @@ import {
 } from '../rules/conversation.js';
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { noticeDestination } from '../rules/notices.js';
-import type { CardReply, IncorporationReport, QuestionView } from '../types.js';
+import type { IncorporationReport, QuestionView } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { nextSequencedRef } from './references.js';
 import { reportHistory, reportPullRequest } from './incorporation-reports.js';
@@ -114,6 +114,19 @@ type ArtifactKind = {
   locate(tx: Tx, work: WorkRecord, id: string): Promise<Located | null>;
 };
 
+/** The comment of an artifact still to publish or decide, as listed: none once its publication is settled. */
+function pendingComment<D extends ConversationDestination | null>(
+  kind: ConversationComment['kind'],
+  id: string,
+  artifact: { publication: ConversationPublication; body: string; ref?: string | undefined },
+  destination: D,
+  owed: boolean,
+): { comment: ConversationComment; destination: D; publication: ConversationPublication; owed: boolean }[] {
+  const { publication, body, ref } = artifact;
+  if (!conversationPending(publication)) return [];
+  return [{ comment: { kind, id, effectId: publication.effectId, body, ...(ref ? { ref } : {}) }, destination, publication, owed }];
+}
+
 /** Where the report goes, as a destination: the own pull request, or the Work's Ticket (a Jira Card too). */
 function reportDestination(work: WorkRecord, report: IncorporationReport): ConversationDestination {
   const pullRequest = reportPullRequest(work, report);
@@ -123,23 +136,7 @@ function reportDestination(work: WorkRecord, report: IncorporationReport): Conve
 /** The Claim on the Work's Ticket, owed while the Work is open with its label. */
 const claims: ArtifactKind = {
   prefix: 'R',
-  pending: async work =>
-    claimPending(work.claim)
-      ? [
-          {
-            comment: {
-              kind: 'claim',
-              id: work.claim.claimId,
-              effectId: work.claim.publication.effectId,
-              body: work.claim.body,
-              ...(work.claim.ref ? { ref: work.claim.ref } : {}),
-            },
-            destination: work.ticket,
-            publication: work.claim.publication,
-            owed: claimOwed(work),
-          },
-        ]
-      : [],
+  pending: async work => (claimPending(work.claim) ? pendingComment('claim', work.claim.claimId, work.claim, work.ticket, claimOwed(work)) : []),
   locate: async (_tx, work, id) => (work.claim?.claimId === id ? { publication: work.claim.publication, owed: claimOwed(work), holder: work.claim } : null),
 };
 
@@ -189,24 +186,7 @@ const questionComments: ArtifactKind = {
 const notices: ArtifactKind = {
   prefix: 'A',
   pending: async work =>
-    (work.notices ?? []).flatMap(notice =>
-      conversationPending(notice.publication)
-        ? [
-            {
-              comment: {
-                kind: 'notice' as const,
-                id: notice.noticeId,
-                effectId: notice.publication.effectId,
-                body: notice.body,
-                ...(notice.ref ? { ref: notice.ref } : {}),
-              },
-              destination: noticeDestination(work, notice),
-              publication: notice.publication,
-              owed: noticeOwed(work, notice),
-            },
-          ]
-        : [],
-    ),
+    (work.notices ?? []).flatMap(notice => pendingComment('notice', notice.noticeId, notice, noticeDestination(work, notice), noticeOwed(work, notice))),
   locate: async (_tx, work, id) => {
     const notice = work.notices?.find(item => item.noticeId === id);
     return notice ? { publication: notice.publication, owed: noticeOwed(work, notice), holder: notice } : null;
@@ -214,37 +194,16 @@ const notices: ArtifactKind = {
 };
 /** The replies to `/factory` commands of a GitHub Ticket, on that Ticket: always owed once recorded. */
 const replies: ArtifactKind = {
-  pending: async work =>
-    (work.feedback?.replies ?? []).flatMap(reply =>
-      conversationPending(reply.publication)
-        ? [
-            {
-              comment: { kind: 'reply' as const, id: reply.replyId, effectId: reply.publication.effectId, body: reply.body },
-              destination: work.ticket,
-              publication: reply.publication,
-              owed: true,
-            },
-          ]
-        : [],
-    ),
+  pending: async work => (work.feedback?.replies ?? []).flatMap(reply => pendingComment('reply', reply.replyId, reply, work.ticket, true)),
   locate: async (_tx, work, id) => {
     const reply = work.feedback?.replies?.find(item => item.replyId === id);
     return reply ? { publication: reply.publication, owed: true } : null;
   },
 };
 /** The replies to the `/factory` comments of a Jira Card, on that Card, under the reference their receipts name: always owed once recorded. */
-const replyComment = (reply: CardReply): ConversationComment => ({
-  kind: reply.cancel ? 'cancellation' : 'reply',
-  id: reply.replyId,
-  effectId: reply.publication.effectId,
-  body: reply.body,
-  ref: reply.ref,
-});
 const cardReplies: ArtifactKind = {
   pending: async work =>
-    (work.cardReplies ?? []).flatMap(reply =>
-      conversationPending(reply.publication) ? [{ comment: replyComment(reply), destination: work.ticket, publication: reply.publication, owed: true }] : [],
-    ),
+    (work.cardReplies ?? []).flatMap(reply => pendingComment(reply.cancel ? 'cancellation' : 'reply', reply.replyId, reply, work.ticket, true)),
   locate: async (_tx, work, id) => {
     const reply = work.cardReplies?.find(item => item.replyId === id);
     return reply ? { publication: reply.publication, owed: true } : null;
@@ -257,24 +216,7 @@ const cardReplies: ArtifactKind = {
 const reports: ArtifactKind = {
   prefix: 'I',
   pending: async work =>
-    (work.incorporationReports ?? []).flatMap(report =>
-      conversationPending(report.publication)
-        ? [
-            {
-              comment: {
-                kind: 'report' as const,
-                id: report.reportId,
-                effectId: report.publication.effectId,
-                body: report.body,
-                ...(report.ref ? { ref: report.ref } : {}),
-              },
-              destination: reportDestination(work, report),
-              publication: report.publication,
-              owed: true,
-            },
-          ]
-        : [],
-    ),
+    (work.incorporationReports ?? []).flatMap(report => pendingComment('report', report.reportId, report, reportDestination(work, report), true)),
   locate: async (_tx, work, id) => {
     const report = work.incorporationReports?.find(item => item.reportId === id);
     if (!report) return null;
@@ -289,12 +231,7 @@ const reports: ArtifactKind = {
 };
 /** The Delivery report of a Jira Work, on its Card, headed by the Work's reference: once per Work, always owed, never withdrawn. */
 const deliveries: ArtifactKind = {
-  pending: async work => {
-    const report = work.deliveryReport;
-    if (!report || !conversationPending(report.publication)) return [];
-    const { body, ref, publication } = report;
-    return [{ comment: { kind: 'delivery', id: work.work_id, effectId: publication.effectId, body, ref }, destination: work.ticket, publication, owed: true }];
-  },
+  pending: async work => (work.deliveryReport ? pendingComment('delivery', work.work_id, work.deliveryReport, work.ticket, true) : []),
   locate: async (_tx, work) => (work.deliveryReport ? { publication: work.deliveryReport.publication, owed: true } : null),
 };
 const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, replies, cardReplies, reports, deliveries];
@@ -326,27 +263,14 @@ async function workComments(work: WorkRecord, session: Session): Promise<Owed[]>
 function refusalComments(records: readonly (RefusalRecord | CardRefusalRecord)[], book: 'tickets' | 'cards'): Owed[] {
   return records.flatMap(record =>
     record.notices.flatMap(notice =>
-      conversationPending(notice.publication)
-        ? [
-            {
-              comment: {
-                kind: 'refusal' as const,
-                id: notice.noticeId,
-                effectId: notice.publication.effectId,
-                body: notice.body,
-                ...(notice.ref ? { ref: notice.ref } : {}),
-              },
-              destination: record.ticket,
-              publication: notice.publication,
-              owed: record.current?.reasonKey === notice.key,
-              locate: async (tx: Tx) => {
-                const current = (await tx.doc(admissionRefusals))[book]?.[record.ticketKey];
-                const found = current?.notices.find(item => item.noticeId === notice.noticeId);
-                return current && found ? { publication: found.publication, owed: current.current?.reasonKey === found.key } : null;
-              },
-            },
-          ]
-        : [],
+      pendingComment('refusal', notice.noticeId, notice, record.ticket, record.current?.reasonKey === notice.key).map(listed => ({
+        ...listed,
+        locate: async (tx: Tx) => {
+          const current = (await tx.doc(admissionRefusals))[book]?.[record.ticketKey];
+          const found = current?.notices.find(item => item.noticeId === notice.noticeId);
+          return current && found ? { publication: found.publication, owed: current.current?.reasonKey === found.key } : null;
+        },
+      })),
     ),
   );
 }
