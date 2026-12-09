@@ -143,6 +143,48 @@ test('an event the current phase does not accept is refused', () => {
   assert.throws(() => advance('publish', { kind: 'ended' }), refused);
 });
 
+test('a record that changed under the Execution ends it in the phase it was in, with nothing recorded but the observation', () => {
+  assert.deepEqual(advance('prepare', { kind: 'stale' }), { transition: 'stale', phase: 'prepare', action: 'end-stale' });
+  assert.deepEqual(advance('start', { kind: 'stale' }), { transition: 'stale', phase: 'start', action: 'end-stale' });
+  assert.deepEqual(advance('credential', { kind: 'stale' }), { transition: 'stale', phase: 'credential', action: 'end-stale' });
+  assert.throws(() => advance('started', { kind: 'stale' }), refused);
+});
+
+test('a refusal before the start ends the Execution in the phase it was refused at', () => {
+  assert.deepEqual(advance('prepare', { kind: 'refused', sandbox: { status: 'failure', code: 'SANDBOX_REFUSED' } }), {
+    transition: 'refuse',
+    phase: 'prepare',
+    action: 'end-refused',
+  });
+  assert.deepEqual(advance('start', { kind: 'refused', sandbox: { status: 'indeterminate', code: 'BOOT_UNKNOWN' } }), {
+    transition: 'refuse',
+    phase: 'start',
+    action: 'end-refused',
+  });
+  assert.deepEqual(advance('revalidate', { kind: 'refused', reasons: ['GLOBAL_PAUSE'] }), { transition: 'refuse', phase: 'revalidate', action: 'end-refused' });
+  assert.deepEqual(advance('credential', { kind: 'refused', reasons: ['DEPENDENCIES_BLOCKED'] }), {
+    transition: 'refuse',
+    phase: 'credential',
+    action: 'end-refused',
+  });
+  assert.throws(() => advance('activate', { kind: 'refused', reasons: ['GLOBAL_PAUSE'] }), refused);
+});
+
+test('an insufficient recovery context blocks the Execution at its revalidation', () => {
+  assert.deepEqual(advance('revalidate', { kind: 'blocked', reasons: ['PROMPT_TOO_LARGE'] }), {
+    transition: 'block',
+    phase: 'revalidate',
+    action: 'end-blocked',
+  });
+  assert.throws(() => advance('credential', { kind: 'blocked', reasons: ['PROMPT_TOO_LARGE'] }), refused);
+});
+
+test('credentials withdrawn before the activation end the Execution before any Builder is activated', () => {
+  assert.deepEqual(advance('credential', { kind: 'withdrawn' }), { transition: 'withdraw', phase: 'credential', action: 'end-withdrawn' });
+  assert.deepEqual(advance('activate', { kind: 'withdrawn' }), { transition: 'withdraw', phase: 'activate', action: 'end-withdrawn' });
+  assert.throws(() => advance('started', { kind: 'withdrawn' }), refused);
+});
+
 test('a failure is held under the name of the phase it happened in', () => {
   assert.equal(phaseCode('prepare', 'SANDBOX_REFUSED'), 'PREPARE_SANDBOX_REFUSED');
   assert.equal(phaseCode('activate', 'UNEXPECTED_FAILURE'), 'ACTIVATE_UNEXPECTED_FAILURE');
