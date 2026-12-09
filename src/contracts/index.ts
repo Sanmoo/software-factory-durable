@@ -508,7 +508,7 @@ export const controlStorageCompatibility = Object.freeze({
     'factory.slots': 2,
     // Format 8: no divergence Question is open. Format 9: the Question's publication in the conversation seam's states.
     'factory.question': 3,
-    // Jira ticket 05: pre-admission impediments by Jira Ticket (format 9 retired the Jira comment effects: each one is in its artifact).
+    // Pre-admission impediments by Jira Ticket (format 9 retired the Jira comment effects: each one is in its artifact).
     'factory.jira-impediment': 1,
     // Jira ticket 08: the Work's remote link on its Card (latest desired state + confirmation), independent of comments and of Work cleanup.
     'factory.jira-link': 1,

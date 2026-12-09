@@ -538,7 +538,7 @@ export async function openControl(input: {
           openWorks: async repository =>
             (await readWorks(state)).some(work => work.result === 'open' && work.repository.repository.toLowerCase() === repository.toLowerCase()),
           pendingJira: source => pendingJiraWorks(state, source),
-          // Jira ticket 05: the refusals of this round's evaluated Cards (needs the Jira adapter); the conversation seam tells them.
+          // The refusals of this round's evaluated Cards (needs the Jira adapter); the conversation seam tells them.
           noticeImpediments: async (source, candidates) => {
             if (!options.access?.trackers?.jira) return;
             await noticeJiraImpediments({

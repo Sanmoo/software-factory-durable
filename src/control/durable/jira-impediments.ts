@@ -10,7 +10,7 @@ import type { JiraCandidateEvaluation, JiraSourceEvaluation } from './jira-evalu
 import { admissionRefusals, cardNotified, recordCardRefusal, type CardRefusalRecord } from './refusals.js';
 import type { Session } from './store.js';
 
-// Jira ticket 05 (spec §3 step 4): pre-admission impediments of Jira Cards, indexed by Ticket and reason, WITHOUT a Work. A blocked Card
+// Pre-admission impediments of Jira Cards, indexed by Ticket and reason, WITHOUT a Work. A blocked Card
 // whose intent (label just re-read) and audience are confirmed is told why and how to correct it, once per impediment; anything else is a
 // local diagnosis visible in the Control's status. The Notice that tells the Card lives in the admission refusal record, as a refused
 // Ticket's, and the conversation seam publishes it while the Card is refused for its reason.
@@ -99,9 +99,9 @@ function cardRefusal(decision: NoticeDecision, id: string): Parameters<typeof re
 
 export type JiraNoticeRound = { decisions: { ticket: JiraTicketRef; notice: NoticeDecision }[] };
 /**
- * Entry point for the poller (Jira tickets 04/10): after `evaluateJiraSource` (or one `evaluateJiraTicket`), record each refused or
+ * Entry point for the poller: after `evaluateJiraSource` (or one `evaluateJiraTicket`), record each refused or
  * unverifiable Card and, with it, the Notice the rule allows; the conversation seam tells it. Eligible Cards are recorded too (their unsent
- * Notice is withdrawn); admitting them is ticket 04's. Callers run one round at a time.
+ * Notice is withdrawn); admitting them is the admission's. Callers run one round at a time.
  */
 export async function noticeJiraImpediments(input: {
   session: Session;

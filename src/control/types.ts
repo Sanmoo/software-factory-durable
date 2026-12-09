@@ -1421,8 +1421,8 @@ export type QuestionView = {
   /** `withdrawn`: closed unanswered (the cancellation of its Work, its subject resolved another way, or a publication divergence Question
    * retired by factory-storage-7-to-8); it can no longer be answered and protects nothing. */
   state: 'open' | 'answered' | 'withdrawn';
-  /** Its comment on the Ticket, in the conversation seam's states (`rules/conversation.ts`). GitHub: numeric comment id; Jira (ticket 06): the
-   * Card's comment id, mirrored from the Jira comment effect. */
+  /** Its comment on the Ticket, in the conversation seam's states (`rules/conversation.ts`). GitHub: numeric comment id; Jira: the Card's
+   * comment id. */
   publication: ConversationPublication;
   answer: {
     text: string;
@@ -1434,7 +1434,7 @@ export type QuestionView = {
       | { kind: 'local-cli'; request_id: string }
       | { kind: 'jira-comment'; siteId: string; issueId: string; commentId: string; url: string; request_id: string };
   } | null;
-  /** Jira ticket 06: a Question of a Jira Work has a short installation-wide reference (`Q-17`), fixed before its publication; `publishedAt`
+  /** A Question of a Jira Work has a short installation-wide reference (`Q-17`), fixed before its publication; `publishedAt`
    * is Jira's creation instant of the published comment (only later comments may answer it). */
   jira?: { ref: string; publishedAt: string | null };
   /** A Question of a GitHub Work: its short reference (`Q-17`), from the same installation-wide sequence, fixed before its publication. */
