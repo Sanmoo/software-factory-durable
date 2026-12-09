@@ -97,6 +97,7 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.ok(metadata.skillPacks.every((pack: { licenses: unknown[]; credits: string }) => pack.licenses.length > 0 && pack.credits));
   assert.equal(metadata.protocol.version, 1);
   assert.deepEqual(metadata.formats.configuration, [5], 'the only config.yaml schema the release reads');
+  assert.deepEqual(metadata.formats.factoryDefinition, [1], 'the only factory.yaml schema the release reads');
   assert.equal(metadata.runtime.lockfileSha256, sha(await readFile('package-lock.json')));
   assert.ok(metadata.runtime.packages.length > 100);
   assert.ok(metadata.runtime.packages.every((item: { integrity: string | null; license: string | null }) => item.integrity && item.license));

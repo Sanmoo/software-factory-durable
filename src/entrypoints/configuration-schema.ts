@@ -144,7 +144,7 @@ const dependencyRepository = z.strictObject({
  * compared by `upgrade rollback`.
  */
 export const configurationSchemaVersion = 5;
-/** The one factory.yaml schema version this release reads. */
+/** The one factory.yaml schema version this release reads, declared in the release manifest (metadata.formats.factoryDefinition) and compared by `upgrade rollback`. */
 export const factoryDefinitionSchemaVersion = 1;
 /** The top-level blocks of the Factory definition (factory.yaml), besides its schemaVersion. */
 export const factoryDefinitionBlocks = ['models', 'repositories', 'dependencyRepositories', 'ticketSources', 'mcpServers', 'mcpProfiles', 'triager'] as const;

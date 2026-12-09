@@ -6,7 +6,7 @@ import { parseReleaseManifest, productionProfile, releaseLauncher } from '../../
 import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import type { UpgradeContext } from '../../src/entrypoints/controller/upgrade.js';
 import { controlStorageCompatibility } from '../../src/contracts/index.js';
-import { configurationSchemaVersion } from '../../src/entrypoints/configuration.js';
+import { configurationSchemaVersion, factoryDefinitionSchemaVersion } from '../../src/entrypoints/configuration.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // I-local fixture (ticket 33): an installation root with SMALL synthetic release trees whose manifests are real (recognized by the real
@@ -40,7 +40,8 @@ export const storageDeclarations = {
 export type StorageDeclaration = false | { format: number; migratesFrom: number[] };
 /**
  * A release tree `releases/<id>` with a valid manifest; `storage` false omits the storage declaration (a release operating format 1 only), by
- * default this checkout's. `configurationSchema` null omits the configuration declaration; by default this checkout's. `legacyFiles` writes what
+ * default this checkout's. `configurationSchema` null omits the configuration declaration; by default this checkout's; `definitionSchema`, the
+ * factory.yaml one, likewise. `legacyFiles` writes what
  * an older release still carries: the entry lists and the pin of the guest assets it distributed; `legacyPi`, the patched Pi SDK profile it
  * ran (before ADR 0017) and its fields in the manifest.
  */
@@ -49,7 +50,14 @@ const legacyPiProfile = { id: 'factory-development-pi-1.5.2-read-async-bash-lexi
 export async function fakeRelease(
   root: string,
   id: string,
-  options: { storage?: StorageDeclaration; skillPack?: string; configurationSchema?: number | number[] | null; legacyFiles?: boolean; legacyPi?: boolean } = {},
+  options: {
+    storage?: StorageDeclaration;
+    skillPack?: string;
+    configurationSchema?: number | number[] | null;
+    definitionSchema?: number[] | null;
+    legacyFiles?: boolean;
+    legacyPi?: boolean;
+  } = {},
 ) {
   const directory = join(root, 'releases', id);
   await mkdir(join(directory, 'dist'), { recursive: true, mode: 0o700 });
@@ -71,7 +79,10 @@ export async function fakeRelease(
     qualification: { status: 'unqualified', statement: 'synthetic' },
     metadata: {
       protocol: { version: 1 },
-      ...(options.configurationSchema === null ? {} : { formats: { configuration: options.configurationSchema ?? [configurationSchemaVersion] } }),
+      formats: {
+        ...(options.configurationSchema === null ? {} : { configuration: options.configurationSchema ?? [configurationSchemaVersion] }),
+        ...(options.definitionSchema === null ? {} : { factoryDefinition: options.definitionSchema ?? [factoryDefinitionSchemaVersion] }),
+      },
       ...(options.storage === false ? {} : { storage: options.storage ?? storageDeclarations.current }),
       ...(options.legacyPi ? { pi: { codingAgent: { version: '1.5.2', profile: legacyPiProfile, profileSha256: 'a'.repeat(64) } } } : {}),
     },
@@ -89,7 +100,12 @@ export async function fakeRelease(
  * release; true = a release operating this checkout's format; or an explicit declaration (e.g. `storageDeclarations.formatTwo`).
  */
 export async function installation(
-  options: { previousStorage?: boolean | StorageDeclaration; previousConfigurationSchema?: number | number[] | null; configuration?: string } = {},
+  options: {
+    previousStorage?: boolean | StorageDeclaration;
+    previousConfigurationSchema?: number | number[] | null;
+    previousDefinitionSchema?: number[] | null;
+    configuration?: string;
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'factory-upgrade-'));
   for (const name of ['releases', 'credentials', 'data', 'environments', 'run']) await mkdir(join(root, name), { mode: 0o700 });
@@ -102,6 +118,7 @@ export async function installation(
     legacyFiles: true,
     legacyPi: true,
     ...(options.previousConfigurationSchema === undefined ? {} : { configurationSchema: options.previousConfigurationSchema }),
+    ...(options.previousDefinitionSchema === undefined ? {} : { definitionSchema: options.previousDefinitionSchema }),
   });
   await writeFile(join(root, 'factory'), previous.launcher, { mode: 0o755 });
   const target = await fakeRelease(root, 'mvp-33.1');

@@ -89,6 +89,13 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
 - O `doctor` não acessa a rede: ele lê só a cópia. A ponta é lida na partida; uma mudança na branch vale a partir da
   próxima partida.
 
+O `factory upgrade` confere a Factory definition contra a release nova (check `upgrade:definition`): a cópia aplicada e
+a ponta da branch, cada uma com o seu commit. A release nova aplica a ponta se ela for válida e, se não, parte da cópia;
+se nenhuma das duas vale para ela, o upgrade é recusado. Para mudar o schema do `factory.yaml`, faça o merge da definição
+nova antes do upgrade (confira-a com o `factory definition validate` da release nova): a release atual a recusa e mantém
+a cópia, e a release nova a aplica ao partir. O `upgrade rollback` confere o schema da cópia aplicada contra o que a
+release anterior declara (`rollback:definition`). O upgrade nunca escreve na Factory definition, na cópia nem na branch.
+
 O `config.yaml` tem um único schema, `schemaVersion: 5`. Qualquer outro valor, ou a ausência dele, é recusado
 com `CONFIGURATION_SCHEMA_VERSION_NOT_5` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
 O `factory.yaml` tem um único schema, `schemaVersion: 1`; qualquer outro valor é recusado com

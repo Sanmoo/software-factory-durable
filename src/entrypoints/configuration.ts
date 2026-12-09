@@ -208,6 +208,24 @@ async function validateDefinitionText(root: string, text: string | null) {
   return validateFactoryDefinition(root, document);
 }
 
+/**
+ * The applied copy of `source` as this release reads it, with its commit, its schema version (null when unreadable) and its errors (none:
+ * valid); undefined without a copy. Writes nothing: `upgrade` checks the copy against the release it runs.
+ */
+export async function readAppliedDefinition(root: string, source: DefinitionSource) {
+  const copy = await readAppliedCopy(root, source);
+  if (!copy) return undefined;
+  const validated = await validateDefinitionText(root, copy.text);
+  let schemaVersion: number | null = null;
+  try {
+    const document = configurationDocument(copy.text);
+    if (isRecord(document) && Number.isSafeInteger(document['schemaVersion'])) schemaVersion = document['schemaVersion'] as number;
+  } catch {
+    // Unreadable: no schema version; its errors say why.
+  }
+  return { commit: copy.commit, schemaVersion, errors: validated.valid ? [] : validated.errors };
+}
+
 /** Why a repository gives no Factory definition when the installation holds no applied copy. */
 function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, refused: AppliedCopy['tip']): ConfigurationError[] {
   if (refused) return refused.errors.map(error => ({ ...error, commit: refused.commit }));
@@ -219,27 +237,33 @@ function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, r
 
 /**
  * The tip at the start: applied and copied with its commit when valid; otherwise refused, and recorded beside the copy, which is kept.
- * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded).
+ * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded). `readOnly`: the same
+ * decision, and the copy is left as it is.
  */
-async function applyTip(root: string, source: DefinitionSource, tip: DefinitionTip | undefined, copy: AppliedCopy | undefined) {
+async function applyTip(root: string, source: DefinitionSource, tip: DefinitionTip | undefined, copy: AppliedCopy | undefined, readOnly: boolean) {
   if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
   const validated = await validateDefinitionText(root, tip.text);
   if (validated.valid) {
-    await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
+    if (!readOnly) await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
     return { applied: { definition: validated, report: { ...source, commit: tip.commit } }, refused: undefined, notApplied: undefined };
   }
   const refused = { commit: tip.commit, errors: validated.errors.map(error => ({ file: 'factory.yaml', ...error })) };
-  if (copy) await writeAppliedCopy(root, { ...copy, tip: refused });
+  if (copy && !readOnly) await writeAppliedCopy(root, { ...copy, tip: refused });
   return { applied: undefined, refused, notApplied: refused };
 }
 /**
  * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
  * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
  */
-async function repositoryDefinition(root: string, installation: InstallationConfiguration, source: DefinitionSource, readTip?: DefinitionTipReader) {
+async function repositoryDefinition(
+  root: string,
+  installation: InstallationConfiguration,
+  source: DefinitionSource,
+  { readTip, readOnly }: { readTip?: DefinitionTipReader | undefined; readOnly: boolean },
+) {
   const copy = await readAppliedCopy(root, source);
   const tip = readTip ? await readTip(installation.githubApp, source) : undefined;
-  const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy);
+  const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy, readOnly);
   if (tipApplied) return tipApplied;
   const reported = notApplied ? { tip: notApplied } : {};
   if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...reported } };
@@ -255,10 +279,10 @@ async function factoryDefinitionOf(
   root: string,
   input: unknown,
   installation: ReturnType<typeof parseInstallationConfiguration>,
-  readTip?: DefinitionTipReader,
+  tip: { readTip?: DefinitionTipReader | undefined; readOnly: boolean },
 ): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: DefinitionReport }> {
   const source = installation.valid ? installation.effective.definition : undefined;
-  if (installation.valid && source) return repositoryDefinition(root, installation.effective, source, readTip);
+  if (installation.valid && source) return repositoryDefinition(root, installation.effective, source, tip);
   // An invalid config.yaml naming a repository: which definition it means is unknown, and its own errors say why.
   if (!installation.valid && isRecord(input) && input['definition'] !== undefined) return { definition: { valid: false, errors: [] } };
   return { definition: await readFactoryDefinition(root) };
@@ -268,7 +292,8 @@ async function factoryDefinitionOf(
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
  * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests.
- * `definitionTip`: how the controller reads the tip of the definition branch at the start; without it, the applied copy alone. */
+ * `definitionTip`: how the controller reads the tip of the definition branch at the start; without it, the applied copy alone.
+ * `readOnly`: the tip is decided on as at the start and the applied copy is left as it is (`upgrade` never writes the Factory definition). */
 export async function readConfiguration(
   root: string,
   {
@@ -277,12 +302,14 @@ export async function readConfiguration(
     daytonaService,
     triageHost,
     definitionTip,
+    readOnly = false,
   }: {
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
     daytonaService?: DaytonaServiceFactory;
     triageHost?: InvestigationHostProbe;
     definitionTip?: DefinitionTipReader;
+    readOnly?: boolean;
   } = {},
 ) {
   const composeSandbox = (adapter: SandboxAdapter) =>
@@ -304,7 +331,7 @@ export async function readConfiguration(
   }
   const input = read.document;
   const parsed = parseInstallationConfiguration(input);
-  const { definition, report } = await factoryDefinitionOf(root, input, parsed, definitionTip);
+  const { definition, report } = await factoryDefinitionOf(root, input, parsed, { readTip: definitionTip, readOnly });
   const selection = selectSandboxAdapters(input);
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   if (!parsed.valid || !definition.valid || selection.status !== 'selected' || errors.length > 0) {
