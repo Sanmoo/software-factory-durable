@@ -48,7 +48,7 @@ const withheldOutput = 'TOOL_OUTPUT_WITHHELD: the output carried a Factory crede
  * server (it throws when it could not record it, and then the call is not made). `outcome`: how a call without a result ended. `copy`:
  * writes the whole text of a result where the agent can read it: that file and its size; it throws `MCP_RESULT_NOT_COPIED` when it could not.
  */
-export type McpJournal = {
+export type McpCallRecords = {
   call(server: string, tool: string, args: Record<string, unknown>): Promise<string>;
   outcome(callId: string, server: string, tool: string, outcome: string): Promise<void>;
   copy(callId: string, text: string, signal: AbortSignal): Promise<{ path: string; bytes: number }>;
@@ -77,7 +77,7 @@ type Limits = Pick<McpSources, 'requestTimeoutMs' | 'startupTimeoutMs'>;
  * One server: its connection (made again when it was lost, at most once per call) and the single gate every call to it goes through.
  * Exported for its own test only: the session never names a tool outside the profile, so the gate is driven directly there.
  */
-export function sourceClient(source: Source, token: string | null | Error, limits: Limits, signal: AbortSignal, journal?: McpJournal) {
+export function sourceClient(source: Source, token: string | null | Error, limits: Limits, signal: AbortSignal, callRecords?: McpCallRecords) {
   let client: McpClient | undefined;
   const selected = (name: string) => source.tools === 'all' || source.tools.includes(name);
   async function connected() {
@@ -107,8 +107,8 @@ export function sourceClient(source: Source, token: string | null | Error, limit
       }
     },
     async call(name: string, args: Record<string, unknown>, callSignal: AbortSignal) {
-      if (!journal) return attempt(name, args, callSignal);
-      const callId = await journal.call(source.server, name, args).catch(() => {
+      if (!callRecords) return attempt(name, args, callSignal);
+      const callId = await callRecords.call(source.server, name, args).catch(() => {
         throw told('MCP_CALL_NOT_RECORDED', 'the Factory could not record this call, so it was not made.');
       });
       try {
@@ -116,7 +116,7 @@ export function sourceClient(source: Source, token: string | null | Error, limit
       } catch (error) {
         const code = callSignal.aborted ? 'ABORTED' : (/^[A-Z_]+/.exec(error instanceof Error ? error.message : '')?.[0] ?? 'MCP_CALL_FAILED');
         // The call already failed: a lost outcome record must not replace the error the agent is told.
-        await journal.outcome(callId, source.server, name, code).catch(() => {});
+        await callRecords.outcome(callId, source.server, name, code).catch(() => {});
         throw error;
       }
     },
@@ -132,10 +132,10 @@ export function sourceClient(source: Source, token: string | null | Error, limit
       const output = content.map(part => (part.type === 'text' ? part.text : '[image omitted]')).join('\n');
       if (result.isError) throw new McpError(0, output);
       const details = { server: source.server, tool: name };
-      if (!journal || callId === undefined) return { content: [{ type: 'text' as const, text: output }], details };
+      if (!callRecords || callId === undefined) return { content: [{ type: 'text' as const, text: output }], details };
       // The copy is part of the call: there is no result without it.
       const whole = parts.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('\n');
-      const { path, bytes } = await journal.copy(callId, whole, callSignal);
+      const { path, bytes } = await callRecords.copy(callId, whole, callSignal);
       const where = `[The whole result: ${path} (${bytes} bytes). Read the rest there; copy that file to preserve it.]`;
       return { content: [{ type: 'text' as const, text: `${output}\n\n${where}` }], details: { ...details, path } };
     } catch (error) {
@@ -202,16 +202,16 @@ function sourceTools(
 /**
  * Connects to the servers of the active profiles and returns their selected tools for ONE session. A server that does not answer costs
  * the session its start-up time at most: the session goes on without it. `secrets`: the tokens read. `withheld` says whether a text carries a value the
- * session never hands to the model (the tokens among them): an answer or error that does is withheld whole. `journal`: where each call and its
+ * session never hands to the model (the tokens among them): an answer or error that does is withheld whole. `callRecords`: where each call and its
  * outcome are recorded, and where the whole text of each result is written, after that check, before the call answers. `calls`: the calls
  * made, per server (names and counts only).
  */
-export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean, journal?: McpJournal) {
-  const checked: McpJournal | undefined = journal && {
-    ...journal,
+export async function openMcpTools(mcp: McpSources | undefined, signal: AbortSignal, withheld: (text: string) => boolean, callRecords?: McpCallRecords) {
+  const checked: McpCallRecords | undefined = callRecords && {
+    ...callRecords,
     copy(callId, text, callSignal) {
       if (withheld(text)) throw new Error(withheldOutput);
-      return journal.copy(callId, text, callSignal);
+      return callRecords.copy(callId, text, callSignal);
     },
   };
   const taken = new Set<string>();
