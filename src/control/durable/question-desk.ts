@@ -18,12 +18,7 @@ function inputsCursorOf(work: WorkRecord) {
  * and Incorporation reports are published by the conversation seam (`conversation.ts`). Ingestion: complete comment listings of Works with
  * open Questions; strict `/factory` prefix, developers' human accounts and this Work's own Ticket only. No path launches anything.
  */
-export function createQuestionDesk(deps: {
-  session: Session;
-  tracker: IssueTracker;
-  readWorks(): Promise<WorkRecord[]>;
-  stopped(): boolean;
-}) {
+export function createQuestionDesk(deps: { session: Session; tracker: IssueTracker; readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {
   const { session, tracker } = deps;
   let chain: Promise<void> = Promise.resolve();
   const unexpected = () => undefined;

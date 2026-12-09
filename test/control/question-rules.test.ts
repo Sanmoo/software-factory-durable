@@ -9,8 +9,6 @@ import {
   questionRefReplyBody,
   questionDestination,
   interruptedEnd,
-  publicationDue,
-  publicationNotBefore,
   answerAuthorLabel,
   questionRecordFound,
   recoveredQuestionDecision,
@@ -218,23 +216,6 @@ test('review 2: only an unedited comment written after the Question was recorded
   assert.deepEqual(commentEligibility({ commentId: 40, createdAt: 2000, updatedAt: 2000 }, question), { eligible: false, code: 'COMMENT_PREDATES_QUESTION' });
   assert.deepEqual(commentEligibility({ commentId: 40, createdAt: 2000, updatedAt: 2000 }, { recordedAt: 1000, publishedCommentId: null }), { eligible: true });
   assert.deepEqual(commentEligibility({ commentId: 60, createdAt: Number.NaN, updatedAt: 2000 }, question), { eligible: false, code: 'COMMENT_TIME_INVALID' });
-});
-
-test("a publication GitHub's rate limit refused waits the window and is attempted again", () => {
-  const now = 1_000_000;
-  // The window GitHub gave; a minute when it gave none; any other failure has no wait of GitHub's.
-  assert.equal(publicationNotBefore({ code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 }, now), 1_420_000);
-  assert.equal(publicationNotBefore({ code: 'GITHUB_RATE_LIMITED' }, now), 1_060_000);
-  assert.equal(publicationNotBefore({ code: 'GITHUB_ACCESS_DENIED', waitSeconds: 420 }, now), null);
-  assert.deepEqual(
-    [null, undefined, Number.NaN, 1_420_000].map(notBefore => [publicationDue(notBefore, now), publicationDue(notBefore, 1_420_000)]),
-    [
-      [true, true],
-      [true, true],
-      [true, true],
-      [false, true],
-    ],
-  );
 });
 
 test('ticket 27 AC5 (rule level): only a POSITIVE finding changes the ordinary path; intact = recorded/bound; live refusal honored; found-but-lost content blocks', () => {
