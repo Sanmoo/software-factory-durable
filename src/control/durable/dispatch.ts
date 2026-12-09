@@ -53,7 +53,6 @@ import type {
   OriginObservation,
   PreservationOccasion,
   HarnessQuota,
-  PublicationDiscovery,
   PublicationView,
   ReviewRoundView,
   AdapterExecutionPorts,
@@ -144,6 +143,7 @@ import {
   preservedTip,
   requiresBaseProtection,
   usesVisualEvidence,
+  descriptionVisualEvidenceOf,
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
@@ -579,10 +579,8 @@ const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (
 const requiredBaseProtection = (configured: ConfiguredRepository | undefined) => requiresBaseProtection(configured?.requireBaseProtection);
 /** Whether the configuration in force has Visual evidence on for the repository (a repository no longer configured has it off). */
 const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
-/** What the description check compares the body's own raw links with: the evidence ref as read (nothing when not read). */
-const descriptionEvidence = (repository: string, observation: PublicationDiscovery['evidence']) => observation && { repository, observation };
 /** The evidence policy of a publication activation: the Work whose evidence ref it may write, only with Visual evidence on. */
-const evidencePolicy = (on: boolean, workId: string) => (on ? { evidence: workId } : {});
+const visualEvidencePolicy = (on: boolean, workId: string) => (on ? { visualEvidenceWork: workId } : {});
 
 /** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
 const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
@@ -1985,9 +1983,9 @@ export function createDispatcher(deps: {
         observation = { kind: 'incomplete', code: 'PUBLICATION_QUERY_FAILED' };
       }
     }
-    const evidence = await readEvidence(work, publication.verified.head, configured);
+    const visualEvidence = await readVisualEvidence(work, publication.verified.head, configured);
     const decision = decideDiscovery({
-      evidence: descriptionEvidence(work.repository.repository, evidence.evidence),
+      visualEvidence: descriptionVisualEvidenceOf(work.repository.repository, visualEvidence.visualEvidence),
       expect: {
         workId: work.work_id,
         ...descriptionTicket(work.ticket),
@@ -2014,20 +2012,20 @@ export function createDispatcher(deps: {
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
     });
-    return { observation, observedAt, decision, evidence };
+    return { observation, observedAt, decision, visualEvidence };
   }
   /**
    * Visual evidence on: what the Work's evidence ref of the verified head holds, read at every discovery (a re-read after a block checks
    * the body against it as the read after the attempt did). The description check compares the body's own raw links with it. Nothing
    * when not read (off, or a port without the read).
    */
-  async function readEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined) {
+  async function readVisualEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined) {
     const repository = deps.access.repository;
     if (!configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return {};
-    const evidence = await repository
+    const visualEvidence = await repository
       .readVisualEvidence({ repo: configured, repositoryId: work.repository.repositoryId, workId: work.work_id, head })
       .catch(() => ({ state: 'unknown' as const, code: 'VISUAL_EVIDENCE_QUERY_FAILED' }));
-    return { evidence };
+    return { visualEvidence };
   }
   /**
    * A Stacked Work's published own pull request not yet on its native stack, and the Base it goes right above: the Base it started over,
@@ -2213,7 +2211,7 @@ export function createDispatcher(deps: {
     const publication = work?.publication;
     if (!work || !publication?.verified || running.has(work.work_id)) return false;
     const verifiedPublication = { ...publication, verified: publication.verified };
-    const { observation, observedAt, decision, evidence } = await discover(work, verifiedPublication, step.attempted, listing);
+    const { observation, observedAt, decision, visualEvidence } = await discover(work, verifiedPublication, step.attempted, listing);
     if (await adoptedBaseMerge(work, decision, listing)) return true;
     const recorded = await recordDiscovery(session, work.work_id, {
       basisExecutionId: publication.basisExecutionId,
@@ -2223,7 +2221,7 @@ export function createDispatcher(deps: {
       ...descriptionTicket(work.ticket),
       decision,
       branch: observedBranch(observation),
-      ...evidence,
+      ...visualEvidence,
     });
     observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
     spaceDiscovery(work.work_id, decision);
@@ -2651,7 +2649,7 @@ export function createDispatcher(deps: {
               head: request.head,
               remote: publicationRemote(work.repository.repository),
               expected: request.expectedRemote.state === 'present' ? request.expectedRemote.sha : null,
-              ...evidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
+              ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
             },
           },
           { credential: grant.delivery },
@@ -3346,7 +3344,7 @@ export function createDispatcher(deps: {
                 head: execution.request.publication.head,
                 remote: publicationRemote(work.repository.repository),
                 expected: execution.request.publication.expectedRemote.state === 'present' ? execution.request.publication.expectedRemote.sha : null,
-                ...evidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
+                ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
               },
             }
           : {}),

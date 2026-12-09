@@ -418,7 +418,13 @@ test('a not-publishable Work whose WIP the Builder pushed is blocked without its
   assert.ok(implementation.prompt.includes('Make the gate pass: fix the failing test in docs/a.md.'));
   assert.deepEqual([implementation.executionId, publication.phaseId], [work.execution!.executionId, 'builder-publication']);
   // The publication in the boot leases on the WIP tip the first boot left on the branch.
-  assert.deepEqual(publication.pushPolicy, { branch, head: second, expected: first, remote: 'https://github.com/acme/project.git', evidence: work.work_id });
+  assert.deepEqual(publication.pushPolicy, {
+    branch,
+    head: second,
+    expected: first,
+    remote: 'https://github.com/acme/project.git',
+    visualEvidenceWork: work.work_id,
+  });
   assert.deepEqual([remote.refs![branch], work.publication!.verified!.head, work.pullRequest?.number], [second, second, 4]);
   assert.ok(!work.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'), JSON.stringify(work.impediments));
 });

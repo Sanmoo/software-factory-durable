@@ -108,7 +108,7 @@ test('without a persistent disk a Work goes from the Ticket to its own draft PR 
     head,
     remote: 'https://github.com/acme/project.git',
     expected: null,
-    evidence: work.work_id,
+    visualEvidenceWork: work.work_id,
   });
   assert.ok(
     publication.prompt.includes(`push --force-with-lease=refs/heads/${work.branch}: https://github.com/acme/project.git ${head}:refs/heads/${work.branch}`),
@@ -202,7 +202,13 @@ test('A6: an undecided discovery in the boot blocks only until the preservation 
   assert.equal(executionsOf(work).length, 2);
   const publisher = h.activations().at(-1)!;
   assert.ok(publisher.prompt.includes('already holds the verified commit') && !publisher.prompt.includes('push --force-with-lease'), 'never a second push');
-  assert.deepEqual(publisher.pushPolicy, { branch: work.branch, head, remote: 'https://github.com/acme/project.git', expected: head, evidence: work.work_id });
+  assert.deepEqual(publisher.pushPolicy, {
+    branch: work.branch,
+    head,
+    remote: 'https://github.com/acme/project.git',
+    expected: head,
+    visualEvidenceWork: work.work_id,
+  });
   assert.deepEqual([work.pullRequest?.number, work.publication!.linkedHeads, work.impediments], [4, [head], []]);
 });
 
@@ -251,7 +257,7 @@ test("V2-07: work in progress the working Builder pushed with the Factory App id
     head,
     remote: 'https://github.com/acme/project.git',
     expected: wip,
-    evidence: work.work_id,
+    visualEvidenceWork: work.work_id,
   });
   assert.deepEqual(work.impediments, []);
 });

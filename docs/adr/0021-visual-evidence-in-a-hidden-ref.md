@@ -17,10 +17,10 @@ padrão.
   comando imprime uma linha JSON com o commit, a ref e as listas de arquivos aceitos e recusados, cada recusa com o motivo. O Builder
   embute as imagens no corpo do PR por `https://github.com/<repo>/raw/<commit>/<arquivo>`.
 - O programa é fixo, da fábrica, e vai **inline no próprio comando** (`/usr/bin/python3 -I -S -c '<programa>' <diretório> <checkout>
-  <remote> <ref>`): nada que o Builder possa escrever faz as vezes do programa, e ele funciona igual em todo adapter de Sandbox, sem
+<remote> <ref>`): nada que o Builder possa escrever faz as vezes do programa, e ele funciona igual em todo adapter de Sandbox, sem
   semente nem arquivo no guest. O agente não escolhe o programa nem os parâmetros.
 - A política de push do Host do Builder (`src/workers/push-policy.ts`, a única exceção sancionada à regra de "sem parser") é estendida,
-  não duplicada: com o campo `evidence` (o id do Work), uma ativação de publicação aceita exatamente esse comando, para aquele Work e
+  não duplicada: com o campo `visualEvidenceWork` (o id do Work), uma ativação de publicação aceita exatamente esse comando, para aquele Work e
   aquela ponta, além do push da branch. Qualquer variação dele contém um push e é recusada como qualquer outro push; sem o campo
   (funcionalidade desligada, ativação de trabalho em andamento ou fora da publicação), o comando é recusado.
 - Depois de uma tentativa de publicação, a Control lê a ref de evidência da ponta verificada (`readVisualEvidence`, leitura sob
@@ -28,7 +28,7 @@ padrão.
   a falta de evidência não bloqueia a publicação nem a prontidão. A ref fica fora da contabilidade de refs não explicadas, que só olha
   branches e tags.
 - O campo `visualEvidence` de cada repositório da configuração vem `true` por padrão. Com `false`, nada muda em relação a antes: sem
-  segundo comando, sem chave `visual-evidence=` no contexto da implementação, sem campo `evidence` na política de push e sem leitura da ref.
+  segundo comando, sem chave `visual-evidence=` no contexto da implementação, sem campo `visualEvidenceWork` na política de push e sem leitura da ref.
 - Sem limpeza: as refs de evidência ficam depois do merge ou do fechamento do PR.
 
 **Razão.** A evidência é a prova de que a mudança foi verificada antes do merge, e o Builder já sabe produzi-la. Publicá-la com o grant

@@ -23,6 +23,7 @@ import {
 } from '../rules/reconciliation.js';
 import {
   descriptionCheck,
+  descriptionVisualEvidenceOf,
   type DescriptionTicket,
   guestEffectOutOfScope,
   publicationAttempted,
@@ -660,7 +661,8 @@ const sameIncomplete = (previous: PublicationDiscovery | undefined, decision: Di
   JSON.stringify(previous.branch) === JSON.stringify(branch);
 
 /** The Visual evidence fact a discovery records, when Control read it. */
-const evidenceOf = (input: { evidence?: PublicationDiscovery['evidence'] }) => (input.evidence ? { evidence: copy(input.evidence) } : {});
+const visualEvidenceFact = (input: { visualEvidence?: PublicationDiscovery['visualEvidence'] }) =>
+  input.visualEvidence ? { visualEvidence: copy(input.visualEvidence) } : {};
 /**
  * Records one discovery decision. Applies only when the Work is still awaiting discovery for the SAME basis and the observed Execution is
  * still its current one (no activity started meanwhile). `linked`: the own PR is associated (opening never ends the Ticket/Work);
@@ -679,7 +681,7 @@ export async function recordDiscovery(
     decision: DiscoveryDecision;
     /** v2 ticket 06: the discovery of a LIVE basis (same-boot publication): the Execution is running, nothing is queued. */ live?: boolean;
     /** What Control found at the Work's Visual evidence ref, when it read it. */
-    evidence?: PublicationDiscovery['evidence'];
+    visualEvidence?: PublicationDiscovery['visualEvidence'];
   } & DescriptionTicket,
 ): Promise<PublicationView | 'stale'> {
   return onWork(
@@ -734,7 +736,7 @@ export async function recordDiscovery(
             reasons: [...decision.reasons],
             branch: copy(input.branch),
             candidates: copy(decision.candidates),
-            ...evidenceOf(input),
+            ...visualEvidenceFact(input),
           },
         ].slice(-20);
       publication.updatedAt = at;
@@ -763,7 +765,7 @@ export async function recordDiscovery(
         publication.pullRequest = own(pull, at);
         publication.description = descriptionCheck(pull.body, {
           ...(input.card ? { workId: work.work_id, card: input.card } : { workId: work.work_id, ticketNumber: input.ticketNumber! }),
-          ...(input.evidence ? { evidence: { repository: work.repository.repository, observation: input.evidence } } : {}),
+          visualEvidence: descriptionVisualEvidenceOf(work.repository.repository, input.visualEvidence),
         });
         work.pullRequest = { number: pull.number, url: pull.url };
         // Jira ticket 08 (spec §5): fixing the own PR (draft included) records, in THIS commit, the intent of the Work's link on its Card.

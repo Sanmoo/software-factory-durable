@@ -89,10 +89,10 @@ test('a push policy names the Work whose Visual evidence ref the publication may
   const builder = { context: { ...context, role: 'builder' } };
   const policy = { branch: 'factory/3-0b9c6a52', expected: null, head: 'd'.repeat(40), remote: 'https://github.com/acme/project.git' };
   const work = '0b0f6c0e-5d0e-4c53-9d53-0a4f6f1f3c11';
-  assert.equal(launch(legacy, { ...builder, pushPolicy: { ...policy, evidence: work } }), true);
+  assert.equal(launch(legacy, { ...builder, pushPolicy: { ...policy, visualEvidenceWork: work } }), true);
   for (const evidence of ['refs/heads/main', '0B0F6C0E-5D0E-4C53-9D53-0A4F6F1F3C11', '', 'x'])
-    assert.equal(launch(legacy, { ...builder, pushPolicy: { ...policy, evidence } }), false, evidence);
-  assert.equal(launch(legacy, { ...builder, pushPolicy: { ...policy, wip: true, evidence: work } }), false, 'work in progress');
+    assert.equal(launch(legacy, { ...builder, pushPolicy: { ...policy, visualEvidenceWork: evidence } }), false, evidence);
+  assert.equal(launch(legacy, { ...builder, pushPolicy: { ...policy, wip: true, visualEvidenceWork: work } }), false, 'work in progress');
 });
 
 test('a launch takes a Claude Code profile for the Builder and the Reviewers, with an absolute credential file and no credential value', () => {

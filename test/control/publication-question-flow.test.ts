@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ConfiguredRepository, Control, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { app, executionDoubles, publishOwn, publishWithEvidence, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, publishOwn, publishWithVisualEvidence, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds; GitHub, Sandbox, Workers and credentials doubled.
@@ -195,10 +195,10 @@ test("a protection of the branch `base` GitHub's plan does not offer blocks the 
 test('Visual evidence: a body whose evidence link points outside the evidence commit is a body defect asked about; continue brings it back to the Builder, which corrects it, and the Work is ready for human review', async t => {
   const h = await harness(t, [
     { kind: 'implement', head },
-    { kind: 'publish', publish: publishWithEvidence(['screen.png'], { linked: 'e'.repeat(40) }), end: 'success' },
+    { kind: 'publish', publish: publishWithVisualEvidence(['screen.png'], { linked: 'e'.repeat(40) }), end: 'success' },
     // The recovery's Builder implements again and its publication rewrites the body with the link the evidence command printed.
     { kind: 'implement', head: 'f'.repeat(40) },
-    { kind: 'publish', publish: publishWithEvidence(['screen.png']), end: 'success' },
+    { kind: 'publish', publish: publishWithVisualEvidence(['screen.png']), end: 'success' },
   ]);
   const { question } = await h.asked('PUBLICATION_BLOCKED');
   let work = await h.work();

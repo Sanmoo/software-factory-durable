@@ -7,7 +7,16 @@ import { openControl } from '../../src/control/index.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
-import { app, evidenceCommandOf, executionDoubles, publishOwn, publishWithEvidence, pushAs, type Activation, type Script } from './publication-doubles.js';
+import {
+  app,
+  visualEvidenceCommandOf,
+  executionDoubles,
+  publishOwn,
+  publishWithVisualEvidence,
+  pushAs,
+  type Activation,
+  type Script,
+} from './publication-doubles.js';
 import type { PushPolicy } from '../../src/workers/index.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -336,18 +345,18 @@ test('Visual evidence: the PNG the Builder left is published to the hidden evide
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishWithEvidence(['screen.png']), end: 'success' },
+    { kind: 'publish', publish: publishWithVisualEvidence(['screen.png']), end: 'success' },
   ]);
   await h.start();
   const work = await readyForHumanReview(h);
   const ref = `refs/factory/evidence/${work.work_id}/${'d'.repeat(40)}`;
-  assert.deepEqual(remote.evidence, { [ref]: { commit: 'c'.repeat(40), files: ['screen.png'] } });
+  assert.deepEqual(remote.visualEvidence, { [ref]: { commit: 'c'.repeat(40), files: ['screen.png'] } });
   assert.ok(remote.pulls[3]![0]!.body!.includes(`![screen.png](https://github.com/acme/project/raw/${'c'.repeat(40)}/screen.png)`));
   const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
-  assert.equal((publisher.pushPolicy as PushPolicy).evidence, work.work_id);
+  assert.equal((publisher.pushPolicy as PushPolicy).visualEvidenceWork, work.work_id);
   assert.ok(h.activations()[0]!.prompt.split('\n')[0]!.includes(' visual-evidence=/artifacts/evidence'), 'the implementation knows the directory');
   assert.deepEqual(
-    publicationOf(work).discoveries.at(-1)!.evidence,
+    publicationOf(work).discoveries.at(-1)!.visualEvidence,
     {
       state: 'present',
       ref,
@@ -366,7 +375,7 @@ test('Visual evidence: with the repository set to visualEvidence false the publi
     remote,
     [
       { kind: 'implement', head: 'd'.repeat(40) },
-      { kind: 'publish', publish: publishWithEvidence(['screen.png']), end: 'success' },
+      { kind: 'publish', publish: publishWithVisualEvidence(['screen.png']), end: 'success' },
     ],
     {
       repository: { ...scope, visualEvidence: false },
@@ -375,29 +384,29 @@ test('Visual evidence: with the repository set to visualEvidence false the publi
   await h.start();
   const work = await readyForHumanReview(h);
   const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
-  assert.equal(evidenceCommandOf(publisher.prompt), undefined);
+  assert.equal(visualEvidenceCommandOf(publisher.prompt), undefined);
   assert.ok(
     h.activations().every(item => !item.prompt.includes('visual-evidence')),
     'no implementation context names it either',
   );
   assert.doesNotMatch(publisher.prompt, /Visual evidence|\/artifacts\/evidence/);
-  assert.equal((publisher.pushPolicy as PushPolicy).evidence, undefined);
-  assert.equal(remote.evidence, undefined);
+  assert.equal((publisher.pushPolicy as PushPolicy).visualEvidenceWork, undefined);
+  assert.equal(remote.visualEvidence, undefined);
   assert.equal(h.github.calls.filter(call => call.method === 'readVisualEvidence').length, 0);
-  assert.ok(publicationOf(work).discoveries.every(item => item.evidence === undefined));
+  assert.ok(publicationOf(work).discoveries.every(item => item.visualEvidence === undefined));
 });
 
 test('Visual evidence: without files in /artifacts/evidence/ nothing is pushed to an evidence ref and the publication decides as today', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishWithEvidence([]), end: 'success' },
+    { kind: 'publish', publish: publishWithVisualEvidence([]), end: 'success' },
   ]);
   await h.start();
   const work = await readyForHumanReview(h);
-  assert.equal(remote.evidence, undefined);
+  assert.equal(remote.visualEvidence, undefined);
   const last = publicationOf(work).discoveries.at(-1)!;
-  assert.deepEqual([last.outcome, last.reasons, last.evidence?.state], ['linked', [], 'absent'], 'the read only says what it found');
+  assert.deepEqual([last.outcome, last.reasons, last.visualEvidence?.state], ['linked', [], 'absent'], 'the read only says what it found');
 });
 
 test("Visual evidence: an evidence commit with a file the program never accepts is detected by Control's check and blocks the publication", async t => {
@@ -408,7 +417,7 @@ test("Visual evidence: an evidence commit with a file the program never accepts 
   ];
   const h = await harness(t, remote, [
     { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishWithEvidence(['screen.png'], { entries }), end: 'success' },
+    { kind: 'publish', publish: publishWithVisualEvidence(['screen.png'], { entries }), end: 'success' },
   ]);
   await h.start();
   await h.settle(async () => (await h.work()).publication?.state === 'blocked', 'publication blocked');

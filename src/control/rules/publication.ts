@@ -116,7 +116,10 @@ export type CandidateFacts = {
 /** The Ticket the description refers to: a GitHub issue number (`Closes #N`) or, Jira ticket 08, the Card's readable reference (key + URL). */
 export type DescriptionTicket = { ticketNumber: number; card?: never } | { card: { key: string; url: string }; ticketNumber?: never };
 /** Visual evidence on: the repository and what Control read at the Work's evidence ref; absent when not read (off: the check of today). */
-export type DescriptionEvidence = { repository: string; observation: NonNullable<PublicationDiscovery['evidence']> };
+export type DescriptionVisualEvidence = { repository: string; observation: NonNullable<PublicationDiscovery['visualEvidence']> };
+/** What the description check compares the body's own raw links with: the evidence ref as read (nothing when not read). */
+export const descriptionVisualEvidenceOf = (repository: string, observation: PublicationDiscovery['visualEvidence']): DescriptionVisualEvidence | undefined =>
+  observation && { repository, observation };
 type Expect = { workId: string; branch: string; base: string; repositoryId: number; head: string; app: FactoryAppIdentity | null } & DescriptionTicket;
 /** Work ids named by marker lines of a body (a marker of another Work never correlates). */
 const markersOf = (body: string | null) => (body ?? '').split(/\r?\n/).map(line => markerLine.exec(line.trim())?.[1]);
@@ -626,7 +629,7 @@ export function decideDiscovery(input: {
   /** The repository's configuration in force: false when the Operator accepted a base branch without a pull request rule (absent: required). */
   requireBaseProtection?: boolean;
   /** Visual evidence on: what Control read at the Work's evidence ref, for the description check of the own PR. */
-  evidence?: DescriptionEvidence | undefined;
+  visualEvidence?: DescriptionVisualEvidence | undefined;
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
   const { expect, observation } = input;
@@ -775,7 +778,7 @@ export function decideDiscovery(input: {
     if (!pull.draft && pull.state === 'open') reasons.push('PULL_REQUEST_NOT_DRAFT');
     const description = descriptionCheck(pull.body, {
       ...(expect.card ? { workId: expect.workId, card: expect.card } : { workId: expect.workId, ticketNumber: expect.ticketNumber! }),
-      evidence: input.evidence,
+      visualEvidence: input.visualEvidence,
     });
     if (!description.conformant) reasons.push(`DESCRIPTION_NONCONFORMANT:${description.reasons.join('+')}`);
     if (reasons.length) return blocked(reasons, pull);
@@ -905,7 +908,7 @@ export const descriptionLimits = Object.freeze({ chars: 6000, fencedLines: 30 })
  */
 export function descriptionCheck(
   body: string | null,
-  input: { workId: string; evidence?: DescriptionEvidence | undefined } & DescriptionTicket,
+  input: { workId: string; visualEvidence?: DescriptionVisualEvidence | undefined } & DescriptionTicket,
 ): { conformant: boolean; reasons: string[] } {
   if (!body?.trim()) return { conformant: false, reasons: ['DESCRIPTION_MISSING'] };
   const reasons: string[] = [];
@@ -920,7 +923,7 @@ export function descriptionCheck(
   if (/\]\(\s*(?!https:\/\/|#)[^)]*\)|\bfile:\/\/|href\s*=\s*["']\s*\//i.test(body)) reasons.push('LOCAL_PATH_AS_LINK');
   if (longestFence(lines) > descriptionLimits.fencedLines) reasons.push('TRANSCRIPT_LIKE');
   if (body.length > descriptionLimits.chars) reasons.push('DESCRIPTION_TOO_LONG');
-  reasons.push(...evidenceReasons(body, input.evidence));
+  reasons.push(...visualEvidenceReasons(body, input.visualEvidence));
   return { conformant: reasons.length === 0, reasons };
 }
 
@@ -930,19 +933,19 @@ export function descriptionCheck(
  * that commit. Without a conformant commit read at the ref (absent, unreadable or not conformant) no own `raw` link is accepted: a link
  * Control cannot confirm is refused, and the developer's `continue` reads the ref again.
  */
-function evidenceReasons(body: string, evidence: DescriptionEvidence | undefined): string[] {
-  if (!evidence) return [];
-  const { observation } = evidence;
-  const conformant = observation.state === 'present' && conformantEvidence(observation.files);
+function visualEvidenceReasons(body: string, visualEvidence: DescriptionVisualEvidence | undefined): string[] {
+  if (!visualEvidence) return [];
+  const { observation } = visualEvidence;
+  const conformant = observation.state === 'present' && conformantVisualEvidence(observation.files);
   const declared = conformant ? observation.commit : null;
-  const repository = escapeRegExp(evidence.repository);
+  const repository = escapeRegExp(visualEvidence.repository);
   const targets = [...body.matchAll(new RegExp(`https://(?:github\\.com/${repository}/raw|raw\\.githubusercontent\\.com/${repository})/([^/\\s)]+)`, 'gi'))];
   return [
     ...(observation.state === 'present' && !conformant ? ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'] : []),
     ...(targets.some(target => target[1] !== declared) ? ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'] : []),
   ];
 }
-const conformantEvidence = (files: readonly { name: string; size: number; regular: boolean }[]) =>
+const conformantVisualEvidence = (files: readonly { name: string; size: number; regular: boolean }[]) =>
   files.length <= visualEvidenceLimits.files &&
   files.reduce((total, file) => total + file.size, 0) <= visualEvidenceLimits.roundBytes &&
   files.every(
@@ -1050,7 +1053,7 @@ export function publicationPrompt(input: {
           `3. Do NOT create a pull request: #${input.pullRequest} follows your branch. Update its description once: gh pr edit ${input.pullRequest} --repo ${input.repository} --body-file /artifacts/publication/pr-body.md`,
         ];
   const steps = [
-    ...evidenceStep(input, remote),
+    ...visualEvidenceStep(input, remote),
     `1. Read ${input.skillDirectory}/skills/pr/SKILL.md with the read tool and draft the body into /artifacts/publication/pr-body.md exactly as it says. Its FIRST line must be:`,
     fenced(input.marker),
     `   and ${link}. This activation is PUBLISH-ONLY: do not change, commit, amend, rebase or reset anything in ${input.checkout} ` +
@@ -1114,7 +1117,7 @@ export function publicationFindings(
  * The Visual evidence step of the publication request, before the body is drafted (its links need the evidence commit): the exact
  * command the Builder Host push policy allows besides the branch push. Nothing when the repository has it off.
  */
-function evidenceStep(input: { visualEvidence?: boolean; workId: string; head: string; checkout: string; repository: string }, remote: string): string[] {
+function visualEvidenceStep(input: { visualEvidence?: boolean; workId: string; head: string; checkout: string; repository: string }, remote: string): string[] {
   const ref = input.visualEvidence ? visualEvidenceRef(input.workId, input.head) : null;
   if (!ref) return [];
   return [
