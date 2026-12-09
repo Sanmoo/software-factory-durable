@@ -31,13 +31,13 @@ export async function readFactoryDefinitionTip(github: GitHubAccess, source: Fac
 }
 
 /** The Control the socket serves: its `status` also names the Factory definition the controller runs, when it comes from a repository. */
-export const withFactoryDefinition = (control: Control, report: (() => FactoryDefinitionReport) | undefined): Control =>
-  report
+export const withFactoryDefinition = (control: Control, definition: { report(): FactoryDefinitionReport } | undefined): Control =>
+  definition
     ? {
         ...control,
         inspect: async query => {
           const view = await control.inspect(query);
-          return query.kind === 'status' ? { ...view, definition: report() } : view;
+          return query.kind === 'status' ? { ...view, definition: definition.report() } : view;
         },
       }
     : control;

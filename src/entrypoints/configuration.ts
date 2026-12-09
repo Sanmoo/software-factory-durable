@@ -128,7 +128,7 @@ async function factoryDefinitionOf(
   root: string,
   input: unknown,
   installation: ReturnType<typeof parseInstallationConfiguration>,
-  tip: { readTip: FactoryDefinitionTipReader | undefined; readOnly: boolean },
+  tip: { readTip: FactoryDefinitionTipReader | undefined; readOnly: boolean | undefined },
 ): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: FactoryDefinitionReport }> {
   const source = installation.valid ? installation.effective.definition : undefined;
   if (installation.valid && source) {
@@ -155,7 +155,7 @@ export async function readConfiguration(
     daytonaService,
     triageHost,
     factoryDefinitionTip,
-    readOnly = false,
+    readOnly,
   }: {
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
