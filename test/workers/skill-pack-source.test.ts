@@ -354,8 +354,11 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
     'acceptance criteria do not copy values from a source in reach',
     "content into the Verdict only for a source outside the Builder's reach that is at least as visible as the Ticket",
     'never a literal quote of its body or comments, personal data or a credential',
-    'say only that a source that cannot be disclosed weighed on the conclusion',
-    'A brief that stands on such a source is not',
+    'Literal quotation is only',
+    'for the transcription above of a source outside the Builder\'s reach',
+    'say only that a source that cannot be disclosed',
+    'weighed on the conclusion, without naming it',
+    'A brief that stands on such a source is not `ready-for-agent`: conclude `needs-info` or',
   ]);
   assert.ok(!skill.includes('such a source instead of quoting it'), 'a restricted source leaves no summary in the Verdict');
   assert.ok(!skill.includes('or when in doubt, transcribe'), 'doubt is no reason to transcribe a source in reach');

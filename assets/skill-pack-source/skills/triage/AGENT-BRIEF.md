@@ -51,10 +51,11 @@ enhancement, reference the approved specification and the human record of its ap
 ### Nothing from another Ticket but its reference and your summary
 
 From another Ticket you read, the brief and the evidence take its reference (the key or `owner/repo#n`, with a link) and your own
-summary of the relevant fact, never a literal quote of its body or comments, personal data or a credential. Literal excerpts are only
-for code evidence pinned to a commit. A source more restricted than the Ticket, or of doubtful visibility, leaves no content in the
-Verdict: say only that a source that cannot be disclosed weighed on the conclusion. A brief that stands on such a source is not
-`ready-for-agent`.
+summary of the relevant fact, never a literal quote of its body or comments, personal data or a credential. Literal quotation is only
+for evidence from code, pinned to a commit, and for the transcription above of a source outside the Builder's reach. A source more
+restricted than the Ticket, or of doubtful visibility, leaves no content in the Verdict: say only that a source that cannot be disclosed
+weighed on the conclusion, without naming it. A brief that stands on such a source is not `ready-for-agent`: conclude `needs-info` or
+`ready-for-human`.
 
 ## Template
 

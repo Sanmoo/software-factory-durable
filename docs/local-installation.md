@@ -314,9 +314,9 @@ triager:
 
 ### Perfis de tracker: o Triador lê outros Tickets
 
-Sem Perfil de tracker ativo, o Triador lê só o próprio Ticket e as referências dos bloqueadores abertos que a Factory entrega.
-Com um Perfil de tracker em `triager.mcpProfiles`, ele lê pelo MCP os Tickets que o Ticket cita e o conteúdo dos bloqueadores
-abertos, pode procurar duplicatas, e o Parecer diz o que não conseguiu ler. O próprio Ticket ele não relê pelo Perfil. O Parecer
+Um Perfil de tracker é um Perfil MCP cujas ferramentas leem issues do GitHub ou Cards do Jira. Sem Perfil de tracker ativo, o
+Triador lê só o próprio Ticket e as referências das Dependências abertas que a Factory entrega. Com um Perfil de tracker em
+`triager.mcpProfiles`, ele lê pelo MCP os Tickets que o Ticket cita e o conteúdo das Dependências abertas, pode procurar duplicatas, e o Parecer diz o que não conseguiu ler. O próprio Ticket ele não relê pelo Perfil. O Parecer
 leva de outro Ticket só a referência e um resumo próprio; o que vier de fonte mais restrita que o Ticket não aparece nele. Ativar é
 escolha do operador: a Factory não tem ferramenta própria para ler outros Tickets.
 
@@ -335,7 +335,7 @@ deixe-a fora dos grupos e papéis que veem comentários restritos, níveis de se
 
 ```yaml
 mcpServers:
-  - { id: atlassian, url: 'https://mcp.atlassian.com/v2/mcp?tools=all', tokenFile: credentials/atlassian-mcp-token }
+  - { id: atlassian, url: https://mcp.atlassian.com/v2/mcp?tools=all, tokenFile: credentials/atlassian-mcp-token }
 mcpProfiles:
   - id: jira-leitura
     server: atlassian
@@ -349,8 +349,7 @@ triager:
   mcpProfiles: [jira-leitura]
 ```
 
-`?tools=all` só faz o servidor listar todas as ferramentas pelo nome; a seleção do Perfil continua valendo. Os cinco nomes são os
-que a listagem do servidor mostrou com a API key de uma service account.
+`?tools=all` só faz o servidor listar todas as ferramentas pelo nome; a seleção do Perfil continua valendo.
 
 **GitHub.** Servidor MCP remoto do GitHub na URL só de leitura (toolsets padrão, que incluem `issues` e `repos`), com um PAT
 fine-grained só de leitura (`Issues: read`, `Metadata: read`) restrito aos repositórios cujo conteúdo pode aparecer nos Tickets das
