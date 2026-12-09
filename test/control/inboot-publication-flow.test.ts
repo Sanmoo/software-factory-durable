@@ -103,7 +103,13 @@ test('without a persistent disk a Work goes from the Ticket to its own draft PR 
     [publication.phaseId, publication.executionId, publication.handoff, publication.editSourceMaxBytes],
     ['builder-publication', execution.executionId, null, undefined],
   );
-  assert.deepEqual(publication.pushPolicy, { branch: work.branch, head, remote: 'https://github.com/acme/project.git', expected: null, evidence: work.work_id });
+  assert.deepEqual(publication.pushPolicy, {
+    branch: work.branch,
+    head,
+    remote: 'https://github.com/acme/project.git',
+    expected: null,
+    evidence: work.work_id,
+  });
   assert.ok(
     publication.prompt.includes(`push --force-with-lease=refs/heads/${work.branch}: https://github.com/acme/project.git ${head}:refs/heads/${work.branch}`),
   );
@@ -240,7 +246,13 @@ test("V2-07: work in progress the working Builder pushed with the Factory App id
       ['after-publication', 'linked'],
     ],
   );
-  assert.deepEqual(h.activations()[1]!.pushPolicy, { branch: work.branch, head, remote: 'https://github.com/acme/project.git', expected: wip, evidence: work.work_id });
+  assert.deepEqual(h.activations()[1]!.pushPolicy, {
+    branch: work.branch,
+    head,
+    remote: 'https://github.com/acme/project.git',
+    expected: wip,
+    evidence: work.work_id,
+  });
   assert.deepEqual(work.impediments, []);
 });
 

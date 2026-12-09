@@ -56,13 +56,21 @@ export function allowedEvidencePush(policy: Pick<PushPolicy, 'head' | 'remote' |
   const remote = policy.remote ?? 'origin';
   return ref && remoteToken.test(remote) ? visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref }) : null;
 }
+/** Whether `command` is a push to refuse unless allowed: any `git … push` or `send-pack`, except exactly the allowed evidence command. */
+function pushCommand(command: string, policy: PushPolicy | undefined) {
+  const evidence = policy ? allowedEvidencePush(policy) : null;
+  return (/\bgit\b[\s\S]*\bpush\b/.test(command) || /\bsend-pack\b/.test(command)) && command.trim() !== evidence;
+}
+/** The part of a denial that names the evidence command a publication activation also allows; nothing without it. */
+function evidenceHint(policy: PushPolicy) {
+  const evidence = allowedEvidencePush(policy);
+  return evidence === null ? '' : ` — besides it, the only Visual evidence command allowed is exactly: ${evidence}`;
+}
 export function pushDenied(command: string, policy: PushPolicy | undefined): string | null {
   const refsWrite = /\b(gh\b[\s\S]*\bapi|curl|wget)\b[\s\S]*(git\/refs|\/git\/ref\b|graphql)/i.test(command) && !/\bgh\s+pr\b/.test(command);
   if (refsWrite)
     return 'PUSH_POLICY_DENIED: GitHub API/HTTP calls on git refs are refused; publish only with the exact git push command of your Factory instruction.';
-  if (!/\bgit\b[\s\S]*\bpush\b/.test(command) && !/\bsend-pack\b/.test(command)) return null;
-  const evidence = policy ? allowedEvidencePush(policy) : null;
-  if (evidence !== null && command.trim() === evidence) return null;
+  if (!pushCommand(command, policy)) return null;
   if (policy?.wip) {
     if (policy.remote !== undefined && !remoteToken.test(policy.remote)) return 'PUSH_POLICY_DENIED: no push is allowed in this activation.';
     const allowed = allowedWipPush(policy);
@@ -86,5 +94,5 @@ export function pushDenied(command: string, policy: PushPolicy | undefined): str
     ? null
     : 'PUSH_POLICY_DENIED: refused LOCALLY by the Factory Host before any network effect: nothing was sent, so this is ' +
         `not a publication attempt. The only push allowed is exactly: ${allowed} — run exactly this command ALONE as its own bash call: ${allowed}` +
-        (evidence === null ? '' : ` — besides it, the only Visual evidence command allowed is exactly: ${evidence}`);
+        evidenceHint(policy);
 }

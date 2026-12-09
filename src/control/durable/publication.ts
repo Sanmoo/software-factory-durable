@@ -664,6 +664,8 @@ const sameIncomplete = (previous: PublicationDiscovery | undefined, decision: Di
  * `absent`: publication requested through the queue with the observed lease expectation; `blocked`: explicit impediment, never repeated
  * automatically; `incomplete`: recorded, nothing decided.
  */
+/** The Visual evidence fact a discovery records, when Control read it. */
+const evidenceOf = (input: { evidence?: PublicationDiscovery['evidence'] }) => (input.evidence ? { evidence: copy(input.evidence) } : {});
 export async function recordDiscovery(
   session: Session,
   work_id: string,
@@ -731,7 +733,7 @@ export async function recordDiscovery(
             reasons: [...decision.reasons],
             branch: copy(input.branch),
             candidates: copy(decision.candidates),
-            ...(input.evidence ? { evidence: copy(input.evidence) } : {}),
+            ...evidenceOf(input),
           },
         ].slice(-20);
       publication.updatedAt = at;

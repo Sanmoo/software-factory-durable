@@ -2009,20 +2009,19 @@ export function createDispatcher(deps: {
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
     });
-    const evidence = attempted ? await readEvidence(work, publication.verified.head, configured) : null;
-    return { observation, observedAt, decision, evidence };
+    return { observation, observedAt, decision, evidence: await readEvidence(work, publication.verified.head, configured, attempted) };
   }
   /**
    * Visual evidence on: what the Work's evidence ref of the verified head holds, read after a publication attempt (the only activation
-   * that writes it). Diagnosis only: it decides nothing. `null`: not read (off, or a port without the read).
+   * that writes it). Diagnosis only: it decides nothing. Nothing when not read (no attempt, off, or a port without the read).
    */
-  async function readEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined) {
+  async function readEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined, attempted: boolean) {
     const repository = deps.access.repository;
-    if (!configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return null;
-    return repository.readVisualEvidence({ repo: configured, repositoryId: work.repository.repositoryId, workId: work.work_id, head }).catch(() => ({
-      state: 'unknown' as const,
-      code: 'VISUAL_EVIDENCE_QUERY_FAILED',
-    }));
+    if (!attempted || !configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return {};
+    const evidence = await repository
+      .readVisualEvidence({ repo: configured, repositoryId: work.repository.repositoryId, workId: work.work_id, head })
+      .catch(() => ({ state: 'unknown' as const, code: 'VISUAL_EVIDENCE_QUERY_FAILED' }));
+    return { evidence };
   }
   /**
    * A Stacked Work's published own pull request not yet on its native stack, and the Base it goes right above: the Base it started over,
@@ -2218,7 +2217,7 @@ export function createDispatcher(deps: {
       ...descriptionTicket(work.ticket),
       decision,
       branch: observedBranch(observation),
-      ...(evidence ? { evidence } : {}),
+      ...evidence,
     });
     observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
     spaceDiscovery(work.work_id, decision);
