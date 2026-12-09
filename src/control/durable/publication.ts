@@ -676,6 +676,8 @@ export async function recordDiscovery(
     branch: PublicationDiscovery['branch'];
     decision: DiscoveryDecision;
     /** v2 ticket 06: the discovery of a LIVE basis (same-boot publication): the Execution is running, nothing is queued. */ live?: boolean;
+    /** What Control found at the Work's Visual evidence ref, when it read it. */
+    evidence?: PublicationDiscovery['evidence'];
   } & DescriptionTicket,
 ): Promise<PublicationView | 'stale'> {
   return onWork(
@@ -730,6 +732,7 @@ export async function recordDiscovery(
             reasons: [...decision.reasons],
             branch: copy(input.branch),
             candidates: copy(decision.candidates),
+            ...(input.evidence ? { evidence: copy(input.evidence) } : {}),
           },
         ].slice(-20);
       publication.updatedAt = at;

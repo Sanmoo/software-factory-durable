@@ -171,6 +171,8 @@ export type Remote = {
   changes?: Record<string, string[]>;
   /** Commits GitHub no longer serves by their SHA (no ref holds them and they are gone): a comparison of one answers not found. */
   unserved?: string[];
+  /** Visual evidence: the hidden refs `refs/factory/evidence/<work>/<head>` → commit, with the file names of each commit. */
+  evidence?: Record<string, { commit: string; files: string[] }>;
   /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails; `throws`: it throws). */
   pullBodies?: Record<number, string | null | 'unavailable' | 'throws'>;
   /** Human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
@@ -883,6 +885,16 @@ export function githubDoubles(remote: Remote) {
               };
         },
         query,
+      ),
+    readVisualEvidence: selection =>
+      track(
+        'readVisualEvidence',
+        () => {
+          const ref = `refs/factory/evidence/${selection.workId}/${selection.head}`;
+          const found = remote.evidence?.[ref];
+          return found ? { state: 'present' as const, ref, commit: found.commit } : { state: 'absent' as const, ref };
+        },
+        selection,
       ),
     readPullRequestBody: query =>
       track(
