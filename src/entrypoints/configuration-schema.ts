@@ -128,6 +128,8 @@ const repository = z.strictObject({
   repairUpdate: z.enum(['rebase', 'merge']).default('rebase'),
   /** Publication requires the base branch to require a pull request by a rule the Factory App cannot bypass; `false` accepts the risk. */
   requireBaseProtection: z.boolean().default(true),
+  /** The Builder publishes the Visual evidence of a publication to a hidden ref of this repository; on by default, `false` turns it off. */
+  visualEvidence: z.boolean().default(true),
 });
 // Readable ONLY for native dependency reads (a blocker in another repository): never a Ticket origin, never executable, no base/label/limits.
 const dependencyRepository = z.strictObject({
