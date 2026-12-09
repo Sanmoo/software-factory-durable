@@ -47,7 +47,7 @@ test('the Reviewers on the Claude Code Harness are accepted with any Anthropic m
     );
 });
 
-test('the Triager on the Claude Code Harness is accepted with any Anthropic model id and marked as not yet proven', () => {
+test('the Triager on the Claude Code Harness is accepted with any Anthropic model id and marked as proven by its real acceptance', () => {
   const triager = productionModelChecks({
     builder: pi,
     standards: pi,
@@ -56,9 +56,9 @@ test('the Triager on the Claude Code Harness is accepted with any Anthropic mode
   });
   assert.deepEqual(
     triager.map(check => check.status),
-    ['ok', 'ok', 'ok', 'unverified'],
+    ['ok', 'ok', 'ok', 'ok'],
   );
-  assert.match(triager[3]?.message ?? '', /runs the Triager with claude-triager: accepted and not yet proven/);
+  assert.match(triager[3]?.message ?? '', /runs the Triager with claude-triager: proven by a real acceptance; model access not tested offline/);
 });
 
 async function credential(t: { after(fn: () => Promise<void>): void }, content: string, mode = 0o600) {
