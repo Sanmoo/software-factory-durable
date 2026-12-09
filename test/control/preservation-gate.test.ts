@@ -1,0 +1,467 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { PreservationObservation } from '../../src/contracts/index.js';
+import type { PreservationOccasion } from '../../src/control/types.js';
+import { activityOf, app, base, branch, compared, decide, gateOver, guest, head, other, pushed, remote, tip } from './preservation-gate-doubles.js';
+
+// The preservation gate through its interface, over doubles of every effect: what one check decides, and the loop that returns a
+// refusal to the Builder, leases its push, waits for GitHub, records discarded HEADs and ends in a loss after three refusals.
+
+const human = '1'.repeat(40),
+  wip = '6'.repeat(40),
+  rebased = '7'.repeat(40),
+  moved = '9'.repeat(40);
+const returned = () => ({ session: null });
+const unread = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ' };
+const pushOf = (lease: string, human = false) => {
+  const push = `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease} ${remote} HEAD:refs/heads/${branch}`;
+  return human ? `git -C /workspace/checkout merge-base --is-ancestor ${lease} HEAD && ${push}` : push;
+};
+const plainPush = `git -C /workspace/checkout push ${remote} HEAD:refs/heads/${branch}`;
+const codes = (log: ReturnType<typeof gateOver>['log']) =>
+  log.checks.map(check => (check.decision.outcome === 'accepted' ? check.decision.commit : check.decision.code));
+
+test('a check accepts only a clean workspace without stash whose HEAD is the Work branch tip on `origin`, and names that commit', async () => {
+  assert.deepEqual(await decide(guest()), { outcome: 'accepted', commit: head });
+});
+
+test('the six dirty cases are refused, each with its own reason', async () => {
+  const refusal = async (observation: PreservationObservation, control = tip(head)) => {
+    const decision = await decide(observation, control);
+    assert.equal(decision.outcome, 'refused');
+    return decision.outcome === 'refused' ? decision.code : '';
+  };
+  const codes = [
+    await refusal(guest({ modified: 2 })),
+    await refusal(guest({ untracked: 1 })),
+    await refusal(guest({ stashes: 1 })),
+    await refusal(guest({ remote: { state: 'present', sha: other } })),
+    await refusal(guest({ remote: { state: 'unavailable' } })),
+    // The guest says "published", Control's own read of `origin` does not show that commit.
+    await refusal(guest(), tip(other)),
+  ];
+  assert.deepEqual(codes, ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT', 'HEAD_NOT_PUBLISHED', 'REMOTE_UNAVAILABLE', 'REMOTE_UNCONFIRMED']);
+  // A branch that does not exist on `origin` yet is an unpublished commit; a read Control could not make confirms nothing.
+  assert.equal(await refusal(guest({ remote: { state: 'absent' } })), 'HEAD_NOT_PUBLISHED');
+  assert.equal(await refusal(guest(), unread), 'REMOTE_UNCONFIRMED');
+  assert.equal(await refusal(guest(), { state: 'absent' }), 'REMOTE_UNCONFIRMED');
+  // No observation is never preservation.
+  assert.equal(await refusal({ status: 'unavailable', code: 'CHANNEL_CLOSED' }), 'GATE_OBSERVATION_UNAVAILABLE');
+  // The local state is reported before the remote one: it is what the Builder corrects first.
+  assert.equal(await refusal(guest({ modified: 1, untracked: 1, stashes: 1, remote: { state: 'unavailable' } })), 'WORKSPACE_MODIFIED');
+});
+
+test('every refusal of a check carries its exact diagnostic, bounded to 400 characters', async () => {
+  const detail = async (observation: PreservationObservation, control = tip(head)) => {
+    const decision = await decide(observation, control);
+    return decision.outcome === 'refused' ? decision.detail : decision.commit;
+  };
+  assert.equal(await detail({ status: 'unavailable', code: 'CHANNEL_CLOSED' }), 'the guest workspace could not be observed (CHANNEL_CLOSED)');
+  assert.equal((await detail({ status: 'unavailable', code: 'x'.repeat(500) })).length, 400);
+  assert.equal(await detail(guest({ modified: 2 })), '2 tracked path(s) with uncommitted changes');
+  assert.equal(await detail(guest({ untracked: 3 })), '3 untracked file(s) not ignored');
+  assert.equal(await detail(guest({ stashes: 4 })), '4 stash entr(ies)');
+  assert.equal(await detail(guest({ remote: { state: 'unavailable' } })), 'origin did not answer ls-remote from the guest');
+  assert.equal(await detail(guest({ remote: { state: 'absent' } })), `HEAD ${head} is not published: the Work branch does not exist on origin`);
+  assert.equal(await detail(guest({ remote: { state: 'present', sha: other } })), `HEAD ${head} is not the tip of the Work branch on origin (${other})`);
+  const unconfirmed = (shown: string) => `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (${shown})`;
+  assert.equal(await detail(guest(), tip(other)), unconfirmed(other));
+  assert.equal(await detail(guest(), { state: 'absent' }), unconfirmed('branch absent'));
+  assert.equal(await detail(guest(), unread), unconfirmed('ORIGIN_NOT_READ'));
+});
+
+test('a check reads `origin` only for a HEAD the guest claims published or an unpublished one, never its push activity, and a read that does not conclude confirms nothing', async () => {
+  for (const observation of [guest({ modified: 1 }), guest({ remote: { state: 'unavailable' } }), { status: 'unavailable' as const, code: 'X' }]) {
+    const { log, gate } = gateOver({ observations: [observation] });
+    assert.deepEqual((await gate.check()).origin, unread);
+    assert.deepEqual(log.reads, [], 'what the guest itself refuses spends no read');
+  }
+  const unpublished = gateOver({ observations: [guest({ remote: { state: 'present', sha: other } })], origins: [tip(other)], activity: activityOf([]) });
+  const checked = await unpublished.gate.check();
+  assert.deepEqual([checked.origin, checked.activity], [tip(other), undefined]);
+  assert.deepEqual(unpublished.log.reads, [{ compareFrom: undefined, activity: false }]);
+  const failed = gateOver({ observations: [guest()], origins: [unread] });
+  const { decision } = await failed.gate.check();
+  assert.equal(decision.outcome === 'refused' && decision.code, 'REMOTE_UNCONFIRMED');
+  // A check records and corrects nothing: it is the caller's to record.
+  assert.deepEqual([failed.log.checks, failed.log.launched, failed.log.stops, failed.log.waits], [[], [], 0, 0]);
+});
+
+test("what tells whose a tip is: the Work's recorded tips and confirmed commits, the Factory App and the push activity read", async () => {
+  const { gate } = gateOver({ observations: [guest()], facts: { human: [human], preserved: [wip] } });
+  const activity = activityOf([pushed(wip, app)]);
+  assert.deepEqual(await gate.tipFacts(activity), { human: [human], preserved: [wip], app, activity });
+});
+
+test('an acceptance is recorded and observed, and nothing is returned to the Builder', async () => {
+  const { log, gate } = gateOver({ observations: [guest()] });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(log.checks, [{ occasion: 'question', decision: { outcome: 'accepted', commit: head }, lease: null, discarded: [] }]);
+  assert.deepEqual([log.activities, log.events], [['preservation-accepted'], [['preservation-accepted', [head]]]]);
+  assert.deepEqual([log.launched, log.corrections, log.stops], [[], [], 1]);
+});
+
+test('three refusals in a row are lost, with the last refusal and their number; each of the first two goes back to the Builder', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ stashes: 1 }), guest({ stashes: 2 }), guest({ stashes: 3 })] });
+  assert.deepEqual(await gate.gate('ci-wait', returned()), {
+    outcome: 'lost',
+    occasion: 'ci-wait',
+    refusal: { code: 'STASH_PRESENT', detail: '3 stash entr(ies)' },
+    refusals: 3,
+  });
+  assert.deepEqual(codes(log), ['STASH_PRESENT', 'STASH_PRESENT', 'STASH_PRESENT']);
+  assert.equal(log.launched.length, 2);
+  assert.match(log.launched[0]!.prompt, /refusal 1 of 3.*STASH_PRESENT: 1 stash entr\(ies\)/);
+  assert.match(log.launched[1]!.prompt, /refusal 2 of 3.*STASH_PRESENT: 2 stash entr\(ies\)/);
+  assert.deepEqual(log.activities, ['preservation-refused', 'preservation-refused', 'preservation-refused']);
+  assert.deepEqual(log.events.at(-1), ['preservation-refused', ['STASH_PRESENT']]);
+  assert.equal(log.stops, 3, 'the stop is checked before every check');
+});
+
+test('a correction is recorded BEFORE its launch and again with how it ended; the returned session follows it', async () => {
+  const continued = { ref: 'sessions/continued.jsonl' } as never;
+  const session = { ref: 'sessions/returned.jsonl' } as never;
+  const { log, gate } = gateOver({
+    observations: [guest({ untracked: 1 }), guest()],
+    pullRequest: true,
+    correct: () => ({ status: 'failure', code: 'BUDGET', session: continued }),
+  });
+  const back = { session };
+  assert.deepEqual(await gate.gate('question', back), { outcome: 'accepted' });
+  assert.deepEqual(log.corrections, [{ invocationId: 'invocation-1' }, { invocationId: 'invocation-1', status: 'failure', code: 'BUDGET' }]);
+  const [launched] = log.launched;
+  assert.deepEqual([launched!.invocationId, launched!.session, launched!.grant], ['invocation-1', session, 'grant']);
+  assert.deepEqual(launched!.pushPolicy, { branch, head, expected: null, remote, wip: true });
+  assert.ok(launched!.prompt.includes(`publish with exactly this command, ALONE as its own bash call (any other push is refused): ${plainPush}`));
+  assert.match(launched!.prompt, /Do not open, close or edit pull requests here/);
+  assert.equal(back.session, continued);
+});
+
+test('a correction whose invocation cannot be recorded is never launched: the Execution moved on', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ untracked: 1 })], staleInvocation: true });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'stale' });
+  assert.deepEqual([log.launched, log.checks.length], [[], 1]);
+});
+
+test('a check the Execution no longer takes is stale: nothing is observed or returned to the Builder after it', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ untracked: 1 })], staleCheck: 1 });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'stale' });
+  assert.deepEqual([log.activities, log.events, log.launched, log.corrections], [[], [], [], []]);
+});
+
+test('without the Builder grant in force a correction is recorded as not started and the gate checks again', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ untracked: 1 }), guest()], grant: null });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(log.corrections, [{ invocationId: 'invocation-1', status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' }]);
+  assert.deepEqual(log.launched, []);
+});
+
+test('a workspace that could not be observed is checked again without a correction, and still counts toward the loss', async () => {
+  const unobserved = { status: 'unavailable' as const, code: 'CHANNEL_CLOSED' };
+  const again = gateOver({ observations: [unobserved, guest()] });
+  assert.deepEqual(await again.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual([again.log.launched, again.log.corrections], [[], []]);
+  const lost = gateOver({ observations: [unobserved] });
+  const outcome = await lost.gate.gate('question', returned());
+  assert.deepEqual(outcome.outcome === 'lost' && [outcome.refusal.code, outcome.refusals], ['GATE_OBSERVATION_UNAVAILABLE', 3]);
+  assert.deepEqual(lost.log.launched, []);
+});
+
+test("an origin GitHub's rate limit keeps Control from reading is waited out and read again, never counted: the commit on origin is accepted", async () => {
+  const limited = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_RATE_LIMITED', cause: 'GITHUB_RATE_LIMITED', waitSeconds: 420 };
+  const { log, gate } = gateOver({ observations: [guest({ untracked: 1 }), guest()], origins: [limited, limited, tip(head)] });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(log.sleeps, [420000, 420000], 'each wait is the window GitHub gave');
+  assert.deepEqual(codes(log), ['WORKSPACE_UNTRACKED', 'REMOTE_UNCONFIRMED', 'REMOTE_UNCONFIRMED', head]);
+  assert.equal(log.launched.length, 1, 'only the dirty workspace went back to the Builder: a wait for GitHub is nothing to correct');
+  // Each check, comparison and sleep is the caller's cancellable wait.
+  assert.equal(log.waits, 4 + 4 + 2);
+  // Even after two refusals a wait is no refusal of the Builder's work, and GitHub's transport waits a minute when it gave no window.
+  const transport = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_TRANSPORT_UNAVAILABLE', cause: 'GITHUB_TRANSPORT_UNAVAILABLE' };
+  const late = gateOver({ observations: [guest({ untracked: 1 }), guest({ untracked: 1 }), guest()], origins: [transport, tip(head)] });
+  assert.deepEqual(await late.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual([late.log.sleeps, codes(late.log)], [[60000], ['WORKSPACE_UNTRACKED', 'WORKSPACE_UNTRACKED', 'REMOTE_UNCONFIRMED', head]]);
+});
+
+test('an unread origin that is no wait for GitHub is a refusal like any other: returned to the Builder and counted', async () => {
+  const named = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_RATE_LIMITED' };
+  const { log, gate } = gateOver({ observations: [guest()], origins: [named, unread] });
+  const outcome = await gate.gate('question', returned());
+  assert.deepEqual(outcome.outcome === 'lost' && [outcome.refusal.code, outcome.refusals], ['REMOTE_UNCONFIRMED', 3]);
+  assert.deepEqual([log.sleeps, log.launched.length], [[], 2]);
+  assert.deepEqual(
+    log.reads.map(read => read.activity),
+    [false, false, false],
+    'a HEAD the guest claims published takes no lease: no activity is read',
+  );
+  // An unpublished HEAD is the Builder's to publish even when GitHub refused Control's read: corrected, without a lease.
+  const limited = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_RATE_LIMITED', cause: 'GITHUB_RATE_LIMITED', waitSeconds: 420 };
+  const unpublished = gateOver({ observations: [guest({ remote: { state: 'present', sha: other } }), guest()], origins: [limited, tip(head)] });
+  assert.deepEqual(await unpublished.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual([unpublished.log.sleeps, unpublished.log.launched[0]!.pushPolicy.expected], [[], null]);
+});
+
+test('the lease is the origin tip Control read at the first unpublished HEAD, taken once: only that check reads the push activity', async () => {
+  const unpublished = guest({ remote: { state: 'present', sha: other } });
+  const { log, gate } = gateOver({ observations: [unpublished], origins: [tip(other)], facts: { preserved: [other] } });
+  const outcome = await gate.gate('ci-wait', returned());
+  assert.deepEqual(outcome.outcome === 'lost' && [outcome.refusal.code, outcome.refusals], ['HEAD_NOT_PUBLISHED', 3]);
+  assert.deepEqual(
+    log.reads.map(read => read.activity),
+    [true, false, false],
+  );
+  assert.deepEqual(
+    log.checks.map(check => check.lease),
+    [
+      { sha: other, human: false },
+      { sha: other, human: false },
+      { sha: other, human: false },
+    ],
+  );
+  assert.deepEqual(
+    log.launched.map(launched => launched.pushPolicy.expected),
+    [other, other],
+  );
+  assert.ok(log.launched[0]!.prompt.includes(pushOf(other)));
+  assert.match(log.launched[0]!.prompt, new RegExp(`only while origin is still at ${other}`));
+  assert.match(log.launched[0]!.prompt, /never fetch to retry with another lease/i);
+  assert.doesNotMatch(log.launched[0]!.prompt, /fetch and integrate the remote tip/);
+});
+
+test('no lease is taken without a read of the origin tip, nor for any refusal but an unpublished HEAD', async () => {
+  const unreadTip = gateOver({ observations: [guest({ remote: { state: 'absent' } })], origins: [unread] });
+  await unreadTip.gate.gate('question', returned());
+  assert.deepEqual(
+    unreadTip.log.checks.map(check => check.lease),
+    [null, null, null],
+    'no read, no lease: the push stays without force',
+  );
+  assert.deepEqual(unreadTip.log.launched[0]!.pushPolicy.expected, null);
+  const dirty = gateOver({ observations: [guest({ modified: 1 }), guest({ remote: { state: 'present', sha: other } })], origins: [tip(other)] });
+  await dirty.gate.gate('question', returned());
+  assert.deepEqual(
+    dirty.log.checks.map(check => check.lease?.sha ?? null),
+    [null, other, other],
+    'the first unpublished HEAD takes it, whenever it comes',
+  );
+  assert.deepEqual(
+    dirty.log.reads.map(read => read.activity),
+    [true, false],
+  );
+});
+
+test('a rewritten HEAD over a work in progress of the Factory is published by the correction leased on the origin tip read, and accepted without a discard', async () => {
+  const { log, gate } = gateOver({
+    observations: [guest({ head: rebased, remote: { state: 'present', sha: wip } }), guest({ head: rebased, remote: { state: 'present', sha: rebased } })],
+    origins: [tip(wip), tip(rebased)],
+    activity: activityOf([pushed(wip, app)]),
+  });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['HEAD_NOT_PUBLISHED', rebased]);
+  assert.deepEqual(log.checks[0]!.lease, { sha: wip, human: false });
+  assert.deepEqual(log.launched[0]!.pushPolicy, { branch, head: rebased, expected: wip, remote, wip: true });
+  assert.ok(log.launched[0]!.prompt.includes(pushOf(wip)));
+  assert.deepEqual(log.checks[1]!.discarded, []);
+  assert.deepEqual(log.compares, [], 'the accepted commit is the refused HEAD itself: nothing to compare');
+});
+
+test('after a refusal that saw local commits, an acceptance that does not contain them by Control’s comparison records them as discarded', async () => {
+  const run = async (comparison?: ReturnType<typeof compared>) => {
+    const { log, gate } = gateOver({
+      observations: [guest({ head: rebased, remote: { state: 'present', sha: wip } }), guest({ head: wip, remote: { state: 'present', sha: wip } })],
+      origins: [tip(wip)],
+      facts: { preserved: [wip] },
+      ...(comparison ? { comparisons: { [rebased]: comparison } } : {}),
+    });
+    assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+    assert.deepEqual(log.compares, [[rebased, base]], 'compared on the branch the Execution started over');
+    return log.checks.at(-1)!.discarded;
+  };
+  // GitHub does not know a commit that was never pushed: the comparison does not conclude, which proves nothing.
+  assert.deepEqual(await run(), [rebased]);
+  assert.deepEqual(await run({ state: 'unknown', code: 'GITHUB_QUERY_FAILED' }), [rebased]);
+  assert.deepEqual(await run(compared(rebased, wip, 1)), [rebased]);
+  assert.deepEqual(await run(compared(rebased, wip, 0)), [], 'the accepted commit contains it');
+});
+
+test('a lease that fails because origin moved after the Factory read it is a divergence: lost at once, never a new lease', async () => {
+  const { log, gate } = gateOver({
+    observations: [guest({ head: rebased, remote: { state: 'present', sha: wip } }), guest({ head: rebased, remote: { state: 'present', sha: moved } })],
+    origins: [tip(wip), tip(moved)],
+    facts: { preserved: [wip] },
+  });
+  assert.deepEqual(await gate.gate('question', returned()), {
+    outcome: 'lost',
+    occasion: 'question',
+    refusal: { code: 'REMOTE_DIVERGED', detail: `origin moved to ${moved} after the Factory read ${wip}: the lease is never captured again` },
+    refusals: 2,
+  });
+  assert.equal(log.launched.length, 1, 'no second correction, so no second lease');
+  assert.deepEqual(log.checks[1]!.decision, {
+    outcome: 'refused',
+    code: 'REMOTE_DIVERGED',
+    detail: `origin moved to ${moved} after the Factory read ${wip}: the lease is never captured again`,
+  });
+  assert.deepEqual(
+    log.checks.map(check => check.lease),
+    [
+      { sha: wip, human: false },
+      { sha: wip, human: false },
+    ],
+  );
+});
+
+test('after the lease, an unpublished HEAD over an origin that is absent or unread is corrected again, and an unconfirmed claim is no divergence', async () => {
+  const unpublished = guest({ head: rebased, remote: { state: 'present', sha: wip } });
+  for (const origin of [{ state: 'absent' as const }, unread]) {
+    const { log, gate } = gateOver({
+      observations: [unpublished, guest({ head: rebased, remote: { state: 'absent' } })],
+      origins: [tip(wip), origin],
+      facts: { preserved: [wip] },
+    });
+    await gate.gate('question', returned());
+    assert.deepEqual(codes(log), ['HEAD_NOT_PUBLISHED', 'HEAD_NOT_PUBLISHED', 'HEAD_NOT_PUBLISHED']);
+  }
+  // The guest claims a published HEAD origin does not show: unconfirmed, corrected under the same lease.
+  const claimed = gateOver({
+    observations: [unpublished, guest({ head: rebased, remote: { state: 'present', sha: rebased } })],
+    origins: [tip(wip), tip(moved)],
+    facts: { preserved: [wip] },
+  });
+  await claimed.gate.gate('question', returned());
+  assert.deepEqual(codes(claimed.log), ['HEAD_NOT_PUBLISHED', 'REMOTE_UNCONFIRMED', 'REMOTE_UNCONFIRMED']);
+  assert.equal(claimed.log.launched.length, 2);
+});
+
+/** A Work branch whose origin tip `human` is someone else's push, under an unpublished HEAD; the correction then shows `result`. */
+const overHuman = (result: string, comparison?: ReturnType<typeof compared> | { state: 'unknown'; code: string }, facts: object = { human: [human] }) =>
+  gateOver({
+    observations: [guest({ head: rebased, remote: { state: 'present', sha: human } }), guest({ head: result, remote: { state: 'present', sha: result } })],
+    origins: [tip(human), tip(result)],
+    facts,
+    ...(comparison ? { comparisons: { [human]: comparison } } : {}),
+  });
+
+test('a human tip is integrated by the correction, published over exactly that tip, and the acceptance stands when Control’s comparison shows it contains it', async () => {
+  const integrated = '2'.repeat(40);
+  const { log, gate } = overHuman(integrated, compared(human, integrated, 0));
+  assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual(log.checks[0]!.lease, { sha: human, human: true });
+  const [launched] = log.launched;
+  assert.deepEqual(launched!.pushPolicy, { branch, head: rebased, expected: human, remote, wip: true, ancestor: human });
+  assert.ok(launched!.prompt.includes(pushOf(human, true)));
+  assert.ok(launched!.prompt.includes(`git -C /workspace/checkout fetch ${remote} refs/heads/${branch}`));
+  assert.deepEqual(log.reads[1], { compareFrom: human, activity: false }, 'the human tip is compared with the branch tip');
+});
+
+test('an acceptance over a human lease that does not contain the human tip is replaced: lost at once, never accepted as preservation', async () => {
+  const replaced = '4'.repeat(40);
+  const { log, gate } = overHuman(replaced, compared(human, replaced, 1));
+  assert.deepEqual(await gate.gate('ci-wait', returned()), {
+    outcome: 'lost',
+    occasion: 'ci-wait',
+    refusal: {
+      code: 'HUMAN_TIP_REPLACED',
+      detail: `${replaced} does not contain ${human}, the commit someone else pushed to the Work branch: a correction never replaces it`,
+    },
+    refusals: 2,
+  });
+  assert.deepEqual(log.checks[1]!.decision, {
+    outcome: 'refused',
+    code: 'HUMAN_TIP_REPLACED',
+    detail: `${replaced} does not contain ${human}, the commit someone else pushed to the Work branch: a correction never replaces it`,
+  });
+  assert.equal(log.launched.length, 1);
+});
+
+test('an acceptance over a human lease without a conclusive comparison of that tip confirms nothing', async () => {
+  const result = '4'.repeat(40);
+  const detail = `the Factory's own comparison does not confirm that ${result} contains ${human}, the commit someone else pushed to the Work branch`;
+  for (const comparison of [undefined, { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED' }, compared(other, result, 0), compared(human, other, 0)]) {
+    const { log, gate } = overHuman(result, comparison);
+    await gate.gate('ci-wait', returned());
+    assert.deepEqual(log.checks[1]!.decision, { outcome: 'refused', code: 'REMOTE_UNCONFIRMED', detail });
+    assert.equal(log.launched.length, 2, 'corrected again, under the same lease');
+  }
+  // The accepted commit is the human tip itself: nothing to compare.
+  const itself = overHuman(human);
+  assert.deepEqual(await itself.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+});
+
+test('an unpublished HEAD over a human lease is refused as unpublished again, corrected under the same lease', async () => {
+  const unpublished = guest({ head: rebased, remote: { state: 'present', sha: human } });
+  const { log, gate } = gateOver({ observations: [unpublished], origins: [tip(human)], facts: { human: [human] } });
+  await gate.gate('ci-wait', returned());
+  assert.deepEqual(codes(log), ['HEAD_NOT_PUBLISHED', 'HEAD_NOT_PUBLISHED', 'HEAD_NOT_PUBLISHED']);
+  assert.deepEqual(
+    log.launched.map(launched => launched.pushPolicy.ancestor),
+    [human, human],
+  );
+});
+
+test('a tip the discovery has not recorded is leased as human unless the push activity Control read proves the Factory App moved the branch to it', async () => {
+  const leaseOver = async (facts: object, activity?: ReturnType<typeof activityOf> | { state: 'unknown'; code: string }) => {
+    const { log, gate } = gateOver({
+      observations: [guest({ head: rebased, remote: { state: 'present', sha: human } })],
+      origins: [tip(human)],
+      facts,
+      ...(activity ? { activity } : {}),
+    });
+    await gate.gate('question', returned());
+    return log.checks[0]!.lease;
+  };
+  assert.deepEqual(await leaseOver({}), { sha: human, human: true });
+  assert.deepEqual(await leaseOver({ human: [other] }), { sha: human, human: true });
+  assert.deepEqual(await leaseOver({}, { state: 'unknown', code: 'GITHUB_QUERY_FAILED' }), { sha: human, human: true });
+  assert.deepEqual(await leaseOver({}, activityOf([pushed(human, app)], true)), { sha: human, human: true });
+  assert.deepEqual(await leaseOver({}, activityOf([pushed(human, app)])), { sha: human, human: false });
+  assert.deepEqual(await leaseOver({ preserved: [human] }), { sha: human, human: false });
+  assert.deepEqual(await leaseOver({ human: [human] }, activityOf([pushed(human, app)])), { sha: human, human: true }, 'a recorded human tip stays human');
+});
+
+test('the correction of a human tip fetches and integrates it, and its one push checks that the tip is an ancestor of HEAD', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ head: rebased, remote: { state: 'present', sha: human } })], origins: [tip(human)] });
+  await gate.gate('ci-wait', returned());
+  const prompt = log.launched[0]!.prompt;
+  assert.ok(prompt.includes(pushOf(human, true)));
+  assert.match(prompt, new RegExp(`${human}, a commit someone else pushed to the Work branch: it is never replaced`));
+  assert.match(prompt, new RegExp(`rebase your own commits onto ${human}`));
+  assert.match(prompt, /update strategy documented in the repository AGENTS\.md/);
+  assert.match(prompt, /never drop, squash, reorder or amend/i);
+  assert.match(prompt, /work in progress: the gates and the reviews cover it later/);
+  assert.match(prompt, /never fetch to retry with another lease/i);
+  assert.doesNotMatch(prompt, /The push replaces the Work branch/);
+  assert.ok(prompt.includes(`(git -C /workspace/checkout fetch ${remote} refs/heads/${branch})`));
+  assert.ok(prompt.includes(`and resolve any conflict yourself; ${human} must be an ancestor of your HEAD (the push checks it).\n`));
+});
+
+test('the instruction returned to the Builder is exactly this text, for every occasion', async () => {
+  const opening: Record<PreservationOccasion, string> = {
+    question: 'your Question is recorded and the environment is about to be shut down while the answer is awaited',
+    'ci-wait': 'your activation ended and the environment is about to be shut down while GitHub (CI, readiness) is awaited',
+    'planned-swap': 'this environment is about to be replaced by a new one',
+    'substitute-end': 'your activation ended and the environment is about to be shut down',
+    'boot-end': 'the environment is about to be shut down',
+  };
+  for (const [occasion, text] of Object.entries(opening) as [PreservationOccasion, string][]) {
+    const { log, gate } = gateOver({ observations: [guest({ stashes: 1 }), guest()], pullRequest: true });
+    await gate.gate(occasion, returned());
+    assert.equal(
+      log.launched[0]!.prompt,
+      [
+        `Factory preservation gate: ${text}. This environment keeps NO disk: whatever is not on the Work branch ${branch} on origin is lost.`,
+        'The gate refused (refusal 1 of 3; after 3 in a row this environment is ended and what is not on origin is LOST): STASH_PRESENT: 1 stash entr(ies)',
+        'Correct exactly that, in /workspace/checkout, and end your turn; the Factory checks again by itself. The gate accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
+        '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
+        `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${plainPush}`,
+        '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
+        '- Do not open, close or edit pull requests here.',
+        'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',
+        'Do not continue the implementation, do not ask questions and do not hand off for review in this activation.',
+      ].join('\n'),
+    );
+  }
+  const { log, gate } = gateOver({ observations: [guest({ untracked: 1 }), guest()] });
+  await gate.gate('question', returned());
+  assert.match(log.launched[0]!.prompt, /no pull request is needed to publish work in progress; do not open one here/i);
+});

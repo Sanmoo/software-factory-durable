@@ -13,7 +13,7 @@ import type {
 import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
-import { humanTips } from './preservation.js';
+import { humanTips } from './preservation-gate.js';
 import { notYetPublished, type TrunkMove } from './base-merge.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the

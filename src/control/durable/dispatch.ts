@@ -145,7 +145,6 @@ import {
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
-  type PushActivity,
 } from '../rules/publication.js';
 import { awaitingExecution, lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import {
@@ -165,33 +164,27 @@ import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
 import {
   channelWorkspaceNote,
-  capturesLease,
-  checkpointLease,
   checkpointPublished,
   checkpointRefusal,
   checkpointUnkept,
   checkpointable,
-  gateCorrectionPrompt,
   gateCorrectionPush,
-  gateDecision,
-  gateLease,
-  correctionPushPolicy,
-  humanTipCheck,
-  humanTips,
-  type GateLease,
-  type TipFacts,
-  gateNext,
-  gateWaitSeconds,
-  leaseDivergence,
   unpublishedHeads,
   gateLossReason,
-  gateRefusalLimit,
   gateRefusedCode,
-  preservedHeads,
   unpublishedLossReason,
-  type GateDecision,
   type GateRefusal,
 } from '../rules/preservation.js';
+import {
+  checkpointLease,
+  humanTips,
+  preservationGate as gateOf,
+  preservedHeads,
+  type GateCheck,
+  type GateCorrected,
+  type GateCorrection,
+  type GateOriginRead,
+} from '../rules/preservation-gate.js';
 import { substituteEffects, substitutePackage, substituteVersions, type SubstituteBoot } from '../rules/substitute.js';
 import { bootConsumption } from '../rules/inspection.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
@@ -729,51 +722,30 @@ export function createDispatcher(deps: {
     return { attemptId, evaluation };
   }
 
-  /**
-   * v2 ticket 07 (V2-05/V2-06): ONE check of the preservation gate for the boot of a Work, the seam every caller uses (the return of
-   * control before an external wait here; the planned swap and the substitute session in tickets 09 and 13). The guest's state is observed by
-   * the sandbox's fixed program; when the guest claims a clean, published workspace, Control confirms the Work branch tip with its OWN read
-   * of `origin` before anything counts as preserved. It records nothing and never throws.
-   */
-  async function checkPreservation(
+  /** The guest's workspace as the sandbox's fixed program observes it for the preservation gate; it never throws. */
+  async function observePreservation(
     work: WorkRecord,
     at: { environment: EnvironmentRef; boot: BootRef; branch: string; adapter: string | undefined },
-    /** The origin tip a refusal of the same return of control recorded (`leaseDivergence`, `humanTipCheck`). */ lease: GateLease | null = null,
-    /** The caller takes a lease from this check (`gateLease`): an unpublished HEAD also reads the push activity of the Work branch. */ leasing = false,
-  ): Promise<{ observation: PreservationObservation; decision: GateDecision; origin: OriginObservation | null; activity?: PushActivity | undefined }> {
+  ): Promise<PreservationObservation> {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     const sandbox = recordedSandbox(ports, at);
-    const observation: PreservationObservation = !configured
-      ? { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' }
-      : !sandbox
-        ? { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' }
-        : await sandbox
-            .preservationGate({
-              environment: at.environment,
-              boot: at.boot,
-              repository: work.repository.repository,
-              installationId: configured.installationId,
-              branch: at.branch,
-            })
-            .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
-    const unread = gateDecision({ observation, origin: { state: 'unknown', code: 'ORIGIN_NOT_READ' } });
-    // Everything the guest itself reports as not preserved is refused without spending a read of `origin`, except an unpublished HEAD:
-    // its correction push is leased on the tip Control itself reads here.
-    if (unread.outcome === 'accepted' || (unread.code !== 'REMOTE_UNCONFIRMED' && unread.code !== 'HEAD_NOT_PUBLISHED'))
-      return { observation, decision: unread, origin: null };
-    const { origin, comparison, activity } = await readGateOrigin(work, at.branch, lease, { leasing, unread });
-    const decision = leaseDivergence(gateDecision({ observation, origin }), origin, lease?.sha ?? null);
-    return { observation, decision: humanTipCheck(decision, lease, comparison), origin, activity };
+    if (!configured) return { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
+    if (!sandbox) return { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' };
+    return sandbox
+      .preservationGate({
+        environment: at.environment,
+        boot: at.boot,
+        repository: work.repository.repository,
+        installationId: configured.installationId,
+        branch: at.branch,
+      })
+      .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
   }
-  /**
-   * The gate's own read of `origin`; over a human lease the same read compares the human tip with the branch tip (an acceptance must
-   * contain it). When the caller takes the lease from this check (`capturesLease`), the same read also brings who moved the branch to its tip.
-   */
-  async function readGateOrigin(work: WorkRecord, branch: string, lease: GateLease | null, check: { leasing: boolean; unread: GateDecision }) {
-    const activity = check.leasing && capturesLease(check.unread, lease);
-    const read = await readOrigin(work, branch, lease?.human ? lease.sha : undefined, work.repository.base, { activity }).catch(() => null);
-    if (read?.kind === 'observed') return { origin: read.branch as OriginObservation, comparison: read.comparison, activity: read.activity };
-    const origin: OriginObservation = read ? { state: 'unknown', code: read.code, ...causeOf(read) } : { state: 'unknown', code: 'ORIGIN_NOT_READ' };
+  /** The gate's own read of `origin`: a read that did not conclude is the Work branch tip `unknown`, with GitHub's cause and window. */
+  async function readGateOrigin(work: WorkRecord, branch: string, read: { compareFrom: string | undefined; activity: boolean }): Promise<GateOriginRead> {
+    const result = await readOrigin(work, branch, read.compareFrom, work.repository.base, { activity: read.activity }).catch(() => null);
+    if (result?.kind === 'observed') return { origin: result.branch, comparison: result.comparison, activity: result.activity };
+    const origin: OriginObservation = result ? { state: 'unknown', code: result.code, ...causeOf(result) } : { state: 'unknown', code: 'ORIGIN_NOT_READ' };
     return { origin, comparison: null, activity: undefined };
   }
   /** v2 ticket 12 (V2-16/V2-17): the loss of the environment of `execution`, recorded from Control's own reads of `origin` (`loss.ts`). */
@@ -2487,11 +2459,42 @@ export function createDispatcher(deps: {
     let checkpointSaved: string | null = null;
     /** The boot `boot` names already ceased with its work confirmed on `origin` (a planned swap between its two boots): nothing is left to check or lose. */
     let bootCeased = false;
-    /** What tells whose the origin tip is (`humanTip`): the tips and commits the Work records now, and the push activity Control read. */
-    const tipFactsOfWork = async (activity: PushActivity | undefined): Promise<TipFacts> => {
-      const current = await readWork(session, work.work_id);
-      return { human: humanTips(current?.publication), preserved: current ? preservedHeads(current) : [], activity, app: await appIdentity() };
-    };
+    /**
+     * The preservation gate of this Execution (`preservation-gate.ts`), over the guest's workspace as the sandbox's fixed program observes
+     * it and Control's own reads of `origin`. Its waits are this Execution's: an interruption ends them.
+     */
+    const preservation = gateOf({
+      branch: execution.request.branch,
+      base: execution.request.base,
+      remote: publicationRemote(work.repository.repository),
+      effects: {
+        observe: () => observePreservation(work, { environment: environment!, boot: boot!, branch: execution.request.branch, adapter: execution.adapter }),
+        readOrigin: read => readGateOrigin(work, execution.request.branch, read),
+        compare: (from, base) =>
+          readOrigin(work, execution.request.branch, from, base).then(
+            read => (read.kind === 'observed' ? read.comparison : null),
+            () => null,
+          ),
+        tipFacts: async () => {
+          const current = await readWork(session, work.work_id);
+          return { human: humanTips(current?.publication), preserved: current ? preservedHeads(current) : [], app: await appIdentity() };
+        },
+        recordCheck: check => recordGateCheck(session, work.work_id, executionId, { ...check, boot: boot!, branch: execution.request.branch }),
+        recordCorrection: correction => recordGateCorrection(session, work.work_id, executionId, correction),
+        grant: () => lifecycle?.current ?? null,
+        pullRequest: async () => {
+          const fresh = await readWork(session, work.work_id);
+          return Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication);
+        },
+        correct: request => correctPreservation(request),
+        sleep: ms => clock.sleep(ms, activitySignal),
+        wait,
+        checkStop,
+        id: randomUUID,
+        activity,
+        observed: (event, detail) => observe(work.work_id, event, detail),
+      },
+    });
     /** The Factory's own checkpoint of the workspace a refusal found: the Builder's grant in force publishes it, leased like the correction push. */
     const makeCheckpoint = async (observation: PreservationObservation): Promise<CheckpointOutcome> => {
       const grant = lifecycle?.current;
@@ -2507,7 +2510,7 @@ export function createDispatcher(deps: {
           boot: boot!,
           repository: work.repository.repository,
           branch,
-          lease: origin ? checkpointLease(observation, origin, await tipFactsOfWork(read?.kind === 'observed' ? read.activity : undefined)) : null,
+          lease: origin ? checkpointLease(observation, origin, await preservation.tipFacts(read?.kind === 'observed' ? read.activity : undefined)) : null,
           published: checkpointPublished(observation, origin),
           credential: grant.delivery,
         })
@@ -2516,7 +2519,7 @@ export function createDispatcher(deps: {
     /** The gate again, after the checkpoint published `commit`: an acceptance of that commit is recorded on the Work as the checkpoint it is. */
     const recheck = async (occasion: PreservationOccasion, commit: string): Promise<GateRefusal | null> => {
       const branch = execution.request.branch;
-      const { decision } = await checkPreservation(work, { environment: environment!, boot: boot!, branch, adapter: execution.adapter });
+      const { decision } = await preservation.check();
       const accepted = decision.outcome === 'accepted' && decision.commit === commit;
       await recordGateCheck(session, work.work_id, executionId, { occasion, boot: boot!, branch, decision, checkpoint: accepted }).catch(
         () => 'stale' as const,
@@ -2532,7 +2535,7 @@ export function createDispatcher(deps: {
      * cannot save stays refused, with why, for the loss to record; so does what a published checkpoint left out (a stash entry that did
      * not apply on top of it), while the checkpoint stays the Work's preservation.
      */
-    const checkpointed = async (occasion: PreservationOccasion, checked: Awaited<ReturnType<typeof checkPreservation>>): Promise<GateRefusal | null> => {
+    const checkpointed = async (occasion: PreservationOccasion, checked: GateCheck): Promise<GateRefusal | null> => {
       const { observation, decision } = checked;
       if (decision.outcome !== 'refused') return null;
       const refusal = { code: decision.code, detail: decision.detail };
@@ -2548,7 +2551,7 @@ export function createDispatcher(deps: {
     const checkBeforeStop = async (why: string) => {
       if (!environment || !boot || !activated || unpublished || gateLoss || bootCeased) return;
       const branch = execution.request.branch;
-      const checked = await checkPreservation(work, { environment, boot, branch, adapter: execution.adapter });
+      const checked = await preservation.check();
       const { observation, decision } = checked;
       // A clean workspace at the very commit this boot cloned holds nothing the Builder made: nothing to confirm and nothing to lose.
       if (
@@ -2711,36 +2714,75 @@ export function createDispatcher(deps: {
         publisher.close();
       }
     };
-    /** The refused HEADs an accepted commit does not contain, by Control's own comparison on origin; a comparison that does not conclude proves nothing. */
-    const discardedBy = async (decision: GateDecision, refused: ReadonlySet<string>) => {
-      const lost: string[] = [];
-      const commit = decision.outcome === 'accepted' ? decision.commit : null;
-      for (const head of commit ? refused : []) {
-        if (head === commit) continue;
-        const read = await readOrigin(work, execution.request.branch, head, execution.request.base).catch(() => null);
-        const comparison = read?.kind === 'observed' ? read.comparison : null;
-        if (!(comparison?.state === 'complete' && comparison.behindBy === 0)) lost.push(head);
+    /**
+     * The Builder activation a refusal of the gate is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the
+     * session that returned control when the Host preserved it; when that session cannot be continued (none was returned, or the Host
+     * refuses the continuation) a fresh session gets the same self-contained instruction. Returns how it ended and the session that
+     * returned control as the correction left it.
+     */
+    const correctPreservation = async (request: GateCorrection<NonNullable<NonNullable<typeof lifecycle>['current']>>): Promise<GateCorrected> => {
+      const { invocationId, grant } = request;
+      const launch = (session: SessionRef | null) =>
+        ports.workers.activate(
+          {
+            context: {
+              workId: work.work_id,
+              executionId,
+              invocationId,
+              role: 'builder',
+              environmentRef: environment!,
+              bootRef: boot!,
+              phaseId: 'builder-preservation',
+            },
+            prompt: request.prompt,
+            signal: activitySignal,
+            ...ports.builder,
+            ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
+            pushPolicy: request.pushPolicy,
+            ...workingTicket(work, execution.request),
+            ...(session ? { continuation: { session } } : {}),
+          },
+          { credential: grant.delivery },
+        );
+      let continuing = request.session;
+      const launched = await launch(continuing)
+        .catch(error => {
+          if (!continuing || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
+          observe(work.work_id, 'preservation-correction-fresh-session', [codeOf(error, 'CONTINUATION_REFUSED')]);
+          continuing = null;
+          return launch(null);
+        })
+        .catch(error => {
+          if (interrupted() || stopping.signal.aborted) throw error;
+          return codeOf(error, 'PRESERVATION_ACTIVATION_FAILED');
+        });
+      if (typeof launched === 'string') return { status: 'not-started', code: launched, session: request.session };
+      await lifecycle!.attach(launched.worker);
+      try {
+        await wait(launched.started);
+        await activity('preservation-correction-started');
+        const result = await wait(lifecycle!.renewWhile(launched.completed));
+        return {
+          status: result.status === 'success' ? 'completed' : result.status === 'boot-swap' ? 'failure' : result.status,
+          code: result.status === 'failure' ? result.code : null,
+          session: correctedSession(continuing, request.session, result),
+        };
+      } finally {
+        launched.close();
       }
-      return lost;
-    };
-    /** What one check leaves for the rest of the return of control: the lease (taken once) and the HEADs seen outside origin. */
-    const carryCheck = (state: { lease: GateLease | null; refused: Set<string> }, checked: Awaited<ReturnType<typeof checkPreservation>>, facts: TipFacts) => {
-      state.lease = gateLease(state.lease, checked.decision, checked.origin, facts);
-      for (const head of unpublishedHeads(checked.observation)) state.refused.add(head);
-    };
-    /** The window of a refusal that only waits for GitHub, slept here; 1 when it was one (it gives its attempt back: it is not counted), else 0. */
-    const waitedForGitHub = async (next: ReturnType<typeof gateNext>, decision: GateDecision, origin: OriginObservation | null) => {
-      if (next !== 'wait') return 0;
-      await wait(clock.sleep(gateWaitSeconds(decision, origin)! * 1000, activitySignal));
-      return 1;
     };
     /**
-     * The preservation gate before this Execution returns control with its boot about to end. Imposed by Control, not left to the prompt:
-     * a refusal is returned to the Builder with its reason, in an activation of THIS Execution and boot (own invocation, no handoff, the
-     * one push of HEAD to the Work branch: leased on the origin tip Control read when the HEAD is unpublished, else a fast-forward), and
-     * the gate is checked again. An acceptance records the confirmed commit on the Work, and the refused HEADs it discarded. Three
-     * refusals in a row, or an origin that moved away from the lease, return `lost` (no hold for the Operator; the caller ends the boot as
-     * a loss, `endAsLoss`). The same function serves the planned swap and the substitute session.
+     * The session that returned control, as a correction left it: the correction is part of that session from here on (only when it was
+     * the one continued), and a session the Host could not continue is not tried again (the next refusal goes to a fresh one).
+     */
+    const correctedSession = (continuing: SessionRef | null, returned: SessionRef | null, result: Awaited<Handle['completed']>): SessionRef | null => {
+      if (continuing && result.status !== 'failure' && result.session) return continuedBy(continuing, result.session);
+      if (continuing && result.status === 'failure' && sessionRefusal(result.code)) return null;
+      return returned;
+    };
+    /**
+     * The preservation gate before this Execution returns control with its boot about to end (`preservation-gate.ts`). The same function
+     * serves the planned swap and the substitute session. A `lost` gate is the caller's to end as a loss (`endAsLoss`).
      */
     const preservationGate = async (
       occasion: PreservationOccasion,
@@ -2748,123 +2790,10 @@ export function createDispatcher(deps: {
       returned: { session: SessionRef | null } = { session: null },
     ): Promise<'accepted' | 'lost' | 'stale'> => {
       if (!environment || !boot) return 'stale';
-      const branch = execution.request.branch;
-      const remote = publicationRemote(work.repository.repository);
-      let refusal: GateRefusal | null = null;
-      // The origin tip Control read at the first unpublished HEAD (every correction of this return of control is leased on it, never
-      // recaptured), and the HEADs refusals saw outside origin (an accepted commit that does not contain one of them discarded work).
-      const gateState = { lease: null as GateLease | null, refused: new Set<string>() };
-      let attempt = 1;
-      for (; attempt <= gateRefusalLimit; attempt += 1) {
-        checkStop();
-        const checked: Awaited<ReturnType<typeof checkPreservation>> = await wait(
-          checkPreservation(work, { environment, boot, branch, adapter: execution.adapter }, gateState.lease, true),
-        );
-        const { observation, decision } = checked;
-        const discarded = await wait(discardedBy(decision, gateState.refused));
-        // A lease on a tip that is not the Factory's own integrates it, never replaces it.
-        carryCheck(gateState, checked, await tipFactsOfWork(checked.activity));
-        const { lease } = gateState;
-        if ((await recordGateCheck(session, work.work_id, executionId, { occasion, boot, branch, decision, lease, discarded })) === 'stale') return 'stale';
-        await activity(decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused');
-        observe(work.work_id, decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused', [
-          decision.outcome === 'accepted' ? decision.commit : decision.code,
-        ]);
-        if (decision.outcome === 'accepted') return 'accepted';
-        refusal = { code: decision.code, detail: decision.detail };
-        // The third refusal, or a leased tip gone from origin, ends the boot as a loss; a workspace that could not even be observed is
-        // nothing the Builder can correct (it is only asked again). An origin GitHub would not let Control read for a while is waited
-        // out and read again: it is no refusal of the Builder's work, so it never counts toward the loss.
-        const next = gateNext(attempt, observation, decision, checked.origin);
-        if (next === 'end') break;
-        if (next !== 'correct') {
-          attempt -= await waitedForGitHub(next, decision, checked.origin);
-          continue;
-        }
-        const invocationId = randomUUID();
-        const grant = lifecycle?.current;
-        if (!grant) {
-          await recordGateCorrection(session, work.work_id, executionId, { invocationId, status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' });
-          continue;
-        }
-        const fresh = await readWork(session, work.work_id);
-        const prompt = gateCorrectionPrompt({
-          occasion,
-          refusal,
-          attempt,
-          branch,
-          remote,
-          push: gateCorrectionPush(branch, remote, lease),
-          lease,
-          pullRequest: Boolean(fresh?.pullRequest || fresh?.publication?.pullRequest || fresh?.execution?.inBootPublication),
-        });
-        // The invocation is recorded BEFORE the launch: an activation of this Execution is never unknown to the authority.
-        if ((await recordGateCorrection(session, work.work_id, executionId, { invocationId })) === 'stale') return 'stale';
-        // The refusal goes to the session that returned control when the Host preserved it; when that session cannot be continued
-        // (none was returned, or the Host refuses the continuation) a fresh session gets the same self-contained instruction.
-        // `gateNext` corrects only an observed workspace.
-        const head = (observation as Extract<PreservationObservation, { status: 'observed' }>).head;
-        const launch = (session: SessionRef | null) =>
-          ports.workers.activate(
-            {
-              context: {
-                workId: work.work_id,
-                executionId,
-                invocationId,
-                role: 'builder',
-                environmentRef: environment!,
-                bootRef: boot!,
-                phaseId: 'builder-preservation',
-              },
-              prompt,
-              signal: activitySignal,
-              ...ports.builder,
-              ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-              pushPolicy: correctionPushPolicy({ branch, head, remote, lease }),
-              ...workingTicket(work, execution.request),
-              ...(session ? { continuation: { session } } : {}),
-            },
-            { credential: grant.delivery },
-          );
-        let corrector: Handle;
-        let continuing = returned.session;
-        try {
-          corrector = await launch(continuing).catch(error => {
-            if (!continuing || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
-            observe(work.work_id, 'preservation-correction-fresh-session', [codeOf(error, 'CONTINUATION_REFUSED')]);
-            continuing = null;
-            return launch(null);
-          });
-        } catch (error) {
-          if (interrupted() || stopping.signal.aborted) throw error;
-          await recordGateCorrection(session, work.work_id, executionId, {
-            invocationId,
-            status: 'not-started',
-            code: codeOf(error, 'PRESERVATION_ACTIVATION_FAILED'),
-          });
-          continue;
-        }
-        await lifecycle!.attach(corrector.worker);
-        try {
-          await wait(corrector.started);
-          await activity('preservation-correction-started');
-          const result = await wait(lifecycle!.renewWhile(corrector.completed));
-          await recordGateCorrection(session, work.work_id, executionId, {
-            invocationId,
-            status: result.status === 'success' ? 'completed' : result.status === 'boot-swap' ? 'failure' : result.status,
-            code: result.status === 'failure' ? result.code : null,
-          });
-          // The correction is part of that session from here on (only when it was the one continued).
-          if (continuing && result.status !== 'failure' && result.session) returned.session = continuedBy(continuing, result.session);
-          // A session the Host could not continue is not tried again: the next refusal goes to a fresh one.
-          else if (continuing && result.status === 'failure' && sessionRefusal(result.code)) returned.session = null;
-        } finally {
-          corrector.close();
-        }
-      }
+      const gated = await preservation.gate(occasion, returned);
       // Operator decision 7 of 2026-11-21 (amends V2-07): no hold for the Operator. The caller ends the boot now, as a loss.
-      gateLoss = { occasion, refusal: refusal!, refusals: attempt };
-      return 'lost';
+      if (gated.outcome === 'lost') gateLoss = { occasion: gated.occasion, refusal: gated.refusal, refusals: gated.refusals };
+      return gated.outcome;
     };
     /**
      * v2 ticket 13, Operator decision 7 (amends V2-07): the gate did not accept what the guest holds, so the loss path applies at once
@@ -4025,7 +3954,7 @@ export function createDispatcher(deps: {
           // Builder is what failed): work left uncommitted is saved by the Factory's own checkpoint, and what it cannot save is a loss,
           // visible, under the failure's own code. (A channel that could not be recovered is already a loss of its own, recorded below.)
           if (substitute && completed.status === 'failure' && !channelLost && environment && boot && !interrupted()) {
-            const checked = await wait(checkPreservation(work, { environment, boot, branch: execution.request.branch, adapter: execution.adapter }));
+            const checked = await wait(preservation.check());
             const { decision } = checked;
             if (
               (await recordGateCheck(session, work.work_id, executionId, { occasion: 'substitute-end', boot, branch: execution.request.branch, decision })) ===
