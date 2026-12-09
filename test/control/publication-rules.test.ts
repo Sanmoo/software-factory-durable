@@ -529,7 +529,7 @@ test('Visual evidence: an evidence commit with a file not allowed or beyond the 
   const at = (files: (typeof shot)[]) => ({ repository: 'acme/project', observation: present(files) });
   const notConformant = ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT', 'VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'];
   assert.deepEqual(evidenceReasons(body, at([shot, { name: 'run.mp4', size: 10 * MB, regular: true }])), [], 'a video at the file limit is allowed');
-  assert.deepEqual(evidenceReasons(body, at([{ ...shot, name: 'run.sh' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a type not allowed');
+  assert.deepEqual(evidenceReasons(body, at([shot, { ...shot, name: 'run.sh' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a type not allowed');
   assert.deepEqual(evidenceReasons(body, at([{ ...shot, name: 'noext' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'no extension');
   assert.deepEqual(evidenceReasons(body, at([{ ...shot, name: '.png' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a name the program refuses');
   assert.deepEqual(evidenceReasons(body, at([{ ...shot, regular: false }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'not a regular file');
