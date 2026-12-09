@@ -1,12 +1,20 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { piProfileId } from '../../src/contracts/index.js';
 import { claudeCodeHarness, piHarness, type HarnessAdapter, type HarnessStartReceipt, type WithoutDirectory } from '../../src/workers/harness/index.js';
+import { piSessions } from '../../src/workers/harness/sessions.js';
+import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
+import { startWorker, type Invocation } from '../../src/workers/worker-start.js';
+import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import { remainingMs } from '../runner/budget.js';
+import { buildInProcess, reviewInProcess, triageInProcess } from './claude-code-harness.fixture.js';
+import { attemptShell } from './claude-code-triager.fixture.js';
+import { offlineProfile, offlineProvider } from './offline-session.fixture.js';
 
 // The same cases run against each Harness adapter: what each one says of its profiles at the start of a worker.
 type Contract<Profile extends { directory: string }> = {
@@ -91,4 +99,73 @@ test('claude-code: its adapter never loads the index of the Pi SDK, which only a
   const piIndex = import.meta.resolve('#factory-pi');
   assert.ok((await loadedBy('../../src/workers/worker-session.js')).includes(piIndex), 'the probe sees a Pi session load the index');
   assert.ok(!(await loadedBy('../../src/workers/harness/claude-code.js')).includes(piIndex));
+});
+
+// The session of each role, run through the sessions of each Harness: a Builder whose model only answers, a Reviewer whose answer carries no verdict and a
+// Triager that ends without concluding end the same way on both Harnesses.
+type Outcome = Record<string, unknown>;
+type Sessions = {
+  build(t: TestContext): Promise<Outcome>;
+  review(t: TestContext): Promise<{ opinion: Outcome }>;
+  triage(t: TestContext): Promise<Outcome>;
+};
+
+function sessions(name: string, run: Sessions) {
+  test(`${name}: a Builder's session that only answers completes`, { timeout: remainingMs() }, async t => {
+    assert.equal((await run.build(t)).status, 'completed');
+  });
+  test(`${name}: a Reviewer's session that answers no verdict ends in a failed opinion`, { timeout: remainingMs() }, async t => {
+    const { opinion } = await run.review(t);
+    assert.deepEqual([opinion.conclusion, opinion.code], ['failure', 'REVIEW_VERDICT_INVALID']);
+  });
+  test(`${name}: a Triager's session that ends without a Verdict completes unconcluded`, { timeout: remainingMs() }, async t => {
+    const completion = await run.triage(t);
+    assert.deepEqual([completion.status, completion.concluded], ['completed', false]);
+  });
+}
+
+const review = { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: [], missing: [] };
+const role = (name: ToolContext['role']): ToolContext => ({
+  workId: 'contract-work',
+  executionId: 'contract-exec',
+  invocationId: `contract-${name}`,
+  role: name,
+  environmentRef: 'contract-env',
+  bootRef: 'contract-boot',
+  phaseId: 'contract-phase',
+});
+/** A Pi session of the context's role through its adapter, as the worker process runs it: the offline profile, its start synchronized first. */
+async function piSession(t: TestContext, context: ToolContext, policies: Partial<Invocation> = {}) {
+  offlineProvider(t, () => ({ text: '' }));
+  const f = await nativeOwner(context, { exec: () => assert.fail('no guest call') });
+  t.after(() => f.close());
+  const profile = offlineProfile(join(f.root, 'profile'));
+  await mkdir(join(profile.directory, 'sessions'), { recursive: true, mode: 0o700 });
+  f.records.registerSecret(profile.apiKey);
+  const invocation = { ...policies, context, prompt: 'Contract session.', signal: f.authority.signal };
+  const receipt = await startWorker(profile, f.records, invocation);
+  const oauth = { factoryRoot: f.root, acknowledgeSecrets: async () => {}, registerSecret: () => {}, publicInputIsSafe: () => true };
+  const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
+  return (await piSessions.workerSession({ profile, records: f.records, sandbox, oauth }, invocation, receipt)) as Outcome;
+}
+
+sessions('pi', {
+  build: t => piSession(t, role('builder')),
+  review: async t => (await piSession(t, role('spec'), { review })) as { opinion: Outcome },
+  async triage(t) {
+    offlineProvider(t, () => ({ text: 'No verdict.' }));
+    const directory = await mkdtemp(join(tmpdir(), 'harness-contract-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const profile = offlineProfile(join(directory, 'profile'));
+    await mkdir(join(profile.directory, 'sessions'), { recursive: true, mode: 0o700 });
+    const host = { requestClone: async () => assert.fail('no clone'), conclude: async () => assert.fail('no verdict') };
+    const shell = attemptShell(directory);
+    return piSessions.triagerSession({ profile, prompt: 'Triage the Ticket.', shell, host, signal: new AbortController().signal });
+  },
+});
+
+sessions('claude-code', {
+  build: async t => (await buildInProcess(t, [{ text: 'Done.' }])).result,
+  review: async t => (await reviewInProcess(t, [{ text: '' }], { review })).result,
+  triage: async t => (await triageInProcess(t, [{ text: 'No verdict.' }])).completion,
 });

@@ -10,6 +10,7 @@ import { agentProfileDirectory, mcpSourcesSchema, profileSessionsDirectory } fro
 import { activeMcpSources, type McpRegistration } from './mcp-selection.js';
 import type { TriagerHost } from './triager-tools.js';
 import type { ClaudeCodeProfile, ReviewerProfile } from './worker-start.js';
+import { triagerSession } from './harness/sessions.js';
 
 export type { McpRegistration } from './mcp-selection.js';
 export type { TriagerHost } from './triager-tools.js';
@@ -187,12 +188,16 @@ export async function runTriagerAgent(
     try {
       const profile = bootstrap.profile as unknown as ReviewerProfile | ClaudeCodeProfile;
       const shell = await options.shell(bootstrap.attempt, bootstrap.factoryRoot);
-      const session = { prompt: bootstrap.prompt, shell, host: hostOf(ask), signal, mcp: bootstrap.mcp };
       // The session of the profile's Harness; the Claude Code one never loads the Pi SDK.
-      completion =
-        profile.harness === 'claude-code'
-          ? await (await import('./claude-code-triager-session.js')).runClaudeCodeTriagerSession({ ...session, profile })
-          : await (await import('./triager-session.js')).runTriagerSession({ ...session, profile, factoryRoot: bootstrap.factoryRoot });
+      completion = await triagerSession({
+        prompt: bootstrap.prompt,
+        shell,
+        host: hostOf(ask),
+        signal,
+        mcp: bootstrap.mcp,
+        profile,
+        factoryRoot: bootstrap.factoryRoot,
+      });
     } catch (error) {
       // Allowlisted codes only: never an exception text, provider output or a path.
       // A refusal thrown as a bare `{ code }` (the credential store's) names itself too, instead of ending as the generic failure.

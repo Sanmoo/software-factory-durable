@@ -58,6 +58,31 @@ export function offlineProvider(t: TestContext, turn: (body: string, request: nu
   return { requests: () => requests };
 }
 
+/** The offline API-key profile of a Pi session, in its profile directory. */
+export const offlineProfile = (directory: string) => ({
+  id: piProfileId,
+  directory,
+  systemPrompt: 'Private offline worker fixture.',
+  providerId: 'offline-fixture',
+  modelId: 'reader',
+  apiKey: 'synthetic-key',
+  provider: {
+    api: 'openai-completions' as const,
+    baseUrl: 'https://offline.invalid',
+    models: [
+      {
+        id: 'reader',
+        name: 'Reader',
+        reasoning: false,
+        input: ['text'] as 'text'[],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 100000,
+        maxTokens: 1000,
+      },
+    ],
+  },
+});
+
 /**
  * A Builder or reviewer session by import over the real owner transport and the worker's own Records under `worker-records` (or
  * `recordsRoot`: the owner's, as in production), with the offline API-key profile the forked worker tests use.
@@ -73,29 +98,7 @@ export async function offlineSession(
   for (const path of [directory, join(directory, 'sessions'), recordsRoot]) await mkdir(path, { mode: 0o700, recursive: true });
   const records = await createRecords({ root: recordsRoot });
   for (const secret of [...knownSecrets, 'synthetic-key']) records.registerSecret(secret);
-  const profile = {
-    id: piProfileId,
-    directory,
-    systemPrompt: 'Private offline worker fixture.',
-    providerId: 'offline-fixture',
-    modelId: 'reader',
-    apiKey: 'synthetic-key',
-    provider: {
-      api: 'openai-completions' as const,
-      baseUrl: 'https://offline.invalid',
-      models: [
-        {
-          id: 'reader',
-          name: 'Reader',
-          reasoning: false,
-          input: ['text'] as 'text'[],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 100000,
-          maxTokens: 1000,
-        },
-      ],
-    },
-  };
+  const profile = offlineProfile(directory);
   const worker = createWorkerSession({
     ...options,
     profile,

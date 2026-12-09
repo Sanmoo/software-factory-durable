@@ -6,6 +6,7 @@ import { connect, protocolVersion } from '../protocol/index.js';
 import { createRecords } from '../records/index.js';
 import type { ReadResult, ToolContext, ToolProjection } from '../sandbox/index.js';
 import { startWorker } from './worker-start.js';
+import { workerSession } from './harness/sessions.js';
 import { createQuestionSender, createSecretPublisher, deliverSchema, profileSessionsDirectory, workerBootstrapSchema } from '../platform/host/index.js';
 import { containsSecret } from './secret-scan.js';
 import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -144,20 +145,6 @@ async function toolProjection(endpoint: string, context: ToolContext, signal: Ab
   };
 }
 
-type PiSessionOptions = Parameters<(typeof import('./worker-session.js'))['executeSession']>[0];
-/** Runs the session of the profile's Harness, loaded only once the start receipt is synchronized. */
-async function executeHarnessSession(
-  profile: z.infer<typeof workerBootstrapSchema>['profile'],
-  options: Omit<PiSessionOptions, 'profile' | 'oauth'> & { oauth: NonNullable<PiSessionOptions['oauth']> },
-  invocation: Parameters<typeof startWorker>[2],
-  receipt: Awaited<ReturnType<typeof startWorker>>,
-) {
-  if (profile.harness !== 'claude-code') return (await import('./worker-session.js')).executeSession({ ...options, profile }, invocation, receipt);
-  const { records, sandbox, oauth, questions, onHandoff, bootSwap } = options;
-  const session = { profile, records, sandbox, oauth, ...(questions && { questions }), ...(onHandoff && { onHandoff }), ...(bootSwap && { bootSwap }) };
-  return (await import('./claude-code-session.js')).executeSession(session, invocation, receipt);
-}
-
 /** Private bounded bootstrap, received only over the fixed entrypoint's inherited
  * IPC. No callbacks, SDK objects, environment bag or arbitrary executable input. */
 export async function run(input: unknown, parentSignal: AbortSignal, ipc?: WorkerIpc) {
@@ -280,9 +267,10 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
         },
       };
       const questions = bootstrap.context.role === 'builder' ? createQuestionSender(process, bootstrap.context, signal) : undefined;
-      return await executeHarnessSession(
-        bootstrap.profile,
+      // The module runs the session of the profile's Harness, loaded only once the start receipt is synchronized.
+      return await workerSession(
         {
+          profile: bootstrap.profile,
           records,
           sandbox: tools.sandbox,
           ...(questions ? { questions: { send: question => questions.ask(question), containsSecret: text => containsSecret(text, secrets) } } : {}),
