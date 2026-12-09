@@ -55,7 +55,7 @@ test('a Stacked Work whose delivered Base was merged, with its pull request now 
   });
 });
 
-test('no candidate without a delivered Base with a merge commit, a stack, an open pull request on the trunk or a new head', () => {
+test('no candidate without a delivered Base with a merge commit, a stack or an open pull request on the trunk', () => {
   for (const [label, work, bases, observedPull] of [
     ['Base not delivered', stacked, [{ ...base, result: 'open' }], pull],
     ['merge commit unknown', stacked, [{ ...base, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } }], pull],
@@ -63,7 +63,6 @@ test('no candidate without a delivered Base with a merge commit, a stack, an ope
     ['already on the trunk', { ...stacked, publication: { ...stacked.publication, base: 'main' } }, [base], pull],
     ['another base than the Base branch', { ...stacked, publication: { ...stacked.publication, base: 'factory/9-z' } }, [base], pull],
     ['retargeted elsewhere', stacked, [base], { ...pull, baseRef: 'release' }],
-    ['same head', stacked, [base], { ...pull, headSha: oldHead }],
     ['merged', stacked, [base], { ...pull, merged: true }],
     ['Work not open', { ...stacked, result: 'cancelled' }, [base], pull],
     ['pull request closed', stacked, [base], { ...pull, state: 'closed' }],
@@ -96,6 +95,24 @@ test('a missing signal is a reason, so the change stays what it is today', () =>
     [{ kind: 'unavailable', code: 'GITHUB_QUERY_FAILED' }, ['BASE_MERGE_NOT_READ:GITHUB_QUERY_FAILED']],
   ] as const)
     assert.deepEqual(baseMergeReasons(adoption, facts), reasons);
+});
+
+test('GitHub only retargeting the pull request, at the same head, is a candidate told by its events alone: no force push, nothing compared', () => {
+  const retargeted = baseMergeCandidate(stacked, [base], { ...pull, headSha: oldHead })!;
+  assert.deepEqual(
+    [retargeted.from, retargeted.to],
+    [
+      { branch: 'factory/1-a', head: oldHead },
+      { branch: 'main', head: oldHead },
+    ],
+  );
+  const unknown = { state: 'unknown' as const, code: 'FILE_PATCH_ABSENT' };
+  for (const [events, reasons] of [
+    [['automatic_base_change_succeeded'], []],
+    [['automatic_base_change_succeeded', 'base_ref_changed'], ['BASE_CHANGED_BY_PERSON']],
+    [['base_ref_changed'], ['AUTOMATIC_BASE_CHANGE_ABSENT']],
+  ] as const)
+    assert.deepEqual(baseMergeReasons(retargeted, observed({ events, before: unknown, after: unknown })), reasons, events.join(','));
 });
 
 // The delivery of the Base before the Stacked Work's own pull request exists: the Work leaves the stack and is rebased onto the trunk.
@@ -188,7 +205,7 @@ test('no Repair onto the trunk with an own pull request, nothing verified, an at
   const publication = unpublished.publication;
   for (const [label, work, bases] of [
     ['Base still open', unpublished, [{ ...deliveredBase, result: 'open' }]],
-    ['own pull request', { ...unpublished, publication: { ...publication, pullRequest: { number: 8 } } }, [deliveredBase]],
+    ['own pull request', { ...unpublished, publication: { ...publication, pullRequest: { headSha: 'd'.repeat(40) } } }, [deliveredBase]],
     ['nothing verified', { ...unpublished, publication: { ...publication, verified: null } }, [deliveredBase]],
     ['no publication', { ...unpublished, publication: null }, [deliveredBase]],
     ['published over the trunk', { ...unpublished, publication: { ...publication, base: 'main' } }, [deliveredBase]],

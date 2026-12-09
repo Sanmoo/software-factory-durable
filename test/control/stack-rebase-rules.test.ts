@@ -205,7 +205,7 @@ test("the Repair onto the trunk replays only the Work's own commits onto the Bas
   assert.match(section, /git -C \/w rebase --onto 4{40} 5{40}/);
   assert.match(section, /never rely on git skipping/);
   assert.doesNotMatch(section, /MERGE the base/);
-  assert.match(section, /observed these EFFECTIVE impediments on your Work, whose pull request does not exist yet:/);
+  assert.match(section, /observed these EFFECTIVE impediments on your Work:/);
   const untipped = repairSection({ correctionId: 'c', base: 'main', branch: 'factory/2-b', checkout: '/w', reasons: [{ ...merged, baseTip: null }] }).join(
     '\n',
   );
@@ -215,7 +215,7 @@ test("the Repair onto the trunk replays only the Work's own commits onto the Bas
     'merge',
     'never a replay without the base it sits on',
   );
-  assert.match(section, /1\. BASE_MERGED \(main\): the Base your Work was stacked over was merged into the trunk before your pull request existed/);
+  assert.match(section, /1\. BASE_MERGED \(main\): the Base your Work was stacked over was merged into the trunk without your branch being rebased onto it/);
 });
 
 test('a Repair onto the trunk after the delivery of the Base is free, and says so', () => {

@@ -790,6 +790,15 @@ registrada, e mostrada no Painel, passa a ser esse Trabalho logo abaixo. Um reba
 Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o rebaseia. A fábrica adota esse
 novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
 o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.
+Quando um conflito com o tronco impede o rebase, o GitHub só troca a base do PR para o tronco e o head não muda. Com a Base
+entregue, o `merge_commit_sha` informado pelo GitHub, o PR aberto com base no tronco, `automatic_base_change_succeeded` sem
+`base_ref_changed` depois dele e o head igual ao registrado, o Trabalho sai da pilha: a publicação passa a apontar para o
+tronco (`CHECKS_BASE_NOT_WORK_BASE` deixa de valer) e a fábrica abre o Reparo `BASE_MERGED` descrito abaixo, com
+`git rebase --onto <commit de merge da Base> <head da Base no merge>`. O Builder resolve o conflito e a publicação atualiza
+o mesmo PR, que termina sem conflito contra o tronco, sem intervenção do operador. Um `REPAIR_EVENT_ALREADY_TREATED` de um
+conflito antigo contra a branch da Base não segura esse Reparo, porque o alvo mudou. Sem `merge_commit_sha`, a fábrica
+espera a próxima leitura; com `base_ref_changed` depois do evento automático, a mudança segue tratada como de uma pessoa.
+Os Trabalhos acima seguem pelo Reparo de atualização sobre o head da Base, descrito mais abaixo, quando este volta a ficar Pronto.
 Depois do merge da Base, o Trabalho empilhado não espera o Done dela, com ou sem PR: a entrega da Base o libera sem
 satisfazer a Dependência ([ADR 0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md)).
 Ela continua pendente em `status` e no Painel, com o próximo passo de mover o Ticket para Done, mas não segura mais os

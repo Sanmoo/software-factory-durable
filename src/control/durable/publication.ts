@@ -47,7 +47,7 @@ import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
-import type { BaseMergeAdoption } from '../rules/base-merge.js';
+import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -293,7 +293,7 @@ export async function recordStackStop(
 /** The verified content moves to the adopted head; the head the Reviewers verified is kept. */
 function moveVerified(publication: PublicationView, adoption: BaseMergeAdoption) {
   const verified = publication.verified;
-  if (verified?.head === adoption.from.head)
+  if (verified?.head === adoption.from.head && !retargetedOnly(adoption))
     publication.verified = { ...verified, head: adoption.to.head, basisHead: verified.basisHead ?? adoption.from.head };
 }
 /** A base change the discovery recorded is lifted: the next discovery re-reads with the trunk as the base. */
@@ -306,7 +306,8 @@ function liftBaseChange(work: WorkRecord, publication: PublicationView) {
 
 /**
  * GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's branch and head, while that pull
- * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round).
+ * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round). Only
+ * retargeted, the pull request keeps its head on the trunk, and the Repair onto the trunk follows.
  */
 export async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption): Promise<'adopted' | 'stale'> {
   return onWork(session, work_id, work => {

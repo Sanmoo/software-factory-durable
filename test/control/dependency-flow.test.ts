@@ -528,7 +528,7 @@ test("a Stacked Work's published pull request joins its Base's in a native stack
 
 const mergeCommit = '4'.repeat(40);
 /** The human merge of the Work's own pull request at `commit`, as the delivery desk records it: the Work Delivered. */
-function deliver(work: WorkRecord, commit: string) {
+function deliver(work: WorkRecord, commit: string | null) {
   work.result = 'delivered';
   const own = work.publication!.pullRequest!;
   const merge = {
@@ -569,21 +569,41 @@ async function mergedBase(
     baseDone?: boolean;
     /** What else changes on GitHub with the merge, before the controller sees it. */
     meanwhile?: (remote: Remote) => void;
+    /** #8's head after the merge (default `rebasedHead`); its own head when GitHub could not rebase it. */
+    head?: string;
+    /** The head of each Work's pull request by Ticket number, and the commit graph, before the merge. */
+    heads?: Record<number, string>;
+    graph?: Remote['graph'];
+    top?: 'published';
+    configured?: { correctionLimit?: number };
+    /** The merge commit GitHub reports for #1 (default `mergeCommit`). */
+    merged?: string | null;
+    /** What #2's record holds when the merge happens. */
+    stacked?: (work: WorkRecord) => void;
   } = {},
 ) {
   let shared: Remote | undefined;
-  const { h, ids } = await publishedPair(t, { execution: remote => ((shared = remote), executionDoubles(remote, []).ports) });
+  const { h, ids } = await publishedPair(t, {
+    ...(rebased.heads ? { heads: rebased.heads } : {}),
+    ...(rebased.top ? { top: rebased.top } : {}),
+    ...(rebased.configured ? { configured: rebased.configured } : {}),
+    execution: remote => ((shared = remote), rebased.graph && (remote.graph = rebased.graph), executionDoubles(remote, []).ports),
+  });
   const remote = shared!;
   for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
   await h.stop();
   const opened = await openStore(h.storagePath);
-  await opened.session.commit(async tx => deliver((await tx.doc(works, ids[1]!, null)).work!, mergeCommit), BACKGROUND_CONTEXT);
+  await opened.session.commit(async tx => {
+    deliver((await tx.doc(works, ids[1]!, null)).work!, rebased.merged === undefined ? mergeCommit : rebased.merged);
+    rebased.stacked?.((await tx.doc(works, ids[2]!, null)).work!);
+  }, BACKGROUND_CONTEXT);
   await opened.close();
   // The merge closes the Base's Ticket as completed (Done), as GitHub does for a pull request that closes it; on Jira it may stay not Done.
   if (rebased.baseDone !== false) Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
   const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
-  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
-  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: rebasedHead };
+  const head = rebased.head ?? rebasedHead;
+  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: head, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
+  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: head };
   remote.baseMerges = { 8: facts };
   rebased.meanwhile?.(remote);
   await (await h.start()).time.sleeping();
@@ -1121,6 +1141,130 @@ test('in a stack of three, only the Work right above the changed Base is rebased
   const works = await h.byNumber();
   assert.equal((await correctionOf(h, works[2]!.work_id))?.reasons?.[0]?.code, 'BASE_UPDATE_REQUIRED');
   assert.equal(await correctionOf(h, works[3]!.work_id), null, '#2 has its own Repair under way: #3 is not rebased onto a head about to change');
+});
+
+/** #2's own head, over #1's head ('d'): the stacked pull request already contains its Base. */
+const stackedGraph = { [divergedHead]: ['d'.repeat(40)] };
+/**
+ * GitHub's retarget of #8 to the trunk after #1's merge, without its rebase (a conflict with the trunk): no force push, the head kept.
+ */
+const retargetOnly = {
+  events: ['automatic_base_change_succeeded'],
+  before: samePatch('d'.repeat(40), divergedHead, 'd'.repeat(40)),
+  after: { ...samePatch(mergeCommit, divergedHead, 'd'.repeat(40)), behindBy: 1 },
+};
+/** #1 merged at `mergeCommit` and #8 retargeted to the trunk by GitHub without a rebase, still at #2's head and conflicting there. */
+const retargetedWithoutRebase = (
+  t: { after(fn: () => Promise<void>): void },
+  facts: Parameters<typeof mergedBase>[1] = retargetOnly,
+  options: Parameters<typeof mergedBase>[2] = {},
+) =>
+  mergedBase(t, facts, {
+    mergeable: false,
+    head: divergedHead,
+    heads: { 2: divergedHead },
+    graph: stackedGraph,
+    configured: { correctionLimit: 0 },
+    ...options,
+  });
+
+test("after its Base's merge without GitHub's rebase, the Stacked Work leaves the stack and a free Repair rebases its own commits onto the merge commit", async t => {
+  const { h } = await retargetedWithoutRebase(t);
+  const stacked = (await h.byNumber())[2]!;
+  const work = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.headSha], ['main', divergedHead], 'the pull request follows on the trunk');
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.upstream]),
+    [['BASE_MERGED', 'main', divergedHead, mergeCommit, 'd'.repeat(40)]],
+    "only the Work's own commits, over the Base's merged head, onto the merge commit",
+  );
+  const repair = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].at(-1)!;
+  assert.deepEqual(
+    [repair.request.base, repair.request.repair?.reasons.map(item => item.code), repair.charge?.counter, repair.charge?.correctionId],
+    ['main', ['BASE_MERGED'], null, work.correction?.correctionId],
+    'dispatched over the trunk, free',
+  );
+  assert.equal(work.budget?.corrections.consumed, 0);
+  assert.deepEqual(
+    work.history.flatMap(item => (item.event === 'stack-left' ? [item.detail] : [])),
+    ['factory/1-a->main'],
+  );
+  const codes = stacked.impediments.map(item => item.code);
+  for (const code of ['REPAIR_EVENT_ALREADY_TREATED', 'CORRECTION_LIMIT_REACHED', 'BASE_TARGET_CHANGED']) assert.ok(!codes.includes(code), code);
+  assert.ok(!(work.checks?.latest.reasons ?? []).some(item => item.code === 'BASE_NOT_WORK_BASE'), 'its pull request is on its base');
+});
+
+test('a Stacked Work held by an earlier conflict Repair against its Base is released by the Repair onto the trunk, whose target changed', async t => {
+  const at = new Date().toISOString();
+  const conflict = { code: 'MERGE_CONFLICT' as const, subject: 'factory/1-a', headSha: divergedHead, baseTip: 'd'.repeat(40), observedAt: at, evidence: [] };
+  const { h } = await retargetedWithoutRebase(t, retargetOnly, {
+    stacked: work => {
+      const closed = { correctionId: 'c-old', sequence: 1, openedAt: at, closedAt: at, charged: true, outcome: 'published' as const, head: divergedHead };
+      work.corrections = [{ ...closed, reasons: [conflict], basisExecutionId: work.publication!.basisExecutionId }];
+      work.impediments = [repeatedImpediment([conflict], ['c-old'], at)];
+    },
+  });
+  const stacked = (await h.byNumber())[2]!;
+  const work = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => item.code),
+    ['BASE_MERGED'],
+  );
+  assert.ok(!stacked.impediments.some(item => item.code === 'REPAIR_EVENT_ALREADY_TREATED'), 'the old conflict against the Base holds it no longer');
+});
+
+test('in a stack of three, the Work above waits for the Repair onto the trunk below it, then follows by the base update Repair onto its new head', async t => {
+  const { h, ids, remote } = await retargetedWithoutRebase(t, retargetOnly, {
+    top: 'published',
+    heads: { 2: divergedHead, 3: topHead },
+    graph: { ...stackedGraph, [topHead]: [divergedHead] },
+  });
+  assert.equal((await correctionOf(h, ids[2]!))?.reasons?.[0]?.code, 'BASE_MERGED');
+  assert.equal(await correctionOf(h, ids[3]!), null, '#2 has its Repair under way: #3 is not rebased onto a head about to change');
+  // #2's Repair publishes its rebased head on the trunk, and #2 is ready for human review again there.
+  const repairedHead = '9'.repeat(40);
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[2]!, work => {
+    const repaired = readyPublication(work.work_id, { headSha: repairedHead });
+    Object.assign(work, {
+      previousExecutions: [...work.previousExecutions, work.execution],
+      execution: basisExecution('repaired', repairedHead),
+      publication: { ...repaired, basisExecutionId: 'repaired', verified: { ...repaired.verified!, executionId: 'repaired' } },
+    });
+    Object.assign(work.publication!, { branch: 'factory/2-b', base: 'main' });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9008, nodeId: 'PR_node8', number: 8, headRef: 'factory/2-b', base: 'main' });
+    Object.assign(work, { branch: 'factory/2-b', correction: null, questions: [] });
+    work.execution!.request.base = 'main';
+  });
+  await opened.close();
+  const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
+  observed.pullRequest = { ...observed.pullRequest, headSha: repairedHead, mergeable: true };
+  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, headSha: repairedHead };
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 8 && !(await correctionOf(h, ids[3]!)); round++) await h.cycle();
+  assert.deepEqual(
+    (await correctionOf(h, ids[3]!))?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip]),
+    [['BASE_UPDATE_REQUIRED', 'factory/2-b', topHead, repairedHead]],
+    '#3 follows by the existing cascade',
+  );
+});
+
+test("without the merge commit GitHub reports, or with a person's base change after GitHub's, the retarget is not adopted: nothing is repaired", async t => {
+  const cases: [string, typeof retargetOnly, string | null][] = [
+    ['merge commit not reported yet', retargetOnly, null],
+    ['a person changed the base after GitHub', { ...retargetOnly, events: ['automatic_base_change_succeeded', 'base_ref_changed'] }, mergeCommit],
+  ];
+  for (const [label, facts, merged] of cases) {
+    const { h } = await retargetedWithoutRebase(t, facts, { merged });
+    const stacked = (await h.byNumber())[2]!;
+    const work = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+    assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.headSha], ['factory/1-a', divergedHead], label);
+    assert.ok(!work.history.some(item => item.event === 'publication-base-merge-adopted'), label);
+    assert.ok(!(work.correction?.reasons ?? []).some(item => item.code === 'BASE_MERGED'), `${label}: no Repair onto the trunk`);
+    assert.notEqual(stacked.readiness?.internal, 'ready', label);
+    await h.stop();
+  }
 });
 
 test('siblings over the same ready Dependency both start stacked over it, in parallel', async t => {
@@ -1671,4 +1815,109 @@ test('the same failed activation with another ref changed meanwhile stays blocke
   assert.ok(work.impediments.some(item => item.code === 'PUBLICATION_BLOCKED'));
   assert.equal(executions.length, 1, 'no Repair');
   assert.ok(!work.history.some(item => item.event === 'publication-base-delivered'));
+});
+
+/** #2's own pull request #11 as the checks read observes it: on `base`, at `head`. */
+function observeOwn(remote: Remote, branch: string, base: string, head: string, mergeable: boolean | null = true) {
+  const observed = observedPull({ headSha: head, recheckHead: head, mergeable });
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    pullRequestId: 9011,
+    nodeId: 'PR_node4',
+    number: 11,
+    url: 'https://github.com/acme/project/pull/11',
+    headRef: branch,
+    baseRef: base,
+  };
+  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: base };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  (remote.pullRequests ??= {})[11] = observed;
+}
+/**
+ * #1 published with pull request #7 on the trunk; #2 stacks over it, implements `ownHead` with `reviewedPatch` and opens #11 over #1's
+ * branch. Then the developer merges #7 and GitHub retargets #11 to the trunk without rebasing it (a conflict with the trunk): the same head,
+ * `automatic_base_change_succeeded` only. The Repair's Builder rebases onto the trunk with `patchId` and its publication updates #11 there,
+ * now without conflict. Cycles until that Repair's correction is closed.
+ */
+async function retargetedThenRepaired(t: { after(fn: () => Promise<void>): void }, patchId: string) {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
+    pullRequests: { 7: { ...observedPull(), pullRequest: { ...observedPull().pullRequest, headRef: 'factory/1-a' } } },
+    refs: { 'factory/1-a': reviewedOn },
+    ownMerges: { mergedAt: {} },
+  };
+  const opened = (target: Remote, activation: Activation) => {
+    publishOver(target, activation);
+    const { branch } = facts(activation.prompt);
+    observeOwn(target, branch, 'factory/1-a', ownHead);
+  };
+  const updated = (target: Remote, activation: Activation) => {
+    const { branch, head } = facts(activation.prompt);
+    target.refs![branch] = head;
+    target.pulls[2]![0]!.headSha = head;
+    observeOwn(target, branch, 'main', head);
+  };
+  const doubles = executionDoubles(remote, [
+    { kind: 'implement', head: ownHead, patchId: reviewedPatch, pushes: true },
+    { kind: 'publish', publish: opened, end: 'success' },
+    { kind: 'implement', head: trunkHead, patchId },
+    { kind: 'publish', publish: updated, end: 'success' },
+  ]);
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 0 }, doubles.ports, app);
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const store = await openStore(h.storagePath);
+  await seedReady(store.session, ids[1]!, work => {
+    Object.assign(work.publication!, { branch: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { headRef: 'factory/1-a' });
+    work.branch = 'factory/1-a';
+  });
+  await store.close();
+  await (await h.start()).time.sleeping();
+  const show = async () => ((await h.control().inspect({ kind: 'show', work_id: ids[2]! })) as Extract<ShowView, { kind: 'work' }>).work;
+  for (let round = 0; round < 20 && (await show()).publication?.state !== 'published'; round++) await h.cycle();
+  assert.deepEqual([(await show()).publication?.state, (await show()).publication?.base], ['published', 'factory/1-a'], "#11 opened over #1's branch");
+  assert.deepEqual(mergePullRequest(remote, 7, 'merge-async'), { status: 200 });
+  remote.main = mergeCommit;
+  delete remote.refs!['factory/1-a'];
+  Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
+  remote.pulls[2]![0]!.baseRef = 'main';
+  observeOwn(remote, remote.pulls[2]![0]!.headRef, 'main', ownHead, false);
+  remote.baseMerges = { 11: retargetOnly };
+  for (let round = 0; round < 30 && !((await show()).corrections ?? []).length; round++) await h.cycle();
+  const work = await show();
+  return {
+    h,
+    remote,
+    work,
+    executions: [...work.previousExecutions, ...(work.execution ? [work.execution] : [])],
+    reviewers: doubles.calls.filter(call => call.kind === 'activate-spec').length,
+  };
+}
+
+test("after its Base's merge without GitHub's rebase, the free Repair onto the trunk ends in its pull request without conflict, reviewed again only for a changed patch", async t => {
+  for (const [label, patchId, reviewers] of [
+    ['the same patch', reviewedPatch, 1],
+    ['a patch changed by the conflict', '0'.repeat(40), 2],
+  ] as const) {
+    const { h, remote, work, executions, reviewers: rounds } = await retargetedThenRepaired(t, patchId);
+    const repair = executions.at(-1)!;
+    assert.deepEqual(
+      [repair.request.base, repair.request.repair?.reasons.map(item => [item.code, item.baseTip, item.upstream]), repair.charge?.counter],
+      ['main', [['BASE_MERGED', '6'.repeat(40), 'd'.repeat(40)]], null],
+      `${label}: the Repair onto the merge commit, free`,
+    );
+    assert.deepEqual([work.corrections?.map(item => item.outcome), work.budget?.corrections.consumed], [['published'], 0], label);
+    assert.equal(rounds, reviewers, label);
+    assert.deepEqual(
+      remote.pulls[2]!.map(item => [item.number, item.headSha]),
+      [[11, trunkHead]],
+      `${label}: the same pull request, at the rebased head`,
+    );
+    assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.headSha, work.questions, work.impediments], ['main', trunkHead, [], []], label);
+    assert.equal(work.checks?.latest.conflict, 'none', `${label}: no conflict left`);
+    await h.stop();
+  }
 });

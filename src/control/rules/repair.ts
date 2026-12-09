@@ -268,7 +268,7 @@ const stackMoves: readonly RepairReason['code'][] = ['BASE_UPDATE_REQUIRED', 'BA
 /** A correction that only moves a Stacked Work onto its new base: required for the merge, so never charged to the budget. */
 export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => stackMoves.includes(item.code));
-/** A correction that only rebases onto the trunk a Work whose Base was delivered before its own pull request existed: none to read. */
+/** A correction that only rebases onto the trunk a Work whose Base was delivered: decided from the Works' records, no pull request to read. */
 export const ontoTrunkOnly = (reasons: readonly RepairReason[] | undefined) => Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_MERGED');
 /**
  * Whether a Repair may resume from the Work's publication: its own published pull request, or, for a Repair onto the trunk, its verified
@@ -300,7 +300,7 @@ const available = (counter: BudgetCounter) => Math.max(0, counter.limit + counte
 export function correctionNextStep(reasons: readonly RepairReason[], counter: BudgetCounter | null | undefined): string {
   if (freeCorrection(reasons) && mergedBase(reasons))
     return (
-      'Its Base was delivered before its pull request existed: a correction rebases this Work onto the trunk, where its pull request is then opened; ' +
+      'Its Base was delivered: a correction rebases this Work onto the trunk, where its pull request is then opened, or updated when GitHub could not rebase it; ' +
       'it is not charged to the corrections budget and never bypasses, approves or merges.'
     );
   if (freeCorrection(reasons))
@@ -328,7 +328,7 @@ const describe: Record<RepairReason['code'], string> = {
   REQUIRED_CHECK_FAILED: 'a check GitHub REQUIRES for merging failed on your current head',
   STRICT_UPDATE_REQUIRED: 'a strict required-checks rule requires your branch to be up to date with the current base',
   BASE_UPDATE_REQUIRED: 'the Base below your pull request in the stack is ready for human review at a head that is not an ancestor of yours',
-  BASE_MERGED: 'the Base your Work was stacked over was merged into the trunk before your pull request existed, and its branch may be gone',
+  BASE_MERGED: 'the Base your Work was stacked over was merged into the trunk without your branch being rebased onto it, and its branch may be gone',
   HUMAN_CHANGES_REQUESTED: 'a developer submitted a review requesting changes (detailed below)',
   EXPLICIT_REPAIR: 'a person explicitly requested this repair (detailed below)',
 };
@@ -422,7 +422,7 @@ export function repairSection(input: RepairSectionInput): string[] {
     .slice(0, 12)
     .join('\n');
   const human = input.reasons.some(isHumanReason);
-  const where = mergedBase(input.reasons) ? 'on your Work, whose pull request does not exist yet' : 'on your own pull request';
+  const where = mergedBase(input.reasons) ? 'on your Work' : 'on your own pull request';
   return [
     '',
     `Factory repair (correction ${input.correctionId}): the Factory ${human ? 'recorded these reasons (effective impediments and/or human requests)' : 'observed these EFFECTIVE impediments'} ${where}:`,
