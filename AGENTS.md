@@ -41,7 +41,6 @@ Antes de preparar ou executar provas com modelos ou infraestrutura, ler os [guar
 ## Contexto de planejamento
 
 Para decisões de produto e desenho do MVP, consultar `.scratch/software-factory/map.md` e os documentos que ele referencia.
-A visão de futuro e a ordem dos temas de produto estão em [docs/roadmap.md](docs/roadmap.md).
 Ao interpretar registros migrados, ler `docs/migrations/software-factory-from-pkm.md`: commits e caminhos antigos pertencem ao PKM de origem.
 
 ## Testes
