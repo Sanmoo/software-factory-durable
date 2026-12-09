@@ -163,14 +163,7 @@ import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } f
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
 import { channelWorkspaceNote, gateCorrectionPush, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
-import {
-  humanTips,
-  preservationGate as gateOf,
-  preservedHeads,
-  type GateCorrected,
-  type GateCorrection,
-  type GateOriginRead,
-} from '../rules/preservation-gate.js';
+import { humanTips, preservationGate, preservedHeads, type GateCorrected, type GateCorrection, type GateOriginRead } from '../rules/preservation-gate.js';
 import { substituteEffects, substitutePackage, substituteVersions, type SubstituteBoot } from '../rules/substitute.js';
 import { bootConsumption } from '../rules/inspection.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
@@ -2449,7 +2442,7 @@ export function createDispatcher(deps: {
      * The preservation gate of this Execution (`preservation-gate.ts`), over the guest's workspace as the sandbox's fixed program observes
      * it and Control's own reads of `origin`. Its waits are this Execution's: an interruption ends them.
      */
-    const preservation = gateOf({
+    const preservation = preservationGate({
       branch: execution.request.branch,
       base: execution.request.base,
       remote: publicationRemote(work.repository.repository),
@@ -2725,7 +2718,7 @@ export function createDispatcher(deps: {
      * The preservation gate before this Execution returns control with its boot about to end (`preservation-gate.ts`). The same function
      * serves the planned swap and the substitute session. A `lost` gate is the caller's to end as a loss (`endAsLoss`).
      */
-    const preservationGate = async (
+    const gateBeforeReturn = async (
       occasion: PreservationOccasion,
       /** Final review, should-fix 6 (V2-07): the session that returned control; a refusal is returned to IT. Updated to the session as each correction left it. */
       returned: { session: SessionRef | null } = { session: null },
@@ -3484,7 +3477,7 @@ export function createDispatcher(deps: {
           }
         }
         const swapping = { session: continued };
-        const gate = await preservationGate('planned-swap', swapping);
+        const gate = await gateBeforeReturn('planned-swap', swapping);
         continued = swapping.session;
         // V2-13 with Operator decision 7: the gate did not accept, so the loss path applies at once (the boot is ended as a loss, the loss
         // is recorded on the Work and a substitute session resumes from the last push through the queue).
@@ -3833,7 +3826,7 @@ export function createDispatcher(deps: {
             await recordContentLost(session, work.work_id, executionId, request.questionId);
           }
           // v2 ticket 07 (V2-05): the Question is recorded; before the boot ends for the wait, the workspace must be on `origin`.
-          const gated = await preservationGate(substitute ? 'substitute-end' : 'question', returned);
+          const gated = await gateBeforeReturn(substitute ? 'substitute-end' : 'question', returned);
           // Decision 7: the Question stays recorded and pending; the unpublished work is lost and the substitute waits for the answer.
           if (gated === 'lost') await endAsLoss(gateRefusedCode);
           if (gated !== 'accepted') return;
@@ -3883,7 +3876,7 @@ export function createDispatcher(deps: {
           }
           // v2 ticket 07 (V2-05): a completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
           if (completed.status === 'success') {
-            const gated = await preservationGate(substitute ? 'substitute-end' : 'ci-wait', returned);
+            const gated = await gateBeforeReturn(substitute ? 'substitute-end' : 'ci-wait', returned);
             if (gated === 'lost') await endAsLoss(gateRefusedCode);
             if (gated !== 'accepted') return;
           }
