@@ -3,9 +3,10 @@ import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePor
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { readConfiguration } from '../configuration.js';
+import { readConfiguration, type DefinitionReport } from '../configuration.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
+import type { Control } from '../../control/index.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 
 const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID', string> = {
@@ -67,6 +68,42 @@ async function composePorts(
   };
 }
 
+/** What the Operator reads of a tip that was not applied while the applied copy runs (without a copy, the refusal of the start says it). */
+function reportDefinitionTip(report: DefinitionReport | undefined) {
+  const tip = report?.tip;
+  if (!report || !tip || report.commit === null) return;
+  const branch = `${report.repository}@${report.branch}`;
+  console.error(
+    JSON.stringify(
+      'unread' in tip
+        ? {
+            code: 'FACTORY_DEFINITION_BRANCH_UNREAD',
+            reason: tip.unread,
+            applied: report.commit,
+            message: `${branch} was not read; the controller starts from the applied copy ${report.commit}.`,
+          }
+        : {
+            code: 'FACTORY_DEFINITION_TIP_REFUSED',
+            commit: tip.commit,
+            errors: tip.errors,
+            applied: report.commit,
+            message: `The tip ${tip.commit} of ${branch} is invalid; the controller keeps the applied copy ${report.commit}.`,
+          },
+    ),
+  );
+}
+/** The Control the socket serves: its `status` also names the Factory definition the controller runs, when it comes from a repository. */
+const withDefinition = (control: Control, report: DefinitionReport | undefined): Control =>
+  report
+    ? {
+        ...control,
+        inspect: async query => {
+          const view = await control.inspect(query);
+          return query.kind === 'status' ? { ...view, definition: report } : view;
+        },
+      }
+    : control;
+
 async function own(root: string): Promise<number> {
   process.umask(0o077);
   const paths = await controllerPaths(root);
@@ -107,7 +144,12 @@ async function own(root: string): Promise<number> {
     );
     return 2;
   }
-  const validated = await readConfiguration(paths.root);
+  // Loaded once the start is allowed: the Factory definition of a repository is read at the tip of its branch, through GitHub.
+  const { createGitHubAccess } = await import('../../platform/github/index.js');
+  const { readDefinitionTip } = await import('./definition-tip.js');
+  const validated = await readConfiguration(paths.root, {
+    definitionTip: (app, source) => readDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
+  });
   if (!validated.configuration.valid) {
     console.error(
       JSON.stringify({
@@ -118,6 +160,7 @@ async function own(root: string): Promise<number> {
     );
     return 2;
   }
+  reportDefinitionTip(validated.definition);
   try {
     const socket = await lstat(paths.endpoint);
     if (!socket.isSocket() || socket.uid !== process.getuid?.()) throw new Error('UNSAFE_SOCKET_PATH');
@@ -130,7 +173,6 @@ async function own(root: string): Promise<number> {
   // Loaded once the start is allowed: the composition reaches Workers, module loading a refused start would pay.
   const composition = await import('./composition.js');
   const { composeProductionAccess, composeRuntimeInventory, composeTriageDetails } = composition;
-  const { createGitHubAccess } = await import('../../platform/github/index.js');
   const github = createGitHubAccess({ root: paths.root, ...validated.configuration.effective.githubApp });
   const composed = await composePorts(release, paths.root, validated.configuration.effective, github, composition);
   if ('refusal' in composed) {
@@ -172,7 +214,7 @@ async function own(root: string): Promise<number> {
   const running = control.run(stop.signal);
   let server;
   try {
-    server = await serveControl(paths.endpoint, control, runId, () => stop.abort());
+    server = await serveControl(paths.endpoint, withDefinition(control, validated.definition), runId, () => stop.abort());
     return (await running).kind === 'clean' ? 0 : 1;
   } finally {
     await server?.close();
