@@ -455,13 +455,13 @@ export async function openControl(input: {
     const work = await readWork(state, work_id);
     const scope = work ? configuredRepository(work.repository.repository) : undefined;
     if (!scope?.stackedPullRequests) return null;
-    return stackBaseFor(state, work_id, result, stacksSupported(scope));
+    return stackBaseFor(state, work_id, result, () => stackSupport(scope));
   };
   // Each pass's GitHub requests are counted under the origin it serves (none composed: nothing is counted).
   const attributedTo = <T>(origin: GitHubOrigin, run: () => Promise<T>): Promise<T> => attributed(options.access?.github, origin, run);
   /** What `status` shows of the controller's GitHub consumption (nothing when it is not measured). */
   const githubUsage = () => (options.access?.github ? { github: options.access.github.usage() } : {});
-  const stacksSupported = (scope: ConfiguredRepository) => async () => (await options.access?.repository.readStackSupport?.(scope))?.kind === 'supported';
+  const stackSupport = async (scope: ConfiguredRepository) => options.access?.repository.readStackSupport?.(scope);
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).
   const jiraTracker = pollingJira(options);
   const jiraLinks = jiraTracker ? createJiraLinkDesk({ session: state, tracker: jiraTracker, stopped: () => stopped }) : undefined;

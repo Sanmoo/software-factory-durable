@@ -84,7 +84,7 @@ export type { BranchCleanupResult, OwnPullRequestFacts } from '../code-repositor
 export type { ConversationCommentFact, FeedbackObservation, ReviewCommentFact, ReviewFact } from '../code-repository/index.js';
 import type { Hold, HoldCode } from './rules/admission.js';
 import type { BoundedComments } from './rules/ticket-comments.js';
-import type { BlockerView, DependencyReason, StackBase, StackRelease } from './rules/dependencies.js';
+import type { BlockerView, DependencyReason, NotStacked, StackBase, StackRelease } from './rules/dependencies.js';
 
 /** `dependencyResults`: preflight of repositories accessible only for dependency reads (no issue/relation is created). */
 export type AccessView = {
@@ -1562,6 +1562,8 @@ export type DependencyEvaluation = {
   stackedOn?: StackBase;
   /** The delivered Base that released this Work, which started stacked over it (the conclusion stays `pending`). */
   released?: StackRelease;
+  /** Why this pending Work did not stack, in a repository with `stackedPullRequests` on (a diagnostic: it holds nothing). */
+  notStacked?: NotStacked;
 };
 export type DependencyState = {
   latest: DependencyEvaluation | null;
@@ -2524,7 +2526,7 @@ export type ListWorkSummary = Pick<
 > & {
   impediments: Pick<Impediment, 'code' | 'nextStep'>[];
   execution: (Pick<ExecutionView, 'executionId' | 'state'> & { dispatch: Pick<ExecutionView['dispatch'], 'phase'> }) | null;
-  dependencies: { latest: Pick<DependencyEvaluation, 'conclusion' | 'stackedOn'> | null };
+  dependencies: { latest: Pick<DependencyEvaluation, 'conclusion' | 'stackedOn' | 'notStacked'> | null };
   readiness?: { internal: ReadinessView['internal']; flag: Pick<ReadinessView['flag'], 'observed'> } | null;
   stack?: Pick<NonNullable<WorkView['stack']>, 'ticket' | 'trunkConflict'> | null;
   bootDeferral?: Pick<NonNullable<WorkView['bootDeferral']>, 'code'> | null;
