@@ -6,6 +6,8 @@ import type { BaseMergeRefs } from './publication.js';
 // trunk and force-pushes it rebased as whoever asked for the merge, like a developer's push, so the push is recognized by its signals only:
 // the Base Delivered with its merge commit, `automatic_base_change_succeeded` before `head_ref_force_pushed`, the new head right on the
 // merge commit and the same patch. Anything missing keeps the rule for a person's change. No I/O, clock or randomness.
+// When a conflict with the trunk keeps GitHub from rebasing, it only retargets: the same head, no force push. That retarget is adopted on
+// `automatic_base_change_succeeded` alone (no base change by a person after it), and a Repair onto the trunk replays the own commits.
 
 /** One comparison of the own commits: where they sit and the identity of their patch (a structural subset of the CodeRepository read). */
 export type PatchFacts = { state: 'complete'; mergeBase: string; behindBy: number; patch: string } | { state: 'unknown'; code: string };
@@ -51,14 +53,13 @@ function mergedBase(work: StackedWork, bases: readonly BaseWork[]) {
 }
 
 /**
- * The adoption to verify, or null when this is not GitHub's rebase after the merge of the Work's Base: the Base Delivered with a merge
- * commit, and the own pull request now open on the trunk at another head.
+ * The adoption to verify, or null when this is not GitHub's retarget after the merge of the Work's Base: the Base Delivered with a merge
+ * commit, and the own pull request now open on the trunk, at another head (rebased) or at the same one (only retargeted).
  */
 export function baseMergeCandidate(work: StackedWork, bases: readonly BaseWork[], pull: ObservedPull): BaseMergeAdoption | null {
   const found = mergedBase(work, bases);
   const own = work.publication?.pullRequest;
-  if (!found || !own || pull.state !== 'open' || pull.merged || pull.baseRef !== work.repository.base || !pull.headSha || pull.headSha === own.headSha)
-    return null;
+  if (!found || !own || pull.state !== 'open' || pull.merged || pull.baseRef !== work.repository.base || !pull.headSha) return null;
   return {
     baseWork: found.base,
     baseHead: found.head,
@@ -75,14 +76,17 @@ export const baseMergeQuery = (adoption: BaseMergeAdoption, number: number) => (
   after: { from: adoption.mergeCommit, to: adoption.to.head },
 });
 
-/** GitHub's own base change, then its force push, and no base change by a person after it. */
-function eventReasons(events: readonly string[]): string[] {
+/** Whether GitHub only retargeted the own pull request, without rebasing it: the head the Factory recorded is kept. */
+export const retargetedOnly = (adoption: Pick<BaseMergeAdoption, 'from' | 'to'>) => adoption.to.head === adoption.from.head;
+
+/** GitHub's own base change, then its force push when it rebased, and no base change by a person after it. */
+function eventReasons(events: readonly string[], rebased: boolean): string[] {
   const automatic = events.lastIndexOf('automatic_base_change_succeeded');
   if (automatic < 0) return ['AUTOMATIC_BASE_CHANGE_ABSENT'];
   const after = events.slice(automatic + 1);
   return [
     ...(after.includes('base_ref_changed') ? ['BASE_CHANGED_BY_PERSON'] : []),
-    ...(after.includes('head_ref_force_pushed') ? [] : ['FORCE_PUSH_AFTER_BASE_CHANGE_ABSENT']),
+    ...(!rebased || after.includes('head_ref_force_pushed') ? [] : ['FORCE_PUSH_AFTER_BASE_CHANGE_ABSENT']),
   ];
 }
 
@@ -99,7 +103,9 @@ function contentReasons(mergeCommit: string, before: PatchFacts, after: PatchFac
 /** Every signal of GitHub's rebase, each missing one a reason: no reason at all adopts. */
 export function baseMergeReasons(adoption: BaseMergeAdoption, facts: BaseMergeFacts): string[] {
   if (facts.kind === 'unavailable') return [`BASE_MERGE_NOT_READ:${facts.code}`];
-  return [...eventReasons(facts.events), ...contentReasons(adoption.mergeCommit, facts.before, facts.after)];
+  // Only retargeted, the head is the one the Factory recorded: its content is the Work's own, nothing to compare.
+  if (retargetedOnly(adoption)) return eventReasons(facts.events, false);
+  return [...eventReasons(facts.events, true), ...contentReasons(adoption.mergeCommit, facts.before, facts.after)];
 }
 
 // The delivery of the Base before the Stacked Work's own pull request exists. GitHub rebases nothing then: the Work leaves the stack and
@@ -150,11 +156,13 @@ type UnpublishedWork = {
     state: string;
     base: string;
     basisExecutionId: string;
-    pullRequest: unknown;
+    pullRequest: { headSha: string } | null;
     verified: { head: string } | null;
     attempts?: readonly { head: string }[];
     /** The attempted head the Base's delivery released: its attempt left no pull request, the Base's branch deleted. */
     baseDelivered?: { head: string } | null;
+    /** GitHub's retarget of the own pull request after the Base's merge, adopted ({@link baseMergeCandidate}). */
+    baseMerge?: { baseWork: string; mergeCommit: string; from: PullRequestTarget; to: PullRequestTarget } | null;
   } | null;
   /** The Work's Executions, oldest first. */
   executions: readonly {
@@ -204,11 +212,26 @@ export function baseMergedTarget(
 }
 
 /**
- * The Repair reason, observed `at`, that rebases a Work onto the trunk ({@link baseMergedTarget}): onto the Base's merge commit (`baseTip`),
- * replaying only what lies over `upstream`. Null when no Repair onto the trunk is due.
+ * Where the Repair onto the trunk takes a Work whose own pull request GitHub only retargeted to the trunk after the Base's merge (adopted,
+ * still at that head): its head, the Delivered Base and `upstream`, the Base's head at its merge. Null otherwise.
+ */
+export function retargetedTarget(
+  work: UnpublishedWork,
+  bases: readonly DeliveredCandidate[],
+): { head: string; delivered: DeliveredBase; upstream: string } | null {
+  const merge = work.publication?.baseMerge;
+  const head = work.publication?.pullRequest?.headSha;
+  if (work.result !== 'open' || !merge || !retargetedOnly(merge) || head !== merge.to.head) return null;
+  const upstream = bases.find(item => item.work_id === merge.baseWork)?.delivery?.merge?.headSha;
+  return upstream ? { head, delivered: { work_id: merge.baseWork, branch: merge.from.branch, mergeCommit: merge.mergeCommit }, upstream } : null;
+}
+
+/**
+ * The Repair reason, observed `at`, that rebases a Work onto the trunk ({@link baseMergedTarget}, {@link retargetedTarget}): onto the Base's
+ * merge commit (`baseTip`), replaying only what lies over `upstream`. Null when no Repair onto the trunk is due.
  */
 export function baseMergedReason(work: UnpublishedWork, bases: readonly DeliveredCandidate[], at: string): RepairReason | null {
-  const target = baseMergedTarget(work, bases);
+  const target = baseMergedTarget(work, bases) ?? retargetedTarget(work, bases);
   if (!target) return null;
   const { delivered, upstream } = target;
   return {

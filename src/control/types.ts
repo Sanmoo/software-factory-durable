@@ -1575,8 +1575,8 @@ export type Selection = { next: string | null; skipped: { work_id: string; reaso
 export type RepairReason = {
   /**
    * `BASE_UPDATE_REQUIRED`: a Stacked Work's Base is ready at a head that is not an ancestor of the Work's (subject: the Base's branch).
-   * `BASE_MERGED`: the Base a Work without its own pull request is published over was Delivered (subject: the trunk; base tip: the Base's
-   * merge commit).
+   * `BASE_MERGED`: the Base a Work is published over was Delivered, before its own pull request existed or with that pull request only
+   * retargeted to the trunk by GitHub, not rebased (subject: the trunk; base tip: the Base's merge commit).
    */
   code: 'MERGE_CONFLICT' | 'REQUIRED_CHECK_FAILED' | 'STRICT_UPDATE_REQUIRED' | 'BASE_UPDATE_REQUIRED' | 'BASE_MERGED' | HumanFeedbackCode;
   subject: string | null;
