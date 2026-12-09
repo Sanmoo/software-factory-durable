@@ -122,6 +122,12 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     [...checkpoint.matchAll(/ push --[^\n]*?-- /g)].map(match => match[0]),
     [' push --quiet ${leased}-- '],
   );
+  // Visual evidence (ADR 0021): the Builder's evidence command is ONE fixed program carried inline in the exact command the push policy
+  // allows; its one push sends the orphan evidence commit to the ref it is given, which the policy derives as the Work's evidence ref.
+  const evidence = files.find(item => item.path === 'src/contracts/visual-evidence.ts')!.text;
+  assert.deepEqual([...evidence.matchAll(/"push"[^\n]*/g)].map(match => match[0]), ['"push", "--quiet", "--force", "--", remote, commit + ":" + ref)']);
+  const policy = files.find(item => item.path === 'src/workers/push-policy.ts')!.text;
+  assert.match(policy, /visualEvidenceRef\(policy\.evidence, policy\.head\)/);
   for (const file of files.filter(
     item =>
       /^src\/(workers|sandbox|platform)\//.test(item.path) &&

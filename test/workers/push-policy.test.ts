@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allowedPush, allowedWipPush, pushDenied } from '../../src/workers/push-policy.js';
+import { allowedEvidencePush, allowedPush, allowedWipPush, pushDenied } from '../../src/workers/push-policy.js';
+import { visualEvidenceCommand } from '../../src/contracts/index.js';
 
 const branch = 'factory/3-0b9c6a52';
 const factory = 'd'.repeat(40);
@@ -118,4 +119,50 @@ test('a gate correction over a tip someone else pushed publishes only after the 
   }
   // A malformed ancestor is never part of an allowed command.
   assert.equal(allowedWipPush({ ...policy, ancestor: 'HEAD' }), leased);
+});
+
+test('Visual evidence: a publication activation with an evidence policy allows exactly the evidence command beside the leased push, and no variation of it', () => {
+  const work = '0b0f6c0e-5d0e-4c53-9d53-0a4f6f1f3c11';
+  const remote = 'https://github.com/acme/project.git';
+  const policy = { branch, expected: factory, head: local, remote, evidence: work };
+  const evidence = allowedEvidencePush(policy)!;
+  const ref = `refs/factory/evidence/${work}/${local}`;
+  assert.equal(evidence, visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref }));
+  assert.equal(pushDenied(evidence, policy), null);
+  assert.equal(pushDenied(` ${evidence}\n`, policy), null);
+  assert.equal(pushDenied(allowedPush(policy), policy), null, 'the branch push stays allowed');
+  const published = { ...policy, expected: local };
+  assert.equal(pushDenied(evidence, published), null, 'the branch already holds the verified commit: the evidence is still published');
+  assert.match(pushDenied(allowedPush(published), published) ?? '', /no push is allowed/, 'but the branch is not pushed');
+  const other = (ref: string, from = remote) => visualEvidenceCommand({ checkout: '/workspace/checkout', remote: from, ref });
+  for (const command of [
+    other(`refs/factory/evidence/${work}/${human}`),
+    other(`refs/heads/${branch}`),
+    other('refs/heads/main'),
+    other(ref, 'https://github.com/other/repo.git'),
+    visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref, directory: '/workspace/checkout' }),
+    visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref, python: 'python3' }),
+    evidence.replace('"--force"', '"--force", "--mirror"'),
+    `${evidence} && git push origin HEAD:refs/heads/main`,
+    `cd /tmp && ${evidence}`,
+    `git -C /workspace/checkout push --force ${remote} HEAD:${ref}`,
+  ]) {
+    const denied = pushDenied(command, policy) ?? '';
+    assert.match(denied, /^PUSH_POLICY_DENIED/, command);
+  }
+  assert.ok((pushDenied(other('refs/heads/main'), policy) ?? '').includes(evidence), 'the denial names the evidence command too');
+});
+
+test('Visual evidence: without an evidence policy, in a work-in-progress activation or outside a publication activation the evidence command is refused', () => {
+  const work = '0b0f6c0e-5d0e-4c53-9d53-0a4f6f1f3c11';
+  const remote = 'https://github.com/acme/project.git';
+  const evidence = allowedEvidencePush({ head: local, remote, evidence: work })!;
+  const off = { branch, expected: factory, head: local, remote };
+  assert.equal(allowedEvidencePush(off), null);
+  assert.match(pushDenied(evidence, off) ?? '', /^PUSH_POLICY_DENIED/, 'feature off: no evidence policy');
+  assert.ok(!(pushDenied(evidence, off) ?? '').includes('evidence'), 'and the denial names no evidence command');
+  assert.match(pushDenied(evidence, { ...off, wip: true, evidence: work }) ?? '', /^PUSH_POLICY_DENIED/, 'work in progress');
+  assert.match(pushDenied(evidence, undefined) ?? '', /no push is allowed/, 'outside a publication activation');
+  assert.equal(allowedEvidencePush({ head: local, remote, evidence: 'not-a-work' }), null);
+  assert.equal(allowedEvidencePush({ head: 'HEAD', remote, evidence: work }), null);
 });
