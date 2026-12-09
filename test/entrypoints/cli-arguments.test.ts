@@ -38,6 +38,7 @@ test('a command line that is not a known command, or that repeats a flag, is inv
     authenticated: false,
     imageName: undefined,
     imagesConfirmed: false,
+    definitionFile: undefined,
   });
   assert.equal(parseCommand(['status'], false)?.root, undefined, 'no --root: the caller decides the root');
 });

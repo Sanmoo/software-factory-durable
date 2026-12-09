@@ -1,5 +1,5 @@
 import { lstat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   createInvestigationHostProbe,
   createSandbox,
@@ -140,12 +140,15 @@ export async function validateFactoryDefinition(root: string, input: unknown) {
   return missing.flat().length ? { valid: false as const, errors: missing.flat() } : parsed;
 }
 
-/** The installation's factory.yaml, validated: the Factory definition, or its errors, each naming the file. */
-async function readFactoryDefinition(root: string) {
-  const read = await readDocument(join(root, 'factory.yaml'));
-  if (!read) return { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] };
+/**
+ * A factory.yaml validated against the installation under `root`: the Factory definition, or its errors, each naming `file`. By default the
+ * installation's own; `factory definition validate` passes another file, as the Operator named it.
+ */
+export async function readFactoryDefinition(root: string, file = 'factory.yaml') {
+  const read = await readDocument(resolve(root, file));
+  if (!read) return { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: file }] };
   const definition = await validateFactoryDefinition(root, read.document);
-  return definition.valid ? definition : { valid: false as const, errors: definition.errors.map(error => ({ file: 'factory.yaml', ...error })) };
+  return definition.valid ? definition : { valid: false as const, errors: definition.errors.map(error => ({ file, ...error })) };
 }
 
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
