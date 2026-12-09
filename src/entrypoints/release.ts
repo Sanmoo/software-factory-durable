@@ -465,20 +465,13 @@ export function productionModelChecks(
   const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
   return Object.entries(configured).map(([role, model]) => {
     // The configuration admits the Claude Code Harness on every role, with the provider anthropic and any model id.
-    // The real acceptances of the Builder and of the Reviewers passed; the Triager's is still to come.
-    if (model.harness === 'claude-code' && role !== 'triager')
+    // The real acceptances of every role passed: the Builder's, the Reviewers' and the Triager's (#629).
+    if (model.harness === 'claude-code')
       return {
         id: `worker-profile:${role}`,
         status: 'ok' as const,
         message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role as keyof typeof configured]} with ${model.model}: proven by a real acceptance; model access not tested offline.`,
         nextStep: 'None required.',
-      };
-    if (model.harness === 'claude-code')
-      return {
-        id: `worker-profile:${role}`,
-        status: 'unverified' as const,
-        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role as keyof typeof configured]} with ${model.model}: accepted and not yet proven by a real acceptance.`,
-        nextStep: 'None required; the Harness is marked proven once its real acceptance passes. Model access is not tested offline.',
       };
     const supported = model.provider === productionProfile.model.providerId && model.model === productionProfile.model.modelId;
     return {
