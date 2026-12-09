@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
+import { doctor } from '../../src/entrypoints/doctor.js';
 import { readDefinitionTip } from '../../src/entrypoints/controller/definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { lambdaEntry, migrated } from './configuration.fixture.js';
@@ -57,6 +58,7 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
       }),
     /** What doctor reads: the copy alone. */
     offline: () => readConfiguration(gh.root, offline),
+    doctor: () => doctor(gh.root, offline),
   };
 }
 const builderOf = (result: Awaited<ReturnType<typeof readConfiguration>>) =>
@@ -74,7 +76,7 @@ test('a valid tip is applied at the start, and the installation keeps it as a pr
 });
 
 test('an invalid tip keeps the applied copy, and the start and doctor name the tip commit and its error codes', async t => {
-  const { gh, start, offline } = await installationOf(t, { definitionFiles: { [first]: definition('applied-model'), [second]: invalidDefinition } });
+  const { gh, start, offline, doctor } = await installationOf(t, { definitionFiles: { [first]: definition('applied-model'), [second]: invalidDefinition } });
   await start();
   await gh.update(world => {
     world.refs = { main: second };
@@ -89,6 +91,9 @@ test('an invalid tip keeps the applied copy, and the start and doctor name the t
     tip: { commit: second, errors: refused },
   });
   assert.deepEqual((await offline()).definition, started.definition, 'doctor reads the refused tip the start recorded');
+  const check = (await doctor()).checks.find(item => item.id === 'factory-definition');
+  assert.equal(check?.status, 'unverified');
+  assert.match(check?.message ?? '', new RegExp(`tip ${second} of acme/factory-definition@main .*CONFIGURATION_INVALID models.builder.*applied copy ${first}`));
 });
 
 test('with GitHub out, the start runs the applied copy and says the branch was not read', async t => {

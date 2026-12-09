@@ -31,7 +31,8 @@ Setup retorna `SETUP_PREPARED` quando preparou/preservou recursos próprios e in
 A configuração fica em dois arquivos na raiz da instalação, lidos na partida:
 
 - `config.yaml`, a **Installation configuration** (`schemaVersion: 5`): o que depende do host, das contas e do custo:
-  `githubApp`, `sandboxes`, `dashboard`, `pollingSeconds` e `retentionDays`.
+  `githubApp`, `sandboxes`, `dashboard`, `pollingSeconds`, `retentionDays` e, opcional, `definition`
+  (ver [Factory definition num repositório](#factory-definition-num-repositório)).
 - `factory.yaml`, a **Factory definition** (`schemaVersion: 1`): o comportamento da fábrica: `models`, `repositories`,
   `dependencyRepositories`, `ticketSources`, `mcpServers`, `mcpProfiles` e `triager`.
 
@@ -62,6 +63,31 @@ reiniciando a fábrica.
 - Inválido: sai com 2 e `FACTORY_DEFINITION_INVALID`, com o código e o caminho de cada erro, sem ecoar valores.
 - Ausente, não regular (um symlink, por exemplo) ou YAML inválido: sai com 2 e `FACTORY_DEFINITION_UNREADABLE` no arquivo.
 - Com `--json`, a saída é um objeto: `code`, `file`, `root` e, quando inválido, `errors`.
+
+### Factory definition num repositório
+
+O `factory.yaml` pode ficar na raiz de um repositório GitHub próprio, um por instalação. O `config.yaml` declara o
+repositório, a branch e o `installationId` do GitHub App nele:
+
+```yaml
+definition: { repository: acme/factory-definition, branch: main, installationId: 789 }
+```
+
+Basta instalar o App da fábrica nesse repositório, com as permissões que ele já tem: a fábrica lê o arquivo pela API do
+GitHub, com o token de instalação (`contents: read`), sem clone. O repositório não entra em `repositories` nem em
+`dependencyRepositories`, e o App não ganha permissão nova.
+
+- Com o bloco, o `factory.yaml` local é ignorado. Na partida (`factory run`), o controlador lê o `factory.yaml` da raiz do
+  repositório na ponta da branch e o valida com o mesmo validador do arquivo local.
+- Uma ponta válida é aplicada, e a instalação guarda a **cópia aplicada** em `factory.applied.json` (0600, na raiz da
+  instalação): o texto do `factory.yaml` e o commit dele. O `factory status` e o Painel mostram o commit em `definition`.
+- Uma ponta inválida não impede a partida: a fábrica parte da cópia e escreve `FACTORY_DEFINITION_TIP_REFUSED` com o commit
+  da ponta e os erros. O `doctor` (check `factory-definition`) e o Painel mostram o commit e os códigos de erro.
+- Com o GitHub fora, a fábrica parte da cópia e escreve `FACTORY_DEFINITION_BRANCH_UNREAD` com o motivo.
+- Sem cópia, uma ponta inválida ou ilegível recusa a partida com `CONFIGURATION_INVALID`: os erros da ponta, com o commit,
+  ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
+- O `doctor` não acessa a rede: ele lê só a cópia. A ponta é lida na partida; uma mudança na branch vale a partir da
+  próxima partida.
 
 O `config.yaml` tem um único schema, `schemaVersion: 5`. Qualquer outro valor, ou a ausência dele, é recusado
 com `CONFIGURATION_SCHEMA_VERSION_NOT_5` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
