@@ -102,3 +102,7 @@ Toda mudança entra em `main` por pull request, com review e merge humanos
 ([ADR 0003](docs/adr/0003-integration-by-pull-request.md)). Antes de contribuir, leia o [AGENTS.md](AGENTS.md) e os guias de
 [arquitetura](docs/guides/architecture.md), [padrões de código](docs/guides/coding-standards.md) e
 [estratégia de testes](docs/guides/testing-strategy.md).
+
+## Licença
+
+[MIT](LICENSE).
