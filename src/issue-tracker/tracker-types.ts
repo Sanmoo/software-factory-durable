@@ -348,10 +348,10 @@ export interface IssueTracker<P extends TrackerKind = 'github'> {
    */
   writeTriage?(ticket: TrackerContracts[P]['ticket'], write: TrackerContracts[P]['triageWrite']): Promise<TriageWriteResult>;
   /**
-   * GitHub only: the admission label taken off the Ticket at the end of a Work's cycle, under its own write grant (a Card's label goes
-   * through `writeTriage`). Same reporting as `writeTriage`.
+   * The admission label taken off the Ticket at the end of the cycle of Work `workId` (GitHub: under its own write grant; Jira: one edit
+   * marked in the changelog by that Work). Same reporting as `writeTriage`.
    */
-  removeAdmissionLabel?(ticket: TrackerContracts[P]['ticket'], label: string): Promise<TriageWriteResult>;
+  removeAdmissionLabel?(ticket: TrackerContracts[P]['ticket'], label: string, workId: string): Promise<TriageWriteResult>;
   /** Title and body of a GitHub Ticket for the Triager's first prompt (a Card's text is `JiraContentReads.readTicketContent`). */
   readTicketText?(ticket: TrackerContracts[P]['ticket']): Promise<TrackerContracts[P]['text']>;
 }

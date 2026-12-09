@@ -95,7 +95,7 @@ test('the four writes go as one comment, relative label operations and a not_pla
 
 test('the admission label leaves by one DELETE of that label under its own revoked issues:write grant; a 5xx is unknown, a label already gone changed nothing', async t => {
   const world = await compose(t, { issues: [issue(3)], pulls: [] });
-  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent')).kind, 'accepted');
+  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent', 'w-1')).kind, 'accepted');
 
   const trace = await world.trace();
   const sent = trace.filter(entry => entry.method !== 'GET' && !entry.endpoint.includes('access_tokens') && entry.endpoint !== '/installation/token');
@@ -112,10 +112,14 @@ test('the admission label leaves by one DELETE of that label under its own revok
   const read = await world.tracker.readTicket(ticket);
   assert.deepEqual(read.kind === 'observed' && read.labels, []);
 
-  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent')).kind, 'failed', 'GitHub answers 404 for a label the issue lacks');
+  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent', 'w-1')).kind, 'failed', 'GitHub answers 404 for a label the issue lacks');
   await world.update(value => {
     value.issues[0]!.labels = [{ id: 55, name: 'ready-for-agent' }];
     value.triageFault = { status: 502, applied: true };
   });
-  assert.equal((await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent')).kind, 'unknown', 'the label may be gone: the Control reads the issue');
+  assert.equal(
+    (await world.tracker.removeAdmissionLabel!(ticket, 'ready-for-agent', 'w-1')).kind,
+    'unknown',
+    'the label may be gone: the Control reads the issue',
+  );
 });

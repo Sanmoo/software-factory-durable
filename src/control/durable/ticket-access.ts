@@ -1,4 +1,4 @@
-import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef, TriageWriteResult } from '../../issue-tracker/index.js';
 import type { SelectedComment } from '../rules/ticket-comments.js';
 import type { AccessDependencies, TicketContent, TicketIssueText } from '../types.js';
 import type { WorkRecord } from './admission.js';
@@ -30,6 +30,10 @@ export type TicketAccess = {
   readComments(): Promise<{ kind: 'observed'; observedAt: string; selected: SelectedComment[] } | TicketUnavailable>;
   readDependencies(): Promise<DependencyObservation>;
   confirmAuthorization(work: AdmittedWork, configuration: AuthorizationConfiguration): Promise<AuthorizationConfirmation>;
+  /** Whether a complete read of this very Ticket shows the admission label, under the tracker's comparison of label names. */
+  readAdmissionLabel(label: string): Promise<{ kind: 'observed'; present: boolean } | TicketUnavailable>;
+  /** The admission label taken off at the end of the cycle of Work `workId`: what the tracker answered, or `unavailable` when nothing was sent. */
+  removeAdmissionLabel(label: string, workId: string): Promise<TriageWriteResult | TicketUnavailable>;
 };
 /** The access to a Ticket, resolved by its persisted tracker. */
 export type TicketAccessOf = (ticket: TicketRef) => TicketAccess;
@@ -61,5 +65,7 @@ export function unavailableTicketAccess(ticket: JiraTicketRef): TicketAccess {
     readDependencies: async () =>
       unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.'),
     confirmAuthorization: async () => ({ kind: 'unknown', code: unavailable.code, reasons: [unavailable.code] }),
+    readAdmissionLabel: async () => unavailable,
+    removeAdmissionLabel: async () => unavailable,
   };
 }
