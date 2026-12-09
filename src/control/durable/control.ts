@@ -48,7 +48,6 @@ import {
   readForgotten,
   readForgottenWork,
   readInstallation,
-  installationPaused,
   recordDefinitionPause,
   readRequest,
   readWork,
@@ -58,7 +57,7 @@ import {
   type WorkRecord,
 } from './admission.js';
 import { acceptForgetConfirm, acceptForgetPlan } from './forget.js';
-import { ticketKey } from '../rules/admission.js';
+import { installationPaused, ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
 import { createPoller, systemClock } from './polling.js';
 import { triageCapacity, triageRequestImpediments } from '../rules/triage-operator.js';
