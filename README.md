@@ -61,7 +61,7 @@ stacks; nos demais casos, o Trabalho espera o merge da Dependência.
 
 Projeto experimental, mantido por uma pessoa. A fábrica já entrega Trabalhos de ponta a ponta com Sandboxes na AWS Lambda
 e no Daytona, Harnesses Pi e Claude Code e Tickets do GitHub Issues ou do Jira. Ainda não há release publicada: a
-instalação é feita a partir do código-fonte. As próximas frentes estão no [roadmap](docs/roadmap.md).
+instalação é feita a partir do código-fonte.
 
 ## Instalação
 
@@ -83,7 +83,6 @@ Cada repositório atendido declara o seu ambiente conforme o [Contrato de ambien
 | -------------------------------------- | -------------------------------------------------------------------------------- |
 | [Arquitetura](docs/architecture.md)    | Atores, processos, módulos, ciclo de vida de um Trabalho e recuperação de falhas |
 | [Glossário](GLOSSARY.md)               | O vocabulário do produto e o nome de cada termo no código                        |
-| [Roadmap](docs/roadmap.md)             | Próximos temas, em ordem de prioridade                                           |
 | [ADRs](docs/adr/)                      | Decisões de arquitetura e de engenharia, com o contexto e as alternativas        |
 | [Features](features/)                  | Comportamento esperado, em Gherkin                                               |
 | [Desenvolvimento](docs/development.md) | Baseline de desenvolvimento, gates e grafo executável                            |

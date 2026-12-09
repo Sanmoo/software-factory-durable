@@ -239,5 +239,3 @@ e na [spec da v2](../.scratch/software-factory-v2/spec.md). Especificado não qu
   [ambiente Alpine](../.scratch/software-factory-v2/research/alpine-guest-results.md). A de continuidade expôs limites ainda abertos.
 - O [aceite no perfil Lambda](../.scratch/software-factory-v2-lambda/issues/16-v2-acceptance-on-lambda-profile.md), com
   repositório e modelos reais, ainda não foi demonstrado. Homologar para produção é uma decisão separada do operador.
-
-A ordem dos próximos temas está no [roadmap](roadmap.md).
