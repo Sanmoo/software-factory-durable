@@ -30,7 +30,7 @@ function definitionDiagnostics(report: DefinitionReport | undefined): Diagnostic
           id: 'factory-definition',
           status: 'ok',
           message: `The factory runs the applied copy ${report.commit} of ${branch}, the last valid tip the controller read.`,
-          nextStep: 'None; a merge into the branch is read at the next start.',
+          nextStep: 'None; the running controller applies a valid merge into the branch by draining and restarting.',
         },
   ];
 }
