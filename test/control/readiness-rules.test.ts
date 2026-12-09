@@ -141,6 +141,14 @@ test('AC1: every unmet condition is an independent reason; resolving one never h
   assert.ok(codes(unsettled).includes('confirmed:ACTIVITY_UNSETTLED:seeded-execution'));
 });
 
+test('a conflict only with the trunk of a Stacked Work, at the head of the checks, does not count; at another head it does', () => {
+  const trunkConflict = (at: string) => ({ code: 'STACK_TRUNK_CONFLICT' as const, baseHead: 'd'.repeat(40), head: at, since: at, nextStep: 'x' });
+  const conflicting = checksOf({ mergeable: false });
+  assert.deepEqual(codes(evaluate({ checks: conflicting, facts: { stack: { trunkConflict: trunkConflict(head) } } })), []);
+  assert.deepEqual(codes(evaluate({ checks: conflicting, facts: { stack: { trunkConflict: trunkConflict('9'.repeat(40)) } } })), ['confirmed:MERGE_CONFLICT']);
+  assert.deepEqual(codes(evaluate({ checks: conflicting, facts: { stack: { trunkConflict: null } } })), ['confirmed:MERGE_CONFLICT']);
+});
+
 test('AC7 no borrowed green: checks of another head, another PR, an unverified basis or a non-published PR never make it ready', () => {
   const otherHead = evaluate({
     checks: evaluateChecks({ at, expect: { ...expect, linkedHeads: [head, 'e'.repeat(40)] }, observation: observedPull({ headSha: 'e'.repeat(40) }) }),
