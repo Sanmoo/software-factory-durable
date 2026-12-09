@@ -8,8 +8,8 @@ import { controlStorageFormats, inspectStorage, migrateStorage, openControl, typ
 import type { ControlStatus, ListView, QuestionView, WorkView } from '../../src/control/types.js';
 import { storageWithPendingQuestion, storedBytesExceptInstallation, storedDocuments, writeFormatEight } from './upgrade-fixture.js';
 
-// Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 8, its waiting Work's Claim in one of the publication
-// states of before the conversation seam; the explicit factory-storage-8-to-9 migration runs on it, and the current Control reads the result.
+// Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 8, its waiting Work's Claim, Notice, reply and report and a
+// refusal Notice in one of the publication states of before the conversation seam; the explicit factory-storage-8-to-9 migration runs on it, and the current Control reads the result.
 const storage = (inspection: StorageInspection) => {
   assert.equal(inspection.kind, 'storage');
   return inspection as Extract<StorageInspection, { kind: 'storage' }>;
@@ -38,43 +38,108 @@ const recorded = (state: OldState) => ({
   notBefore: state === 'failed' ? '2026-12-08T10:02:00.000Z' : null,
 });
 
+/** The other comments of the Work in `state`, as a format-8 release recorded them: a Notice, a reply and an Incorporation report. */
+const comments = (state: OldState) => {
+  const publication = recorded(state);
+  return {
+    notices: [
+      {
+        noticeId: 'n-1',
+        key: 'ENVIRONMENT_NOT_DECLARED:b',
+        code: 'ENVIRONMENT_NOT_DECLARED',
+        owner: 'developer',
+        body: 'notice',
+        recordedAt: publication.updatedAt,
+        publication,
+      },
+    ],
+    replies: [
+      {
+        replyId: 'r-1',
+        request_id: 'q-1',
+        source: { commentId: 5, url: 'https://github.com/acme/project/issues/3#issuecomment-5' },
+        body: 'reply',
+        recordedAt: publication.updatedAt,
+        publication,
+      },
+    ],
+    incorporationReports: [
+      {
+        reportId: 'i-1',
+        divergenceId: 'd-1',
+        executionId: null,
+        destination: { kind: 'ticket' },
+        publishedTip: 'f'.repeat(40),
+        body: 'report',
+        recordedAt: publication.updatedAt,
+        publication,
+      },
+    ],
+  };
+};
+/** A format-8 refusal record whose Notice is in `state`. */
+const refusals = (state: OldState) => ({
+  tickets: {
+    'github:acme/project#1': {
+      ticketKey: 'github:acme/project#1',
+      ticket: {
+        tracker: 'github',
+        repository: 'acme/project',
+        repositoryId: 1,
+        issueId: 1001,
+        nodeId: 'I_1',
+        number: 1,
+        url: 'https://github.com/acme/project/issues/1',
+      },
+      current: null,
+      notices: comments(state).notices,
+      updatedAt: '2026-12-08T10:00:00.000Z',
+    },
+  },
+});
+
 let storages = 0;
 /** The source as format 8, with `patch` on its documents, migrated by factory-storage-8-to-9; the waiting Work and its Question as stored after it. */
-async function migratedWith(name: string, patch: Record<string, (value: JsonObject) => JsonObject>) {
+async function migratedWith(name: string, patch: Record<string, (value: JsonObject) => JsonObject>, refusalState: OldState = 'intended') {
   const dir = await root;
   const { path: from, waiting } = await sourceStorage(dir);
   const path = join(dir, `${name}-${++storages}.sqlite`);
-  await writeFormatEight(from, path, { patch });
+  const refusal = { kind: 'factory.admission-refusal', version: 1, value: refusals(refusalState) as unknown as JsonObject };
+  await writeFormatEight(from, path, { patch, extra: [refusal] });
+  const kinds = ['factory.work', 'factory.question', 'factory.admission-refusal'];
   const before = storage(await inspectStorage(path));
   assert.deepEqual(
-    [before.format, before.operational, before.documents['factory.work'], before.documents['factory.question']],
-    [8, 'migration-required', { count: 2, versions: { 4: 2 } }, { count: 1, versions: { 2: 1 } }],
+    [before.format, before.operational, ...kinds.map(kind => before.documents[kind])],
+    [8, 'migration-required', { count: 2, versions: { 4: 2 } }, { count: 1, versions: { 2: 1 } }, { count: 1, versions: { 1: 1 } }],
   );
-  const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question']);
+  const bytes = storedBytesExceptInstallation(path, kinds);
   const options = { upgradeId: `up-9-${name}`, release: 'conversation-1', previousRelease: 'incorporation-1', expectedDigest: before.preserved!.digest };
   const result = await migrateStorage(path, options);
   assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
   const after = storage(await inspectStorage(path));
   assert.deepEqual(
-    [after.format, after.operational, after.problems, after.documents['factory.work'], after.documents['factory.question']],
-    [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 1, versions: { 3: 1 } }],
+    [after.format, after.operational, after.problems, ...kinds.map(kind => after.documents[kind])],
+    [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 1, versions: { 3: 1 } }, { count: 1, versions: { 2: 1 } }],
   );
-  assert.deepEqual(after.preserved, before.preserved, 'the Works and Questions compared in their current record, and everything else, are kept');
-  assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work', 'factory.question']), bytes, 'every other document as stored');
+  assert.deepEqual(after.preserved, before.preserved, 'the Works, Questions and refusals compared in their current record, and everything else, are kept');
+  assert.deepEqual(storedBytesExceptInstallation(path, kinds), bytes, 'every other document as stored');
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied', 'an interrupted upgrade completes it without writing again');
   const stored = await storedDocuments(path);
   const work = stored.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
   const question = stored.map(item => item.value.question as QuestionView | undefined).find(Boolean)!;
-  return { path, work, question };
+  const refused = stored.find(item => item.kind === 'factory.admission-refusal')!.value as unknown as ReturnType<typeof refusals>;
+  return { path, work, question, refused };
 }
 const migrated = async (state: OldState) => {
   const { waiting } = await sourceStorage(await root);
   const patch = (value: JsonObject): JsonObject => {
-    const work = value.work as (JsonObject & { work_id: string; claim: JsonObject }) | null;
+    const work = value.work as (JsonObject & { work_id: string; claim: JsonObject; feedback: JsonObject | null }) | null;
     if (work?.work_id !== waiting.work_id) return value;
-    return { ...value, work: { ...work, claim: { ...work.claim, publication: recorded(state) } } } as JsonObject;
+    const { notices, replies, incorporationReports } = comments(state);
+    const feedback = { requests: [], pullRequestCursor: null, observedAt: null, ignored: [], ...(work.feedback ?? {}), replies };
+    return { ...value, work: { ...work, claim: { ...work.claim, publication: recorded(state) }, notices, feedback, incorporationReports } } as JsonObject;
   };
-  return migratedWith(state, { 'factory.work': patch });
+  return migratedWith(state, { 'factory.work': patch }, state);
 };
 
 const questionStates = ['intended', 'attempting', 'published', 'ambiguous', 'unconfirmed', 'failed', 'conflict'] as const;
@@ -118,10 +183,33 @@ const migratedQuestion = (state: QuestionState) =>
     'factory.question': value => ({ ...value, question: { ...(value.question as JsonObject), publication: recordedQuestion(state) } }) as JsonObject,
   });
 
-test('factory-storage-8-to-9 keeps the Claim in each state of before the seam, without loss: a Claim in doubt is uncertain', async () => {
+test('factory-storage-8-to-9 keeps every comment of the seam in each state of before it, without loss: a comment in doubt is uncertain', async () => {
   for (const state of oldStates) {
-    const { work } = await migrated(state);
-    assert.deepEqual(work.claim!.publication, { ...recorded(state), state: state === 'ambiguous' ? 'uncertain' : state }, state);
+    const { work, refused } = await migrated(state);
+    const expected = { ...recorded(state), state: state === 'ambiguous' ? 'uncertain' : state };
+    assert.deepEqual(work.claim!.publication, expected, `${state}: Claim`);
+    assert.deepEqual(
+      work.notices!.map(item => item.publication),
+      [expected],
+      `${state}: Notice`,
+    );
+    assert.deepEqual(
+      work.feedback!.replies!.map(item => item.publication),
+      [expected],
+      `${state}: reply`,
+    );
+    assert.deepEqual(
+      work.incorporationReports!.map(item => item.publication),
+      [expected],
+      `${state}: report`,
+    );
+    const { notices } = refused.tickets['github:acme/project#1'];
+    assert.deepEqual(
+      notices.map(item => item.publication),
+      [expected],
+      `${state}: refusal Notice`,
+    );
+    assert.deepEqual({ ...notices[0], publication: null }, { ...comments(state).notices[0], publication: null }, `${state}: the rest of the refusal kept`);
   }
 });
 
@@ -140,7 +228,11 @@ test('after factory-storage-8-to-9 the current Control shows the Claim in doubt 
   const running = control.run(stop.signal);
   try {
     const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
-    assert.deepEqual([status.storage.format, status.claims.uncertain], [9, 1]);
+    assert.deepEqual(
+      [status.storage.format, status.claims.uncertain, status.notices.uncertain, status.replies.uncertain, status.reports.uncertain],
+      [9, 1, 2, 1, 1],
+      'the Notices count the refusal Notice too',
+    );
     const listed = ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.work_id === work.work_id)!;
     assert.deepEqual([listed.unpublishedClaim?.state, listed.unpublishedClaim?.code], ['uncertain', 'GITHUB_TRANSPORT_UNAVAILABLE']);
   } finally {

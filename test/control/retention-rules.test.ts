@@ -363,6 +363,23 @@ test('every protection is named exactly and only while it holds; a settled Work 
   for (const state of ['attempting', 'uncertain', 'conflict', 'failed'])
     assert.deepEqual(retentionProtections(claimed(state), none), ['EFFECT_UNSETTLED:claim:c-1'], state);
   for (const state of ['intended', 'published', 'withdrawn']) assert.deepEqual(retentionProtections(claimed(state), none), [], state);
+  // So does any Notice, reply or Incorporation report of the Work, each one named.
+  const commented = (state: string) =>
+    work({
+      notices: [
+        { noticeId: 'n-1', publication: { state } },
+        { noticeId: 'n-2', publication: { state: 'published' } },
+      ],
+      feedback: { replies: [{ replyId: 'r-1', publication: { state } }] },
+      incorporationReports: [{ reportId: 'i-1', publication: { state } }],
+    } as unknown as Partial<WorkView>);
+  for (const state of ['attempting', 'uncertain', 'conflict', 'failed'])
+    assert.deepEqual(
+      retentionProtections(commented(state), none),
+      ['EFFECT_UNSETTLED:notice:n-1', 'EFFECT_UNSETTLED:reply:r-1', 'EFFECT_UNSETTLED:report:i-1'],
+      state,
+    );
+  for (const state of ['intended', 'published', 'withdrawn']) assert.deepEqual(retentionProtections(commented(state), none), [], state);
   assert.deepEqual(retentionProtections(work({ cancellation: { state: 'stopping' } }), none), ['CANCELLATION_STOPPING']);
   assert.deepEqual(retentionProtections(work({ result: 'closed-unmerged', pendingRecovery: {} }), none), ['RECOVERY_PENDING']);
   assert.deepEqual(retentionProtections(work({ result: 'delivered', pendingRecovery: {} }), none), [], 'a delivered cycle continues no recovery');
