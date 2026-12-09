@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDocFamily } from '@earendil-works/pi-durable';
 import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
-import { installationPaused, ticketKey } from '../rules/admission.js';
+import { installationPaused } from '../rules/admission.js';
 import { discoveryAhead, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
 import { leftStack } from '../rules/base-merge.js';
 import { undeliveredHuman } from '../rules/feedback.js';
@@ -19,7 +19,16 @@ import {
   type Motive,
 } from '../rules/budget.js';
 import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
-import { allOf, currentExecution, guardedChange, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './work-record.js';
+import {
+  allOf,
+  currentExecution,
+  guardedChange,
+  legacyCredentialLifecycle,
+  loadWork,
+  openCurrentWork,
+  readTicketIndex,
+  type WorkRecord,
+} from './work-record.js';
 import { installation } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
@@ -202,11 +211,8 @@ export async function admitExecution(
   return session.commit(async tx => {
     const reasons: string[] = [];
     if (installationPaused(await tx.doc(installation))) reasons.push('GLOBAL_PAUSE');
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, input.work_id, null);
-    const work = document.work;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== input.work_id)
-      return { kind: 'refused' as const, reasons: ['WORK_NOT_CURRENT'] };
+    const work = await loadWork(tx, input.work_id);
+    if (!work || !(await openCurrentWork(work, tx))) return { kind: 'refused' as const, reasons: ['WORK_NOT_CURRENT'] };
     if (!work.queue.pending || activeExecution(work.execution ?? null)) reasons.push('EXECUTION_ALREADY_ACTIVE');
     const latest = work.dependencies?.latest ?? null;
     reasons.push(...dispatchBlockers({ impediments: work.impediments, evaluation: latest, currentAttempt: input.attemptId }));
@@ -550,17 +556,15 @@ export async function advance(
   expect: Expect,
   mutate: (execution: ExecutionView, work: WorkRecord, facts: { paused: boolean }) => void | string[],
 ): Promise<{ kind: 'advanced'; execution: ExecutionView } | { kind: 'stale' } | { kind: 'refused'; reasons: string[] }> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.state !== expect.state || !expect.phases.includes(execution.dispatch.phase))
-      return { kind: 'stale' as const };
+  const expected = ({ execution }: WorkRecord) => execution!.state === expect.state && expect.phases.includes(execution!.dispatch.phase);
+  const advanced = await guardedChange(session, work_id, allOf(currentExecution(executionId), expected), async (work, tx) => {
+    const execution = work.execution!;
     const refused = mutate(execution, work, { paused: installationPaused(await tx.doc(installation)) });
     if (refused?.length) return { kind: 'refused' as const, reasons: refused };
     execution.dispatch.updatedAt = new Date().toISOString();
     return { kind: 'advanced' as const, execution: JSON.parse(JSON.stringify(execution)) as ExecutionView };
-  }, BACKGROUND_CONTEXT);
+  });
+  return advanced === 'stale' ? { kind: 'stale' as const } : advanced;
 }
 
 export const recordPhase = (
@@ -663,6 +667,13 @@ function lifecycleOf(execution: ExecutionView) {
   execution.credentialLifecycle.workerNotice ??= null;
   return execution.credentialLifecycle;
 }
+/** The Work's Execution is not one this process still runs (its grants and timers are live in memory). */
+const notLive =
+  (live: (executionId: string) => boolean) =>
+  ({ execution }: WorkRecord) =>
+    Boolean(execution) && !live(execution!.executionId);
+/** The reserved Execution never started: what is released or blocked before any worker request. */
+const unstartedReservation = ({ execution }: WorkRecord) => execution!.state === 'reserved' && !execution!.start;
 const onExecution = <T>(session: Session, work_id: string, executionId: string, change: (execution: ExecutionView) => T) =>
   guardedChange(session, work_id, currentExecution(executionId), work => {
     const execution = work.execution!;
@@ -692,11 +703,8 @@ export async function beginRenewal(
   executionId: string,
   facts: { repositoryConfigured: boolean },
 ): Promise<{ kind: 'begun'; sequence: number } | { kind: 'refused'; reasons: string[] }> {
-  const result = await session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId) return { kind: 'refused' as const, reasons: ['EXECUTION_NOT_CURRENT'] };
+  const result = await guardedChange(session, work_id, currentExecution(executionId), work => {
+    const execution = work.execution!;
     const lifecycle = lifecycleOf(execution);
     const reasons: string[] = [];
     // Ticket 25: a closed own PR does not cut a still-authorized activity (closure is not proof of anything about it); cancel/delivery do.
@@ -710,8 +718,8 @@ export async function beginRenewal(
     const sequence = execution.credentialRenewals.length + 1;
     execution.credentialRenewals.push({ ...blankGrant(), sequence, delivery: null });
     return { kind: 'begun' as const, sequence };
-  }, BACKGROUND_CONTEXT);
-  return result;
+  });
+  return result === 'stale' ? { kind: 'refused' as const, reasons: ['EXECUTION_NOT_CURRENT'] } : result;
 }
 
 /** Outcome/metadata/delivery of one renewal. Returns whether the lifecycle is still active, so a grant issued after a withdrawal is never delivered. */
@@ -780,14 +788,12 @@ export const recordRevocation = (session: Session, work_id: string, executionId:
  * no revocation or cessation is claimed, and no impediment, pause or dispatch reason is added because of it.
  */
 export async function reconcileLostCredentials(session: Session, live: (executionId: string) => boolean): Promise<number> {
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const index = await readTicketIndex(session);
   let reconciled = 0;
   for (const id of index?.order ?? []) {
-    reconciled += await session.commit(async tx => {
-      const document = await tx.doc(works, id, null);
-      const execution = document.work?.execution ?? null;
-      // Grants still held in THIS process's memory (another run/Control in-process) are live, never relabelled.
-      if (!execution || live(execution.executionId)) return 0;
+    // Grants still held in THIS process's memory (another run/Control in-process) are live, never relabelled.
+    const counted = await guardedChange(session, id, notLive(live), work => {
+      const execution = work.execution!;
       const lifecycle = lifecycleOf(execution);
       let count = 0;
       for (const grant of [execution.credentialIssuance, ...execution.credentialRenewals]) {
@@ -816,7 +822,8 @@ export async function reconcileLostCredentials(session: Session, live: (executio
       if (count && lifecycle.state !== 'withdrawn')
         Object.assign(lifecycle, { state: 'withdrawn', withdrawnAt: new Date().toISOString(), reason: 'controller-restart' });
       return count;
-    }, BACKGROUND_CONTEXT);
+    });
+    reconciled += counted === 'stale' ? 0 : counted;
   }
   return reconciled;
 }
@@ -996,19 +1003,17 @@ export async function recordActivity(session: Session, work_id: string, executio
  * Without timeout the gap is only observability. Never zero; never compared with this process's monotonic origin.
  */
 export async function reconcileDurations(session: Session, live: (executionId: string) => boolean): Promise<number> {
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const index = await readTicketIndex(session);
   let reconciled = 0;
   for (const id of index?.order ?? []) {
-    reconciled += await session.commit(async tx => {
-      const document = await tx.doc(works, id, null);
-      const work = document.work;
-      const execution = work?.execution ?? null;
-      const timing = execution?.timing;
-      if (!work || !execution || !timing?.startedAt || timing.duration || live(execution.executionId)) return 0;
+    const unmeasured = ({ execution }: WorkRecord) => Boolean(execution!.timing?.startedAt) && !execution!.timing!.duration;
+    const counted = await guardedChange(session, id, allOf(notLive(live), unmeasured), work => {
+      const execution = work.execution!;
+      const timing = execution.timing!;
       const now = new Date().toISOString();
       // A durable timeout measurement is evidence of ITS origin; the lower bound never discards it.
       const provenMs = Math.max(timing.lastActivity?.elapsedMs ?? 0, timing.timeout?.elapsedMs ?? 0);
-      const estimate = Date.parse(now) - Date.parse(timing.startedAt);
+      const estimate = Date.parse(now) - Date.parse(timing.startedAt!);
       timing.duration = { kind: 'lower-bound', provenMs, calendarEstimateMs: Number.isFinite(estimate) && estimate >= 0 ? estimate : null, reconciledAt: now };
       const overrun = classifyOverrun({ timeoutSeconds: timing.timeoutSeconds, measuredMs: null, lowerBoundMs: provenMs });
       if (overrun === 'proven') markTimeout(work, execution, provenMs, 'lower-bound', now);
@@ -1025,7 +1030,8 @@ export async function reconcileDurations(session: Session, live: (executionId: s
         detail: `lower-bound:${provenMs}ms:${overrun}`,
       });
       return 1;
-    }, BACKGROUND_CONTEXT);
+    });
+    reconciled += counted === 'stale' ? 0 : counted;
   }
   return reconciled;
 }
@@ -1045,36 +1051,39 @@ export async function releaseAfterCessation(
   cessation: 'confirmed' | 'unconfirmed',
   budgetEnd?: BudgetEndObservation,
 ) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    if (!document.work || !execution || execution.executionId !== executionId || !execution.end) return 'stale' as const;
-    execution.end.cessation = cessation;
-    execution.dispatch.phase = 'stopped';
-    if (budgetEnd && execution.end.code === budgetExhaustedCode) {
-      // Ticket 48: progress is decided from the Host's two fingerprints only (start recorded at preparation, end after the clean stop).
-      if (budgetEnd.origin && execution.origin) execution.origin.atEnd = budgetEnd.origin;
-      const progress = budgetEnd.origin
-        ? originProgress(execution.origin?.atStart ?? null, budgetEnd.origin)
-        : budgetEndProgress(execution.checkout?.atStart ?? null, budgetEnd.atEnd);
-      execution.checkout = { atStart: execution.checkout?.atStart ?? null, atEnd: budgetEnd.atEnd, progress };
-      document.work.history.push({
-        at: new Date().toISOString(),
-        event: 'budget-end-observed',
-        origin: 'controller-budget',
-        executionId,
-        detail: (progress.kind === 'progress'
-          ? `progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`
-          : progress.kind === 'none'
-            ? 'no-progress'
-            : `unknown:${progress.code}`
-        ).slice(0, 512),
-      });
-    }
-    if (cessation !== 'confirmed') return 'kept' as const;
-    applyConfirmedCessation(document.work, execution, await slotsOf(tx, execution), { returned: true });
-    return 'released' as const;
-  }, BACKGROUND_CONTEXT);
+  return guardedChange(
+    session,
+    work_id,
+    allOf(currentExecution(executionId), work => Boolean(work.execution!.end)),
+    async (work, tx) => {
+      const execution = work.execution!;
+      execution.end!.cessation = cessation;
+      execution.dispatch.phase = 'stopped';
+      if (budgetEnd && execution.end!.code === budgetExhaustedCode) {
+        // Ticket 48: progress is decided from the Host's two fingerprints only (start recorded at preparation, end after the clean stop).
+        if (budgetEnd.origin && execution.origin) execution.origin.atEnd = budgetEnd.origin;
+        const progress = budgetEnd.origin
+          ? originProgress(execution.origin?.atStart ?? null, budgetEnd.origin)
+          : budgetEndProgress(execution.checkout?.atStart ?? null, budgetEnd.atEnd);
+        execution.checkout = { atStart: execution.checkout?.atStart ?? null, atEnd: budgetEnd.atEnd, progress };
+        work.history.push({
+          at: new Date().toISOString(),
+          event: 'budget-end-observed',
+          origin: 'controller-budget',
+          executionId,
+          detail: (progress.kind === 'progress'
+            ? `progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`
+            : progress.kind === 'none'
+              ? 'no-progress'
+              : `unknown:${progress.code}`
+          ).slice(0, 512),
+        });
+      }
+      if (cessation !== 'confirmed') return 'kept' as const;
+      applyConfirmedCessation(work, execution, await slotsOf(tx, execution), { returned: true });
+      return 'released' as const;
+    },
+  );
 }
 
 /**
@@ -1205,42 +1214,42 @@ export async function holdExecution(
   /** A review round stopped by the Harness quota: the reset and credential its wait takes. */
   quota?: HarnessQuota,
 ) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    if (!document.work || !execution || execution.executionId !== executionId || execution.state === 'released') return 'stale' as const;
-    execution.held = {
-      code,
-      phase: execution.dispatch.phase,
-      at: new Date().toISOString(),
-      nextStep,
-      ...heldFacts(detail, quota),
-    };
-    // An explicit hold means the outcome is unknown: the scope changes it delivered are offered again, not lost.
-    for (const update of deliveredBy(document.work, executionId)) {
-      Object.assign(update, { state: 'pending', executionId: null, reoffers: (update.reoffers ?? 0) + 1 });
-      document.work.history.push({
-        at: execution.held.at,
-        event: 'scope-update-reoffered',
-        origin: 'controller-dispatch',
-        scopeUpdateId: update.scopeUpdateId,
-        detail: code,
-      });
-    }
-    if (execution.state !== 'ended') execution.state = 'held';
-    if (provenNonStart) releaseReservation(document.work, execution, execution.held.at);
-    history(document.work, 'execution-held', executionId, code);
-    return 'held' as const;
-  }, BACKGROUND_CONTEXT);
+  return guardedChange(
+    session,
+    work_id,
+    allOf(currentExecution(executionId), work => work.execution!.state !== 'released'),
+    work => {
+      const execution = work.execution!;
+      execution.held = {
+        code,
+        phase: execution.dispatch.phase,
+        at: new Date().toISOString(),
+        nextStep,
+        ...heldFacts(detail, quota),
+      };
+      // An explicit hold means the outcome is unknown: the scope changes it delivered are offered again, not lost.
+      for (const update of deliveredBy(work, executionId)) {
+        Object.assign(update, { state: 'pending', executionId: null, reoffers: (update.reoffers ?? 0) + 1 });
+        work.history.push({
+          at: execution.held.at,
+          event: 'scope-update-reoffered',
+          origin: 'controller-dispatch',
+          scopeUpdateId: update.scopeUpdateId,
+          detail: code,
+        });
+      }
+      if (execution.state !== 'ended') execution.state = 'held';
+      if (provenNonStart) releaseReservation(work, execution, execution.held.at);
+      history(work, 'execution-held', executionId, code);
+      return 'held' as const;
+    },
+  );
 }
 
 /** Activation refused by revalidation BEFORE any worker request, after the own boot ceased: release Slot, Work back to its FIFO turn. */
 export async function releaseBeforeStart(session: Session, work_id: string, executionId: string, reasons: string[], code = 'ACTIVATION_REVALIDATION_REFUSED') {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.state !== 'reserved' || execution.start) return 'stale' as const;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), unstartedReservation), async (work, tx) => {
+    const execution = work.execution!;
     const occupancy = await slotsOf(tx, execution);
     delete occupancy.held[executionId];
     execution.state = 'released';
@@ -1252,7 +1261,7 @@ export async function releaseBeforeStart(session: Session, work_id: string, exec
     history(work, 'execution-released', executionId, reasons.join(','));
     settleCancelled(work, execution.held.at);
     return 'released' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -1269,11 +1278,8 @@ export async function blockBeforeStart(
   /** What else the block records on the Work, in the same commit. */
   mark?: (work: WorkRecord, at: string) => void,
 ) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.state !== 'reserved' || execution.start) return 'stale' as const;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), unstartedReservation), async (work, tx) => {
+    const execution = work.execution!;
     const occupancy = await slotsOf(tx, execution);
     delete occupancy.held[executionId];
     const now = new Date().toISOString();
@@ -1288,16 +1294,19 @@ export async function blockBeforeStart(
     history(work, 'execution-released', executionId, code);
     settleCancelled(work, now);
     return 'blocked' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Lifts the `ORIGIN_BASE_ABSENT` block recorded for `branch` (its branch back on `origin`, or the Work no longer starting over it). */
 export async function liftBaseAbsent(session: Session, work_id: string, branch: string) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work || work.baseAbsent?.branch !== branch) return 'stale' as const;
-    work.baseAbsent = null;
-    work.impediments = work.impediments.filter(item => item.code !== 'ORIGIN_BASE_ABSENT');
-    return 'lifted' as const;
-  }, BACKGROUND_CONTEXT);
+  return guardedChange(
+    session,
+    work_id,
+    work => work.baseAbsent?.branch === branch,
+    work => {
+      work.baseAbsent = null;
+      work.impediments = work.impediments.filter(item => item.code !== 'ORIGIN_BASE_ABSENT');
+      return 'lifted' as const;
+    },
+  );
 }

@@ -11,7 +11,6 @@ import type {
   QuestionView,
   WorkCorrection,
 } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
 import { readSpacing } from '../rules/github-quota.js';
 import {
   commentCommand,
@@ -24,7 +23,7 @@ import {
   undeliveredHuman,
 } from '../rules/feedback.js';
 import { commentEligibility, questionRefReplyBody } from '../rules/questions.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { allOf, guardedChange, openCurrentWork, workExists, loadWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { activeExecution } from './execution.js';
 import { acceptAnswer, questions, readQuestion, recordIgnored } from './questions.js';
@@ -48,8 +47,6 @@ const bound = (items: FeedbackRequest[]) => {
   const settled = items.filter(item => !open.includes(item)).slice(-Math.max(0, feedbackLimits.requests - open.length));
   return items.filter(item => open.includes(item) || settled.includes(item));
 };
-const isCurrent = (work: WorkRecord | null, index: { tickets: Record<string, { current?: string } | undefined> }) =>
-  Boolean(work && work.result === 'open' && index.tickets[ticketKey(work.ticket)]?.current === work.work_id);
 const headOf = (work: WorkRecord) => work.publication?.verified?.head ?? work.checks?.latest.pullRequest.headSha ?? null;
 /** Inside a commit: the identity is settled for good (bounded tombstone; survives the eviction of the request record). */
 function tombstone(work: WorkRecord, feedbackId: string) {
@@ -81,10 +78,8 @@ function ignore(feedback: FeedbackView, at: string, origin: string, code: string
  * independent request, and never a statement that human merge approval is satisfied. Unauthorized reviews leave a bounded summary only.
  */
 export async function recordReviewFeedback(session: Session, work_id: string, observation: Extract<FeedbackObservation, { kind: 'observed' }>) {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work || !isCurrent(work, index) || work.pullRequest?.number !== observation.number) return 'stale' as const;
+  const ofPullRequest = (work: WorkRecord) => work.pullRequest?.number === observation.number;
+  return guardedChange(session, work_id, allOf(openCurrentWork, ofPullRequest), work => {
     const now = new Date().toISOString();
     const feedback = feedbackOf(work);
     // A review submitted before this Work was admitted never triggers it (a pre-existing request must not charge a new cycle).
@@ -161,7 +156,7 @@ export async function recordReviewFeedback(session: Session, work_id: string, ob
     feedback.requests = bound(feedback.requests);
     feedback.observedAt = observation.observedAt;
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 type RepairOrigin =
@@ -182,8 +177,7 @@ export async function acceptRepairRequest(
       if (JSON.stringify(request.input) !== JSON.stringify(ingress)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return JSON.parse(JSON.stringify(request.receipt)) as RepairReceipt;
     }
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     const sha256 = digest(input.reason);
     const base = { kind: 'durable' as const, request_id: input.request_id, operation: 'repair' as const, work_id: input.work_id };
     let receipt: RepairReceipt;
@@ -209,7 +203,14 @@ export async function acceptRepairRequest(
       const unresolved = (work.feedback?.requests ?? [])
         .filter(item => item.code === 'EXPLICIT_REPAIR' && (item.state === 'pending' || item.state === 'in-correction'))
         .map(item => item.feedback.sha256);
-      const decision = repairRequestDecision({ result: work.result, current: isCurrent(work, index), reason: input.reason, sha256, unresolved, phase });
+      const decision = repairRequestDecision({
+        result: work.result,
+        current: await openCurrentWork(work, tx),
+        reason: input.reason,
+        sha256,
+        unresolved,
+        phase,
+      });
       const now = new Date().toISOString();
       if (decision.outcome === 'not-applied' || decision.outcome === 'already-covered') {
         receipt = {
@@ -324,9 +325,7 @@ export async function ingestComment(session: Session, work: Pick<WorkRecord, 'wo
  * (once per comment) with the open ones; no Question changes.
  */
 async function questionOfRef(session: Session, work_id: string, ref: string, comment: ConversationCommentFact): Promise<string | null> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return null;
+  const found = await guardedChange(session, work_id, workExists, async (work, tx) => {
     const own: QuestionView[] = [];
     for (const id of work.questions ?? []) {
       const question = (await tx.doc(questions, id, null)).question;
@@ -345,7 +344,8 @@ async function questionOfRef(session: Session, work_id: string, ref: string, com
       body: questionRefReplyBody({ workId: work.work_id, source: comment.url, ref, open }),
     });
     return null;
-  }, BACKGROUND_CONTEXT);
+  });
+  return found === 'stale' ? null : found;
 }
 
 /** A developer's answer to one Question: its own eligibility (unedited, after the Question), then the single acceptance. */
@@ -379,19 +379,13 @@ async function ingestAnswer(
 }
 
 async function recordWorkIgnored(session: Session, work_id: string, origin: string, code: string) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return;
-    ignore(feedbackOf(work), new Date().toISOString(), origin, code);
-  }, BACKGROUND_CONTEXT);
+  await guardedChange(session, work_id, workExists, work => ignore(feedbackOf(work), new Date().toISOString(), origin, code));
 }
 async function recordPullRequestCursor(session: Session, work_id: string, cursor: number) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return;
+  await guardedChange(session, work_id, workExists, work => {
     const feedback = feedbackOf(work);
     if (feedback.pullRequestCursor === null || cursor > feedback.pullRequestCursor) feedback.pullRequestCursor = cursor;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**

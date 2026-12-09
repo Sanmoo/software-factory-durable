@@ -5,7 +5,7 @@ import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TriageAttempt, TriageRequest, TriageSourceRef, TriageTimelineEntry } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { isTerminalTriageState, startHold, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
-import { ticketIndex } from './work-record.js';
+import { ticketIndexIn } from './work-record.js';
 import type { Session } from './store.js';
 
 // The durable Triage request. One document per request (`factory.triage-request`), even if no Work ever
@@ -70,7 +70,7 @@ export async function requestTriage(
 ): Promise<TriageRequestResult> {
   const key = ticketKey(input.ticket);
   return session.commit(async tx => {
-    const work = (await tx.doc(ticketIndex)).tickets[key];
+    const work = (await ticketIndexIn(tx)).tickets[key];
     if (work) return { kind: 'work-exists' as const, work_id: work.current };
     const index = await tx.doc(triageIndex);
     const previous = index.tickets[key] ?? [];

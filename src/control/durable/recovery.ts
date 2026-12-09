@@ -1,4 +1,3 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type {
   AccessDependencies,
@@ -40,7 +39,7 @@ import {
 import { credentialRefusedRoles, settleInterruptedReviews } from '../rules/review-recovery.js';
 import { applyBootDeferral, applyRecoveryRequest } from './recovery-request.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
-import { readWork, ticketIndex, works, type WorkRecord } from './work-record.js';
+import { allOf, currentExecution, guardedChange, readTicketIndex, readWork, type WorkRecord } from './work-record.js';
 import {
   applyConfirmedCessation,
   consumeReservation,
@@ -214,270 +213,274 @@ export async function settleInterruption(
     question?: QuestionObservation | null;
   },
 ): Promise<RecoveryRecord['decision'] | 'stale'> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, input.work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== input.executionId || !unsettled(execution)) return 'stale' as const;
-    const now = new Date().toISOString();
-    let questionNote: string | null = questionNoteOf(input.question);
-    const found: RecoveryRecord['found'] = {
-      state: execution.state,
-      phase: execution.dispatch.phase,
-      held: execution.held?.code ?? null,
-      end: execution.end ? `${execution.end.outcome}:${execution.end.code ?? ''}` : null,
-      origin: execution.timing?.origin ?? null,
-    };
-    const record = async (start: RecoveryRecord['start'], decision: RecoveryRecord['decision'], code: string | null) => {
-      // Assigned as a new array: a doc value assigned then mutated in place is not what the commit persists.
-      execution.recovery = [
-        ...(execution.recovery ?? []),
-        {
+  return guardedChange(
+    session,
+    input.work_id,
+    allOf(currentExecution(input.executionId), work => unsettled(work.execution)),
+    async (work, tx) => {
+      const execution = work.execution!;
+      const now = new Date().toISOString();
+      let questionNote: string | null = questionNoteOf(input.question);
+      const found: RecoveryRecord['found'] = {
+        state: execution.state,
+        phase: execution.dispatch.phase,
+        held: execution.held?.code ?? null,
+        end: execution.end ? `${execution.end.outcome}:${execution.end.code ?? ''}` : null,
+        origin: execution.timing?.origin ?? null,
+      };
+      const record = async (start: RecoveryRecord['start'], decision: RecoveryRecord['decision'], code: string | null) => {
+        // Assigned as a new array: a doc value assigned then mutated in place is not what the commit persists.
+        execution.recovery = [
+          ...(execution.recovery ?? []),
+          {
+            at: now,
+            controllerRunId: input.controllerRunId,
+            trigger: input.trigger,
+            found,
+            cessation: input.cessation,
+            start,
+            decision,
+            code,
+            ...(questionNote ? { question: questionNote } : {}),
+          },
+        ];
+        work.history.push({
           at: now,
-          controllerRunId: input.controllerRunId,
-          trigger: input.trigger,
-          found,
-          cessation: input.cessation,
-          start,
-          decision,
-          code,
-          ...(questionNote ? { question: questionNote } : {}),
-        },
-      ];
-      work.history.push({
-        at: now,
-        event: 'execution-reconciled',
-        origin: 'controller-recovery',
-        executionId: execution.executionId,
-        detail: `${decision}${code ? `:${code}` : ''}; cessation ${input.cessation.result} (${input.cessation.basis}); start ${start.kind}`,
+          event: 'execution-reconciled',
+          origin: 'controller-recovery',
+          executionId: execution.executionId,
+          detail: `${decision}${code ? `:${code}` : ''}; cessation ${input.cessation.result} (${input.cessation.basis}); start ${start.kind}`,
+        });
+        // Ticket 25: a cancelled Work is never requeued by its reconciliation; its cancellation ceases once nothing of it can act.
+        settleCancelled(work, now);
+        // An internal loss this settlement found is lifted in the same commit: the Work resumes without ever waiting on it.
+        await recoverInternalLosses(tx, work, /* running: this commit settles the Execution */ false, now);
+        return decision;
+      };
+      const preActivation = ['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start;
+      const observed = input.observation;
+      // A discovered receipt must be THIS Execution's (identity of the invocation the Control reserved), never another one's.
+      const matching =
+        observed?.kind === 'receipt' &&
+        observed.receipt.workId === input.work_id &&
+        observed.receipt.executionId === execution.executionId &&
+        observed.receipt.invocationId === execution.invocationId;
+      let start = startDecision({
+        confirmed: execution.start,
+        phase: execution.dispatch.phase,
+        cessation: input.cessation.result,
+        observation: startObservationOf(observed, matching),
       });
-      // Ticket 25: a cancelled Work is never requeued by its reconciliation; its cancellation ceases once nothing of it can act.
-      settleCancelled(work, now);
-      // An internal loss this settlement found is lifted in the same commit: the Work resumes without ever waiting on it.
-      await recoverInternalLosses(tx, work, /* running: this commit settles the Execution */ false, now);
-      return decision;
-    };
-    const preActivation = ['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start;
-    const observed = input.observation;
-    // A discovered receipt must be THIS Execution's (identity of the invocation the Control reserved), never another one's.
-    const matching =
-      observed?.kind === 'receipt' &&
-      observed.receipt.workId === input.work_id &&
-      observed.receipt.executionId === execution.executionId &&
-      observed.receipt.invocationId === execution.invocationId;
-    let start = startDecision({
-      confirmed: execution.start,
-      phase: execution.dispatch.phase,
-      cessation: input.cessation.result,
-      observation: startObservationOf(observed, matching),
-    });
-    // A preserved ask_user request (or a found record) proves a worker ran: never "not started" by the missing receipt alone.
-    const askedEvidence = input.question?.kind === 'question' || (input.question?.kind === 'uncertain' && questionRecordFound(input.question.code));
-    if (start.kind === 'not-started' && askedEvidence) start = { kind: 'uncertain', code: 'QUESTION_WITHOUT_START_RECEIPT' };
-    const settlement = interruptionSettlement({ cessation: input.cessation.result, preActivation, start, heldCode: execution.held?.code ?? null });
-    if (settlement.decision === 'kept') {
-      // Local uncertainty: this Work keeps its Slot and is blocked; independents with proven capacity may proceed.
-      addImpediment(work, recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', input.cessation.basis, now));
-      if (settlement.releaseReservation) releaseReservation(work, execution, now);
-      if (execution.state !== 'ended' && execution.state !== 'held') {
-        execution.state = 'held';
-        execution.held = {
-          code: 'RECOVERY_CESSATION_UNCONFIRMED',
+      // A preserved ask_user request (or a found record) proves a worker ran: never "not started" by the missing receipt alone.
+      const askedEvidence = input.question?.kind === 'question' || (input.question?.kind === 'uncertain' && questionRecordFound(input.question.code));
+      if (start.kind === 'not-started' && askedEvidence) start = { kind: 'uncertain', code: 'QUESTION_WITHOUT_START_RECEIPT' };
+      const settlement = interruptionSettlement({ cessation: input.cessation.result, preActivation, start, heldCode: execution.held?.code ?? null });
+      if (settlement.decision === 'kept') {
+        // Local uncertainty: this Work keeps its Slot and is blocked; independents with proven capacity may proceed.
+        addImpediment(work, recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', input.cessation.basis, now));
+        if (settlement.releaseReservation) releaseReservation(work, execution, now);
+        if (execution.state !== 'ended' && execution.state !== 'held') {
+          execution.state = 'held';
+          execution.held = {
+            code: 'RECOVERY_CESSATION_UNCONFIRMED',
+            phase: execution.dispatch.phase,
+            at: now,
+            nextStep: 'Cessation of the own activity is not confirmed; no substitute starts.',
+          };
+        }
+        return record(settlement.start, settlement.decision, settlement.code);
+      }
+      // This boot's host evidence confirms the cessation: an earlier unconfirmed-cessation block is lifted (the evidence is in `recovery[]`).
+      work.impediments = withoutCessationBlock(work.impediments);
+      // Ticket 28: an outstanding reviewer retry reservation follows the same start evidence — a receipt consumes it once, a complete listing
+      // without one releases it; an uncertain start keeps it and blocks the Work for a decision (never consumed or released by guess).
+      const reviewerSettlement = settleReviewerReservations(work, execution, {
+        cessation: 'confirmed',
+        receipt: invocationId => {
+          const seen = input.reviewerReceipts?.[invocationId];
+          if (seen?.kind === 'receipt')
+            return seen.receipt.invocationId === invocationId && seen.receipt.executionId === execution.executionId
+              ? { kind: 'receipt', id: seen.receipt.id }
+              : { kind: 'uncertain', code: 'START_RECEIPT_MISMATCH' };
+          return seen?.kind === 'absent'
+            ? { kind: 'absent' }
+            : { kind: 'uncertain', code: seen?.kind === 'uncertain' ? seen.code : 'START_RECEIPT_OBSERVATION_NOT_COMPOSED' };
+        },
+      });
+      const keptReviewer = reviewerSettlement.find(item => item.outcome === 'kept');
+      if (keptReviewer) addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', `reviewer retry ${keptReviewer.invocationId}`, now));
+      const occupancy = await slotsOf(tx, execution);
+      if (start.kind === 'not-started') {
+        // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
+        delete occupancy.held[execution.executionId];
+        execution.slot = { ...execution.slot, held: false, releasedAt: now };
+        const automatic = automaticStartOf(work, settlement.decision === 'blocked' ? settlement.code : null);
+        settleRefusedCharge(work, execution, automatic, now);
+        const code = execution.held?.code ?? null;
+        execution.state = 'released';
+        execution.held ??= {
+          code: 'INTERRUPTED_BEFORE_START',
           phase: execution.dispatch.phase,
           at: now,
-          nextStep: 'Cessation of the own activity is not confirmed; no substitute starts.',
+          nextStep: `No worker started (${start.basis}); the reservation was released without consumption.`,
         };
-      }
-      return record(settlement.start, settlement.decision, settlement.code);
-    }
-    // This boot's host evidence confirms the cessation: an earlier unconfirmed-cessation block is lifted (the evidence is in `recovery[]`).
-    work.impediments = withoutCessationBlock(work.impediments);
-    // Ticket 28: an outstanding reviewer retry reservation follows the same start evidence — a receipt consumes it once, a complete listing
-    // without one releases it; an uncertain start keeps it and blocks the Work for a decision (never consumed or released by guess).
-    const reviewerSettlement = settleReviewerReservations(work, execution, {
-      cessation: 'confirmed',
-      receipt: invocationId => {
-        const seen = input.reviewerReceipts?.[invocationId];
-        if (seen?.kind === 'receipt')
-          return seen.receipt.invocationId === invocationId && seen.receipt.executionId === execution.executionId
-            ? { kind: 'receipt', id: seen.receipt.id }
-            : { kind: 'uncertain', code: 'START_RECEIPT_MISMATCH' };
-        return seen?.kind === 'absent'
-          ? { kind: 'absent' }
-          : { kind: 'uncertain', code: seen?.kind === 'uncertain' ? seen.code : 'START_RECEIPT_OBSERVATION_NOT_COMPOSED' };
-      },
-    });
-    const keptReviewer = reviewerSettlement.find(item => item.outcome === 'kept');
-    if (keptReviewer) addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', `reviewer retry ${keptReviewer.invocationId}`, now));
-    const occupancy = await slotsOf(tx, execution);
-    if (start.kind === 'not-started') {
-      // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
-      delete occupancy.held[execution.executionId];
-      execution.slot = { ...execution.slot, held: false, releasedAt: now };
-      const automatic = automaticStartOf(work, settlement.decision === 'blocked' ? settlement.code : null);
-      settleRefusedCharge(work, execution, automatic, now);
-      const code = execution.held?.code ?? null;
-      execution.state = 'released';
-      execution.held ??= {
-        code: 'INTERRUPTED_BEFORE_START',
-        phase: execution.dispatch.phase,
-        at: now,
-        nextStep: `No worker started (${start.basis}); the reservation was released without consumption.`,
-      };
-      work.queue = { ...work.queue, pending: true };
-      work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
-      if (settlement.decision === 'blocked') {
-        const blocked = settlement.code!;
-        return record(settlement.start, settleRefusedStart(work, execution, blocked, automatic, input.cessation.result, now), blocked);
-      }
-      // Ticket 50: lack of host memory/storage passes on its own: same queue position behind a persisted capacity wait, nothing charged.
-      // v2 (Operator decision 5): a refusal of the sandbox's service waits the same way, and its cause is the visible reason of the wait.
-      if (isBootCapacityRefusal(code))
-        applyBootDeferral(work, { executionId: execution.executionId, code: code!, detail: execution.held?.detail ?? null, at: now });
-      return record(settlement.start, 'requeued', code);
-    }
-    if (start.kind === 'uncertain') {
-      // The reservation stays (never consumed or released by guess); the capacity is free (cessation confirmed); blocked for a decision.
-      if (execution.state !== 'ended' || !execution.end) {
-        execution.state = 'ended';
-        execution.end = { at: now, outcome: 'failure', code: start.code, cessation: 'confirmed' };
-        reofferUnlessCompleted(work, execution.executionId, 'failure', now);
-      }
-      execution.end.cessation = 'confirmed';
-      execution.dispatch.phase = 'stopped';
-      delete occupancy.held[execution.executionId];
-      execution.slot = { ...execution.slot, held: false, releasedAt: now };
-      work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
-      addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', start.code, now));
-      return record(settlement.start, 'blocked', start.code);
-    }
-    if (start.source === 'receipt-discovered') {
-      // "Recibo completo sincronizado confirma início e consumo único mesmo sem notificação".
-      execution.start = discoveredStart(start.receiptId, observed, now);
-      work.history.push({
-        at: now,
-        event: 'execution-started',
-        origin: 'controller-dispatch',
-        executionId: execution.executionId,
-        detail: `${start.receiptId}:receipt-discovered`,
-      });
-      consumeReservation(work, execution, now);
-      boundDiscoveredDuration(work, execution, observed?.kind === 'receipt' ? observed.recordedAt : now, now);
-    }
-    const startRecord: RecoveryRecord['start'] = settlement.start;
-    settleInterruptedReviews(execution.review?.rounds ?? [], now);
-    let decision: RecoveryRecord['decision'];
-    let code: string | null;
-    // Acceptance finding A9, part B: an end the Execution itself returned (recorded before this reconciliation) keeps its automatic recovery.
-    const returned = execution.state === 'ended' && Boolean(execution.end);
-    if (execution.state === 'ended' && execution.end) {
-      // The end was recorded earlier (with ticket 11's scope handling) but its cessation was not confirmed then.
-      code = execution.end.outcome === 'failure' ? (execution.end.code ?? 'CONTROLLER_CRASH') : execution.end.outcome;
-      decision = endDecision(execution.end.outcome);
-    } else {
-      // A Question recorded by this Execution (durable before its ACK) is the end: the Work waits for its answer, never a recovery.
-      let questionId: string | null = null;
-      for (const id of work.questions ?? []) {
-        const question = (await tx.doc(questions, id, null)).question;
-        if (question?.executionId === execution.executionId && question.workId === work.work_id) {
-          questionId = id;
-          break;
+        work.queue = { ...work.queue, pending: true };
+        work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
+        if (settlement.decision === 'blocked') {
+          const blocked = settlement.code!;
+          return record(settlement.start, settleRefusedStart(work, execution, blocked, automatic, input.cessation.result, now), blocked);
         }
+        // Ticket 50: lack of host memory/storage passes on its own: same queue position behind a persisted capacity wait, nothing charged.
+        // v2 (Operator decision 5): a refusal of the sandbox's service waits the same way, and its cause is the visible reason of the wait.
+        if (isBootCapacityRefusal(code))
+          applyBootDeferral(work, { executionId: execution.executionId, code: code!, detail: execution.held?.detail ?? null, at: now });
+        return record(settlement.start, 'requeued', code);
       }
-      // Ticket 27 (spec §5.5 "ACK perdido recupera ... solicitação íntegra com mesma identidade; conteúdo perdido bloqueia"): ONLY a positive
-      // finding of the request the worker preserved changes the ordinary path. An intact one the Control never recorded is recorded NOW with
-      // its own identity and content (unless it was refused live: that refusal stands); a found record that is not intact blocks (nothing
-      // invented); a transient read failure keeps the ordinary recovery (noted in recovery[]).
-      let lostQuestion: string | null = null;
-      let lostRecords: { questionId: string | null; records: string[] } = { questionId: null, records: [] };
-      let recovered = false;
-      if (!questionId && input.question) {
-        const seen = input.question;
-        const document = seen.kind === 'question' ? await tx.doc(questions, seen.request.questionId, null) : null;
-        const known = document?.question ?? null;
-        const decided = recoveredQuestionDecision({
-          workId: work.work_id,
-          executionId: execution.executionId,
-          observation:
-            seen.kind === 'question'
-              ? {
-                  kind: 'question',
-                  questionId: seen.request.questionId,
-                  sha256: seen.request.sha256,
-                  intact: intactRequest(seen.request, work.work_id),
-                  refused: execution.questionRefusals?.find(item => item.questionId === seen.request.questionId)?.code ?? null,
-                }
-              : seen,
-          existing: known ? { workId: known.workId, executionId: known.executionId, sha256: known.content.sha256 } : null,
-          result: work.result,
-        });
-        if (seen.kind === 'question') lostRecords = { questionId: seen.request.questionId, records: [seen.request.reference.id] };
-        if (decided.kind === 'block') lostQuestion = decided.code;
-        else if (decided.kind === 'skip') questionNote = `not-recorded:${decided.code}`;
-        else if (decided.kind === 'honor-refusal') questionNote = `refused-live:${decided.code}`;
-        else if (decided.kind === 'bind') questionId = known!.questionId;
-        else if (decided.kind === 'record' && seen.kind === 'question') {
-          const recorded = recordQuestionDocument(document!, work, {
-            executionId: execution.executionId,
-            invocationId: execution.invocationId,
-            request: seen.request,
-            from: 'records-recovery',
-            now,
-          });
-          if (recorded.kind !== 'refused') {
-            questionId = seen.request.questionId;
-            recovered = true;
-            questionNote = `recorded:${questionId}`;
-          } else lostQuestion = recorded.code;
+      if (start.kind === 'uncertain') {
+        // The reservation stays (never consumed or released by guess); the capacity is free (cessation confirmed); blocked for a decision.
+        if (execution.state !== 'ended' || !execution.end) {
+          execution.state = 'ended';
+          execution.end = { at: now, outcome: 'failure', code: start.code, cessation: 'confirmed' };
+          reofferUnlessCompleted(work, execution.executionId, 'failure', now);
         }
+        execution.end.cessation = 'confirmed';
+        execution.dispatch.phase = 'stopped';
+        delete occupancy.held[execution.executionId];
+        execution.slot = { ...execution.slot, held: false, releasedAt: now };
+        work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
+        addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', start.code, now));
+        return record(settlement.start, 'blocked', start.code);
       }
-      const ended = interruptedEnd({ questionId, recovered, trigger: input.trigger, blocked: lostQuestion, heldCode: execution.held?.code ?? null });
-      // Ticket 41: when the chosen end IS the block, the lost request keeps a stable reference, the one an explicit operator override must name
-      // (nothing of it is reconstructed). An earlier operator decision on this Execution is never replaced.
-      if (lostQuestion && ended.outcome === 'failure' && ended.code === lostQuestion && !execution.blockedRequest?.override) {
-        execution.blockedRequest = {
-          reference: blockedRequestReference(
-            blockedRequestToken({ invocationId: execution.invocationId, records: lostRecords.records, executionId: execution.executionId }),
-            lostQuestion,
-          ),
-          code: lostQuestion,
-          ...lostRecords,
+      if (start.source === 'receipt-discovered') {
+        // "Recibo completo sincronizado confirma início e consumo único mesmo sem notificação".
+        execution.start = discoveredStart(start.receiptId, observed, now);
+        work.history.push({
           at: now,
-          override: null,
+          event: 'execution-started',
+          origin: 'controller-dispatch',
+          executionId: execution.executionId,
+          detail: `${start.receiptId}:receipt-discovered`,
+        });
+        consumeReservation(work, execution, now);
+        boundDiscoveredDuration(work, execution, observed?.kind === 'receipt' ? observed.recordedAt : now, now);
+      }
+      const startRecord: RecoveryRecord['start'] = settlement.start;
+      settleInterruptedReviews(execution.review?.rounds ?? [], now);
+      let decision: RecoveryRecord['decision'];
+      let code: string | null;
+      // Acceptance finding A9, part B: an end the Execution itself returned (recorded before this reconciliation) keeps its automatic recovery.
+      const returned = execution.state === 'ended' && Boolean(execution.end);
+      if (execution.state === 'ended' && execution.end) {
+        // The end was recorded earlier (with ticket 11's scope handling) but its cessation was not confirmed then.
+        code = execution.end.outcome === 'failure' ? (execution.end.code ?? 'CONTROLLER_CRASH') : execution.end.outcome;
+        decision = endDecision(execution.end.outcome);
+      } else {
+        // A Question recorded by this Execution (durable before its ACK) is the end: the Work waits for its answer, never a recovery.
+        let questionId: string | null = null;
+        for (const id of work.questions ?? []) {
+          const question = (await tx.doc(questions, id, null)).question;
+          if (question?.executionId === execution.executionId && question.workId === work.work_id) {
+            questionId = id;
+            break;
+          }
+        }
+        // Ticket 27 (spec §5.5 "ACK perdido recupera ... solicitação íntegra com mesma identidade; conteúdo perdido bloqueia"): ONLY a positive
+        // finding of the request the worker preserved changes the ordinary path. An intact one the Control never recorded is recorded NOW with
+        // its own identity and content (unless it was refused live: that refusal stands); a found record that is not intact blocks (nothing
+        // invented); a transient read failure keeps the ordinary recovery (noted in recovery[]).
+        let lostQuestion: string | null = null;
+        let lostRecords: { questionId: string | null; records: string[] } = { questionId: null, records: [] };
+        let recovered = false;
+        if (!questionId && input.question) {
+          const seen = input.question;
+          const document = seen.kind === 'question' ? await tx.doc(questions, seen.request.questionId, null) : null;
+          const known = document?.question ?? null;
+          const decided = recoveredQuestionDecision({
+            workId: work.work_id,
+            executionId: execution.executionId,
+            observation:
+              seen.kind === 'question'
+                ? {
+                    kind: 'question',
+                    questionId: seen.request.questionId,
+                    sha256: seen.request.sha256,
+                    intact: intactRequest(seen.request, work.work_id),
+                    refused: execution.questionRefusals?.find(item => item.questionId === seen.request.questionId)?.code ?? null,
+                  }
+                : seen,
+            existing: known ? { workId: known.workId, executionId: known.executionId, sha256: known.content.sha256 } : null,
+            result: work.result,
+          });
+          if (seen.kind === 'question') lostRecords = { questionId: seen.request.questionId, records: [seen.request.reference.id] };
+          if (decided.kind === 'block') lostQuestion = decided.code;
+          else if (decided.kind === 'skip') questionNote = `not-recorded:${decided.code}`;
+          else if (decided.kind === 'honor-refusal') questionNote = `refused-live:${decided.code}`;
+          else if (decided.kind === 'bind') questionId = known!.questionId;
+          else if (decided.kind === 'record' && seen.kind === 'question') {
+            const recorded = recordQuestionDocument(document!, work, {
+              executionId: execution.executionId,
+              invocationId: execution.invocationId,
+              request: seen.request,
+              from: 'records-recovery',
+              now,
+            });
+            if (recorded.kind !== 'refused') {
+              questionId = seen.request.questionId;
+              recovered = true;
+              questionNote = `recorded:${questionId}`;
+            } else lostQuestion = recorded.code;
+          }
+        }
+        const ended = interruptedEnd({ questionId, recovered, trigger: input.trigger, blocked: lostQuestion, heldCode: execution.held?.code ?? null });
+        // Ticket 41: when the chosen end IS the block, the lost request keeps a stable reference, the one an explicit operator override must name
+        // (nothing of it is reconstructed). An earlier operator decision on this Execution is never replaced.
+        if (lostQuestion && ended.outcome === 'failure' && ended.code === lostQuestion && !execution.blockedRequest?.override) {
+          execution.blockedRequest = {
+            reference: blockedRequestReference(
+              blockedRequestToken({ invocationId: execution.invocationId, records: lostRecords.records, executionId: execution.executionId }),
+              lostQuestion,
+            ),
+            code: lostQuestion,
+            ...lostRecords,
+            at: now,
+            override: null,
+          };
+        }
+        const outcome = ended.outcome;
+        code = outcome === 'question' ? 'question' : (ended.code ?? 'CONTROLLER_CRASH');
+        execution.state = 'ended';
+        execution.end = {
+          at: now,
+          outcome,
+          code: outcome === 'question' ? null : code,
+          cessation: 'confirmed',
+          ...(ended.questionId ? { questionId: ended.questionId } : {}),
         };
+        reofferUnlessCompleted(work, execution.executionId, outcome, now);
+        decision = endDecision(outcome);
       }
-      const outcome = ended.outcome;
-      code = outcome === 'question' ? 'question' : (ended.code ?? 'CONTROLLER_CRASH');
-      execution.state = 'ended';
-      execution.end = {
-        at: now,
-        outcome,
-        code: outcome === 'question' ? null : code,
-        cessation: 'confirmed',
-        ...(ended.questionId ? { questionId: ended.questionId } : {}),
-      };
-      reofferUnlessCompleted(work, execution.executionId, outcome, now);
-      decision = endDecision(outcome);
-    }
-    // Shared with the live release (ticket 11 scope consumption/requeue, question/timeout/stop positions, ONE operational recovery).
-    const answered = applyConfirmedCessation(work, execution, occupancy, { returned });
-    if (execution.end.outcome === 'failure') {
-      const classified = classifyInterruption(execution.end.code);
-      // The returned failure was answered by ONE automatic operational recovery (pending), or waits for the Harness quota's reset: nothing blocks.
-      if (classified.kind === 'blocking' && answered === 'recovery') return record(startRecord, 'operational-recovery', classified.code);
-      // Ticket 41 (idempotence): a block the operator already overrode is never re-blocked by a later settlement; its recovery stays pending.
-      if (classified.kind === 'blocking' && execution.blockedRequest?.override && execution.blockedRequest.code === classified.code) {
-        return record(startRecord, 'operational-recovery', classified.code);
+      // Shared with the live release (ticket 11 scope consumption/requeue, question/timeout/stop positions, ONE operational recovery).
+      const answered = applyConfirmedCessation(work, execution, occupancy, { returned });
+      if (execution.end.outcome === 'failure') {
+        const classified = classifyInterruption(execution.end.code);
+        // The returned failure was answered by ONE automatic operational recovery (pending), or waits for the Harness quota's reset: nothing blocks.
+        if (classified.kind === 'blocking' && answered === 'recovery') return record(startRecord, 'operational-recovery', classified.code);
+        // Ticket 41 (idempotence): a block the operator already overrode is never re-blocked by a later settlement; its recovery stays pending.
+        if (classified.kind === 'blocking' && execution.blockedRequest?.override && execution.blockedRequest.code === classified.code) {
+          return record(startRecord, 'operational-recovery', classified.code);
+        }
+        if (classified.kind === 'blocking') {
+          const lost =
+            execution.blockedRequest && !execution.blockedRequest.override && execution.blockedRequest.code === classified.code
+              ? execution.blockedRequest
+              : null;
+          addImpediment(work, lost ? blockedRequestImpediment(work.work_id, lost.reference, lost.code, now) : blockOf(work, execution, classified.code, now));
+          return record(startRecord, 'blocked', classified.code);
+        }
       }
-      if (classified.kind === 'blocking') {
-        const lost =
-          execution.blockedRequest && !execution.blockedRequest.override && execution.blockedRequest.code === classified.code ? execution.blockedRequest : null;
-        addImpediment(work, lost ? blockedRequestImpediment(work.work_id, lost.reference, lost.code, now) : blockOf(work, execution, classified.code, now));
-        return record(startRecord, 'blocked', classified.code);
-      }
-    }
-    return record(startRecord, decision, code);
-  }, BACKGROUND_CONTEXT);
+      return record(startRecord, decision, code);
+    },
+  );
 }
 
 /** The Impediment of a settled failure that blocks. A reviewer stop names its two operator decisions (new review round, cancel). */
@@ -610,7 +613,7 @@ async function recordUninspectedLoss(
  */
 export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
   const at = new Date().toISOString();
-  const index = await deps.session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const index = await readTicketIndex(deps.session);
   const known = new Map<string, WorkRecord>();
   let reconciled = 0,
     ceased = 0,

@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { cancelledForSubIssues, noticesDue } from '../rules/notices.js';
 import type { WorkNotice } from '../types.js';
-import { works, type WorkRecord } from './work-record.js';
+import { guardedChange, workExists, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
 /** Notices kept per Work: an Impediment told longer ago than the kept ones may be told again. */
@@ -23,9 +22,7 @@ export const mayOweNotices = (work: WorkRecord) =>
  * polling cycle or a restart derives the same identities and records nothing new.
  */
 export async function recordNotices(session: Session, work_id: string): Promise<number> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return 0;
+  const recorded = await guardedChange(session, work_id, workExists, work => {
     const at = new Date().toISOString();
     const recorded: WorkNotice[] = due(work).map(notice => ({
       noticeId: randomUUID(),
@@ -35,5 +32,6 @@ export async function recordNotices(session: Session, work_id: string): Promise<
     }));
     if (recorded.length) work.notices = [...(work.notices ?? []), ...recorded].slice(-kept);
     return recorded.length;
-  }, BACKGROUND_CONTEXT);
+  });
+  return recorded === 'stale' ? 0 : recorded;
 }

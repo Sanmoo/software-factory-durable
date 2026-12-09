@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ConfiguredRepository, QuestionView } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
 import { counterOf, exhaustionCodes, type BudgetCounterName } from '../rules/budget.js';
 import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount } from '../rules/budget-question.js';
 import { occupying } from '../rules/cycles.js';
@@ -10,7 +9,7 @@ import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluab
 import { readinessAction } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
 import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { openCurrentWork, loadWork, type WorkRecord } from './work-record.js';
 import { applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
 import { liftLiveBlock } from './publication.js';
@@ -108,9 +107,8 @@ async function applyAnswers(tx: Tx, work: WorkRecord, limits: (repository: strin
 
 /** The open, current Work of this commit; null otherwise. */
 async function currentWork(tx: Tx, work_id: string) {
-  const index = await tx.doc(ticketIndex);
-  const work = (await tx.doc(works, work_id, null)).work;
-  return work && work.result === 'open' && index.tickets[ticketKey(work.ticket)]?.current === work_id ? work : null;
+  const work = await loadWork(tx, work_id);
+  return work && (await openCurrentWork(work, tx)) ? work : null;
 }
 
 /**

@@ -1,9 +1,8 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { ticketKey } from '../rules/admission.js';
 import { positiveResolution } from '../rules/recovery.js';
 import { internalLossCodes, selfRecovery, type InternalLoss, type SelfRecoveryFacts } from '../rules/self-recovery.js';
 import type { ExecutionView } from '../types.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { guardedChange, ticketIndexIn, workExists, type WorkRecord } from './work-record.js';
 import { consumeReservation } from './execution.js';
 import { questions } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -43,7 +42,7 @@ export async function blockedRequestResolved(tx: Tx, work: WorkRecord) {
 /** The facts `selfRecovery` decides on, read in the commit. */
 async function factsOf(tx: Tx, work: WorkRecord, running: boolean): Promise<SelfRecoveryFacts> {
   const execution = work.execution ?? null;
-  const index = await tx.doc(ticketIndex);
+  const index = await ticketIndexIn(tx);
   return {
     result: work.result,
     current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id,
@@ -122,9 +121,6 @@ async function withdrawExecutionQuestions(tx: Tx, work: WorkRecord, execution: E
 export async function settleInternalLosses(session: Session, readWorks: () => Promise<WorkRecord[]>, running: (work_id: string) => boolean) {
   for (const candidate of await readWorks()) {
     if (candidate.result !== 'open' || running(candidate.work_id) || !candidate.impediments.some(item => internalLossCodes.includes(item.code))) continue;
-    await session.commit(async tx => {
-      const work = (await tx.doc(works, candidate.work_id, null)).work;
-      if (work) await recoverInternalLosses(tx, work, running(work.work_id), new Date().toISOString());
-    }, BACKGROUND_CONTEXT);
+    await guardedChange(session, candidate.work_id, workExists, (work, tx) => recoverInternalLosses(tx, work, running(work.work_id), new Date().toISOString()));
   }
 }

@@ -10,13 +10,18 @@ import { admitExecution } from '../../src/control/durable/execution.js';
 import { ticketKey } from '../../src/control/rules/admission.js';
 import {
   allOf,
+  createWork,
   currentExecution,
+  currentOfTicket,
   guardedChange,
   loadWork,
   openCurrentWork,
   readWork,
+  readTicketIndex,
   reconcilableWork,
+  retireWork,
   ticketIndex,
+  ticketIndexIn,
   workExists,
   works,
   type WorkRecord,
@@ -139,6 +144,16 @@ test('only the current Work of its Ticket, while open, passes: a replaced or end
   assert.equal(await branchOf(session, work_id), 'open current');
 });
 
+test('the current Work of its Ticket passes whatever its result; a replaced one is stale', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  await seed(session, work_id, { result: 'closed-unmerged', current: work_id });
+  assert.equal(await guardedChange(session, work_id, currentOfTicket, mark('current')), 'current');
+  await seed(session, work_id, { result: 'open', current: 'another-work' });
+  assert.equal(await guardedChange(session, work_id, currentOfTicket, mark('replaced')), 'stale');
+  assert.equal(await branchOf(session, work_id), 'current');
+});
+
 test('reconciliation also passes a Work cancelled (even when replaced) or closed without merge, never a delivered or replaced one', async t => {
   const { session, admit } = await store(t);
   const work_id = await admit(1);
@@ -203,4 +218,30 @@ test('a command that already opened its commit loads the Work there: missing is 
     mark('in the command')((await loadWork(tx, work_id))!);
   }, BACKGROUND_CONTEXT);
   assert.equal(await branchOf(session, work_id), 'in the command');
+});
+
+test('a commit over more than one Work reads, creates and retires Works and the Ticket index through the record', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const copy = 'copy-of-' + work_id;
+  await session.commit(async tx => {
+    const work = (await loadWork(tx, work_id))!;
+    work.branch = 'read in the commit';
+    await createWork(tx, { ...JSON.parse(JSON.stringify(work)), work_id: copy });
+    (await ticketIndexIn(tx)).order.push(copy);
+  }, BACKGROUND_CONTEXT);
+  assert.equal(await branchOf(session, work_id), 'read in the commit');
+  assert.equal((await readWork(session, copy))?.work_id, copy);
+  assert.deepEqual((await readTicketIndex(session))?.order, [work_id, copy]);
+  await assert.rejects(
+    session.commit(async tx => createWork(tx, (await loadWork(tx, copy))!), BACKGROUND_CONTEXT),
+    /WORK_IDENTITY_COLLISION/,
+  );
+  await session.commit(async tx => {
+    await retireWork(tx, copy);
+    const index = await ticketIndexIn(tx);
+    index.order = index.order.filter(id => id !== copy);
+  }, BACKGROUND_CONTEXT);
+  assert.equal(await readWork(session, copy), undefined);
+  assert.equal(await session.commit(async tx => loadWork(tx, copy), BACKGROUND_CONTEXT), null);
 });

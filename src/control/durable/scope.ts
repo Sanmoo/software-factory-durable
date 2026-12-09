@@ -4,7 +4,7 @@ import type { ControlInput, ControlReceipt, ScopeUpdateView } from '../types.js'
 import { ticketKey } from '../rules/admission.js';
 import { scopeReasonDecision, scopeUpdateDecision } from '../rules/continuation.js';
 import { linkRequest } from './admission.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { ticketIndexIn, loadWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import type { Session } from './store.js';
 
@@ -29,9 +29,8 @@ export async function acceptScopeUpdate(
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return JSON.parse(JSON.stringify(request.receipt)) as Receipt;
     }
-    const document = await tx.doc(works, input.work_id, null);
-    const work = document.work;
-    const index = await tx.doc(ticketIndex);
+    const work = await loadWork(tx, input.work_id);
+    const index = await ticketIndexIn(tx);
     const hash = sha256(input.reason);
     const refuse = (code: string): Receipt => ({
       kind: 'durable',
