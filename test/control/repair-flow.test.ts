@@ -375,7 +375,7 @@ async function assertHumanCommitKept(h: Awaited<ReturnType<typeof harness>>, rem
     .at(-1)!;
   assert.deepEqual(
     publish.pushPolicy,
-    { branch, head: merged, expected: reconciled, remote: 'https://github.com/acme/project.git' },
+    { branch, head: merged, expected: reconciled, remote: 'https://github.com/acme/project.git', evidence: (await h.work()).work_id },
     'published in its own boot, leased',
   );
   assert.ok(

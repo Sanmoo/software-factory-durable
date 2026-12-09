@@ -155,7 +155,13 @@ test('a human push before the update is incorporated without a Question: the gat
   assert.ok(reconcile!.prompt.includes(`git merge-base --is-ancestor ${human} HEAD`));
   assert.ok(!/Question|answer|authoriz/i.test(reconcile!.prompt), 'no Question, answer or authorization');
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
-  assert.deepEqual(publish.pushPolicy, { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git' });
+  assert.deepEqual(publish.pushPolicy, {
+    branch,
+    head: reconciled,
+    expected: updated,
+    remote: 'https://github.com/acme/project.git',
+    evidence: (await h.work()).work_id,
+  });
   assert.equal(remote.refs![branch], reconciled);
   assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published tip has the human commit as an ancestor');
   assert.equal(work.publication!.reconciliation!.state, 'consumed');
@@ -267,7 +273,13 @@ test('two human pushes in series: the second supersedes the first reconciliation
     'the first reconciliation is published only on top of the second human tip',
   );
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
-  assert.deepEqual(publish.pushPolicy, { branch, head: again, expected: reconciled, remote: 'https://github.com/acme/project.git' });
+  assert.deepEqual(publish.pushPolicy, {
+    branch,
+    head: again,
+    expected: reconciled,
+    remote: 'https://github.com/acme/project.git',
+    evidence: (await h.work()).work_id,
+  });
   assert.equal(remote.refs![branch], again);
   for (const commit of [human, second]) assert.ok(reachable(remote, commit, again), `${commit} is an ancestor of the published tip`);
   assert.equal(work.publication!.reconciliation!.state, 'consumed');
@@ -348,7 +360,7 @@ test('a reconciliation interrupted by a provider failure is recovered as the sam
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
   assert.deepEqual(
     publish.pushPolicy,
-    { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git' },
+    { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git', evidence: (await h.work()).work_id },
     'lease on exactly the tip holding the human commit',
   );
   assert.equal(remote.refs![branch], reconciled);
@@ -411,7 +423,13 @@ test('a human commit the Factory lost is fetched by its SHA and incorporated aga
   assert.ok(reconcile!.prompt.includes(`rebase ${human}`) && reconcile!.prompt.includes(`git merge-base --is-ancestor ${human} HEAD`));
   // Published over the Factory's own head that lost the commit, with the commit back as an ancestor.
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
-  assert.deepEqual(publish.pushPolicy, { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git' });
+  assert.deepEqual(publish.pushPolicy, {
+    branch,
+    head: reconciled,
+    expected: updated,
+    remote: 'https://github.com/acme/project.git',
+    evidence: (await h.work()).work_id,
+  });
   assert.equal(remote.refs![branch], reconciled);
   assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published head has the lost commit as an ancestor');
   assert.ok(eventsOf(work).includes('reconciliation-queued'), eventsOf(work).join(','));
@@ -468,7 +486,13 @@ test('a lost human commit GitHub does not serve blocks the Work with a Notice on
   const divergence = lastDivergence(work);
   assert.deepEqual([divergence.kind, divergence.current, divergence.state], ['change', human, 'resolved']);
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
-  assert.deepEqual(publish.pushPolicy, { branch, head: reconciled, expected: human, remote: 'https://github.com/acme/project.git' });
+  assert.deepEqual(publish.pushPolicy, {
+    branch,
+    head: reconciled,
+    expected: human,
+    remote: 'https://github.com/acme/project.git',
+    evidence: (await h.work()).work_id,
+  });
   assert.ok(reachable(remote, human, remote.refs![branch]!), 'the published head has the commit as an ancestor');
   assert.ok(!work.impediments.length, JSON.stringify(work.impediments));
   assert.equal(remote.comments![4]!.length, 1, 'the Notice is told once');
