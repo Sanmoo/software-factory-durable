@@ -164,6 +164,11 @@ export type SourceTriage = { needsTriage: string; needsInfo: string; readyForHum
 /** Monotonic local clock for live polling cadence; calendar time is only used for observation instants. Tests substitute it. */
 export type PollingClock = { monotonic(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
 export type PollingOptions = { intervalSeconds: number; clock?: PollingClock };
+/**
+ * The Factory definition of a repository, as the controller follows it: asked each polling cycle, `pending` gives the commit of a valid
+ * tip of its branch the controller does not run yet, otherwise null.
+ */
+export type DefinitionPort = { pending(): Promise<string | null> };
 export type ControlInput =
   | { request_id: string; operation: 'pause' | 'unpause'; origin: 'local-cli' }
   | { request_id: string; operation: 'answer'; question_id: string; text: string; origin: 'local-cli' }
@@ -2579,7 +2584,10 @@ export type ControlStatus = {
   /** The Triage section (absent while no Triage capacity is composed and no request exists). */
   triage?: TriageStatusView;
   controller_run_id: string;
+  /** The Operator's pause; the automatic pause of an application is `definitionApplication`. */
   paused: boolean;
+  /** Absent unless the controller applies a Factory definition: the commit it applies once the Slots it still waits for are free. */
+  definitionApplication?: { commit: string; heldSlots: number };
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
   slots: SlotsView;
@@ -2666,8 +2674,9 @@ export interface Control {
     | { kind: 'work-not-found'; work_id: string; nextStep: string }
     | { kind: 'work-forgotten'; work_id: string; memory: ForgottenWork; notRecoverable: string[]; nextStep: string }
   >;
-  /** `uncertain`: stopped, but some own activity is not confirmed ceased or not durably settled (cessation unconfirmed, Slot held); the next boot reconciles it (ticket 26) and it is never a clean stop (ticket 33). */
-  run(signal: AbortSignal): Promise<{ kind: 'clean' | 'failed' | 'uncertain' }>;
+  /** `uncertain`: stopped, but some own activity is not confirmed ceased or not durably settled (cessation unconfirmed, Slot held); the next boot reconciles it (ticket 26) and it is never a clean stop (ticket 33).
+   * `definition`: the run stopped to apply the Factory definition of that commit, and a new controller applies it at its start. */
+  run(signal: AbortSignal): Promise<{ kind: 'clean' | 'failed' | 'uncertain'; definition?: string }>;
 }
 
 // ---- Ticket 17: confirmed delivery and owned cleanup (spec §12.3) ----

@@ -247,22 +247,27 @@ async function applyTip(root: string, source: DefinitionSource, tip: DefinitionT
     if (!readOnly) await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
     return { applied: { definition: validated, report: { ...source, commit: tip.commit } }, refused: undefined, notApplied: undefined };
   }
-  const refused = { commit: tip.commit, errors: validated.errors.map(error => ({ file: 'factory.yaml', ...error })) };
-  if (copy && !readOnly) await writeAppliedCopy(root, { ...copy, tip: refused });
+  const refused = await refuseTip(root, copy, tip.commit, validated.errors, readOnly);
   return { applied: undefined, refused, notApplied: refused };
+}
+/** A tip that is not valid: its errors name the branch's factory.yaml, and it is recorded beside the copy, which is kept. */
+async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: string, errors: ConfigurationError[], readOnly?: boolean) {
+  const refused = { commit, errors: errors.map(error => ({ file: 'factory.yaml', ...error })) };
+  if (copy && !readOnly) await writeAppliedCopy(root, { ...copy, tip: refused });
+  return refused;
 }
 /**
  * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
  * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
  */
-async function repositoryDefinition(
+export async function repositoryDefinition(
   root: string,
-  installation: InstallationConfiguration,
   source: DefinitionSource,
-  { readTip, readOnly }: { readTip?: DefinitionTipReader | undefined; readOnly?: boolean | undefined },
+  readTip?: () => Promise<DefinitionTip>,
+  readOnly: boolean | undefined = false,
 ) {
   const copy = await readAppliedCopy(root, source);
-  const tip = readTip ? await readTip(installation.githubApp, source) : undefined;
+  const tip = readTip ? await readTip() : undefined;
   const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy, readOnly);
   if (tipApplied) return tipApplied;
   const reported = notApplied ? { tip: notApplied } : {};
@@ -274,6 +279,27 @@ async function repositoryDefinition(
   };
 }
 
+/**
+ * The Factory definition of a repository while the controller runs from `started`, the report of its start. Each polling cycle, `pending`
+ * reads the tip: the commit of a valid tip the controller does not run yet, which it applies by restarting; an invalid one is refused as
+ * at the start, and `report` names it. An unread tip changes nothing.
+ */
+export function watchDefinition(root: string, started: DefinitionReport, readTip: () => Promise<DefinitionTip>) {
+  let report = started;
+  return {
+    report: () => report,
+    async pending(): Promise<string | null> {
+      const tip = await readTip();
+      if (tip.kind !== 'read' || tip.commit === report.commit) return null;
+      if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
+      const validated = await validateDefinitionText(root, tip.text);
+      if (validated.valid) return tip.commit;
+      report = { ...report, tip: await refuseTip(root, await readAppliedCopy(root, report), tip.commit, validated.errors) };
+      return null;
+    },
+  };
+}
+
 /** The Factory definition the installation runs: its repository's when config.yaml names one, otherwise its own factory.yaml. */
 async function factoryDefinitionOf(
   root: string,
@@ -282,7 +308,11 @@ async function factoryDefinitionOf(
   tip: { readTip?: DefinitionTipReader | undefined; readOnly?: boolean | undefined },
 ): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: DefinitionReport }> {
   const source = installation.valid ? installation.effective.definition : undefined;
-  if (installation.valid && source) return repositoryDefinition(root, installation.effective, source, tip);
+  if (installation.valid && source) {
+    const app = installation.effective.githubApp;
+    const { readTip, readOnly } = tip;
+    return repositoryDefinition(root, source, readTip && (() => readTip(app, source)), readOnly);
+  }
   // An invalid config.yaml naming a repository: which definition it means is unknown, and its own errors say why.
   if (!installation.valid && isRecord(input) && input['definition'] !== undefined) return { definition: { valid: false, errors: [] } };
   return { definition: await readFactoryDefinition(root) };

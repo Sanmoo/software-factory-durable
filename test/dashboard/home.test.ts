@@ -288,3 +288,12 @@ test('the Installation block names the commit of the applied Factory definition 
   ])
     assert.ok(installation.includes(shown), shown);
 });
+
+test('while the controller applies a Factory definition, the main screen names its commit and the Slots still occupied', async () => {
+  const commit = '2'.repeat(40);
+  const one = await rendered(() => list([blocked]), { ...status, definitionApplication: { commit, heldSlots: 1 } } as unknown as ControlStatus);
+  assert.ok(one.text.includes(`Aplicando a Definição da fábrica ${commit}: a fábrica espera 1 Slot ocupado e então reinicia.`), one.text);
+  const two = await rendered(() => list([blocked]), { ...status, definitionApplication: { commit, heldSlots: 2 } } as unknown as ControlStatus);
+  assert.ok(two.text.includes('a fábrica espera 2 Slots ocupados'), two.text);
+  assert.ok(!(await rendered(() => list([blocked]))).text.includes('Aplicando'), 'nothing is said without an application');
+});

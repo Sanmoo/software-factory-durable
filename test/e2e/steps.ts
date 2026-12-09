@@ -1254,6 +1254,118 @@ Then('o Painel continua listando o Trabalho em {string}, como última observaç�
   );
 });
 
+/** The Painel's value of a key of its "Instalação" block. */
+const installationValue = (page: string, key: string) =>
+  new RegExp(`<dt>${key.replaceAll('.', '\\.')}</dt>\\s*<dd>([^<]*)</dd>`).exec(page.split('<summary>Instalação</summary>')[1] ?? '')?.[1];
+/** The commit of the developer's latest merge on the branch of the Factory definition. */
+const lastMerge = (world: FactoryWorld) => world.definitionCommits.at(-1)!;
+const slotsShown = (slots: number) => (slots === 1 ? '1 Slot ocupado' : `${slots} Slots ocupados`);
+/** The CLI's `status` once `holds` on it; the factory works until then. */
+async function statusShown(world: FactoryWorld, term: string, holds: (status: Awaited<ReturnType<FactoryWorld['status']>>) => boolean) {
+  let last: unknown;
+  return world.until(
+    () => `a CLI não mostra ${term}: ${JSON.stringify(last)}`,
+    async () => {
+      const status = await world.status();
+      last = { paused: status.paused, definitionApplication: status.definitionApplication, definition: status.definition, slots: status.slots };
+      return holds(status) ? status : undefined;
+    },
+  );
+}
+/** The Painel's home page once `holds` on it; the factory works until then. */
+async function homeShown(world: FactoryWorld, missing: string, holds: (page: string) => boolean) {
+  let shownPage = '';
+  return world.until(
+    () => `${missing}: ${shownPage}`,
+    async () => {
+      const response = await world.dashboard('/', true);
+      if (response.status !== 200) throw new Error(`o Painel respondeu ${response.status} em /`);
+      return holds((shownPage = await response.text())) ? true : undefined;
+    },
+  );
+}
+const appliedShown = (world: FactoryWorld) =>
+  statusShown(
+    world,
+    `a Definição da fábrica ${lastMerge(world)} como aplicada`,
+    status => status.definition?.commit === lastMerge(world) && !status.definitionApplication,
+  );
+
+Given('uma instalação com a Definição da fábrica num repositório', function (this: FactoryWorld) {
+  this.definitionInRepository();
+});
+When('o desenvolvedor faz o merge de uma Definição da fábrica válida', function (this: FactoryWorld) {
+  return this.mergesDefinition(true);
+});
+When('o desenvolvedor faz o merge de outra Definição da fábrica válida', function (this: FactoryWorld) {
+  return this.mergesDefinition(true);
+});
+When('o desenvolvedor faz o merge de uma Definição da fábrica inválida', function (this: FactoryWorld) {
+  return this.mergesDefinition(false);
+});
+When('o operador pausa a fábrica pela CLI', async function (this: FactoryWorld) {
+  const result = await (await this.factory()).cli('pause');
+  assert.equal(result.code, 0, `factory pause saiu com ${result.code}: ${result.stderr}`);
+});
+Then(
+  /^a CLI mostra a fábrica aplicando a Definição da fábrica do (?:último )?merge, com (\d+) Slots? ocupados?$/,
+  function (this: FactoryWorld, slots: string) {
+    return statusShown(
+      this,
+      `a fábrica aplicando a Definição da fábrica ${lastMerge(this)}, com ${slotsShown(Number(slots))}`,
+      status => status.definitionApplication?.commit === lastMerge(this) && status.definitionApplication.heldSlots === Number(slots),
+    );
+  },
+);
+Then(/^o Painel mostra a fábrica aplicando a Definição da fábrica do merge, com (\d+) Slots? ocupados?$/, function (this: FactoryWorld, slots: string) {
+  const text = `Aplicando a Definição da fábrica ${lastMerge(this)}: a fábrica espera ${slotsShown(Number(slots))}`;
+  return homeShown(this, `o Painel não mostra "${text}"`, page => page.includes(text));
+});
+Then(/^a CLI mostra a Definição da fábrica do (?:último )?merge como aplicada$/, function (this: FactoryWorld) {
+  return appliedShown(this);
+});
+Then('a CLI mostra a Definição da fábrica do último merge como aplicada, depois de um reinício só', async function (this: FactoryWorld) {
+  await appliedShown(this);
+  assert.equal(this.relaunches, 1, `a fábrica reiniciou ${this.relaunches} vezes para aplicar a Definição da fábrica`);
+});
+Then('o Painel mostra a Definição da fábrica do merge como aplicada', function (this: FactoryWorld) {
+  return homeShown(
+    this,
+    `o Painel não mostra a Definição da fábrica ${lastMerge(this)} como aplicada`,
+    page => installationValue(page, 'status.definition.commit')?.includes(lastMerge(this)) === true && !page.includes('Aplicando a Definição da fábrica'),
+  );
+});
+Then('o Painel mostra a Definição da fábrica do merge como inválida, com o commit e os erros', function (this: FactoryWorld) {
+  return homeShown(
+    this,
+    `o Painel não mostra a Definição da fábrica ${lastMerge(this)} como inválida`,
+    page =>
+      installationValue(page, 'status.definition.tip.commit')?.includes(lastMerge(this)) === true &&
+      installationValue(page, 'status.definition.tip.errors.0.code') !== undefined,
+  );
+});
+Then('a CLI continua mostrando a Definição da fábrica anterior como aplicada, sem pausa e sem reinício', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const status = await this.status();
+  const previous = this.definitionCommits.at(-2);
+  assert.equal(status.definition?.commit, previous, 'a CLI não mostra a Definição da fábrica anterior como aplicada');
+  assert.equal(status.definitionApplication, undefined, 'a CLI mostra a fábrica aplicando a Definição da fábrica');
+  assert.equal(status.paused, false, 'a CLI mostra a fábrica pausada');
+  assert.equal(this.relaunches, 0, 'a fábrica reiniciou');
+});
+Then('a CLI mostra a fábrica pausada pelo operador', function (this: FactoryWorld) {
+  return statusShown(this, 'a fábrica pausada pelo operador', status => status.paused);
+});
+Then('a CLI continua sem mostrar Trabalho para o Ticket {string}', async function (this: FactoryWorld, name: string) {
+  await this.fullCycle();
+  assert.deepEqual(await worksOf(this, name), [], `a CLI mostra Trabalho para o Ticket "${name}"`);
+});
+Then('a CLI continua mostrando um Trabalho em execução para o Ticket {string}', async function (this: FactoryWorld, name: string) {
+  await this.fullCycle();
+  const works = await worksOf(this, name);
+  assert.ok(works.length === 1 && terms['em execução'](works[0]!), `a CLI não mostra um Trabalho em execução para o Ticket "${name}"`);
+});
+
 // A scenario ends with no call to an agent left unanswered, then everything it started is stopped and removed. A factory the operator
 // stopped already slept before the stop. A scenario whose last step sees a Work in execution ends with its Builder at work: that one call
 // stays open.

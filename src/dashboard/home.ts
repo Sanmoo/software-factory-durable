@@ -5,7 +5,7 @@ import { githubUsage } from './github.js';
 import { html, type Html } from './html.js';
 import { otherAnswer, unpublishedClaim, workPath } from './inspection.js';
 import { refusedTickets } from './refusals.js';
-import type { Screen } from './screen.js';
+import type { Screen, ScreenRequest } from './screen.js';
 
 type ListWork = ListView<ListWorkSummary>['works'][number];
 type Turn = 'Sua vez' | 'Vez da fábrica' | 'Encerrados';
@@ -47,11 +47,28 @@ function row(work: ListWork): Html {
 
 export const maxPages = 10;
 
+/** Why nothing is dispatched while the controller applies a Factory definition: the commit and the Slots it still waits for. */
+function application(status: ScreenRequest['status']): Html | null {
+  const applying = status.definitionApplication;
+  if (!applying) return null;
+  const slots = applying.heldSlots === 1 ? '1 Slot ocupado' : `${applying.heldSlots} Slots ocupados`;
+  return html`<p class="note warn">Aplicando a Definição da fábrica ${applying.commit}: a fábrica espera ${slots} e então reinicia.</p>`;
+}
+
 /** What the main screen shows of `status` and `list` in its designed place; everything else goes to "Instalação". */
 const placed = new Set([
-  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending', 'github', 'polling.repositories.*.refusals'].map(
-    path => `status.${path}`,
-  ),
+  ...[
+    'paused',
+    'definitionApplication',
+    'dispatch',
+    'dispatchReason',
+    'slots',
+    'queues',
+    'questions.open',
+    'delivery.cleanup.pending',
+    'github',
+    'polling.repositories.*.refusals',
+  ].map(path => `status.${path}`),
   ...['kind', 'paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'works', 'page'].map(path => `list.${path}`),
 ]);
 
@@ -73,7 +90,7 @@ export const home: Screen = {
     const [first, last] = [pages[0]!, pages.at(-1)!];
     const works = pages.flatMap(page => page.works);
     const groups: Turn[] = ['Sua vez', 'Vez da fábrica', 'Encerrados'];
-    return html`${
+    return html`${application(status)}${
       last.page.nextCursor !== null
         ? html`<p class="note warn">
             Esta lista incompleta mostra ${works.length} de ${last.page.total} Trabalhos: ${maxPages} páginas não chegaram ao fim, e os mais recentes ficaram de

@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { access, mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
+import { repositoryDefinition, watchDefinition, type DefinitionSource } from '../../src/entrypoints/configuration.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
+import { readDefinitionTip, withDefinition } from '../../src/entrypoints/controller/definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
 import { checkRun, crossReferenced, issue, pull, type World, type WorldIssue, type WorldPull } from '../entrypoints/github-world-fixture.js';
@@ -19,6 +22,7 @@ import {
   tip,
   type RepositoryChange,
 } from '../entrypoints/composed-fixture.js';
+import { migrated } from '../entrypoints/configuration-migration.fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
@@ -94,6 +98,23 @@ const requiredChecksRule = (context: string) => ({
 });
 export type ListedWork = ListView['works'][number];
 
+/** The repository of the Factory definition, when a "Dado" puts it there: its own branch, on its own App installation. */
+const definitionSource: DefinitionSource = { repository: 'acme/factory-definition', branch: 'factory', installationId: 7 };
+/** A valid factory.yaml: the models of the release's profile, no repository of its own (the world's configuration is the factory's). */
+const validDefinition = migrated(`schemaVersion: 4
+models:
+  builder: {provider: synthetic, model: unused}
+  standards: {provider: synthetic, model: unused}
+  spec: {provider: synthetic, model: unused}
+  triager: {provider: synthetic, model: unused}
+repositories: []
+ticketSources: []
+`).definition;
+/** A factory.yaml the validator refuses: no model for any role. */
+const invalidDefinition = 'schemaVersion: 1\nmodels: {}\n';
+/** The commit of the `n`th merge on the definition branch (0: the one the factory starts with). */
+const definitionCommit = (n: number) => createHash('sha1').update(`factory definition ${n}`).digest('hex');
+
 /**
  * Instants, live durations and the identities of an evaluation repeated each cycle (a queued Work's dependencies) change without anything
  * happening: two cycles that differ only in them are the same state.
@@ -148,6 +169,10 @@ export class FactoryWorld {
   private dashboardAuth: { username: string; password: string } | undefined;
   /** The address of the scenario's only Painel server, once the operator first opens it. */
   private dashboardBase: Promise<string> | undefined;
+  /** The commits merged on the branch of the Factory definition, the one the factory starts with first; none without its repository. */
+  definitionCommits: string[] = [];
+  /** How many times the launcher started a new controller to apply a Factory definition. */
+  relaunches = 0;
 
   after(fn: () => Promise<void> | void) {
     this.cleanups.push(fn);
@@ -223,6 +248,31 @@ export class FactoryWorld {
   singleSlot() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.slots = 1;
+  }
+
+  /** The installation's Factory definition is on a branch of its repository, with a valid factory.yaml, before the factory starts. */
+  definitionInRepository() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.definitionCommits = [definitionCommit(0)];
+  }
+
+  /** The developer merges a factory.yaml, valid or not, on the branch of the Factory definition: its tip moves to a new commit. */
+  async mergesDefinition(valid: boolean) {
+    const { world } = await this.factory();
+    const commit = definitionCommit(this.definitionCommits.length);
+    this.definitionCommits.push(commit);
+    await world.update(state => {
+      (state.refs ??= {})[definitionSource.branch] = commit;
+      (state.definitionFiles ??= {})[commit] = valid ? validDefinition : invalidDefinition;
+    });
+  }
+
+  /** `factory status`, as the CLI prints it. */
+  async status(): Promise<ControlStatus & { definition?: { commit: string | null; tip?: { commit: string } | { unread: string } } }> {
+    const { cli } = await this.factory();
+    const result = await cli('status');
+    if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
+    return result.json as ControlStatus;
   }
 
   /** The number of the Ticket `name`; without a name, the scenario's only Ticket, refused when the scenario names its Tickets. */
@@ -313,9 +363,14 @@ export class FactoryWorld {
         }),
     });
     const triage = await this.triagePorts(sandboxed, agents);
-    /** A controller over the production composition: on a new storage, or on the storage of a stopped one. */
-    const compose = (storage?: string) =>
-      runComposedControl(this, sandboxed, {
+    const definition = await this.definitionRepository(sandboxed);
+    /**
+     * A controller over the production composition: on a new storage, or on the storage of a stopped one. With the Factory definition in
+     * its repository, its start applies the tip of the branch, as `factory run` does, and its `status` names the commit.
+     */
+    const compose = async (storage?: string) => {
+      const watch = await definition?.();
+      const run = await runComposedControl(this, sandboxed, {
         launcher: agents.launcher,
         describe: value => value,
         sources: inJira
@@ -331,7 +386,11 @@ export class FactoryWorld {
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
         repository: this.repository,
         executionClock: this.executionClock.clock,
+        ...(watch ? { definition: watch } : {}),
       });
+      const composed = { ...run, control: withDefinition(run.control, watch?.report) };
+      return { ...composed, relaunched: this.relaunchOnApplication(composed) };
+    };
     const run = await compose();
     this.after(() => {
       // A call still held when the scenario ends is let go, so the Control stops.
@@ -369,6 +428,56 @@ export class FactoryWorld {
     await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
     const environment = createInProcessInvestigationEnvironment({ root: environmentRoot, launch: agents.investigationLaunch });
     return { ...composed.ports, environment, triager: agents.triager };
+  }
+
+  /**
+   * With the Factory definition in its repository, the world's GitHub has it on its branch, and each start of the factory reads its tip
+   * (what a start of `factory run` does); without it, nothing.
+   */
+  private async definitionRepository(sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>) {
+    if (this.definitionCommits.length === 0) return undefined;
+    const [first] = this.definitionCommits;
+    await sandboxed.world.update(state => {
+      state.repositories = [
+        ...(state.repositories ?? [{ name: 'acme/project', id: 3, installation: 2 }]),
+        { name: definitionSource.repository, id: 9, installation: 7 },
+      ];
+      (state.refs ??= {})[definitionSource.branch] = first!;
+      (state.definitionFiles ??= {})[first!] = validDefinition;
+    });
+    const root = sandboxed.world.root;
+    const readTip = () => readDefinitionTip(sandboxed.github, definitionSource);
+    return async () => watchDefinition(root, (await repositoryDefinition(root, definitionSource, readTip)).report, readTip);
+  }
+
+  /**
+   * What the launcher does when the controller stops to apply a Factory definition: another controller opens over the same storage at
+   * once, and the CLI talks to it over the same socket. Resolves once it serves; never, when the controller stopped for another reason.
+   */
+  private relaunchOnApplication(run: { running: ReturnType<Control['run']>; storage: string }): Promise<void> {
+    return run.running.then(async end => {
+      if (!end.definition) return new Promise<never>(() => {});
+      await this.closeSocket();
+      const started = await this.factory();
+      const next = await started.compose(run.storage);
+      Object.assign(started, next, { cli: await this.serve(started.world.root, next) });
+      this.relaunches += 1;
+    });
+  }
+
+  /**
+   * The poller's next sleep: the delay it asks for. When the controller stops to apply a Factory definition, the next controller's, once
+   * the launcher started it.
+   */
+  private async sleeping(): Promise<number> {
+    const { time, relaunched, running } = await this.factory();
+    const ms = await Promise.race([time.sleeping(), relaunched.then(() => null)]).catch(async (error: unknown) => {
+      // A poller stopped by the application sleeps no more: the next controller's does.
+      if (!(await running).definition) throw error;
+      await relaunched;
+      return null;
+    });
+    return ms ?? this.sleeping();
   }
 
   private serve(root: string, run: { control: Control }) {
@@ -527,7 +636,7 @@ export class FactoryWorld {
       throw new Error(`${missing()} (com a fábrica parada)`);
     }
     for (let cycle = 0; cycle < maxCycles; cycle += 1) {
-      const ms = await (await this.factory()).time.sleeping();
+      const ms = await this.sleeping();
       const value = await probe();
       if (value !== undefined) return value;
       await this.cycle(ms);
@@ -541,9 +650,8 @@ export class FactoryWorld {
    */
   async fullCycle() {
     if (this.stopped) return;
-    const { time } = await this.factory();
-    await this.cycle(await time.sleeping());
-    await time.sleeping();
+    await this.cycle(await this.sleeping());
+    await this.sleeping();
   }
 
   /**

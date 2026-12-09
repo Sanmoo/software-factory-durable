@@ -59,6 +59,8 @@ export type StorageMigration = { upgradeId: string; migration: string; from: num
 type Installation = {
   paused: boolean;
   history: History[];
+  /** The automatic pause of the application of a Factory definition, apart from the Operator's: absent when none. Each start lifts it. */
+  definitionPause?: { commit: string };
   /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
    * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question) and the
    * record of every migration applied. */
@@ -351,7 +353,7 @@ export async function admitTicket(
     const before = await endedCycle(tx, existing);
     // Polling holds a paused installation before this commit; a pause committed meanwhile admits nothing, and a refusal admits nothing either.
     if (before.kind !== 'admit') return before;
-    if ((await tx.doc(installation)).paused) return { kind: 'paused' as const };
+    if (installationPaused(await tx.doc(installation))) return { kind: 'paused' as const };
     const { predecessor, cycle, previous } = before;
     const work_id = randomUUID();
     const document = await tx.doc(works, work_id, null);
@@ -709,6 +711,14 @@ export async function readForgotten(session: Session): Promise<ForgottenWork[]> 
 }
 export async function readForgottenWork(session: Session, work_id: string): Promise<ForgottenWork | undefined> {
   return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.forgotten?.[work_id];
+}
+/** Admission, dispatch and new Triage investigations hold under either pause: the Operator's or the application's. */
+export const installationPaused = (current: Installation) => current.paused || current.definitionPause !== undefined;
+/** Pauses the installation automatically to apply the Factory definition of `commit` (a newer tip replaces the commit). */
+export async function recordDefinitionPause(session: Session, commit: string) {
+  await session.commit(async tx => {
+    (await tx.doc(installation)).definitionPause = { commit };
+  }, BACKGROUND_CONTEXT);
 }
 export async function readInstallation(session: Session): Promise<Installation> {
   const current = await session.snapshot(installation, BACKGROUND_CONTEXT);
