@@ -30,7 +30,7 @@ import { pollingReserve } from '../rules/github-quota.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
 import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
-import { unreadObservation, type TicketAccessOf } from './ticket-access.js';
+import type { TicketAccessOf } from './ticket-access.js';
 
 const maxTimer = 2 ** 31 - 1;
 
@@ -44,15 +44,7 @@ export async function evaluateWorkDependencies(
   /** The Base the Work may stack over, or the delivered Base that released it, given this evaluation (absent: nothing stacks). */
   stackBase?: (result: DependencyConclusion) => Promise<StackPlace | null>,
 ): Promise<{ evaluation: DependencyEvaluation; observation: DependencyObservation }> {
-  const observation = await ticketAccess(ticket)
-    .readDependencies()
-    .catch(() =>
-      unreadObservation(
-        ticket,
-        'POLLING_QUERY_FAILED',
-        'Unexpected failure while reading the Dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
-      ),
-    );
+  const observation = await ticketAccess(ticket).readDependencies();
   const own = await ownCycles(observation.dependencies.flatMap(item => (item.ticket === null ? [] : [item.ticket])));
   const result = evaluateDependencies({ observation, own });
   const place = (await stackBase?.(result)) ?? null;

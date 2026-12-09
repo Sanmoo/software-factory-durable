@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { unavailableTicketAccess, type AdmittedWork, type AuthorizationConfiguration, type TicketAccess } from '../../src/control/durable/ticket-access.js';
 import { githubTicketAccess } from '../../src/control/durable/ticket-access-github.js';
 import { jiraTicketAccess } from '../../src/control/durable/ticket-access-jira.js';
+import { ticketOf } from '../../src/control/durable/ticket-comments.js';
 import { comment, githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, refOf, relabel, site, type JiraRemote } from './jira-doubles.js';
 
@@ -287,4 +288,32 @@ test("Jira: the admission label leaves the Card by the Jira client's removal, ma
     doubles.calls.filter(call => call.method === 'writeTriage').map(call => (call.args as { write: unknown }).write),
     [{ kind: 'edit', mark: 'software-factory:label-exit:w-7', addLabels: [], removeLabels: ['factory-ready'], addComponents: [] }],
   );
+});
+
+test("a Card whose text does not read as a Card's never starts an Execution", async () => {
+  const github = githubWorld().access;
+  const card = jiraTicketAccess(jiraDoubles({ cards: [pag()] }).tracker)(refOf(pag()));
+  const access = { ...card, readText: github.readText };
+  assert.deepEqual(await ticketOf(() => access, { ticket: refOf(pag()), execution: null, previousExecutions: [] }), {
+    kind: 'unavailable',
+    reasons: ['TICKET_CONTENT_UNAVAILABLE'],
+  });
+});
+
+test("a Dependency read that throws is an observation that read nothing, from the Ticket's tracker", async () => {
+  const thrown = () => {
+    throw new Error('boom');
+  };
+  const github = githubDoubles({ issues: [remoteIssue(3)], pulls: {} }).tracker;
+  const jira = jiraDoubles({ cards: [pag()] }).tracker;
+  for (const [access, source] of [
+    [githubTicketAccess({ ...github, readDependencies: thrown })(ticket(3)), 'github-rest'],
+    [jiraTicketAccess({ ...jira, readDependencies: thrown })(refOf(pag())), 'jira-rest'],
+  ] as const) {
+    const observation = await access.readDependencies();
+    assert.deepEqual(
+      [observation.source, observation.completeness, observation.problems.map(problem => problem.observedCode)],
+      [source, 'incomplete', ['POLLING_QUERY_FAILED']],
+    );
+  }
 });

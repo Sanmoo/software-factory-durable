@@ -348,6 +348,18 @@ export function createJiraTracker(options: {
     if (response.status !== 200) return { ok: false, fact: invalid(siteId, response.observedAt) };
     return { ok: true, body: response.body, observedAt: response.observedAt };
   }
+  /** One PUT of the Card's labels and components, marked in its changelog by `mark`. */
+  async function editCard(ticket: JiraTicketRef, edit: Extract<JiraTriageWrite, { kind: 'edit' }>): Promise<TriageWriteResult> {
+    const scope = site(ticket.siteId);
+    if (!scope) return siteNotWritten();
+    const response = await transportOf(scope).request({
+      method: 'PUT',
+      path: `/rest/api/3/issue/${encodeURIComponent(ticket.issueId)}`,
+      body: { update: triageUpdate(edit), historyMetadata: { type: edit.mark, description: 'Software Factory Triage' } },
+    });
+    if (!response.ok) return notApplied(response, 'The edit may have been applied; the Card is read before anything else is written.');
+    return { kind: 'accepted', observedAt: response.observedAt };
+  }
   const tracker: ReturnType<typeof createJiraTracker> = {
     // Jira ticket 10: one read of the account's own permissions on the configured project (diagnosis only, never a request for more access).
     async checkAccess(scope) {
@@ -631,25 +643,11 @@ export function createJiraTracker(options: {
         const posted = await tracker.publishComment(ticket, { lines: write.lines });
         return posted.kind === 'published' ? { kind: 'accepted', observedAt: posted.observedAt } : posted;
       }
-      const scope = site(ticket.siteId);
-      if (!scope) return siteNotWritten();
-      const response = await transportOf(scope).request({
-        method: 'PUT',
-        path: `/rest/api/3/issue/${encodeURIComponent(ticket.issueId)}`,
-        body: { update: triageUpdate(write), historyMetadata: { type: write.mark, description: 'Software Factory Triage' } },
-      });
-      if (!response.ok) return notApplied(response, 'The edit may have been applied; the Card is read before anything else is written.');
-      return { kind: 'accepted', observedAt: response.observedAt };
+      return editCard(ticket, write);
     },
-    // The same edit as a Triage's, marked by the Work whose cycle ended.
+    // The Card's edit, marked by the Work whose cycle ended.
     removeAdmissionLabel(ticket, label, workId) {
-      return tracker.writeTriage!(ticket, {
-        kind: 'edit',
-        mark: `software-factory:label-exit:${workId}`,
-        addLabels: [],
-        removeLabels: [label],
-        addComponents: [],
-      });
+      return editCard(ticket, { kind: 'edit', mark: `software-factory:label-exit:${workId}`, addLabels: [], removeLabels: [label], addComponents: [] });
     },
     async listComments(ticket) {
       const comments = new Map<string, JiraVisibleComment>();

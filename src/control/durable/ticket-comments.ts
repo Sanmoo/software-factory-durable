@@ -69,9 +69,9 @@ async function issueRequest(access: TicketAccess, work: TicketWork): TicketOf {
 async function cardRequest(access: TicketAccess, work: TicketWork): TicketOf {
   const text = await access.readText();
   if (text.kind !== 'observed') return refused('TICKET_CONTENT_UNAVAILABLE', text);
+  if (text.text.kind !== 'card') return { kind: 'unavailable', reasons: ['TICKET_CONTENT_UNAVAILABLE'] };
   const comments = await ticketCommentsFor(access, work);
   if (comments.kind !== 'observed') return refused('TICKET_COMMENTS_UNAVAILABLE', comments);
-  if (text.text.kind !== 'card') return { kind: 'observed', request: {} };
   return { kind: 'observed', request: { ticketContent: { ...text.text.content, ...(comments.comments ? { comments: comments.comments } : {}) } } };
 }
 /**

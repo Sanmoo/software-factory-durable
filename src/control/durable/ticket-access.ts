@@ -8,6 +8,7 @@ import type { WorkRecord } from './admission.js';
 // no Control rule chooses a tracker client. An operation on an admitted Ticket is added here and in each implementation.
 
 export type TicketUnavailable = { kind: 'unavailable'; code: string };
+export const ticketUnavailable = (code: string) => ({ kind: 'unavailable' as const, code });
 /** A GitHub issue's title and body (the Builder reads the issue itself; the Reviewers get these), or a Card's whole text. */
 export type TicketTextRead = { kind: 'issue'; issue: TicketIssueText } | { kind: 'card'; content: TicketContent };
 
@@ -46,8 +47,8 @@ export function resolveTicketAccess(implementations: {
 }
 
 /** An observation that read nothing: never a release. */
-export const unreadObservation = (ticket: TicketRef, observedCode: string, nextStep: string): DependencyObservation => ({
-  source: ticket.tracker === 'jira' ? 'jira-rest' : 'github-rest',
+const unreadObservation = (source: DependencyObservation['source'], ticket: TicketRef, observedCode: string, nextStep: string): DependencyObservation => ({
+  source,
   observedAt: new Date().toISOString(),
   completeness: 'incomplete',
   dependencies: [],
@@ -56,14 +57,28 @@ export const unreadObservation = (ticket: TicketRef, observedCode: string, nextS
   problems: [{ code: 'DEPENDENCY_READ_UNAVAILABLE', cause: 'read', url: ticket.url, observedCode, nextStep }],
 });
 
+/** The Dependencies the tracker's read observed; an unexpected failure of the read is an observation that read nothing. */
+export async function observedDependencies(source: DependencyObservation['source'], ticket: TicketRef, read: () => Promise<DependencyObservation>) {
+  try {
+    return await read();
+  } catch {
+    return unreadObservation(
+      source,
+      ticket,
+      'POLLING_QUERY_FAILED',
+      'Unexpected failure while reading the Dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
+    );
+  }
+}
+
 /** A Card of an installation without the Jira client: nothing is read from it, and every read says so. */
 export function unavailableTicketAccess(ticket: JiraTicketRef): TicketAccess {
-  const unavailable = { kind: 'unavailable', code: 'JIRA_TRACKER_NOT_COMPOSED' } as const;
+  const unavailable = ticketUnavailable('JIRA_TRACKER_NOT_COMPOSED');
   return {
     readText: async () => unavailable,
     readComments: async () => unavailable,
     readDependencies: async () =>
-      unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.'),
+      unreadObservation('jira-rest', ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.'),
     confirmAuthorization: async () => ({ kind: 'unknown', code: unavailable.code, reasons: [unavailable.code] }),
     readAdmissionLabel: async () => unavailable,
     removeAdmissionLabel: async () => unavailable,
