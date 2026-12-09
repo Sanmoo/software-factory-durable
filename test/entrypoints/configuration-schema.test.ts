@@ -59,6 +59,7 @@ test('a complete document takes only the approved defaults and the explicit role
       stackedPullRequests: false,
       repairUpdate: 'rebase',
       requireBaseProtection: true,
+      visualEvidence: true,
     },
   ]);
   assert.deepEqual(
@@ -153,6 +154,7 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     stackedPullRequests: false,
     repairUpdate: 'rebase',
     requireBaseProtection: true,
+    visualEvidence: true,
   });
 });
 
@@ -178,6 +180,17 @@ test('a repository requires base protection unless it sets requireBaseProtection
   for (const value of ['"false"', '0', 'no-thanks', '{}', 'null'])
     assert.ok(
       errorsOf(set(value)).some(error => JSON.stringify(error).includes('requireBaseProtection')),
+      value,
+    );
+});
+
+test('Visual evidence is on unless a repository sets visualEvidence to false; any other value is refused', () => {
+  const set = (value: string) => configuration.replace('workflows: false', `workflows: false\n    visualEvidence: ${value}`);
+  assert.equal(effectiveOf(configuration).repositories[0]?.visualEvidence, true);
+  assert.equal(effectiveOf(set('false')).repositories[0]?.visualEvidence, false);
+  for (const value of ['"false"', '0', 'null'])
+    assert.ok(
+      errorsOf(set(value)).some(error => JSON.stringify(error).includes('visualEvidence')),
       value,
     );
 });

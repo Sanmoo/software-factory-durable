@@ -117,6 +117,8 @@ export type ConfiguredRepository = GitHubScope & {
   repairUpdate?: RepairUpdate | undefined;
   /** Whether publication requires the base branch to require a pull request without App bypass (true when absent); false is the Operator's accepted risk. */
   requireBaseProtection?: boolean | undefined;
+  /** Whether the Builder publishes the Visual evidence of a publication to the hidden evidence ref (true when absent). */
+  visualEvidence?: boolean | undefined;
 };
 /** `repositories` are executable Ticket origins; `dependencyRepositories` are readable only for native blocked_by and never executable. */
 export type AccessDependencies = {
