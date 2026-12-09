@@ -76,7 +76,14 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import { factorySkillPackIds, runtimeProfileOf, type GitHubScope, type Harness, type WorkerThinkingLevel } from '../../contracts/index.js';
+import {
+  chooseHarness,
+  factorySkillPackIds,
+  runtimeProfileOf,
+  type ConfiguredHarness,
+  type GitHubScope,
+  type WorkerThinkingLevel,
+} from '../../contracts/index.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };
@@ -107,13 +114,7 @@ type Role = 'builder' | 'standards' | 'spec';
 /** One entry of the validated `sandboxes` list; the profile stays opaque here, interpreted by the Sandbox only. */
 type ConfiguredSandbox = { adapter: string; concurrency: number; configuration: unknown };
 /** One validated `models` entry. */
-type ConfiguredModel = {
-  provider: string;
-  model: string;
-  thinkingLevel?: WorkerThinkingLevel | undefined;
-  harness?: Harness | undefined;
-  credentialFile?: string | undefined;
-};
+type ConfiguredModel = ConfiguredHarness;
 export type ProductionInput = {
   root: string;
   /** Validated effective configuration (subset used here); sandbox stays opaque, interpreted by the Sandbox only. */
@@ -378,21 +379,19 @@ export function productionSkillPack(): Promise<SkillPackId> {
   return latestContinuationPack(factorySkillPackIds, skillPackContinues);
 }
 
-/** The role on the Claude Code Harness, with the Factory's prompt, its configured model and its own entry's credential; else `pi`. */
-function claudeCodeProfile<R extends Role | 'triager', Pi>(input: { root: string; effective: { models: Record<R, ConfiguredModel> } }, role: R, pi: Pi) {
-  const model = input.effective.models[role];
-  if (model.harness !== 'claude-code') return pi;
-  // The configuration requires the file; without it the role is refused, never put back on the Pi.
-  if (!model.credentialFile) throw new Error('HARNESS_CREDENTIAL_FILE');
-  return {
-    harness: 'claude-code' as const,
-    systemPrompt: productionProfile.prompts[role],
-    providerId: 'anthropic' as const,
-    modelId: model.model,
-    thinkingLevel: model.thinkingLevel ?? productionProfile.model.thinkingLevel.default,
-    credentialFile: join(input.root, model.credentialFile),
-  };
+/**
+ * The profile a role launches with: the Harness the rule chooses for its entry, with the Factory's prompt; null when the rule refuses it.
+ * The configuration requires the credential file of a role on Claude Code; without it the role is refused, never put back on the Pi.
+ */
+function launchProfile(root: string, role: Role | 'triager', model: ConfiguredModel) {
+  const choice = chooseHarness(model, productionProfile);
+  if (choice.status === 'refused' && choice.code === 'HARNESS_CREDENTIAL_FILE') throw new Error(choice.code);
+  if (choice.status === 'refused') return null;
+  const { profile } = choice;
+  const systemPrompt = productionProfile.prompts[role];
+  return profile.harness === 'claude-code' ? { ...profile, systemPrompt, credentialFile: join(root, profile.credentialFile) } : { ...profile, systemPrompt };
 }
+type LaunchProfile = NonNullable<ReturnType<typeof launchProfile>>;
 /** A quota wait of the Claude Code Harness holds every role of this credential (its entry's `credentialFile`); the Pi names none. */
 const claudeCodeCredentialOf = (input: ProductionInput, role: Role) => {
   const model = input.effective.models[role];
@@ -463,23 +462,24 @@ function daytonaOptions({ service, transport, clock, imageWait, workerLauncher, 
 }
 
 type SelectedAdapter = Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }>;
-/** What refuses the whole composition before anything is composed, or the installation's selected adapters in their order. */
+/** What refuses the whole composition before anything is composed, or the profile of each role and the installation's selected adapters in their order. */
 function compositionRefusal(
   input: ProductionInput,
-): CompositionRefusal | { status: 'selected'; adapters: { entry: ConfiguredSandbox; selected: SelectedAdapter }[] } {
-  // The configuration admits the Claude Code Harness on the Builder and the Reviewers, with any Anthropic model id.
-  const unsupported = (['builder', 'standards', 'spec'] as const).filter(
-    role =>
-      input.effective.models[role].harness !== 'claude-code' &&
-      (input.effective.models[role].provider !== productionProfile.model.providerId || input.effective.models[role].model !== productionProfile.model.modelId),
-  );
+): CompositionRefusal | { status: 'selected'; profiles: Record<Role, LaunchProfile>; adapters: { entry: ConfiguredSandbox; selected: SelectedAdapter }[] } {
+  const profile = (role: Role) => launchProfile(input.root, role, input.effective.models[role]);
+  const profiles = { builder: profile('builder'), standards: profile('standards'), spec: profile('spec') };
+  const unsupported = (['builder', 'standards', 'spec'] as const).filter(role => !profiles[role]);
   if (unsupported.length > 0) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: unsupported };
   // ADR 0011: every adapter of the list, each selected from its own effective profile. Control receives its boot duration only; each
   // lifecycle below is its adapter's. An entry that is not the adapter it names refuses the whole.
   const adapters = input.effective.sandboxes.map(entry => ({ entry, selection: selectSandboxAdapter(entry.configuration) }));
   const invalid = adapters.find(({ entry, selection }) => selection.status !== 'selected' || selection.adapter !== entry.adapter);
   if (adapters.length === 0 || invalid) return { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
-  return { status: 'selected', adapters: adapters.map(({ entry, selection }) => ({ entry, selected: selection as SelectedAdapter })) };
+  return {
+    status: 'selected',
+    profiles: profiles as Record<Role, LaunchProfile>,
+    adapters: adapters.map(({ entry, selection }) => ({ entry, selected: selection as SelectedAdapter })),
+  };
 }
 
 /**
@@ -503,23 +503,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   const roles = ['builder', 'standards', 'spec'] as const;
   const selection = compositionRefusal(input);
   if (selection.status === 'refused') return selection;
-  const { adapters } = selection;
-  const profile = (role: Role) => ({
-    harness: 'pi' as const,
-    id: productionProfile.sdkProfileId,
-    systemPrompt: productionProfile.prompts[role],
-    auth: productionProfile.model.auth,
-    providerId: productionProfile.model.providerId,
-    modelId: productionProfile.model.modelId,
-    api: productionProfile.model.api,
-    // #48: the role's configured reasoning level; absent, the release default (the maximum).
-    thinkingLevel: input.effective.models[role].thinkingLevel ?? productionProfile.model.thinkingLevel.default,
-  });
-  const profiles = {
-    builder: claudeCodeProfile(input, 'builder', profile('builder')),
-    standards: claudeCodeProfile(input, 'standards', profile('standards')),
-    spec: claudeCodeProfile(input, 'spec', profile('spec')),
-  };
+  const { adapters, profiles } = selection;
   const skillPack = await productionSkillPack();
   const pack = skillPacks[skillPack];
   const repositoryFetch = createRepositoryFetchCredentials({ github: input.github, repositories: input.effective.repositories });
@@ -720,22 +704,13 @@ export async function composeProductionTriage(input: {
   const { effective, root } = input;
   const model = effective.models.triager;
   if (effective.triage.status !== 'on') return { status: 'off' };
-  if (model.harness !== 'claude-code' && (model.provider !== productionProfile.model.providerId || model.model !== productionProfile.model.modelId))
-    return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] };
+  const profile = launchProfile(root, 'triager', model);
+  if (!profile) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] };
   const triager = createTriager({
     root,
     skillPack: await productionSkillPack(),
     mcp: { servers: effective.mcpServers, profiles: effective.mcpProfiles, active: effective.triager.mcpProfiles },
-    profile: claudeCodeProfile(input, 'triager', {
-      harness: 'pi' as const,
-      id: productionProfile.sdkProfileId,
-      systemPrompt: productionProfile.prompts.triager,
-      auth: productionProfile.model.auth,
-      providerId: productionProfile.model.providerId,
-      modelId: productionProfile.model.modelId,
-      api: productionProfile.model.api,
-      thinkingLevel: model.thinkingLevel ?? productionProfile.model.thinkingLevel.default,
-    }),
+    profile,
     agent: triagerAgentStart,
   });
   return {

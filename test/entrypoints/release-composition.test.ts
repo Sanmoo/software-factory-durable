@@ -276,6 +276,28 @@ test('production composition refuses any role whose configured provider/model is
   }
 });
 
+test('a Triager on the Pi that is not the release profile refuses the Triage composition, and a role on Claude Code without its credential file is never put on the Pi', async () => {
+  const refused = await composeProductionTriage({
+    root: '/installation',
+    release: 'release-under-test',
+    effective: {
+      triage: { status: 'on' },
+      triager: { capacity: 1, investigationMinutes: 15, attempts: 2, environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, mcpProfiles: [] },
+      mcpServers: [],
+      mcpProfiles: [],
+      models: { triager: { provider: 'openai', model: 'other-model' } },
+      repositories: [repository],
+    },
+    github,
+  });
+  assert.deepEqual(refused, { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] });
+  const builder = { provider: 'anthropic', model: 'claude-any-id', harness: 'claude-code' as const };
+  await assert.rejects(
+    composeProductionExecution({ root: '/installation', effective: { ...effective, models: { ...effective.models, builder } }, github }),
+    /HARNESS_CREDENTIAL_FILE/,
+  );
+});
+
 test('v2 ticket 06: the Lambda adapter is composed with its boot duration and its profile never reaches Control; an invalid profile refuses the whole composition', async () => {
   const composed = await composeProductionExecution({ root: '/installation', effective, github });
   assert.equal(composed.status, 'composed');

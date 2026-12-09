@@ -1,3 +1,4 @@
+import { harnessOf, type Harness } from './harness.js';
 export interface Diagnostic {
   id: string;
   status: 'ok' | 'blocked' | 'unverified';
@@ -131,18 +132,6 @@ export const reviewerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, re
 export const reviewerBudgetMaximumFactor = 8;
 /** The fixed model budget of ONE attempt of a Triager (`triager-v1`); the definitive values come from the real qualification. */
 export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, requestTimeoutMinutes: 30 });
-/**
- * #48 (operator decisions 2026-11-22): every agent session (Builder, Standards, Spec) requires model reasoning. The levels a role may be
- * configured with (`models.<role>.thinkingLevel`) are the reasoning levels of the release's single model (gpt-6-luna); there is no `off`.
- * Absent from the configuration, a role runs at the maximum level.
- */
-export const workerThinkingLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-export type WorkerThinkingLevel = (typeof workerThinkingLevels)[number];
-export const defaultWorkerThinkingLevel: WorkerThinkingLevel = 'max';
-/** The agent runtime of a role (GLOSSARY: Harness). Absent from a configuration or a record written before it existed, the Pi. */
-export const harnesses = ['pi', 'claude-code'] as const;
-export type Harness = (typeof harnesses)[number];
-export const harnessOf = (harness: Harness | undefined): Harness => harness ?? 'pi';
 /** The format of the session each Harness preserves: the Pi's JSONL v3, read by its header; the Claude Code's own, opaque to the Factory. */
 export const sessionFormats = { pi: 'pi-session-jsonl-v3', 'claude-code': 'claude-code-native' } as const;
 export type SessionFormat = (typeof sessionFormats)[Harness];
@@ -550,6 +539,20 @@ export {
   visualEvidenceRef,
 } from './visual-evidence.js';
 export { isWorkerRefusal, workerRefusalCodes } from './worker-refusal.js';
+export {
+  chooseHarness,
+  defaultWorkerThinkingLevel,
+  harnessConfigurationRefusal,
+  harnesses,
+  harnessOf,
+  workerThinkingLevels,
+  type ConfiguredHarness,
+  type Harness,
+  type HarnessChoice,
+  type HarnessRefusal,
+  type PinnedPi,
+  type WorkerThinkingLevel,
+} from './harness.js';
 export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCredentialOf, type ClaudeCodeCredentialType } from './claude-code-credential.js';
 export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
 export { factoryCommitIdentity } from './commit-identity.js';
