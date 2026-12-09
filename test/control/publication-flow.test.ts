@@ -379,7 +379,16 @@ test('Visual evidence: the PNG the Builder left is published to the hidden evide
   const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
   assert.equal((publisher.pushPolicy as PushPolicy).evidence, work.work_id);
   assert.ok(h.activations()[0]!.prompt.split('\n')[0]!.includes(' visual-evidence=/artifacts/evidence'), 'the implementation knows the directory');
-  assert.deepEqual(publicationOf(work).discoveries.at(-1)!.evidence, { state: 'present', ref, commit: 'c'.repeat(40) }, 'what Control found at the ref');
+  assert.deepEqual(
+    publicationOf(work).discoveries.at(-1)!.evidence,
+    {
+      state: 'present',
+      ref,
+      commit: 'c'.repeat(40),
+      files: [{ name: 'screen.png', size: 1000, regular: true }],
+    },
+    'what Control found at the ref',
+  );
   assert.deepEqual(work.impediments, [], 'the hidden ref is no unexplained ref change');
 });
 

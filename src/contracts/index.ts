@@ -536,7 +536,14 @@ export {
 } from './environment.js';
 export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, type ChannelReport, type IndeterminateEffect } from './channel-report.js';
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
-export { visualEvidenceCommand, visualEvidenceDirectory, visualEvidenceRef } from './visual-evidence.js';
+export {
+  visualEvidenceCommand,
+  visualEvidenceDirectory,
+  visualEvidenceKinds,
+  visualEvidenceLimits,
+  visualEvidenceName,
+  visualEvidenceRef,
+} from './visual-evidence.js';
 export { isWorkerRefusal, workerRefusalCodes } from './worker-refusal.js';
 export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCredentialOf, type ClaudeCodeCredentialType } from './claude-code-credential.js';
 export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';

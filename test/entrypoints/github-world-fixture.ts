@@ -100,6 +100,8 @@ export type World = {
   /** v2 ticket 12: loss marker refs of acme/project (FULL name `refs/factory/lost/<work>/<boot>` → sha), served at
    * /git/matching-refs/factory/<prefix> and deletable by the same atomic `updateRefs` as a branch. */
   factoryRefs?: Record<string, string>;
+  /** Visual evidence: the tree of a commit (sha → entries), served at /git/trees/<sha> (absent = 404). */
+  trees?: Record<string, { path: string; mode: string; type: string; size?: number }[]>;
   /** POST /pulls: answer with this status; `created` decides whether the pull request was created anyway (ambiguous 5xx). */
   pullFault?: { status: number; created: boolean };
   /** Ticket 14: tags of acme/project (name → sha) served at /git/matching-refs/tags. */
@@ -541,6 +543,9 @@ exit "\${response%%"
   const prefix = 'refs/' + decodeURIComponent(url.pathname.split('/git/matching-refs/')[1]);
   body = page(Object.entries(world.factoryRefs ?? {}).filter(([name]) => name.startsWith(prefix)).sort()
     .map(([name, sha]) => ({ ref: name, node_id: 'REF_' + name, object: { sha, type: 'commit' } })));
+  } else if (/^\\/git\\/trees\\/[0-9a-f]{40}$/.test(rest)) {
+  const found = (world.trees ?? {})[rest.split('/')[3]];
+  if (found) body = { sha: rest.split('/')[3], truncated: false, tree: found }; else { status = 404; body = { message: 'Not Found' }; }
   } else if (/^\\/git\\/matching-refs\\/(heads|tags)(\\/.*)?$/.test(rest)) {
   const [kind, ...parts] = url.pathname.split('/git/matching-refs/')[1].split('/');
   const prefix = decodeURIComponent(parts.join('/'));

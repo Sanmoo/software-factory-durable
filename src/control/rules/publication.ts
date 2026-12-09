@@ -5,6 +5,9 @@ import {
   unknownTreatmentDetail,
   visualEvidenceCommand,
   visualEvidenceDirectory,
+  visualEvidenceKinds,
+  visualEvidenceLimits,
+  visualEvidenceName,
   visualEvidenceRef,
 } from '../../contracts/index.js';
 import type {
@@ -112,6 +115,8 @@ export type CandidateFacts = {
 };
 /** The Ticket the description refers to: a GitHub issue number (`Closes #N`) or, Jira ticket 08, the Card's readable reference (key + URL). */
 export type DescriptionTicket = { ticketNumber: number; card?: never } | { card: { key: string; url: string }; ticketNumber?: never };
+/** Visual evidence on: the repository and what Control read at the Work's evidence ref; absent when not read (off: the check of today). */
+export type DescriptionEvidence = { repository: string; observation: NonNullable<PublicationDiscovery['evidence']> };
 type Expect = { workId: string; branch: string; base: string; repositoryId: number; head: string; app: FactoryAppIdentity | null } & DescriptionTicket;
 /** Work ids named by marker lines of a body (a marker of another Work never correlates). */
 const markersOf = (body: string | null) => (body ?? '').split(/\r?\n/).map(line => markerLine.exec(line.trim())?.[1]);
@@ -896,7 +901,10 @@ export const descriptionLimits = Object.freeze({ chars: 6000, fencedLines: 30 })
  * Spec §9.1: short Summary (change/reason/link), Validation (synthesis/limitations/waivers) and Risk; the marker first; no transcripts and no
  * local path presented as a useful remote link. A shape check for evidence, never an interpretation of the content.
  */
-export function descriptionCheck(body: string | null, input: { workId: string } & DescriptionTicket): { conformant: boolean; reasons: string[] } {
+export function descriptionCheck(
+  body: string | null,
+  input: { workId: string; evidence?: DescriptionEvidence } & DescriptionTicket,
+): { conformant: boolean; reasons: string[] } {
   if (!body?.trim()) return { conformant: false, reasons: ['DESCRIPTION_MISSING'] };
   const reasons: string[] = [];
   const lines = body.split(/\r?\n/);
@@ -910,8 +918,38 @@ export function descriptionCheck(body: string | null, input: { workId: string } 
   if (/\]\(\s*(?!https:\/\/|#)[^)]*\)|\bfile:\/\/|href\s*=\s*["']\s*\//i.test(body)) reasons.push('LOCAL_PATH_AS_LINK');
   if (longestFence(lines) > descriptionLimits.fencedLines) reasons.push('TRANSCRIPT_LIKE');
   if (body.length > descriptionLimits.chars) reasons.push('DESCRIPTION_TOO_LONG');
+  reasons.push(...evidenceReasons(body, input.evidence));
   return { conformant: reasons.length === 0, reasons };
 }
+
+/**
+ * Visual evidence (ADR 0021): the evidence commit holds only files the evidence program accepts by name, extension and size (their first
+ * bytes are the program's check: Control reads the tree, never the content), and every own-repository `raw` link of the body points to
+ * that commit. Without a conformant commit read at the ref (absent, unreadable or not conformant) no own `raw` link is accepted: a link
+ * Control cannot confirm is refused, and the developer's `continue` reads the ref again.
+ */
+function evidenceReasons(body: string, evidence: DescriptionEvidence | undefined): string[] {
+  if (!evidence) return [];
+  const { observation } = evidence;
+  const conformant = observation.state === 'present' && conformantEvidence(observation.files);
+  const declared = conformant ? observation.commit : null;
+  const repository = escapeRegExp(evidence.repository);
+  const targets = [...body.matchAll(new RegExp(`https://(?:github\\.com/${repository}/raw|raw\\.githubusercontent\\.com/${repository})/([^/\\s)]+)`, 'gi'))];
+  return [
+    ...(observation.state === 'present' && !conformant ? ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'] : []),
+    ...(targets.some(target => target[1] !== declared) ? ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'] : []),
+  ];
+}
+const conformantEvidence = (files: readonly { name: string; size: number; regular: boolean }[]) =>
+  files.length <= visualEvidenceLimits.files &&
+  files.reduce((total, file) => total + file.size, 0) <= visualEvidenceLimits.roundBytes &&
+  files.every(
+    file =>
+      file.regular &&
+      file.size <= visualEvidenceLimits.fileBytes &&
+      visualEvidenceName.test(file.name) &&
+      Object.hasOwn(visualEvidenceKinds, file.name.split('.').pop()!.toLowerCase()),
+  );
 
 /**
  * Jira ticket 08: a readable reference to the Card on its own site (any well-formed key: the key is presentation and may change after

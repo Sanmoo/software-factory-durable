@@ -172,7 +172,7 @@ export type Remote = {
   /** Commits GitHub no longer serves by their SHA (no ref holds them and they are gone): a comparison of one answers not found. */
   unserved?: string[];
   /** Visual evidence: the hidden refs `refs/factory/evidence/<work>/<head>` → commit, with the file names of each commit. */
-  evidence?: Record<string, { commit: string; files: string[] }>;
+  evidence?: Record<string, { commit: string; files: string[]; entries?: { name: string; size: number; regular: boolean }[] }>;
   /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails; `throws`: it throws). */
   pullBodies?: Record<number, string | null | 'unavailable' | 'throws'>;
   /** Human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
@@ -892,7 +892,9 @@ export function githubDoubles(remote: Remote) {
         () => {
           const ref = `refs/factory/evidence/${selection.workId}/${selection.head}`;
           const found = remote.evidence?.[ref];
-          return found ? { state: 'present' as const, ref, commit: found.commit } : { state: 'absent' as const, ref };
+          // Each named file is a small regular blob; a test that needs other entries names them by `entries`.
+          const files = found?.entries ?? found?.files.map(name => ({ name, size: 1000, regular: true }));
+          return found ? { state: 'present' as const, ref, commit: found.commit, files: files! } : { state: 'absent' as const, ref };
         },
         selection,
       ),
