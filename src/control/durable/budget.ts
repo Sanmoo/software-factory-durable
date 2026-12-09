@@ -12,7 +12,8 @@ import {
   initialBudget,
   type BudgetCounterName,
 } from '../rules/budget.js';
-import { requests, ticketIndex, works, type TicketIndex, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type TicketIndex, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import { activeExecution } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import type { Session } from './store.js';

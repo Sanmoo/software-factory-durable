@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { cancelledForSubIssues, noticesDue } from '../rules/notices.js';
 import type { WorkNotice } from '../types.js';
-import { works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
 /** Notices kept per Work: an Impediment told longer ago than the kept ones may be told again. */

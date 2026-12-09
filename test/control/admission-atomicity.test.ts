@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // Module-internal seam (Q14 permits tests of a module to use it): the same durable store/admission commit used by Control.run.
 import { openStore } from '../../src/control/durable/store.js';
-import { admitTicket, readWorks, acceptPauseCommand } from '../../src/control/durable/admission.js';
+import { admitTicket, acceptPauseCommand } from '../../src/control/durable/admission.js';
+import { readWorks } from '../../src/control/durable/work-record.js';
 import { ticket } from './doubles.js';
 
 const evidence = (number: number) => ({

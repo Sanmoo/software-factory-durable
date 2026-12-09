@@ -2,7 +2,7 @@ import type { GitHubScope } from '../../contracts/index.js';
 import type { AccessDependencies } from '../types.js';
 import { baseMergeCandidate, baseMergeQuery, baseMergeReasons, type BaseMergeFacts } from '../rules/base-merge.js';
 import { adoptBaseMerge } from './publication.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
 export type BaseMergeInput = {

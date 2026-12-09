@@ -9,9 +9,9 @@ import { openControl } from '../../src/control/index.js';
 // Module-internal seams (Q14): the withdrawal entry used by the external-wait/cancellation flows and the durable records of an Execution.
 import { withdrawActivityCredentials } from '../../src/control/durable/control.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { readWorks } from '../../src/control/durable/admission.js';
+import { readWorks } from '../../src/control/durable/work-record.js';
 import { reconcileLostCredentials } from '../../src/control/durable/execution.js';
-import { works as workDocs } from '../../src/control/durable/admission.js';
+import { works as workDocs } from '../../src/control/durable/work-record.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ControlStatus, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';

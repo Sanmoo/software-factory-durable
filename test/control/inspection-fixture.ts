@@ -6,7 +6,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ExecutionView, Impediment } from '../../src/control/types.js';
-import { initialize, works } from '../../src/control/durable/admission.js';
+import { initialize } from '../../src/control/durable/admission.js';
+import { works } from '../../src/control/durable/work-record.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { bootRef, seedPublishedWork } from './delivery-fixture.js';
 

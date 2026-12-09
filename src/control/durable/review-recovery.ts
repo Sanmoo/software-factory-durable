@@ -4,7 +4,7 @@ import type { ExecutionView, ReviewerAttemptView, ReviewerFailure } from '../typ
 import type { ReviewPlan } from '../rules/review.js';
 import { countedRetries, failureLabel, maxReviewerRetries, retryCause, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
 import { history, settleReviewerCharge, withRound } from './review.js';
-import { works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
 

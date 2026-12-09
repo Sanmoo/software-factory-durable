@@ -1,4 +1,4 @@
-import { installation } from './admission.js';
+import { installation } from './documents.js';
 import type { Session } from './store.js';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];

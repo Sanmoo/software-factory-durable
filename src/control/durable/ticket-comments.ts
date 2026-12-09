@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ExecutionView, TicketComments } from '../types.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TicketBrief, TicketText } from '../rules/continuation.js';
 import { ticketDocument } from '../rules/ticket-document.js';

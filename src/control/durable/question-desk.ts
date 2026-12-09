@@ -1,5 +1,5 @@
 import type { IssueTracker } from '../../issue-tracker/index.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import { readQuestions, recordInputsCursor } from './questions.js';
 import { ingestComment } from './feedback.js';
 import type { Session } from './store.js';

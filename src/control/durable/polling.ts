@@ -28,7 +28,8 @@ import { environmentCommit } from '../rules/environment.js';
 import { readEnvironmentAt } from './environment-read.js';
 import { pollingReserve } from '../rules/github-quota.js';
 import type { TriageDiscovery } from './triage-discovery.js';
-import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
+import type { AdmissionEvidence, AdmissionResult } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
 import type { TicketAccessOf } from './ticket-access.js';
 

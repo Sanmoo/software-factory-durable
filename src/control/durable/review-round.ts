@@ -36,7 +36,7 @@ import {
 } from '../rules/review-recovery.js';
 import { recordNotRetried, recordReviewerRetry, releaseReviewerRetry } from './review-recovery.js';
 import type { AccessDependencies, AdapterExecutionPorts, ExecutionPorts, ExecutionView, HarnessQuota, PollingClock, ReviewRoundView } from '../types.js';
-import { readWork, type WorkRecord } from './admission.js';
+import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf, workingTicket } from './ticket-comments.js';
 import { incorporatedChanges } from '../rules/divergence.js';
 import { onAdapter } from './adapters.js';

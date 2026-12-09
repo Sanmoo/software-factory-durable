@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
-import type { WorkRecord } from '../../src/control/durable/admission.js';
+import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import { workerPromptMaxCharacters, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';

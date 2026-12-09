@@ -10,7 +10,7 @@ import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluab
 import { readinessAction } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
 import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
-import { ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
 import { applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
 import { liftLiveBlock } from './publication.js';

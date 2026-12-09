@@ -40,7 +40,7 @@ import {
 import { credentialRefusedRoles, settleInterruptedReviews } from '../rules/review-recovery.js';
 import { applyBootDeferral, applyRecoveryRequest } from './recovery-request.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
-import { readWork, ticketIndex, works, type WorkRecord } from './admission.js';
+import { readWork, ticketIndex, works, type WorkRecord } from './work-record.js';
 import {
   applyConfirmedCessation,
   consumeReservation,

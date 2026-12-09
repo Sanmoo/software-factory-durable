@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { untilHolds } from '../runner/budget.js';
 import { openStore } from '../../src/control/durable/store.js';
-import { works } from '../../src/control/durable/admission.js';
+import { works } from '../../src/control/durable/work-record.js';
 import type { ExecutionView } from '../../src/control/types.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlInput, HistoryView, Impediment, ListView, ShowView, WorkView } from '../../src/control/types.js';

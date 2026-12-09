@@ -24,7 +24,8 @@ import {
   undeliveredHuman,
 } from '../rules/feedback.js';
 import { commentEligibility, questionRefReplyBody } from '../rules/questions.js';
-import { requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import { activeExecution } from './execution.js';
 import { acceptAnswer, questions, readQuestion, recordIgnored } from './questions.js';
 import type { Session } from './store.js';

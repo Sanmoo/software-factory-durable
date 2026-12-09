@@ -8,7 +8,7 @@ import type { ExecutionView, ListView, WorkView } from '../../src/control/types.
 import type { LostMarkersObservation } from '../../src/code-repository/index.js';
 import type { ChannelReport } from '../../src/contracts/index.js';
 import { createDeliveryDesk } from '../../src/control/durable/delivery-desk.js';
-import { readWork, readWorks, works } from '../../src/control/durable/admission.js';
+import { readWork, readWorks, works } from '../../src/control/durable/work-record.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { app, executionDoubles, type Activation, type Script } from './publication-doubles.js';

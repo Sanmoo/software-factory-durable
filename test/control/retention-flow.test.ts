@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createDeliveryDesk } from '../../src/control/durable/delivery-desk.js';
 import { createRetentionDesk } from '../../src/control/durable/retention-desk.js';
 import { acceptCleanupConfirm, acceptCleanupPlan, plannedResourcesOf, recordDetailIntent } from '../../src/control/durable/retention.js';
-import { readWork, readWorks, works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { readWork, readWorks, works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { readQuestions } from '../../src/control/durable/questions.js';
 import { planCleanup } from '../../src/control/rules/delivery.js';
 import { retentionProtections, type PlanFacts } from '../../src/control/rules/retention.js';

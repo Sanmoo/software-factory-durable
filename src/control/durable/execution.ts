@@ -19,7 +19,8 @@ import {
   type Motive,
 } from '../rules/budget.js';
 import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
-import { installation, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './admission.js';
+import { legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './work-record.js';
+import { installation } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';

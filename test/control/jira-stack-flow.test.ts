@@ -10,7 +10,7 @@ import { head, observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
 import { githubDoubles, manualClock, scope, setPullState, unstack, type Remote } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, relabel, type JiraRemote } from './jira-doubles.js';
-import type { WorkRecord } from '../../src/control/durable/admission.js';
+import type { WorkRecord } from '../../src/control/durable/work-record.js';
 
 // A Card blocked by another Card stacks under the same rules as a GitHub Ticket: its blocker Card linked to its Work of the Factory, in the
 // same destination. Flow level: real Control + Pi Durable + temporary SQLite; GitHub, Jira, the clock and the execution are doubled.

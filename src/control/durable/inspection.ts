@@ -40,7 +40,7 @@ import {
 } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
 import { counterView, defaultLimits } from '../rules/budget.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import { unrecordedUsage } from './adapters.js';
 import { ticketLabel } from '../rules/admission.js';
 

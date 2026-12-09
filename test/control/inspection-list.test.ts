@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
 import type { ListView, WorkNotice } from '../../src/control/types.js';
-import { works } from '../../src/control/durable/admission.js';
+import { works } from '../../src/control/durable/work-record.js';
 import { seedPublishedWork, store } from './delivery-fixture.js';
 
 async function installation(t: { after(fn: () => Promise<void> | void): void }, count: number, historyEntries = 0, notices = 0) {

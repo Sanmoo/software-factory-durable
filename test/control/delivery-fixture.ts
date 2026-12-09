@@ -15,7 +15,8 @@ import type {
   OwnPullRequestObservation,
 } from '../../src/code-repository/index.js';
 import type { CleanupPorts, ExecutionView, PublicationView } from '../../src/control/types.js';
-import { admitTicket, initialize, works } from '../../src/control/durable/admission.js';
+import { admitTicket, initialize } from '../../src/control/durable/admission.js';
+import { works } from '../../src/control/durable/work-record.js';
 import { acceptCancel, acceptNewCycle } from '../../src/control/durable/cycles.js';
 import { planCleanup } from '../../src/control/rules/delivery.js';
 import { openStore, type Session } from '../../src/control/durable/store.js';

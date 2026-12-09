@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { readWork, works, type WorkRecord } from './admission.js';
+import { readWork, works, type WorkRecord } from './work-record.js';
 import { confirmedAt, lossDetail, markerOf, recordLossOn } from '../rules/loss.js';
 import { readOriginTip } from './origin-read.js';
 import type { AccessDependencies, ExecutionView, LossRecord } from '../types.js';

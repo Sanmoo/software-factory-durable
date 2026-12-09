@@ -24,7 +24,7 @@ import {
   retryable,
   type MergeDecision,
 } from '../rules/delivery.js';
-import { ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import { intendLabelExit } from './label-exit.js';
 import { rememberResult, resumeReopened } from './cycles.js';

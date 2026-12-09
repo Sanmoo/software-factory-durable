@@ -49,7 +49,9 @@ import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/reco
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
-import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { linkRequest } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { desireJiraLink } from './jira-links.js';

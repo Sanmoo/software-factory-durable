@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { installation, works, type ControllerRunEnd } from './admission.js';
+import { works } from './work-record.js';
+import { installation, type ControllerRunEnd } from './documents.js';
 import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
 import {
   askedQuestions,

@@ -34,7 +34,9 @@ import {
   reviewIncompleteCode,
   unpublishedIncompleteReview,
 } from '../rules/recovery.js';
-import { newClaim, readWork, recordTicketPresentation, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { newClaim, recordTicketPresentation } from './admission.js';
+import { readWork, ticketIndex, works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import type { TicketAccessOf } from './ticket-access.js';
 import { questions, withdrawFactoryQuestion } from './questions.js';
 import { desireJiraLink } from './jira-links.js';

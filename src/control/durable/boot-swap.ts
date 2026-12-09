@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { works } from './admission.js';
+import { works } from './work-record.js';
 import type { BootLedgerEntry, BootNoticeRecord, BootSwapRecord } from '../types.js';
 import { bootLoopDecision, noProgressImpediment, rememberBoot } from '../rules/boot-rotation.js';
 

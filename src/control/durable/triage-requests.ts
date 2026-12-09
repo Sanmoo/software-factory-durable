@@ -5,7 +5,7 @@ import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TriageAttempt, TriageRequest, TriageSourceRef, TriageTimelineEntry } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { isTerminalTriageState, startHold, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
-import { ticketIndex } from './admission.js';
+import { ticketIndex } from './work-record.js';
 import type { Session } from './store.js';
 
 // The durable Triage request. One document per request (`factory.triage-request`), even if no Work ever

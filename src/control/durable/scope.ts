@@ -3,7 +3,9 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ControlInput, ControlReceipt, ScopeUpdateView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { scopeReasonDecision, scopeUpdateDecision } from '../rules/continuation.js';
-import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { linkRequest } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import type { Session } from './store.js';
 
 type Receipt = Extract<ControlReceipt, { operation: 'update-scope' }>;

@@ -4,7 +4,8 @@ import type { ControlInput, ControlReceipt, ForgetPlan, ForgetRemoval, Retention
 import { ticketKey } from '../rules/admission.js';
 import type { MergeDecision } from '../rules/delivery.js';
 import { forgetBasis, forgetLosses, forgetPlanNextStep, forgetRefusals, minimalMemoryOf, type ForgetFacts } from '../rules/forget.js';
-import { requests, ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { requests } from './documents.js';
 import { rememberResult } from './cycles.js';
 import { questions as questionDocs } from './questions.js';
 import { jiraDeliveryProtections } from './jira-deliveries.js';

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { untilHolds } from '../runner/budget.js';
-import { works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, WorkView } from '../../src/control/types.js';

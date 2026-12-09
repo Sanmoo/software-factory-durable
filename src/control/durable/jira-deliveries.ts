@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deliveryReportBody } from '../rules/jira-notices.js';
 import { workShortRef } from '../rules/jira-links.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 import { desireJiraLink, jiraLinks } from './jira-links.js';
 import type { Session } from './store.js';
 

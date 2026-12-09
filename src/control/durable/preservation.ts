@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { CheckpointOutcome } from '../../contracts/index.js';
 import type { Session } from './store.js';
-import { works, type WorkRecord } from './admission.js';
+import { works, type WorkRecord } from './work-record.js';
 import { liftLiveBlock } from './publication.js';
 import { discardDetail, gateAttempt, recordPreserved, type GateDecision, type GateLease } from '../rules/preservation.js';
 import type { ExecutionView, PreservationOccasion } from '../types.js';

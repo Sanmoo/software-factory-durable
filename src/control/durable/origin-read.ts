@@ -1,7 +1,7 @@
 import type { AccessDependencies, BranchObservation, OriginObservation } from '../types.js';
 import type { OriginComparison } from '../rules/boot-notice.js';
 import type { PushActivity } from '../rules/publication.js';
-import type { WorkRecord } from './admission.js';
+import type { WorkRecord } from './work-record.js';
 
 /**
  * v2 ticket 06: Control's own read of `origin` (never the guest's word): the tip of the base and of the Work branch. It names the commit

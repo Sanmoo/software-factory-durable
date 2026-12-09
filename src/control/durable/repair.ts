@@ -24,7 +24,7 @@ import { executionsOf } from '../rules/executions.js';
 import type { CodeRepository } from '../../code-repository/index.js';
 import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';
-import { ticketIndex, works, type WorkRecord } from './admission.js';
+import { ticketIndex, works, type WorkRecord } from './work-record.js';
 import { closeCorrection, openCorrectionPending } from './budget.js';
 import { activeExecution } from './execution.js';
 import { pendingScope } from './scope.js';

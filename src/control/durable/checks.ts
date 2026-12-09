@@ -3,7 +3,7 @@ import type { AccessDependencies, ChecksEvaluation, ChecksView, ConfiguredReposi
 import { ticketKey } from '../rules/admission.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
 import { requiresBaseProtection } from '../rules/publication.js';
-import { readWork, ticketIndex, works, type WorkRecord } from './admission.js';
+import { readWork, ticketIndex, works, type WorkRecord } from './work-record.js';
 import { observeBaseMerge } from './base-merge.js';
 import type { Session } from './store.js';
 
