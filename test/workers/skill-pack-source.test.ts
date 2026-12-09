@@ -308,6 +308,10 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
     'That reach is exactly what the activation prompt lists',
     'The results of your own tools (your clones and your MCP tools) never reach the Builder',
     'transcribe the approved content into the Verdict or conclude `needs-info`',
+    'A source in the same tracker that an MCP server listed in that reach reads counts as in reach',
+    'Cite a required source in reach by its key or URL and say why the work needs it, without its content',
+    'neither in the body nor in the acceptance criteria',
+    'Transcription is only for a source outside the reach',
     'read `.out-of-scope/` as the record of explicit decisions not to do something',
     'Never write there',
     'Conclude exactly once, by calling `concluir_triagem`',
@@ -323,7 +327,11 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
     'pinned to the commit you read',
     'Acceptance criteria',
     'Out of scope',
+    "Cite a source in the Builder's reach by its key or URL and say why the work needs it, without reproducing its content",
+    'acceptance criteria do not copy values from a source in reach',
+    "Transcribe the approved content into the Verdict only for a source outside the Builder's reach",
   ]);
+  assert.ok(!skill.includes('or when in doubt, transcribe'), 'doubt is no reason to transcribe a source in reach');
 });
 
 test('the Triager activation prompt is a template of the pack that takes only what the Control injects', async () => {
