@@ -204,7 +204,6 @@ test('a refused Card is told once per impediment, again for a new reason, never 
         ['PAG-43', 'unverifiable', 'local', 'JIRA_NOTICE_UNVERIFIABLE', null],
       ],
     );
-    assert.deepEqual(view.comments, [], 'nothing goes through the Jira comment document');
     const status = await jiraNoticeStatus(store.session);
     assert.deepEqual(
       status.jiraNotices?.impediments.map(item => item.reasons),

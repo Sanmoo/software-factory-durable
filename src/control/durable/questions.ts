@@ -8,8 +8,9 @@ import { ticketKey } from '../rules/admission.js';
 import type { BudgetCounterName } from '../rules/budget.js';
 import type { StopCode } from '../rules/stop-question.js';
 import { answerDecision, questionDestination, validateQuestionRequest, withShortCommands } from '../rules/questions.js';
+import { cardStep } from '../rules/jira-conversation.js';
 import { currentQuestion } from '../rules/divergence-records.js';
-import { nextSequencedRef } from './jira-comments.js';
+import { nextSequencedRef } from './references.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import type { Session } from './store.js';
 
@@ -334,12 +335,6 @@ export function questionPublished(work: WorkRecord, questionId: string, comment:
   const cursor = work.inputs?.cursor ?? 0;
   if (typeof comment.commentId === 'number' && typeof cursor === 'number' && cursor < comment.commentId) work.inputs = { cursor: comment.commentId };
 }
-
-/** The impediment's next step in the Card's syntax: every `/factory answer <uuid>` becomes `/factory q<n>:` (the rest of the text kept). */
-export const cardStep = (nextStep: string, questionId: string, ref: string) =>
-  withShortCommands(nextStep, questionId, ref)
-    .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')
-    .replace(' on the Ticket,', ' on the Jira Card,');
 
 /** The Question's short reference where its tracker keeps it, and its impediment's next step in the short form of its Ticket or Card. */
 function holdRef(question: QuestionView, work: WorkRecord, ref: string) {

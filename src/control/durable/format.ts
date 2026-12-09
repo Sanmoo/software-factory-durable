@@ -12,7 +12,7 @@ import { unsettledExecutions, type SettlementFacts } from '../rules/quiescence.j
 import { triageSettlement, type TriageSettlement, type TriageSettlementFacts } from '../rules/triage-settlement.js';
 import { currentQuestion, currentWork, type AskedQuestion } from '../rules/divergence-records.js';
 import {
-  jiraCommentsAfterMove,
+  strandedJiraComments,
   movedClaimComments,
   movedQuestionComments,
   refusalsOneToTwo,
@@ -40,6 +40,8 @@ export const currentFormat = controlStorageCompatibility.format;
 export type FormatTable = Record<number, Record<string, number>>;
 const questionOne = { 'factory.question': 1 };
 const refusalOne = { 'factory.admission-refusal': 1 };
+/** The Jira comment document of formats 3 to 8, retired by factory-storage-8-to-9 once each comment moved onto its artifact. */
+const jiraCommentOne = { 'factory.jira-comment': 1 };
 const original = { 'factory.request': 1, 'factory.ticket-index': 1, 'factory.work': 1, 'factory.slots': 1, 'factory.question': 1 };
 const formats: FormatTable = {
   1: { 'factory.installation': 1, ...original },
@@ -49,13 +51,21 @@ const formats: FormatTable = {
   // format 6 differs from format 5 only by `factory.installation` v6 and `factory.work` v2 (Dependency evaluations in the current record);
   // format 7 differs from format 6 only by `factory.installation` v7 and `factory.work` v3 (access evidence as neutral text); format 8 differs
   // from format 7 only by `factory.installation` v8, `factory.work` v4 and `factory.question` v2 (no divergence waits for a Question).
-  4: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 4, 'factory.slots': 1, 'factory.work': 1 },
-  5: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 5, 'factory.work': 1 },
-  6: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 6, 'factory.work': 2 },
-  7: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, 'factory.installation': 7, 'factory.work': 3 },
+  4: {
+    ...controlStorageCompatibility.documents,
+    ...questionOne,
+    ...refusalOne,
+    ...jiraCommentOne,
+    'factory.installation': 4,
+    'factory.slots': 1,
+    'factory.work': 1,
+  },
+  5: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 5, 'factory.work': 1 },
+  6: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 6, 'factory.work': 2 },
+  7: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 7, 'factory.work': 3 },
   // Format 9 differs from format 8 only by `factory.installation` v9, `factory.work` v5, `factory.question` v3 and `factory.admission-refusal`
-  // v2 (the conversation seam's publication states).
-  8: { ...controlStorageCompatibility.documents, ...refusalOne, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
+  // v2 (the conversation seam's publication states), and by no `factory.jira-comment` (each comment moved onto its artifact).
+  8: { ...controlStorageCompatibility.documents, ...refusalOne, ...jiraCommentOne, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
   // The current format's matrix is declared once, in the contract the release manifest publishes.
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
@@ -117,7 +127,7 @@ export const supportedMigrations = [
     from: 8,
     to: 9,
     changes:
-      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis, and the Jira comment of each Jira Question onto the Question, keeping the Question's short reference and publication instant; the Jira comments of each Jira Work's Notices and Incorporation reports move onto them, those of the replies to its Card's /factory comments and of its delivery notice become the Work's Card replies and Delivery report, and those of the refused Cards' impediment notices become their Notices in the refusal record (one record per refused Card, with the impediment its latest evaluation tells), each with its reference, state, unsuccessful attempts, wait and diagnosis; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+      "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis, and the Jira comment of each Jira Question onto the Question, keeping the Question's short reference and publication instant; the Jira comments of each Jira Work's Notices and Incorporation reports move onto them, those of the replies to its Card's /factory comments and of its delivery notice become the Work's Card replies and Delivery report, and those of the refused Cards' impediment notices become their Notices in the refusal record (one record per refused Card, with the impediment its latest evaluation tells), each with its reference, state, unsuccessful attempts, wait and diagnosis; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; factory.jira-comment is then retired, with the published or withdrawn comments of artifacts the storage no longer holds, and the migration is refused while such a comment is unresolved; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];
@@ -205,8 +215,11 @@ export type StorageInspection =
       preserved: { works: number; questions: { open: number; answered: number }; heldSlots: number; requests: number; sessions: number; digest: string } | null;
       /** Digest of EVERY document in full (lifecycle and migration records included): any write changes it. */
       stateDigest: string | null;
-      /** Durable activity evidence: Executions not settled (see rules/quiescence) and Slots held. */
-      activity: { unsettled: string[]; heldSlots: number };
+      /**
+       * Durable activity evidence: Executions not settled (see rules/quiescence), Slots held, and the unresolved Jira comments of format 8
+       * that move onto no artifact (they block factory-storage-8-to-9, which retires their document).
+       */
+      activity: { unsettled: string[]; heldSlots: number; jiraComments: number };
       /**
        * The Triage requests by situation, the units of Triage capacity held and the attempts holding them.
        * Metadata only (states and how attempts ended); all zero in a storage without Triage requests.
@@ -344,6 +357,8 @@ function acrossDocuments() {
       Object.assign(card.refused, cards.cards);
       return jiraMoves(claimMove(jiraComments, claimed), questionMove(jiraComments, named), cards);
     },
+    /** The unresolved Jira comments that move onto no artifact (`moved`: what `moves` moves). */
+    stranded: (moved: ReadonlySet<string>) => Object.keys(strandedJiraComments(jiraComments, moved)).length,
     referencesLine: () => `references:${canonical(references)}\n`,
     /** The refused Cards, held by the admission refusal record or, before format 9, by the Jira comment document (read after `moves`). */
     cardsLine: () => `refused-cards:${canonical(card.refused)}\n`,
@@ -363,15 +378,17 @@ function seeCards(
 }
 /**
  * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
- * Work converted with the documents stored next to it, and the Jira comment document without what moved out of it.
+ * Work converted with the documents stored next to it, and of the Jira comment document only what neither moves out of it nor leaves with it.
  */
 const preservedLine = (kind: string, key: string | undefined, version: number, value: JsonObject, neighbours: Neighbours) => {
   const current = currentRecords[kind];
   // A refusal record without a refused Ticket is no line: factory-storage-8-to-9 writes one to hold the refused Cards.
   if (kind === 'factory.admission-refusal' && !Object.keys((value.tickets as JsonObject | undefined) ?? {}).length) return '';
   if (current) return `${kind}:${key ?? ''}:${canonical(current(version, value, neighbours))}\n`;
-  const kept = kind === 'factory.jira-comment' ? jiraCommentsAfterMove(value, neighbours.moved) : value;
-  return `${kind}:${key ?? ''}:${version}:${canonical(kept)}\n`;
+  if (kind !== 'factory.jira-comment') return `${kind}:${key ?? ''}:${version}:${canonical(value)}\n`;
+  // factory-storage-8-to-9 retires it: only a comment it could not move nor drop (which refuses the migration) is a line.
+  const stranded = strandedJiraComments(value, neighbours.moved);
+  return Object.keys(stranded).length ? `${kind}:${key ?? ''}:${version}:${canonical(stranded as unknown as JsonObject)}\n` : '';
 };
 /** The kinds the digest compares in their current record, without their version: the migrations that rewrite them keep that record. */
 const currentRecords: Record<string, (version: number, value: JsonObject, neighbours: Neighbours) => JsonObject> = {
@@ -402,7 +419,7 @@ const empty = {
   installation: null,
   preserved: null,
   stateDigest: null,
-  activity: { unsettled: [], heldSlots: 0 },
+  activity: { unsettled: [], heldSlots: 0, jiraComments: 0 },
   triage: triageSettlement([]),
 };
 /** The settlement facts of a stored Triage request (none for any other document): its state and its attempts, never its content. */
@@ -520,6 +537,7 @@ export async function examine(
     cursor = page.next;
   } while (cursor !== undefined);
   const neighbours = { asked: askedQuestions(storedQuestions), ...across.moves() };
+  const stranded = across.stranded(neighbours.moved);
   for (const line of lines) digest.update(line(neighbours));
   digest.update(across.referencesLine());
   digest.update(across.cardsLine());
@@ -565,7 +583,7 @@ export async function examine(
         digest: digest.digest('hex'),
       },
       stateDigest: full.digest('hex'),
-      activity: { unsettled: unsettledExecutions(workFacts), heldSlots: counts.heldSlots },
+      activity: { unsettled: unsettledExecutions(workFacts), heldSlots: counts.heldSlots, jiraComments: stranded },
       triage: triageSettlement(triageFacts),
       operational,
     },

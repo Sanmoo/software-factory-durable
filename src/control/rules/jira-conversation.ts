@@ -3,7 +3,7 @@
 // and the Factory's own account is not refused (it may be shared with a human): only the reserved header marks automatic text.
 // No I/O, clock, storage or Jira types.
 import type { QuestionView } from '../types.js';
-import { questionLimits } from './questions.js';
+import { questionLimits, withShortCommands } from './questions.js';
 import { reservedHeader, type FactoryCommentContent } from './jira-notices.js';
 
 const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -154,6 +154,11 @@ export function questionContent(ref: string, body: string): FactoryCommentConten
   const header = reservedHeader('Pergunta', ref);
   return { header, lines: [header, ...body.split('\n')] };
 }
+/** The impediment's next step in the Card's syntax: every `/factory answer <uuid>` becomes `/factory q<n>:` (the rest of the text kept). */
+export const cardStep = (nextStep: string, questionId: string, ref: string) =>
+  withShortCommands(nextStep, questionId, ref)
+    .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')
+    .replace(' on the Ticket,', ' on the Jira Card,');
 /** The text of a Question's comment on the Card below its header. */
 export function jiraQuestionBody(input: { ref: string; question: string; context: string }): string {
   const short = `q${input.ref.slice(2)}`;

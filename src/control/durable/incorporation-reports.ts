@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { IncorporationSummary } from '../../contracts/index.js';
-import type { ReportTarget } from '../../issue-tracker/index.js';
 import { incorporationReportBody, incorporationReportDestination } from '../rules/incorporation-report.js';
 import type { ExecutionView, IncorporationReport, ReconciliationView } from '../types.js';
 import type { WorkRecord } from './admission.js';
@@ -55,10 +54,9 @@ export function intendIncorporationReport(work: WorkRecord, inForce: Reconciliat
   reportHistory(work, 'incorporation-report-recorded', report, `${report.reportId}:${report.destination.kind}`);
 }
 
-/** Where the report goes on GitHub: the own pull request, or a GitHub Ticket; null for a Card's (the Jira adapter publishes it). */
-export function githubReportTarget(work: WorkRecord, report: IncorporationReport): ReportTarget | null {
+/** The own pull request a report goes to, on GitHub whatever the Work's tracker; null for one that goes to the Work's Ticket. */
+export function reportPullRequest(work: WorkRecord, report: IncorporationReport) {
   const { destination } = report;
-  if (destination.kind === 'pull-request')
-    return { kind: 'pull-request', repository: work.repository.repository, repositoryId: work.repository.repositoryId, number: destination.number };
-  return work.ticket.tracker === 'github' ? { kind: 'ticket', ticket: work.ticket } : null;
+  if (destination.kind !== 'pull-request') return null;
+  return { kind: 'pull-request' as const, repository: work.repository.repository, repositoryId: work.repository.repositoryId, number: destination.number };
 }

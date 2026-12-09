@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  jiraCommentsAfterMove,
   movedClaimComments,
   movedQuestionComments,
   questionTwoToThree,
+  strandedJiraComments,
   type StoredJiraComment,
 } from '../../src/control/rules/conversation-records.js';
 
@@ -33,9 +33,15 @@ test("each Claimed Work's latest Claim comment moves; another Work's, another pu
   );
 });
 
-test('the Jira comment document keeps every comment that did not move, and no short reference', () => {
-  const value = { effects: { e1: { a: 1 }, e2: { b: 2 } }, sequences: { Q: 3 } };
-  assert.deepEqual(jiraCommentsAfterMove(value, new Set(['e2'])), { effects: { e1: { a: 1 } } });
+test('a Jira comment that did not move is stranded while unresolved; a published or withdrawn one is resolved and leaves with the document', () => {
+  const at = '2026-12-08T09:00:00.000Z';
+  const states = ['intended', 'attempting', 'unknown', 'pending', 'failed', 'published', 'withdrawn'];
+  const effects = Object.fromEntries(states.map(state => [state, { ...comment(state, { kind: 'notice', workId: 'gone' }, at), state }]));
+  const moved = { ...comment('moved', { kind: 'claim', workId: 'w1' }, at), state: 'unknown' };
+  const stranded = strandedJiraComments({ effects: { ...effects, moved } }, new Set(['moved']));
+  assert.deepEqual(Object.keys(stranded), ['intended', 'attempting', 'unknown', 'pending', 'failed']);
+  assert.deepEqual(stranded.unknown, effects.unknown, 'kept as stored');
+  assert.deepEqual(strandedJiraComments(null, new Set()), {});
 });
 
 test("a Question's own Jira comment moves, the one its Question names; another purpose's and one no stored Question names stay", () => {

@@ -8,8 +8,8 @@ import {
   workNoticeComment,
   type FactoryCommentContent,
 } from '../rules/jira-notices.js';
-import { questionContent } from '../rules/jira-conversation.js';
-import type { ConversationAdapter, ConversationComment } from './conversation.js';
+import { cardStep, jiraQuestionBody, questionContent } from '../rules/jira-conversation.js';
+import type { ConversationAdapter, ConversationComment, QuestionText } from './conversation.js';
 
 // What Jira gives the conversation on a Card. The text is sent as ADF, one paragraph per line, led by the reserved header that names the
 // comment's short reference (`[Software Factory · Reivindicação R-17]`). Jira has no marker the factory alone can write: a comment is the
@@ -27,6 +27,10 @@ const contents: Partial<Record<ConversationComment['kind'], (ref: string, body: 
   report: (ref, body) => incorporationReportComment({ ref, body }),
   delivery: (ref, body) => deliveryReportComment({ ref, body }),
 };
+/** A Question's text below its header: plain paragraphs in the Card's syntax (`/factory q<n>:`), once its short reference is fixed. */
+function questionBody({ questionId, question, context, ref }: QuestionText) {
+  return ref ? jiraQuestionBody({ ref, question: cardStep(question, questionId, ref), context }) : '';
+}
 /** Jira holds 32,767 characters in a comment; the header line takes its share. */
 const jiraCommentLimit = 32767 - 100;
 /** One paragraph per line, and the adapter reads back at most 2,000 blocks of a comment: a comment not read back is never recognised. */
@@ -83,5 +87,6 @@ export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments'
       if (result.kind === 'unknown') return { kind: 'unknown', code: result.code };
       return { kind: 'failed', code: result.code, ...(result.waitSeconds ? { waitSeconds: result.waitSeconds } : {}) };
     },
+    questionBody,
   };
 }

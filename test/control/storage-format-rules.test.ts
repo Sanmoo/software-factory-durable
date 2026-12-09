@@ -167,14 +167,16 @@ test('rules: format 8 is format 7 with another identity, the Works in version 4 
   ]);
 });
 
-test('rules: format 9 is format 8 with another identity, the Works in version 5, the Questions in version 3 and the refusals in version 2; an older one in it is mixed, and a release that knows no format 9 finds none', () => {
+test('rules: format 9 is format 8 with another identity, the Works in version 5, the Questions in version 3, the refusals in version 2 and no Jira comment document; an older one in it is mixed, and a release that knows no format 9 finds none', () => {
+  const { 'factory.jira-comment': _retired, ...eight } = knownFormats[8]!;
   assert.deepEqual(knownFormats[9], {
-    ...knownFormats[8],
+    ...eight,
     'factory.installation': 9,
     'factory.work': 5,
     'factory.question': 3,
     'factory.admission-refusal': 2,
   });
+  for (const format of [3, 4, 5, 6, 7, 8]) assert.equal(knownFormats[format]!['factory.jira-comment'], 1, `format ${format}`);
   const questions = { 'factory.question': { 3: 1 } };
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }), { format: 9, problems: [] });
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 4: 1, 5: 1 }, ...questions }).problems, [
@@ -185,6 +187,9 @@ test('rules: format 9 is format 8 with another identity, the Works in version 5,
   ]);
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.admission-refusal': { 1: 1 }, ...questions }).problems, [
     { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.admission-refusal version 1 does not belong to format 9.' },
+  ]);
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.jira-comment': { 1: 1 }, ...questions }).problems, [
+    { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.jira-comment is not part of format 9.' },
   ]);
   const { 9: _nine, ...beforeConversation } = knownFormats;
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }, beforeConversation), {

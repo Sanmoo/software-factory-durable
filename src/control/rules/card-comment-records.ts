@@ -36,7 +36,7 @@ function holds(work: MovableWork, effect: StoredCardComment) {
 
 /**
  * The Jira comments that move onto the Works stored before the seam (`works`), by Work: the comment of each Notice and report the Work still
- * holds, every reply, and the latest Delivery report. Any other comment stays where it is, never dropped.
+ * holds, every reply, and the latest Delivery report. Any other comment is left to `strandedJiraComments`.
  */
 export function movedCardComments(effects: readonly StoredCardComment[], works: ReadonlyMap<string, MovableWork>): Map<string, StoredCardComment[]> {
   const moved = new Map<string, StoredCardComment[]>();

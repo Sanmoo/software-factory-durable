@@ -159,7 +159,10 @@ formato atual até o da release, em ordem e separados por vírgula
 (`--migrate factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9` a partir do
 formato 3, `--migrate factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9`
 a partir do 2).
-A migração para o formato 5 é recusada (`upgrade:slots`) enquanto houver Slot ocupado. O rollback é pré-checado
+A migração para o formato 5 é recusada (`upgrade:slots`) enquanto houver Slot ocupado. A migração para o formato 9 move cada
+comentário do Jira para o seu artefato e é recusada (`upgrade:jira-comments`) enquanto um comentário de um artefato que já
+não existe (um Trabalho esquecido, por exemplo) não estiver publicado nem retirado: deixe a release atual consultar o Jira até
+resolvê-lo (`jiraNotices.unpublished` no `status` dela) e confira de novo. O rollback é pré-checado
 contra dados **e** `config.yaml`: o `config.yaml` não volta para release que não declara o schema dele.
 
 ## Limites da evidência

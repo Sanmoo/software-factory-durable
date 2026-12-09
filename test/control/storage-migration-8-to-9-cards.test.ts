@@ -53,8 +53,8 @@ function comment(id: number, ref: string, purpose: JsonObject, lines: string[], 
     diagnostic: code ? { code, nextStep: 'synthetic', at } : null,
   };
 }
-/** Every comment the migration moves, of the Work `workId` and of the refused Card, and one whose Work is gone. */
-function comments(workId: string, state: string, code: string | null) {
+/** Every comment the migration moves, of the Work `workId` and of the refused Card, and one whose Work is gone (`orphan`: its state). */
+function comments(workId: string, state: string, code: string | null, orphan = 'published') {
   const of = (id: number, ref: string, purpose: JsonObject, lines: string[], target = card) => comment(id, ref, purpose, lines, state, code, target);
   return [
     of(1, 'A-2', { kind: 'notice', workId, noticeId: 'n-1' }, [header('Aviso', 'A-2'), 'notice', 'second line']),
@@ -80,7 +80,7 @@ function comments(workId: string, state: string, code: string | null) {
       [header('Impedimento', 'I-9c8d7e6f'), 'The Software Factory did not start a Work for this Card:', '- Set one routed component.'],
       refused,
     ),
-    of(7, 'A-3', { kind: 'notice', workId: 'forgotten-work', noticeId: 'n-9' }, [header('Aviso', 'A-3'), 'gone']),
+    comment(7, 'A-3', { kind: 'notice', workId: 'forgotten-work', noticeId: 'n-9' }, [header('Aviso', 'A-3'), 'gone'], orphan, null),
   ];
 }
 const publication = (id: number, expected: string, code: string | null, target = card) => ({
@@ -104,7 +104,8 @@ const impediment = {
 };
 
 let storages = 0;
-async function migrated(state: string, code: string | null) {
+/** The source storage in format 8 with the comments of `comments`, and what an upgrade records before it migrates. */
+async function formatEight(state: string, code: string | null, orphan?: string) {
   const dir = await root;
   const { path: from, waiting } = await sourceStorage(dir);
   const path = join(dir, `cards-${state}-${++storages}.sqlite`);
@@ -128,7 +129,7 @@ async function migrated(state: string, code: string | null) {
     ];
     return { ...value, work: { ...work, ticket: card, notices, incorporationReports } } as JsonObject;
   };
-  const effects = Object.fromEntries(comments(waiting.work_id, state, code).map(item => [item.effectId, item]));
+  const effects = Object.fromEntries(comments(waiting.work_id, state, code, orphan).map(item => [item.effectId, item]));
   await writeFormatEight(from, path, {
     patch: { 'factory.work': patch },
     extra: [
@@ -145,6 +146,10 @@ async function migrated(state: string, code: string | null) {
     previousRelease: 'incorporation-1',
     expectedDigest: before.preserved!.digest,
   };
+  return { path, waiting, before, rewritten, bytes, options };
+}
+async function migrated(state: string, code: string | null) {
+  const { path, waiting, before, rewritten, bytes, options } = await formatEight(state, code);
   const result = await migrateStorage(path, options);
   assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
   const after = storage(await inspectStorage(path));
@@ -154,8 +159,8 @@ async function migrated(state: string, code: string | null) {
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied');
   const documents = await storedDocuments(path);
   const work = documents.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
-  const of = (kind: string) => documents.find(item => item.kind === kind)!.value;
-  return { path, work, waiting, jiraComments: of('factory.jira-comment'), refusals: of('factory.admission-refusal') };
+  const of = (kind: string) => documents.find(item => item.kind === kind)?.value;
+  return { path, work, jiraComments: of('factory.jira-comment'), refusals: of('factory.admission-refusal')! };
 }
 
 const cases = [
@@ -170,7 +175,7 @@ const cases = [
 test('factory-storage-8-to-9 moves the Jira comments of a Work and of a refused Card onto their artifacts, in every state, without loss', async () => {
   for (const [state, code, expected, expectedCode] of cases) {
     const label = `${state} ${code}`;
-    const { work, waiting, jiraComments, refusals } = await migrated(state, code);
+    const { work, jiraComments, refusals } = await migrated(state, code);
     assert.deepEqual(
       work.notices!.map(item => [item.ref, item.body, item.publication]),
       [['A-2', 'notice\nsecond line', publication(1, expected, expectedCode)]],
@@ -236,9 +241,20 @@ test('factory-storage-8-to-9 moves the Jira comments of a Work and of a refused 
       },
       `${label}: refused Card`,
     );
-    const orphan = comments(waiting.work_id, state, code).at(-1)!;
-    assert.deepEqual(jiraComments, { effects: { [orphan.effectId]: orphan } }, `${label}: only the comment of a Work that is gone stays`);
+    assert.equal(jiraComments, undefined, `${label}: the Jira comment document is retired, with the published comment of a Work that is gone`);
   }
+});
+
+test('factory-storage-8-to-9 is refused, storage untouched, while a Jira comment of a Work that is gone is unresolved; a resolved one leaves', async () => {
+  for (const orphan of ['intended', 'attempting', 'unknown', 'pending', 'failed']) {
+    const { path, before, options } = await formatEight('published', null, orphan);
+    assert.equal(before.activity.jiraComments, 1, `${orphan}: the inspection counts it`);
+    const result = await migrateStorage(path, options);
+    assert.deepEqual([result.kind, result.kind === 'refused' && result.code], ['refused', 'MIGRATION_JIRA_COMMENTS_UNSETTLED'], orphan);
+    assert.deepEqual(storage(await inspectStorage(path)).stateDigest, before.stateDigest, `${orphan}: nothing written`);
+  }
+  const { before } = await formatEight('published', null, 'withdrawn');
+  assert.equal(before.activity.jiraComments, 0);
 });
 
 test('after factory-storage-8-to-9 the status counts the moved Jira comments in doubt as uncertain, the refused Card with the Notices', async () => {

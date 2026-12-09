@@ -20,9 +20,8 @@ import {
   type StorageInspection,
 } from './format.js';
 import { currentQuestion, currentWork, divergenceMigration } from '../rules/divergence-records.js';
-import { conversationMigration } from '../rules/conversation-records.js';
+import { conversationMigration, strandedJiraComments } from '../rules/conversation-records.js';
 import type { CardRefusal } from '../rules/card-comment-records.js';
-import { jiraComments } from './jira-comments.js';
 import { questions } from './questions.js';
 import { admissionRefusals } from './refusals.js';
 import { openStore, type Session } from './store.js';
@@ -33,7 +32,7 @@ export type MigrationResult =
   | { kind: 'migrated'; migration: string; before: StorageInspection; after: StorageInspection }
   | {
       kind: 'refused';
-      code: 'STORAGE_INCOMPATIBLE' | 'MIGRATION_NOT_SUPPORTED' | 'MIGRATION_VERIFICATION_FAILED' | 'MIGRATION_SLOTS_HELD';
+      code: 'STORAGE_INCOMPATIBLE' | 'MIGRATION_NOT_SUPPORTED' | 'MIGRATION_VERIFICATION_FAILED' | 'MIGRATION_SLOTS_HELD' | 'MIGRATION_JIRA_COMMENTS_UNSETTLED';
       inspection: StorageInspection;
     };
 
@@ -46,6 +45,17 @@ const installationSlots = defineDoc<{ held: Record<string, string> }>({
   checkpointWhen: () => true,
 });
 
+/** Format 8's Jira comment effects, retired by factory-storage-8-to-9 once each one moved onto its artifact. */
+const jiraComments = defineDoc<{ effects: JsonObject; sequences?: Record<string, number> }>({
+  kind: 'factory.jira-comment',
+  version: 1,
+  scope: 'session',
+  initial: () => ({ effects: {} }),
+  checkpointWhen: () => true,
+});
+
+/** What the migration commit refuses from inside, before anything is written. */
+const refusedInCommit = ['MIGRATION_VERIFICATION_FAILED', 'MIGRATION_JIRA_COMMENTS_UNSETTLED'] as const;
 const preserved = (inspection: StorageInspection) => (inspection.kind === 'storage' ? JSON.stringify(inspection.preserved) : null);
 const applied = (inspection: StorageInspection, upgradeId: string) =>
   inspection.kind === 'storage' && (inspection.installation?.migrations ?? []).some(item => (item as { upgradeId?: unknown }).upgradeId === upgradeId);
@@ -121,19 +131,19 @@ async function questionsConvertedWithComments(storagePath: string, jira: JsonObj
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 /**
  * 8→9: the Jira comments of Claims and of the other artifacts of Works leave the Jira comment document for their artifacts, those of the
- * refused Cards for the admission refusal record, and its short references for the installation; a storage without that document is never
- * given one.
+ * refused Cards for the admission refusal record, and its short references for the installation; then the document is retired, once
+ * nothing unresolved is left in it (the published or withdrawn comments of artifacts the storage no longer holds leave with it).
  */
 async function moveJiraComments(
   tx: Tx,
   current: { references?: Record<string, number> },
   neighbours: { moved: ReadonlySet<string>; cards: Record<string, CardRefusal>; jiraComments: JsonObject | null },
 ) {
-  if (!neighbours.moved.size && !neighbours.jiraComments?.sequences) return;
+  if (!neighbours.jiraComments) return;
   const comments = await tx.doc(jiraComments);
-  for (const effectId of neighbours.moved) delete comments.effects[effectId];
+  if (Object.keys(strandedJiraComments(comments, neighbours.moved)).length) throw new Error('MIGRATION_JIRA_COMMENTS_UNSETTLED');
   current.references = { ...(comments.sequences ?? {}), ...(current.references ?? {}) };
-  delete comments.sequences;
+  await tx.retireDoc(jiraComments);
   if (Object.keys(neighbours.cards).length) {
     const refusals = await tx.doc(admissionRefusals);
     refusals.cards = { ...(refusals.cards ?? {}), ...(neighbours.cards as unknown as NonNullable<typeof refusals.cards>) };
@@ -143,10 +153,13 @@ async function moveJiraComments(
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a
  * path into it is refused while a Slot is held: a held Slot is never given an adapter by guess.
  */
-function plannedPath(format: number, heldSlots: number) {
+function plannedPath(format: number, activity: { heldSlots: number; jiraComments: number }) {
   const path = migrationPath(format, currentFormat);
   if (!path) return { refused: 'MIGRATION_NOT_SUPPORTED' as const };
-  return intoSlotsPerAdapter(path) && heldSlots > 0 ? { refused: 'MIGRATION_SLOTS_HELD' as const } : { path };
+  if (intoSlotsPerAdapter(path) && activity.heldSlots > 0) return { refused: 'MIGRATION_SLOTS_HELD' as const };
+  // Format 9 retires the Jira comment document: an unresolved comment that moves onto no artifact is never dropped.
+  const retiresJiraComments = path.some(step => step.id === conversationMigration);
+  return retiresJiraComments && activity.jiraComments > 0 ? { refused: 'MIGRATION_JIRA_COMMENTS_UNSETTLED' as const } : { path };
 }
 
 /**
@@ -176,7 +189,7 @@ export async function migrateStorage(
     if (!applied(before, input.upgradeId)) return { kind: 'not-needed', inspection: before };
     return expected(before) ? { kind: 'already-applied', inspection: before } : { kind: 'refused', code: 'MIGRATION_VERIFICATION_FAILED', inspection: before };
   }
-  const planned = plannedPath(before.format, before.activity.heldSlots);
+  const planned = plannedPath(before.format, before.activity);
   if ('refused' in planned) return { kind: 'refused', code: planned.refused, inspection: before };
   const { path } = planned;
   if (!expected(before)) return { kind: 'refused', code: 'MIGRATION_VERIFICATION_FAILED', inspection: before };
@@ -217,8 +230,8 @@ export async function migrateStorage(
           });
       }, BACKGROUND_CONTEXT);
     } catch (error) {
-      if (error instanceof Error && error.message === 'MIGRATION_VERIFICATION_FAILED')
-        return { kind: 'refused', code: 'MIGRATION_VERIFICATION_FAILED', inspection: before };
+      const code = error instanceof Error ? refusedInCommit.find(item => item === error.message) : undefined;
+      if (code) return { kind: 'refused', code, inspection: before };
       throw error;
     }
   } finally {

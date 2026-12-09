@@ -286,9 +286,9 @@ const jiraClaimComment = (workId: string, state: string, code: string | null) =>
   ...(state === 'failed' ? { notBefore: '2026-12-08T10:07:00.000Z' } : {}),
   diagnostic: code ? { code, nextStep: 'synthetic', at } : null,
 });
-/** A comment of another purpose: it stays in the Jira comment document, as stored. */
+/** A published comment of a Question the storage no longer holds: it leaves with the Jira comment document. */
 const questionComment = {
-  ...jiraClaimComment('another-work', 'pending', 'JIRA_COMMENTS_INCOMPLETE'),
+  ...jiraClaimComment('another-work', 'published', null),
   effectId: '5d1c0a2b-0000-4000-8000-000000000008',
   logicalRef: 'Q-3',
   purpose: { kind: 'question', questionId: 'q-1', workId: 'another-work' },
@@ -362,9 +362,9 @@ async function migratedJira(state: string, code: string | null, questioned = fal
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied');
   const documents = await storedDocuments(path);
   const work = documents.map(item => item.value.work as WorkView | undefined).find(item => item?.work_id === waiting.work_id)!;
-  const of = (kind: string) => documents.find(item => item.kind === kind)!.value;
-  const question = of('factory.question').question as QuestionView;
-  return { path, work, question, jiraComments: of('factory.jira-comment'), installation: of('factory.installation') };
+  const of = (kind: string) => documents.find(item => item.kind === kind)?.value;
+  const question = of('factory.question')!.question as QuestionView;
+  return { path, work, question, jiraComments: of('factory.jira-comment'), installation: of('factory.installation')! };
 }
 
 test('factory-storage-8-to-9 moves the Jira comment of each Claim onto its Claim, in every state, without loss: state, attempts, wait and diagnosis', async () => {
@@ -385,7 +385,7 @@ test('factory-storage-8-to-9 moves the Jira comment of each Claim onto its Claim
       },
       `${state} ${code}`,
     );
-    assert.deepEqual(jiraComments, { effects: { [questionComment.effectId]: questionComment } }, 'only the Claim left the Jira comment document');
+    assert.equal(jiraComments, undefined, 'the Claim moved, and the Jira comment document is retired with the published comment of a Question gone');
     assert.deepEqual(installation.references, { Q: 3, R: 7, A: 2 }, 'the short references continue from where they were');
   }
 });
@@ -407,7 +407,7 @@ test('factory-storage-8-to-9 moves the Jira comment of each Jira Question onto i
       },
       `${state} ${code}`,
     );
-    assert.deepEqual(jiraComments, { effects: {} }, 'the Claim and the Question left the Jira comment document');
+    assert.equal(jiraComments, undefined, 'the Claim and the Question moved, and the Jira comment document is retired');
     assert.deepEqual(installation.references, { Q: 3, R: 7, A: 2 });
   }
 });

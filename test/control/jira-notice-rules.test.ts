@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   claimComment,
-  commentReconciliation,
-  deliveryComment,
+  deliveryReportBody,
+  deliveryReportComment,
   impedimentComment,
   impedimentNotice,
   incorporationReportComment,
@@ -11,7 +11,7 @@ import {
 } from '../../src/control/rules/jira-notices.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
 
-// Jira ticket 05 (spec §3 step 4, §4 last paragraph): when a refused Card is told why, and how an uncertain comment POST is reconciled.
+// Jira ticket 05 (spec §3 step 4): when a refused Card is told why, and the text of the factory's comments on a Card.
 const none: JiraEvaluation = { decision: 'blocked', reasons: [{ code: 'JIRA_ROUTE_NONE', nextStep: 'No component routes; set one.' }] };
 const divergent = (repositories: string[]): JiraEvaluation => ({
   decision: 'blocked',
@@ -98,75 +98,12 @@ test("a Work's Incorporation report on the Card is its reserved header followed 
   });
 });
 
-const expected = impedimentComment({ ref: 'I-1a2b3c4d', steps: ['Fix it.'] });
-const own = (commentId: string, lines = expected.lines, extra: { accountId?: string; restricted?: boolean } = {}) => ({
-  commentId,
-  accountId: extra.accountId ?? 'acc-factory',
-  text: lines.join('\n'),
-  restricted: extra.restricted ?? false,
-});
-
-test('reconciliation: one exact own comment confirms; zero in a complete read is absent', () => {
-  assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [own('100', ['hello']), own('101')] }, account: 'acc-factory', expected }), {
-    kind: 'confirmed',
-    commentId: '101',
-  });
-  assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [own('100', ['hello'])] }, account: 'acc-factory', expected }), {
-    kind: 'absent',
-  });
-  // The header copied by another account (or the same text by a human) proves nothing.
-  assert.deepEqual(
-    commentReconciliation({
-      listing: { kind: 'complete', comments: [own('102', expected.lines, { accountId: 'acc-human' })] },
-      account: 'acc-factory',
-      expected,
-    }),
-    { kind: 'absent' },
-  );
-});
-
-test('reconciliation: two copies, an edited or restricted own copy, an incomplete read or an unknown account stay pending', () => {
-  const pending = (input: Parameters<typeof commentReconciliation>[0]) => {
-    const result = commentReconciliation(input);
-    return result.kind === 'pending' ? result.code : result.kind;
-  };
-  assert.equal(pending({ listing: { kind: 'complete', comments: [own('101'), own('102')] }, account: 'acc-factory', expected }), 'JIRA_COMMENT_MULTIPLE');
-  assert.equal(
-    pending({ listing: { kind: 'complete', comments: [own('101', [expected.header, 'edited'])] }, account: 'acc-factory', expected }),
-    'JIRA_COMMENT_SIMILAR',
-  );
-  assert.equal(
-    pending({ listing: { kind: 'complete', comments: [own('101', expected.lines, { restricted: true })] }, account: 'acc-factory', expected }),
-    'JIRA_COMMENT_SIMILAR',
-  );
-  assert.equal(pending({ listing: { kind: 'incomplete', code: 'JIRA_COMMENTS_INCOMPLETE' }, account: 'acc-factory', expected }), 'JIRA_COMMENTS_INCOMPLETE');
-  assert.equal(pending({ listing: { kind: 'complete', comments: [] }, account: null, expected }), 'JIRA_ACCOUNT_UNKNOWN');
-});
-
-test('Jira ticket 09: the delivery notice is ONE line led by its reserved header; reconciliation recognises it and a same-header variant stays ambiguous', () => {
-  const expected = deliveryComment({ workRef: 'T-17', base: 'main', url: 'https://github.com/acme/payments-api/pull/9' });
-  assert.deepEqual(expected, {
+test('Jira ticket 09: the Delivery report is ONE line led by its reserved header, which names the Work', () => {
+  const body = deliveryReportBody({ base: 'main', url: 'https://github.com/acme/payments-api/pull/9' });
+  assert.deepEqual(deliveryReportComment({ ref: 'T-17', body }), {
     header: '[Software Factory · Entrega T-17]',
     lines: ['[Software Factory · Entrega T-17] O PR foi integrado a main: https://github.com/acme/payments-api/pull/9'],
   });
-  const comment = (commentId: string, text: string) => ({ commentId, accountId: 'acc-factory', text, restricted: false });
-  const listing = (...comments: ReturnType<typeof comment>[]) => ({ listing: { kind: 'complete' as const, comments }, account: 'acc-factory', expected });
-  assert.deepEqual(commentReconciliation(listing(comment('1', expected.lines[0]!))), { kind: 'confirmed', commentId: '1' });
-  assert.deepEqual(commentReconciliation(listing(comment('1', expected.lines[0]!), comment('2', expected.lines[0]!))), {
-    kind: 'pending',
-    code: 'JIRA_COMMENT_MULTIPLE',
-    candidates: ['1', '2'],
-  });
-  assert.deepEqual(commentReconciliation(listing(comment('3', '[Software Factory · Entrega T-17] O PR foi integrado a release: x'))), {
-    kind: 'pending',
-    code: 'JIRA_COMMENT_SIMILAR',
-    candidates: ['3'],
-  });
-  assert.deepEqual(
-    commentReconciliation(listing(comment('4', '[Software Factory · Entrega T-170] O PR foi integrado a main: x'))),
-    { kind: 'absent' },
-    "another Work's header is not a prefix match",
-  );
 });
 
 test('the reason key lists each communicable code once, in code order, with divergent repositories in name order', () => {
@@ -196,17 +133,6 @@ test('eligible and unverifiable Cards stay local without a reason key, even when
     code: 'JIRA_NOTICE_UNVERIFIABLE',
     reasonKey: null,
   });
-});
-
-test('reconciliation reads the header past leading blanks and ignores own comments whose body was not observed', () => {
-  const indented = { commentId: '105', accountId: 'acc-factory', text: `  ${expected.lines.join('\n')}`, restricted: false };
-  assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [indented] }, account: 'acc-factory', expected }), {
-    kind: 'pending',
-    code: 'JIRA_COMMENT_SIMILAR',
-    candidates: ['105'],
-  });
-  const unread = { commentId: '106', accountId: 'acc-factory', text: null, restricted: false };
-  assert.deepEqual(commentReconciliation({ listing: { kind: 'complete', comments: [unread] }, account: 'acc-factory', expected }), { kind: 'absent' });
 });
 
 test('a divergent route without the repositories it diverges on keys the impediment by its code alone', () => {

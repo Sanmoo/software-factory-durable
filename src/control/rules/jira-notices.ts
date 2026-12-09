@@ -1,5 +1,5 @@
-// Jira ticket 05 (spec §3 step 4, §4 last paragraph): pure rules of the impediment notice told on a refused Card and of the reconciliation
-// of any automatic Jira comment whose POST outcome is uncertain. No I/O, clock, storage or Jira types.
+// Jira ticket 05 (spec §3 step 4, §4 last paragraph): pure rules of the impediment notice told on a refused Card, and the text of the
+// factory's comments on a Card under their reserved headers. No I/O, clock, storage or Jira types.
 import type { JiraEvaluation, JiraReason, JiraReasonCode } from './jira-admission.js';
 import { newCycleRefusalCodes } from './new-cycle.js';
 
@@ -83,13 +83,6 @@ const claimKind = 'Reivindicação';
 /** Whether a Card comment is a Claim of the Factory: led by the Claim's reserved header, which only the Factory writes. */
 export const isClaimComment = (text: string) => text.startsWith(`[Software Factory · ${claimKind} `);
 
-/**
- * Jira ticket 09 (spec §5): the delivery notice, one line led by the reserved header, e.g.
- * `[Software Factory · Entrega T-17] O PR foi integrado a main: <URL>`. Its header names the Work, so it is told once per Work.
- */
-export function deliveryComment(input: { workRef: string; base: string; url: string }): FactoryCommentContent {
-  return deliveryReportComment({ ref: input.workRef, body: deliveryReportBody(input) });
-}
 /** The text of the Delivery report after its header: where the own pull request was integrated. */
 export const deliveryReportBody = (input: { base: string; url: string }) => `O PR foi integrado a ${input.base}: ${input.url}`;
 /** The Delivery report on the Card: one line, its text after the reserved header that names the Work (`T-17`). */
@@ -111,36 +104,3 @@ export const ledBy = (text: string, header: string) => {
   const first = text.split('\n')[0]?.trim() ?? '';
   return first === header || first.startsWith(`${header} `);
 };
-
-/**
- * A visible comment as reconciliation compares it: author account, plain text projected from its ADF, and whether it carries a visibility
- * restriction. `null` = not observed (no author, or a body that is not ADF): such a comment is never one of the Factory's copies.
- */
-export type ObservedComment = { commentId: string; accountId: string | null; text: string | null; restricted: boolean };
-export type CommentReconciliation =
-  | { kind: 'confirmed'; commentId: string }
-  | { kind: 'absent' }
-  | { kind: 'pending'; code: 'JIRA_COMMENT_MULTIPLE' | 'JIRA_COMMENT_SIMILAR' | 'JIRA_ACCOUNT_UNKNOWN' | string; candidates?: string[] };
-
-/**
- * After an uncertain POST (spec §4): compare the Factory account, the reserved header (logical reference) and the content of every visible
- * comment. One exact own copy confirms; none in a COMPLETE read is absent (the same reference may be sent again); several, an own copy with
- * the same header but other content or a restriction, an incomplete read or an unknown account stay pending. Another account's copy of the
- * header proves nothing (it is ignored). This bounds the logical effect; it never guarantees a single visual copy.
- */
-export function commentReconciliation(input: {
-  listing: { kind: 'complete'; comments: readonly ObservedComment[] } | { kind: 'incomplete'; code: string };
-  account: string | null;
-  expected: FactoryCommentContent;
-}): CommentReconciliation {
-  if (input.listing.kind === 'incomplete') return { kind: 'pending', code: input.listing.code };
-  if (input.account === null) return { kind: 'pending', code: 'JIRA_ACCOUNT_UNKNOWN' };
-  const text = input.expected.lines.join('\n');
-  const own = input.listing.comments.filter(
-    comment => comment.accountId === input.account && comment.text !== null && ledBy(comment.text, input.expected.header),
-  );
-  const exact = own.filter(comment => comment.text === text && !comment.restricted);
-  if (own.length > exact.length) return { kind: 'pending', code: 'JIRA_COMMENT_SIMILAR', candidates: own.map(comment => comment.commentId) };
-  if (exact.length > 1) return { kind: 'pending', code: 'JIRA_COMMENT_MULTIPLE', candidates: exact.map(comment => comment.commentId) };
-  return exact.length === 1 ? { kind: 'confirmed', commentId: exact[0]!.commentId } : { kind: 'absent' };
-}
