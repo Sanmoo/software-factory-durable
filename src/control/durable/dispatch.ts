@@ -2732,7 +2732,7 @@ export function createDispatcher(deps: {
     ): Promise<'accepted' | 'lost' | 'stale'> => {
       if (!environment || !boot) return 'stale';
       const gated = await preservation.gate(occasion, returned);
-      // Operator decision 7 of 2026-11-21 (amends V2-07): no hold for the Operator. The caller ends the boot now, as a loss.
+      // No hold for the Operator: the caller ends the boot now, as a loss.
       if (gated.outcome === 'lost') gateLoss = { occasion: gated.occasion, refusal: gated.refusal, refusals: gated.refusals };
       return gated.outcome;
     };
