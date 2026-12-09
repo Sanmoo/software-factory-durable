@@ -223,7 +223,9 @@ async function own(root: string): Promise<number> {
   let server;
   try {
     server = await serveControl(paths.endpoint, withDefinition(control, definition?.report), runId, () => stop.abort());
-    return exitCode(await running);
+    const end = await running;
+    if (end.kind === 'clean' && end.definition) await definition?.stopped(end.definition);
+    return exitCode(end);
   } finally {
     await server?.close();
     stop.abort();

@@ -59,3 +59,14 @@ Funcionalidade: Aplicação da Definição da fábrica pelo merge
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra a Definição da fábrica do último merge como aplicada, depois de um reinício só
+
+  Cenário: Um merge válido e depois um inválido durante a drenagem aplica o válido
+    Dado uma instalação com a Definição da fábrica num repositório
+    E um Trabalho em execução
+    Quando o desenvolvedor faz o merge de uma Definição da fábrica válida
+    Então a CLI mostra a fábrica aplicando a Definição da fábrica do merge, com 1 Slot ocupado
+    Quando o desenvolvedor faz o merge de uma Definição da fábrica inválida
+    E o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra a Definição da fábrica do merge válido anterior como aplicada, depois de um reinício só

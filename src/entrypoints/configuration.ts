@@ -282,10 +282,12 @@ export async function repositoryDefinition(
 /**
  * The Factory definition of a repository while the controller runs from `started`, the report of its start. Each polling cycle, `pending`
  * reads the tip: the commit of a valid tip the controller does not run yet, which it applies by restarting; an invalid one is refused as
- * at the start, and `report` names it. An unread tip changes nothing.
+ * at the start, and `report` names it. An unread tip changes nothing. `stopped`: the run stopped cleanly to apply `commit`, which becomes
+ * the applied copy, so a start that reads a newer invalid tip, or none, still runs it.
  */
 export function watchDefinition(root: string, started: DefinitionReport, readTip: () => Promise<DefinitionTip>) {
   let report = started;
+  let valid: { commit: string; text: string } | undefined;
   return {
     report: () => report,
     async pending(): Promise<string | null> {
@@ -293,9 +295,15 @@ export function watchDefinition(root: string, started: DefinitionReport, readTip
       if (tip.kind !== 'read' || tip.commit === report.commit) return null;
       if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
       const validated = await validateDefinitionText(root, tip.text);
-      if (validated.valid) return tip.commit;
+      if (validated.valid) {
+        valid = { commit: tip.commit, text: tip.text! };
+        return tip.commit;
+      }
       report = { ...report, tip: await refuseTip(root, await readAppliedCopy(root, report), tip.commit, validated.errors) };
       return null;
+    },
+    async stopped(commit: string) {
+      if (valid?.commit === commit) await writeAppliedCopy(root, { repository: report.repository, branch: report.branch, ...valid });
     },
   };
 }
