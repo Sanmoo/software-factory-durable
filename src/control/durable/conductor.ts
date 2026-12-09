@@ -490,22 +490,23 @@ export function createConductor(deps: ConductorDependencies) {
    */
   async function blockOverAbsentBase(work: WorkRecord, executionId: string, branch: string): Promise<boolean> {
     if (branch === work.repository.base) return false;
-    const base = await baseMerged(work);
-    if (!base || base.merged) return false;
+    const merge = await baseMerged(work);
+    if (!merge || merge.merged) return false;
+    const base = merge.label;
     const nextStep =
-      `The branch ${branch} of the Base ${base.label}, which this Work starts over, is no longer on origin and ${base.label} was not merged: ` +
-      `change the Dependency to another Base, remove it or close ${base.label} as completed (to start over the trunk), remove the admission ` +
+      `The branch ${branch} of the Base ${base}, which this Work starts over, is no longer on origin and ${base} was not merged: ` +
+      `change the Dependency to another Base, remove it or close ${base} as completed (to start over the trunk), remove the admission ` +
       `label (to cancel the Work), or push ${branch} back. Read again on each pass.`;
     const blocked = await blockBeforeStart(session, work.work_id, executionId, 'ORIGIN_BASE_ABSENT', nextStep, (record, at) => {
-      record.baseAbsent = { branch, base: base.label, since: at };
+      record.baseAbsent = { branch, base, since: at };
     });
     observe(work.work_id, blocked === 'blocked' ? 'blocked-before-start' : 'stale', ['ORIGIN_BASE_ABSENT']);
     return true;
   }
 
   /** A read of `origin` that did not observe the start: the Execution is released before its start, blocked when the Base's branch is gone. */
-  async function releaseOriginUnread(work: WorkRecord, executionId: string, base: string, code: string) {
-    if (code === 'ORIGIN_BASE_ABSENT' && (await blockOverAbsentBase(work, executionId, base))) return;
+  async function releaseOriginUnread(work: WorkRecord, executionId: string, branch: string, code: string) {
+    if (code === 'ORIGIN_BASE_ABSENT' && (await blockOverAbsentBase(work, executionId, branch))) return;
     await releaseBeforeStart(session, work.work_id, executionId, [code]);
     observe(work.work_id, 'released-before-start', [code]);
   }
