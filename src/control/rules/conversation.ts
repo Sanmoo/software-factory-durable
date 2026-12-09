@@ -21,9 +21,12 @@ export type ConversationPublication = {
   notBefore?: string | null;
 };
 
-/** A fresh read of the destination's comments, as the adapter reports it: the own copies of the comment's reference, exact or edited. */
+/**
+ * A fresh read of the destination's comments, as the adapter reports it: the own copies of the comment's reference, exact or edited, and
+ * when the tracker created each, where it tells.
+ */
 export type ConversationRead =
-  | { kind: 'complete'; copies: { comment: { commentId: number | string; url: string }; exact: boolean }[] }
+  | { kind: 'complete'; copies: { comment: { commentId: number | string; url: string }; exact: boolean; createdAt?: string }[] }
   | { kind: 'incomplete'; code: string; waitSeconds?: number }
   | { kind: 'denied'; code: string };
 /** What the tracker answered a send: `accepted` proves nothing until a read shows the comment. */

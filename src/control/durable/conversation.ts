@@ -14,12 +14,13 @@ import {
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { noticeDestination } from '../rules/notices.js';
 import { questionCommentBody } from '../rules/questions.js';
+import { jiraQuestionBody } from '../rules/jira-conversation.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { nextSequencedRef } from './references.js';
 import { githubReportTarget, reportHistory } from './incorporation-reports.js';
 import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';
-import { fixGitHubQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
+import { cardStep, fixQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
 import { admissionRefusals, readRefusals, type RefusalRecord } from './refusals.js';
 import type { Session } from './store.js';
 
@@ -69,7 +70,13 @@ type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
  * A comment's publication as its artifact holds it now, whether it is still owed, and what its first publication also records. `holder`:
  * where the artifact keeps the comment's short reference, for an artifact an adapter may head with one.
  */
-type Located = { publication: ConversationPublication; owed: boolean; published?(at: string): void; holder?: { ref?: string } };
+type Located = {
+  publication: ConversationPublication;
+  owed: boolean;
+  /** In the commit of its first publication: the instant, and when the tracker created the comment, where it tells. */
+  published?(at: string, createdAt?: string): void;
+  holder?: { ref?: string };
+};
 /** A comment where it goes, its publication and whether it is owed as listed, and how a commit finds it again (null once its artifact is gone). */
 type Owed = {
   comment: ConversationComment;
@@ -130,20 +137,27 @@ const claims: ArtifactKind = {
 
 /** A Question's comment is owed while the Question waits for its answer and its Work is open. */
 const questionOwed = (question: QuestionView, work: WorkRecord) => question.state === 'open' && work.result === 'open';
+/** A Question's text under its short reference: on a Jira Card, in the Card's syntax and below the header the Jira adapter adds. */
+function questionBody(question: QuestionView, ref: string | null) {
+  const { questionId, workId, executionId, content } = question;
+  if (question.destination.ticket.tracker === 'jira' && ref)
+    return jiraQuestionBody({ ref, question: cardStep(content.question, questionId, ref), context: content.context });
+  return questionCommentBody({ questionId, workId, executionId, question: content.question, context: content.context, ref });
+}
 /**
- * A Question on its GitHub Ticket. Its short reference is fixed before its first send, so the published Question shows the command to copy;
- * a Question of a Jira Work still goes through the Jira comment desk. Once published, the Work's comment listing starts after it.
+ * A Question on its Ticket or Card. Its short reference is fixed before its first send, so the published Question shows the command to copy.
+ * Once published, the Work's comment listing starts after it, and on a Card only a comment Jira created later may answer it.
  */
 const questionComments: ArtifactKind = {
   async pending(work, session) {
     const owed: Listed[] = [];
     for (const question of await readQuestions(session, work)) {
       const { destination, publication } = question;
-      if (destination.kind !== 'issue' || destination.ticket.tracker !== 'github' || !conversationPending(publication)) continue;
-      const ref = question.github?.ref ?? (questionOwed(question, work) ? await fixGitHubQuestionRef(session, question.questionId) : null);
-      const { questionId, workId, executionId, content } = question;
-      const body = questionCommentBody({ questionId, workId, executionId, question: content.question, context: content.context, ref });
-      const comment: ConversationComment = { kind: 'question', id: questionId, effectId: publication.effectId, body };
+      if (!conversationPending(publication)) continue;
+      const fixed = question.github?.ref ?? question.jira?.ref;
+      const ref = fixed ?? (questionOwed(question, work) ? await fixQuestionRef(session, question.questionId) : null);
+      const body = questionBody(question, ref);
+      const comment: ConversationComment = { kind: 'question', id: question.questionId, effectId: publication.effectId, body, ...(ref ? { ref } : {}) };
       owed.push({ comment, destination: destination.ticket, publication, owed: questionOwed(question, work) });
     }
     return owed;
@@ -154,7 +168,10 @@ const questionComments: ArtifactKind = {
     return {
       publication: question.publication,
       owed: questionOwed(question, work),
-      published: at => questionPublished(work, id, question.publication.comment!, at),
+      published(at, createdAt) {
+        questionPublished(work, id, question.publication.comment!, at);
+        if (question.jira) question.jira.publishedAt = createdAt ?? null;
+      },
     };
   },
 };
@@ -276,6 +293,9 @@ async function fixRef(tx: Tx, owed: Owed, found: Located) {
   if (holder && !holder.ref && owed.prefix) holder.ref = await nextSequencedRef(tx, owed.prefix);
 }
 
+/** When the tracker created the copy a read found, where it tells. */
+const createdOf = (outcome: ConversationOutcome) =>
+  outcome.kind === 'read' && outcome.read.kind === 'complete' ? outcome.read.copies[0]?.createdAt : undefined;
 const fits = (adapter: ConversationAdapter, body: string) =>
   body.length <= adapter.commentLimit && (adapter.commentMaxLines === undefined || body.split('\n').length <= adapter.commentMaxLines);
 const unexpectedRead = (): ConversationRead => ({ kind: 'incomplete', code: 'TRACKER_UNEXPECTED_FAILURE' });
@@ -306,10 +326,11 @@ export function createConversation(deps: {
       if (!found) return null;
       const now = clock();
       const before = found.publication.state;
-      const next = conversationTransition(found.publication, outcome(found.owed), now);
+      const happened = outcome(found.owed);
+      const next = conversationTransition(found.publication, happened, now);
       if (!next) return null;
       Object.assign(found.publication, next);
-      if (next.state === 'published' && before !== 'published') found.published?.(now.at);
+      if (next.state === 'published' && before !== 'published') found.published?.(now.at, createdOf(happened));
       if (referenced && next.state === 'attempting') await fixRef(tx, owed, found);
       return { ...next, ref: found.holder?.ref };
     }, BACKGROUND_CONTEXT);

@@ -335,22 +335,32 @@ export function questionPublished(work: WorkRecord, questionId: string, comment:
   if (typeof comment.commentId === 'number' && typeof cursor === 'number' && cursor < comment.commentId) work.inputs = { cursor: comment.commentId };
 }
 
+/** The impediment's next step in the Card's syntax: every `/factory answer <uuid>` becomes `/factory q<n>:` (the rest of the text kept). */
+export const cardStep = (nextStep: string, questionId: string, ref: string) =>
+  withShortCommands(nextStep, questionId, ref)
+    .replace(' by a developer of the repository on the Ticket', ' on the Jira Card (any account allowed to comment)')
+    .replace(' on the Ticket,', ' on the Jira Card,');
+
 /**
- * The short reference of an open Question of an open GitHub Work, fixed in ONE commit before its publication: the next number of the
- * installation-wide `Q` sequence (the one Jira Questions take theirs from), and its impediment's next step in the short form. Returns the
- * reference (the one already fixed, if any), or null when the Question is not to be published on GitHub.
+ * The short reference of an open Question of an open Work, fixed in ONE commit before its publication: the next number of the
+ * installation-wide `Q` sequence, and its impediment's next step in the short form (on a Jira Card, in the Card's syntax). Returns the
+ * reference (the one already fixed, if any), or null when the Question is not to be published.
  */
-export async function fixGitHubQuestionRef(session: Session, questionId: string): Promise<string | null> {
+export async function fixQuestionRef(session: Session, questionId: string): Promise<string | null> {
   return session.commit(async tx => {
     const question = (await tx.doc(questions, questionId, null)).question;
-    if (!question || question.destination.ticket.tracker !== 'github') return null;
-    if (question.github) return question.github.ref;
+    if (!question) return null;
+    const fixed = question.github?.ref ?? question.jira?.ref;
+    if (fixed) return fixed;
     const work = (await tx.doc(works, question.workId, null)).work;
     if (question.state !== 'open' || work?.result !== 'open') return null;
     const ref = await nextSequencedRef(tx, 'Q');
-    question.github = { ref };
+    const card = question.destination.ticket.tracker === 'jira';
+    if (card) question.jira = { ref, publishedAt: null };
+    else question.github = { ref };
     for (const item of work.impediments)
-      if (item.code === 'QUESTION_PENDING' && item.questionId === questionId) item.nextStep = withShortCommands(item.nextStep, questionId, ref);
+      if (item.code === 'QUESTION_PENDING' && item.questionId === questionId)
+        item.nextStep = (card ? cardStep : withShortCommands)(item.nextStep, questionId, ref);
     return ref;
   }, BACKGROUND_CONTEXT);
 }

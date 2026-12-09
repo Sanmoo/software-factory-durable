@@ -226,7 +226,14 @@ test('the Question is published on the origin Card; a shared-account /factory an
   const after = await h.show();
   assert.equal(after.questions[0]!.state, 'answered');
   assert.deepEqual(after.work.history.filter(item => item.event === 'question-answered').length, 1);
-  assert.equal(h.posts().length, 1);
+  // The stop Question of the recovery that ended unpublished (Q-2) aside, the conversation pass publishes as soon as the cycle records it.
+  assert.deepEqual(
+    h
+      .posts()
+      .map(lines => lines[0])
+      .filter(header => header !== '[Software Factory · Pergunta Q-2]'),
+    ['[Software Factory · Pergunta Q-1]'],
+  );
   assert.equal(h.activations().length, 2);
   assert.deepEqual(
     h.jira.methods().filter(method => method.startsWith('unexpected:')),
