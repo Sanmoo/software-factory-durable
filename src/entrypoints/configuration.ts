@@ -240,7 +240,7 @@ function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, r
  * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded). `readOnly`: the same
  * decision, and the copy is left as it is.
  */
-async function applyTip(root: string, source: DefinitionSource, tip: DefinitionTip | undefined, copy: AppliedCopy | undefined, readOnly: boolean) {
+async function applyTip(root: string, source: DefinitionSource, tip: DefinitionTip | undefined, copy: AppliedCopy | undefined, readOnly: boolean | undefined) {
   if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
   const validated = await validateDefinitionText(root, tip.text);
   if (validated.valid) {
@@ -259,7 +259,7 @@ async function repositoryDefinition(
   root: string,
   installation: InstallationConfiguration,
   source: DefinitionSource,
-  { readTip, readOnly }: { readTip?: DefinitionTipReader | undefined; readOnly: boolean },
+  { readTip, readOnly }: { readTip?: DefinitionTipReader | undefined; readOnly?: boolean | undefined },
 ) {
   const copy = await readAppliedCopy(root, source);
   const tip = readTip ? await readTip(installation.githubApp, source) : undefined;
@@ -279,7 +279,7 @@ async function factoryDefinitionOf(
   root: string,
   input: unknown,
   installation: ReturnType<typeof parseInstallationConfiguration>,
-  tip: { readTip?: DefinitionTipReader | undefined; readOnly: boolean },
+  tip: { readTip?: DefinitionTipReader | undefined; readOnly?: boolean | undefined },
 ): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: DefinitionReport }> {
   const source = installation.valid ? installation.effective.definition : undefined;
   if (installation.valid && source) return repositoryDefinition(root, installation.effective, source, tip);
@@ -302,13 +302,13 @@ export async function readConfiguration(
     daytonaService,
     triageHost,
     definitionTip,
-    readOnly = false,
+    readOnly,
   }: {
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
     daytonaService?: DaytonaServiceFactory;
     triageHost?: InvestigationHostProbe;
-    definitionTip?: DefinitionTipReader;
+    definitionTip?: DefinitionTipReader | undefined;
     readOnly?: boolean;
   } = {},
 ) {

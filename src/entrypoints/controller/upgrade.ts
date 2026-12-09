@@ -315,6 +315,10 @@ async function definitionCheck(root: string, report: DefinitionReport, release: 
   );
 }
 
+/** Only when the tip is read: a rollback (no reader) judges the copy's schema instead. */
+const definitionChecks = async (root: string, report: DefinitionReport | undefined, release: string, readTip: DefinitionTipReader | undefined) =>
+  readTip && report ? [await definitionCheck(root, report, release)] : [];
+
 /**
  * Every compatibility verification of spec §11.4 step 3, read-only, BEFORE anything is changed. `readTip`: the Factory definition of a
  * repository is decided on as the target's start would (the tip of its branch, else the applied copy); without it, the copy alone.
@@ -357,7 +361,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
     previous = selected;
   }
   // Configuration and worker profile of the target, exactly as its controller would validate them (no partial application).
-  const configuration = await readConfiguration(root, { readOnly: true, ...(readTip ? { definitionTip: readTip } : {}) });
+  const configuration = await readConfiguration(root, { readOnly: true, definitionTip: readTip });
   const models = configuration.configuration.valid ? productionModelChecks(configuration.configuration.effective.models) : [];
   // An accepted Harness not yet proven (`unverified`) is the doctor's warning, never an upgrade block.
   const modelsOk = models.every(item => item.status !== 'blocked');
@@ -376,7 +380,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
       'Fix config.yaml or factory.yaml explicitly before upgrading; the upgrade never edits configuration.',
     ),
   );
-  if (readTip && configuration.definition) checks.push(await definitionCheck(root, configuration.definition, target.manifest.release));
+  checks.push(...(await definitionChecks(root, configuration.definition, target.manifest.release, readTip)));
   // Storage backend/schema, documents, registry, pause and stop evidence.
   const inspection = await inspectStorage(context.storagePath);
   const storageSummary = summary(inspection);
@@ -566,10 +570,11 @@ async function finish(context: UpgradeContext, journal: UpgradeJournal, command:
 }
 
 /**
- * The rollback verdicts on config.yaml and on the applied copy of the Factory definition (when a repository gives one), read as the
- * previous release would read them (an invalid config.yaml or copy is left to the pre-checks).
+ * The rollback verdicts on the storage format, config.yaml and the applied copy of the Factory definition (when a repository gives one), read
+ * as the previous release would read them (an invalid config.yaml or copy is left to the pre-checks): every check, and the first refusal.
  */
-async function rollbackConfiguration(root: string, previous: ReleaseManifest, journal: UpgradeJournal, forward: string) {
+async function rollbackVerdicts(root: string, previous: ReleaseManifest, journal: UpgradeJournal, forward: string, format: number | null) {
+  const dataRefusal = rollbackStorageRefusal(format, journal, forward);
   const declared = releaseConfigurationSupport(previous);
   const configuration = await readConfiguration(root);
   const configurationRefusal = rollbackConfigurationRefusal(
@@ -583,7 +588,10 @@ async function rollbackConfiguration(root: string, previous: ReleaseManifest, jo
     commit: copy.commit,
     refusal: rollbackDefinitionRefusal(releaseConfigurationSupport(previous, 'factoryDefinition'), copy, journal, forward),
   };
-  return { configurationRefusal, definition };
+  return {
+    checks: rollbackPrechecks(dataRefusal, configurationRefusal, format, journal, definition),
+    refusal: dataRefusal ?? configurationRefusal ?? definition?.refusal,
+  };
 }
 
 /** The upgrade commands. The caller holds the canonical-storage flock (no controller runs) for the whole call. */
@@ -654,16 +662,13 @@ export async function upgrade(context: UpgradeContext, command: UpgradeCommand, 
         nextStep: 'The manifest of the previous release is not the one this upgrade recorded; reselecting it is refused.',
       });
     }
-    // Data AND configuration are pre-checked against the previous release before anything is reselected; both verdicts are reported.
+    // Data, configuration and the applied copy are pre-checked against the previous release before anything is reselected; every verdict is reported.
     const inspection = await inspectStorage(context.storagePath);
     const format = inspection.kind === 'storage' ? inspection.format : null;
     const forward =
       `Keep ${journal.to.release} selected and correct forward with it; there is no reverse migration, and an earlier copy of the storage ` +
       'would not undo or safely replay what GitHub or Jira already received.';
-    const dataRefusal = rollbackStorageRefusal(format, journal, forward);
-    const { configurationRefusal, definition } = await rollbackConfiguration(root, recognized.manifest, journal, forward);
-    const rollbackChecks = rollbackPrechecks(dataRefusal, configurationRefusal, format, journal, definition);
-    const refusal = dataRefusal ?? configurationRefusal ?? definition?.refusal;
+    const { checks: rollbackChecks, refusal } = await rollbackVerdicts(root, recognized.manifest, journal, forward, format);
     if (refusal) {
       return report(command, refusal.code, context, {
         journal,
