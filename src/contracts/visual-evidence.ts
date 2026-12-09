@@ -1,3 +1,4 @@
+import { workIdPattern } from './work-id.js';
 /**
  * Visual evidence (ADR 0021): the Builder of a publication activation publishes the files it left in `/artifacts/evidence/` as ONE orphan
  * commit pushed to a hidden ref of the product repository, `refs/factory/evidence/<work>/<head>`: not a branch, not cloned, no `on: push`.
@@ -7,13 +8,12 @@
  * each with its kind (`image`: embedded in the body; `link`: linked), and the refused files, each with its reason. A file is accepted only
  * when its first bytes are the type its extension names, within the limits; the excess files are refused, never the round.
  */
-const workPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const commitPattern = /^[0-9a-f]{40}$/;
 /** The guest directory the Builder leaves its Visual evidence in. */
 export const visualEvidenceDirectory = '/artifacts/evidence';
 /** The hidden evidence ref of one Work at one published head; `null` when either is not an identity the Factory issues. */
 export const visualEvidenceRef = (workId: string, head: string): string | null =>
-  workPattern.test(workId) && commitPattern.test(head) ? `refs/factory/evidence/${workId}/${head}` : null;
+  workIdPattern.test(workId) && commitPattern.test(head) ? `refs/factory/evidence/${workId}/${head}` : null;
 
 /** The kind of each allowed extension: an image the body embeds, or a video it links. */
 export const visualEvidenceKinds: Readonly<Record<string, 'image' | 'link'>> = Object.freeze({
