@@ -3,7 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { untilHolds } from '../runner/budget.js';
+import { works, type WorkRecord } from '../../src/control/durable/admission.js';
+import { openStore } from '../../src/control/durable/store.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
@@ -12,7 +15,8 @@ import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
 // Flow level: real Control (poller, conversation seam, Pi Durable + SQLite) over the GitHub and Jira tracker doubles, with the Jira adapter
 // behind the seam. The scenarios of `conversation-flow.test.ts` run for each comment the seam publishes on a Jira Card besides the Claim and
-// the Question: a Work's Notice, the guidance reply to a Card's `/factory` comment and the Notice of a refused Card. Not evidence of a real Jira.
+// the Question: a Work's Notice, the guidance reply to a Card's `/factory` comment, the Notice of a refused Card and the Incorporation report
+// of a Work without its own pull request (seeded in storage: the report's record is incorporation-report-flow's). Not evidence of a real Jira.
 
 type Harness = Awaited<ReturnType<typeof harness>>;
 const pag = card('81017', 'PAG-42');
@@ -69,6 +73,18 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jiraRemote: 
       await current.running;
       await open();
     },
+    /** Stops the controller, changes its one Work in storage and starts it again. */
+    async seed(change: (work: WorkRecord) => void) {
+      const {
+        works: [listed],
+      } = (await current.control.inspect({ kind: 'list' })) as ListView;
+      current.stop.abort();
+      await current.running;
+      const store = await openStore(join(dir, 'control.sqlite'));
+      await store.session.commit(async tx => change((await tx.doc(works, listed!.work_id, null)).work!), BACKGROUND_CONTEXT);
+      await store.close();
+      await open();
+    },
     jumpCalendar: doubles.jumpCalendar,
   };
 }
@@ -79,7 +95,7 @@ type Artifact = {
   name: string;
   /** The kind in its reserved header (`Aviso`), and the `status` count of its kind. */
   kind: string;
-  counted: 'notices' | 'replies';
+  counted: 'notices' | 'replies' | 'reports';
   /** The world and the controller up to the comment's intent, Jira answering its sends with `outcomes`. */
   start(t: { after(fn: () => Promise<void>): void }, outcomes: Outcomes): Promise<Harness>;
   /** The comment's publication as `list` or `status` shows it: its state, its reference, its recorded text (null: not shown) and its link. */
@@ -98,6 +114,9 @@ const copiesOf = (h: Harness, artifact: Artifact, issueId: string) =>
   (h.jira.comments[issueId] ?? []).filter(item => item.text !== null && headed(h, artifact)(item.text.split('\n')));
 
 const refused = card('81018', 'PAG-43', { components: ['10099'] });
+const incorporatedBody = ['A human change was incorporated into the Work branch.', 'Human tip: ' + 'a'.repeat(40), 'Published tip: ' + 'c'.repeat(40)].join(
+  '\n',
+);
 const artifacts: (Artifact & { card: JiraCard; issueId: string })[] = [
   {
     name: "a Jira Work's Notice",
@@ -142,6 +161,39 @@ const artifacts: (Artifact & { card: JiraCard; issueId: string })[] = [
       // Only the Notice's state and link are shown; its text is the impediment rule's (jira-impediment-flow checks it).
       const told = (await h.status()).jiraNotices?.impediments[0]?.told;
       return told ? { state: told.state, ref: told.ref, body: null, url: told.url } : null;
+    },
+  },
+  {
+    name: 'an Incorporation report of a Jira Work without its own pull request',
+    kind: 'Relato de incorporação',
+    counted: 'reports',
+    card: pag,
+    issueId: pag.issueId,
+    async start(t, outcomes) {
+      // The Work waits for its environment, so its Notice goes first; then the report, recorded for the Work's Card.
+      const h = await harness(t, { cards: [pag] });
+      await h.until(async () => (await h.work())?.notices?.[0]?.publication.state === 'published', "the Work's Notice");
+      Object.assign(h.jiraRemote, outcomes);
+      const at = new Date().toISOString();
+      await h.seed(work => {
+        work.incorporationReports = [
+          {
+            reportId: '7a1d3c2e-0000-4000-8000-000000000051',
+            divergenceId: '7a1d3c2e-0000-4000-8000-000000000052',
+            executionId: null,
+            destination: { kind: 'ticket' },
+            publishedTip: 'c'.repeat(40),
+            body: incorporatedBody,
+            recordedAt: at,
+            publication: { effectId: '7a1d3c2e-0000-4000-8000-000000000053', state: 'intended', failures: 0, comment: null, code: null, updatedAt: at },
+          },
+        ];
+      });
+      return h;
+    },
+    async shown(h) {
+      const report = (await h.work())?.incorporationReports?.[0];
+      return report?.ref ? { state: report.publication.state, ref: report.ref, body: report.body, url: report.publication.comment?.url ?? null } : null;
     },
   },
 ];
@@ -206,3 +258,20 @@ for (const artifact of artifacts) {
     assert.deepEqual((await h.status())[artifact.counted], none);
   });
 }
+
+test('the Incorporation report of a Jira Work without its own pull request is told on its Card under the Relato header, word for word', async t => {
+  const report = artifacts.find(item => item.kind === 'Relato de incorporação')!;
+  const h = await report.start(t, {});
+  await h.until(stateIs(h, report, 'published'), 'published');
+  assert.deepEqual(
+    copiesOf(h, report, pag.issueId).map(item => item.text),
+    [
+      [
+        '[Software Factory · Relato de incorporação I-1]',
+        'A human change was incorporated into the Work branch.',
+        `Human tip: ${'a'.repeat(40)}`,
+        `Published tip: ${'c'.repeat(40)}`,
+      ].join('\n'),
+    ],
+  );
+});
