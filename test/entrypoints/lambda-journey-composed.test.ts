@@ -161,7 +161,7 @@ test('with the Lambda adapter, a Work without external waits goes from the Ticke
   );
   assert.equal(execution.credential?.purpose, 'builder-publish');
   const publishing = workers.launched.find(item => item.phaseId === 'builder-publication')!;
-  assert.deepEqual(publishing.pushPolicy, { branch: published.branch, head, remote: remoteUrl, expected: null });
+  assert.deepEqual(publishing.pushPolicy, { branch: published.branch, head, remote: remoteUrl, expected: null, evidence: published.work_id });
   // The working Builder may publish work in progress at any time, with the one unforced push of HEAD.
   assert.deepEqual(workers.launched.find(item => item.phaseId === 'builder-initial')!.pushPolicy, {
     branch: published.branch,
