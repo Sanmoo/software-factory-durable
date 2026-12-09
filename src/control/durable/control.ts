@@ -374,8 +374,7 @@ function conversationDesk(
   });
 }
 /** The reads of an admitted Ticket, by its tracker: a Card of an installation without the Jira client reads nothing. */
-function ticketAccessOf(access: AccessDependencies | undefined) {
-  if (!access) return undefined;
+function ticketAccessOf(access: AccessDependencies) {
   const jira = access.trackers?.jira;
   return resolveTicketAccess({ github: githubTicketAccess(access.tracker), jira: jira ? jiraTicketAccess(jira) : unavailableTicketAccess });
 }
@@ -557,7 +556,6 @@ export async function openControl(input: {
         })
       : undefined;
   const conversation = conversationDesk(options, state, () => stopped, calendar);
-  const ticketAccess = ticketAccessOf(options.access);
   /** Settles once the comments' passes already asked for are done. */
   const conversationIdle = () => Promise.all([desk?.idle(), conversation?.idle()]);
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
@@ -578,7 +576,7 @@ export async function openControl(input: {
     options.access && options.polling
       ? createPoller({
           access: options.access,
-          ticketAccess: ticketAccess!,
+          ticketAccess: ticketAccessOf(options.access),
           intervalSeconds: options.polling.intervalSeconds,
           clock: options.polling.clock ?? systemClock,
           paused: async () => installationPaused(await readInstallation(state)),
@@ -651,7 +649,7 @@ export async function openControl(input: {
       ? createReadinessDesk({
           session: state,
           access: options.access,
-          ticketAccess: ticketAccess!,
+          ticketAccess: ticketAccessOf(options.access),
           readWorks: () => readWorks(state),
           installation: () => (dispatchReason === 'RECONCILIATION_REQUIRED' ? 'reconciliation-required' : 'settled'),
           dependencies: {
@@ -712,7 +710,7 @@ export async function openControl(input: {
     dispatcher = createDispatcher({
       session: state,
       access: options.access,
-      ticketAccess: ticketAccess!,
+      ticketAccess: ticketAccessOf(options.access),
       ports: options.execution,
       currentAttempt: work => poller.currentAttempt(work),
       readWorks: () => readWorks(state),
@@ -733,7 +731,7 @@ export async function openControl(input: {
       ? createCycleDesk({
           session: state,
           access: options.access,
-          ticketAccess: ticketAccess!,
+          ticketAccess: ticketAccessOf(options.access),
           readWorks: () => readWorks(state),
           stopped: () => stopped,
           cancelled: work_id => {
