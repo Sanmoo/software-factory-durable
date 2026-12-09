@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { InvalidGitHubObservation, type GitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
-import type { FactoryDefinitionReport, FactoryDefinitionSource, FactoryDefinitionTip } from '../configuration.js';
+import type { FactoryDefinitionReport, FactoryDefinitionSource, FactoryDefinitionTip } from '../factory-definition.js';
 
 const refsSchema = z.array(z.object({ ref: z.string(), object: z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/), type: z.string() }) }));
 const fileSchema = z.object({ type: z.literal('file'), encoding: z.literal('base64'), content: z.string() });

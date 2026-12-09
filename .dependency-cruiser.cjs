@@ -28,7 +28,7 @@ const allowed = {
   dashboard: ['contracts', 'protocol', 'control'],
 };
 
-const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|triager|dashboard)(\\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
+const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|triager|dashboard)(\\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
 
 const compositions = {
   cli: ['contracts', 'protocol', 'records', 'sandbox', 'control', 'workers'],
@@ -41,12 +41,12 @@ const compositions = {
 };
 const entrypoint = role =>
   role === 'cli'
-    ? '^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|dashboard-configuration|release|release-build)\\.ts$'
+    ? '^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\\.ts$'
     : `^src/entrypoints/${role}(\\.ts$|/)`;
 
 // Entrypoint files a composition may reach besides its own.
 const compositionFiles = {
-  controller: '^src/entrypoints/(configuration|release)\\.ts$',
+  controller: '^src/entrypoints/(configuration|factory-definition|release)\\.ts$',
   dashboard: '^src/entrypoints/(dashboard-configuration|release)\\.ts$',
 };
 
@@ -67,7 +67,7 @@ module.exports = {
       name: 'cli-workers-setup-only',
       severity: 'error',
       from: {
-        path: '^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|doctor|image-cleanup|configuration|configuration-schema|dashboard-configuration|release|release-build)\\.ts$',
+        path: '^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|doctor|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\\.ts$',
       },
       to: { path: '^src/workers/' },
     },

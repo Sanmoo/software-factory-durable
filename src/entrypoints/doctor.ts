@@ -1,7 +1,8 @@
 import { constants, lstat, readFile, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
-import { factoryDefinitionBranch, readConfiguration, type FactoryDefinitionReport } from './configuration.js';
+import { readConfiguration } from './configuration.js';
+import { factoryDefinitionBranch, type FactoryDefinitionReport } from './factory-definition.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';

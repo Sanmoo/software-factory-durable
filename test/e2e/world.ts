@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
-import { repositoryFactoryDefinition, watchFactoryDefinition, type FactoryDefinitionSource } from '../../src/entrypoints/configuration.js';
+import { repositoryFactoryDefinition, watchFactoryDefinition, type FactoryDefinitionSource } from '../../src/entrypoints/factory-definition.js';
 import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';

@@ -3,7 +3,8 @@ import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePor
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import { factoryDefinitionBranch, readConfiguration, watchFactoryDefinition, type FactoryDefinitionReport } from '../configuration.js';
+import { readConfiguration } from '../configuration.js';
+import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
