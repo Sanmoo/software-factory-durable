@@ -34,6 +34,8 @@ export type ReadinessFacts = {
   scopeUpdates?: Pick<ScopeUpdateView, 'state'>[] | undefined;
   /** A Stacked Work's conflict only with the trunk (`STACK_TRUNK_CONFLICT`): it waits for the Base's merge and is no readiness conflict. */
   stack?: { trunkConflict?: StackTrunkConflict | null | undefined } | null | undefined;
+  /** The current head of a Stacked Work's open Base pull request: the trunk conflict counts again once the Base moved from it. */
+  baseHead?: string | null | undefined;
 };
 
 const limitationsNote = 'Human review/approval is a human stage: it is never read as a blocker and never performed by the Factory; merge is human only.';
@@ -100,12 +102,14 @@ const reviewedHead = (verified: NonNullable<PublicationView['verified']>) => ver
 const dependencyStanding = (latest: Parameters<typeof startable>[0] | null) => (latest && startable(latest) ? 'satisfied' : (latest?.conclusion ?? null));
 /**
  * Absence of conflict must be CONFIRMED (tri-state): unknown mergeability is uncertain, never a pass and never a repair trigger. GitHub keeps
- * the merge behind a Stacked Work's conflict only with the trunk, which counts only when recorded at the head these checks read.
+ * the merge behind a Stacked Work's conflict only with the trunk, which counts only when recorded at the head these checks read and at
+ * the Base's current head.
  */
 function conflictReason(checks: ChecksEvaluation, read: boolean, facts: ReadinessFacts): 'MERGE_CONFLICT' | 'MERGEABILITY_UNKNOWN' | null {
   if (!read || checks.conflict === 'unknown') return 'MERGEABILITY_UNKNOWN';
   if (checks.conflict === 'none') return null;
-  return facts.stack?.trunkConflict?.head === checks.pullRequest.headSha ? null : 'MERGE_CONFLICT';
+  const trunkConflict = facts.stack?.trunkConflict;
+  return trunkConflict?.head === checks.pullRequest.headSha && trunkConflict.baseHead === facts.baseHead ? null : 'MERGE_CONFLICT';
 }
 /**
  * Spec §9.2 steps 1-5 and §9.3: one evaluation from the given facts. Every unmet condition is an independent reason (none hides another).

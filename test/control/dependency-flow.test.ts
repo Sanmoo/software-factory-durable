@@ -4,11 +4,11 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { AdapterExecutionPorts, AccessView, Control, ListView, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, AccessView, Control, ListView, RepairUpdate, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/admission.js';
 import { baseHeadOf } from '../../src/control/durable/repair.js';
-import { repeatedImpediment } from '../../src/control/rules/repair.js';
+import { repairSection, repeatedImpediment } from '../../src/control/rules/repair.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
@@ -19,7 +19,7 @@ import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull,
 async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
-  configured: typeof scope & { stackedPullRequests?: boolean; correctionLimit?: number } = scope,
+  configured: typeof scope & { stackedPullRequests?: boolean; correctionLimit?: number; repairUpdate?: RepairUpdate } = scope,
   execution?: AdapterExecutionPorts,
   /** The Factory App's identity, which the publication's discovery recognizes as its own. */
   factoryApp?: typeof app,
@@ -429,7 +429,7 @@ async function publishedPair(
     execution?: (remote: Remote) => AdapterExecutionPorts;
     /** The head of each Work's pull request by Ticket number (default: the fixtures' head for all). */
     heads?: Record<number, string>;
-    configured?: { correctionLimit?: number };
+    configured?: { correctionLimit?: number; repairUpdate?: RepairUpdate };
   } = {},
 ) {
   const pull = (number: number, headRef: string, baseRef: string, headSha?: string) => {
@@ -576,7 +576,7 @@ async function mergedBase(
     heads?: Record<number, string>;
     graph?: Remote['graph'];
     top?: 'published';
-    configured?: { correctionLimit?: number };
+    configured?: { correctionLimit?: number; repairUpdate?: RepairUpdate };
     /** The merge commit GitHub reports for #1 (default `mergeCommit`). */
     merged?: string | null;
     /** What #2's record holds when the merge happens. */
@@ -1277,6 +1277,28 @@ test("after its Base's merge without GitHub's rebase, the Stacked Work leaves th
   const codes = stacked.impediments.map(item => item.code);
   for (const code of ['REPAIR_EVENT_ALREADY_TREATED', 'CORRECTION_LIMIT_REACHED', 'BASE_TARGET_CHANGED']) assert.ok(!codes.includes(code), code);
   assert.ok(!(work.checks?.latest.reasons ?? []).some(item => item.code === 'BASE_NOT_WORK_BASE'), 'its pull request is on its base');
+});
+
+test("a repository that updates repairs by merge still rebases the Work's own commits onto the merge commit after its Base's merge", async t => {
+  // The move alone is revalidated from the Works' records, with no update method; with another reason, the configured merge is recorded.
+  const cases: [string, Parameters<typeof mergedBase>[2], string[], string | undefined][] = [
+    ['the move alone', {}, ['BASE_MERGED'], undefined],
+    ['with a failed required check', { meanwhile: remote => failing(remote, 8) }, ['BASE_MERGED', 'REQUIRED_CHECK_FAILED'], 'merge'],
+  ];
+  for (const [label, options, codes, update] of cases) {
+    const { h, ids } = await retargetedWithoutRebase(t, retargetOnly, { configured: { correctionLimit: 1, repairUpdate: 'merge' }, ...options });
+    const work = await showOf(h, ids[2]!);
+    const repair = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].at(-1)!;
+    const request = repair.request.repair!;
+    assert.deepEqual([request.reasons.map(item => item.code).sort(), request.update], [codes, update], label);
+    // The Builder's prompt as the dispatch builds it from the recorded request.
+    const section = repairSection({ ...request, base: repair.request.base, branch: repair.request.branch, checkout: '/w', repairUpdate: request.update }).join(
+      '\n',
+    );
+    assert.ok(section.includes(`rebase --onto ${mergeCommit} ${'d'.repeat(40)}`), `${label}: only its own commits are replayed`);
+    assert.doesNotMatch(section, /MERGE the base/, `${label}: never merged`);
+    await h.stop();
+  }
 });
 
 test('a Stacked Work held by an earlier conflict Repair against its Base is released by the Repair onto the trunk, whose target changed', async t => {

@@ -1,5 +1,5 @@
 import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
-import type { Impediment, ImpedimentOwner, StackStop, StackTrunkConflict, WorkView } from '../types.js';
+import type { Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
@@ -15,7 +15,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   /** The Ticket's tracker (GitHub when absent): it names where the label is and how the text is laid out. */
   ticket?: Pick<WorkView['ticket'], 'tracker'>;
   stackStop?: StackStop | null | undefined;
-  stack?: { base: string; ticket?: string | undefined; basePullRequest: number; trunkConflict?: StackTrunkConflict | null | undefined } | null | undefined;
+  stack?: Pick<NonNullable<WorkView['stack']>, 'base' | 'ticket' | 'basePullRequest' | 'trunkConflict'> | null | undefined;
   publication?:
     | {
         state?: string | undefined;
@@ -35,7 +35,9 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   told: readonly string[];
 };
 /** `onPullRequest`: told on the Work's own pull request, where the developer acts, instead of on the Ticket. */
-export type DueNotice = { key: string; code: string; owner: Exclude<ImpedimentOwner, 'none'>; body: string; onPullRequest?: true };
+/** `owner`: who acts, `none` for a Notice that only explains what the Factory resolves by itself. */
+export type DueNotice = { key: string; code: string; owner: ImpedimentOwner; body: string; onPullRequest?: true };
+type Actor = Exclude<ImpedimentOwner, 'none'>;
 
 /** What a Notice says: what happened, who resolves it and the act; its reasons make its identity. */
 type Told = { reasons: readonly string[]; happened: string[]; act: string; onPullRequest?: true };
@@ -239,7 +241,7 @@ function recoveryBlocked(work: NoticeFacts): Told {
  * The Impediments told by a Notice, with who resolves them and what it says (null while the facts behind it are missing); any other one is
  * told by a Question, passes by itself or is the operator's alone.
  */
-const noticed: Readonly<Record<string, { owner: DueNotice['owner']; told(work: NoticeFacts): Told | null }>> = {
+const noticed: Readonly<Record<string, { owner: Actor; told(work: NoticeFacts): Told | null }>> = {
   ENVIRONMENT_NOT_DECLARED: { owner: 'developer', told: undeclared },
   ENVIRONMENT_DECLARATION_INVALID: { owner: 'developer', told: invalidDeclaration },
   BASE_TARGET_CHANGED: { owner: 'developer', told: baseChanged },
@@ -256,7 +258,7 @@ const onJira = (work: NoticeFacts) => work.ticket?.tracker === 'jira';
 const ticketNoun = (work: NoticeFacts) => (onJira(work) ? 'Card' : 'issue');
 
 /** The text of a Notice; on a Jira Card the comment's reserved header stands for the title. */
-function body(work: NoticeFacts, owner: DueNotice['owner'], told: Told) {
+function body(work: NoticeFacts, owner: Actor, told: Told) {
   const label = labelOf(work);
   return [
     ...(onJira(work) && !told.onPullRequest ? [] : ['**Software Factory notice**', '']),
@@ -297,9 +299,10 @@ export function noticesDue(work: NoticeFacts): DueNotice[] {
  */
 function trunkConflictNotice(work: NoticeFacts): DueNotice[] {
   const stack = work.stack;
+  if (!stack?.trunkConflict) return [];
   const code = 'STACK_TRUNK_CONFLICT';
-  const key = `${code}:${stack?.base}`;
-  if (!stack?.trunkConflict || work.told.includes(key)) return [];
+  const key = `${code}:${stack.base}`;
+  if (work.told.includes(key)) return [];
   const base = `pull request #${stack.basePullRequest}`;
   const body = [
     '**Software Factory notice**',
@@ -310,7 +313,7 @@ function trunkConflictNotice(work: NoticeFacts): DueNotice[] {
     `Nobody needs to resolve it by hand: the Software Factory resolves it after ${base} is merged. Meanwhile this pull request can be ` +
       'reviewed; GitHub keeps it from being merged while the conflict lasts.',
   ].join('\n');
-  return [{ key, code, owner: 'developer', body, onPullRequest: true }];
+  return [{ key, code, owner: 'none', body, onPullRequest: true }];
 }
 
 function dueOf(work: NoticeFacts, impediments: readonly Impediment[]): DueNotice[] {

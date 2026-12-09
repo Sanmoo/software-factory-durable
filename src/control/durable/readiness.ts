@@ -10,6 +10,7 @@ import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/depe
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
 import { withdrawFactoryQuestion } from './questions.js';
+import { baseHeadOf } from './repair.js';
 import type { Session } from './store.js';
 
 // Ticket 16 (spec §3.4, §9.2 steps 6-7, §9.3): internal readiness of the linked own PR and its draft/ready conversion, a CONTROLLER effect:
@@ -30,16 +31,21 @@ export const observedFlag = (checks: ChecksEvaluation | null | undefined, number
       : 'ready'
     : 'unknown';
 
-async function onWork<T>(session: Session, work_id: string, nodeId: string, change: (work: WorkRecord) => T): Promise<T | 'stale'> {
+type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
+async function onWork<T>(session: Session, work_id: string, nodeId: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>): Promise<T | 'stale'> {
   return session.commit(async tx => {
     const index = await tx.doc(ticketIndex);
     const document = await tx.doc(works, work_id, null);
     const work = document.work;
     if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id || checksTarget(work)?.nodeId !== nodeId)
       return 'stale' as const;
-    return change(work);
+    return change(work, tx);
   }, BACKGROUND_CONTEXT);
 }
+/** The current head of a Stacked Work's open Base pull request, for its conflict only with the trunk. */
+const baseHeadIn = (base: WorkRecord | null | undefined) => baseHeadOf(base)?.head ?? null;
+const baseOf = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.find(item => item.work_id === work.stack?.base);
+const committedBaseHead = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadIn((await tx.doc(works, work.stack.base, null)).work) : null);
 const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-readiness' }>['event'], at: string, detail: string) =>
   work.history.push({ at, event, origin: 'controller-readiness', detail: detail.slice(0, 512) });
 
@@ -117,7 +123,7 @@ export async function intendConversion(
   target: Pick<ChecksTarget, 'nodeId'>,
   input: { evaluation: ReadinessEvaluation; action: 'mark-ready' | 'convert-to-draft'; authorization: string | null },
 ): Promise<ReadinessEffect | 'stale'> {
-  return onWork(session, work_id, target.nodeId, work => {
+  return onWork(session, work_id, target.nodeId, async (work, tx) => {
     const view = work.readiness;
     if (
       !view ||
@@ -131,7 +137,7 @@ export async function intendConversion(
     const local = evaluateReadiness({
       at: new Date().toISOString(),
       source: 'recheck',
-      facts: { ...work, current: true },
+      facts: { ...work, current: true, baseHead: await committedBaseHead(tx, work) },
       checks: view.latest.basis.headSha === work.checks?.latest.pullRequest.headSha ? (work.checks?.latest ?? null) : null,
       installation: 'settled',
       dependencyAttempt: null,
@@ -365,7 +371,8 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
   return {
     async pass(signal: AbortSignal) {
       let remote = 0;
-      for (const work of await deps.readWorks()) {
+      const listing = await deps.readWorks();
+      for (const work of listing) {
         if (signal.aborted) return;
         const configured = deps.access.repositories.find(item => item.repository.toLowerCase() === work.repository.repository.toLowerCase());
         const target = checksTarget(work, configured);
@@ -421,7 +428,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
           await observe(work.readiness.effect);
           continue;
         }
-        const facts = { ...work, current: true };
+        const facts = { ...work, current: true, baseHead: baseHeadIn(baseOf(work, listing)) };
         const recorded = evaluateReadiness({
           at: new Date().toISOString(),
           source: 'recorded',
@@ -449,12 +456,13 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         }
         const checks = await read();
         if (signal.aborted) return;
-        const fresh = (await deps.readWorks()).find(item => item.work_id === work.work_id);
+        const reread = await deps.readWorks();
+        const fresh = reread.find(item => item.work_id === work.work_id);
         if (!fresh) continue;
         const rechecked = evaluateReadiness({
           at: new Date().toISOString(),
           source: 'recheck',
-          facts: { ...fresh, current: true },
+          facts: { ...fresh, current: true, baseHead: baseHeadIn(baseOf(fresh, reread)) },
           checks,
           installation: deps.installation(),
           dependencyAttempt: dependenciesRead ? dependencyAttempt : 'not-read',

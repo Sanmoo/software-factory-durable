@@ -1,6 +1,6 @@
 # 0021. Um conflito só com o tronco num Trabalho empilhado espera o merge da Base e não impede a Prontidão
 
-Status: aceita (spec de #661, 2026-12-09; implementada em #704, #705 e #702).
+Status: aceita (spec de #661, 2026-12-09; implementada em #702, #703, #704, #705 e #706).
 
 **Contexto.** Numa stack nativa (ADR 0009), o GitHub calcula o conflito do PR de cima contra o tronco. Quando o tronco anda, o PR de um Trabalho empilhado fica `CONFLICTING` mesmo que a branch dele já contenha a ponta da Base. A fábrica abria então um Reparo `MERGE_CONFLICT` contra a branch da Base, que não mudava nada, gastava uma correção e deixava o Trabalho parado em `REPAIR_EVENT_ALREADY_TREATED`. Fora de Pronto, ele também não servia de Base para quem empilha acima, e a pilha inteira parava. E quando a Base era mergeada sem que o GitHub conseguisse rebasear o PR de cima, o conflito real com o tronco não tinha saída: o Reparo mirava a branch da Base, já apagada.
 

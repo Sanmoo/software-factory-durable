@@ -211,12 +211,13 @@ function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: re
   );
   const merged = baseMergedReason({ ...work, executions: executionsOf(work) }, listing, now);
   // Any other reason goes with it onto the trunk; the rebase onto the merge commit is what resolves a conflict there.
-  if (merged)
-    return { kind: 'triggers', reasons: [merged, ...(checked.kind === 'triggers' ? checked.reasons.filter(item => item.code !== 'MERGE_CONFLICT') : [])] };
+  if (merged) return { kind: 'triggers', reasons: [merged, ...(checked.kind === 'triggers' ? withoutConflict(checked.reasons) : [])] };
   const stacked = stackRebaseReason(work, baseHeadOf(base));
   if (stacked.kind === 'triggers') return { kind: 'triggers', reasons: [...(checked.kind === 'triggers' ? checked.reasons : []), stacked.reason] };
   return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
 }
+
+const withoutConflict = (reasons: readonly RepairReason[]) => reasons.filter(item => item.code !== 'MERGE_CONFLICT');
 
 /** Re-read on each observation: it ends when the pull request stops conflicting, the Base's head changes or the Base is Delivered. */
 function refreshTrunkConflict(work: WorkRecord, base: WorkRecord | null, now: string) {
@@ -228,7 +229,7 @@ function refreshTrunkConflict(work: WorkRecord, base: WorkRecord | null, now: st
 /** A conflict only with the trunk is no repair: it waits for the Base's merge, and without other reasons nothing remains, certainly. */
 function trunkConflictOut(work: WorkRecord, checked: TriggerOutcome): TriggerOutcome {
   if (!work.stack?.trunkConflict || checked.kind !== 'triggers') return checked;
-  const reasons = checked.reasons.filter(item => item.code !== 'MERGE_CONFLICT');
+  const reasons = withoutConflict(checked.reasons);
   return reasons.length ? { kind: 'triggers', reasons } : { kind: 'none', certain: true, why: ['STACK_TRUNK_CONFLICT'] };
 }
 

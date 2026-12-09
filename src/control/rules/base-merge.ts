@@ -149,7 +149,8 @@ export function deliveredBaseRefs(
   return delivered ? { trunk: repository.base, mergeCommit: delivered.mergeCommit, baseBranch: branch } : null;
 }
 
-type UnpublishedWork = {
+/** A Work that may be due the Repair onto the trunk: before its own pull request exists, or with it only retargeted there. */
+type OntoTrunkCandidate = {
   result: string;
   repository: { base: string; repositoryId: number };
   publication?: {
@@ -180,17 +181,17 @@ export const notYetPublished = (publication: { state: string; pullRequest: unkno
  * The open Work's verified publication without its own pull request, never attempted or attempted only until the Base's delivery released
  * it; null otherwise.
  */
-function unpublished(work: UnpublishedWork) {
+function unpublished(work: OntoTrunkCandidate) {
   const publication = work.publication;
   const head = publication?.verified?.head;
   if (work.result !== 'open' || !publication || !head || !notYetPublished(publication)) return null;
   return attemptedUnreleased(publication, head) ? null : { publication, head };
 }
 /** Whether a publication of `head` was attempted and the Base's delivery did not release that attempt. */
-const attemptedUnreleased = (publication: NonNullable<UnpublishedWork['publication']>, head: string) =>
+const attemptedUnreleased = (publication: NonNullable<OntoTrunkCandidate['publication']>, head: string) =>
   publication.baseDelivered?.head !== head && (publication.attempts ?? []).some(item => item.head === head);
 /** The base the basis Execution's content was last reviewed on, else the one that Execution started on. */
-function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | null {
+function upstreamOf(work: OntoTrunkCandidate, basisExecutionId: string): string | null {
   const basis = work.executions.find(item => item.executionId === basisExecutionId);
   return basis?.review?.rounds.at(-1)?.versions.base ?? basis?.request.baseCommit ?? null;
 }
@@ -202,7 +203,7 @@ function upstreamOf(work: UnpublishedWork, basisExecutionId: string): string | n
  * unless the Base's delivery released that attempt.
  */
 export function baseMergedTarget(
-  work: UnpublishedWork,
+  work: OntoTrunkCandidate,
   bases: readonly DeliveredCandidate[],
 ): { head: string; delivered: DeliveredBase; upstream: string } | null {
   const found = unpublished(work);
@@ -216,7 +217,7 @@ export function baseMergedTarget(
  * still at that head): its head, the Delivered Base and `upstream`, the Base's head at its merge. Null otherwise.
  */
 export function retargetedTarget(
-  work: UnpublishedWork,
+  work: OntoTrunkCandidate,
   bases: readonly DeliveredCandidate[],
 ): { head: string; delivered: DeliveredBase; upstream: string } | null {
   const merge = retargetStanding(work);
@@ -226,7 +227,7 @@ export function retargetedTarget(
     : null;
 }
 /** The open Work's adopted retarget whose head its own pull request is still at; null otherwise. */
-function retargetStanding(work: UnpublishedWork) {
+function retargetStanding(work: OntoTrunkCandidate) {
   const merge = work.result === 'open' ? work.publication?.baseMerge : null;
   return merge && retargetedOnly(merge) && work.publication?.pullRequest?.headSha === merge.to.head ? merge : null;
 }
@@ -235,7 +236,7 @@ function retargetStanding(work: UnpublishedWork) {
  * The Repair reason, observed `at`, that rebases a Work onto the trunk ({@link baseMergedTarget}, {@link retargetedTarget}): onto the Base's
  * merge commit (`baseTip`), replaying only what lies over `upstream`. Null when no Repair onto the trunk is due.
  */
-export function baseMergedReason(work: UnpublishedWork, bases: readonly DeliveredCandidate[], at: string): RepairReason | null {
+export function baseMergedReason(work: OntoTrunkCandidate, bases: readonly DeliveredCandidate[], at: string): RepairReason | null {
   const target = baseMergedTarget(work, bases) ?? retargetedTarget(work, bases);
   if (!target) return null;
   const { delivered, upstream } = target;
