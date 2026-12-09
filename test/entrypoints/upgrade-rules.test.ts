@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ReleaseManifest } from '../../src/entrypoints/release.js';
 import {
+  jiraCommentsCheck,
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
@@ -145,4 +146,13 @@ test('#459: a migration into format 5 is blocked while a Slot is held, with its 
   assert.equal(slotsCheck('factory-storage-4-to-5', 0)[0]?.status, 'ok');
   assert.deepEqual(slotsCheck(null, 2), [], 'no migration');
   assert.deepEqual(slotsCheck('factory-storage-2-to-3,factory-storage-3-to-4', 2), [], 'a path that does not reach format 5');
+});
+
+test('#724: a migration into format 9 is blocked while a Jira comment that moves onto no artifact is unresolved; any other upgrade is not concerned', () => {
+  const [stranded] = jiraCommentsCheck('factory-storage-7-to-8,factory-storage-8-to-9', 2);
+  assert.deepEqual([stranded?.id, stranded?.status], ['upgrade:jira-comments', 'blocked']);
+  assert.match(stranded!.message, /2 Jira comment\(s\)/);
+  assert.equal(jiraCommentsCheck('factory-storage-8-to-9', 0)[0]?.status, 'ok');
+  assert.deepEqual(jiraCommentsCheck(null, 2), [], 'no migration');
+  assert.deepEqual(jiraCommentsCheck('factory-storage-6-to-7,factory-storage-7-to-8', 2), [], 'a path that does not reach format 9');
 });

@@ -24,7 +24,10 @@ const storage = (inspection: StorageInspection) => {
   return inspection as Extract<StorageInspection, { kind: 'storage' }>;
 };
 const installationOf = async (path: string) => (await storedDocuments(path)).find(item => item.kind === 'factory.installation')!;
-/** Documents of the kinds only format 3 added (opaque values: this file never opens a Control on the storage that holds them). */
+/**
+ * Documents of the kinds only format 3 added (opaque values: this file never opens a Control on the storage that holds them); the Jira
+ * comment document is the fixture's, which counts the short references.
+ */
 const jiraDocuments = [
   {
     kind: 'factory.jira-impediment',
@@ -32,7 +35,6 @@ const jiraDocuments = [
     key: 'acme.atlassian.net/PAY-7',
     value: { impediment: { code: 'SYNTHETIC', since: '2026-11-01T00:00:00.000Z' } },
   },
-  { kind: 'factory.jira-comment', version: 1, key: 'comment-effect-1', value: { effect: { state: 'settled', body: 'kept as written  ' } } },
   { kind: 'factory.jira-link', version: 1, key: 'link-of-work-1', value: { link: { desired: 'https://github.com/acme/project/pull/90', confirmed: true } } },
 ];
 /** The format table of a release that knows no Triage: this release's without formats 4 to 9. */
@@ -81,7 +83,7 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
   // The path goes on to format 5 (factory-storage-4-to-5), which only retires the installation-wide Slots record (no Slot held), and to
   // format 6 (factory-storage-5-to-6), format 7 (factory-storage-6-to-7), format 8 (factory-storage-7-to-8) and format 9 (factory-storage-8-to-9), which rewrite every Work, and
   // every Question in format 8, in its current record (compared by the preserved digest below); format 9 moves the short references out of
-  // the Jira comment document, to the installation (also compared by the digest).
+  // the Jira comment document, to the installation (also compared by the digest), and retires that document.
   const slots = ['factory.slots', 'factory.work', 'factory.question', 'factory.jira-comment'];
   const keptBefore = storedBytesExceptInstallation(path, slots);
   const migrated = await migrateStorage(path, { upgradeId: 'up-4', release: 'triage-1', previousRelease: 'jira-1', expectedDigest: before.preserved!.digest });
@@ -94,7 +96,7 @@ test('factory-storage-3-to-4 changes only the format identity; Works, Slots, Que
   // Every other document: the same rows and the same revisions, as stored. Nothing added, nothing rewritten.
   assert.deepEqual(storedBytesExceptInstallation(path, slots), keptBefore);
   assert.deepEqual(after.preserved, before.preserved);
-  const { 'factory.slots': _retired, ...kept } = before.documents;
+  const { 'factory.slots': _retired, 'factory.jira-comment': _moved, ...kept } = before.documents;
   assert.deepEqual(
     Object.fromEntries(Object.entries(after.documents).map(([kind, entry]) => [kind, entry.count])),
     Object.fromEntries(Object.entries(kept).map(([kind, entry]) => [kind, entry.count])),

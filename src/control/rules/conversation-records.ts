@@ -58,7 +58,7 @@ const noClaimComments: ClaimComments = () => undefined;
 
 /**
  * The Jira comments of Claims `factory-storage-8-to-9` moves onto their Claims: for each Work stored before the seam with a Claim
- * (`claimed`), the latest comment of its Claim. Any other comment stays where it is, never dropped.
+ * (`claimed`), the latest comment of its Claim. Any other comment is left to `strandedJiraComments`.
  */
 export function movedClaimComments(effects: readonly StoredJiraComment[], claimed: ReadonlySet<string>): Map<string, StoredJiraComment> {
   const moved = new Map<string, StoredJiraComment>();
@@ -76,17 +76,20 @@ export type QuestionComments = (effectId: string) => StoredJiraComment | undefin
 const noQuestionComments: QuestionComments = () => undefined;
 /**
  * The Jira comments of Questions `factory-storage-8-to-9` moves onto their Questions: each one a Question stored before the seam names
- * (`named`: their effect ids), by effect id. Any other comment stays where it is, never dropped.
+ * (`named`: their effect ids), by effect id. Any other comment is left to `strandedJiraComments`.
  */
 export function movedQuestionComments(effects: readonly StoredJiraComment[], named: ReadonlySet<string>): Map<string, StoredJiraComment> {
   return new Map(effects.filter(effect => effect.purpose.kind === 'question' && named.has(effect.effectId)).map(effect => [effect.effectId, effect]));
 }
 
-/** The Jira comment document without the comments moved onto their Claims and without the short references, which moved to the installation. */
-export function jiraCommentsAfterMove<T extends { effects?: unknown; sequences?: unknown }>(value: T, moved: ReadonlySet<string>): T {
-  const effects = Object.fromEntries(Object.entries((value.effects ?? {}) as Record<string, unknown>).filter(([effectId]) => !moved.has(effectId)));
-  const { sequences: _moved, ...kept } = value;
-  return { ...kept, effects } as T;
+const resolved = new Set(['published', 'withdrawn']);
+/**
+ * The Jira comments `factory-storage-8-to-9` cannot retire: those that did not move onto an artifact (`moved`) and are not resolved. A
+ * published or withdrawn one that did not move is the history of an artifact the storage no longer holds, and leaves with the document.
+ */
+export function strandedJiraComments(value: { effects?: unknown } | null, moved: ReadonlySet<string>): Record<string, StoredJiraComment> {
+  const effects = Object.entries((value?.effects ?? {}) as Record<string, StoredJiraComment>);
+  return Object.fromEntries(effects.filter(([effectId, effect]) => !moved.has(effectId) && !resolved.has(effect.state)));
 }
 
 /** A Jira comment's state in the seam's: an own copy several times or edited is a conflict, a read Jira denied too; any other doubt is uncertain. */

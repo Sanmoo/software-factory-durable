@@ -33,6 +33,7 @@ import {
 } from '../release.js';
 import {
   check,
+  jiraCommentsCheck,
   migrationRequestDecision,
   releaseConfigurationSupport,
   rollbackConfigurationRefusal,
@@ -385,6 +386,7 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
     );
     checks.push(triageCheck(inspection.triage));
     checks.push(...slotsCheck(required, inspection.activity.heldSlots));
+    checks.push(...jiraCommentsCheck(required, inspection.activity.jiraComments));
   } else {
     checks.push(check('upgrade:storage', true, 'No Control storage yet: nothing to migrate or preserve.', 'Nothing to do.'));
   }

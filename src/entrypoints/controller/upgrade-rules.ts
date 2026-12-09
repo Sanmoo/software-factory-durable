@@ -62,6 +62,23 @@ export function slotsCheck(required: string | null, heldSlots: number): Diagnost
 }
 
 /**
+ * Format 9 retires the Jira comment document once each comment moved onto its artifact (ADR 0022): a path into format 9 is blocked while a
+ * comment whose artifact the storage no longer holds is unresolved, so none is dropped. No check when the required path does not reach it.
+ */
+export function jiraCommentsCheck(required: string | null, stranded: number): Diagnostic[] {
+  if (!required?.split(',').includes('factory-storage-8-to-9')) return [];
+  const diagnostic = check(
+    'upgrade:jira-comments',
+    stranded === 0,
+    stranded === 0
+      ? 'Every unresolved Jira comment moves onto its artifact: the migration retires the Jira comment document without dropping any.'
+      : `${stranded} Jira comment(s) unresolved whose artifact the storage no longer holds: the migration would have to drop them.`,
+    'With the current release: let it poll until those comments are published or withdrawn (`jiraNotices.unpublished` in its `factory status`; remove the extra own copy of one in conflict), keep it paused and stop it cleanly; then check again.',
+  );
+  return [diagnostic];
+}
+
+/**
  * The answer to the migration request of a compatible `check` or `apply`; null: apply goes on. Only the exact required path is accepted,
  * and a required migration is never implicit.
  */

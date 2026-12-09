@@ -13,14 +13,12 @@ import {
 } from '../rules/conversation.js';
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { noticeDestination } from '../rules/notices.js';
-import { questionCommentBody } from '../rules/questions.js';
-import { jiraQuestionBody } from '../rules/jira-conversation.js';
 import type { CardReply, IncorporationReport, QuestionView } from '../types.js';
 import { works, type WorkRecord } from './admission.js';
 import { nextSequencedRef } from './references.js';
-import { githubReportTarget, reportHistory } from './incorporation-reports.js';
+import { reportHistory, reportPullRequest } from './incorporation-reports.js';
 import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';
-import { cardStep, fixQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
+import { fixQuestionRef, questionPublished, questions, readQuestions } from './questions.js';
 import { admissionRefusals, readCardRefusals, readRefusals, type CardRefusalRecord, type RefusalRecord } from './refusals.js';
 import type { Session } from './store.js';
 
@@ -45,6 +43,8 @@ export type ConversationComment = {
   body: string;
   ref?: string;
 };
+/** What a Question's comment says, which each adapter writes in its destination's terms under the Question's short reference. */
+export type QuestionText = { questionId: string; workId: string; executionId: string; question: string; context: string; ref: string | null };
 /** A Work's own pull request on GitHub, where its Incorporation report goes. */
 export type PullRequestDestination = Extract<ReportTarget, { kind: 'pull-request' }> & { tracker: 'github' };
 /**
@@ -67,6 +67,8 @@ export type ConversationAdapter = {
   read(destination: ConversationDestination, comment: ConversationComment): Promise<ConversationRead>;
   /** ONE send of the comment under its reference; `accepted` proves nothing until a read shows the comment. */
   send(destination: ConversationDestination, comment: ConversationComment): Promise<ConversationSent>;
+  /** The text of a Question's comment on this adapter's destination. */
+  questionBody(text: QuestionText): string;
 };
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
@@ -87,6 +89,8 @@ type Owed = {
   destination: ConversationDestination;
   publication: ConversationPublication;
   owed: boolean;
+  /** The comment's text as the destination's adapter writes it, for a kind whose text the adapter words (its `body` until then). */
+  compose?(adapter: ConversationAdapter): string;
   /** The prefix of the comment's short reference (`R` of `R-17`), for an adapter that heads its comments with one. */
   prefix?: string;
   locate(tx: Tx): Promise<Located | null>;
@@ -97,6 +101,7 @@ type Listed = {
   destination: ConversationDestination | null;
   publication: ConversationPublication;
   owed: boolean;
+  compose?(adapter: ConversationAdapter): string;
 };
 /**
  * One kind of artifact of a Work the conversation publishes: the comments a Work still has to publish or decide, and, in a Work read inside
@@ -111,8 +116,8 @@ type ArtifactKind = {
 
 /** Where the report goes, as a destination: the own pull request, or the Work's Ticket (a Jira Card too). */
 function reportDestination(work: WorkRecord, report: IncorporationReport): ConversationDestination {
-  const target = githubReportTarget(work, report);
-  return target?.kind === 'pull-request' ? { ...target, tracker: 'github' } : work.ticket;
+  const pullRequest = reportPullRequest(work, report);
+  return pullRequest ? { ...pullRequest, tracker: 'github' } : work.ticket;
 }
 
 /** The Claim on the Work's Ticket, owed while the Work is open with its label. */
@@ -140,12 +145,10 @@ const claims: ArtifactKind = {
 
 /** A Question's comment is owed while the Question waits for its answer and its Work is open. */
 const questionOwed = (question: QuestionView, work: WorkRecord) => question.state === 'open' && work.result === 'open';
-/** A Question's text under its short reference: on a Jira Card, in the Card's syntax and below the header the Jira adapter adds. */
-function questionBody(question: QuestionView, ref: string | null) {
+/** What a Question's comment says under its short reference, for the adapter of its destination to word. */
+function questionText(question: QuestionView, ref: string | null): QuestionText {
   const { questionId, workId, executionId, content } = question;
-  if (question.destination.ticket.tracker === 'jira' && ref)
-    return jiraQuestionBody({ ref, question: cardStep(content.question, questionId, ref), context: content.context });
-  return questionCommentBody({ questionId, workId, executionId, question: content.question, context: content.context, ref });
+  return { questionId, workId, executionId, question: content.question, context: content.context, ref };
 }
 /**
  * A Question on its Ticket or Card. Its short reference is fixed before its first send, so the published Question shows the command to copy.
@@ -159,9 +162,10 @@ const questionComments: ArtifactKind = {
       if (!conversationPending(publication)) continue;
       const fixed = question.github?.ref ?? question.jira?.ref;
       const ref = fixed ?? (questionOwed(question, work) ? await fixQuestionRef(session, question.questionId) : null);
-      const body = questionBody(question, ref);
-      const comment: ConversationComment = { kind: 'question', id: question.questionId, effectId: publication.effectId, body, ...(ref ? { ref } : {}) };
-      owed.push({ comment, destination: destination.ticket, publication, owed: questionOwed(question, work) });
+      const text = questionText(question, ref);
+      const comment: ConversationComment = { kind: 'question', id: question.questionId, effectId: publication.effectId, body: '', ...(ref ? { ref } : {}) };
+      const compose = (adapter: ConversationAdapter) => adapter.questionBody(text);
+      owed.push({ comment, destination: destination.ticket, publication, owed: questionOwed(question, work), compose });
     }
     return owed;
   },
@@ -299,13 +303,14 @@ const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, r
 async function workComments(work: WorkRecord, session: Session): Promise<Owed[]> {
   const owed: Owed[] = [];
   for (const kind of artifacts)
-    for (const { comment, destination, publication, owed: still } of await kind.pending(work, session))
+    for (const { comment, destination, publication, owed: still, compose } of await kind.pending(work, session))
       if (destination)
         owed.push({
           comment,
           destination,
           publication,
           owed: still,
+          ...(compose ? { compose } : {}),
           ...(kind.prefix ? { prefix: kind.prefix } : {}),
           locate: async (tx: Tx) => {
             const current: WorkRecord | null = (await tx.doc(works, work.work_id, null)).work;
@@ -411,9 +416,10 @@ export function createConversation(deps: {
     if (after?.state === 'attempting') await read(adapter, referenced);
   }
   /** One comment: a read when its send may have gone out, then at most one send (or its withdrawal, when it is no longer owed). */
-  async function turn(owed: Owed) {
-    const adapter = deps.adapters[owed.destination.tracker];
+  async function turn(listed: Owed) {
+    const adapter = deps.adapters[listed.destination.tracker];
     if (!adapter) return;
+    const owed = listed.compose ? { ...listed, comment: { ...listed.comment, body: listed.compose(adapter) } } : listed;
     const publication = awaitsRead(owed.publication, clock().at) ? await read(adapter, owed) : owed.publication;
     if (publication && mayBegin(publication, clock().at, owed.owed) && !deps.stopped()) await send(adapter, owed);
   }

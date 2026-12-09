@@ -67,10 +67,8 @@ export type { TriageSettlement } from './rules/triage-settlement.js';
 // The operator views of the Triage requests (metadata only), the explicit transcript read and the
 // receipt of the interventions.
 export type { TriageInterventionReceipt, TriageDetailView, TriageStatusView, TriagesView, TriageTranscriptView, TriageUsageView } from './types.js';
-// Jira ticket 05: pre-admission impediment notices (entry point for the poller, tickets 04/10) and the recoverable Jira comment desk (06/09).
+// Jira ticket 05: pre-admission impediment notices (entry point for the poller, tickets 04/10); the conversation seam tells them.
 export { noticeJiraImpediments, recordJiraImpediment, readJiraNotices } from './durable/jira-impediments.js';
 export type { JiraNoticeRound, JiraNoticesView } from './durable/jira-impediments.js';
-export { createJiraCommentDesk, intendJiraComment, readJiraComments } from './durable/jira-comments.js';
-export type { CommentWanted, JiraCommentEffect, JiraCommentOwner, JiraCommentPurpose } from './durable/jira-comments.js';
 export type { JiraNoticeStatus } from './types.js';
 export type { ChecksEvaluation, ModalityView, UsageView } from './types.js';

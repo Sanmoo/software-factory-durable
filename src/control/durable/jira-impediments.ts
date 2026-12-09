@@ -6,7 +6,6 @@ import type { JiraNoticeStatus, TicketSource } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import type { JiraEvaluation, JiraReason } from '../rules/jira-admission.js';
 import { headedBody, impedimentComment, impedimentNotice, type NoticeDecision } from '../rules/jira-notices.js';
-import { readJiraComments, type JiraCommentEffect } from './jira-comments.js';
 import type { JiraCandidateEvaluation, JiraSourceEvaluation } from './jira-evaluation.js';
 import { admissionRefusals, cardNotified, recordCardRefusal, type CardRefusalRecord } from './refusals.js';
 import type { Session } from './store.js';
@@ -126,14 +125,12 @@ export type JiraNoticesView = {
       reasons: string[];
       told: JiraNoticeStatus['impediments'][number]['told'];
     })[];
-  comments: Pick<JiraCommentEffect, 'effectId' | 'logicalRef' | 'destination' | 'state' | 'comment' | 'diagnostic' | 'purpose'>[];
 };
-/** Local diagnosis for status/inspection: every recorded Card (reason codes only) and every Jira comment effect with its state. */
+/** Local diagnosis for status/inspection: every recorded Card (reason codes only) and the Notice that tells its refusal. */
 export async function readJiraNotices(session: Session): Promise<JiraNoticesView> {
   // The documents are read together (one round of the Session's read line; status reads race nothing else).
-  const [document, effects, refusals] = await Promise.all([
+  const [document, refusals] = await Promise.all([
     session.snapshot(jiraImpediments, BACKGROUND_CONTEXT),
-    readJiraComments(session),
     session.snapshot(admissionRefusals, BACKGROUND_CONTEXT),
   ]);
   const cards = refusals?.cards ?? {};
@@ -150,16 +147,7 @@ export async function readJiraNotices(session: Session): Promise<JiraNoticesView
       localCode: record.latest.localCode,
       reasons: record.latest.reasons.map(reason => reason.code),
     }));
-  const comments = effects.map(({ effectId, logicalRef, destination, state, comment, diagnostic, purpose }) => ({
-    effectId,
-    logicalRef,
-    destination,
-    state,
-    comment,
-    diagnostic,
-    purpose,
-  }));
-  return { impediments, comments };
+  return { impediments };
 }
 
 /** The Notice that tells the Card's refusal now, as `status` shows a refused Ticket's: its reference, state and link; null while none does. */
@@ -168,15 +156,8 @@ function toldOf(record: CardRefusalRecord | undefined) {
   return notice ? { ref: notice.ref, state: notice.publication.state, url: notice.publication.comment?.url ?? null } : null;
 }
 
-/** Status section (absent while no Jira Card was ever evaluated): the recorded Cards and the Jira comments not yet published. */
+/** Status section (absent while no Jira Card was ever evaluated): the recorded Cards; their Notices count with the other comments. */
 export async function jiraNoticeStatus(session: Session): Promise<{ jiraNotices?: JiraNoticeStatus }> {
   const view = await readJiraNotices(session);
-  if (!view.impediments.length && !view.comments.length) return {};
-  return {
-    jiraNotices: {
-      impediments: view.impediments.slice(-50),
-      published: view.comments.filter(item => item.state === 'published').length,
-      unpublished: view.comments.filter(item => item.state !== 'published').slice(-50),
-    },
-  };
+  return view.impediments.length ? { jiraNotices: { impediments: view.impediments.slice(-50) } } : {};
 }

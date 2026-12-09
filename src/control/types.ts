@@ -3378,17 +3378,7 @@ export type JiraImpedimentView = {
   /** The Notice that tells the Card's refusal now (held in the admission refusal record, as a refused Ticket's); null while none does. */
   told: { ref: string; state: ConversationState; url: string | null } | null;
 };
-/** Jira ticket 05: one recoverable Jira comment effect (any purpose) as the status shows it. */
-export type JiraCommentView = {
-  effectId: string;
-  logicalRef: string;
-  destination: { tracker: 'jira'; siteId: string; issueId: string; key: string; url: string };
-  state: 'intended' | 'attempting' | 'unknown' | 'pending' | 'failed' | 'published' | 'withdrawn';
-  comment: { commentId: string; url: string } | null;
-  diagnostic: { code: string; nextStep: string; at: string } | null;
-  purpose: { kind: string };
-};
-export type JiraNoticeStatus = { impediments: JiraImpedimentView[]; published: number; unpublished: JiraCommentView[] };
+export type JiraNoticeStatus = { impediments: JiraImpedimentView[] };
 
 /** Jira ticket 08: what the Work's link on its Card says: its own PR is open (draft included), closed without merge, or delivered (ticket 09). */
 export type JiraLinkDesired = 'open' | 'closed-unmerged' | 'delivered';

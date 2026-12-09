@@ -1,6 +1,7 @@
 import type { CommentResult, IssueTracker, QuestionSearch, ReportTarget } from '../../issue-tracker/index.js';
 import type { ConversationRead, ConversationSent } from '../rules/conversation.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from '../rules/github-wait.js';
+import { questionCommentBody } from '../rules/questions.js';
 import { sameCommentText } from '../rules/triage-publication.js';
 import type { ConversationAdapter, ConversationComment, ConversationDestination } from './conversation.js';
 
@@ -73,5 +74,6 @@ export function githubConversation(tracker: GitHubTracker): ConversationAdapter 
       if (!sent) return { kind: 'failed', code: 'CONVERSATION_SEND_NOT_COMPOSED' };
       return sentOf(await sent);
     },
+    questionBody: questionCommentBody,
   };
 }

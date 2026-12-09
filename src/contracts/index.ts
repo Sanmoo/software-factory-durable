@@ -483,8 +483,8 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 // Format 7 (installation v7, `factory.work` v3): a Dependency evaluation's access evidence is the adapter's neutral text, no GitHub principal.
 // Format 8 (installation v8, `factory.work` v4, `factory.question` v2): no divergence waits for a Question; none is asked any more.
 // Format 9 (installation v9, `factory.work` v5, `factory.question` v3, `factory.admission-refusal` v2): the comments the conversation seam
-// publishes keep their publication in its states, a Jira Claim's moved out of `factory.jira-comment`, and the installation counts the short
-// references.
+// publishes keep their publication in its states, every Jira comment moved out of `factory.jira-comment` (retired) onto its artifact, and the
+// installation counts the short references.
 export const controlStorageCompatibility = Object.freeze({
   format: 9,
   migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]),
@@ -508,9 +508,8 @@ export const controlStorageCompatibility = Object.freeze({
     'factory.slots': 2,
     // Format 8: no divergence Question is open. Format 9: the Question's publication in the conversation seam's states.
     'factory.question': 3,
-    // Jira ticket 05: pre-admission impediments by Jira Ticket and the recoverable Jira comment effects.
+    // Jira ticket 05: pre-admission impediments by Jira Ticket (format 9 retired the Jira comment effects: each one is in its artifact).
     'factory.jira-impediment': 1,
-    'factory.jira-comment': 1,
     // Jira ticket 08: the Work's remote link on its Card (latest desired state + confirmation), independent of comments and of Work cleanup.
     'factory.jira-link': 1,
     // One document per Triage request. Format 4 only; the migration creates none.
