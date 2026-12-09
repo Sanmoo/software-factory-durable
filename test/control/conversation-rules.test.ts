@@ -11,8 +11,8 @@ import {
 } from '../../src/control/rules/conversation.js';
 
 const at = '2026-12-09T10:00:00.000Z';
-const nowMs = Date.parse(at);
-const minutesLater = (minutes: number) => new Date(nowMs + minutes * 60_000).toISOString();
+const minutesLater = (minutes: number) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
+const now = { at, after: (seconds: number) => minutesLater(seconds / 60) };
 const publication = (state: ConversationState, extra: Partial<ConversationPublication> = {}): ConversationPublication => ({
   effectId: 'e-1',
   state,
@@ -24,17 +24,14 @@ const publication = (state: ConversationState, extra: Partial<ConversationPublic
 });
 const copy = (exact = true) => ({ comment: { commentId: 7, url: 'https://github.com/acme/project/issues/3#issuecomment-7' }, exact });
 const read = (state: ConversationState, outcome: Parameters<typeof conversationTransition>[1] & { kind: 'read' }) =>
-  conversationTransition(publication(state), outcome, at);
+  conversationTransition(publication(state), outcome, now);
 
 test('the wait between sends grows 0, 1, 3, 7 and then 15 minutes, never more', () => {
-  assert.deepEqual(
-    [0, 1, 2, 3, 4, 5, 6, 50].map(conversationBackoffSeconds),
-    [0, 0, 60, 180, 420, 900, 900, 900],
-  );
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 50].map(conversationBackoffSeconds), [0, 0, 60, 180, 420, 900, 900, 900]);
 });
 
 test('a send begins from intended or failed; a comment no longer owed is withdrawn, one larger than the destination holds is refused', () => {
-  const begin = (state: ConversationState, owed = true, fits = true) => conversationTransition(publication(state), { kind: 'begin', owed, fits }, at);
+  const begin = (state: ConversationState, owed = true, fits = true) => conversationTransition(publication(state), { kind: 'begin', owed, fits }, now);
   assert.equal(begin('intended')?.state, 'attempting');
   assert.equal(begin('failed')?.state, 'attempting');
   assert.deepEqual(begin('intended', false), { ...publication('withdrawn'), updatedAt: at });
@@ -50,18 +47,18 @@ test('a send begins from intended or failed; a comment no longer owed is withdra
 });
 
 test('an accepted send proves nothing: the comment stays attempting until a read shows it', () => {
-  const sent = conversationTransition(publication('attempting'), { kind: 'sent', sent: { kind: 'accepted' } }, at);
+  const sent = conversationTransition(publication('attempting'), { kind: 'sent', sent: { kind: 'accepted' } }, now);
   assert.equal(sent?.state, 'attempting');
-  assert.equal(conversationTransition(publication('intended'), { kind: 'sent', sent: { kind: 'accepted' } }, at), null);
+  assert.equal(conversationTransition(publication('intended'), { kind: 'sent', sent: { kind: 'accepted' } }, now), null);
 });
 
 test('an unknown send is uncertain; a refusal is failed and waits by the count of failures', () => {
-  assert.deepEqual(conversationTransition(publication('attempting'), { kind: 'sent', sent: { kind: 'unknown', code: 'T' } }, at), {
+  assert.deepEqual(conversationTransition(publication('attempting'), { kind: 'sent', sent: { kind: 'unknown', code: 'T' } }, now), {
     ...publication('uncertain'),
     code: 'T',
     updatedAt: at,
   });
-  const refused = conversationTransition(publication('attempting', { failures: 2 }), { kind: 'sent', sent: { kind: 'failed', code: 'DENIED' } }, at);
+  const refused = conversationTransition(publication('attempting', { failures: 2 }), { kind: 'sent', sent: { kind: 'failed', code: 'DENIED' } }, now);
   assert.deepEqual(refused, { ...publication('failed'), failures: 3, code: 'DENIED', notBefore: minutesLater(3), updatedAt: at });
 });
 
@@ -69,7 +66,7 @@ test("the tracker's wait comes first and is not a failure, on a send and on a re
   const limited = conversationTransition(
     publication('attempting', { failures: 2 }),
     { kind: 'sent', sent: { kind: 'failed', code: 'RATE', waitSeconds: 120 } },
-    at,
+    now,
   );
   assert.deepEqual([limited?.state, limited?.failures, limited?.notBefore], ['failed', 2, minutesLater(2)]);
   const held = read('uncertain', { kind: 'read', read: { kind: 'incomplete', code: 'RATE', waitSeconds: 60 } });
@@ -94,11 +91,7 @@ test('an incomplete read decides nothing: an attempt becomes uncertain, an uncer
 });
 
 test('a complete read without a copy after an uncertain send sends the same reference again, after the wait', () => {
-  const absent = conversationTransition(
-    publication('uncertain', { failures: 1 }),
-    { kind: 'read', read: { kind: 'complete', copies: [] } },
-    at,
-  );
+  const absent = conversationTransition(publication('uncertain', { failures: 1 }), { kind: 'read', read: { kind: 'complete', copies: [] } }, now);
   assert.deepEqual(absent, {
     ...publication('intended'),
     failures: 2,
@@ -121,7 +114,7 @@ test('several own copies, an edited own copy or a denied read is a conflict: not
       ['conflict', 'GITHUB_ACCESS_DENIED'],
     ],
   );
-  assert.equal(mayBegin(publication('conflict'), nowMs, true), false);
+  assert.equal(mayBegin(publication('conflict'), at, true), false);
 });
 
 test('a read only decides a comment whose send may have gone out', () => {
@@ -131,13 +124,13 @@ test('a read only decides a comment whose send may have gone out', () => {
 
 test('the wait holds a read and a send, but a comment no longer owed is withdrawn at once', () => {
   const waiting = { notBefore: minutesLater(5) };
-  assert.equal(awaitsRead(publication('uncertain', waiting), nowMs), false);
-  assert.equal(awaitsRead(publication('uncertain', waiting), Date.parse(minutesLater(5))), true);
-  assert.equal(awaitsRead(publication('intended'), nowMs), false);
-  assert.equal(mayBegin(publication('failed', waiting), nowMs, true), false);
-  assert.equal(mayBegin(publication('failed', waiting), nowMs, false), true);
-  assert.equal(mayBegin(publication('intended'), nowMs, true), true);
-  assert.equal(mayBegin(publication('published'), nowMs, false), false);
+  assert.equal(awaitsRead(publication('uncertain', waiting), at), false);
+  assert.equal(awaitsRead(publication('uncertain', waiting), minutesLater(5)), true);
+  assert.equal(awaitsRead(publication('intended'), at), false);
+  assert.equal(mayBegin(publication('failed', waiting), at, true), false);
+  assert.equal(mayBegin(publication('failed', waiting), at, false), true);
+  assert.equal(mayBegin(publication('intended'), at, true), true);
+  assert.equal(mayBegin(publication('published'), at, false), false);
 });
 
 test('a comment attempting, uncertain, conflicting or failed is unsettled; intended, published or withdrawn is not', () => {

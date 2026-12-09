@@ -348,7 +348,9 @@ test('#459: a migration into format 5 with a Slot held is refused by `check` and
   // Its stop is not proven either (`upgrade:stop`); the held Slot is refused on its own account, whatever the stop evidence says.
   assert.deepEqual([checked.code, blocked(checked).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.match(checked.checks.find(item => item.id === 'upgrade:slots')!.message, /1 Slot\(s\) held/);
-  const applied = await upgrade(context, 'apply', { migrate: 'factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9' });
+  const applied = await upgrade(context, 'apply', {
+    migrate: 'factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9',
+  });
   assert.deepEqual([applied.code, blocked(applied).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.deepEqual(await snapshot(root, context.storagePath), before, 'nothing changed');
 });

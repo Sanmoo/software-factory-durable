@@ -52,7 +52,10 @@ test('factory-storage-6-to-7 rewrites the access evidence of every Work as neutr
 
   const options = { upgradeId: 'up-7', release: 'access-1', previousRelease: 'dependencies-1', expectedDigest: before.preserved!.digest };
   const migrated = await migrateStorage(path, options);
-  assert.deepEqual([migrated.kind, migrated.kind === 'migrated' && migrated.migration], ['migrated', 'factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9']);
+  assert.deepEqual(
+    [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
+    ['migrated', 'factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9'],
+  );
   const after = storage(await inspectStorage(path));
   assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [9, 'ready', [], { count: 2, versions: { 5: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');

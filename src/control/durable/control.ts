@@ -352,6 +352,22 @@ function triagePublications(
   const paused = async () => (await readInstallation(session)).paused;
   return createTriagePublications({ session, stopped, paused, publishers: { github: githubTriagePublisher(access), jira: jiraTriagePublisher(access) } });
 }
+/** The factory's comments through the conversation seam, the adapter chosen by each comment's destination; none without polling. */
+function conversationDesk(
+  options: { access?: AccessDependencies | undefined; polling?: PollingOptions | undefined },
+  session: Session,
+  stopped: () => boolean,
+  calendar: { now(): number },
+) {
+  if (!options.access || !options.polling) return undefined;
+  return createConversation({
+    session,
+    adapters: { github: githubConversation(options.access.tracker) },
+    readWorks: () => readWorks(session),
+    stopped,
+    now: () => calendar.now(),
+  });
+}
 /** The Claims not published yet, by their publication state. */
 function claimsByState(works: readonly WorkRecord[]): ControlStatus['claims'] {
   const counts = { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 };
@@ -483,17 +499,7 @@ export async function openControl(input: {
           now: () => calendar.now(),
         })
       : undefined;
-  // The factory's comments through the conversation seam, the adapter chosen by each comment's destination.
-  const conversation =
-    options.access && options.polling
-      ? createConversation({
-          session: state,
-          adapters: { github: githubConversation(options.access.tracker) },
-          readWorks: () => readWorks(state),
-          stopped: () => stopped,
-          now: () => calendar.now(),
-        })
-      : undefined;
+  const conversation = conversationDesk(options, state, () => stopped, calendar);
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
   // A Work cancelled by an answer or a Card's `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
   const interruptCancelled = (work_id: string) => {

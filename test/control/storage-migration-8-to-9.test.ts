@@ -56,10 +56,7 @@ async function migrated(state: OldState) {
   const result = await migrateStorage(path, options);
   assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
   const after = storage(await inspectStorage(path));
-  assert.deepEqual(
-    [after.format, after.operational, after.problems, after.documents['factory.work']],
-    [9, 'ready', [], { count: 2, versions: { 5: 2 } }],
-  );
+  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [9, 'ready', [], { count: 2, versions: { 5: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, ['factory.work']), bytes, 'every other document as stored');
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied', 'an interrupted upgrade completes it without writing again');
