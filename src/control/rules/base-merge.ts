@@ -219,11 +219,16 @@ export function retargetedTarget(
   work: UnpublishedWork,
   bases: readonly DeliveredCandidate[],
 ): { head: string; delivered: DeliveredBase; upstream: string } | null {
-  const merge = work.publication?.baseMerge;
-  const head = work.publication?.pullRequest?.headSha;
-  if (work.result !== 'open' || !merge || !retargetedOnly(merge) || head !== merge.to.head) return null;
-  const upstream = bases.find(item => item.work_id === merge.baseWork)?.delivery?.merge?.headSha;
-  return upstream ? { head, delivered: { work_id: merge.baseWork, branch: merge.from.branch, mergeCommit: merge.mergeCommit }, upstream } : null;
+  const merge = retargetStanding(work);
+  const upstream = merge && bases.find(item => item.work_id === merge.baseWork)?.delivery?.merge?.headSha;
+  return merge && upstream
+    ? { head: merge.to.head, delivered: { work_id: merge.baseWork, branch: merge.from.branch, mergeCommit: merge.mergeCommit }, upstream }
+    : null;
+}
+/** The open Work's adopted retarget whose head its own pull request is still at; null otherwise. */
+function retargetStanding(work: UnpublishedWork) {
+  const merge = work.result === 'open' ? work.publication?.baseMerge : null;
+  return merge && retargetedOnly(merge) && work.publication?.pullRequest?.headSha === merge.to.head ? merge : null;
 }
 
 /**
