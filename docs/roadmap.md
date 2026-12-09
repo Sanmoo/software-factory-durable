@@ -15,18 +15,7 @@ issue tracker ou pelo GitHub.
 
 Issue: #252.
 
-## 2. Stacked PRs
-
-**Hoje:** um Trabalho cuja Dependência é outro Trabalho da fábrica só começa depois do merge humano do PR dela, mesmo com Slot
-livre.
-
-**Desejado:** num repositório que liga a opção, o Trabalho começa sobre o PR aberto da sua Dependência, no mesmo repositório,
-em vez de esperar o merge, e os dois PRs formam uma stack nativa do GitHub. A opção é desligada por padrão: dá mais autonomia
-à fábrica e mais risco de trabalho desperdiçado.
-
-Issue: #273.
-
-## 3. Contexto dos agentes
+## 2. Contexto dos agentes
 
 **Hoje:** os Revisores só leem arquivos, um a um. O Builder alcança só o repositório do Trabalho e as issues e PRs dele.
 
@@ -35,7 +24,7 @@ O Builder, e depois os Revisores, alcançam as fontes externas de que o Trabalho
 
 Issues: #257 (Revisores, primeiro passo) e #40 (acessos do Builder).
 
-## 4. Sandboxes combinados
+## 3. Sandboxes combinados
 
 **Hoje:** a configuração lista adapters em `sandboxes`, cada um com seus Slots ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)),
 e há dois: `lambda` e `daytona` ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md)). Um Trabalho roda de ponta a ponta
@@ -46,7 +35,7 @@ prefere o adapter onde já rodou e migra para outro com Slot livre em vez de esp
 
 Issue: #254.
 
-## 5. Claude Code como Harness
+## 4. Claude Code como Harness
 
 **Hoje:** o Builder e os Revisores rodam no Claude Code pela assinatura da Anthropic, provados por aceites reais na
 Lambda (#291, #362). O Triager também pode rodar nele, ainda sem aceite real (#279).
@@ -56,7 +45,7 @@ Revisores, Triager).
 
 Issue: #258.
 
-## 6. Novos adapters de Sandbox
+## 5. Novos adapters de Sandbox
 
 **Hoje:** há o adapter `lambda` (Lambda MicroVMs na conta AWS do Operador) e o `daytona` (Sandboxes do Daytona com a API key do
 Operador; [instalação Daytona](daytona-installation.md)), este ainda sem aceite real (#612).
