@@ -18,13 +18,8 @@ import {
 import { protocolVersion } from '../../protocol/index.js';
 import { createGitHubAccess } from '../../platform/github/index.js';
 import { controllerPaths, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import {
-  factoryDefinitionBranch,
-  readAppliedFactoryDefinition,
-  readConfiguration,
-  type FactoryDefinitionReport,
-  type FactoryDefinitionTipReader,
-} from '../configuration.js';
+import { readConfiguration } from '../configuration.js';
+import { factoryDefinitionBranch, readAppliedFactoryDefinition, type FactoryDefinitionReport, type FactoryDefinitionTipReader } from '../factory-definition.js';
 import { readFactoryDefinitionTip } from './factory-definition-tip.js';
 import {
   applicationRoot,
