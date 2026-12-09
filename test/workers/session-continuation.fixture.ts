@@ -7,7 +7,7 @@ import { piProfileId } from '../../src/contracts/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
 import { offlineProvider } from './offline-session.fixture.js';
 

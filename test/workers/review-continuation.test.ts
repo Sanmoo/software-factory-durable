@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { prepareReviewerContinuation, workerLaunchSchema } from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';

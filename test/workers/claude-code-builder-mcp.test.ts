@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { executeSession } from '../../src/workers/claude-code-session.js';
+import * as harness from '../../src/workers/harness/index.js';
 import type { McpSources } from '../../src/workers/mcp-selection.js';
 import { startWorker, type Invocation } from '../../src/workers/worker-start.js';
 import { mcpSource } from '../control/mcp-source-fixture.js';
@@ -68,7 +69,7 @@ async function session(t: TestContext, url: string, turns: ScriptedTurn[], polic
     mcp,
     ...rest,
   };
-  const receipt = await startWorker(profile, f.records, invocation);
+  const receipt = await startWorker(profile, f.records, invocation, harness);
   const oauth = { acknowledgeSecrets: async () => {}, registerSecret: (value: string) => f.records.registerSecret(value), publicInputIsSafe: () => true };
   const sandbox = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
   const options = {

@@ -1,24 +1,24 @@
-import type { Harness } from '../../contracts/index.js';
-import type { ClaudeCodeProfile, ReviewerProfile, WithoutDirectory } from './types.js';
+import { harnessOf, type Harness } from '../../contracts/index.js';
+import type { OutputReference } from '../../records/index.js';
+import type { Invocation } from '../worker-start.js';
+import type { HarnessAdapter, TriagerSessionOptions, WorkerSessionOptions } from './adapter.js';
+import type { LaunchProfile, WorkerProfile } from './types.js';
 import { piHarness } from './pi.js';
 import { claudeCodeHarness } from './claude-code.js';
 
-export type { ClaudeCodeProfile, HarnessAdapter, HarnessStartReceipt, ReviewerProfile, WithoutDirectory } from './types.js';
-export type { SessionTokens, SessionUsage, SessionUsageEntry } from './types.js';
-export { piHarness, claudeCodeHarness };
+export type { HarnessStartReceipt, LaunchProfile, SessionTokens, SessionUsage, SessionUsageEntry, WorkerProfile } from './types.js';
 
-/** A profile of any Harness; one without `harness` is the Pi's. */
-export type WorkerProfile = ReviewerProfile | ClaudeCodeProfile;
-/** A profile as the host launches it, before the worker has its directory. */
-export type LaunchProfile = WithoutDirectory<WorkerProfile>;
+const adapters = { pi: piHarness, 'claude-code': claudeCodeHarness } satisfies Record<Harness, unknown>;
+// Each operation picks the adapter of its profile's own Harness, so an adapter only ever gets a profile of its Harness and no caller tests
+// the Harness itself.
+const adapterOf = (harness: Harness) => adapters[harness] as HarnessAdapter<WorkerProfile>;
 
-// The module picks the adapter of the profile's Harness, so no caller tests the Harness itself.
-export const profileValid = (profile: WorkerProfile) =>
-  profile.harness === 'claude-code' ? claudeCodeHarness.profileValid(profile) : piHarness.profileValid(profile);
-export const startReceipt = (profile: WorkerProfile) =>
-  profile.harness === 'claude-code' ? claudeCodeHarness.startReceipt(profile) : piHarness.startReceipt(profile);
-export const credentialKind = (profile: LaunchProfile) =>
-  profile.harness === 'claude-code' ? claudeCodeHarness.credentialKind(profile) : piHarness.credentialKind(profile);
+export const profileValid = (profile: WorkerProfile) => adapterOf(harnessOf(profile.harness)).profileValid(profile);
+export const startReceipt = (profile: WorkerProfile) => adapterOf(harnessOf(profile.harness)).startReceipt(profile);
+export const credentialKind = (profile: LaunchProfile) => adapterOf(harnessOf(profile.harness)).credentialKind(profile);
+export const workerSession = (options: WorkerSessionOptions & { profile: WorkerProfile }, invocation: Invocation, receipt: OutputReference) =>
+  adapterOf(harnessOf(options.profile.harness)).workerSession(options, invocation, receipt);
+export const triagerSession = (options: TriagerSessionOptions & { profile: WorkerProfile }) =>
+  adapterOf(harnessOf(options.profile.harness)).triagerSession(options);
 /** The usage of a session the Harness `harness` preserved, from the file that Harness records it in. */
-export const sessionUsage = (harness: Harness, data: Buffer, sessionId: string) =>
-  harness === 'claude-code' ? claudeCodeHarness.sessionUsage(data, sessionId) : piHarness.sessionUsage(data, sessionId);
+export const sessionUsage = (harness: Harness, data: Buffer, sessionId: string) => adapterOf(harness).sessionUsage(data, sessionId);

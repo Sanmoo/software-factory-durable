@@ -4,7 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
 import { piProfileId } from '../../src/contracts/index.js';
 

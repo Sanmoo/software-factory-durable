@@ -108,7 +108,7 @@ mock.module('@anthropic-ai/claude-agent-sdk', {
   },
 });
 // Loaded only now, so that its import of the Agent SDK is the double.
-const { claudeCodeSessions } = await import('../../src/workers/harness/sessions.js');
+const harness = await import('../../src/workers/harness/index.js');
 const { startWorker } = await import('../../src/workers/worker-start.js');
 const { runTriagerAgent } = await import('../../src/workers/triager.js');
 
@@ -218,7 +218,7 @@ async function inProcess(
   // The Workers facade records the Ticket in the protected Records before the launch; the session serves it from there.
   const ticket = policies.ticket === undefined ? undefined : await recordTicketDocument(f.records, started.context, policies.ticket);
   const invocation = { ...started, ...(ticket && { ticket }), signal: policies.signal ?? new AbortController().signal };
-  const receipt = await startWorker(profile, f.records, invocation);
+  const receipt = await startWorker(profile, f.records, invocation, harness);
   const oauth = {
     factoryRoot: f.root,
     acknowledgeSecrets: async () => {},
@@ -233,6 +233,6 @@ async function inProcess(
     oauth,
     ...(policies.bootSwap === undefined ? {} : { bootSwap: policies.bootSwap }),
   };
-  const result = (await claudeCodeSessions.workerSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
+  const result = (await harness.workerSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
   return { result, disk, harness: { ...log } };
 }

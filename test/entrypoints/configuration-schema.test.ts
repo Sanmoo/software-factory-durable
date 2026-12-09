@@ -511,29 +511,12 @@ test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code`
   ]);
 });
 
-test('a Harness and a provider that do not go together are refused, and the Claude Code Builder names the file `factory login` writes', () => {
-  const builder = (entry: string) => errorsOf(configuration.replace('{provider: example, model: builder-model}', entry));
-  assert.deepEqual(builder('{provider: anthropic, model: claude-any-id}'), [{ code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.builder.provider' }]);
-  assert.deepEqual(builder('{provider: anthropic, model: claude-any-id, harness: pi}'), [
-    { code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.builder.provider' },
-  ]);
-  assert.deepEqual(errorsOf(configuration.replace('{provider: example, model: spec-model}', '{provider: anthropic, model: m}')), [
-    { code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.spec.provider' },
-  ]);
-  assert.deepEqual(builder(claudeCodeBuilder.replace('anthropic', 'openai')), [{ code: 'HARNESS_PROVIDER_MISMATCH', path: 'models.builder.provider' }]);
-  for (const entry of [
-    '{provider: anthropic, model: claude-any-id, harness: claude-code}',
-    claudeCodeBuilder.replace('credentials/claude-code.json', 'credentials/other.json'),
-  ])
-    assert.deepEqual(builder(entry), [{ code: 'HARNESS_CREDENTIAL_FILE', path: 'models.builder.credentialFile' }], entry);
-  assert.deepEqual(builder(claudeCodeBuilder.replace('claude-any-id', 'claude any/id')), [{ code: 'CONFIGURATION_INVALID', path: 'models.builder.model' }]);
-  for (const role of ['standards', 'spec', 'triager']) {
-    const entry = (value: string) => errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, value));
-    assert.deepEqual(entry(claudeCodeBuilder.replace('anthropic', 'openai')), [{ code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}.provider` }]);
-    assert.deepEqual(entry('{provider: anthropic, model: claude-any-id, harness: claude-code}'), [
-      { code: 'HARNESS_CREDENTIAL_FILE', path: `models.${role}.credentialFile` },
+// The cases of the rule are its own tests (test/contracts/harness-choice.test.ts); this proves every role's entry goes through it.
+test("each role's models entry is refused by the Harness rule, at the field the rule names", () => {
+  for (const role of ['builder', 'standards', 'spec', 'triager'])
+    assert.deepEqual(errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, '{provider: anthropic, model: claude-any-id}')), [
+      { code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}.provider` },
     ]);
-  }
 });
 
 test('config.yaml may name the repository of the Factory definition: its branch and the App installation that reads it', () => {

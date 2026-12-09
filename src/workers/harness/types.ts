@@ -58,18 +58,19 @@ export type HarnessStartReceipt = {
   format: SessionFormat;
 };
 
-/** One Harness, as the worker that runs it and the host that launches it see it. */
-export type HarnessAdapter<Profile extends { directory: string }> = {
+/** A profile of any Harness; one without `harness` is the Pi's. */
+export type WorkerProfile = ReviewerProfile | ClaudeCodeProfile;
+/** The profile of each Harness without the directory only the worker has. */
+export type WithoutDirectory<Profile> = Profile extends unknown ? Omit<Profile, 'directory'> : never;
+/** A profile as the host launches it, before the worker has its directory. */
+export type LaunchProfile = WithoutDirectory<WorkerProfile>;
+
+/** What the start of a worker asks of its Harness, before the session of that Harness is loaded. */
+export type HarnessStart<Profile extends { directory: string }> = {
   /** The profile names a model of its Harness and provider, with what that Harness needs to reach it. */
   profileValid(profile: Profile): boolean;
   startReceipt(profile: Profile): HarnessStartReceipt;
-  /** The kind of the profile's credential, as the host knows it before the worker starts (null: unknown); never its value. */
-  credentialKind(profile: WithoutDirectory<Profile>): Promise<string | null>;
-  /** The usage of a preserved session, from the file in which this Harness records it; `sessionId` names it when that file does not. */
-  sessionUsage(data: Buffer, sessionId: string): SessionUsage;
 };
-/** The profile of each Harness without the directory only the worker has. */
-export type WithoutDirectory<Profile> = Profile extends unknown ? Omit<Profile, 'directory'> : never;
 
 export type SessionTokens = { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
 export type SessionUsageEntry = {

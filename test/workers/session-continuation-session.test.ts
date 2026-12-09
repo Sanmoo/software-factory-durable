@@ -9,7 +9,7 @@ import { copyPreservedSession, launchToolNames, observePreservedSession, readSes
 import { remainingMs } from '../runner/budget.js';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
-import { createWorkerSession } from '../../src/workers/worker-session.js';
+import { createWorkerSession } from './pi-session.fixture.js';
 import { offlineProvider } from './offline-session.fixture.js';
 import { askBuilder, context, installation, provider } from './session-continuation.fixture.js';
 
