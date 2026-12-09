@@ -953,6 +953,8 @@ const conformantVisualEvidence = (files: readonly { name: string; size: number; 
       file.regular &&
       file.size <= visualEvidenceLimits.fileBytes &&
       visualEvidenceName.test(file.name) &&
+      // As the program reads it: a name without a dot has no extension.
+      file.name.includes('.') &&
       Object.hasOwn(visualEvidenceKinds, file.name.split('.').pop()!.toLowerCase()),
   );
 

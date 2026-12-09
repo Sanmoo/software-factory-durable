@@ -537,6 +537,9 @@ test('Visual evidence: an evidence commit with a file not allowed or beyond the 
   assert.deepEqual(visualEvidenceReasons(body, at([shot, { name: 'run.mp4', size: 10 * MB, regular: true }])), [], 'a video at the file limit is allowed');
   assert.deepEqual(visualEvidenceReasons(body, at([shot, { ...shot, name: 'run.sh' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a type not allowed');
   assert.deepEqual(visualEvidenceReasons(body, at([{ ...shot, name: 'noext' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'no extension');
+  // A name without a dot has no extension, as the program reads it, even when the whole name is an allowed one.
+  assert.deepEqual(visualEvidenceReasons(body, at([{ ...shot, name: 'png' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'no dot: no extension');
+  assert.deepEqual(visualEvidenceReasons(body, at([{ ...shot, name: 'shot.v2.PNG' }])), [], 'the extension is after the last dot, in any case');
   assert.deepEqual(visualEvidenceReasons(body, at([{ ...shot, name: '.png' }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'a name the program refuses');
   assert.deepEqual(visualEvidenceReasons(body, at([{ ...shot, regular: false }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'not a regular file');
   assert.deepEqual(visualEvidenceReasons(body, at([{ ...shot, size: 10 * MB + 1 }])), ['VISUAL_EVIDENCE_COMMIT_NOT_CONFORMANT'], 'over the file limit');
