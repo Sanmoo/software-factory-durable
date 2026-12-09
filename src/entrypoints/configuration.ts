@@ -218,28 +218,35 @@ function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, r
 }
 
 /**
+ * The tip at the start: applied and copied with its commit when valid; otherwise refused, and recorded beside the copy, which is kept.
+ * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded).
+ */
+async function applyTip(root: string, source: DefinitionSource, tip: DefinitionTip | undefined, copy: AppliedCopy | undefined) {
+  if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
+  const validated = await validateDefinitionText(root, tip.text);
+  if (validated.valid) {
+    await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
+    return { applied: { definition: validated, report: { ...source, commit: tip.commit } }, refused: undefined, notApplied: undefined };
+  }
+  const refused = { commit: tip.commit, errors: validated.errors.map(error => ({ file: 'factory.yaml', ...error })) };
+  if (copy) await writeAppliedCopy(root, { ...copy, tip: refused });
+  return { applied: undefined, refused, notApplied: refused };
+}
+/**
  * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
  * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
  */
 async function repositoryDefinition(root: string, installation: InstallationConfiguration, source: DefinitionSource, readTip?: DefinitionTipReader) {
   const copy = await readAppliedCopy(root, source);
   const tip = readTip ? await readTip(installation.githubApp, source) : undefined;
-  let refused: AppliedCopy['tip'];
-  if (tip?.kind === 'read') {
-    const validated = await validateDefinitionText(root, tip.text);
-    if (validated.valid) {
-      await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
-      return { definition: validated, report: { ...source, commit: tip.commit } };
-    }
-    refused = { commit: tip.commit, errors: validated.errors.map(error => ({ file: 'factory.yaml', ...error })) };
-    if (copy) await writeAppliedCopy(root, { ...copy, tip: refused });
-  }
-  const tipReport = tip?.kind === 'unread' ? { tip: { unread: tip.code } } : (refused ?? copy?.tip) ? { tip: refused ?? copy!.tip! } : {};
-  if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...tipReport } };
+  const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy);
+  if (tipApplied) return tipApplied;
+  const reported = notApplied ? { tip: notApplied } : {};
+  if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...reported } };
   const applied = await validateDefinitionText(root, copy.text);
   return {
     definition: applied.valid ? applied : { valid: false as const, errors: applied.errors.map(error => ({ file: appliedCopyFile, ...error })) },
-    report: { ...source, commit: copy.commit, ...tipReport },
+    report: { ...source, commit: copy.commit, ...reported },
   };
 }
 
@@ -298,7 +305,6 @@ export async function readConfiguration(
   const input = read.document;
   const parsed = parseInstallationConfiguration(input);
   const { definition, report } = await factoryDefinitionOf(root, input, parsed, definitionTip);
-  const reported = report ? { definition: report } : {};
   const selection = selectSandboxAdapters(input);
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   if (!parsed.valid || !definition.valid || selection.status !== 'selected' || errors.length > 0) {
@@ -306,7 +312,7 @@ export async function readConfiguration(
     return {
       checks,
       versions,
-      ...reported,
+      definition: report,
       configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors] },
     };
   }
@@ -316,7 +322,7 @@ export async function readConfiguration(
   return {
     checks: [...checks, ...triageDiagnostics(triage)],
     versions,
-    ...reported,
+    definition: report,
     configuration: {
       valid: true as const,
       effective: {
