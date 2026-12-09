@@ -279,7 +279,7 @@ export type GateOutcome =
 /**
  * A single check with no Builder session left to correct it. `nothing-unpublished`: the boot holds nothing but its clone, and nothing was
  * recorded. `checked`: the refusal left once the Factory's checkpoint did what it could (null when nothing is lost) and the commit that
- * checkpoint saved. `stale`: the Execution moved on.
+ * checkpoint saved. `stale`: the Execution moved on, which only a substitute session's check heeds.
  */
 export type CheckOutcome =
   { outcome: 'nothing-unpublished' } | { outcome: 'checked'; refusal: GateRefusal | null; saved: string | null } | { outcome: 'stale' };
@@ -440,7 +440,10 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     const refusal = accepted(decision) ? null : { code: decision.code, detail: decision.detail };
     const uncommitted = refusal !== null && uncommittedRefusals.includes(refusal.code);
     if (refusal && !uncommitted && headOf(observation) === cloned) return { outcome: 'nothing-unpublished' };
-    if ((await effects.recordCheck({ occasion, decision, lease: null, discarded: [] })) === 'stale') return { outcome: 'stale' };
+    const recording = effects.recordCheck({ occasion, decision, lease: null, discarded: [] });
+    // Control ends the boot itself whatever the record answers: what is not on origin is lost unless the checkpoint saves it.
+    if (occasion === 'boot-end') await recording.catch(() => {});
+    else if ((await recording) === 'stale') return { outcome: 'stale' };
     observedOnce(decision);
     if (!uncommitted) return { outcome: 'checked', refusal, saved: null };
     // Only an observed workspace is refused for uncommitted work.

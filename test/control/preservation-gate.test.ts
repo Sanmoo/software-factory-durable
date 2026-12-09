@@ -622,6 +622,21 @@ test('a single check the Execution no longer takes is stale: nothing is observed
   assert.deepEqual([log.events, log.checkpoints, log.checkpointRecords], [[], [], []]);
 });
 
+test('Control ending the boot itself goes on to the checkpoint whatever the record of its check answers, stale or failed', async () => {
+  for (const world of [{ staleCheck: 1 }, { failedCheck: 1 }]) {
+    const { log, gate } = dirtyThenSaved({ modified: 1 }, world);
+    assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved });
+    assert.deepEqual(log.events[0], ['preservation-refused', ['WORKSPACE_MODIFIED']]);
+    assert.deepEqual(log.checkpointRecords, [pushedCheckpoint()]);
+  }
+});
+
+test('a substitute session whose check the record fails stops with it, before any checkpoint', async () => {
+  const { log, gate } = dirtyThenSaved({ modified: 1 }, { failedCheck: 1 });
+  await assert.rejects(gate.checkOnce('substitute-end'), /storage failed/);
+  assert.deepEqual([log.events, log.checkpoints], [[], []]);
+});
+
 test('a clean workspace at the very commit the boot cloned holds nothing but its clone: nothing is recorded, observed or saved', async () => {
   // origin moved on, or Control could not read it: either refusal is nothing the Builder made.
   for (const [observation, origin] of [
