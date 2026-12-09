@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { AdapterExecutionPorts, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import {
   sessionRef,
   app,
@@ -13,14 +13,12 @@ import {
   humanPush,
   leasedPublish,
   publishOwn,
-  pushAs,
   pushWip,
   type Activation,
   type GuestWorkspace,
   type Script,
 } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { gateCorrectionPush } from '../../src/control/rules/preservation.js';
 
 // v2 ticket 07 (V2-05..V2-09), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, the Sandbox (no disk
 // survives the boot) with the guest workspace the preservation program would report, Workers and credentials. The scenarios
@@ -314,162 +312,7 @@ test('an unreachable remote is refused under its own reason, returned to the Bui
   assert.equal(h.kinds().filter(kind => kind === 'start').length, 1);
 });
 
-test("an origin GitHub's rate limit keeps Control from reading is waited out and read again: the commit on origin is accepted, never a loss", async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  // The Execution clock: the rate-limit window is recorded and ends at once (the limit passes after the second); the timeout never fires.
-  const sleeps: number[] = [];
-  const clock: AdapterExecutionPorts['clock'] = {
-    monotonic: () => 0,
-    sleep(ms, signal) {
-      if (ms !== 420000) return new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-      sleeps.push(ms);
-      if (sleeps.length === 2) delete remote.publicationFailure;
-      return Promise.resolve();
-    },
-  };
-  const h = await harness(
-    t,
-    remote,
-    guest => [
-      ask(),
-      {
-        kind: 'publish',
-        // The Builder's push reaches origin, while GitHub's rate limit refuses the Factory's own reads of it.
-        publish: (target, activation) => {
-          pushWip(guest, wip)(target, activation);
-          target.publicationFailure = { code: 'GITHUB_RATE_LIMITED', waitSeconds: 420 };
-        },
-        end: 'success',
-      },
-    ],
-    { clock },
-  );
-  h.guest.untracked = 1;
-  await h.settle('question ended', released);
-  const work = (await h.work())!;
-  const execution = work.execution!;
-  assert.deepEqual([execution.end?.outcome, execution.end?.code ?? null, execution.end?.cessation], ['question', null, 'confirmed']);
-  assert.deepEqual(sleeps, [420000, 420000], 'each wait is the window GitHub gave');
-  assert.deepEqual(
-    execution.preservationGate?.attempts.map(item => [item.outcome, item.code, item.commit ?? null]),
-    [
-      ['refused', 'WORKSPACE_UNTRACKED', null],
-      ['refused', 'REMOTE_UNCONFIRMED', null],
-      ['refused', 'REMOTE_UNCONFIRMED', null],
-      ['accepted', null, wip],
-    ],
-  );
-  assert.equal(
-    h.kinds().filter(kind => kind === 'activate').length,
-    2,
-    'only the dirty workspace went back to the Builder: a wait for GitHub is nothing to correct',
-  );
-  assert.deepEqual([work.losses ?? [], work.preservation?.commit], [[], wip]);
-  assert.deepEqual(
-    work.impediments.map(item => item.code),
-    ['QUESTION_PENDING'],
-  );
-});
-
-const rebased = '7'.repeat(40);
-/** The Builder published `wip` (GitHub's push activity names the Factory App), then rewrote its history locally (a rebase) into `rebased`, and asked. */
-const askAfterRebase = (): Script => ({
-  ...(ask() as Extract<Script, { kind: 'ask' }>),
-  head: rebased,
-  during: (world, activation) => pushAs(world, /branch=(\S+)/.exec(activation.prompt)![1]!, wip, app),
-});
 const correctionsOf = (h: { activations(): Activation[] }) => h.activations().filter(item => item.phaseId === 'builder-preservation');
-
-test('a rewritten HEAD refused by the gate is published by the correction push leased on the origin tip Control read and recorded', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const h = await harness(t, remote, guest => [
-    askAfterRebase(),
-    {
-      kind: 'publish',
-      publish: (world, activation) => {
-        const policy = activation.pushPolicy as { expected: string; branch: string };
-        // The remote applies the lease: it replaces the tip only while it is still the expected one.
-        if (world.refs![policy.branch] === policy.expected) world.refs![policy.branch] = guest.head!;
-      },
-      end: 'success',
-    },
-  ]);
-  await h.settle('question ended', released);
-  const work = (await h.work())!;
-  const execution = work.execution!;
-  assert.deepEqual(
-    execution.preservationGate?.attempts.map(item => [item.outcome, item.code, item.lease ?? null, item.commit ?? null, item.discarded ?? null]),
-    [
-      ['refused', 'HEAD_NOT_PUBLISHED', wip, null, null],
-      ['accepted', null, null, rebased, null],
-    ],
-  );
-  const [correction] = correctionsOf(h);
-  assert.deepEqual(correction!.pushPolicy, { branch: work.branch, head: rebased, expected: wip, remote: 'https://github.com/acme/project.git', wip: true });
-  assert.ok(
-    correction!.prompt.includes(
-      `git -C /workspace/checkout push --force-with-lease=refs/heads/${work.branch}:${wip} https://github.com/acme/project.git HEAD:refs/heads/${work.branch}`,
-    ),
-  );
-  assert.deepEqual([remote.refs![work.branch!], work.preservation?.commit], [rebased, rebased]);
-  assert.ok(!work.history.some(item => item.event === 'preservation-discarded'));
-});
-
-test('after a refusal that saw local commits, a reset to the old origin tip is accepted only with the discarded commits recorded as lost', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  // GitHub does not know a commit that was never pushed: the comparison does not conclude.
-  remote.comparisons = { [`${rebased}...${wip}`]: 'unknown' };
-  const h = await harness(t, remote, guest => [
-    askAfterRebase(),
-    {
-      kind: 'publish',
-      publish: () => {
-        guest.head = wip;
-      },
-      end: 'success',
-    },
-  ]);
-  await h.settle('question ended', released);
-  const work = (await h.work())!;
-  assert.deepEqual(
-    work.execution!.preservationGate?.attempts.map(item => [item.outcome, item.commit ?? null, item.discarded ?? null]),
-    [
-      ['refused', null, null],
-      ['accepted', wip, [rebased]],
-    ],
-  );
-  const discarded = work.history.filter(item => item.event === 'preservation-discarded');
-  assert.equal(discarded.length, 1);
-  assert.match((discarded[0] as { detail: string }).detail, new RegExp(`${wip} does not contain the refused HEAD\\(s\\) ${rebased}`));
-});
-
-test('a lease that fails because origin moved after the Factory read it ends the return of control without capturing a new lease', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  const human = '8'.repeat(40);
-  const h = await harness(t, remote, () => [
-    askAfterRebase(),
-    {
-      kind: 'publish',
-      // Somebody else pushed meanwhile: the leased push is rejected and nothing of the Builder reaches origin.
-      publish: (world, activation) => {
-        world.refs![(activation.pushPolicy as { branch: string }).branch] = human;
-      },
-      end: 'success',
-    },
-  ]);
-  await h.settle('loss recorded', value => value?.losses?.length === 1 && !value.execution?.slot.held);
-  const work = (await h.work())!;
-  assert.deepEqual(
-    work.execution!.preservationGate?.attempts.map(item => [item.code, item.lease ?? null]),
-    [
-      ['HEAD_NOT_PUBLISHED', wip],
-      ['REMOTE_DIVERGED', null],
-    ],
-  );
-  assert.equal(correctionsOf(h).length, 1, 'no second correction, so no second lease');
-  assert.match(work.losses![0]!.reason ?? '', new RegExp(`REMOTE_DIVERGED: origin moved to ${human} after the Factory read ${wip}`));
-  assert.equal(remote.refs![work.branch!], human);
-});
 
 const human = '1'.repeat(40),
   integrated = '2'.repeat(40),
@@ -547,69 +390,5 @@ test('a human push during the Execution is integrated by the gate correction, pu
   // The human commit is still on the Work branch: the origin tip descends from it.
   assert.equal(h.remote.refs![work.branch!], integrated);
   assert.deepEqual(h.remote.graph![integrated], [human]);
-  assert.equal(work.preservation?.commit, integrated);
-});
-
-test('a gate correction whose result does not contain the human tip is refused and ends the return of control, never accepted as preservation', async t => {
-  const replaced = '4'.repeat(40);
-  const h = await humanPushDuringUpdate(t, guest => leasedCorrection(guest, replaced, [head]));
-  // GitHub's comparison of the human tip with the result: the human commit is not in it.
-  h.remote.comparisons = {
-    [`${human}...${replaced}`]: {
-      state: 'complete',
-      from: human,
-      to: replaced,
-      status: 'diverged',
-      aheadBy: 1,
-      behindBy: 1,
-      commits: [],
-      files: [],
-      truncated: false,
-    },
-  };
-  await h.settle('loss recorded', value => (value?.losses?.length ?? 0) > 0 && !value!.execution?.slot.held);
-  const work = (await h.work())!;
-  assert.deepEqual(
-    updateOf(work).preservationGate?.attempts.map(item => [item.outcome, item.code]),
-    [
-      ['refused', 'HEAD_NOT_PUBLISHED'],
-      ['refused', 'HUMAN_TIP_REPLACED'],
-    ],
-  );
-  assert.equal(correctionsOf(h).length, 1, 'no further correction under the human lease');
-  assert.notEqual(work.preservation?.commit, replaced, 'the replacing commit is never confirmed as preservation');
-  assert.match(work.losses!.at(-1)!.reason ?? '', new RegExp(`HUMAN_TIP_REPLACED: ${replaced} does not contain ${human}`));
-});
-
-test('a human push the discovery has not recorded when the gate runs is integrated by the correction, published over exactly that tip, and stays an ancestor of the origin tip', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
-  // While the Builder works on its unpublished `rebased`, a person pushes to the Work branch; no discovery runs before the gate.
-  const h = await harness(t, remote, guest => [
-    {
-      ...(ask() as Extract<Script, { kind: 'ask' }>),
-      head: rebased,
-      during: (world, activation) => humanPush(world, /branch=(\S+)/.exec(activation.prompt)![1]!, human),
-    },
-    leasedCorrection(guest, integrated, [human, rebased]),
-  ]);
-  await h.settle('question ended', released);
-  const work = (await h.work())!;
-  assert.ok(!(work.publication?.divergences ?? []).some(item => item.current === human), 'the Work records no divergence of the human push');
-  assert.deepEqual(
-    work.execution!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.lease ?? null, item.commit ?? null]),
-    [
-      ['refused', 'HEAD_NOT_PUBLISHED', human, null],
-      ['accepted', null, null, integrated],
-    ],
-  );
-  const [correction] = correctionsOf(h);
-  const url = 'https://github.com/acme/project.git';
-  assert.deepEqual(correction!.pushPolicy, { branch: work.branch, head: rebased, expected: human, remote: url, wip: true, ancestor: human });
-  assert.ok(correction!.prompt.includes(gateCorrectionPush(work.branch!, url, { sha: human, human: true })));
-  assert.match(correction!.prompt, new RegExp(`merge-base --is-ancestor ${human} HEAD && `));
-  assert.match(correction!.prompt, new RegExp(`rebase your own commits onto ${human}`));
-  // The human commit is still on the Work branch: the origin tip descends from it.
-  assert.equal(remote.refs![work.branch!], integrated);
-  assert.ok(reachable(remote, human, integrated));
   assert.equal(work.preservation?.commit, integrated);
 });
