@@ -24,6 +24,9 @@ desligar essa exigência só naquele repositório com `requireBaseProtection: fa
 da App e o Builder, com o token de escrita da Execução, conseguem fazer push ou merge direto nela. O `doctor` avisa
 esse repositório, e o `show` e o Painel do Trabalho dizem que a branch base não foi verificada.
 
+A Visual evidence vem ligada em cada repositório (`visualEvidence`, [configuração](local-installation.md)): o comando que a publica traz o
+programa da fábrica inline e roda com o `python3` do guest, sem nada a instalar.
+
 O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a release se
 constrói e se instala como descrito em [release](local-installation.md#release-incremento-32).
 A unidade de serviço do controlador é a mesma; como a Instalação avisa o time e como alertar sobre o controlador

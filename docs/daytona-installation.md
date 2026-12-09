@@ -14,6 +14,8 @@ protegida: o Builder tem o token de escrita durante a Execução, e quem impede 
 proteção do repositório. O opt-out por repositório também vale aqui: com `requireBaseProtection: false`
 ([configuração](local-installation.md)), o Operador aceita que a branch base fique sem barreira, e o Builder no Daytona
 consegue fazer push ou merge direto nela, como o token de publicação da App.
+A Visual evidence (`visualEvidence`, ligada por padrão) funciona igual aqui: o comando de publicação traz o programa inline e roda com o
+`python3` do guest.
 
 ## 1. Pré-requisitos
 

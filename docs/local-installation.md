@@ -102,6 +102,7 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
 | `repositories[].repairUpdate`                                     | `rebase` (ou `merge`; método do Reparo)         |
 | `repositories[].requireBaseProtection`                            | `true` (booleano; `false` aceita o risco)       |
+| `repositories[].visualEvidence`                                   | `true` (booleano; `false` desliga)              |
 | `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
 | `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
 | `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
@@ -148,6 +149,15 @@ mas não o desfaz. O `doctor` avisa, sem mudar o código de saída, cada reposit
 decisão do Operador (`unverifiedBaseBranch`). O valor é lido da configuração em vigor a cada decisão de publicação: vale a
 partir do primeiro ciclo depois de reiniciar o controlador, inclusive para um Trabalho que já esperava a leitura da
 proteção em `awaiting-discovery`, e voltar a `true` (ou remover o campo) e reiniciar volta a exigir a proteção.
+
+`visualEvidence` liga a Visual evidence no repositório ([ADR 0021](adr/0021-visual-evidence-in-a-hidden-ref.md)). Ausente ou
+`true`, o Builder que deixa imagens ou vídeos em `/artifacts/evidence/` os publica, na ativação de publicação, por um comando exato da
+Controle: um commit órfão numa ref oculta do repositório, `refs/factory/evidence/<work>/<ponta>`, que não é branch, não vem no clone e
+não dispara CI. O PR embute as imagens por `https://github.com/<repositório>/raw/<commit>/<arquivo>`, visíveis só para quem tem acesso ao
+repositório. Usa o grant de publicação que o Builder já recebe, sem permissão nova na GitHub App; a fábrica nunca exige evidência e as
+refs ficam depois do merge. Com `false`, a publicação é a de antes: sem o segundo comando, sem menção ao diretório na instrução do
+Builder e sem leitura da ref. Use `false` num repositório que não aceita refs fora de `refs/heads` e `refs/tags`. O valor é lido da
+configuração em vigor a cada Execução; uma release anterior a este campo recusa uma configuração que o declare.
 
 O mesmo `false` também vale para a prontidão do PR: a fábrica não depende das regras (rulesets) da branch `base` para
 saber quais checks são obrigatórios. A leitura dessas regras continua sendo feita a cada avaliação, mas o resultado é
