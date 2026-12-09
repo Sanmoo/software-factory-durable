@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ToolDefinition } from '#factory-pi';
-import type { createRecords } from '../records/index.js';
+import type { createRecords, OutputContext } from '../records/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import type { QuestionChannel } from './ask-user.js';
 import { copyReceipt } from './bash.js';
@@ -19,10 +19,10 @@ type Options = {
  * The copy of an MCP result: recorded whole in this worker's Records, then written by the Sandbox owner into a new file of the guest
  * through the tool projection (the Records root is the installation's, shared with the owner). The file's guest path and size.
  */
-async function copyMcpResult(options: Options, context: ToolContext, callId: string, text: string, signal: AbortSignal) {
-  const { phaseId: _phase, ...captureContext } = context;
+async function copyMcpResult(options: Options, context: ToolContext, captureContext: OutputContext, text: string, signal: AbortSignal) {
+  const { callId } = captureContext;
   try {
-    const output = await options.records.openOutput({ ...captureContext, callId });
+    const output = await options.records.openOutput(captureContext);
     let capture: Awaited<ReturnType<typeof output.finish>>;
     try {
       const bytes = Buffer.from(text);
@@ -74,7 +74,7 @@ export async function builderMcp(options: Options, invocation: Invocation, signa
       async outcome(callId, server, tool, outcome) {
         await options.records.record({ ...captureContext, callId }, { kind: 'mcp-call', server, tool, outcome });
       },
-      copy: (callId, text, callSignal) => copyMcpResult(options, invocation.context, callId, text, callSignal),
+      copy: (callId, text, callSignal) => copyMcpResult(options, invocation.context, { ...captureContext, callId }, text, callSignal),
     },
   );
   for (const token of mcp.secrets) {
