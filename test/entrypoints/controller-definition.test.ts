@@ -46,7 +46,7 @@ function run(root: string) {
     },
   };
 }
-type Status = { controller_run_id: string; definitionApplication?: unknown; definition?: { commit: string | null; tip?: { commit?: string } } };
+type Status = { controller_run_id: string; factoryDefinitionApplication?: unknown; definition?: { commit: string | null; tip?: { commit?: string } } };
 const status = async (root: string) => {
   const result = await runMain(['status', '--root', root, '--json']);
   return result.code === 0 ? (JSON.parse(result.stdout) as Status) : undefined;
@@ -134,7 +134,7 @@ test(
     );
     const refused = (await status(root))!;
     assert.equal(refused.controller_run_id, first, 'an invalid tip restarts nothing');
-    assert.equal(refused.definitionApplication, undefined, 'an invalid tip pauses nothing');
+    assert.equal(refused.factoryDefinitionApplication, undefined, 'an invalid tip pauses nothing');
 
     await world.update(state => {
       state.refs = { main: next };

@@ -1,7 +1,7 @@
 import { constants, lstat, readFile, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
-import { readConfiguration, type DefinitionReport } from './configuration.js';
+import { readConfiguration, type FactoryDefinitionReport } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
@@ -14,7 +14,7 @@ const login = 'Operator runs `factory login --harness claude-code --root <root>`
  * What `doctor` says, offline, of a Factory definition from a repository: the commit of the applied copy, and the tip the last start refused,
  * with its commit and error codes. Without a copy, the configuration errors say why.
  */
-function definitionDiagnostics(report: DefinitionReport | undefined): Diagnostic[] {
+function factoryDefinitionDiagnostics(report: FactoryDefinitionReport | undefined): Diagnostic[] {
   if (!report || report.commit === null) return [];
   const branch = `${report.repository}@${report.branch}`;
   const tip = report.tip && 'commit' in report.tip ? report.tip : undefined;
@@ -108,7 +108,7 @@ export async function doctor(
   // Release first: only a recognized release contributes its production worker profile.
   const release = await inspectRelease(canonicalRoot, applicationRoot());
   const { configuration, checks: configurationChecks, versions, definition } = await readConfiguration(canonicalRoot, options);
-  const checks: Diagnostic[] = [...release.checks, ...configurationChecks, ...definitionDiagnostics(definition)];
+  const checks: Diagnostic[] = [...release.checks, ...configurationChecks, ...factoryDefinitionDiagnostics(definition)];
   checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));
   const paths = {
     root: canonicalRoot,

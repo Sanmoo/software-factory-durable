@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { chmod, copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { upgrade, type UpgradeReport } from '../../src/entrypoints/controller/upgrade.js';
-import { readDefinitionTip } from '../../src/entrypoints/controller/definition-tip.js';
+import { readFactoryDefinitionTip } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { storageWithPendingQuestion } from '../control/upgrade-fixture.js';
 import { configuration, installation } from './upgrade-fixture.js';
@@ -44,9 +44,9 @@ async function definitionInstallation(
   await writeFile(copyPath, JSON.stringify({ repository: 'acme/factory-definition', branch: 'main', commit: applied, text: copy }), { mode: 0o600 });
   const context = {
     ...fixture.context,
-    definitionTip: ((app, source) =>
-      readDefinitionTip(createGitHubAccess({ root: fixture.root, executable: gh.executable, ...app }), source)) satisfies NonNullable<
-      (typeof fixture.context)['definitionTip']
+    factoryDefinitionTip: ((app, source) =>
+      readFactoryDefinitionTip(createGitHubAccess({ root: fixture.root, executable: gh.executable, ...app }), source)) satisfies NonNullable<
+      (typeof fixture.context)['factoryDefinitionTip']
     >,
   };
   /** The copy, the branch and every write the upgrade could make to GitHub. */

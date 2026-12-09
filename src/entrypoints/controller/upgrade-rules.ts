@@ -148,7 +148,7 @@ export function rollbackConfigurationRefusal(
  * The applied copy of the Factory definition is pre-checked against the previous release by its actual schema version, as config.yaml is.
  * `schemaVersion` null: the copy is not readable, which is left to the normal pre-checks.
  */
-export function rollbackDefinitionRefusal(
+export function rollbackFactoryDefinitionRefusal(
   declared: number[] | null,
   copy: { commit: string; schemaVersion: number | null },
   journal: RollbackJournal,

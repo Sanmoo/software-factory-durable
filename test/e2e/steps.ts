@@ -1267,7 +1267,7 @@ async function statusShown(world: FactoryWorld, term: string, holds: (status: Aw
     () => `a CLI não mostra ${term}: ${JSON.stringify(last)}`,
     async () => {
       const status = await world.status();
-      last = { paused: status.paused, definitionApplication: status.definitionApplication, definition: status.definition, slots: status.slots };
+      last = { paused: status.paused, factoryDefinitionApplication: status.factoryDefinitionApplication, definition: status.definition, slots: status.slots };
       return holds(status) ? status : undefined;
     },
   );
@@ -1285,7 +1285,7 @@ async function homeShown(world: FactoryWorld, missing: string, holds: (page: str
   );
 }
 const appliedShown = (world: FactoryWorld, commit = lastMerge(world)) =>
-  statusShown(world, `a Definição da fábrica ${commit} como aplicada`, status => status.definition?.commit === commit && !status.definitionApplication);
+  statusShown(world, `a Definição da fábrica ${commit} como aplicada`, status => status.definition?.commit === commit && !status.factoryDefinitionApplication);
 
 Given('uma instalação com a Definição da fábrica num repositório', function (this: FactoryWorld) {
   this.definitionInRepository();
@@ -1309,7 +1309,7 @@ Then(
     return statusShown(
       this,
       `a fábrica aplicando a Definição da fábrica ${lastMerge(this)}, com ${slotsShown(Number(slots))}`,
-      status => status.definitionApplication?.commit === lastMerge(this) && status.definitionApplication.heldSlots === Number(slots),
+      status => status.factoryDefinitionApplication?.commit === lastMerge(this) && status.factoryDefinitionApplication.heldSlots === Number(slots),
     );
   },
 );
@@ -1349,7 +1349,7 @@ Then('a CLI continua mostrando a Definição da fábrica anterior como aplicada,
   const status = await this.status();
   const previous = this.definitionCommits.at(-2);
   assert.equal(status.definition?.commit, previous, 'a CLI não mostra a Definição da fábrica anterior como aplicada');
-  assert.equal(status.definitionApplication, undefined, 'a CLI mostra a fábrica aplicando a Definição da fábrica');
+  assert.equal(status.factoryDefinitionApplication, undefined, 'a CLI mostra a fábrica aplicando a Definição da fábrica');
   assert.equal(status.paused, false, 'a CLI mostra a fábrica pausada');
   assert.equal(this.relaunches, 0, 'a fábrica reiniciou');
 });

@@ -14,7 +14,7 @@ import type {
   LimitsView,
   ListView,
   PollingOptions,
-  DefinitionPort,
+  FactoryDefinitionPort,
   PollingView,
   TriagePorts,
   TriageDetailPorts,
@@ -48,7 +48,7 @@ import {
   readForgotten,
   readForgottenWork,
   readInstallation,
-  recordDefinitionPause,
+  recordFactoryDefinitionPause,
   readRequest,
   readWork,
   readWorks,
@@ -406,12 +406,12 @@ const ceasedAndWaiting = (work: WorkRecord) =>
  * installation automatically (a newer one replaces the commit). Once no Slot is held and no Triage request is under investigation, `apply`
  * stops the run cleanly; no Execution is interrupted, and there is no deadline beyond each Execution's own.
  */
-function definitionApplication(session: Session, port: DefinitionPort | undefined, held: () => Promise<number>, apply: (commit: string) => void) {
+function factoryDefinitionApplication(session: Session, port: FactoryDefinitionPort | undefined, held: () => Promise<number>, apply: (commit: string) => void) {
   return async () => {
     if (!port) return;
     const pending = await port.pending();
-    const current = (await readInstallation(session)).definitionPause?.commit;
-    if (pending && pending !== current) await recordDefinitionPause(session, pending);
+    const current = (await readInstallation(session)).factoryDefinitionPause?.commit;
+    if (pending && pending !== current) await recordFactoryDefinitionPause(session, pending);
     const commit = pending ?? current;
     if (!commit || (await held()) > 0) return;
     if (triageSettlement(await readTriageRequests(session)).requests.investigating === 0) apply(commit);
@@ -422,7 +422,7 @@ function definitionApplication(session: Session, port: DefinitionPort | undefine
 const runEnd = (kind: 'clean' | 'failed' | 'uncertain', definition: string | undefined) => (definition ? { kind, definition } : { kind });
 /** What `status` says of an application under way: its commit and the Slots it still waits for. */
 const applicationStatus = (pause: { commit: string } | undefined, slots: SlotsView) =>
-  pause ? { definitionApplication: { commit: pause.commit, heldSlots: slots.held } } : {};
+  pause ? { factoryDefinitionApplication: { commit: pause.commit, heldSlots: slots.held } } : {};
 
 export async function openControl(input: {
   storagePath: string;
@@ -438,7 +438,7 @@ export async function openControl(input: {
    * Absent: the requests are still shown (metadata), no transcript is read and no detail is removed. */
   triageDetails?: TriageDetailPorts;
   /** The Factory definition of a repository: a valid tip not run yet is applied by draining and stopping. Absent: nothing is applied. */
-  definition?: DefinitionPort | undefined;
+  definition?: FactoryDefinitionPort | undefined;
 }): Promise<Control> {
   const options = { ...input, execution: adapterPorts(input.execution) };
   const adapters = adapterNames(options.execution);
@@ -597,7 +597,7 @@ export async function openControl(input: {
             await attributedTo('feedback', async () => feedback?.pass()).catch(() => {});
             if (dispatchReason === null) await dispatcher?.tick();
             await afterTick();
-            await applyDefinition().catch(() => {});
+            await applyFactoryDefinition().catch(() => {});
           },
         })
       : undefined;
@@ -664,7 +664,7 @@ export async function openControl(input: {
     () => stopped,
     { investigations, publications },
   );
-  const applyDefinition = definitionApplication(state, options.definition, () => heldSlots(state, adapters), apply);
+  const applyFactoryDefinition = factoryDefinitionApplication(state, options.definition, () => heldSlots(state, adapters), apply);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
@@ -1172,7 +1172,7 @@ export async function openControl(input: {
       return {
         controller_run_id,
         paused: current.paused,
-        ...applicationStatus(current.definitionPause, slots),
+        ...applicationStatus(current.factoryDefinitionPause, slots),
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
         slots,

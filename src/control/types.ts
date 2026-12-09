@@ -168,7 +168,7 @@ export type PollingOptions = { intervalSeconds: number; clock?: PollingClock };
  * The Factory definition of a repository, as the controller follows it: asked each polling cycle, `pending` gives the commit of a valid
  * tip of its branch the controller does not run yet, otherwise null.
  */
-export type DefinitionPort = { pending(): Promise<string | null> };
+export type FactoryDefinitionPort = { pending(): Promise<string | null> };
 export type ControlInput =
   | { request_id: string; operation: 'pause' | 'unpause'; origin: 'local-cli' }
   | { request_id: string; operation: 'answer'; question_id: string; text: string; origin: 'local-cli' }
@@ -2584,10 +2584,10 @@ export type ControlStatus = {
   /** The Triage section (absent while no Triage capacity is composed and no request exists). */
   triage?: TriageStatusView;
   controller_run_id: string;
-  /** The Operator's pause; the automatic pause of an application is `definitionApplication`. */
+  /** The Operator's pause; the automatic pause of an application is `factoryDefinitionApplication`. */
   paused: boolean;
   /** Absent unless the controller applies a Factory definition: the commit it applies once the Slots it still waits for are free. */
-  definitionApplication?: { commit: string; heldSlots: number };
+  factoryDefinitionApplication?: { commit: string; heldSlots: number };
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
   slots: SlotsView;

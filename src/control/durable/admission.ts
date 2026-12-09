@@ -60,7 +60,7 @@ type Installation = {
   paused: boolean;
   history: History[];
   /** The automatic pause of the application of a Factory definition, apart from the Operator's: absent when none. Each start lifts it. */
-  definitionPause?: { commit: string };
+  factoryDefinitionPause?: { commit: string };
   /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
    * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question) and the
    * record of every migration applied. */
@@ -713,9 +713,9 @@ export async function readForgottenWork(session: Session, work_id: string): Prom
   return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.forgotten?.[work_id];
 }
 /** Pauses the installation automatically to apply the Factory definition of `commit` (a newer tip replaces the commit). */
-export async function recordDefinitionPause(session: Session, commit: string) {
+export async function recordFactoryDefinitionPause(session: Session, commit: string) {
   await session.commit(async tx => {
-    (await tx.doc(installation)).definitionPause = { commit };
+    (await tx.doc(installation)).factoryDefinitionPause = { commit };
   }, BACKGROUND_CONTEXT);
 }
 export async function readInstallation(session: Session): Promise<Installation> {
