@@ -8,6 +8,7 @@ import {
   reviewerBudgetV1,
   workerPromptMaxCharacters,
   workerThinkingLevels,
+  workIdPattern,
 } from '../../contracts/index.js';
 import { mcpSourcesSchema } from './mcp-sources.js';
 import { sessionRefSchema } from './worker-session-ref.js';
@@ -182,10 +183,7 @@ const bootstrap = z.strictObject({
         .regex(/^[0-9a-f]{40}$/)
         .optional(),
       // Visual evidence on: the Work id whose evidence ref the publication activation may write (never with a `wip` push).
-      visualEvidenceWork: z
-        .string()
-        .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
-        .optional(),
+      visualEvidenceWork: z.string().regex(workIdPattern).optional(),
     })
     .refine(policy => !(policy.wip && policy.visualEvidenceWork !== undefined), 'WORKER_POLICY_ROLE_DENIED')
     .optional(),
