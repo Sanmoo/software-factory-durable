@@ -46,6 +46,23 @@ Para aplicar uma mudança em qualquer dos dois, o Operator reinicia a fábrica. 
   servers) só pelo caminho `credentials/...`; o arquivo fica na instalação. Um arquivo citado que não existe torna a
   definição inválida, com `CREDENTIAL_FILE_MISSING` no caminho que o cita.
 
+### Validar um `factory.yaml` antes de aplicá-lo
+
+```sh
+./factory definition validate /caminho/do/factory.yaml --root /caminho/privado/factory
+./factory definition validate /caminho/do/factory.yaml --root /caminho/privado/factory --json
+```
+
+O comando roda no host da instalação e confere o arquivo com o mesmo validador da partida: o schema e as referências à
+instalação, como os arquivos de credencial citados. Não escreve nem aplica nada, não fala com o controlador e funciona com a
+fábrica parada. Sem repositório da definição, o Operator aplica o arquivo copiando-o para a raiz da instalação e
+reiniciando a fábrica.
+
+- Válido: sai com 0 e `FACTORY_DEFINITION_VALID`, válido para a Release instalada e para esta instalação.
+- Inválido: sai com 2 e `FACTORY_DEFINITION_INVALID`, com o código e o caminho de cada erro, sem ecoar valores.
+- Ausente, não regular (um symlink, por exemplo) ou YAML inválido: sai com 2 e `FACTORY_DEFINITION_UNREADABLE` no arquivo.
+- Com `--json`, a saída é um objeto: `code`, `file`, `root` e, quando inválido, `errors`.
+
 O `config.yaml` tem um único schema, `schemaVersion: 5`. Qualquer outro valor, ou a ausência dele, é recusado
 com `CONFIGURATION_SCHEMA_VERSION_NOT_5` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
 O `factory.yaml` tem um único schema, `schemaVersion: 1`; qualquer outro valor é recusado com

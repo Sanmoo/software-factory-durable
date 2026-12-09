@@ -87,7 +87,7 @@ function inspectionQuery(command: string, work: string | undefined, options: Ins
   return { kind: command, work_id: work!, ...filters, ...page };
 }
 
-/** A valid command line of the operational commands, `setup`, `doctor`, `cleanup-images`, `run` and `web`. */
+/** A valid command line of the operational commands, `setup`, `doctor`, `cleanup-images`, `definition validate`, `run` and `web`. */
 export type ParsedCommand = {
   command: string;
   /** The Work, Question, request or capture the command names (`args[1]`), when it names one. */
@@ -110,11 +110,13 @@ export type ParsedCommand = {
   authenticated: boolean;
   imageName: string | undefined;
   imagesConfirmed: boolean;
+  /** The factory.yaml `definition validate` checks, as given (the caller resolves it). */
+  definitionFile: string | undefined;
 };
 
 /** What the arguments before the flags give: the named Work, Question, request or capture, the command's own operands, and the arguments
  * left to read as flags. */
-type Operands = Partial<Pick<ParsedCommand, 'requested' | 'text' | 'grant' | 'cleanup' | 'imageName' | 'inspection'>> & {
+type Operands = Partial<Pick<ParsedCommand, 'requested' | 'text' | 'grant' | 'cleanup' | 'imageName' | 'definitionFile' | 'inspection'>> & {
   rest: string[];
   reference?: RegExpExecArray;
 };
@@ -155,6 +157,9 @@ function imageOperands(args: string[]): Operands | null {
   if (imageName === undefined) return noOperand(args);
   return /^factory-[a-z0-9-]{1,20}-[a-f0-9]{32}$/.test(imageName) ? { imageName, rest: args.slice(2) } : null;
 }
+// `definition validate <file>`, the check of a Factory definition by the installation's validator (run by the CLI itself).
+const definitionOperands = (args: string[]): Operands | null =>
+  args[1] === 'validate' && args[2] && !args[2].startsWith('--') ? { definitionFile: args[2], rest: args.slice(3) } : null;
 // `history <work>`, `logs <work>` (filters/page or `--read <capture> [--offset <n>]`), `show <work>`, `list` and `usage [<work>]`.
 function inspectionOperands(command: string, args: string[]): Operands | null {
   const hasWork = command === 'usage' ? args[1] !== undefined && !args[1].startsWith('--') : command !== 'list';
@@ -166,6 +171,7 @@ const operandRules: Record<string, (args: string[]) => Operands | null> = {
   ...Object.fromEntries(['setup', 'doctor', 'run', 'web', 'status', 'pause', 'unpause'].map(command => [command, noOperand])),
   ...Object.fromEntries(['list', 'show', 'history', 'logs', 'usage'].map(command => [command, (args: string[]) => inspectionOperands(command, args)])),
   'cleanup-images': imageOperands,
+  definition: definitionOperands,
   request: args => (requestIdentity.test(args[1] ?? '') ? named(args, 2) : null),
   question: workOperand,
   answer: args => textOperands(args, args[2], 3),
@@ -262,6 +268,7 @@ function parsedCommand(command: string, operands: Operands, flags: Flags): Parse
     authenticated: flags.authenticated === true,
     imageName: operands.imageName,
     imagesConfirmed: command === 'cleanup-images' && flags.yes === true,
+    definitionFile: operands.definitionFile,
   };
 }
 

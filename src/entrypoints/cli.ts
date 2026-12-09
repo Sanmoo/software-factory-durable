@@ -12,7 +12,7 @@ import { releaseInstallationRoot, releaseNodeRefusal } from './release.js';
 import { commandPayload, confirmationExitCode, exitCode, isMutable, parseCommand, shouldConfirm, type ParsedCommand } from './cli-arguments.js';
 
 const usage =
-  'factory <setup|doctor|cleanup-images [<image name>] [--yes]|run|web|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy recreate-artifact-seed] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
+  'factory <setup|doctor|cleanup-images [<image name>] [--yes]|definition validate <factory.yaml>|run|web|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy recreate-artifact-seed] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
   triageUsage +
   '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login [--harness claude-code] --root <canonical-absolute-installation> [--api-key (claude-code only)]';
 const upgradeUsage =
@@ -144,6 +144,27 @@ function sandboxSlots(configuration: { valid: false } | { valid: true; effective
   return `Sandboxes: ${configuration.effective.sandboxes.map(item => `${item.adapter} ${item.concurrency} Slot${item.concurrency === 1 ? '' : 's'}`).join(', ')}\n`;
 }
 
+/** One line per configuration error: its code, the file when it names one, its path and its message; never a value. */
+const errorLines = (errors: readonly { code: string; path: string; file?: string; message?: string }[]) =>
+  errors.map(error => `${error.code}: ${error.file ? `${error.file} ` : ''}${error.path}${error.message ? ` — ${error.message}` : ''}`).join('\n');
+
+/** `definition validate <file>`: the installation's validator over a factory.yaml; it writes, applies and asks the controller nothing. */
+async function validateDefinition(root: string, file: string, json: boolean): Promise<number> {
+  const { readFactoryDefinition } = await import('./configuration.js');
+  const definition = await readFactoryDefinition(root, file);
+  const report = definition.valid
+    ? { code: 'FACTORY_DEFINITION_VALID', file, root }
+    : { code: 'FACTORY_DEFINITION_INVALID', file, root, errors: definition.errors };
+  console.log(
+    json
+      ? JSON.stringify(report)
+      : definition.valid
+        ? `${report.code}: ${file} is valid for this Release and this Installation (${root}).`
+        : `${report.code}: ${file}\n${errorLines(definition.errors)}`,
+  );
+  return definition.valid ? 0 : 2;
+}
+
 export async function main(args: string[]): Promise<number> {
   if (args.length === 1 && args[0] === '--help') {
     console.log(usage);
@@ -203,8 +224,13 @@ export async function main(args: string[]): Promise<number> {
     return 2;
   }
   try {
-    if (command === 'run') return await launch(root);
-    if (command === 'web') return await launch(root, undefined, './dashboard.js');
+    // The commands that reach neither the controller nor setup's Workers.
+    const own: Record<string, () => Promise<number>> = {
+      run: () => launch(root),
+      web: () => launch(root, undefined, './dashboard.js'),
+      definition: () => validateDefinition(root, resolve(parsed.definitionFile!), json),
+    };
+    if (Object.hasOwn(own, parsed.command)) return await own[parsed.command]!();
     if (command !== 'setup' && command !== 'doctor' && command !== 'cleanup-images') {
       return await operational(root, parsed);
     }
@@ -222,11 +248,7 @@ export async function main(args: string[]): Promise<number> {
     if (command === 'doctor' && authenticated) return await operational(root, parsed);
     if (command === 'doctor') {
       const report = await doctor(root);
-      const errors = !report.configuration.valid
-        ? report.configuration.errors
-            .map(error => `${error.code}: ${'file' in error ? `${error.file} ` : ''}${error.path}${'message' in error ? ` — ${error.message}` : ''}`)
-            .join('\n') + '\n'
-        : '';
+      const errors = !report.configuration.valid ? errorLines(report.configuration.errors) + '\n' : '';
       console.log(
         json
           ? JSON.stringify(report)
