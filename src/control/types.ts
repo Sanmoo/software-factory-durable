@@ -2144,6 +2144,11 @@ export type WorkView = {
   } | null;
   /** The stop of this Stacked Work behind its `STACK_STOPPED` Impediment; absent or null: it is not stopped. */
   stackStop?: StackStop | null;
+  /**
+   * The Base's branch this Stacked Work starts over, found absent on `origin` while that Base is not merged, behind the `ORIGIN_BASE_ABSENT`
+   * Impediment: `base`, the Base's Ticket as shown (`#n` or a Jira key). Absent or null: it is not blocked by it.
+   */
+  baseAbsent?: { branch: string; base: string; since: string } | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   /** Why the admission label back on the Ticket did not start the next cycle yet (latest reasons, re-read on each pass); absent: none. */

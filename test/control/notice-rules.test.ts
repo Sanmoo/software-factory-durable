@@ -101,6 +101,36 @@ test('a changed pull request base is noticed with restoring it as the act', () =
   );
 });
 
+test("a Stacked Work whose Base's branch is gone without its merge is noticed once per block, with the four native acts", () => {
+  const absent = impediment({ code: 'ORIGIN_BASE_ABSENT', scope: 'work', since: at, nextStep: '' });
+  const facts = work({ impediments: [absent], baseAbsent: { branch: 'factory/2-b', base: '#2', since: at } });
+  const [notice, ...rest] = noticesDue(facts);
+  assert.deepEqual(rest, []);
+  assert.deepEqual([notice!.key, notice!.code, notice!.owner], [`ORIGIN_BASE_ABSENT:factory/2-b:${at}`, 'ORIGIN_BASE_ABSENT', 'developer']);
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'This Work starts over `factory/2-b`, the branch of its Base #2, and that branch is no longer in the repository; #2 was not merged. This Work stopped: no new Execution starts.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Any of these lets it go on:',
+      '',
+      '1. change the Dependency of this issue to the Ticket of another Base, to start over that Base;',
+      '2. remove the Dependency on #2, or close #2 as completed (on Jira, move it to Done), to start over the trunk;',
+      '3. remove the label `ready-for-agent` from this issue to cancel this Work.',
+      '4. push `factory/2-b` back to the repository.',
+      '',
+      'The Software Factory reads it again on each pass and resumes the Work.',
+    ].join('\n'),
+  );
+  assert.deepEqual(noticesDue({ ...facts, told: [notice!.key] }), [], 'told once while the block lasts');
+  assert.deepEqual(noticesDue(work({ impediments: [absent] })), [], 'nothing without the facts of the block');
+  assert.match(noticesDue({ ...facts, ticket: { tracker: 'jira' } })[0]!.body, /Dependency of this Card/);
+});
+
 test('an installation failure is noticed as the operator’s, with removing the label as the way to give up', () => {
   const credential = blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic');
   const [notice] = noticesDue(work({ impediments: [credential], execution: { blockedRequest: { code: 'ACTIVATE_CREDENTIAL_UNAVAILABLE' } } }));

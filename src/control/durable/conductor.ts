@@ -23,7 +23,8 @@ import type {
   AdapterExecutionPorts,
   PollingClock,
 } from '../types.js';
-import { startable } from '../rules/dependencies.js';
+import { stackedBase, startable } from '../rules/dependencies.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { readWork, recordEnvironment, type WorkRecord } from './admission.js';
 import {
   beginRenewal,
@@ -458,6 +459,55 @@ export function createConductor(deps: ConductorDependencies) {
     await releaseBeforeStart(session, work.work_id, executionId, reasons);
     observe(work.work_id, 'released-before-start', reasons);
     return 'released';
+  }
+
+  /**
+   * The Base this Stacked Work starts over, whether it is merged on GitHub (any method): Delivered in Control's record, else its own pull
+   * request read now. Null when that is not known: no Base on record, or a read that did not conclude.
+   */
+  async function baseMerged(work: WorkRecord): Promise<{ merged: boolean; label: string } | null> {
+    const id = stackedBase(work);
+    const base = (await deps.readWorks()).find(item => item.work_id === id);
+    if (!base) return null;
+    const merged = base.result === 'delivered' ? true : await ownMerged(base);
+    return merged === null ? null : { merged, label: work.stack?.ticket ?? work.dependencies?.latest?.stackedOn?.label ?? base.ticket.url };
+  }
+  /** Whether the Work's own pull request is merged on GitHub, by a read now; null when it does not conclude. */
+  async function ownMerged(work: WorkRecord): Promise<boolean | null> {
+    const own = ownPullRequestOf(work);
+    const scope = configuredScope(work);
+    const ref =
+      own && scope
+        ? { repo: scope, repositoryId: work.repository.repositoryId, number: own.number, pullRequestId: own.pullRequestId, nodeId: own.nodeId }
+        : null;
+    const read = ref ? await deps.access.repository.readOwnMerge?.(ref).catch(() => null) : null;
+    return read?.kind === 'observed' ? read.pullRequest.merged : null;
+  }
+  /**
+   * The Base's branch `branch` (not the trunk) is gone from `origin`: with the Base not merged, the Execution is released before its start
+   * and the Work blocked for the developer until the branch is back or it starts over another branch. Returns whether it blocked; a merged
+   * Base, or one not known, leaves the release before the start to the caller (the Base's delivery moves the Work onto the trunk).
+   */
+  async function blockOverAbsentBase(work: WorkRecord, executionId: string, branch: string): Promise<boolean> {
+    if (branch === work.repository.base) return false;
+    const base = await baseMerged(work);
+    if (!base || base.merged) return false;
+    const nextStep =
+      `The branch ${branch} of the Base ${base.label}, which this Work starts over, is no longer on origin and ${base.label} was not merged: ` +
+      `change the Dependency to another Base, remove it or close ${base.label} as completed (to start over the trunk), remove the admission ` +
+      `label (to cancel the Work), or push ${branch} back. Read again on each pass.`;
+    const blocked = await blockBeforeStart(session, work.work_id, executionId, 'ORIGIN_BASE_ABSENT', nextStep, (record, at) => {
+      record.baseAbsent = { branch, base: base.label, since: at };
+    });
+    observe(work.work_id, blocked === 'blocked' ? 'blocked-before-start' : 'stale', ['ORIGIN_BASE_ABSENT']);
+    return true;
+  }
+
+  /** A read of `origin` that did not observe the start: the Execution is released before its start, blocked when the Base's branch is gone. */
+  async function releaseOriginUnread(work: WorkRecord, executionId: string, base: string, code: string) {
+    if (code === 'ORIGIN_BASE_ABSENT' && (await blockOverAbsentBase(work, executionId, base))) return;
+    await releaseBeforeStart(session, work.work_id, executionId, [code]);
+    observe(work.work_id, 'released-before-start', [code]);
   }
 
   /** `follow` receives the handle (without `done`) before the first await. */
@@ -1074,8 +1124,7 @@ export function createConductor(deps: ConductorDependencies) {
         execution.request.base,
       );
       if (origin.kind !== 'observed') {
-        await releaseBeforeStart(session, work.work_id, executionId, [origin.code]);
-        observe(work.work_id, 'released-before-start', [origin.code]);
+        await releaseOriginUnread(work, executionId, execution.request.base, origin.code);
         return;
       }
       // A checkout that starts from the base starts at the commit its declaration was read at.

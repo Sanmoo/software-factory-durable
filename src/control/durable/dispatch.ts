@@ -16,7 +16,8 @@ import { observeJiraAuthorization } from './jira-evaluation.js';
 import { dispatchBlockers, selectNext, stackedBase, startBranch, type StackDependencies, type OwnCycleFacts, type StackPlace } from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { readWork, recordTicketPresentation, type WorkRecord } from './admission.js';
-import { admitExecution, interruptionBasis, resumeBasis, awaitsAnswer } from './execution.js';
+import { admitExecution, interruptionBasis, liftBaseAbsent, resumeBasis, awaitsAnswer } from './execution.js';
+import { readOriginOf } from './origin-read.js';
 import { systemClock } from './polling.js';
 import { ticketOf } from './ticket-comments.js';
 import { readSpacing } from '../rules/github-quota.js';
@@ -265,6 +266,7 @@ export function createDispatcher(deps: {
       if (handles.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
+        if (await superviseBaseAbsent(listed)) reads++;
         if (await superviseStack(listed, listing)) reads++;
         if (await reconcileOne(listed, listing)) reads++;
       } catch (error) {
@@ -436,6 +438,18 @@ export function createDispatcher(deps: {
       return false;
     }
     return joinStack(work, listing);
+  }
+  /**
+   * A Work blocked because its Base's branch is gone from `origin`, on each pass: the block lifts once the Work starts over another branch
+   * (its Dependencies changed, its Base Delivered) or once that branch is back. Returns whether `origin` was read.
+   */
+  async function superviseBaseAbsent(work: WorkRecord): Promise<boolean> {
+    const absent = work.baseAbsent;
+    if (work.result !== 'open' || !absent) return false;
+    const moved = startBranch(work) !== absent.branch;
+    const back = !moved && (await readOriginOf(deps.access, work, absent.branch, undefined, absent.branch).catch(() => null))?.kind === 'observed';
+    if (moved || back) observe(work.work_id, `base-absent-${await liftBaseAbsent(session, work.work_id, absent.branch)}`, [absent.branch]);
+    return !moved;
   }
   /** Records the Work's stop (a new one, or `null` lifting one of the `lifts` causes), only when it changes. */
   async function settleStackStop(work: WorkRecord, stop: ObservedStackStop | null, lifts: readonly StackStop['cause'][]) {

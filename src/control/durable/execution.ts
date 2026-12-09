@@ -1267,7 +1267,15 @@ export async function releaseBeforeStart(session: Session, work_id: string, exec
  * (ticket 11, spec §5.5/§6.1): after the own boot ceased, the Slot and the budget reservation are released (proven non-start) and the Work
  * keeps its queue position, blocked by an explicit impediment. Never an empty continue/recovery.
  */
-export async function blockBeforeStart(session: Session, work_id: string, executionId: string, code: ImpedimentCode, nextStep: string) {
+export async function blockBeforeStart(
+  session: Session,
+  work_id: string,
+  executionId: string,
+  code: ImpedimentCode,
+  nextStep: string,
+  /** What else the block records on the Work, in the same commit. */
+  mark?: (work: WorkRecord, at: string) => void,
+) {
   return session.commit(async tx => {
     const document = await tx.doc(works, work_id, null);
     const work = document.work;
@@ -1282,9 +1290,21 @@ export async function blockBeforeStart(session: Session, work_id: string, execut
     // Proven non-start (no worker request was ever made, own boot ceased): the budget reservation is released, never consumed (ticket 19).
     releaseReservation(work, execution, now);
     if (!work.impediments.some(item => item.code === code)) work.impediments.push(impediment({ code, scope: 'work', since: now, nextStep }));
+    mark?.(work, now);
     work.queue = { ...work.queue, pending: true };
     history(work, 'execution-released', executionId, code);
     settleCancelled(work, now);
     return 'blocked' as const;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** Lifts the `ORIGIN_BASE_ABSENT` block recorded for `branch` (its branch back on `origin`, or the Work no longer starting over it). */
+export async function liftBaseAbsent(session: Session, work_id: string, branch: string) {
+  return session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work;
+    if (!work || work.baseAbsent?.branch !== branch) return 'stale' as const;
+    work.baseAbsent = null;
+    work.impediments = work.impediments.filter(item => item.code !== 'ORIGIN_BASE_ABSENT');
+    return 'lifted' as const;
   }, BACKGROUND_CONTEXT);
 }
