@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { GitHubTicketRef } from '../../issue-tracker/index.js';
 import type { AccessDependencies } from '../types.js';
+import { evaluateEntry } from '../rules/admission.js';
+import { confirmedWithdrawal } from '../rules/cycles.js';
 import { boundTicketBody, githubTicketComments } from '../rules/ticket-comments.js';
 import type { TicketAccess } from './ticket-access.js';
 
 // What GitHub gives the Control on an admitted issue. The text and comment reads are optional ports of the tracker: without one, the read
 // says it is not composed. An unexpected failure of a read is unavailable, never an empty read.
 
-type GitHubTracker = Pick<AccessDependencies['tracker'], 'readTicketText' | 'readTicketComments' | 'readDependencies'>;
+type GitHubTracker = Pick<AccessDependencies['tracker'], 'readTicket' | 'readTicketText' | 'readTicketComments' | 'readDependencies'>;
 const failed = (code: string) => ({ kind: 'unavailable' as const, code });
 
 export const githubTicketAccess =
@@ -33,4 +35,14 @@ export const githubTicketAccess =
       return { kind: 'observed', observedAt: read.observedAt, selected: githubTicketComments(read.comments) };
     },
     readDependencies: async () => tracker.readDependencies(ticket),
+    /** The entry rule over a fresh read of the issue, against the label of its repository in force. */
+    async confirmAuthorization(work, configuration) {
+      const repository = work.repository.repository.toLowerCase();
+      const configured = configuration.repositories.find(scope => scope.repository.toLowerCase() === repository);
+      const facts = await tracker.readTicket(ticket).catch(() => null);
+      if (!facts) return { kind: 'unknown', code: 'TICKET_READ_UNAVAILABLE' };
+      const decision = evaluateEntry({ configuredLabel: configured?.label, listed: ticket, facts });
+      if (!decision.authorized) return confirmedWithdrawal(decision.holds.map(hold => hold.code));
+      return { kind: 'authorized', observedAt: facts.kind === 'observed' ? facts.observedAt : new Date().toISOString() };
+    },
   });

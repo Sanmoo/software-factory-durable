@@ -733,6 +733,7 @@ export async function openControl(input: {
       ? createCycleDesk({
           session: state,
           access: options.access,
+          ticketAccess: ticketAccess!,
           readWorks: () => readWorks(state),
           stopped: () => stopped,
           cancelled: work_id => {

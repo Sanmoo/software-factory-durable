@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { JiraTicketRef } from '../../issue-tracker/index.js';
+import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { jiraTicketComments } from '../rules/ticket-comments.js';
 import type { JiraOriginTracker } from '../types.js';
+import { jiraSourceOf } from './jira-evaluation.js';
 import type { TicketAccess } from './ticket-access.js';
 
 // What Jira gives the Control on an admitted Card. The Card's text names the Card as Jira does now (its key and URL may have changed since
 // admission). An unexpected failure of a read is unavailable, never an empty read.
 
-type JiraTracker = Pick<JiraOriginTracker, 'readTicketContent' | 'listComments' | 'readDependencies'>;
+type JiraTracker = Pick<JiraOriginTracker, 'readTicket' | 'readTicketContent' | 'listComments' | 'readDependencies'>;
 const failed = (code: string) => ({ kind: 'unavailable' as const, code });
 
 export const jiraTicketAccess =
@@ -29,4 +31,12 @@ export const jiraTicketAccess =
       return { kind: 'observed', observedAt: listing.observedAt, selected: jiraTicketComments(listing.comments) };
     },
     readDependencies: async () => tracker.readDependencies(ticket),
+    /** The Card's rule over a fresh read by ID, against the label of its origin source (site + project recorded at admission) in force. */
+    async confirmAuthorization(work, configuration) {
+      const observation = await tracker.readTicket(ticket).catch(() => failed('POLLING_QUERY_FAILED'));
+      if (observation.kind !== 'observed') return { kind: 'unknown', code: observation.code };
+      const facts = jiraAuthorizationFacts({ source: jiraSourceOf(configuration, { ticket, authorization: work.authorization }), observation });
+      const presentation = observation.ticket;
+      return facts.kind === 'authorized' ? { ...facts, observedAt: observation.observedAt, presentation } : { ...facts, presentation };
+    },
   });
