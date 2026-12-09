@@ -246,6 +246,24 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
   assert.match(await text('prompts/pr.md'), /Loading this prompt or the skill publishes nothing/);
 });
 
+test('Visual evidence: implement and pr publish it only when the Factory names it, never commit it and never ask where to publish it', async () => {
+  assertRules(await text('skills/implement/SKILL.md'), [
+    'Visual evidence, only when the execution context names `visual-evidence=<directory>`',
+    'That directory exists and the Factory publishes what you leave in it with your pull request',
+    "Produce evidence only when the repository's instructions or the Ticket ask for it",
+    'never commit them to the repository and never open a Question about where to publish them',
+    'Without that key, nothing publishes evidence',
+  ]);
+  assert.match(await text('prompts/implement.md'), /With `visual-evidence=<directory>` the Factory publishes the Visual evidence/);
+  assertRules(await text('skills/pr/SKILL.md'), [
+    '## Visual evidence',
+    'When the request has a Visual evidence step, run its exact command first, alone',
+    '`![<file>](https://github.com/<repo>/raw/<commit>/<file>)`',
+    'never link a refused file, another commit or a local path',
+    'Without that step, or without accepted files, omit the section',
+  ]);
+});
+
 test('the Builder keeps the declared environment whatever its distro, gives builds generous timeouts and edits large files with bash', async () => {
   const implement = await text('skills/implement/SKILL.md');
   const diagnostics = await text('skills/environment-diagnostics/SKILL.md');

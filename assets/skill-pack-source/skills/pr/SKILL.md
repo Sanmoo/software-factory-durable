@@ -35,6 +35,11 @@ Use this template for writing the PR body (keep it short; the first line is the 
 
 <what a human reviewer must look at before merging>
 
+## Visual evidence
+
+<only when the publication request has a Visual evidence step and its command accepted files: each image embedded and each video
+linked by the URL the request gives, from the evidence commit the command printed>
+
 ## Achados dos Revisores
 
 <only when the publication request lists Reviewer findings: one line per finding, as the section "Achados dos Revisores" below says>
@@ -199,6 +204,10 @@ Only inside a publish-only activation (a "Factory publication instruction"), wit
 1. Write the body to `/artifacts/publication/pr-body.md`, first line the marker, with the Ticket reference the request names (`Closes #<ticket-number>`
    for a GitHub issue; `Jira Card <KEY>: <link>` and no closing keyword for a Jira Card), and the section "Achados dos Revisores" when the
    request lists Reviewer findings.
+   When the request has a Visual evidence step, run its exact command first, alone, as the request says, and only if the directory it
+   names holds files: it prints the evidence commit and the accepted and refused files. Embed each accepted image as
+   `![<file>](https://github.com/<repo>/raw/<commit>/<file>)` and link each video by the same URL, in the section "Visual evidence"; never
+   link a refused file, another commit or a local path. Without that step, or without accepted files, omit the section.
 2. Do not change the checkout: HEAD stays the verified commit.
 3. Push exactly as the request says (`git -C /workspace/checkout push --force-with-lease=refs/heads/<branch>:<expected> origin <commit>:refs/heads/<branch>`),
    once, or not at all when the remote already holds the commit.

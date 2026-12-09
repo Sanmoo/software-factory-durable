@@ -1490,6 +1490,7 @@ export function createDispatcher(deps: {
         scopeUpdates: updates,
         reviewRounds: Boolean(ports.reviews?.rounds),
         ticket: ticketBriefOf(work.ticket, execution.request),
+        visualEvidence: visualEvidenceOf(configuredScope(work)),
       });
       if (initial.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
       return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt, ...moved]).join('\n'), resume: null, decision: null, continuation: null };

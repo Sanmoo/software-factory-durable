@@ -1,6 +1,7 @@
 import type { ExecutionView, SessionObservation, SessionRef } from '../types.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { BoundedComments } from './ticket-comments.js';
+import { visualEvidenceDirectory } from '../../contracts/index.js';
 
 // Pure rules of ticket 11 (spec §5.5/§6.1/§6.2/§11.3): concrete scope updates, the continue/replace session decision, the sufficiency of
 // the recovery context and the `continue` message. No I/O, clock or randomness: callers supply every fact.
@@ -280,6 +281,8 @@ export function initialPrompt(input: {
   reviewRounds?: boolean;
   /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
   ticket?: TicketBrief | null;
+  /** The repository has Visual evidence on: the context names the directory the Factory publishes (the `implement` skill reads it). */
+  visualEvidence?: boolean;
 }): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
   const prompt = [
     [
@@ -294,6 +297,7 @@ export function initialPrompt(input: {
       `execution=${input.executionId}`,
       ...(input.reviews ? ['reviews=factory-handoff'] : []),
       ...(input.reviews && input.reviewRounds ? ['review-rounds=multi'] : []),
+      ...(input.visualEvidence ? [`visual-evidence=${visualEvidenceDirectory}`] : []),
     ].join(' '),
     ...(input.scopeUpdates.length
       ? [

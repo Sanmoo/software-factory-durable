@@ -378,6 +378,7 @@ test('Visual evidence: the PNG the Builder left is published to the hidden evide
   assert.ok(remote.pulls[3]![0]!.body!.includes(`![screen.png](https://github.com/acme/project/raw/${'c'.repeat(40)}/screen.png)`));
   const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
   assert.equal((publisher.pushPolicy as PushPolicy).evidence, work.work_id);
+  assert.ok(h.activations()[0]!.prompt.split('\n')[0]!.includes(' visual-evidence=/artifacts/evidence'), 'the implementation knows the directory');
   assert.deepEqual(publicationOf(work).discoveries.at(-1)!.evidence, { state: 'present', ref, commit: 'c'.repeat(40) }, 'what Control found at the ref');
   assert.deepEqual(work.impediments, [], 'the hidden ref is no unexplained ref change');
 });
@@ -399,6 +400,10 @@ test('Visual evidence: with the repository set to visualEvidence false the publi
   const work = await readyForHumanReview(h);
   const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
   assert.equal(evidenceCommandOf(publisher.prompt), undefined);
+  assert.ok(
+    h.activations().every(item => !item.prompt.includes('visual-evidence')),
+    'no implementation context names it either',
+  );
   assert.doesNotMatch(publisher.prompt, /Visual evidence|\/artifacts\/evidence/);
   assert.equal((publisher.pushPolicy as PushPolicy).evidence, undefined);
   assert.equal(remote.evidence, undefined);
