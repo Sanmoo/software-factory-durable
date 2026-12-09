@@ -12,6 +12,9 @@ O estado de triagem é uma label da issue no GitHub. Cada issue aberta tem no m�
 
 Quando uma skill pedir uma label de triagem, usar a label correspondente desta tabela.
 
+Uma spec (issue-mãe com sub-issues) não recebe label de triagem depois de triada: fica só com `bug` ou
+`enhancement`. `ready-for-agent` vai só para as sub-issues.
+
 ## Labels da Factory
 
 As labels que fazem a Factory agir têm o prefixo `factory:`, para que a triagem do tracker de

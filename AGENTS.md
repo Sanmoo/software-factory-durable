@@ -22,6 +22,16 @@ Resultados e evidências de pesquisa, de ticket do Wayfinder ou de ensaio ficam 
 correspondente, nunca em arquivo do repositório nem em branch de pesquisa, mesmo que uma skill peça
 isso. O repositório só recebe o que vira produto.
 
+### Fim de uma sessão de grilling
+
+Uma sessão de grilling termina com as decisões na conversa e a issue da spec só com a label de categoria
+(`bug` ou `enhancement`). O resto espera o comando do usuário:
+
+- a spec vai para a issue só com `/to-spec`;
+- as sub-issues são criadas só com `/to-tickets`;
+- mudanças de `GLOSSARY.md` e ADRs da sessão ficam commitadas numa branch e entram no PR de um ticket da spec, ou
+  no da própria spec quando ela não tiver tickets.
+
 ## Provas e ensaios
 
 Antes de preparar ou executar provas com modelos ou infraestrutura, ler os [guardrails de ensaios](docs/agents/experiment-proofs.md).
