@@ -408,7 +408,7 @@ test('with stackedPullRequests on, a Work whose only pending Dependency is an ow
 test('without native stacks in the repository, or with stackedPullRequests off, the Work waits for the merge of its ready Base', async t => {
   for (const [label, remote, configured, notStacked] of [
     ['stacks API 404', { stacks: { [scope.repository]: 'unsupported' } }, { ...scope, stackedPullRequests: true }, { code: 'STACKS_UNSUPPORTED' }],
-    // #664: an own Base, published and ready, while the read of the stacks API is not observed.
+    // An own Base, published and ready, while the read of the stacks API is not observed.
     [
       'stacks API rate limited',
       { stacks: { [scope.repository]: { code: 'GITHUB_RATE_LIMITED' } } },
