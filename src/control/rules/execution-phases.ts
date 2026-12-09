@@ -16,19 +16,33 @@ export type PhaseEvent =
   /** The owner stopped the controller: `activated` once the Host activated the Builder. */
   | { kind: 'owner-stop'; activated: boolean }
   | { kind: 'interrupted'; by: ExecutionInterruption }
-  /** The record changed under the Execution: it ends with nothing recorded but the observation. */
-  | { kind: 'stale' }
+  /** The record changed under the Execution: it ends with nothing recorded but the observation, `observed` when the preparation names it. */
+  | { kind: 'stale'; observed?: EndObservation }
   /** Refused before the start: for `reasons` at the revalidation of the activation, or by the Sandbox at the preparation or the boot. */
   | { kind: 'refused'; reasons: string[] }
   | { kind: 'refused'; sandbox: SandboxRefusal }
   /** The recovery context is insufficient for the activation: `reasons` say what is missing. */
   | { kind: 'blocked'; reasons: string[] }
+  /** What the preparation read on `origin` blocks the Work before any boot. */
+  | { kind: 'blocked'; origin: OriginBlock }
   /** The credentials were withdrawn before the Builder was activated. */
   | { kind: 'withdrawn' }
   /** The start receipt of the Builder activation was not consumable: `receipt` says why. */
   | { kind: 'held'; receipt: 'already-confirmed' | 'conflict' | 'stale' }
-  /** The preservation gate or the boot swap already recorded the end: the conductor only ends. */
-  | { kind: 'settled' };
+  /**
+   * The preservation gate, the boot swap or the preparation (a rewritten history followed through the queue, a Question about an absent
+   * branch) already recorded the end: the conductor only ends, with the observation `observed` when the preparation names it.
+   */
+  | { kind: 'settled'; observed?: EndObservation }
+  /** An unexpected error: held under the code of the phase, a proven non-start when no worker request can exist. */
+  | { kind: 'failed'; code: string; provenNonStart: boolean };
+
+/** The observation an end makes when its cause names it. */
+export type EndObservation = { outcome: string; reasons: string[] };
+
+/** What `origin` showed the preparation: the Base's branch is gone and the Base not merged, or the Work branch does not continue the confirmed commit. */
+export type OriginBlock =
+  { cause: 'base-absent'; branch: string; base: string } | { cause: 'divergent'; code: string; current: string | null; confirmed: string };
 
 /** The Sandbox's refusal of a preparation or a boot, as it returned it. */
 export type SandboxRefusal = { status: 'failure' | 'indeterminate'; code: string; detail?: string; boot?: string };
@@ -60,7 +74,9 @@ export type PhaseAction =
   | 'end-blocked'
   | 'end-withdrawn'
   | 'end-held'
-  | 'end-settled';
+  | 'end-settled'
+  /** The generic hold of an unexpected error. */
+  | 'hold';
 
 export type PhaseStep = { transition: string; phase: ExecutionPhase; action: PhaseAction };
 
@@ -104,10 +120,11 @@ const transitions: readonly Transition[] = [
   { name: 'timeout', on: 'interrupted:timeout', from: null, to: null, action: 'end-by-timeout' },
   { name: 'stale', on: 'stale', from: ['prepare', 'start', 'credential'], to: null, action: 'end-stale' },
   { name: 'refuse', on: 'refused', from: ['prepare', 'start', 'revalidate', 'credential'], to: null, action: 'end-refused' },
-  { name: 'block', on: 'blocked', from: ['revalidate'], to: null, action: 'end-blocked' },
+  { name: 'block', on: 'blocked', from: ['prepare', 'revalidate'], to: null, action: 'end-blocked' },
   { name: 'withdraw', on: 'withdrawn', from: ['credential', 'activate'], to: null, action: 'end-withdrawn' },
   { name: 'hold', on: 'held', from: ['started'], to: null, action: 'end-held' },
-  { name: 'settle', on: 'settled', from: ['review', 'completed', 'swap'], to: null, action: 'end-settled' },
+  { name: 'settle', on: 'settled', from: ['prepare', 'review', 'completed', 'swap'], to: null, action: 'end-settled' },
+  { name: 'fail', on: 'failed', from: null, to: null, action: 'hold' },
 ];
 
 const keyOf = (event: PhaseEvent): string => {

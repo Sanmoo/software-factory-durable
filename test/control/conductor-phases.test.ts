@@ -9,6 +9,7 @@ import { admitTicket, initialize, readWork, recordDependencies, type WorkRecord 
 import { admitExecution, holdExecution } from '../../src/control/durable/execution.js';
 import { createConductor, openExecution, type ConductorDependencies } from '../../src/control/durable/conductor.js';
 import { createOwnerStop } from '../../src/control/durable/owner-stop.js';
+import type { PhaseEvent } from '../../src/control/rules/execution-phases.js';
 import { ticketOf } from '../../src/control/durable/ticket-comments.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, ExecutionView } from '../../src/control/types.js';
@@ -40,7 +41,7 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   scripts: Script[] | ((guest: GuestWorkspace) => Script[]) = [],
   /** `publishInBoot`: admitted as the dispatcher admits an Execution with review rounds, to publish in its own boot. */
-  options: { reviews?: boolean; publishInBoot?: boolean } = {},
+  options: { reviews?: boolean; publishInBoot?: boolean; timeoutSeconds?: number } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-conductor-phases-'));
   const opened = await openStore(join(dir, 'control.sqlite'));
@@ -125,7 +126,7 @@ async function harness(
         ...text.request,
         ...(options.publishInBoot ? { publishInBoot: true as const } : {}),
       },
-      limits: {},
+      limits: options.timeoutSeconds ? { timeoutSeconds: options.timeoutSeconds } : {},
     });
     assert.equal(admission.kind, 'reserved');
     return { work, execution: admission.execution };
@@ -153,7 +154,7 @@ async function harness(
     const { executionId } = (await record()).execution!;
     await holdExecution(session, work_id, executionId, 'HELD_ELSEWHERE', 'Held outside this conductor.');
   };
-  return { doubles, mono, facts, observed, observation, open, conduct, record, kinds, evaluate, holdElsewhere };
+  return { doubles, access, mono, ownerStop, facts, observed, observation, open, conduct, record, kinds, evaluate, holdElsewhere };
 }
 
 /** The step a prepared Execution takes before `action`, and the event that leads to it. */
@@ -380,7 +381,7 @@ test('credentials withdrawn while they are issued: the Builder is never activate
 
 /** The Execution opened as the conductor opens it, run from its preparation through `steps` steps of its machine: the event of the next step. */
 const walk = async (opened: Awaited<ReturnType<Awaited<ReturnType<typeof harness>>['open']>>, steps: number) => {
-  let event = await opened.prepare();
+  let event: PhaseEvent | null = await opened.prepare();
   for (let done = 0; done < steps; done++) event = await opened.step(event!);
   assert.ok(event);
   return event;
@@ -708,4 +709,281 @@ test('a preserved session the Workers refuse: the conductor opens a new session 
     h.observed.map(item => item.outcome),
     ['recovery-session-refused', 'started', 'preservation-accepted', 'ended-slot-released'],
   );
+});
+
+/** A promise and the function that settles it: the moment a double reaches a step. */
+const moment = () => {
+  let reached!: () => void;
+  const promise = new Promise<void>(resolve => (reached = resolve));
+  return { promise, reached };
+};
+/** A Builder that keeps working until its activation is interrupted. */
+const working: Script = { kind: 'hang', head: main };
+
+test('a cancellation while the Builder works ends the Execution as stopped, with its boot ceased and its Slot released', async t => {
+  const h = await harness(t, [working]);
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  assert.equal(handle.interrupt('cancelled'), 'interrupted');
+  await handle.done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'stopped', 'WORK_CANCELLED', 'confirmed', false],
+  );
+  assert.equal(execution.credentialLifecycle?.reason, 'cancelled');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'cancelled-slot-released', reasons: ['WORK_CANCELLED'] });
+});
+
+test('a delivery while the Builder works ends the Execution, with its boot ceased and its Slot released', async t => {
+  const h = await harness(t, [working]);
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  assert.equal(handle.interrupt('delivered'), 'interrupted');
+  await handle.done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'failure', 'WORK_DELIVERED', 'confirmed', false],
+  );
+  assert.equal(execution.credentialLifecycle?.reason, 'delivered');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'delivered-slot-released', reasons: ['WORK_DELIVERED'] });
+});
+
+test('an environment that ends while the Builder works ends the Execution as a loss, recorded before its Slot is released', async t => {
+  const h = await harness(t, [working]);
+  const gone = moment();
+  h.doubles.sandbox.awaitEnvironmentEnd = async () => {
+    await gone.promise;
+    return { reason: 'GUEST_TERMINATED', terminatedAt: null };
+  };
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  gone.reached();
+  await handle.done;
+  const work = await h.record();
+  const execution = work.execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'failure', 'SANDBOX_ENVIRONMENT_ENDED', 'confirmed', false],
+  );
+  assert.deepEqual(
+    work.losses?.map(loss => loss.executionId),
+    [execution.executionId],
+  );
+  assert.deepEqual(h.observed.at(-1), { outcome: 'environment-ended-slot-released', reasons: ['SANDBOX_ENVIRONMENT_ENDED'] });
+});
+
+test('the timeout while the Builder works ends the Execution by timeout, with its boot ceased and its Slot released', async t => {
+  const h = await harness(t, [working], { timeoutSeconds: 600 });
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  h.mono.advance(600_000);
+  await handle.done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'timeout', 'EXECUTION_TIMEOUT', 'confirmed', false],
+  );
+  assert.equal(execution.credentialLifecycle?.reason, 'timeout');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'timeout-slot-released', reasons: ['EXECUTION_TIMEOUT'] });
+});
+
+test('an owner stop before the activation releases the Execution before its start, without consumption, once its boot ceased', async t => {
+  const h = await harness(t);
+  const start = h.doubles.sandbox.start;
+  h.doubles.sandbox.start = async input => {
+    const started = await start(input);
+    h.ownerStop.stop();
+    return started;
+  };
+  await (
+    await h.conduct()
+  ).done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['released', 'OWNER_STOPPED_BEFORE_ACTIVATION', false]);
+  assert.deepEqual(h.kinds(), ['prepare', 'start', 'start-reason', 'stop']);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'owner-stopped', reasons: ['revalidate'] });
+});
+
+test('an owner stop at the activation phase, when a request may have reached the worker, ends the Execution with an administrative stop', async t => {
+  const h = await harness(t, [working]);
+  // The launch fails once the owner stopped: the Host did not confirm the activation, so nothing proves no request reached the worker.
+  h.doubles.ports.workers.activate = async () => {
+    h.ownerStop.stop();
+    throw new Error('WORKER_LAUNCH_ABORTED');
+  };
+  await (
+    await h.conduct()
+  ).done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.code, execution.held?.code, execution.start ?? null],
+    ['ended', 'START_RECEIPT_OBSERVATION_NOT_COMPOSED', 'ADMINISTRATIVE_STOP_CESSATION_UNCONFIRMED', null],
+  );
+  assert.deepEqual(h.kinds(), ['prepare', 'start', 'start-reason', 'issue', 'revoke', 'stop']);
+  assert.deepEqual(h.observed, [
+    { outcome: 'held', reasons: ['ADMINISTRATIVE_STOP_CESSATION_UNCONFIRMED'] },
+    { outcome: 'owner-stopped', reasons: ['activate'] },
+  ]);
+});
+
+test('an owner stop while the Builder works ends the Execution with a clean administrative stop', async t => {
+  const h = await harness(t, [working]);
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  h.ownerStop.stop();
+  await handle.done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'stopped', 'ADMINISTRATIVE_STOP', 'confirmed', false],
+  );
+  assert.equal(execution.credentialLifecycle?.reason, 'owner-stopped');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'owner-stopped', reasons: ['completed'] });
+});
+
+test('an unexpected error holds the Execution under the code of its phase, a proven non-start before any activation', async t => {
+  const h = await harness(t);
+  h.doubles.sandbox.start = async () => {
+    throw new Error('SANDBOX_EXPLODED');
+  };
+  await (
+    await h.conduct()
+  ).done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['held', 'START_SANDBOX_EXPLODED', true]);
+  assert.equal(execution.held?.nextStep, 'No worker was launched; the reservation was released without consumption. Never retried automatically.');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'held', reasons: ['START_SANDBOX_EXPLODED'] });
+});
+
+test('an origin the preparation cannot read releases the Execution before its start, with nothing booted', async t => {
+  const h = await harness(t);
+  h.access.repository.findPublication = async () => {
+    throw new Error('GITHUB_DOWN');
+  };
+  await (
+    await h.conduct()
+  ).done;
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.held?.nextStep, execution.slot.held], ['released', 'ORIGIN_NOT_READ', false]);
+  assert.deepEqual(h.kinds(), ['prepare']);
+  assert.deepEqual(h.observed, [{ outcome: 'released-before-start', reasons: ['ORIGIN_NOT_READ'] }]);
+});
+
+test('end-cancelled: a cancelled Execution records its end as stopped, then releases its Slot once its boot ceased', async t => {
+  const h = await harness(t, [working]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  opened.handle.interrupt('cancelled');
+  assert.equal(await opened.step({ kind: 'interrupted', by: 'cancelled' }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'stopped', 'WORK_CANCELLED', 'confirmed', false],
+  );
+  assert.equal(opened.state.phase, 'started');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'cancelled-slot-released', reasons: ['WORK_CANCELLED'] });
+});
+
+test('end-delivered: a delivered Work ends its Execution, then releases its Slot once its boot ceased', async t => {
+  const h = await harness(t, [working]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  opened.handle.interrupt('delivered');
+  assert.equal(await opened.step({ kind: 'interrupted', by: 'delivered' }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'failure', 'WORK_DELIVERED', 'confirmed', false],
+  );
+  assert.deepEqual(h.observed.at(-1), { outcome: 'delivered-slot-released', reasons: ['WORK_DELIVERED'] });
+});
+
+test('end-environment-ended: the end of the environment records the observed end and the loss, then releases the Slot', async t => {
+  const h = await harness(t, [working]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  Object.assign(opened.state, { environmentEnd: { reason: 'GUEST_TERMINATED', terminatedAt: null }, interruption: 'environment-ended' });
+  assert.equal(await opened.step({ kind: 'interrupted', by: 'environment-ended' }), null);
+  const work = await h.record();
+  const execution = work.execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'SANDBOX_ENVIRONMENT_ENDED', 'confirmed', false],
+  );
+  assert.deepEqual(
+    work.losses?.map(loss => loss.executionId),
+    [execution.executionId],
+  );
+  assert.deepEqual(h.observed.at(-1), { outcome: 'environment-ended-slot-released', reasons: ['SANDBOX_ENVIRONMENT_ENDED'] });
+});
+
+test('end-by-timeout: the timeout records the end of the Execution, then releases its Slot once its boot ceased', async t => {
+  const h = await harness(t, [working]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  assert.equal(await opened.step({ kind: 'interrupted', by: 'timeout' }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'timeout', 'EXECUTION_TIMEOUT', 'confirmed', false],
+  );
+  assert.deepEqual(h.observed.at(-1), { outcome: 'timeout-slot-released', reasons: ['EXECUTION_TIMEOUT'] });
+});
+
+test('administrative-stop: an owner stop after the activation checks the workspace, stops the boot and records a clean administrative stop', async t => {
+  const h = await harness(t, [working]);
+  const opened = await h.open();
+  await walk(opened, 5);
+  h.ownerStop.stop();
+  assert.equal(await opened.step({ kind: 'owner-stop', activated: true }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual(
+    [execution.state, execution.end?.outcome, execution.end?.code, execution.end?.cessation, execution.slot.held],
+    ['ended', 'stopped', 'ADMINISTRATIVE_STOP', 'confirmed', false],
+  );
+  assert.deepEqual(h.kinds().slice(-3), ['gate', 'revoke', 'stop']);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'owner-stopped', reasons: ['started'] });
+});
+
+test('stop-before-activation: an owner stop before the activation releases the reservation without consumption once the boot ceased', async t => {
+  const h = await harness(t);
+  const opened = await h.open();
+  assert.deepEqual(await walk(opened, 1), { kind: 'booted' });
+  h.ownerStop.stop();
+  assert.equal(await opened.step({ kind: 'owner-stop', activated: false }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['released', 'OWNER_STOPPED_BEFORE_ACTIVATION', false]);
+  assert.deepEqual(h.kinds().slice(-1), ['stop']);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'owner-stopped', reasons: ['start'] });
+});
+
+test('hold: an unexpected failure holds the Execution under the code of its phase', async t => {
+  const h = await harness(t);
+  const opened = await h.open();
+  await walk(opened, 1);
+  assert.equal(await opened.step({ kind: 'failed', code: 'SANDBOX_EXPLODED', provenNonStart: false }), null);
+  const execution = (await h.record()).execution!;
+  assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['held', 'START_SANDBOX_EXPLODED', true]);
+  assert.equal(execution.held?.nextStep, 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).');
+  assert.deepEqual(h.observed.at(-1), { outcome: 'held', reasons: ['START_SANDBOX_EXPLODED'] });
+});
+
+test('the preparation: an origin it cannot read is a refusal before the start, which then releases the Execution', async t => {
+  const h = await harness(t);
+  h.access.repository.findPublication = async () => {
+    throw new Error('GITHUB_DOWN');
+  };
+  const opened = await h.open();
+  assert.deepEqual(await opened.prepare(), { kind: 'refused', reasons: ['ORIGIN_NOT_READ'] });
+  assert.equal((await h.record()).execution!.state, 'reserved');
+  assert.equal(await opened.step({ kind: 'refused', reasons: ['ORIGIN_NOT_READ'] }), null);
+  assert.equal((await h.record()).execution!.state, 'released');
+  assert.deepEqual(h.observed, [{ outcome: 'released-before-start', reasons: ['ORIGIN_NOT_READ'] }]);
 });
