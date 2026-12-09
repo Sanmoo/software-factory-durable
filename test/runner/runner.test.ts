@@ -534,35 +534,35 @@ test('the report says which configuration scope a change selected, and why a cha
   assert.match(await report(['scripts/tools/x.ts']), /selection widened: shared configuration changed: scripts\/tools\/x.ts/);
 });
 
-test('a change to test/tiers.json passes its lists to the change set; a test it quarantines is selected and reported as not coverage', async () => {
+test('a change to test/tiers.json passes its lists to the change set; a test it puts in full or quarantine is selected, not run, and reported as not coverage', async () => {
   const policy = fixturePolicy({
     sharedConfiguration: ['package.json', 'test/tiers.json'],
     scopedConfiguration: [{ name: 'test tiers', files: ['test/tiers.json'], checks: ['guide-pointers'], tests: 'changed-entries' }],
   });
   const tiers = (files: Record<string, unknown>) => JSON.stringify({ schemaVersion: 1, files });
-  let compared: readonly string[] = [];
-  const { steps, events } = fakeSteps({
-    loadPolicy: async () => policy,
-    loadManifest: async () => parseManifest({ schemaVersion: 1, files: { 'test/a.test.ts': { quarantine: '#1', reason: 'r' } } }, () => true),
-    changedSet: async (base, lists) => {
-      compared = lists;
-      return {
-        files: ['test/tiers.json'],
-        deleted: [],
-        base,
-        lists: { 'test/tiers.json': { base: tiers({}), work: tiers({ 'test/a.test.ts': { quarantine: '#1', reason: 'r' } }) } },
-      };
-    },
-    staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'test/a.test.ts': [] }) }],
-  });
-  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
-  assert.deepEqual(compared, ['test/tiers.json']);
-  assert.match(outcome.report, /configuration scope test tiers selected: test\/tiers.json/);
-  assert.match(outcome.report, /quarantined \(not coverage\): test\/a.test.ts/);
-  assert.deepEqual(
-    events.filter(event => event.startsWith('run ')),
-    [],
-  );
+  for (const [entry, reported] of [
+    [{ quarantine: '#1', reason: 'r' }, /quarantined \(not coverage\): test\/a.test.ts/],
+    [{ full: true, reason: 'r' }, /full only, left to the nightly: test\/a.test.ts/],
+  ] as const) {
+    let compared: readonly string[] = [];
+    const { steps, events } = fakeSteps({
+      loadPolicy: async () => policy,
+      loadManifest: async () => parseManifest({ schemaVersion: 1, files: { 'test/a.test.ts': entry } }, () => true),
+      changedSet: async (base, lists) => {
+        compared = lists;
+        return { files: ['test/tiers.json'], deleted: [], base, lists: { 'test/tiers.json': { base: tiers({}), work: tiers({ 'test/a.test.ts': entry }) } } };
+      },
+      staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'test/a.test.ts': [] }) }],
+    });
+    const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+    assert.deepEqual(compared, ['test/tiers.json']);
+    assert.match(outcome.report, /configuration scope test tiers selected: test\/tiers.json/);
+    assert.match(outcome.report, reported);
+    assert.deepEqual(
+      events.filter(event => event.startsWith('run ')),
+      [],
+    );
+  }
 });
 
 test('the report of validation by change says why each composition test was selected or not', async () => {

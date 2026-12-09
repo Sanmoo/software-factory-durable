@@ -350,9 +350,10 @@ test('any added, removed or different key of an entry selects its test, reason a
     { slow: true, requires: ['systemd-user'], reason: 'r' },
   ])
     assert.deepEqual(selected(entry), ['unit', 'affected test/other.test.ts'], JSON.stringify(entry));
-  const quarantined = tiers({ 'test/other.test.ts': { quarantine: '#1', reason: 'r' } });
-  const freed = listPlan(['test/tiers.json'], { 'test/tiers.json': { base: quarantined, work: tiers({}) } });
-  assert.deepEqual(decisions(freed)[3], ['unit', 'affected test/other.test.ts'], 'a quarantine removed');
+  for (const left of [{ quarantine: '#1' }, { full: true }]) {
+    const freed = listPlan(['test/tiers.json'], { 'test/tiers.json': { base: tiers({ 'test/other.test.ts': { ...left, reason: 'r' } }), work: tiers({}) } });
+    assert.deepEqual(decisions(freed)[3], ['unit', 'affected test/other.test.ts'], `${Object.keys(left)[0]} removed`);
+  }
 });
 
 test('removing the entry of a deleted test selects nothing but the list checks and the rest of the change', () => {
