@@ -91,16 +91,18 @@ const jiraCodes: Record<string, string> = {
 const unsuccessful = (effect: StoredJiraComment) =>
   effect.attempts.filter(attempt => attempt.outcome !== 'published' && attempt.code !== 'JIRA_CREDENTIAL_UNAVAILABLE').length;
 
+const jiraState = (effect: StoredJiraComment, code: string | null): ConversationState =>
+  effect.state === 'pending' && conflicting.has(code ?? '') ? 'conflict' : (jiraStates[effect.state] ?? (effect.state as ConversationState));
 /** A Claim's Jira comment as the Claim's publication: its state, its unsuccessful attempts, its wait, its comment and its diagnosis. */
 function jiraPublication(effect: StoredJiraComment): ConversationPublication {
   const code = effect.diagnostic?.code ?? null;
-  const state = effect.state === 'pending' && conflicting.has(code ?? '') ? 'conflict' : (jiraStates[effect.state] ?? (effect.state as ConversationState));
+  const state = jiraState(effect, code);
   return {
     effectId: effect.effectId,
     state,
     failures: unsuccessful(effect),
     comment: effect.comment ? { commentId: effect.comment.commentId, url: effect.comment.url } : null,
-    code: code === null ? null : (jiraCodes[code] ?? code),
+    code: code && (jiraCodes[code] ?? code),
     updatedAt: effect.updatedAt,
     ...(effect.notBefore ? { notBefore: effect.notBefore } : {}),
   };
