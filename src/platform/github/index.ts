@@ -90,6 +90,8 @@ const permissions = {
   // The base branch tip and the `.factory/` directory at that commit (Contents R), read by the controller host when a Work is created;
   // the directory is only listed and checked, never executed on the host.
   'environment-read': { metadata: 'read', contents: 'read' },
+  // The tip of the Factory definition's branch and its factory.yaml, read by the controller at the start (Contents R).
+  'definition-read': { metadata: 'read', contents: 'read' },
 } as const;
 /** The only two GraphQL documents the controller sends (ticket 16): the draft flag of one pull request, correlated by the effect identity.
  * Never review, approval, merge or any other mutation. */
@@ -113,6 +115,7 @@ const origins: Record<Purpose, GitHubOrigin> = {
   'association-read': 'polling',
   'dependency-read': 'polling',
   'environment-read': 'polling',
+  'definition-read': 'polling',
   'builder-start': 'agents',
   'builder-publish': 'agents',
   'repository-fetch': 'agents',
@@ -142,7 +145,8 @@ export type ReadPurpose =
   | 'checks-read'
   | 'delivery-read'
   | 'feedback-read'
-  | 'environment-read';
+  | 'environment-read'
+  | 'definition-read';
 /** Token-free metadata of each reduced read grant (principal/scope evidence; never the token). */
 export const readPermissions: Readonly<Record<ReadPurpose, Readonly<Record<string, 'read'>>>> = {
   'tracker-read': permissions['tracker-read'],
@@ -154,6 +158,7 @@ export const readPermissions: Readonly<Record<ReadPurpose, Readonly<Record<strin
   'delivery-read': permissions['delivery-read'],
   'feedback-read': permissions['feedback-read'],
   'environment-read': permissions['environment-read'],
+  'definition-read': permissions['definition-read'],
 };
 class TokenIssuanceFailure extends AccessFailure {
   constructor(

@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   createInvestigationHostProbe,
@@ -13,7 +13,13 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration, type FactoryDefinition } from './configuration-schema.js';
+import {
+  configurationDocument,
+  parseFactoryDefinition,
+  parseInstallationConfiguration,
+  type FactoryDefinition,
+  type InstallationConfiguration,
+} from './configuration-schema.js';
 
 export {
   configurationSchemaVersion,
@@ -151,10 +157,111 @@ export async function readFactoryDefinition(root: string, file = 'factory.yaml')
   return definition.valid ? definition : { valid: false as const, errors: definition.errors.map(error => ({ file, ...error })) };
 }
 
+type ConfigurationError = { code: string; path: string; file?: string; message?: string; commit?: string };
+/** The repository, branch and App installation of the Factory definition, from config.yaml's `definition` block. */
+export type DefinitionSource = NonNullable<InstallationConfiguration['definition']>;
+/** The tip of the definition branch: the commit and its factory.yaml (null when the commit has none), or why it was not read. */
+export type DefinitionTip = { kind: 'read'; commit: string; text: string | null } | { kind: 'unread'; code: string };
+export type DefinitionTipReader = (githubApp: InstallationConfiguration['githubApp'], source: DefinitionSource) => Promise<DefinitionTip>;
+/**
+ * The Factory definition a repository gives: the source, the commit of the applied copy (null without one) and, when the tip was not applied,
+ * the refused tip with its errors or the code of the failed read.
+ */
+export type DefinitionReport = DefinitionSource & {
+  commit: string | null;
+  tip?: { commit: string; errors: ConfigurationError[] } | { unread: string };
+};
+
+/** The last valid Factory definition of the repository and its commit, in the installation root, private like config.yaml. */
+export const appliedCopyFile = 'factory.applied.json';
+type AppliedCopy = { repository: string; branch: string; commit: string; text: string; tip?: { commit: string; errors: ConfigurationError[] } };
+
+/** The applied copy of `source`; undefined when absent, unreadable or copied from another repository or branch. */
+async function readAppliedCopy(root: string, source: DefinitionSource): Promise<AppliedCopy | undefined> {
+  try {
+    const path = join(root, appliedCopyFile);
+    if (!(await lstat(path)).isFile()) return undefined;
+    const copy = JSON.parse(await readFile(path, 'utf8')) as AppliedCopy;
+    const ours = copy.repository.toLowerCase() === source.repository.toLowerCase() && copy.branch === source.branch;
+    return ours && typeof copy.commit === 'string' && typeof copy.text === 'string' ? copy : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** Replaces the applied copy at once: a crash leaves the previous copy or the new one, never a part of it. */
+async function writeAppliedCopy(root: string, copy: AppliedCopy) {
+  const path = join(root, appliedCopyFile);
+  const temporary = `${path}.${process.pid}.tmp`;
+  await rm(temporary, { force: true });
+  await writeFile(temporary, JSON.stringify(copy), { mode: 0o600, flag: 'wx' });
+  await rename(temporary, path);
+}
+/** A factory.yaml text through the one validator; absent or not plain YAML is unreadable. */
+async function validateDefinitionText(root: string, text: string | null) {
+  let document: unknown;
+  try {
+    if (text === null) throw new Error('absent');
+    document = configurationDocument(text);
+  } catch {
+    return { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] as ConfigurationError[] };
+  }
+  return validateFactoryDefinition(root, document);
+}
+
+/** Why a repository gives no Factory definition when the installation holds no applied copy. */
+function withoutCopy(source: DefinitionSource, tip: DefinitionTip | undefined, refused: AppliedCopy['tip']): ConfigurationError[] {
+  if (refused) return refused.errors.map(error => ({ ...error, commit: refused.commit }));
+  const branch = `${source.repository}@${source.branch}`;
+  if (tip?.kind === 'unread')
+    return [{ code: 'FACTORY_DEFINITION_BRANCH_UNREAD', path: 'definition', message: `${branch} was not read (${tip.code}) and there is no applied copy.` }];
+  return [{ code: 'FACTORY_DEFINITION_NOT_APPLIED', path: 'definition', message: `No copy of ${branch} is applied yet; factory run reads the branch.` }];
+}
+
+/**
+ * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
+ * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
+ */
+async function repositoryDefinition(root: string, installation: InstallationConfiguration, source: DefinitionSource, readTip?: DefinitionTipReader) {
+  const copy = await readAppliedCopy(root, source);
+  const tip = readTip ? await readTip(installation.githubApp, source) : undefined;
+  let refused: AppliedCopy['tip'];
+  if (tip?.kind === 'read') {
+    const validated = await validateDefinitionText(root, tip.text);
+    if (validated.valid) {
+      await writeAppliedCopy(root, { repository: source.repository, branch: source.branch, commit: tip.commit, text: tip.text! });
+      return { definition: validated, report: { ...source, commit: tip.commit } };
+    }
+    refused = { commit: tip.commit, errors: validated.errors.map(error => ({ file: 'factory.yaml', ...error })) };
+    if (copy) await writeAppliedCopy(root, { ...copy, tip: refused });
+  }
+  const tipReport = tip?.kind === 'unread' ? { tip: { unread: tip.code } } : (refused ?? copy?.tip) ? { tip: refused ?? copy!.tip! } : {};
+  if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...tipReport } };
+  const applied = await validateDefinitionText(root, copy.text);
+  return {
+    definition: applied.valid ? applied : { valid: false as const, errors: applied.errors.map(error => ({ file: appliedCopyFile, ...error })) },
+    report: { ...source, commit: copy.commit, ...tipReport },
+  };
+}
+
+/** The Factory definition the installation runs: its repository's when config.yaml names one, otherwise its own factory.yaml. */
+async function factoryDefinitionOf(
+  root: string,
+  input: unknown,
+  installation: ReturnType<typeof parseInstallationConfiguration>,
+  readTip?: DefinitionTipReader,
+): Promise<{ definition: Awaited<ReturnType<typeof readFactoryDefinition>>; report?: DefinitionReport }> {
+  const source = installation.valid ? installation.effective.definition : undefined;
+  if (installation.valid && source) return repositoryDefinition(root, installation.effective, source, readTip);
+  // An invalid config.yaml naming a repository: which definition it means is unknown, and its own errors say why.
+  if (!installation.valid && isRecord(input) && input['definition'] !== undefined) return { definition: { valid: false, errors: [] } };
+  return { definition: await readFactoryDefinition(root) };
+}
+
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
- * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests. */
+ * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests.
+ * `definitionTip`: how the controller reads the tip of the definition branch at the start; without it, the applied copy alone. */
 export async function readConfiguration(
   root: string,
   {
@@ -162,7 +269,14 @@ export async function readConfiguration(
     hostTool,
     daytonaService,
     triageHost,
-  }: { lambdaService?: LambdaServiceFactory; hostTool?: HostToolProbe; daytonaService?: DaytonaServiceFactory; triageHost?: InvestigationHostProbe } = {},
+    definitionTip,
+  }: {
+    lambdaService?: LambdaServiceFactory;
+    hostTool?: HostToolProbe;
+    daytonaService?: DaytonaServiceFactory;
+    triageHost?: InvestigationHostProbe;
+    definitionTip?: DefinitionTipReader;
+  } = {},
 ) {
   const composeSandbox = (adapter: SandboxAdapter) =>
     createSandbox({
@@ -183,12 +297,18 @@ export async function readConfiguration(
   }
   const input = read.document;
   const parsed = parseInstallationConfiguration(input);
-  const definition = await readFactoryDefinition(root);
+  const { definition, report } = await factoryDefinitionOf(root, input, parsed, definitionTip);
+  const reported = report ? { definition: report } : {};
   const selection = selectSandboxAdapters(input);
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   if (!parsed.valid || !definition.valid || selection.status !== 'selected' || errors.length > 0) {
     const definitionErrors = definition.valid ? [] : definition.errors;
-    return { checks, versions, configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors] } };
+    return {
+      checks,
+      versions,
+      ...reported,
+      configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors] },
+    };
   }
   const effective = { ...parsed.effective, ...definition.effective };
   // A `triage` block only turns on where the Host can run the Investigation Environment; the diagnostic says what is missing.
@@ -196,6 +316,7 @@ export async function readConfiguration(
   return {
     checks: [...checks, ...triageDiagnostics(triage)],
     versions,
+    ...reported,
     configuration: {
       valid: true as const,
       effective: {
