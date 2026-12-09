@@ -8,6 +8,7 @@ import type { AdapterExecutionPorts, AccessView, Control, ListView, ShowView, Co
 import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/admission.js';
 import { baseHeadOf } from '../../src/control/durable/repair.js';
+import { repeatedImpediment } from '../../src/control/rules/repair.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
@@ -926,6 +927,188 @@ test('a Stacked Work that already contains its Base head is not repaired', async
   });
   await joined(h, [2]);
   assert.equal(await correctionOf(h, (await h.byNumber())[2]!.work_id), null);
+});
+
+/** The observed pull request `number` of the doubled GitHub. */
+const observedOf = (remote: Remote, number: number) => remote.pullRequests![number] as Extract<PullRequestObservation, { kind: 'observed' }>;
+const conflicting = (remote: Remote, number: number, mergeable = false) => {
+  const pull = observedOf(remote, number);
+  pull.pullRequest = { ...pull.pullRequest, mergeable };
+};
+/** The required check `ci` of pull request `number` failed at its head. */
+const failing = (remote: Remote, number: number) => {
+  const pull = observedOf(remote, number);
+  const classic = {
+    state: 'complete' as const,
+    value: { kind: 'required' as const, strict: false, enforcement: 'everyone', checks: [{ context: 'ci', integrationId: null }], settings: null },
+  };
+  pull.classic = classic;
+  pull.final = { ...pull.final, classic };
+  pull.checkRuns = {
+    state: 'complete',
+    value: [
+      {
+        ...{ id: 31, name: 'ci', headSha: pull.pullRequest.headSha, status: 'completed', conclusion: 'failure', appId: 15368, appSlug: 'github-actions' },
+        ...{ checkSuiteId: 701, startedAt: '2026-11-15T10:00:00Z', completedAt: null, url: 'https://github.com/acme/project/runs/31' },
+      },
+    ],
+  };
+};
+/** #2 stacked over #1, its pull request #8 containing #1's head (`contains`) and conflicting on GitHub with the trunk. */
+async function trunkConflictPair(t: { after(fn: () => Promise<void>): void }, options: { merges?: boolean; configured?: { correctionLimit?: number } } = {}) {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    ...(options.configured ? { configured: options.configured } : {}),
+    execution: remote => {
+      shared = remote;
+      if (options.merges) remote.ownMerges = { mergedAt: {} };
+      remote.graph = { [divergedHead]: ['d'.repeat(40)] };
+      conflicting(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2]);
+  return { h, ids, remote: shared! };
+}
+
+test('a Stacked Work whose pull request conflicts only with the trunk (it contains its Base head) gets no Repair and shows STACK_TRUNK_CONFLICT', async t => {
+  const { h, ids } = await trunkConflictPair(t, { configured: { correctionLimit: 1 } });
+  const work = await showOf(h, ids[2]!);
+  assert.equal(work.correction, null, 'no Repair against the Base');
+  assert.equal(work.budget?.corrections.consumed ?? 0, 0, 'no correction spent');
+  assert.deepEqual(work.impediments, [], 'not an Impediment');
+  assert.equal(work.stack?.trunkConflict?.code, 'STACK_TRUNK_CONFLICT');
+  assert.match(work.stack?.trunkConflict?.nextStep ?? '', /after the Base .* is merged/);
+  assert.deepEqual([work.stack?.trunkConflict?.baseHead, work.stack?.trunkConflict?.head], ['d'.repeat(40), divergedHead]);
+});
+
+test('a stacked pull request conflicting whose ancestry with the Base could not be read gets the conflict Repair of today', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    execution: remote => {
+      shared = remote;
+      remote.graph = { [divergedHead]: ['d'.repeat(40)] };
+      remote.comparisons = { [`${'d'.repeat(40)}...${divergedHead}`]: 'unknown' };
+      conflicting(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2]);
+  assert.ok(shared);
+  const work = await showOf(h, ids[2]!);
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => [item.code, item.subject]),
+    [['MERGE_CONFLICT', 'factory/1-a']],
+  );
+  assert.equal(work.stack?.trunkConflict ?? null, null);
+});
+
+test('a Stacked Work in STACK_TRUNK_CONFLICT still gets the Repair of a failed required check, without the conflict', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    execution: remote => {
+      shared = remote;
+      remote.graph = { [divergedHead]: ['d'.repeat(40)] };
+      conflicting(remote, 8);
+      failing(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2]);
+  assert.ok(shared);
+  const work = await showOf(h, ids[2]!);
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => item.code),
+    ['REQUIRED_CHECK_FAILED'],
+  );
+  assert.equal(work.stack?.trunkConflict?.code, 'STACK_TRUNK_CONFLICT');
+});
+
+test('STACK_TRUNK_CONFLICT ends when the pull request stops conflicting', async t => {
+  const { h, ids, remote } = await trunkConflictPair(t);
+  assert.equal((await showOf(h, ids[2]!)).stack?.trunkConflict?.code, 'STACK_TRUNK_CONFLICT');
+  conflicting(remote, 8, true);
+  // An unchanged stable head is fully re-read only every tenth cycle.
+  await until(h, works => !works[2]!.stack?.trunkConflict, 'the state ends', 12);
+  assert.equal((await showOf(h, ids[2]!)).correction, null);
+});
+
+test("STACK_TRUNK_CONFLICT ends when the Base's head changes to one the Work does not contain: the conflict is repaired as before", async t => {
+  const { h, ids, remote } = await trunkConflictPair(t);
+  await rebasedTo(h, remote, ids[1]!, 7, '6'.repeat(40));
+  await until(h, works => !works[2]!.stack?.trunkConflict, 'the state ends');
+  assert.deepEqual(
+    (await correctionOf(h, ids[2]!))?.reasons?.map(item => [item.code, item.subject]),
+    [['MERGE_CONFLICT', 'factory/1-a']],
+  );
+});
+
+test('STACK_TRUNK_CONFLICT ends when the Base is Delivered', async t => {
+  const { h, ids, remote } = await trunkConflictPair(t, { merges: true });
+  assert.equal((await showOf(h, ids[2]!)).stack?.trunkConflict?.code, 'STACK_TRUNK_CONFLICT');
+  assert.deepEqual(mergePullRequest(remote, 7, 'merge-async'), { status: 200 });
+  await until(h, works => works[1]!.result === 'delivered', 'the Base is Delivered');
+  await until(h, works => !works[2]!.stack?.trunkConflict, 'the state ends');
+  assert.equal((await h.byNumber())[2]!.result, 'open');
+});
+
+test('a Stacked Work already stopped in REPAIR_EVENT_ALREADY_TREATED by a conflict only with the trunk is reclassified, with no migration', async t => {
+  const { h, ids } = await trunkConflictPair(t);
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    const work = (await tx.doc(works, ids[2]!, null)).work!;
+    const reason = {
+      ...{ code: 'MERGE_CONFLICT' as const, subject: 'factory/1-a', headSha: divergedHead, baseTip: work.checks!.latest.pullRequest.baseTip },
+      ...{ observedAt: work.checks!.latest.at, evidence: ['mergeable:false'] },
+    };
+    const at = work.checks!.latest.at;
+    work.corrections = [
+      {
+        correctionId: 'c-old',
+        sequence: 1,
+        openedAt: at,
+        closedAt: at,
+        charged: true,
+        outcome: 'published',
+        reasons: [reason],
+        head: divergedHead,
+        basisExecutionId: null,
+      },
+    ];
+    work.impediments = [repeatedImpediment([reason], ['c-old'], at)];
+    if (work.stack) work.stack.trunkConflict = null;
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  await until(h, works => works[2]!.stack?.trunkConflict?.code === 'STACK_TRUNK_CONFLICT', 'reclassified');
+  const work = await showOf(h, ids[2]!);
+  assert.deepEqual([work.impediments, work.correction], [[], null]);
+});
+
+test('a Base that itself conflicts with the trunk gets its own conflict Repair; the Work above, containing it, waits in STACK_TRUNK_CONFLICT', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    execution: remote => {
+      shared = remote;
+      remote.graph = { [divergedHead]: ['d'.repeat(40)] };
+      conflicting(remote, 7);
+      conflicting(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2]);
+  assert.ok(shared);
+  assert.deepEqual(
+    (await correctionOf(h, ids[1]!))?.reasons?.map(item => [item.code, item.subject]),
+    [['MERGE_CONFLICT', 'main']],
+  );
+  const above = await showOf(h, ids[2]!);
+  assert.deepEqual([above.correction, above.stack?.trunkConflict?.code], [null, 'STACK_TRUNK_CONFLICT']);
 });
 
 test('in a stack of three, only the Work right above the changed Base is rebased: the one above it waits for it to be ready again', async t => {

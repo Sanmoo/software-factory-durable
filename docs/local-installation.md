@@ -820,6 +820,17 @@ com "Stack needs to be rebased" e não sinaliza isso no PR), a fábrica compara 
 conteúdo) e abre um Reparo que atualiza a branch sobre o head da Base, por rebase, qualquer que seja `repairUpdate` (por merge quando a branch tem um commit humano). Esse Reparo
 não gasta o orçamento de correções. Commits da Base enquanto ela não está Pronta não disparam nada; numa pilha alta o
 rebase sobe um nível de cada vez.
+Numa stack nativa, o GitHub calcula o conflito do PR de cima contra o tronco: quando o tronco anda, o PR do Trabalho
+empilhado fica `CONFLICTING` mesmo que a branch dele já contenha o head da Base. Se o PR conflita e o head dele contém o
+head atual da Base aberta (a mesma leitura `compare`, feita também com a Base fora de Pronta), o conflito é só com o
+tronco: a fábrica não abre Reparo `MERGE_CONFLICT` contra a Base, não gasta correção e espera o merge da Base. O `show`
+(`stack.trunkConflict`) e o Painel mostram o estado `STACK_TRUNK_CONFLICT`, com a explicação de que a fábrica resolve o
+conflito depois do merge da Base. Não é um Bloqueio: um Reparo de check ou de review continua admitido, sem o conflito.
+Um Trabalho que tinha parado em `REPAIR_EVENT_ALREADY_TREATED` por esse conflito é reclassificado na avaliação seguinte.
+O estado some quando o PR deixa de conflitar, quando o head da Base muda ou quando a Base é entregue. Sem a leitura da
+ancestralidade, ou com a Base num head que o Trabalho não contém, o conflito segue para o Reparo `MERGE_CONFLICT` de
+sempre. Se a própria Base conflita com o tronco, ela recebe o seu `MERGE_CONFLICT`, e o Trabalho de cima segue pelo
+rebase sobre o novo head dela, acima.
 Cards do Jira seguem as mesmas regras: um Card ligado por "is blocked by" e fora de Done é Dependência, e conta como
 Trabalho da fábrica quando tem um Trabalho dela no mesmo repositório de destino. Um Card cujas Dependências pendentes são
 todas assim, com a Base Pronta, é admitido já empilhado; nos demais casos ele espera, sem Trabalho, como antes. O Painel nomeia a Base pela chave

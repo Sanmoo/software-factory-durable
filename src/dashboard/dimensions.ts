@@ -28,10 +28,18 @@ function waiting(work: ListWorkSummary, phase: Phase): string | null {
 /** The Base the Work started over, by its label. */
 const startedOver = (work: ListWorkSummary) => work.dependencies.latest?.stackedOn?.label ?? null;
 
+const trunkConflict = (code: string, base: string | null): Dimension => ({
+  name: 'Dependência',
+  value: `empilhado sobre ${base ?? 'a Base'} · ${code}`,
+  neutral: false,
+  note: 'O PR conflita só com o tronco: a fábrica resolve o conflito depois do merge da Base.',
+});
+
 function dependency(work: ListWorkSummary): Dimension {
   const conclusion = work.dependencies.latest?.conclusion;
   // The Base registered on the stack (the Work right below, maybe not the Dependency), else the one it started over.
   const base = work.stack?.ticket ?? startedOver(work);
+  if (work.stack?.trunkConflict) return trunkConflict(work.stack.trunkConflict.code, base);
   if (conclusion === 'pending' && base) return { name: 'Dependência', value: `empilhado sobre ${base}`, neutral: false, note: null };
   return { name: 'Dependência', value: conclusion ?? 'não avaliada', neutral: conclusion !== 'pending' && conclusion !== 'inconclusive', note: null };
 }

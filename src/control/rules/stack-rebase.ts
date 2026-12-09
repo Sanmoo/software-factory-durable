@@ -1,8 +1,9 @@
-import type { RepairReason, StackAncestry } from '../types.js';
+import type { RepairReason, StackAncestry, StackTrunkConflict } from '../types.js';
 
 // Pure rules of the rebase of a Stacked Work when its Base changes: the Base ready for human review at a head that is not an ancestor of
 // the Stacked Work's head. GitHub does not say it in the pull request nor in the stack, so the Factory compares the two heads itself. A
-// Base that is not ready (a Repair still under way) triggers nothing. No I/O, clock or randomness.
+// Base that is not ready (a Repair still under way) triggers nothing. A pull request that conflicts while it contains its Base's head
+// conflicts only with the trunk (`STACK_TRUNK_CONFLICT`): it waits for the Base's merge. No I/O, clock or randomness.
 
 /**
  * What the Factory knows of the Base: its work_id, whether its head is settled (nothing of its own under way) and also ready for human
@@ -44,6 +45,45 @@ function linkedHead(work: StackedWork): string | null {
   const publication = work.publication;
   const head = publication?.state === 'published' ? publication.pullRequest?.headSha : null;
   return head && publication!.linkedHeads?.includes(head) ? head : null;
+}
+
+type ConflictCheck = { latest: { conflict: string; pullRequest: { headSha: string | null } } } | null;
+type ConflictingWork = StackedWork & { checks?: ConflictCheck };
+/** The two heads of a Work whose pull request conflicts at a head the Factory linked, over its open Base; null otherwise. */
+function conflictHeads(work: ConflictingWork, base: BaseHead | null): { baseHead: string; head: string } | null {
+  const head = linkedHead(work);
+  const latest = work.checks?.latest;
+  if (!base || !head || !onBase(work, base) || latest?.conflict !== 'conflict' || latest.pullRequest.headSha !== head) return null;
+  return { baseHead: base.head, head };
+}
+
+/**
+ * The two heads to compare for a trunk conflict, whatever the Base's readiness (a Base under its own Repair still has the head the Work may
+ * contain); null when the pull request does not conflict over its Base or the heads are the same.
+ */
+export function trunkConflictQuery(work: ConflictingWork, base: BaseHead | null): { baseHead: string; head: string } | null {
+  const query = conflictHeads(work, base);
+  return query && query.head !== query.baseHead ? query : null;
+}
+
+/**
+ * `STACK_TRUNK_CONFLICT` when the Work's pull request conflicts at a head that contains its open Base's current head (the same head, or the
+ * recorded comparison of the two): GitHub computes that conflict against the trunk, so the Work waits for the Base's merge. Null otherwise,
+ * and while the comparison is not recorded (the conflict is then repaired as before). `previous` keeps its `since` at the same two heads.
+ */
+export function stackTrunkConflict(work: ConflictingWork, base: BaseHead | null, now: string, previous?: StackTrunkConflict | null): StackTrunkConflict | null {
+  const query = conflictHeads(work, base);
+  const ancestry = work.stack?.ancestry;
+  if (!query || (query.head !== query.baseHead && !(ancestry?.contained && ancestryAnswers(ancestry, query)))) return null;
+  const since = previous?.baseHead === query.baseHead && previous.head === query.head ? previous.since : now;
+  return {
+    code: 'STACK_TRUNK_CONFLICT',
+    ...query,
+    since,
+    nextStep:
+      `The pull request conflicts only with the trunk: it already contains the head of its Base, and GitHub computes the conflict of a ` +
+      `stacked pull request against the trunk. The Factory resolves it after the Base ${base!.branch} is merged; nothing to do meanwhile.`,
+  };
 }
 
 /** Whether the recorded comparison answers the query (same two heads). */

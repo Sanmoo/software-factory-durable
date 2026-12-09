@@ -885,7 +885,9 @@ function listSummary(work: WorkView): ListWorkSummary {
         : null,
     },
     ...(readiness ? { readiness: { internal: readiness.internal, flag: { observed: readiness.flag.observed } } } : {}),
-    ...(stack ? { stack: stack.ticket === undefined ? {} : { ticket: stack.ticket } } : {}),
+    ...(stack
+      ? { stack: { ...(stack.ticket === undefined ? {} : { ticket: stack.ticket }), ...(stack.trunkConflict ? { trunkConflict: stack.trunkConflict } : {}) } }
+      : {}),
     ...(bootDeferral ? { bootDeferral: { code: bootDeferral.code } } : {}),
     ...(work.unpublishedClaim ? { unpublishedClaim: work.unpublishedClaim } : {}),
     omitted: { nextStep: `factory show ${work.work_id}, factory history ${work.work_id}` },

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { retargetedJoin, stackRebaseQuery, stackRebaseReason, type BaseHead } from '../../src/control/rules/stack-rebase.js';
+import {
+  retargetedJoin,
+  stackRebaseQuery,
+  stackRebaseReason,
+  stackTrunkConflict,
+  trunkConflictQuery,
+  type BaseHead,
+} from '../../src/control/rules/stack-rebase.js';
 import type { StackAncestry } from '../../src/control/types.js';
 import {
   correctionNextStep,
@@ -78,6 +85,42 @@ test('a Base not ready (its Repair under way), another Base, the same head or a 
     ['no linked head recorded', { ...stacked(notContained), publication: { state: 'published', base: 'factory/1-a', pullRequest: { headSha: head } } }, base()],
   ];
   for (const [label, work, below] of cases) assert.deepEqual(stackRebaseReason(work, below), { kind: 'none' }, label);
+});
+
+const conflicting = (ancestry: StackAncestry | null, checked = head, conflict = 'conflict') => ({
+  ...stacked(ancestry),
+  checks: { latest: { conflict, pullRequest: { headSha: checked } } },
+});
+const contained = { ...notContained, contained: true };
+
+test('a conflicting pull request that contains its open Base head is a trunk conflict, whatever the Base readiness; its since stays at the same heads', () => {
+  const later = '2026-12-05T10:00:00.000Z';
+  const found = stackTrunkConflict(conflicting(contained), base({ ready: false, settled: false }), at);
+  assert.deepEqual(found && [found.code, found.baseHead, found.head, found.since], ['STACK_TRUNK_CONFLICT', baseHead, head, at]);
+  assert.match(found!.nextStep, /after the Base factory\/1-a is merged/);
+  assert.equal(stackTrunkConflict(conflicting(contained), base(), later, found)?.since, at, 'still the same heads');
+  assert.equal(stackTrunkConflict(conflicting({ ...contained, baseHead: head }), base({ head }), later, found)?.since, later, 'another Base head');
+  assert.equal(stackTrunkConflict(conflicting(null), base({ head }), at)?.code, 'STACK_TRUNK_CONFLICT', 'the Base head itself, no comparison needed');
+});
+
+test('no trunk conflict without a recorded contained comparison of the current heads, nor without a conflict at the linked head', () => {
+  const cases: [string, Parameters<typeof stackTrunkConflict>[0], BaseHead | null][] = [
+    ['not read', conflicting(null), base()],
+    ['not contained', conflicting(notContained), base()],
+    ['an older Base head', conflicting({ ...contained, baseHead: '9'.repeat(40) }), base()],
+    ['no conflict', conflicting(contained, head, 'none'), base()],
+    ['conflict at another head', conflicting(contained, '9'.repeat(40)), base()],
+    ['no checks', stacked(contained), base()],
+    ['Base Delivered or closed', conflicting(contained), null],
+    ['another Work below', conflicting(contained), base({ work_id: 'w-other' })],
+  ];
+  for (const [label, work, below] of cases) assert.equal(stackTrunkConflict(work, below, at), null, label);
+});
+
+test('the heads of a conflicting stacked pull request are compared whatever the Base readiness, never when they are the same', () => {
+  assert.deepEqual(trunkConflictQuery(conflicting(null), base({ ready: false, settled: false })), { baseHead, head });
+  assert.equal(trunkConflictQuery(conflicting(null), base({ head })), null);
+  assert.equal(trunkConflictQuery(conflicting(null, head, 'unknown'), base()), null);
 });
 
 test("retargeted to the stack's top, not joined yet, the Work is rebased onto the top's settled head, ready for human review or not", () => {

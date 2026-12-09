@@ -220,6 +220,12 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
   const above = { ...stacked, work: { ...stacked.work, stack: { base: 'w-sibling', ticket: '#5', basePullRequest: 12, stack: 1, at: 'now' } } };
   const linearized = await rendered('/works/w-1', { show: above });
   assert.match(linearized.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #5<\/b>/, 'the Work right below on the stack, not the Dependency');
+  const trunkConflict = { code: 'STACK_TRUNK_CONFLICT' as const, baseHead: 'b', head: 'h', since: 'now', nextStep: 'Wait.' };
+  const conflicting = await rendered('/works/w-1', { show: { ...above, work: { ...above.work, stack: { ...above.work.stack, trunkConflict } } } });
+  assert.match(
+    conflicting.text,
+    /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #5 · STACK_TRUNK_CONFLICT<\/b> <small>O PR conflita só com o tronco: a fábrica resolve o conflito depois do merge da Base\.<\/small>/,
+  );
   const card = structuredClone(stacked);
   Object.assign(card.work.dependencies.latest.stackedOn, { label: 'PAG-6' });
   const jira = await rendered('/works/w-1', { show: card });
