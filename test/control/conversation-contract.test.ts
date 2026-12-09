@@ -124,6 +124,13 @@ test('GitHub: each kind of comment is sent and read under its own marker, and a 
   assert.equal((await adapter.send(pull, { ...report, kind: 'notice' })).kind, 'failed', 'only a report goes to a pull request target');
 });
 
+test("GitHub: only GitHub's rate limit is a wait the tracker asked for; a refused transport is a failure the factory's wait counts", async () => {
+  const remote: Remote = { issues: [remoteIssue(3)], pulls: {}, claimOutcomes: ['transport-failed', 'rate-limited'] };
+  const adapter = githubConversation(githubDoubles(remote).tracker);
+  assert.deepEqual(await adapter.send(ticket(3), claim), { kind: 'failed', code: 'GITHUB_TRANSPORT_UNAVAILABLE' });
+  assert.deepEqual(await adapter.send(ticket(3), claim), { kind: 'failed', code: 'GITHUB_RATE_LIMITED', waitSeconds: 120 });
+});
+
 contract('Jira', () => {
   const pag = card('81017', 'PAG-42');
   const remote: JiraRemote = { cards: [pag] };
