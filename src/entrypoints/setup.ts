@@ -11,14 +11,9 @@ import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, sa
 export { resolvePiSdk } from '../workers/index.js';
 
 const directories = ['releases', 'credentials', 'data', 'environments', 'run'];
-const initialConfiguration = `# Complete explicit models and GitHub App references before operation.
-# No repositories or Ticket sources are authorized by setup. Never put secret values in this file.
-schemaVersion: 4
-models:
-  builder: { provider: null, model: null }
-  standards: { provider: null, model: null }
-  spec: { provider: null, model: null }
-  triager: { provider: null, model: null }
+const initialConfiguration = `# The Installation configuration: complete the GitHub App and the Sandbox adapter before operation.
+# The Factory definition (models, repositories, Ticket sources) is in factory.yaml. Never put secret values in this file.
+schemaVersion: 5
 githubApp:
   appId: null
   privateKeyFile: credentials/github-app.pem
@@ -28,18 +23,28 @@ sandboxes:
     schemaVersion: 1
     awsProfile: null
     installation: null
+`;
+const initialDefinition = `# The Factory definition: complete explicit models before operation.
+# No repositories or Ticket sources are authorized by setup. Never put secret values in this file.
+schemaVersion: 1
+models:
+  builder: { provider: null, model: null }
+  standards: { provider: null, model: null }
+  spec: { provider: null, model: null }
+  triager: { provider: null, model: null }
 repositories: []
 ticketSources: []
 `;
+const files = { 'config.yaml': initialConfiguration, 'factory.yaml': initialDefinition };
 
 export async function setup(root: string): Promise<{ root: string; created: string[] }> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const canonicalRoot = await realpath(root);
   // Preflight every known path before creating children; never follow/repair unknown content.
-  for (const name of [...directories, 'config.yaml']) {
+  for (const name of [...directories, ...Object.keys(files)]) {
     try {
       const info = await lstat(join(canonicalRoot, name));
-      if (info.isSymbolicLink() || (name === 'config.yaml' ? !info.isFile() : !info.isDirectory())) {
+      if (info.isSymbolicLink() || (name in files ? !info.isFile() : !info.isDirectory())) {
         throw new Error(`Unsafe installation path: ${name}`);
       }
     } catch (error) {
@@ -57,11 +62,13 @@ export async function setup(root: string): Promise<{ root: string; created: stri
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error(`Unsafe installation path: ${name}`);
     }
   }
-  try {
-    await writeFile(join(canonicalRoot, 'config.yaml'), initialConfiguration, { flag: 'wx', mode: 0o600 });
-    created.push('config.yaml');
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+  for (const [name, text] of Object.entries(files)) {
+    try {
+      await writeFile(join(canonicalRoot, name), text, { flag: 'wx', mode: 0o600 });
+      created.push(name);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+    }
   }
   return { root: canonicalRoot, created };
 }

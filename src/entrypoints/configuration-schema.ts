@@ -11,7 +11,8 @@ import {
   workerThinkingLevels,
 } from '../contracts/index.js';
 
-// The config.yaml schema, apart from reading the file and validating the Sandbox block, so it is decided without I/O.
+// The schemas of config.yaml (the Installation configuration) and factory.yaml (the Factory definition), apart from reading the files,
+// validating the Sandbox block and checking the cited credential files, so they are decided without I/O.
 
 // The grammar of Node's net.isIP (lib/internal/net.js), so the schema decides an IP literal without loading node:net.
 const v4Seg = '(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])';
@@ -140,7 +141,13 @@ const dependencyRepository = z.strictObject({
  * The one config.yaml schema version this release reads, declared in the release manifest (metadata.formats.configuration) and
  * compared by `upgrade rollback`.
  */
-export const configurationSchemaVersion = 4;
+export const configurationSchemaVersion = 5;
+/** The one factory.yaml schema version this release reads. */
+export const factoryDefinitionSchemaVersion = 1;
+/** The top-level blocks of the Factory definition (factory.yaml), besides its schemaVersion. */
+export const factoryDefinitionBlocks = ['models', 'repositories', 'dependencyRepositories', 'ticketSources', 'mcpServers', 'mcpProfiles', 'triager'] as const;
+/** The top-level blocks of the Installation configuration (config.yaml), besides its schemaVersion. */
+const installationBlocks = ['githubApp', 'sandboxes', 'dashboard', 'pollingSeconds', 'retentionDays'] as const;
 const exclusive = (value: { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] }) =>
   !value.dependencyRepositories.some(dependency =>
     value.repositories.some(executable => executable.repository.toLowerCase() === dependency.repository.toLowerCase()),
@@ -281,10 +288,9 @@ const triager = z.strictObject({
   /** The active MCP Profiles, for every Triage of the installation. */
   mcpProfiles: z.array(identifier).default([]).refine(unique, 'Each MCP Profile is activated once'),
 });
-const schema = z
+const installationSchema = z
   .strictObject({
     schemaVersion: z.literal(configurationSchemaVersion),
-    models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel }),
     githubApp: z.strictObject({
       appId: positive,
       privateKeyFile: credentialFile,
@@ -294,14 +300,20 @@ const schema = z
     sandboxes: z.unknown().optional(),
     sandbox: z.unknown().optional(),
     concurrency: z.unknown().optional(),
+    pollingSeconds: positive.default(60),
+    retentionDays: positive.default(30),
+    dashboard: dashboardSchema,
+  })
+  .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
+const definitionSchema = z
+  .strictObject({
+    schemaVersion: z.literal(factoryDefinitionSchemaVersion),
+    models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel }),
     repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
     dependencyRepositories: z
       .array(dependencyRepository)
       .default([])
       .refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
-    pollingSeconds: positive.default(60),
-    retentionDays: positive.default(30),
-    dashboard: dashboardSchema,
     ticketSources: z.array(z.discriminatedUnion('tracker', [githubSource, jiraSource])),
     mcpServers: z.array(mcpServer).default([]).refine(byId, 'Each MCP server id is registered once'),
     mcpProfiles: z.array(mcpProfile).default([]).refine(byId, 'Each MCP Profile id is registered once'),
@@ -347,7 +359,7 @@ const schema = z
     activated(value.triager.mcpProfiles, ['triager', 'mcpProfiles']);
     value.repositories.forEach((repository, index) => activated(repository.mcpProfiles, ['repositories', index, 'mcpProfiles']));
   })
-  .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
+  .transform(({ schemaVersion: _schemaVersion, ...definition }) => definition);
 export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;
 export type McpServerConfiguration = z.infer<typeof mcpServer>;
@@ -357,27 +369,57 @@ export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
 const fieldOf = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' && key in input ? (input as Record<string, unknown>)[key] : undefined;
 
-/** Why a document is refused: any schema version but the one read is refused as such, in place of the document's other schema issues. */
-function configurationErrors(input: unknown, error: z.ZodError) {
-  const version = fieldOf(input, 'schemaVersion');
-  // Version 3 differs only by `operators`; dropping it silently would leave the operator believing only those accounts command.
+const factoryDefinitionMove = `Move ${factoryDefinitionBlocks.slice(0, -1).join(', ')} and ${factoryDefinitionBlocks.at(-1)} to factory.yaml, with schemaVersion: ${factoryDefinitionSchemaVersion}, and declare schemaVersion: ${configurationSchemaVersion} in config.yaml.`;
+/** Why config.yaml's version is refused, or nothing when it is the one read: version 3 and 4 say what to move, any other is refused as such. */
+function installationVersionErrors(version: unknown) {
+  const code = 'CONFIGURATION_SCHEMA_VERSION_NOT_5';
+  // Version 3 differs from 4 by `operators`; dropping it silently would leave the operator believing only those accounts command.
   if (version === 3)
     return [
       {
-        code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4',
+        code,
         path: 'schemaVersion',
-        message:
-          'Remove operators and declare schemaVersion: 4. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
+        message: `Remove operators. ${factoryDefinitionMove} On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).`,
       },
     ];
-  if (version !== configurationSchemaVersion) return [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4', path: 'schemaVersion' }];
-  return error.issues.map(issue => ({
+  if (version === 4) return [{ code, path: 'schemaVersion', message: factoryDefinitionMove }];
+  return version === configurationSchemaVersion ? [] : [{ code, path: 'schemaVersion' }];
+}
+const definitionVersionErrors = (version: unknown) =>
+  version === factoryDefinitionSchemaVersion ? [] : [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1', path: 'schemaVersion' }];
+
+/** The issues of a document, each by its code and dotted path, never with the offending value. */
+const schemaErrors = (error: z.ZodError) =>
+  error.issues.map(issue => ({
     code:
       issue.code === 'custom' && typeof issue.params?.['code'] === 'string'
         ? (issue.params['code'] as string)
         : (aboveMaximum(issue) ?? 'CONFIGURATION_INVALID'),
     path: issue.path.join('.'),
   }));
+
+type ConfigurationError = { code: string; path: string; message?: string };
+type Parsed<T> = { valid: true; effective: T } | { valid: false; errors: ConfigurationError[] };
+/**
+ * One file against its schema: a wrong schema version is refused as such, in place of the other issues; a block of the other file is
+ * refused at its key, naming the file it belongs in, and the rest is still validated.
+ */
+function parseFile<T>(
+  schema: z.ZodType<T>,
+  input: unknown,
+  versionErrors: (version: unknown) => ConfigurationError[],
+  foreign: { blocks: readonly string[]; file: string },
+): Parsed<T> {
+  const version = versionErrors(fieldOf(input, 'schemaVersion'));
+  if (version.length) return { valid: false, errors: version };
+  const misplaced = foreign.blocks.filter(key => fieldOf(input, key) !== undefined);
+  const own = misplaced.length ? Object.fromEntries(Object.entries(input as object).filter(([key]) => !misplaced.includes(key))) : input;
+  const parsed = schema.safeParse(own);
+  const errors = [
+    ...misplaced.map(key => ({ code: 'CONFIGURATION_BLOCK_MISPLACED', path: key, message: `${key} belongs in ${foreign.file}.` })),
+    ...(parsed.success ? [] : schemaErrors(parsed.error)),
+  ];
+  return parsed.success && errors.length === 0 ? { valid: true, effective: parsed.data } : { valid: false, errors };
 }
 
 /** The refusal of a budget adjustment above its maximum, by the budget the value belongs to. */
@@ -385,15 +427,18 @@ const aboveMaximumCodes: Record<string, string> = { builderBudget: 'BUILDER_BUDG
 const aboveMaximum = (issue: z.core.$ZodIssue) =>
   issue.code === 'too_big' ? issue.path.map(key => aboveMaximumCodes[String(key)]).find(code => code !== undefined) : undefined;
 
-/** config.yaml's text as a document. Throws on anything but plain YAML: a syntax error or warning, a duplicate key, an alias. */
+/** The text of config.yaml or factory.yaml as a document. Throws on anything but plain YAML: a syntax error or warning, a duplicate key, an alias. */
 export function configurationDocument(text: string): unknown {
   const document = parseDocument(text, { uniqueKeys: true });
   if (document.errors.length || document.warnings.length) throw new Error('Invalid YAML');
   return document.toJS({ maxAliasCount: 0 });
 }
 
-/** The document against the schema: the effective settings, with the `sandboxes` list still unvalidated, or every error, never both. */
-export function parseConfiguration(input: unknown) {
-  const parsed = schema.safeParse(input);
-  return parsed.success ? { valid: true as const, effective: parsed.data } : { valid: false as const, errors: configurationErrors(input, parsed.error) };
-}
+/** config.yaml against its schema: the Installation configuration, with the `sandboxes` list still unvalidated, or every error, never both. */
+export const parseInstallationConfiguration = (input: unknown) =>
+  parseFile(installationSchema, input, installationVersionErrors, { blocks: factoryDefinitionBlocks, file: 'factory.yaml' });
+/** factory.yaml against its schema, without its schemaVersion: the Factory definition, or every error, never both. */
+export const parseFactoryDefinition = (input: unknown) =>
+  parseFile(definitionSchema, input, definitionVersionErrors, { blocks: installationBlocks, file: 'config.yaml' });
+export type InstallationConfiguration = z.infer<typeof installationSchema>;
+export type FactoryDefinition = z.infer<typeof definitionSchema>;

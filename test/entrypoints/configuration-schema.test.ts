@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { configurationDocument, parseConfiguration } from '../../src/entrypoints/configuration-schema.js';
+import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
+import { migrated } from './configuration.fixture.js';
 
-// The config.yaml schema decided on the text alone: reading the file, the Sandbox block and the exit code are in configuration.test.ts.
+// The config.yaml and factory.yaml schemas decided on the text alone: reading the files, the Sandbox block, the cited credential files and
+// the exit code are in configuration.test.ts. The cases are written as one schema 4 document, migrated into the two files.
 const configuration = `schemaVersion: 4
 models:
   builder: {provider: example, model: builder-model}
@@ -21,13 +23,25 @@ repositories:
     workflows: false
 `;
 
-const parse = (yaml: string) => parseConfiguration(configurationDocument(yaml));
+function parse(yaml: string) {
+  const { installation, definition } = migrated(yaml);
+  const files = [parseInstallationConfiguration(configurationDocument(installation)), parseFactoryDefinition(configurationDocument(definition))] as const;
+  if (files[0].valid && files[1].valid) return { valid: true as const, effective: { ...files[0].effective, ...files[1].effective } };
+  return { valid: false as const, errors: files.flatMap(file => (file.valid ? [] : file.errors)) };
+}
 function effectiveOf(yaml: string) {
   const result = parse(yaml);
   assert.equal(result.valid, true, JSON.stringify(result));
   if (!result.valid) throw new Error('unreachable');
   return result.effective;
 }
+function refusal(result: ReturnType<typeof parseInstallationConfiguration> | ReturnType<typeof parseFactoryDefinition>) {
+  assert.equal(result.valid, false);
+  if (result.valid) throw new Error('unreachable');
+  return result.errors;
+}
+const errorsOfInstallation = (yaml: string) => refusal(parseInstallationConfiguration(configurationDocument(yaml)));
+const errorsOfDefinition = (yaml: string) => refusal(parseFactoryDefinition(configurationDocument(yaml)));
 function errorsOf(yaml: string) {
   const result = parse(yaml);
   assert.equal(result.valid, false);
@@ -96,22 +110,27 @@ test('an invalid document is refused as a whole, with no secret in what is repor
   }
 });
 
-test('any schema version but 4 is refused as such, in place of the other issues', () => {
-  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 4', 'schemaVersion: 5') + 'pollingSeconds: 0\n'), [
-    { code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4', path: 'schemaVersion' },
-  ]);
+test('any config.yaml schema version but 5 is refused as such, in place of the other issues', () => {
+  for (const version of [5.5, '"5"', 6])
+    assert.deepEqual(errorsOfInstallation(`schemaVersion: ${version}\npollingSeconds: 0\n`), [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5', path: 'schemaVersion' }]);
+  assert.deepEqual(errorsOfInstallation('pollingSeconds: 0\n'), [{ code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5', path: 'schemaVersion' }]);
 });
 
-test('a version 3 document is refused with the instruction to remove operators and declare version 4; version 4 has no operators', () => {
-  assert.deepEqual(errorsOf(configuration.replace('schemaVersion: 4', 'schemaVersion: 3\noperators: [operator-one]')), [
+test('a version 3 config.yaml is refused with the instruction to remove operators, move the Factory definition blocks and declare version 5', () => {
+  assert.deepEqual(errorsOfInstallation(configuration.replace('schemaVersion: 4', 'schemaVersion: 3\noperators: [operator-one]')), [
     {
-      code: 'CONFIGURATION_SCHEMA_VERSION_NOT_4',
+      code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5',
       path: 'schemaVersion',
       message:
-        'Remove operators and declare schemaVersion: 4. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
+        'Remove operators. Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles and triager to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
     },
   ]);
   assert.deepEqual(errorsOf(configuration + 'operators: [operator-one]\n'), [{ code: 'CONFIGURATION_INVALID', path: '' }]);
+});
+
+test('any factory.yaml schema version but 1 is refused as such, in place of the other issues', () => {
+  for (const yaml of ['schemaVersion: 2\nmodels: {}\n', 'models: {}\n', 'schemaVersion: 5\ntriager: {capacity: 0}\n'])
+    assert.deepEqual(errorsOfDefinition(yaml), [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1', path: 'schemaVersion' }], yaml);
 });
 
 test('a document that is not plain YAML is unreadable, and the refusal never carries the offending text', () => {
@@ -461,16 +480,6 @@ test('a profile of an unknown server, an unknown active profile, stdio and legac
   assert.equal(valid(`${mcp}  - {id: tudo, server: interno, tools: all}\n`), false, 'profile ids are unique');
   assert.equal(valid('mcpServers:\n  - {id: s, url: https://a.example/x}\n  - {id: s, url: https://b.example/x}\n'), false, 'server ids are unique');
   assert.equal(valid('mcpServers:\n  - {id: s, url: https://a.example/x}\nmcpProfiles:\n  - {id: p, server: s, tools: []}\n'), false, 'no empty selection');
-});
-
-test('schema 1, schema 2 and an unknown or absent schemaVersion are refused as such: this release reads only schema 4', () => {
-  const older = {
-    1: `schemaVersion: 1\n${triageBase}models:\n${roles}`,
-    2: `schemaVersion: 2\n${triageBase}models:\n${roles}ticketSources:\n  - {tracker: github, repository: equipe/payments-api, discover: true}\n`,
-  };
-  const unknown = v4().replace('schemaVersion: 4', 'schemaVersion: 5');
-  for (const yaml of [older[1], older[2], unknown, v4().replace('schemaVersion: 4\n', ''), `${older[1]}unknownSection: true\n`])
-    assert.deepEqual(refusedPaths(yaml), ['CONFIGURATION_SCHEMA_VERSION_NOT_4:schemaVersion'], yaml);
 });
 
 const claudeCodeBuilder = '{provider: anthropic, model: claude-any-id, harness: claude-code, credentialFile: credentials/claude-code.json}';

@@ -202,4 +202,10 @@ Dono da composição de produção, dos comandos `factory` e do empacotamento da
 Artefato verificável a partir do qual a Factory é instalada e roda, sobre o Node do host.
 
 **Installation** (Instalação):
-Uma Factory instalada num host a partir de uma Release. Reúne, sob um diretório raiz, a Release selecionada, a configuração, as credenciais e os dados.
+Uma Factory instalada num host a partir de uma Release. Reúne, sob um diretório raiz, a Release selecionada, a Installation configuration, a Factory definition, as credenciais e os dados.
+
+**Installation configuration** (Configuração da Instalação):
+O que depende do host, das contas e do custo de uma Installation: o GitHub App, os Sandbox adapters com os seus Slots, o Painel, o intervalo de polling e a retenção. Vive no `config.yaml` da Installation.
+
+**Factory definition** (Definição da fábrica):
+O comportamento da fábrica: os modelos de cada papel, os repositórios atendidos e os só de dependência, as Ticket sources, os MCP servers e os MCP Profiles, e o Triager. Vive num `factory.yaml` e cita credenciais só pelo caminho, sob `credentials/` da Installation.

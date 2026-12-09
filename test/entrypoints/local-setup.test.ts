@@ -14,19 +14,22 @@ test('setup is repeatable, starts with no repositories, and preserves existing p
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(
       (JSON.parse(first.stdout) as { created: string[] }).created.sort(),
-      ['config.yaml', 'credentials', 'data', 'environments', 'releases', 'run'].sort(),
+      ['config.yaml', 'credentials', 'data', 'environments', 'factory.yaml', 'releases', 'run'].sort(),
     );
-    assert.match(await readFile(join(root, 'config.yaml'), 'utf8'), /repositories: \[\]/);
+    assert.match(await readFile(join(root, 'factory.yaml'), 'utf8'), /repositories: \[\]/);
+    assert.equal((await stat(join(root, 'factory.yaml'))).mode & 0o777, 0o600);
     for (const name of ['credentials', 'data', 'run']) {
       assert.equal((await stat(join(root, name))).mode & 0o777, 0o700);
     }
     await writeFile(join(root, 'config.yaml'), '# existing configuration\n');
+    await writeFile(join(root, 'factory.yaml'), '# existing definition\n');
     await writeFile(join(root, 'credentials', 'key.pem'), 'synthetic-existing-key');
     await mkdir(join(root, 'data', 'unknown'), { mode: 0o755 });
     const second = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
     assert.equal(second.status, 0, second.stderr);
     assert.deepEqual(JSON.parse(second.stdout).created, []);
     assert.equal(await readFile(join(root, 'config.yaml'), 'utf8'), '# existing configuration\n');
+    assert.equal(await readFile(join(root, 'factory.yaml'), 'utf8'), '# existing definition\n');
     assert.equal(await readFile(join(root, 'credentials', 'key.pem'), 'utf8'), 'synthetic-existing-key');
     assert.equal((await stat(join(root, 'data', 'unknown'))).mode & 0o777, 0o755);
     assert.deepEqual(await readdir(join(root, 'environments')), []);
