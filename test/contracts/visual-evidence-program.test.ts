@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { visualEvidenceCommand, visualEvidenceRef } from '../../src/contracts/index.js';
+import { factoryCommitIdentity, visualEvidenceCommand, visualEvidenceRef } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 // The Visual evidence program, with the LOCAL python3 and git: a temporary clone stands for the guest's checkout, a bare repository for the
@@ -39,13 +39,13 @@ async function guest(t: TestContext) {
   git(checkout, 'commit', '--quiet', '-m', 'work');
   const head = git(checkout, 'rev-parse', 'HEAD');
   const ref = visualEvidenceRef(workId, head)!;
-  const run = () => {
+  const run = (env: NodeJS.ProcessEnv = environment) => {
     const command = visualEvidenceCommand({ checkout, remote: origin, ref, directory, python: 'python3' });
-    const result = spawnSync('/bin/bash', ['-c', command], { encoding: 'utf8', env: environment, timeout: remainingMs() });
+    const result = spawnSync('/bin/bash', ['-c', command], { encoding: 'utf8', env, timeout: remainingMs() });
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout) as { commit: string | null; ref: string; accepted: { file: string; kind: string }[]; refused: unknown[] };
   };
-  return { origin, checkout, directory, head, ref, git, run };
+  return { root, origin, checkout, directory, head, ref, git, run };
 }
 
 test('the evidence program commits exactly the files of the directory as an orphan commit, pushes it to the hidden ref and reports the SHA', async t => {
@@ -67,6 +67,17 @@ test('the evidence program commits exactly the files of the directory as an orph
   assert.equal(world.git(world.origin, 'cat-file', '-s', `${report.commit}:screen.png`), String(png.length));
   assert.equal(world.git(world.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads'), '', 'no branch was created');
   assert.equal(world.git(world.checkout, 'rev-parse', 'HEAD'), world.head, 'the checkout is untouched');
+});
+
+test('the evidence commit carries the fixed Factory identity, with no Git identity configured in the guest', async t => {
+  const world = await guest(t);
+  await mkdir(world.directory);
+  await writeFile(join(world.directory, 'screen.png'), png);
+  const home = join(world.root, 'home');
+  await mkdir(home);
+  const report = world.run({ HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH ?? '' });
+  const identity = `${factoryCommitIdentity.name} <${factoryCommitIdentity.email}>`;
+  assert.equal(world.git(world.origin, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', report.commit!), `${identity}|${identity}`);
 });
 
 test('without files in the evidence directory (or without the directory) the program pushes nothing and reports no commit', async t => {
