@@ -2,7 +2,7 @@
 // policy's base), plus the working tree and untracked files. On the base branch itself (or detached at its tip), the
 // change is what landed with the tip commit; any other branch compares against its merge base. Any part that cannot be established is reported as a widening reason, never read as "no change".
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Change } from './selection.ts';
 
@@ -20,7 +20,8 @@ export function gitIn(root: string): Git {
 
 const names = (output: string) => output.split('\0').filter(Boolean);
 
-export function changedSet(root: string, base: string, git: Git = gitIn(root)): Change & { base: string; compared?: string } {
+/** `lists`: the test lists whose text at the base a changed-entries scope compares (comparedLists); one it cannot read there widens. */
+export function changedSet(root: string, base: string, git: Git = gitIn(root), lists: readonly string[] = []): Change & { base: string; compared?: string } {
   const head = git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'])?.trim();
   if (!head) return { widened: 'HEAD does not resolve to a commit', base };
   const tip = git(['rev-parse', '--verify', '-q', `${base}^{commit}`])?.trim();
@@ -39,5 +40,12 @@ export function changedSet(root: string, base: string, git: Git = gitIn(root)): 
   const untracked = git(['ls-files', '--others', '--exclude-standard', '-z']);
   if (committed === undefined || working === undefined || untracked === undefined) return { widened: 'the changed files cannot be listed', base };
   const files = [...new Set([...names(committed), ...names(working), ...names(untracked)])].sort();
-  return { files, deleted: files.filter(file => !existsSync(join(root, file))), base, compared };
+  const deleted = files.filter(file => !existsSync(join(root, file)));
+  const texts: Record<string, { base: string; work?: string }> = {};
+  for (const list of lists.filter(file => files.includes(file))) {
+    const text = git(['show', `${compared}:${list}`]);
+    if (text === undefined) return { widened: `the base ${list} cannot be read at ${compared.slice(0, 12)}`, base };
+    texts[list] = deleted.includes(list) ? { base: text } : { base: text, work: readFileSync(join(root, list), 'utf8') };
+  }
+  return { files, deleted, ...(Object.keys(texts).length ? { lists: texts } : {}), base, compared };
 }

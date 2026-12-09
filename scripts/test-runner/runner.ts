@@ -17,6 +17,7 @@ import { estimatedSeconds, judgeCanonicalChanges, judgeTestFileCost, type Tolera
 import type { MachineLock } from './lock.ts';
 import {
   changedScope,
+  comparedLists,
   gateOf,
   matchesAny,
   planValidation,
@@ -73,7 +74,8 @@ export interface Steps {
     part?: 'all' | readonly string[],
     changed?: Readonly<Record<string, readonly string[]>>,
   ): Promise<StepResult[]>;
-  changedSet(base: string): Promise<Change & { base: string; compared?: string }>;
+  /** `lists`: the test lists whose base a changed-entries scope compares (comparedLists). */
+  changedSet(base: string, lists: readonly string[]): Promise<Change & { base: string; compared?: string }>;
   loadIntegral(): Promise<IntegralRecord | undefined>;
   saveIntegral(record: IntegralRecord): Promise<void>;
   headCommit(): Promise<string>;
@@ -259,7 +261,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';
     };
     try {
-      const change = mode === 'change' ? await steps.changedSet(policy.base) : { files: [], deleted: [] };
+      const change = mode === 'change' ? await steps.changedSet(policy.base, comparedLists(policy)) : { files: [], deleted: [] };
       const documentationOnly = mode === 'change' && isDocumentation(policy, change);
       // A documentation-only plan needs no graph, so it is known before the static stage and narrows it to the checks it runs.
       const documentationChecks = documentationOnly

@@ -40,7 +40,8 @@ export interface ConfigurationScope {
   name: string;
   files: string[];
   checks: string[];
-  tests: string[];
+  /** Globs of the tests it selects, or `changed-entries`: the tests whose entries in its one test list differ from the base's. */
+  tests: string[] | 'changed-entries';
 }
 /** The test level of a file: unit when test/levels.json declares it, integration otherwise. */
 export type Level = 'unit' | 'integration';
@@ -60,7 +61,15 @@ export interface Policy {
   raw: unknown;
 }
 /** Files changed relative to the base, or why the change set cannot be established. */
-export type Change = { files: string[]; deleted: string[]; widened?: undefined } | { widened: string; files?: undefined; deleted?: undefined };
+export type Change =
+  | {
+      files: string[];
+      deleted: string[];
+      /** Each changed test list a changed-entries scope compares: its text at the base and in the change (none when deleted). */
+      lists?: Record<string, { base: string; work?: string }>;
+      widened?: undefined;
+    }
+  | { widened: string; files?: undefined; deleted?: undefined; lists?: undefined };
 /** Module → the modules it imports; `unresolved` holds modules with an import the graph cannot place. */
 export interface Graph {
   edges: ReadonlyMap<string, readonly string[]>;
@@ -211,11 +220,14 @@ export function parsePolicy(value: unknown, text: string): Policy {
       !strings(raw.files) ||
       !(raw.files as string[]).length ||
       !strings(raw.checks) ||
-      !strings(raw.tests)
+      !(strings(raw.tests) || raw.tests === 'changed-entries')
     ) {
       problems.push('every configuration scope needs a name, its files, and the checks and tests it selects');
       continue;
     }
+    const files = raw.files as string[];
+    if (raw.tests === 'changed-entries' && (files.length !== 1 || !(files[0]! in testLists)))
+      problems.push(`scopedConfiguration ${raw.name}: changed-entries needs exactly one test list in files (${Object.keys(testLists).join(', ')})`);
     for (const id of raw.checks as string[]) {
       const check = rawChecks.find(item => item.id === id);
       if (check === undefined) problems.push(`scopedConfiguration ${raw.name}: unknown check "${id}"`);
@@ -235,6 +247,34 @@ export function parsePolicy(value: unknown, text: string): Policy {
   if (problems.length) throw new Error(`POLICY_INVALID: scripts/test-runner/policy.json\n  ${problems.join('\n  ')}`);
   const version = `${String(value.version)}+sha256:${createHash('sha256').update(text).digest('hex').slice(0, 12)}`;
   return { ...(value as unknown as Policy), policyVersion: version, raw: value };
+}
+
+/** The entries of each test list by test path, as comparable text; undefined when the text is not a list of that shape. */
+const testLists: Record<string, (value: unknown) => Map<string, string> | undefined> = {
+  'test/tiers.json': value =>
+    isRecord(value) && isRecord(value.files) ? new Map(Object.entries(value.files).map(([file, entry]) => [file, JSON.stringify(entry)])) : undefined,
+  'test/levels.json': value => (isRecord(value) && strings(value.unit) ? new Map((value.unit as string[]).map(file => [file, 'unit'])) : undefined),
+};
+
+/** The test lists whose base the change set reads: the files of the changed-entries scopes. */
+export const comparedLists = (policy: Policy) => (policy.scopedConfiguration ?? []).flatMap(scope => (scope.tests === 'changed-entries' ? scope.files : []));
+
+function entries(list: string, text: string | undefined): Map<string, string> | undefined {
+  if (text === undefined) return new Map();
+  try {
+    return testLists[list]?.(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The tests whose entries in `list` were added, removed or changed; undefined when either side cannot be read. */
+function changedEntries(list: string, change: Change): string[] | undefined {
+  const texts = change.lists?.[list];
+  const base = texts && entries(list, texts.base),
+    work = texts && entries(list, texts.work);
+  if (!base || !work) return undefined;
+  return [...new Set([...base.keys(), ...work.keys()])].filter(file => base.get(file) !== work.get(file));
 }
 
 /** A policy glob (`**`, `*`) as an anchored regular expression. */
@@ -501,6 +541,8 @@ export function wideningReason(change: Change, policy: Policy, graph: Graph | un
   if (change.widened !== undefined) return `impact unknown: ${change.widened}`;
   const shared = change.files.filter(file => widensAll(file, policy));
   if (shared.length) return `shared configuration changed: ${shared.join(', ')}`;
+  const uncompared = change.files.filter(file => scopeOf(file, policy)?.tests === 'changed-entries' && changedEntries(file, change) === undefined);
+  if (uncompared.length) return `impact unknown: ${uncompared.join(', ')} cannot be compared with the base`;
   const placeable = change.files.filter(
     file => !matchesAny(file, policy.documentation) && !matchesAny(file, policy.scenarios ?? []) && !isScoped(file, policy),
   );
@@ -572,8 +614,10 @@ export function planValidation(
         })
       : [];
   const scopedChecks = new Set(configuration.flatMap(item => item.scope.checks));
+  const selects = ({ scope, files }: (typeof configuration)[number], test: string) =>
+    scope.tests === 'changed-entries' ? files.some(list => changedEntries(list, change)!.includes(test)) : matchesAny(test, scope.tests);
   // The tests a configuration scope selects run under the tests check of their level; they are input to no other check.
-  const declaredTests = allTests.filter(test => configuration.some(item => matchesAny(test, item.scope.tests)));
+  const declaredTests = allTests.filter(test => configuration.some(item => selects(item, test)));
   let affected: string[] | undefined, reached: string[] | undefined, composition: CompositionDecision[] | undefined;
   // Composition tests a change reaches only outside src/entrypoints/: left to integral validation, whose failure still blocks it.
   let deferred: string[] = [];

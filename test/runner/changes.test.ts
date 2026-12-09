@@ -177,3 +177,23 @@ test('a process result keeps each stream apart from the combined output', async 
   const exit = await execute(process.execPath, ['-e', script], '.', process.env, new AbortController().signal);
   assert.deepEqual([exit.code, exit.stdout, exit.stderr, exit.output.length], [0, '{}', 'warning', 9]);
 });
+
+test('the change set carries each changed test list as it is at the base and in the change; one missing at the base widens, naming it', t => {
+  const repo = repository();
+  t.after(repo.cleanup);
+  mkdirSync(join(repo.dir, 'test'));
+  repo.write('test/tiers.json', 'base tiers');
+  repo.write('test/levels.json', 'levels');
+  repo.commit('base');
+  repo.git('switch', '-q', '-c', 'change');
+  repo.write('test/tiers.json', 'committed tiers');
+  repo.commit('committed change');
+  repo.write('test/tiers.json', 'work tiers');
+  const lists = ['test/tiers.json', 'test/levels.json', 'test/other.json'];
+  assert.deepEqual(changedSet(repo.dir, 'main', undefined, lists).lists, { 'test/tiers.json': { base: 'base tiers', work: 'work tiers' } });
+  rmSync(join(repo.dir, 'test/tiers.json'));
+  assert.deepEqual(changedSet(repo.dir, 'main', undefined, lists).lists, { 'test/tiers.json': { base: 'base tiers' } });
+  repo.write('test/other.json', 'new');
+  assert.match(changedSet(repo.dir, 'main', undefined, lists).widened ?? '', /^the base test\/other\.json cannot be read at [0-9a-f]{12}$/);
+  assert.equal(changedSet(repo.dir, 'main').widened, undefined, 'without lists to compare, nothing is read');
+});
