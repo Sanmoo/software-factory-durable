@@ -4,6 +4,7 @@ import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
 import {
   askedQuestions,
   claimMove,
+  claimedWork,
   currentFormat,
   inspectStorage,
   migrationPath,
@@ -71,9 +72,7 @@ async function workNeighbours(storagePath: string, path: readonly { id: string }
     : undefined;
   const stored = await storedDocuments(storagePath, 'factory.work');
   const jira = path.some(step => step.id === conversationMigration) ? await storedSingleton(storagePath, 'factory.jira-comment') : null;
-  const claimed = new Set(
-    stored.flatMap(({ version, value }) => (version <= 4 && (value.work as JsonObject | null)?.claim ? [(value.work as JsonObject).work_id as string] : [])),
-  );
+  const claimed = new Set(stored.flatMap(({ version, value }) => claimedWork('factory.work', version, value) ?? []));
   const { claimComments, moved } = claimMove(jira, claimed);
   return { stored, asked, claimComments, moved, jiraComments: jira };
 }
@@ -88,6 +87,22 @@ async function worksConvertedWithNeighbours(storagePath: string, path: readonly 
     return JSON.stringify(current) === JSON.stringify(currentWork(version, value)) ? [] : [[key, current.work as JsonObject] as const];
   });
   return { works: new Map(converted), moved, jiraComments: jira };
+}
+type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
+/**
+ * 8→9: the Claims' Jira comments leave the Jira comment document for their Claims, and its short references for the installation; a storage
+ * without that document is never given one.
+ */
+async function moveJiraComments(
+  tx: Tx,
+  current: { references?: Record<string, number> },
+  neighbours: { moved: ReadonlySet<string>; jiraComments: JsonObject | null },
+) {
+  if (!neighbours.moved.size && !neighbours.jiraComments?.sequences) return;
+  const comments = await tx.doc(jiraComments);
+  for (const effectId of neighbours.moved) delete comments.effects[effectId];
+  current.references = { ...(comments.sequences ?? {}), ...(current.references ?? {}) };
+  delete comments.sequences;
 }
 /**
  * The supported path from `format` to the current one. Format 5 knows the adapter of every held Slot and an older one names none, so a
@@ -147,13 +162,7 @@ export async function migrateStorage(
           const document = await tx.doc(works, key, null);
           if (neighbours.works.has(key)) document.work = neighbours.works.get(key) as unknown as typeof document.work;
         }
-        // 8→9: the Claims' Jira comments left for their Claims, and the short references for the installation (never created when absent).
-        if (neighbours.moved.size || neighbours.jiraComments?.sequences) {
-          const comments = await tx.doc(jiraComments);
-          for (const effectId of neighbours.moved) delete comments.effects[effectId];
-          current.references = { ...(comments.sequences ?? {}), ...(current.references ?? {}) };
-          delete comments.sequences;
-        }
+        await moveJiraComments(tx, current, neighbours);
         for (const key of asked) await tx.doc(questions, key, null);
         if (rewritesRefusals(before, path)) await tx.doc(admissionRefusals);
         const at = new Date().toISOString();

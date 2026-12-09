@@ -250,6 +250,31 @@ export function claimMove(jiraComments: JsonObject | null, claimed: ReadonlySet<
   const moved = movedClaimComments(effects, claimed);
   return { claimComments: workId => moved.get(workId), moved: new Set([...moved.values()].map(effect => effect.effectId)) };
 }
+/** The Works stored before the seam that hold a Claim: the ones a Claim's Jira comment may move onto. */
+export const claimedWork = (kind: string, version: number, value: JsonObject): string | null => {
+  const work = kind === 'factory.work' && version <= 4 ? (value.work as JsonObject | null) : null;
+  return work?.claim ? (work.work_id as string) : null;
+};
+/**
+ * What the digest reads across the documents of a storage, seen one by one: the Claims' Jira comments that move onto their Works, and the
+ * short references, counted by the installation or, before format 9, by the Jira comment document (one counter, wherever it is stored).
+ */
+function acrossDocuments() {
+  const references: JsonObject = {};
+  let jiraComments: JsonObject | null = null;
+  const claimed = new Set<string>();
+  return {
+    see(kind: string, version: number, value: JsonObject) {
+      if (kind === 'factory.installation') Object.assign(references, value.references ?? {});
+      if (kind === 'factory.jira-comment') jiraComments = value;
+      if (kind === 'factory.jira-comment') Object.assign(references, value.sequences ?? {});
+      const work = claimedWork(kind, version, value);
+      if (work) claimed.add(work);
+    },
+    claimMove: () => claimMove(jiraComments, claimed),
+    referencesLine: () => `references:${canonical(references)}\n`,
+  };
+}
 /**
  * A preserved document as the digest reads it; a Work and a Question in their current record (the migrations that rewrite them keep it), a
  * Work converted with the documents stored next to it, and the Jira comment document without what moved out of it.
@@ -351,10 +376,7 @@ export async function examine(
   // In scan order, read once every Question is known: a Work's line reads its divergence Question.
   const lines: ((neighbours: Neighbours) => string)[] = [];
   const storedQuestions: JsonObject[] = [];
-  // The installation's short references, and before format 9 the Jira comment document's: one counter, wherever it is stored.
-  const references: JsonObject = {};
-  let jiraComments: JsonObject | null = null;
-  const claimed = new Set<string>();
+  const across = acrossDocuments();
   let cursor: Cursor | undefined;
   do {
     const page = await storage.scanDocuments({ scope: { kind: 'session' }, at: 'current' }, 200, cursor, BACKGROUND_CONTEXT);
@@ -389,14 +411,8 @@ export async function examine(
           preservedCanonical: preservedCanonical(value),
         };
         lines.push(() => `installation:${canonical(preservedInstallation(value))}\n`);
-        Object.assign(references, value.references ?? {});
       } else lines.push(neighbours => preservedLine(record.kind, record.key, stored.version, value, neighbours));
-      if (record.kind === 'factory.jira-comment') {
-        jiraComments = value;
-        Object.assign(references, value.sequences ?? {});
-      }
-      if (record.kind === 'factory.work' && stored.version <= 4 && (value.work as JsonObject | null)?.claim)
-        claimed.add((value.work as JsonObject).work_id as string);
+      across.see(record.kind, stored.version, value);
       if (record.kind === 'factory.work' && value.work) {
         counts.works++;
         workFacts.push(value.work as SettlementFacts);
@@ -409,9 +425,9 @@ export async function examine(
     }
     cursor = page.next;
   } while (cursor !== undefined);
-  const neighbours = { asked: askedQuestions(storedQuestions), ...claimMove(jiraComments, claimed) };
+  const neighbours = { asked: askedQuestions(storedQuestions), ...across.claimMove() };
   for (const line of lines) digest.update(line(neighbours));
-  digest.update(`references:${canonical(references)}\n`);
+  digest.update(across.referencesLine());
   Object.assign(counts, questionCounts(storedQuestions));
   const decided = decideFormat(installationVersion, Object.fromEntries(Object.entries(documents).map(([kind, entry]) => [kind, entry.versions])), table);
   const detected = decided.format;
