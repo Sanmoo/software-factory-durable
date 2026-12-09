@@ -34,9 +34,10 @@ export const jiraTicketAccess =
     /** The Card's rule over a fresh read by ID, against the label of its origin source (site + project recorded at admission) in force. */
     async confirmAuthorization(work, configuration) {
       const observation = await tracker.readTicket(ticket).catch(() => failed('POLLING_QUERY_FAILED'));
-      if (observation.kind !== 'observed') return { kind: 'unknown', code: observation.code };
+      if (observation.kind !== 'observed') return { kind: 'unknown', code: observation.code, reasons: [observation.code] };
       const facts = jiraAuthorizationFacts({ source: jiraSourceOf(configuration, { ticket, authorization: work.authorization }), observation });
       const presentation = observation.ticket;
-      return facts.kind === 'authorized' ? { ...facts, observedAt: observation.observedAt, presentation } : { ...facts, presentation };
+      if (facts.kind === 'authorized') return { ...facts, observedAt: observation.observedAt, presentation };
+      return { ...facts, reasons: facts.kind === 'withdrawn' ? facts.codes : [facts.code], presentation };
     },
   });

@@ -195,7 +195,7 @@ export function createDispatcher(deps: {
     const confirmed = await deps.ticketAccess(work.ticket).confirmAuthorization(work, deps.access);
     if (confirmed.presentation) await recordTicketPresentation(session, work.work_id, confirmed.presentation, 'controller-dispatch').catch(() => 'unchanged');
     if (confirmed.kind === 'authorized') return { ok: true, observedAt: confirmed.observedAt };
-    return { ok: false, reasons: confirmed.kind === 'withdrawn' ? confirmed.codes : [confirmed.code] };
+    return { ok: false, reasons: confirmed.reasons };
   }
   async function freshEvaluation(work: WorkRecord) {
     const attemptId = randomUUID();

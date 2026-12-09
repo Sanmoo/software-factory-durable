@@ -16,13 +16,12 @@ export type AdmittedWork = Pick<WorkRecord, 'repository' | 'authorization'>;
 export type AuthorizationConfiguration = Pick<AccessDependencies, 'repositories' | 'sources'>;
 /**
  * Whether the Ticket is still Ready for agent, under its tracker's rule: `withdrawn` only from a complete read, `unknown` concludes nothing.
+ * `reasons`: every code the read produced (what the dispatch records), of which `codes`/`code` are what withdraws or holds the conclusion.
  * `presentation`: the Ticket as its tracker names it now (a Card's key and URL), when the read names it.
  */
 export type AuthorizationConfirmation = (
-  { kind: 'authorized'; observedAt: string } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string }
-) & {
-  presentation?: JiraTicketRef;
-};
+  { kind: 'authorized'; observedAt: string } | (({ kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string }) & { reasons: string[] })
+) & { presentation?: JiraTicketRef };
 
 /** The reads of one admitted Ticket. A read that is not complete is `unavailable` (an incomplete Dependency observation), never empty. */
 export type TicketAccess = {
@@ -61,6 +60,6 @@ export function unavailableTicketAccess(ticket: JiraTicketRef): TicketAccess {
     readComments: async () => unavailable,
     readDependencies: async () =>
       unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.'),
-    confirmAuthorization: async () => ({ kind: 'unknown', code: unavailable.code }),
+    confirmAuthorization: async () => ({ kind: 'unknown', code: unavailable.code, reasons: [unavailable.code] }),
   };
 }

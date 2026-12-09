@@ -40,9 +40,12 @@ export const githubTicketAccess =
       const repository = work.repository.repository.toLowerCase();
       const configured = configuration.repositories.find(scope => scope.repository.toLowerCase() === repository);
       const facts = await tracker.readTicket(ticket).catch(() => null);
-      if (!facts) return { kind: 'unknown', code: 'TICKET_READ_UNAVAILABLE' };
+      if (!facts) return { kind: 'unknown', code: 'TICKET_READ_UNAVAILABLE', reasons: ['TICKET_READ_UNAVAILABLE'] };
       const decision = evaluateEntry({ configuredLabel: configured?.label, listed: ticket, facts });
-      if (!decision.authorized) return confirmedWithdrawal(decision.holds.map(hold => hold.code));
+      if (!decision.authorized) {
+        const reasons = decision.holds.map(hold => hold.code);
+        return { ...confirmedWithdrawal(reasons), reasons };
+      }
       return { kind: 'authorized', observedAt: facts.kind === 'observed' ? facts.observedAt : new Date().toISOString() };
     },
   });

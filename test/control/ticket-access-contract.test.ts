@@ -76,21 +76,33 @@ function contract(name: string, world: () => TicketAccessWorld) {
     const w = world();
     const confirmed = await concluded(w.access.confirmAuthorization(w.admitted, w.configuration));
     if (w.unread) {
-      assert.deepEqual(confirmed, { kind: 'unknown', code: w.unread });
+      assert.deepEqual(confirmed, { kind: 'unknown', code: w.unread, reasons: [w.unread] });
       return;
     }
     assert.equal(confirmed.kind, 'authorized');
     w.withdrawLabel();
-    assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.configuration)), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
+    assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.configuration)), {
+      kind: 'withdrawn',
+      codes: ['LABEL_NOT_PRESENT'],
+      reasons: ['LABEL_NOT_PRESENT'],
+    });
   });
 
   test(`${name}: a source no longer configured, a Ticket moved away or a read that fails concludes nothing`, async () => {
     const w = world();
     const unknown = w.unread ?? w.unconfigured.code;
-    assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.unconfigured.configuration)), { kind: 'unknown', code: unknown });
+    assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.unconfigured.configuration)), {
+      kind: 'unknown',
+      code: unknown,
+      reasons: [unknown],
+    });
     if (w.moveAway) {
       const code = w.moveAway();
-      assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.configuration)), { kind: 'unknown', code: w.unread ?? code });
+      assert.deepEqual(await concluded(w.access.confirmAuthorization(w.admitted, w.configuration)), {
+        kind: 'unknown',
+        code: w.unread ?? code,
+        reasons: [w.unread ?? code],
+      });
     }
     w.readsFail();
     const failed = await w.access.confirmAuthorization(w.admitted, w.configuration);
@@ -235,4 +247,14 @@ test('Jira: the confirmation of the authorization names the Card as Jira does no
   assert.deepEqual(card.presentation && [card.presentation.key, card.presentation.url], ['OPS-7', `${site.url}/browse/OPS-7`]);
   const issue = await githubWorld().access.confirmAuthorization(githubWork, { repositories: [scope], sources: [] });
   assert.equal(issue.presentation, undefined);
+});
+
+test('GitHub: a refusal keeps every reason the read produced, while only the confirmed ones withdraw', async () => {
+  const w = githubWorld();
+  Object.assign(w.remote.issues[0]!, { pullRequest: true, labels: [] });
+  assert.deepEqual(await concluded(w.access.confirmAuthorization(githubWork, { repositories: [scope], sources: [] })), {
+    kind: 'withdrawn',
+    codes: ['LABEL_NOT_PRESENT'],
+    reasons: ['TICKET_IS_PULL_REQUEST', 'LABEL_NOT_PRESENT'],
+  });
 });
