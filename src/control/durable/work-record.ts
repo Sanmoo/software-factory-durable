@@ -98,6 +98,21 @@ export async function readWork(session: Session, work_id: string): Promise<WorkR
 }
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
+export type { Tx as WorkTx };
+
+export const readTicketIndex = (session: Session) => session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+
+// Inside an open commit, for one that spans more than one Work or the Ticket index, or that creates or retires a Work. A change on one
+// Work alone goes through `guardedChange`.
+/** The Ticket index, as the commit will write it. */
+export const ticketIndexIn = (tx: Tx) => tx.doc(ticketIndex);
+/** Records a new Work; an identity already taken is never overwritten. */
+export async function createWork(tx: Tx, work: WorkRecord) {
+  const document = await tx.doc(works, work.work_id, null);
+  if (document.work) throw new Error('WORK_IDENTITY_COLLISION');
+  document.work = work;
+}
+export const retireWork = (tx: Tx, work_id: string) => tx.retireDoc(works, work_id);
 /** Whether a change on the Work still holds, checked inside its commit; it may read other documents (the Ticket index) through `tx`. */
 export type WorkPredicate = (work: WorkRecord, tx: Tx) => boolean | Promise<boolean>;
 /** The default predicate: the Work exists. */
@@ -107,7 +122,8 @@ export const currentExecution =
   (executionId: string): WorkPredicate =>
   work =>
     work.execution?.executionId === executionId;
-const currentOfTicket = async (work: WorkRecord, tx: Tx) => (await tx.doc(ticketIndex)).tickets[ticketKey(work.ticket)]?.current === work.work_id;
+/** The Work is the current one of its Ticket, whatever its result: another Work of the same Ticket replaced it never. */
+export const currentOfTicket: WorkPredicate = async (work, tx) => (await tx.doc(ticketIndex)).tickets[ticketKey(work.ticket)]?.current === work.work_id;
 /** The Work is open and the current one of its Ticket: a Work another one of the same Ticket replaced never changes. */
 export const openCurrentWork: WorkPredicate = async (work, tx) => work.result === 'open' && (await currentOfTicket(work, tx));
 /**

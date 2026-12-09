@@ -14,7 +14,7 @@ import {
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { noticeDestination } from '../rules/notices.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
-import { works, type WorkRecord } from './work-record.js';
+import { loadWork, type WorkRecord } from './work-record.js';
 import { nextSequencedRef } from './references.js';
 import { reportHistory, reportPullRequest } from './incorporation-reports.js';
 import { mayOweNotices, noticeOwed, recordNotices } from './notices.js';
@@ -250,7 +250,7 @@ async function workComments(work: WorkRecord, session: Session): Promise<Owed[]>
           ...(compose ? { compose } : {}),
           ...(kind.prefix ? { prefix: kind.prefix } : {}),
           locate: async (tx: Tx) => {
-            const current: WorkRecord | null = (await tx.doc(works, work.work_id, null)).work;
+            const current = await loadWork(tx, work.work_id);
             return current ? kind.locate(tx, current, comment.id) : null;
           },
         });

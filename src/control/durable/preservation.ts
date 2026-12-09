@@ -1,7 +1,6 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { CheckpointOutcome } from '../../contracts/index.js';
 import type { Session } from './store.js';
-import { works, type WorkRecord } from './work-record.js';
+import { allOf, currentExecution, guardedChange, type WorkRecord } from './work-record.js';
 import { liftLiveBlock } from './publication.js';
 import { discardDetail, gateAttempt, recordPreserved, type GateDecision, type GateLease } from '../rules/preservation.js';
 import type { ExecutionView, PreservationOccasion } from '../types.js';
@@ -46,57 +45,61 @@ export async function recordGateCheck(
     checkpoint?: boolean;
   },
 ) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.end) return 'stale' as const;
-    const at = new Date().toISOString();
-    const { decision } = input;
-    execution.preservationGate = {
-      occasion: input.occasion,
-      attempts: [...(execution.preservationGate?.attempts ?? []), gateAttempt(at, decision, input)],
-    };
-    if (decision.outcome === 'accepted') {
-      work.preservation = recordPreserved(work.preservation, {
-        commit: decision.commit,
-        branch: input.branch,
-        confirmedAt: at,
-        executionId,
-        boot: input.boot,
+  return guardedChange(
+    session,
+    work_id,
+    allOf(currentExecution(executionId), work => !work.execution!.end),
+    work => {
+      const execution = work.execution!;
+      const at = new Date().toISOString();
+      const { decision } = input;
+      execution.preservationGate = {
         occasion: input.occasion,
-        ...checkpointMark(input.checkpoint),
+        attempts: [...(execution.preservationGate?.attempts ?? []), gateAttempt(at, decision, input)],
+      };
+      if (decision.outcome === 'accepted') {
+        work.preservation = recordPreserved(work.preservation, {
+          commit: decision.commit,
+          branch: input.branch,
+          confirmedAt: at,
+          executionId,
+          boot: input.boot,
+          occasion: input.occasion,
+          ...checkpointMark(input.checkpoint),
+        });
+        // Acceptance finding A6: a publication blocked because its live basis was not seen on `origin` is no dead end once the gate confirms it there.
+        liftLiveBlock(work, at, 'preservation-gate');
+        noteDiscarded(work, { at, executionId, occasion: input.occasion, commit: decision.commit, discarded: input.discarded ?? [] });
+      }
+      work.history.push({
+        at,
+        event: decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused',
+        origin: 'controller-dispatch',
+        executionId,
+        detail: (decision.outcome === 'accepted' ? `${input.occasion}:${decision.commit}` : `${input.occasion}:${decision.code}:${decision.detail}`).slice(
+          0,
+          512,
+        ),
       });
-      // Acceptance finding A6: a publication blocked because its live basis was not seen on `origin` is no dead end once the gate confirms it there.
-      liftLiveBlock(work, at, 'preservation-gate');
-      noteDiscarded(work, { at, executionId, occasion: input.occasion, commit: decision.commit, discarded: input.discarded ?? [] });
-    }
-    work.history.push({
-      at,
-      event: decision.outcome === 'accepted' ? 'preservation-accepted' : 'preservation-refused',
-      origin: 'controller-dispatch',
-      executionId,
-      detail: (decision.outcome === 'accepted' ? `${input.occasion}:${decision.commit}` : `${input.occasion}:${decision.code}:${decision.detail}`).slice(
-        0,
-        512,
-      ),
-    });
-    return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+      return 'recorded' as const;
+    },
+  );
 }
 
 /** The Builder activation the last refusal was returned to: its invocation BEFORE the launch, then how it ended. */
 export async function recordGateCorrection(session: Session, work_id: string, executionId: string, correction: Correction) {
-  return session.commit(async tx => {
-    const found = lastRefusal((await tx.doc(works, work_id, null)).work, executionId);
-    if (!found || (found.last.correction && found.last.correction.invocationId !== correction.invocationId)) return 'stale' as const;
-    const { execution, gate, last } = found;
+  const sameCorrection = (work: WorkRecord) => {
+    const found = lastRefusal(work, executionId);
+    return Boolean(found) && (!found!.last.correction || found!.last.correction.invocationId === correction.invocationId);
+  };
+  return guardedChange(session, work_id, sameCorrection, work => {
+    const { execution, gate, last } = lastRefusal(work, executionId)!;
     execution.preservationGate = {
       occasion: gate.occasion,
       attempts: [...gate.attempts.slice(0, -1), { ...last, correction: { ...last.correction, ...correction } }],
     };
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** The last check of the gate of the Execution when it is a refusal, with what holds it; null when the Work moved on from it. */
@@ -117,10 +120,12 @@ function checkpointRecord(outcome: CheckpointOutcome) {
 
 /** The Factory's own checkpoint of what the last refusal found: the commit it published, or why the work was not saved. */
 export async function recordGateCheckpoint(session: Session, work_id: string, executionId: string, outcome: CheckpointOutcome) {
-  return session.commit(async tx => {
-    const found = lastRefusal((await tx.doc(works, work_id, null)).work, executionId);
-    if (!found || found.last.checkpoint) return 'stale' as const;
-    const { work, execution, gate, last } = found;
+  const unchecked = (work: WorkRecord) => {
+    const found = lastRefusal(work, executionId);
+    return Boolean(found) && !found!.last.checkpoint;
+  };
+  return guardedChange(session, work_id, unchecked, work => {
+    const { execution, gate, last } = lastRefusal(work, executionId)!;
     execution.preservationGate = { occasion: gate.occasion, attempts: [...gate.attempts.slice(0, -1), { ...last, checkpoint: checkpointRecord(outcome) }] };
     work.history.push({
       at: new Date().toISOString(),
@@ -130,7 +135,7 @@ export async function recordGateCheckpoint(session: Session, work_id: string, ex
       detail: `${gate.occasion}:${outcome.status}:${outcome.status === 'pushed' ? outcome.commit : outcome.code}`.slice(0, 512),
     });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Final review, must-fix 1: the outcome of the single check Control made before ending a boot itself (`ExecutionView.bootEndCheck`). */
@@ -140,10 +145,9 @@ export async function recordBootEndCheck(
   executionId: string,
   check: Omit<NonNullable<ExecutionView['bootEndCheck']>, 'at'>,
 ) {
-  return session.commit(async tx => {
-    const execution = (await tx.doc(works, work_id, null)).work?.execution ?? null;
-    if (!execution || execution.executionId !== executionId) return 'stale' as const;
+  return guardedChange(session, work_id, currentExecution(executionId), work => {
+    const execution = work.execution!;
     execution.bootEndCheck = { at: new Date().toISOString(), ...check, reason: check.reason?.slice(0, 512) ?? null };
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }

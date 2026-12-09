@@ -4,7 +4,7 @@ import type { ControlInput, ControlReceipt, ForgetPlan, ForgetRemoval, Retention
 import { ticketKey } from '../rules/admission.js';
 import type { MergeDecision } from '../rules/delivery.js';
 import { forgetBasis, forgetLosses, forgetPlanNextStep, forgetRefusals, minimalMemoryOf, type ForgetFacts } from '../rules/forget.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { guardedChange, retireWork, ticketIndexIn, workExists, loadWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { rememberResult } from './cycles.js';
 import { questions as questionDocs } from './questions.js';
@@ -81,9 +81,9 @@ export async function acceptForgetPlan(
   facts: (work: WorkRecord) => Omit<ForgetFacts, 'questions'>,
 ) {
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     if (index.forgotten?.[input.work_id]) return receiptOf(input, 'already-satisfied', 'ALREADY_FORGOTTEN', null);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     if (!work) return receiptOf(input, 'not-applied', 'WORK_NOT_FOUND', null);
     const current: ForgetFacts = { ...facts(work), questions: await questionsIn(tx, work), jiraUnsettled: await jiraDeliveryProtections(tx, work.work_id) };
     const refusals = forgetRefusals(work, current);
@@ -129,7 +129,7 @@ export async function acceptForgetConfirm(
   facts: (work: WorkRecord) => Omit<ForgetFacts, 'questions'>,
 ) {
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     if (index.forgotten?.[input.work_id])
       return receiptOf(
         input,
@@ -137,7 +137,7 @@ export async function acceptForgetConfirm(
         index.forgotten[input.work_id]!.planId === input.plan_id ? 'ALREADY_FORGOTTEN' : 'ALREADY_FORGOTTEN_BY_OTHER_PLAN',
         null,
       );
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const work = await loadWork(tx, input.work_id);
     if (!work) return receiptOf(input, 'not-applied', 'WORK_NOT_FOUND', null);
     const plan = plansOf(work).find(item => item.planId === input.plan_id);
     if (!plan) return receiptOf(input, 'not-applied', 'PLAN_NOT_FOUND', null);
@@ -170,9 +170,7 @@ export async function acceptForgetConfirm(
 
 /** A `removing` plan whose result this process does not hold was cut by a crash: `indeterminate` (RESULT_NOT_RECORDED), never retried. */
 export async function settleLostForget(session: Session, work_id: string, inFlight: ReadonlySet<string>) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return 0;
+  const settled = await guardedChange(session, work_id, workExists, work => {
     let settled = 0;
     const at = new Date().toISOString();
     for (const plan of work.forget?.plans ?? [])
@@ -183,7 +181,8 @@ export async function settleLostForget(session: Session, work_id: string, inFlig
         settled++;
       }
     return settled;
-  }, BACKGROUND_CONTEXT);
+  });
+  return settled === 'stale' ? 0 : settled;
 }
 
 /**
@@ -196,10 +195,9 @@ export async function beginForget(
   planId: string,
   facts: (work: WorkRecord) => Omit<ForgetFacts, 'questions'>,
 ): Promise<{ kind: 'removing'; effectId: string } | { kind: 'dropped'; code: string } | 'stale'> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const plan = work?.forget?.plans.find(item => item.planId === planId);
-    if (!work || !plan || plan.state !== 'confirmed') return 'stale' as const;
+  const confirmed = (work: WorkRecord) => work.forget?.plans.find(item => item.planId === planId)?.state === 'confirmed';
+  return guardedChange(session, work_id, confirmed, async (work, tx) => {
+    const plan = work.forget!.plans.find(item => item.planId === planId)!;
     const current: ForgetFacts = { ...facts(work), questions: await questionsIn(tx, work), jiraUnsettled: await jiraDeliveryProtections(tx, work.work_id) };
     const at = new Date().toISOString();
     // The plan's own confirmed state is not a refusal of itself.
@@ -219,7 +217,7 @@ export async function beginForget(
     settle(plan, 'removing', null);
     history(work, 'forget-intended', `${planId}:${effectId}`, at);
     return { kind: 'removing' as const, effectId };
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** The request receipt of an answer, by its origin (none for an origin that carries no receipt). */
@@ -265,14 +263,16 @@ export async function finishForget(
   result: ForgetRemoval,
   existingRequests: string[],
 ): Promise<'forgotten' | 'failed' | 'indeterminate' | 'stale'> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    const plan = work?.forget?.plans.find(item => item.planId === planId);
-    if (!work || !plan || plan.state !== 'removing' || plan.effect?.effectId !== effectId || plan.effect.outcome !== 'intended') return 'stale' as const;
+  const planOf = (work: WorkRecord) => work.forget?.plans.find(item => item.planId === planId);
+  const removing = (work: WorkRecord) => {
+    const plan = planOf(work);
+    return plan?.state === 'removing' && plan.effect?.effectId === effectId && plan.effect.outcome === 'intended';
+  };
+  return guardedChange(session, work_id, removing, async (work, tx) => {
+    const plan = planOf(work)!;
+    const effect = plan.effect!;
     const at = new Date().toISOString();
-    Object.assign(plan.effect, { outcome: result.outcome, resultAt: at, code: result.code });
+    Object.assign(effect, { outcome: result.outcome, resultAt: at, code: result.code });
     const done = result.outcome === 'removed' || result.outcome === 'absent';
     if (!done || (work.result !== 'delivered' && work.result !== 'cancelled')) {
       const state = result.outcome === 'indeterminate' ? ('indeterminate' as const) : ('failed' as const);
@@ -280,6 +280,7 @@ export async function finishForget(
       history(work, 'forget-result', `${planId}:${result.outcome}${result.code ? `:${result.code}` : ''}:${result.files} file(s)`, at);
       return state;
     }
+    const index = await ticketIndexIn(tx);
     rememberResult(index, work);
     const memory = minimalMemoryOf(work, { at, request_id: plan.confirmedBy ?? plan.request_id, planId });
     // D-07: committed WITH the forget, so a scrub cut by a crash (or failed) is still pending at the next owner run, never silently skipped.
@@ -300,9 +301,9 @@ export async function finishForget(
       const input = request.input as { request_id: string; operation: string; origin: string };
       request.input = { request_id: input.request_id, operation: input.operation, origin: input.origin, forgotten: work_id } as never;
     }
-    await tx.retireDoc(works, work_id);
+    await retireWork(tx, work_id);
     return 'forgotten' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -311,7 +312,7 @@ export async function finishForget(
  */
 export async function recordForgottenMerge(session: Session, work_id: string, decision: MergeDecision | { outcome: 'unavailable'; reasons: string[] }) {
   return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     const memory = index.forgotten?.[work_id];
     if (!memory?.watch || memory.watch.state !== 'watching') return 'stale' as const;
     const at = new Date().toISOString();
@@ -346,7 +347,7 @@ export async function recordForgottenMerge(session: Session, work_id: string, de
  */
 export async function recordScrub(session: Session, work_ids: string[], result: ScrubResult, at: string) {
   return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     let recorded = 0;
     for (const id of work_ids) {
       const memory = index.forgotten?.[id];

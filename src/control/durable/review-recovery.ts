@@ -4,8 +4,7 @@ import type { ExecutionView, ReviewerAttemptView, ReviewerFailure } from '../typ
 import type { ReviewPlan } from '../rules/review.js';
 import { countedRetries, failureLabel, maxReviewerRetries, retryCause, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
 import { history, settleReviewerCharge, withRound } from './review.js';
-import { works, type WorkRecord } from './work-record.js';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { currentExecution, guardedChange, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
 // Ticket 28 (spec §4.4/§5.6/§6.4): partial review recovery commits. The Execution stays current/started with its Slot; the Builder stays
@@ -120,10 +119,8 @@ export function releaseReviewerRetry(
   input: { attempt: number; code: 'PROPOSAL_CHANGED' | 'PROPOSAL_IDENTITY_UNKNOWN' | 'RETRY_NOT_LAUNCHED' },
 ) {
   // Not tied to a STARTED Execution: an interruption may already have ended it; the non-start of this attempt is proven either way.
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId) return 'stale' as const;
+  return guardedChange(session, work_id, currentExecution(executionId), work => {
+    const execution = work.execution!;
     const current = execution.review?.rounds.find(item => item.round === round);
     const reviewer = current?.reviewers[role];
     if (
@@ -146,7 +143,7 @@ export function releaseReviewerRetry(
     settleReviewerCharge(work, executionId, reviewer, 'released');
     history(work, 'reviewer-not-retried', executionId, `r${round}:${role}:a${input.attempt}:${input.code}`);
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Reviewer retry attempts of an Execution whose recoveries reservation (recorded before ticket 57) is still outstanding (start not confirmed, non-start not proven). */

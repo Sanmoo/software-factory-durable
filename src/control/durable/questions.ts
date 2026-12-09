@@ -12,7 +12,7 @@ import { cardStep } from '../rules/jira-conversation.js';
 import { currentQuestion } from '../rules/divergence-records.js';
 import { nextSequencedRef } from './references.js';
 import { linkRequest } from './admission.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { currentExecution, guardedChange, openCurrentWork, ticketIndexIn, workExists, loadWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import type { Session } from './store.js';
 
@@ -71,15 +71,19 @@ export async function registerQuestion(
 
 /** Ticket 27: the refusal of one ask_user request on the Execution that sent it (bounded); history says it, nothing else changes. */
 export async function recordQuestionRefusal(session: Session, work_id: string, executionId: string, questionId: string, code: string) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work ? ([work.execution, ...(work.previousExecutions ?? [])].find(item => item?.executionId === executionId) ?? null) : null;
-    if (!work || !execution || execution.questionRefusals?.some(item => item.questionId === questionId)) return 'stale' as const;
+  // The Execution that sent the request may already be a previous one of the Work.
+  const sender = (work: WorkRecord) => [work.execution, ...(work.previousExecutions ?? [])].find(item => item?.executionId === executionId) ?? null;
+  const unrefused = (work: WorkRecord) => {
+    const execution = sender(work);
+    return Boolean(execution) && !execution!.questionRefusals?.some(item => item.questionId === questionId);
+  };
+  return guardedChange(session, work_id, unrefused, work => {
+    const execution = sender(work)!;
     const at = new Date().toISOString();
     execution.questionRefusals = [...(execution.questionRefusals ?? []), { questionId: questionId.slice(0, 64), code, at }].slice(-10);
     work.history.push({ at, event: 'question-refused', origin: 'controller-dispatch', questionId: questionId.slice(0, 64), detail: `${executionId}:${code}` });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 async function registerOnce(session: Session, input: Parameters<typeof registerQuestion>[1]): Promise<RegisterOutcome> {
@@ -93,12 +97,9 @@ async function registerOnce(session: Session, input: Parameters<typeof registerQ
         ? { kind: 'known' as const }
         : { kind: 'refused' as const, code: 'QUESTION_ID_CONFLICT' };
     }
-    const index = await tx.doc(ticketIndex);
-    const workDocument = await tx.doc(works, input.work_id, null);
-    const work = workDocument.work;
-    const execution = work?.execution ?? null;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== input.work_id)
-      return { kind: 'refused' as const, code: 'WORK_NOT_CURRENT' };
+    const work = await loadWork(tx, input.work_id);
+    if (!work || !(await openCurrentWork(work, tx))) return { kind: 'refused' as const, code: 'WORK_NOT_CURRENT' };
+    const execution = work.execution ?? null;
     if (!execution || execution.executionId !== input.executionId || execution.invocationId !== input.invocationId || execution.state !== 'started') {
       return { kind: 'refused' as const, code: 'STALE_EXECUTION' };
     }
@@ -167,10 +168,7 @@ export async function recordContentLost(
   reason = 'its complete request was not received intact',
   boundQuestionId?: string,
 ) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    if (!work || work.execution?.executionId !== executionId) return 'stale' as const;
+  return guardedChange(session, work_id, currentExecution(executionId), work => {
     if (!work.impediments.some(item => item.code === code))
       work.impediments.push(
         impediment({
@@ -184,7 +182,7 @@ export async function recordContentLost(
         }),
       );
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 export type AnswerOrigin =
@@ -269,9 +267,8 @@ export async function answerIn(
   }
   const document = await tx.doc(questions, input.question_id, null);
   const question = document.question;
-  const workDocument = question ? await tx.doc(works, question.workId, null) : null;
-  const work = workDocument?.work ?? null;
-  const index = await tx.doc(ticketIndex);
+  const work = question ? await loadWork(tx, question.workId) : null;
+  const index = await ticketIndexIn(tx);
   const decision = input.refusal
     ? { kind: 'refuse' as const, code: input.refusal }
     : answerDecision({
@@ -358,7 +355,7 @@ export async function fixQuestionRef(session: Session, questionId: string): Prom
     if (!question) return null;
     const fixed = question.github?.ref ?? question.jira?.ref;
     if (fixed) return fixed;
-    const work = (await tx.doc(works, question.workId, null)).work;
+    const work = await loadWork(tx, question.workId);
     if (question.state !== 'open' || work?.result !== 'open') return null;
     const ref = await nextSequencedRef(tx, 'Q');
     holdRef(question, work, ref);
@@ -378,13 +375,11 @@ export async function recordIgnored(session: Session, questionId: string, origin
 
 /** Last processed comment id of the Work's Ticket (only advanced after a complete listing was processed). */
 export async function recordInputsCursor(session: Session, work_id: string, cursor: number | null) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    if (!document.work) return;
-    const known = document.work.inputs?.cursor ?? null;
+  await guardedChange(session, work_id, workExists, work => {
+    const known = work.inputs?.cursor ?? null;
     if (cursor !== null && typeof known === 'number' && cursor <= known) return;
-    document.work.inputs = { cursor };
-  }, BACKGROUND_CONTEXT);
+    work.inputs = { cursor };
+  });
 }
 
 /** What a Factory Question is about: an exhausted budget counter, or a stop where trying again by itself is not safe. */

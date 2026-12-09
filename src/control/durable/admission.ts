@@ -36,7 +36,19 @@ import {
 import { readyForHumanReview } from '../rules/readiness.js';
 import type { Session } from './store.js';
 import { installation, requests, type Installation } from './documents.js';
-import { readWork, readWorks, ticketIndex, works, type WorkRecord } from './work-record.js';
+import {
+  allOf,
+  createWork,
+  guardedChange,
+  loadWork,
+  openCurrentWork,
+  readTicketIndex,
+  readWork,
+  readWorks,
+  ticketIndexIn,
+  workExists,
+  type WorkRecord,
+} from './work-record.js';
 
 /**
  * Every request whose input carries operator text (answer, update-scope, authorize-readiness) is linked to its Work in the SAME commit as
@@ -44,10 +56,10 @@ import { readWork, readWorks, ticketIndex, works, type WorkRecord } from './work
  * `factory.work`: no new document kind).
  */
 export async function linkRequest(tx: Parameters<Parameters<Session['commit']>[0]>[0], work_id: string, request_id: string) {
-  const document = await tx.doc(works, work_id, null);
-  if (!document.work) return;
-  const linked = document.work.contentRequests ?? [];
-  if (!linked.includes(request_id)) document.work.contentRequests = [...linked, request_id];
+  const work = await loadWork(tx, work_id);
+  if (!work) return;
+  const linked = work.contentRequests ?? [];
+  if (!linked.includes(request_id)) work.contentRequests = [...linked, request_id];
 }
 
 export type AdmissionEvidence = GitHubAdmissionEvidence | JiraAdmissionEvidence;
@@ -82,7 +94,7 @@ export type AdmissionResult =
 export async function initialize(session: Session) {
   await session.commit(async tx => {
     await tx.doc(installation);
-    await tx.doc(ticketIndex);
+    await ticketIndexIn(tx);
   }, BACKGROUND_CONTEXT);
 }
 
@@ -148,7 +160,7 @@ async function endedCycle(
 > {
   if (!entry) return { kind: 'admit', predecessor: null, predecessorId: null, cycle: 1, previous: [] };
   const work_id = entry.current;
-  const current = (await tx.doc(works, work_id, null)).work;
+  const current = await loadWork(tx, work_id);
   if (!current) return { kind: 'existing', work_id };
   const decision = relabelOf(current);
   if (decision.kind === 'current') return { kind: 'existing', work_id };
@@ -200,7 +212,7 @@ export async function admitTicket(
 ): Promise<AdmissionResult> {
   const key = ticketKey(evidence.ticket);
   return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     const existing = index.tickets[key];
     const before = await endedCycle(tx, existing);
     // Polling holds a paused installation before this commit; a pause committed meanwhile admits nothing, and a refusal admits nothing either.
@@ -208,8 +220,6 @@ export async function admitTicket(
     if (installationPaused(await tx.doc(installation))) return { kind: 'paused' as const };
     const { predecessor, cycle, previous } = before;
     const work_id = randomUUID();
-    const document = await tx.doc(works, work_id, null);
-    if (document.work) throw new Error('WORK_IDENTITY_COLLISION');
     const sequence = index.admissionSequence + 1;
     const admittedAt = new Date().toISOString();
     const jira = evidence.ticket.tracker === 'jira' ? (evidence as JiraAdmissionEvidence) : null;
@@ -221,7 +231,7 @@ export async function admitTicket(
     const outcome = admissionEnvironment(evidence, work_id, admittedAt);
     if (outcome?.impediment) impediments.push(outcome.impediment);
     const authorization = admissionAuthorization(jira, github);
-    document.work = {
+    await createWork(tx, {
       work_id,
       cycle,
       predecessor: before.predecessorId,
@@ -248,7 +258,7 @@ export async function admitTicket(
       ],
       ...(outcome ? { environment: outcome.environment } : {}),
       claim: newClaim(authorization, admittedAt),
-    };
+    });
     index.admissionSequence = sequence;
     index.tickets[key] = { current: work_id, previous };
     index.memory = {
@@ -272,7 +282,7 @@ export async function pendingWorks(session: Session, repositoryId: number): Prom
  * Classification itself is the pure `ownCycleFor`: indexed or remembered is own, never external; no record and no memory is 'missing'.
  */
 export async function ownCycles(session: Session, tickets: string[]): Promise<Record<string, OwnCycleFacts>> {
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const index = await readTicketIndex(session);
   const result: Record<string, OwnCycleFacts> = {};
   for (const ticket of new Set(tickets)) {
     const entry = index?.tickets[ticket],
@@ -280,7 +290,7 @@ export async function ownCycles(session: Session, tickets: string[]): Promise<Re
     if (!entry && !remembered) continue;
     const records: Record<string, OwnCycle | undefined> = {};
     for (const id of new Set([...(entry ? [entry.current, ...entry.previous] : []), ...(remembered ?? []).map(item => item.work_id)])) {
-      const work = (await session.snapshot(works, id, BACKGROUND_CONTEXT))?.work;
+      const work = await readWork(session, id);
       // Ticket 17 produces delivery: `delivered` only with the confirmed merge of the cycle's own pull request recorded in the same commit.
       if (work)
         records[id] = {
@@ -306,7 +316,7 @@ async function baseFacts(session: Session, blockers: StackDependencies['blockers
   for (let read = 0; queue.length && read < 64; read++) {
     const work_id = queue.shift()!;
     if (bases[work_id]) continue;
-    const base = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
+    const base = await readWork(session, work_id);
     if (!base) continue;
     bases[work_id] = baseFactsOf(base);
     if (bases[work_id].below) queue.push(bases[work_id].below);
@@ -346,14 +356,14 @@ export async function stackBaseFor(
   result: StackDependencies,
   support: () => Promise<StackSupportObservation | undefined>,
 ): Promise<StackPlace | null> {
-  const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
+  const work = await readWork(session, work_id);
   if (!work) return null;
   return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: stackedStarts(work) }, result, support);
 }
 /** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
 async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
   if (!blockers.some(item => item.ticket && !item.work_id)) return blockers;
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const index = await readTicketIndex(session);
   return blockers.map(item => {
     const current = item.ticket && !item.work_id ? index?.tickets[item.ticket]?.current : undefined;
     return current ? { ...item, work_id: current, classification: 'own' as const } : item;
@@ -395,18 +405,10 @@ export async function recordDependencies(
   /** Ticket 16: also the published own PR's Work (readiness re-reads its dependencies before every recheck). */
   options: { published?: boolean } = {},
 ): Promise<'recorded' | 'skipped'> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    // Pending queue work, or the Execution reserved for it (revalidation immediately before activation, spec §3.4).
-    if (
-      !work ||
-      work.result !== 'open' ||
-      !(work.queue.pending || work.execution?.state === 'reserved' || (options.published && work.publication?.state === 'published')) ||
-      index.tickets[ticketKey(work.ticket)]?.current !== work_id
-    )
-      return 'skipped' as const;
+  // Pending queue work, or the Execution reserved for it (revalidation immediately before activation, spec §3.4).
+  const awaited = (work: WorkRecord) =>
+    work.queue.pending || work.execution?.state === 'reserved' || Boolean(options.published && work.publication?.state === 'published');
+  const recorded = await guardedChange(session, work_id, allOf(openCurrentWork, awaited), work => {
     const previous = work.dependencies ?? { latest: null, lastComplete: null };
     const before = previous.latest?.conclusion ?? null;
     const known = new Map(work.impediments.map(item => [item.code, item.since]));
@@ -428,7 +430,8 @@ export async function recordDependencies(
         evaluationId: evaluation.evaluationId,
       });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
+  return recorded === 'stale' ? 'skipped' : recorded;
 }
 
 /**
@@ -441,28 +444,31 @@ export async function recordEnvironment(
   observation: EnvironmentDeclarationObservation,
   origin: 'github-polling' | 'controller-dispatch' = 'github-polling',
 ): Promise<{ kind: 'recorded' | 'skipped'; environment: WorkEnvironment | undefined }> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    if (!work || work.result !== 'open') return { kind: 'skipped' as const, environment: undefined };
-    const at = new Date().toISOString();
-    const outcome = environmentOutcome(work.environment, observation, {
-      workId: work_id,
-      repository: work.repository.repository,
-      base: work.repository.base,
-      at,
-    });
-    // Read after the commit settles: a plain copy, never the transaction's view.
-    if (!outcome) return { kind: 'skipped' as const, environment: work.environment && (JSON.parse(JSON.stringify(work.environment)) as WorkEnvironment) };
-    const known = new Map(work.impediments.map(item => [item.code, item.since]));
-    work.impediments = [
-      ...work.impediments.filter(item => !(environmentImpedimentCodes as readonly string[]).includes(item.code)),
-      ...(outcome.impediment ? [{ ...outcome.impediment, since: known.get(outcome.impediment.code) ?? outcome.impediment.since ?? at }] : []),
-    ];
-    work.environment = outcome.environment;
-    if (outcome.event) work.history.push({ at, event: 'environment-evaluated', origin, detail: outcome.event });
-    return { kind: 'recorded' as const, environment: outcome.environment };
-  }, BACKGROUND_CONTEXT);
+  const recorded = await guardedChange(
+    session,
+    work_id,
+    work => work.result === 'open',
+    work => {
+      const at = new Date().toISOString();
+      const outcome = environmentOutcome(work.environment, observation, {
+        workId: work_id,
+        repository: work.repository.repository,
+        base: work.repository.base,
+        at,
+      });
+      // Read after the commit settles: a plain copy, never the transaction's view.
+      if (!outcome) return { kind: 'skipped' as const, environment: work.environment && (JSON.parse(JSON.stringify(work.environment)) as WorkEnvironment) };
+      const known = new Map(work.impediments.map(item => [item.code, item.since]));
+      work.impediments = [
+        ...work.impediments.filter(item => !(environmentImpedimentCodes as readonly string[]).includes(item.code)),
+        ...(outcome.impediment ? [{ ...outcome.impediment, since: known.get(outcome.impediment.code) ?? outcome.impediment.since ?? at }] : []),
+      ];
+      work.environment = outcome.environment;
+      if (outcome.event) work.history.push({ at, event: 'environment-evaluated', origin, detail: outcome.event });
+      return { kind: 'recorded' as const, environment: outcome.environment };
+    },
+  );
+  return recorded === 'stale' ? { kind: 'skipped' as const, environment: undefined } : recorded;
 }
 
 /**
@@ -475,15 +481,15 @@ export async function recordTicketPresentation(
   fresh: JiraTicketRef,
   origin: 'jira-polling' | 'controller-dispatch' = 'jira-polling',
 ): Promise<'recorded' | 'unchanged'> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work || work.ticket.tracker !== 'jira' || work.ticket.siteId !== fresh.siteId || work.ticket.issueId !== fresh.issueId) return 'unchanged' as const;
+  const recorded = await guardedChange(session, work_id, workExists, work => {
+    if (work.ticket.tracker !== 'jira' || work.ticket.siteId !== fresh.siteId || work.ticket.issueId !== fresh.issueId) return 'unchanged' as const;
     if (work.ticket.key === fresh.key && work.ticket.url === fresh.url) return 'unchanged' as const;
     const before = work.ticket.key;
     work.ticket = { ...work.ticket, key: fresh.key, url: fresh.url };
     work.history.push({ at: new Date().toISOString(), event: 'ticket-presentation-changed', origin, detail: `${before} -> ${fresh.key}`.slice(0, 600) });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
+  return recorded === 'stale' ? 'unchanged' : recorded;
 }
 /** Jira ticket 04: open Works with pending queue work admitted from one Jira source (site + project), FIFO. */
 export async function pendingJiraWorks(session: Session, source: { siteId: string; projectId: string }): Promise<WorkRecord[]> {
@@ -509,15 +515,15 @@ export async function polledWork(session: Session, ticket: TicketRef): Promise<{
   return { work_id, relabeled: current ? relabelOf(current).kind !== 'current' : false };
 }
 export async function indexedWork(session: Session, ticket: TicketRef): Promise<string | undefined> {
-  return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.tickets[ticketKey(ticket)]?.current;
+  return (await readTicketIndex(session))?.tickets[ticketKey(ticket)]?.current;
 }
 /** Ticket 31: the minimal memory of every forgotten Work (admission order), or of one. */
 export async function readForgotten(session: Session): Promise<ForgottenWork[]> {
-  const index = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const index = await readTicketIndex(session);
   return Object.values(index?.forgotten ?? {}).sort((a, b) => a.sequence - b.sequence);
 }
 export async function readForgottenWork(session: Session, work_id: string): Promise<ForgottenWork | undefined> {
-  return (await session.snapshot(ticketIndex, BACKGROUND_CONTEXT))?.forgotten?.[work_id];
+  return (await readTicketIndex(session))?.forgotten?.[work_id];
 }
 /** Pauses the installation automatically to apply the Factory definition of `commit` (a newer tip replaces the commit). */
 export async function recordFactoryDefinitionPause(session: Session, commit: string) {

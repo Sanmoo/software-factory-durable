@@ -35,7 +35,18 @@ import {
   unpublishedIncompleteReview,
 } from '../rules/recovery.js';
 import { newClaim, recordTicketPresentation } from './admission.js';
-import { readWork, ticketIndex, works, type WorkRecord } from './work-record.js';
+import {
+  allOf,
+  createWork,
+  currentOfTicket,
+  guardedChange,
+  readTicketIndex,
+  readWork,
+  ticketIndexIn,
+  workExists,
+  loadWork,
+  type WorkRecord,
+} from './work-record.js';
 import { requests } from './documents.js';
 import type { TicketAccessOf } from './ticket-access.js';
 import { questions, withdrawFactoryQuestion } from './questions.js';
@@ -146,8 +157,8 @@ export async function cancelIn(
   input: { request_id: string; operation: 'cancel'; work_id: string },
   by: CancelBy,
 ) {
-  const index = await tx.doc(ticketIndex);
-  const work = (await tx.doc(works, input.work_id, null)).work;
+  const index = await ticketIndexIn(tx);
+  const work = await loadWork(tx, input.work_id);
   const decision = cancelDecision(work, work ? index.tickets[ticketKey(work.ticket)]?.current === work.work_id : false);
   if (decision.kind === 'refuse') return receiptOf(input, input.work_id, 'not-applied', decision.code);
   if (decision.kind === 'already') return receiptOf(input, input.work_id, 'already-satisfied', 'ALREADY_CANCELLED');
@@ -248,8 +259,8 @@ export async function acceptResume(
   if ('new_review_round' in input) return acceptNewReviewRound(session, input, facts);
   if ('retry_blocked_start' in input) return acceptBlockedStartRetry(session, input, facts);
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const index = await ticketIndexIn(tx);
+    const work = await loadWork(tx, input.work_id);
     const decision = resumeDecision(work, work ? index.tickets[ticketKey(work.ticket)]?.current === work.work_id : false);
     // Final review, should-fix 10 (V2-14): the operator exit of "no progress between boots". The block is lifted, the sequence of boots is
     // counted from zero and the Work returns through the queue as ONE operational recovery (kept if one is already pending).
@@ -287,8 +298,8 @@ async function acceptBlockedRecoveryOverride(
   facts: { running(work_id: string): boolean },
 ) {
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const index = await ticketIndexIn(tx);
+    const work = await loadWork(tx, input.work_id);
     const execution = work?.execution ?? null;
     const blocked = execution?.blockedRequest;
     const decision = overrideBlockedRecoveryDecision({
@@ -350,8 +361,8 @@ const newReviewRoundCode = (work: WorkRecord | null | undefined) => {
 };
 async function acceptNewReviewRound(session: Session, input: Extract<CycleInput, { new_review_round: true }>, facts: { running(work_id: string): boolean }) {
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const index = await ticketIndexIn(tx);
+    const work = await loadWork(tx, input.work_id);
     const execution = work?.execution ?? null;
     const code = newReviewRoundCode(work);
     const decision = newReviewRoundDecision({
@@ -415,8 +426,8 @@ async function acceptBlockedStartRetry(
   facts: { running(work_id: string): boolean },
 ) {
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const index = await ticketIndexIn(tx);
+    const work = await loadWork(tx, input.work_id);
     const execution = work?.execution ?? null;
     const remedy = input.remedy ?? null;
     const refusal = execution?.blockedStart;
@@ -467,8 +478,8 @@ async function acceptBlockedStartRetry(
 /** `reopen <work>`: the reopen effect is INTENDED here; the cycle desk observes, sends at most once and confirms (an ACK is not the effect). */
 export async function acceptReopen(session: Session, input: CycleInput & { operation: 'reopen' }) {
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const index = await ticketIndexIn(tx);
+    const work = await loadWork(tx, input.work_id);
     const decision = reopenDecision(
       work,
       work ? index.tickets[ticketKey(work.ticket)]?.current === work.work_id : false,
@@ -510,7 +521,7 @@ export async function acceptNewCycle(
   const sameTicket = (ticket: TicketRef) =>
     ticket.tracker === 'github' && ticket.repository.toLowerCase() === input.ticket.repository.toLowerCase() && ticket.number === input.ticket.number;
   // The Ticket's CURRENT cycle (as the commit finds it). Ticket 31: a forgotten current cycle is known by its minimal memory only.
-  const snapshot = await session.snapshot(ticketIndex, BACKGROUND_CONTEXT);
+  const snapshot = await readTicketIndex(session);
   let current = await currentCycleOf(session, snapshot, sameTicket);
   if (current && (current.result === 'open' || current.result === 'closed-unmerged')) current = null;
   let authorization: ReturnType<typeof authorizationFacts> = { kind: 'unknown', code: 'TICKET_NOT_READ' };
@@ -526,7 +537,7 @@ export async function acceptNewCycle(
   const observedAt = new Date().toISOString();
   const limits = deps.configured;
   return command(session, input, async tx => {
-    const index = await tx.doc(ticketIndex);
+    const index = await ticketIndexIn(tx);
     let predecessor: WorkRecord | null = null;
     let key: string | null = null;
     let forgotten: ForgottenWork | null = null;
@@ -542,7 +553,7 @@ export async function acceptNewCycle(
         }
         continue;
       }
-      const work = (await tx.doc(works, entry.current, null)).work;
+      const work = await loadWork(tx, entry.current);
       if (work && sameTicket(work.ticket)) {
         predecessor = work;
         key = entryKey;
@@ -561,11 +572,9 @@ export async function acceptNewCycle(
     if (forgotten && !freshLabel) return receiptOf(input, predecessor!.work_id, 'not-applied', 'AUTHORIZATION_READ_UNAVAILABLE');
     const at = new Date().toISOString();
     const work_id = randomUUID();
-    const document = await tx.doc(works, work_id, null);
-    if (document.work) throw new Error('WORK_IDENTITY_COLLISION');
     const sequence = index.admissionSequence + 1;
     const previous = predecessor!;
-    document.work = {
+    const created: WorkRecord = {
       work_id,
       cycle: previous.cycle + 1,
       predecessor: previous.work_id,
@@ -624,12 +633,13 @@ export async function acceptNewCycle(
         },
       ],
     };
-    document.work.claim = newClaim(document.work.authorization, at);
+    created.claim = newClaim(created.authorization, at);
+    await createWork(tx, created);
     index.admissionSequence = sequence;
     const entry = index.tickets[key!]!;
     index.tickets[key!] = { current: work_id, previous: [...entry.previous, entry.current] };
     index.order.push(work_id);
-    rememberResult(index, document.work);
+    rememberResult(index, created);
     if (!forgotten) history(previous, 'successor-created', 'local-cli', `${input.request_id}:${work_id}`, at);
     return receiptOf(input, previous.work_id, 'accepted', null, work_id);
   });
@@ -700,10 +710,7 @@ export async function recordAuthorization(
   work_id: string,
   observed: { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] },
 ): Promise<'recorded' | 'cancelled' | 'stale'> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work || !inCycle(work) || index.tickets[ticketKey(work.ticket)]?.current !== work_id) return 'stale' as const;
+  return guardedChange(session, work_id, allOf(inCycle, currentOfTicket), async (work, tx) => {
     const at = new Date().toISOString();
     const change = authorizationChange(work, observed, at);
     removeImpediments(work, change.remove);
@@ -716,15 +723,17 @@ export async function recordAuthorization(
       { kind: 'ticket', codes: change.withdrawal!.codes },
     );
     return 'cancelled' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Commit right before the reopen request is sent: an intent WITHOUT it provably never reached GitHub. */
 async function beginReopen(session: Session, work_id: string, effectId: string): Promise<'sending' | 'stale'> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const reopen = work?.closure?.reopen;
-    if (!work || reopen?.effectId !== effectId || reopen.state !== 'intended' || reopen.sendingAt) return 'stale' as const;
+  const unsent = (work: WorkRecord) => {
+    const reopen = work.closure?.reopen;
+    return reopen?.effectId === effectId && reopen.state === 'intended' && !reopen.sendingAt;
+  };
+  return guardedChange(session, work_id, unsent, work => {
+    const reopen = work.closure!.reopen!;
     const at = new Date().toISOString();
     if (work.result !== 'closed-unmerged') {
       // Review LOW-MED: cancelled (or otherwise ended) before sending: provably never sent; settled, never sent later.
@@ -738,7 +747,7 @@ async function beginReopen(session: Session, work_id: string, effectId: string):
     }
     reopen.sendingAt = at;
     return 'sending' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** The reopen request's attempt, as GitHub answered it. */
@@ -812,11 +821,12 @@ async function recordReopen(
   effectId: string,
   input: { attempt?: { outcome: string; code: string | null }; observed?: 'open' | 'closed-unmerged' | 'other'; branchAbsent?: boolean },
 ) {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, work_id, null)).work;
-    const reopen = work?.closure?.reopen;
-    if (!work || reopen?.effectId !== effectId || (reopen.state !== 'intended' && reopen.state !== 'attempted')) return 'stale' as const;
+  const pending = (work: WorkRecord) => {
+    const reopen = work.closure?.reopen;
+    return reopen?.effectId === effectId && (reopen.state === 'intended' || reopen.state === 'attempted');
+  };
+  return guardedChange(session, work_id, pending, async (work, tx) => {
+    const reopen = work.closure!.reopen!;
     const at = new Date().toISOString();
     if (input.attempt) recordReopenAttempt(work, reopen, effectId, input.attempt, at);
     if (input.observed === 'open' && work.result !== 'closed-unmerged') {
@@ -825,7 +835,7 @@ async function recordReopen(
       history(work, 'reopen-confirmed', 'controller-cycles', `${effectId}:${work.result}:cycle-not-revived`, at);
     } else if (input.observed === 'open' && work.result === 'closed-unmerged') {
       history(work, 'reopen-confirmed', 'controller-cycles', effectId, at);
-      await resumeReopened(tx, index, work, reopenResume(work, 'open'), at);
+      await resumeReopened(tx, await ticketIndexIn(tx), work, reopenResume(work, 'open'), at);
     } else if (input.observed === 'closed-unmerged' && reopen.attempt?.outcome === 'applied') {
       // Review MED (as ticket 16 MED 2): GitHub's applied response is the primary evidence; a contrary read may lag. Uncertain: re-read later.
       reopen.observation = { at, outcome: 'closed-unmerged-contradicting-applied' };
@@ -833,16 +843,14 @@ async function recordReopen(
       settleNotApplied(work, reopen, effectId, input.branchAbsent === true, at);
     }
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** A Work an earlier version suspended after its own PR was reopened resumes without a read: that reopen was already confirmed. */
 async function liftRetiredResume(session: Session, work_id: string) {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (work) await resumeReopened(tx, index, work, reopenResume(work, null /* no read */), new Date().toISOString());
-  }, BACKGROUND_CONTEXT);
+  await guardedChange(session, work_id, workExists, async (work, tx) =>
+    resumeReopened(tx, await ticketIndexIn(tx), work, reopenResume(work, null /* no read */), new Date().toISOString()),
+  );
 }
 
 /**

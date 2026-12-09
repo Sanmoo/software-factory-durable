@@ -1,8 +1,7 @@
 import { impediment } from '../rules/impediment-owner.js';
 import { randomUUID } from 'node:crypto';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { works, type WorkRecord } from './work-record.js';
+import { guardedChange, type WorkRecord } from './work-record.js';
 import { releaseReservation, settleCancelled, slotsOf } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { questions, questionSha256 } from './questions.js';
@@ -25,8 +24,9 @@ function release(work: WorkRecord, execution: ExecutionView, occupancy: { held: 
   work.history.push({ at, event: 'execution-released', origin: 'controller-dispatch', executionId: execution.executionId, detail: code });
   settleCancelled(work, at);
 }
-const reserved = (work: WorkRecord | null, executionId: string) =>
-  work?.execution && work.execution.executionId === executionId && work.execution.state === 'reserved' && !work.execution.start ? work.execution : null;
+const reserved = (work: WorkRecord, executionId: string) =>
+  work.execution && work.execution.executionId === executionId && work.execution.state === 'reserved' && !work.execution.start ? work.execution : null;
+const reservedFor = (executionId: string) => (work: WorkRecord) => Boolean(reserved(work, executionId));
 
 /**
  * Rewritten history: the remote is followed. An Execution already charged to an operational recovery goes on (`followed`); any other is
@@ -39,10 +39,8 @@ export async function followRewrittenHistory(
   executionId: string,
   input: { branch: string; confirmed: string; current: string },
 ) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = reserved(work, executionId);
-    if (!work || !execution) return 'stale' as const;
+  return guardedChange(session, work_id, reservedFor(executionId), async (work, tx) => {
+    const execution = reserved(work, executionId)!;
     const at = new Date().toISOString();
     const known = work.originDivergence;
     const repeated =
@@ -74,7 +72,7 @@ export async function followRewrittenHistory(
     );
     applyRecoveryRequest(work, { executionId, code: 'ORIGIN_HISTORY_REWRITTEN', at, reason: `origin-history-rewritten:${input.confirmed}->${input.current}` });
     return 'requeued' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -88,10 +86,8 @@ export async function settleBranchAbsent(
   executionId: string,
   input: { branch: string; confirmed: string; base: string },
 ): Promise<{ kind: 'asked' | 'waiting' | 'end'; questionId: string } | { kind: 'restart'; questionId: string } | { kind: 'stale' }> {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = reserved(work, executionId);
-    if (!work || !execution) return { kind: 'stale' as const };
+  const outcome = await guardedChange(session, work_id, reservedFor(executionId), async (work, tx) => {
+    const execution = reserved(work, executionId)!;
     const at = new Date().toISOString();
     const occupancy = await slotsOf(tx, execution);
     const known =
@@ -183,5 +179,6 @@ export async function settleBranchAbsent(
       at,
     );
     return { kind: 'asked' as const, questionId };
-  }, BACKGROUND_CONTEXT);
+  });
+  return outcome === 'stale' ? { kind: 'stale' as const } : outcome;
 }

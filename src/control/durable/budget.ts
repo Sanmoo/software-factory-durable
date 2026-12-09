@@ -12,7 +12,7 @@ import {
   initialBudget,
   type BudgetCounterName,
 } from '../rules/budget.js';
-import { ticketIndex, works, type TicketIndex, type WorkRecord } from './work-record.js';
+import { allOf, guardedChange, openCurrentWork, ticketIndexIn, loadWork, type TicketIndex, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { activeExecution } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -47,8 +47,8 @@ export async function grantBudget(
       if (JSON.stringify(request.input) !== JSON.stringify(input)) return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' as const };
       return JSON.parse(JSON.stringify(request.receipt)) as Extract<ControlReceipt, { operation: 'grant' }>;
     }
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, input.work_id, null)).work;
+    const index = await ticketIndexIn(tx);
+    const work = await loadWork(tx, input.work_id);
     const decision = grantDecision({
       work: work ? { result: work.result, current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id } : null,
       amount: input.amount,
@@ -117,18 +117,20 @@ async function charge(
   counter: BudgetCounterName,
   mutate: (work: WorkRecord, at: string, index: TicketIndex) => Opened,
 ): Promise<Opened> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id || activeExecution(work.execution ?? null))
-      return 'refused' as const;
-    const now = new Date().toISOString();
-    ensureBudget(work, limits(work.repository.repository), now);
-    const outcome = mutate(work, now, index);
-    if (outcome === 'refused' || outcome === 'already-open') return outcome;
-    markPending(work, counter, now);
-    return outcome;
-  }, BACKGROUND_CONTEXT);
+  const opened = await guardedChange(
+    session,
+    work_id,
+    allOf(openCurrentWork, work => !activeExecution(work.execution ?? null)),
+    async (work, tx) => {
+      const now = new Date().toISOString();
+      ensureBudget(work, limits(work.repository.repository), now);
+      const outcome = mutate(work, now, await ticketIndexIn(tx));
+      if (outcome === 'refused' || outcome === 'already-open') return outcome;
+      markPending(work, counter, now);
+      return outcome;
+    },
+  );
+  return opened === 'stale' ? 'refused' : opened;
 }
 /** Pending again; exhaustion is visible at once (no activation is attempted to discover it); only an explicit grant resolves it. */
 function markPending(work: WorkRecord, counter: BudgetCounterName, now: string) {

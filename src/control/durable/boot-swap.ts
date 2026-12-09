@@ -1,6 +1,5 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { Session } from './store.js';
-import { works } from './work-record.js';
+import { allOf, currentExecution, guardedChange, workExists, type WorkRecord } from './work-record.js';
 import type { BootLedgerEntry, BootNoticeRecord, BootSwapRecord } from '../types.js';
 import { bootLoopDecision, noProgressImpediment, rememberBoot } from '../rules/boot-rotation.js';
 
@@ -12,6 +11,7 @@ const open = (swaps: BootSwapRecord[] | undefined) => {
   const last = swaps?.at(-1);
   return last && !last.outcome ? last : null;
 };
+const swapOpen = (work: WorkRecord) => Boolean(open(work.execution!.swaps));
 
 /** The swap became due and the working session yielded: the record every later step of this swap completes. */
 export async function beginSwap(
@@ -20,11 +20,9 @@ export async function beginSwap(
   executionId: string,
   input: { fromBoot: string; yieldedInvocationId: string; interrupted: boolean },
 ) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution ?? null;
-    if (!work || !execution || execution.executionId !== executionId || execution.state !== 'started' || execution.dispatch.boot !== input.fromBoot)
-      return 'stale' as const;
+  const startedIn = ({ execution }: WorkRecord) => execution!.state === 'started' && execution!.dispatch.boot === input.fromBoot;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), startedIn), work => {
+    const execution = work.execution!;
     const at = new Date().toISOString();
     execution.swaps = [
       ...(execution.swaps ?? []),
@@ -38,21 +36,22 @@ export async function beginSwap(
       detail: `${input.fromBoot}${input.interrupted ? ':call-interrupted' : ''}`,
     });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** The swap notice activation: its invocation before the launch, then how it ended. */
 export async function recordSwapNotice(session: Session, work_id: string, executionId: string, notice: NonNullable<BootSwapRecord['notice']>) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution?.executionId === executionId ? work.execution : null;
-    const swap = open(execution?.swaps);
-    if (!work || !execution || !swap || (swap.notice && swap.notice.invocationId !== notice.invocationId)) return 'stale' as const;
+  const sameNotice = (work: WorkRecord) => {
+    const swap = open(work.execution!.swaps);
+    return Boolean(swap) && (!swap!.notice || swap!.notice.invocationId === notice.invocationId);
+  };
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), sameNotice), work => {
+    const swap = open(work.execution!.swaps)!;
     if (!swap.notice)
       work.history.push({ at: new Date().toISOString(), event: 'boot-swap-notice', origin: 'controller-dispatch', executionId, detail: notice.invocationId });
     swap.notice = { ...swap.notice, ...notice };
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** How a swap that did not reach a new boot ended (`lost`, `blocked`, `held`, `failed`). */
@@ -62,11 +61,8 @@ export async function endSwap(
   executionId: string,
   outcome: { status: 'lost' | 'blocked' | 'held' | 'failed'; code: string | null },
 ) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution?.executionId === executionId ? work.execution : null;
-    const swap = open(execution?.swaps);
-    if (!work || !execution || !swap) return 'stale' as const;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), swapOpen), work => {
+    const swap = open(work.execution!.swaps)!;
     const at = new Date().toISOString();
     swap.outcome = { at, ...outcome };
     work.history.push({
@@ -77,7 +73,7 @@ export async function endSwap(
       detail: `${swap.fromBoot}:${outcome.status}${outcome.code ? `:${outcome.code}` : ''}`.slice(0, 512),
     });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -85,19 +81,18 @@ export async function endSwap(
  * Execution, Slot, clock and budget charge; nothing is admitted or consumed.
  */
 export async function completeSwap(session: Session, work_id: string, executionId: string, input: { fromBoot: string; toBoot: string; commit: string }) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution?.executionId === executionId ? work.execution : null;
-    const swap = open(execution?.swaps);
-    if (!work || !execution || !swap || execution.state !== 'started' || execution.dispatch.boot !== input.fromBoot || swap.fromBoot !== input.fromBoot)
-      return 'stale' as const;
+  const swapFrom = ({ execution }: WorkRecord) =>
+    execution!.state === 'started' && execution!.dispatch.boot === input.fromBoot && open(execution!.swaps)?.fromBoot === input.fromBoot;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), swapFrom), work => {
+    const execution = work.execution!;
+    const swap = open(execution.swaps)!;
     const at = new Date().toISOString();
     execution.dispatch.boot = input.toBoot as typeof execution.dispatch.boot;
     execution.dispatch.updatedAt = at;
     swap.outcome = { at, status: 'swapped', code: null, commit: input.commit, toBoot: input.toBoot };
     work.history.push({ at, event: 'boot-swapped', origin: 'controller-dispatch', executionId, detail: `${input.fromBoot}->${input.toBoot}:${input.commit}` });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -110,18 +105,17 @@ export async function recordSwapContinuation(
   executionId: string,
   input: { boot: string; invocationId: string; bootNotice: BootNoticeRecord | null },
 ) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution?.executionId === executionId ? work.execution : null;
-    const swap = execution?.swaps?.at(-1);
-    if (!work || !execution || !swap || swap.outcome?.toBoot !== input.boot || execution.dispatch.boot !== input.boot || execution.state !== 'started')
-      return 'stale' as const;
+  const swappedTo = ({ execution }: WorkRecord) =>
+    execution!.swaps?.at(-1)?.outcome?.toBoot === input.boot && execution!.dispatch.boot === input.boot && execution!.state === 'started';
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), swappedTo), work => {
+    const execution = work.execution!;
+    const swap = execution.swaps!.at(-1)!;
     swap.continuation = { invocationId: input.invocationId };
     execution.invocationId = input.invocationId;
     execution.sessionBoot = input.boot;
     if (input.bootNotice) execution.bootNotice = input.bootNotice;
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -129,9 +123,7 @@ export async function recordSwapContinuation(
  * by a swap or a loss with no new commit on `origin` block the Work ("sem progresso entre boots") instead of a third boot.
  */
 export async function recordBootEnd(session: Session, work_id: string, entry: BootLedgerEntry, branch: string) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return 'stale' as const;
+  return guardedChange(session, work_id, workExists, work => {
     work.bootLedger = rememberBoot(work.bootLedger, entry);
     work.history.push({
       at: entry.at,
@@ -152,7 +144,7 @@ export async function recordBootEnd(session: Session, work_id: string, entry: Bo
       });
     }
     return decision;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
@@ -166,11 +158,9 @@ export async function recordSwapStartWait(
   executionId: string,
   input: { code: string; detail: string | null; attempt: number; waitSeconds: number },
 ) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    const execution = work?.execution?.executionId === executionId ? work.execution : null;
-    const swap = open(execution?.swaps);
-    if (!work || !execution || !swap || execution.state !== 'started') return 'stale' as const;
+  const swapStarted = (work: WorkRecord) => swapOpen(work) && work.execution!.state === 'started';
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), swapStarted), work => {
+    const swap = open(work.execution!.swaps)!;
     const at = new Date().toISOString();
     swap.startWait = { code: input.code, detail: input.detail?.slice(0, 512) ?? null, attempt: input.attempt, waitSeconds: input.waitSeconds, at };
     work.history.push({
@@ -185,5 +175,5 @@ export async function recordSwapStartWait(
         ),
     });
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }

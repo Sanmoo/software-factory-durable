@@ -6,7 +6,7 @@ import type { JiraComment, JiraInputCursor, JiraTicketRef } from '../../issue-tr
 import type { CardReply, ControlReceipt, JiraOriginTracker, QuestionView } from '../types.js';
 import { jiraCancelComment, jiraCommentDecision, jiraGuidanceComment, jiraRequestId, type JiraCommentDecision } from '../rules/jira-conversation.js';
 import { headedBody, type FactoryCommentContent } from '../rules/jira-notices.js';
-import { works, type WorkRecord } from './work-record.js';
+import { guardedChange, workExists, loadWork, type WorkRecord } from './work-record.js';
 import { requests } from './documents.js';
 import { cancelIn } from './cycles.js';
 import { answerIn, questions, readQuestions } from './questions.js';
@@ -30,7 +30,7 @@ export async function ingestJiraComment(session: Session, work_id: string, comme
   return session.commit(async (tx): Promise<JiraIngestOutcome> => {
     const request = await tx.doc(requests, request_id, null);
     if (request.input) return replayed(request.receipt);
-    const work = (await tx.doc(works, work_id, null)).work;
+    const work = await loadWork(tx, work_id);
     if (!work || !onOriginCard(work, comment)) return { kind: 'none' };
     const known = await jiraQuestionsOf(tx, work);
     const accountId = authorOf(comment);
@@ -167,13 +167,11 @@ function recordJiraCommentReceipt(
 
 /** Monotone Jira cursor of the Work's origin Card (only after its comments were processed). */
 export async function recordJiraInputsCursor(session: Session, work_id: string, cursor: JiraInputCursor) {
-  return session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work;
-    if (!work) return;
+  await guardedChange(session, work_id, workExists, work => {
     const known = work.inputs?.cursor ?? null;
     if (known !== null && typeof known === 'object' && jiraInputOrder(cursor, known) <= 0) return;
     work.inputs = { cursor: { tracker: 'jira', createdAt: cursor.createdAt, commentId: cursor.commentId } };
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Which open Jira Works have their Card read every pass: like GitHub, once they ran or have an open Question. */

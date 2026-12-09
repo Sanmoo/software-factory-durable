@@ -1,6 +1,4 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ClosedCorrection, ConfiguredRepository, RepairReason } from '../types.js';
-import { ticketKey } from '../rules/admission.js';
 import { exhaustionCodes } from '../rules/budget.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import {
@@ -24,7 +22,7 @@ import { executionsOf } from '../rules/executions.js';
 import type { CodeRepository } from '../../code-repository/index.js';
 import type { GitHubScope } from '../../contracts/index.js';
 import { markInCorrection } from './feedback.js';
-import { ticketIndex, works, type WorkRecord } from './work-record.js';
+import { guardedChange, loadWork, openCurrentWork, ticketIndexIn, workExists, type WorkRecord } from './work-record.js';
 import { closeCorrection, openCorrectionPending } from './budget.js';
 import { activeExecution } from './execution.js';
 import { pendingScope } from './scope.js';
@@ -61,14 +59,9 @@ export async function observeRepair(
   limits: (repository: string) => Limits | undefined,
   listing: readonly WorkRecord[] = [],
 ): Promise<RepairObservation> {
-  return session.commit(async tx => {
-    const index = await tx.doc(ticketIndex);
-    const document = await tx.doc(works, work_id, null);
-    const work = document.work;
-    if (!work || work.result !== 'open' || index.tickets[ticketKey(work.ticket)]?.current !== work_id)
-      return { outcome: 'stale' as const, correctionId: null, reasons: [] };
+  const observed = await guardedChange(session, work_id, openCurrentWork, async (work, tx) => {
     const now = new Date().toISOString();
-    const base = work.stack ? (await tx.doc(works, work.stack.base, null)).work : null;
+    const base = work.stack ? await loadWork(tx, work.stack.base) : null;
     refreshTrunkConflict(work, base, now);
     // An active (reserved/started/held/not ceased) Execution: new facts wait for its next safe activation (no parallel writer).
     if (activeExecution(work.execution ?? null)) return { outcome: 'busy' as const, correctionId: work.correction?.correctionId ?? null, reasons: [] };
@@ -147,7 +140,7 @@ export async function observeRepair(
         const humanOnly = decision.reasons.every(isHumanReason);
         openCorrectionPending(
           work,
-          index,
+          await ticketIndexIn(tx),
           now,
           `${humanOnly ? 'human feedback' : 'effective impediment'}: ${summary(decision.reasons)}`,
           limits(work.repository.repository),
@@ -196,7 +189,8 @@ export async function observeRepair(
     }
     noteWaiting(work, now);
     return { outcome: decision.kind, correctionId: work.correction?.correctionId ?? null, reasons: decision.kind === 'none' ? decision.why : [] };
-  }, BACKGROUND_CONTEXT);
+  });
+  return observed === 'stale' ? { outcome: 'stale' as const, correctionId: null, reasons: [] } : observed;
 }
 
 /**
@@ -287,11 +281,10 @@ async function recordStackAncestry(deps: { stacks?: StackComparison; session: Se
   if (!query || ancestryAnswers(stack.ancestry, query)) return;
   const compared = await deps.stacks.repository.compareCommits(repo, query.baseHead, query.head).catch(() => null);
   if (compared?.state !== 'complete') return;
-  await deps.session.commit(async tx => {
-    const current = (await tx.doc(works, work.work_id, null)).work;
-    if (!current?.stack || current.publication?.pullRequest?.headSha !== query.head) return;
-    current.stack.ancestry = { ...query, contained: compared.status === 'ahead' || compared.status === 'identical', at: new Date().toISOString() };
-  }, BACKGROUND_CONTEXT);
+  const sameHead = (current: WorkRecord) => Boolean(current.stack) && current.publication?.pullRequest?.headSha === query.head;
+  await guardedChange(deps.session, work.work_id, sameHead, current => {
+    current.stack!.ancestry = { ...query, contained: compared.status === 'ahead' || compared.status === 'identical', at: new Date().toISOString() };
+  });
 }
 /** The heads to compare: for the rebase onto a ready Base, else for a conflict that may be only with the trunk. */
 const ancestryQuery = (work: WorkRecord, base: BaseHead | null) => stackRebaseQuery(work, base) ?? trunkConflictQuery(work, base);
@@ -299,19 +292,18 @@ type StackComparison = { repository: Pick<CodeRepository, 'compareCommits'>; rep
 
 /** History of the fresh revalidation that let the repair proceed to admission (its reasons, as read immediately before). */
 export const recordRepairRevalidation = (session: Session, work_id: string, correctionId: string, detail: string) =>
-  session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
+  guardedChange(session, work_id, workExists, work => {
     // Deduplicated: a revalidation repeated because admission was refused (e.g. no Slot) appends nothing new.
-    const last = [...(document.work?.history ?? [])].reverse().find(item => item.event === 'repair-revalidated');
+    const last = [...work.history].reverse().find(item => item.event === 'repair-revalidated');
     if (last && 'correctionId' in last && last.correctionId === correctionId && last.detail === detail.slice(0, 512)) return;
-    document.work?.history.push({
+    work.history.push({
       at: new Date().toISOString(),
       event: 'repair-revalidated',
       origin: 'controller-repair',
       correctionId,
       detail: detail.slice(0, 512),
     });
-  }, BACKGROUND_CONTEXT);
+  });
 
 /**
  * Whether the repair observation of a Work is due: a correction to follow, its own published pull request, human requests waiting, or
