@@ -224,6 +224,19 @@ export const isLiveCredentialExecution = (executionId: string) => liveExecutions
 /** Executions measured by THIS process (credentials and duration evidence of another process are reconciled at boot, never these). */
 export const isLiveExecution = isLiveCredentialExecution;
 
+/** How the dispatcher follows ONE Execution running in THIS process (spec #667). Its result is recorded in the store, never returned here. */
+type ExecutionHandle = {
+  readonly executionId: string;
+  /** Ends when the Execution ends. */
+  readonly done: Promise<void>;
+  /** Ticket 17/25: interrupts the activity scope; the first reason is kept. `not-running` once the Execution ended. */
+  interrupt(reason: 'delivered' | 'cancelled'): 'interrupted' | 'not-running';
+  /** Tickets 10/25: withdraws the credentials (worker notified, revocation attempted); `not-active` before issuance or once ended. */
+  withdraw(reason: Extract<CredentialWithdrawal, 'external-wait' | 'cancelled'>): Promise<'withdrawn' | 'not-active'>;
+  /** Live monotonic duration since the start commit, or null before it or once ended. */
+  elapsed(): number | null;
+};
+
 /** The credential lifecycle of ONE active Execution (`credential-lifecycle.ts`), its effects bound to the store, the ports and the calendar. */
 function credentialLifecycle(deps: {
   session: Session;
@@ -355,14 +368,10 @@ export function createDispatcher(deps: {
   const { session, ports } = deps;
   // Live duration/timeout clock (spec §5.7): local monotonic, separate from the polling cadence and from Pi Durable's own timers.
   const clock = ports.clock ?? systemClock;
-  // Monotonic start of each Execution running in THIS process (memory only): live duration for inspection.
-  const startedAt = new Map<string, number>();
-  const running = new Map<string, Promise<void>>();
+  // The Execution running in THIS process for each Work (memory only), from its reservation until it ends.
+  const handles = new Map<string, ExecutionHandle>();
   // Ticket 24: the dispatch pass that reserved each running Execution (memory only), handed to Sandbox.start as evidence.
   const passes = new Map<string, string>();
-  const lifecycles = new Map<string, ReturnType<typeof credentialLifecycle>>();
-  // Ticket 17/25: interruption of a running activity whose Work was delivered (merge confirmed) or cancelled meanwhile.
-  const interrupts = new Map<string, (reason: 'delivered' | 'cancelled') => void>();
   const stopping = new AbortController();
   let last: DispatchObservation | null = null;
   // Ticket 26: activities whose cessation an administrative stop could not confirm (the stop is then uncertain, never clean).
@@ -569,7 +578,7 @@ export function createDispatcher(deps: {
     const listing = await deps.readWorks();
     for (const listed of listing) {
       if (stopping.signal.aborted || reads >= discoveriesPerTick) return;
-      if (running.has(listed.work_id)) continue;
+      if (handles.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
         if (await superviseStack(listed, listing)) reads++;
@@ -860,7 +869,7 @@ export function createDispatcher(deps: {
     if (!discoveryDue(listed, step, listing)) return false;
     const work = await readWork(session, listed.work_id);
     const publication = work?.publication;
-    if (!work || !publication?.verified || running.has(work.work_id)) return false;
+    if (!work || !publication?.verified || handles.has(work.work_id)) return false;
     const verifiedPublication = { ...publication, verified: publication.verified };
     const { observation, observedAt, decision, visualEvidence } = await discover(work, verifiedPublication, step.attempted, listing);
     if (await adoptedBaseMerge(work, decision, listing)) return true;
@@ -905,7 +914,8 @@ export function createDispatcher(deps: {
     return 'released';
   }
 
-  async function execute(work: WorkRecord, execution: ExecutionView) {
+  /** `follow` receives the handle (without `done`) before the first await. */
+  async function execute(work: WorkRecord, execution: ExecutionView, follow: (handle: Omit<ExecutionHandle, 'done'>) => void) {
     const { executionId } = execution;
     // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
     const ports = onAdapter(deps.ports, execution.adapter);
@@ -993,10 +1003,8 @@ export function createDispatcher(deps: {
     const interruption: { reason: 'timeout' | 'delivered' | 'cancelled' | 'environment-ended' } = { reason: 'timeout' };
     let environmentWatch = new AbortController();
     let environmentEnd: { reason: string | null; terminatedAt: string | null } | null = null;
-    interrupts.set(work.work_id, reason => {
-      if (!interrupt.signal.aborted) interruption.reason = reason;
-      interrupt.abort();
-    });
+    // Cleared when the Execution ends: the handle then reports it as not running.
+    let following = true;
     const activitySignal = AbortSignal.any([stopping.signal, interrupt.signal]);
     const interrupted = () => interrupt.signal.aborted;
     const wait = <T>(promise: Promise<T>): Promise<T> =>
@@ -1022,6 +1030,21 @@ export function createDispatcher(deps: {
       );
     let startMono: number | null = null;
     const elapsed = () => (startMono === null ? null : Math.max(0, clock.monotonic() - startMono));
+    follow({
+      executionId,
+      interrupt(reason) {
+        if (!following) return 'not-running';
+        if (!interrupt.signal.aborted) interruption.reason = reason;
+        interrupt.abort();
+        return 'interrupted';
+      },
+      async withdraw(reason) {
+        if (!following || !lifecycle) return 'not-active';
+        await lifecycle.withdraw(reason, { notifyWorker: true });
+        return 'withdrawn';
+      },
+      elapsed: () => (following ? elapsed() : null),
+    });
     const activity = async (event: string) => {
       const ms = elapsed();
       if (ms !== null) await recordActivity(session, work.work_id, executionId, event, ms).catch(() => {});
@@ -1796,7 +1819,6 @@ export function createDispatcher(deps: {
             scope => scope.repository.toLowerCase() === configured.repository.toLowerCase() && scope.installationId === configured.installationId,
           ),
       });
-      lifecycles.set(work.work_id, lifecycle);
       liveExecutions.add(executionId);
       try {
         grant = await lifecycle.issueInitial();
@@ -2110,7 +2132,6 @@ export function createDispatcher(deps: {
           return;
         }
         startMono = startMark;
-        startedAt.set(executionId, startMark);
         armTimeout(execution.timing?.timeoutSeconds ?? null);
         observe(work.work_id, 'started');
         // v2 ticket 09 (V2-10, V2-13): the Builder activation that does the work, once per boot of this Execution. On a sandbox that
@@ -2518,10 +2539,8 @@ export function createDispatcher(deps: {
       timerStop.abort();
       environmentWatch.abort();
       bootClock.disarm();
-      lifecycles.delete(work.work_id);
-      interrupts.delete(work.work_id);
+      following = false;
       liveExecutions.delete(executionId);
-      startedAt.delete(executionId);
     }
   }
 
@@ -2657,45 +2676,34 @@ export function createDispatcher(deps: {
       request: { correctionId: correction.correctionId, reasons: structuredClone(reasons), headSha: reasons[0]!.headSha, baseTip: null },
     };
   }
-  const reservedIn = (tried: ReadonlySet<string>) => [...tried].filter(id => running.has(id)).length;
+  const reservedIn = (tried: ReadonlySet<string>) => [...tried].filter(id => handles.has(id)).length;
   const dispatcher = {
-    view: () => ({ running: running.size, last }),
+    view: () => ({ running: handles.size, last }),
     /** Whether an activity of this Work runs in THIS process (ticket 15 tracking skips it). */
-    active: (work_id: string) => running.has(work_id),
+    active: (work_id: string) => handles.has(work_id),
     /** Live monotonic duration of an Execution running in THIS process, or null (then the durable evidence is presented). */
     liveElapsed(executionId: string): number | null {
-      const start = startedAt.get(executionId);
-      return start === undefined ? null : Math.max(0, clock.monotonic() - start);
+      return [...handles.values()].find(handle => handle.executionId === executionId)?.elapsed() ?? null;
     },
     /** External wait / cancellation entry (tickets 10/25): withdraws the active Execution's credentials and attempts their revocation. */
     /** Ticket 17: whether an Execution of this Work runs in THIS owner (cleanup never touches a Work in use). */
-    running: (work_id: string) => running.has(work_id),
+    running: (work_id: string) => handles.has(work_id),
     /** Ticket 17: a confirmed delivery interrupts the Work's running activity (before activation, `confirmActivation` refuses it). */
     interruptDelivered(work_id: string): 'interrupted' | 'not-running' {
-      const stop = interrupts.get(work_id);
-      if (!stop) return 'not-running';
-      stop('delivered');
-      return 'interrupted';
+      return handles.get(work_id)?.interrupt('delivered') ?? 'not-running';
     },
     /**
      * Ticket 25: after the durable cancellation commit, the running activity of THIS owner has its credentials withdrawn (renewal stopped,
      * worker notified, revocation attempted) FIRST, then its activity scope is interrupted (SDK abort, own boot stop, Slot after cessation).
      */
     async cancel(work_id: string): Promise<'interrupted' | 'not-running'> {
-      const stop = interrupts.get(work_id);
-      if (!stop) return 'not-running';
-      await lifecycles
-        .get(work_id)
-        ?.withdraw('cancelled', { notifyWorker: true })
-        .catch(() => {});
-      stop('cancelled');
-      return 'interrupted';
+      const handle = handles.get(work_id);
+      if (!handle) return 'not-running';
+      await handle.withdraw('cancelled').catch(() => {});
+      return handle.interrupt('cancelled');
     },
     async withdraw(work_id: string, reason: Extract<CredentialWithdrawal, 'external-wait' | 'cancelled'>): Promise<'withdrawn' | 'not-active'> {
-      const lifecycle = lifecycles.get(work_id);
-      if (!lifecycle) return 'not-active';
-      await lifecycle.withdraw(reason, { notifyWorker: true });
-      return 'withdrawn';
+      return (await handles.get(work_id)?.withdraw(reason)) ?? 'not-active';
     },
     /**
      * One dispatch pass of the owner loop (ticket 24, spec §4.3): every free Slot is filled in THIS pass, in queue order (repairs first, FIFO in
@@ -2729,7 +2737,7 @@ export function createDispatcher(deps: {
     },
     async stop() {
       stopping.abort();
-      await Promise.allSettled(running.values());
+      await Promise.allSettled([...handles.values()].map(handle => handle.done));
       return { uncertain: uncertainStops };
     },
   };
@@ -2763,7 +2771,7 @@ export function createDispatcher(deps: {
     const works = await deps.readWorks();
     // Ticket 22 (spec §4.3): repairs before normal Works, FIFO in each category, no preemption of a running activity.
     const candidates = queueOrder(
-      works.filter(work => work.result === 'open' && work.queue.pending && !running.has(work.work_id) && !tried.has(work.work_id)),
+      works.filter(work => work.result === 'open' && work.queue.pending && !handles.has(work.work_id) && !tried.has(work.work_id)),
     ).map(work => ({
       work_id: work.work_id,
       blockers: dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: deps.currentAttempt(work) }).concat(
@@ -2964,11 +2972,12 @@ export function createDispatcher(deps: {
     }
     observe(work.work_id, 'reserved');
     passes.set(work.work_id, pass);
-    const task = execute(work, admission.execution).finally(() => {
-      running.delete(work.work_id);
+    let followed!: Omit<ExecutionHandle, 'done'>;
+    const done = execute(work, admission.execution, handle => (followed = handle)).finally(() => {
+      handles.delete(work.work_id);
       passes.delete(work.work_id);
     });
-    running.set(work.work_id, task);
+    handles.set(work.work_id, { ...followed, done });
     return true;
   }
   return dispatcher;
