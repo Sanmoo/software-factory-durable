@@ -30,7 +30,7 @@ humano fecha a issue. Agente nunca faz merge.
 
 ## Quando uma skill disser "publicar no issue tracker"
 
-Criar uma issue no GitHub.
+Criar uma issue no GitHub. A spec do `/to-spec` é a exceção: vai no corpo da issue grelhada (ver o `AGENTS.md`).
 
 ## Quando uma skill disser "buscar o ticket"
 

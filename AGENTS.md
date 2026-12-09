@@ -24,10 +24,12 @@ isso. O repositório só recebe o que vira produto.
 
 ### Fim de uma sessão de grilling
 
-Uma sessão de grilling termina com as decisões na conversa e a issue da spec só com a label de categoria
-(`bug` ou `enhancement`). O resto espera o comando do usuário:
+Uma sessão de grilling, também a que acontece dentro de `/triage`, termina com as decisões na conversa e a issue
+da spec só com a label de categoria (`bug` ou `enhancement`), sem label de triagem nem agent brief. O resto espera
+o comando do usuário:
 
-- a spec vai para a issue só com `/to-spec`;
+- a spec vai para a issue só com `/to-spec`, que a escreve no corpo da própria issue grelhada, sem criar issue
+  nova; a issue continua só com a label de categoria até o usuário decidir sobre `/to-tickets`;
 - as sub-issues são criadas só com `/to-tickets`;
 - mudanças de `GLOSSARY.md` e ADRs da sessão ficam commitadas numa branch e entram no PR de um ticket da spec, ou
   no da própria spec quando ela não tiver tickets.
