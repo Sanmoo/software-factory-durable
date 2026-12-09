@@ -11,7 +11,7 @@ import { createConductor, type ExecutionHandle } from '../../src/control/durable
 import { ticketOf } from '../../src/control/durable/ticket-comments.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation } from '../../src/control/types.js';
-import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { githubDoubles, githubTicketAccessOf, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { executionClock } from './budget-doubles.js';
 import { app, checkpointCommit, executionDoubles, pushWip, type GuestWorkspace, type Script } from './publication-doubles.js';
 
@@ -115,7 +115,7 @@ async function harness(
   const start = async () => {
     const work = (await readWork(session, work_id))!;
     const { attemptId } = await freshEvaluation(work);
-    const text = await ticketOf(access, work);
+    const text = await ticketOf(githubTicketAccessOf(github.tracker), work);
     assert.equal(text.kind, 'observed');
     const admission = await admitExecution(session, {
       work_id,

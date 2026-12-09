@@ -6,6 +6,7 @@ import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
 import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
+import type { TicketAccessOf } from './ticket-access.js';
 import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { linkRequest, requests, ticketIndex, works, type WorkRecord } from './admission.js';
@@ -323,6 +324,8 @@ export async function acceptReadinessAuthorization(
 export type ReadinessDeskOptions = {
   session: Session;
   access: AccessDependencies;
+  /** The reads of an admitted Ticket, from its tracker. */
+  ticketAccess: TicketAccessOf;
   readWorks(): Promise<WorkRecord[]>;
   /** Installation-level reconciliation state of THIS run (ticket 26). */
   installation(): 'settled' | 'reconciliation-required';
@@ -342,7 +345,7 @@ export type ReadinessDeskOptions = {
 /** The fresh dependency evaluation before a recheck, through the Dependency port of the Work's origin. */
 async function freshDependencies(deps: ReadinessDeskOptions, work: WorkRecord, dependencyAttempt: string) {
   const { evaluation } = await evaluateWorkDependencies(
-    deps.access,
+    deps.ticketAccess,
     deps.dependencies.ownCycles,
     work.ticket,
     dependencyAttempt,

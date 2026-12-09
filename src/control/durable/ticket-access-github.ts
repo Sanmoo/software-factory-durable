@@ -1,0 +1,36 @@
+import { createHash } from 'node:crypto';
+import type { GitHubTicketRef } from '../../issue-tracker/index.js';
+import type { AccessDependencies } from '../types.js';
+import { boundTicketBody, githubTicketComments } from '../rules/ticket-comments.js';
+import type { TicketAccess } from './ticket-access.js';
+
+// What GitHub gives the Control on an admitted issue. The text and comment reads are optional ports of the tracker: without one, the read
+// says it is not composed. An unexpected failure of a read is unavailable, never an empty read.
+
+type GitHubTracker = Pick<AccessDependencies['tracker'], 'readTicketText' | 'readTicketComments' | 'readDependencies'>;
+const failed = (code: string) => ({ kind: 'unavailable' as const, code });
+
+export const githubTicketAccess =
+  (tracker: GitHubTracker) =>
+  (ticket: GitHubTicketRef): TicketAccess => ({
+    async readText() {
+      if (!tracker.readTicketText) return failed('TICKET_TEXT_NOT_COMPOSED');
+      const read = await tracker.readTicketText(ticket).catch(() => failed('GITHUB_READ_FAILED'));
+      if (read.kind !== 'observed') return failed(read.code);
+      const bounded = boundTicketBody(read.body);
+      const sha256 = createHash('sha256')
+        .update(JSON.stringify([read.title, bounded.body]))
+        .digest('hex');
+      return {
+        kind: 'observed',
+        text: { kind: 'issue', issue: { observedAt: read.observedAt, title: read.title, body: bounded.body, truncated: bounded.truncated, sha256 } },
+      };
+    },
+    async readComments() {
+      if (!tracker.readTicketComments) return failed('TICKET_COMMENTS_NOT_COMPOSED');
+      const read = await tracker.readTicketComments(ticket).catch(() => failed('GITHUB_READ_FAILED'));
+      if (read.kind !== 'observed') return failed(read.code);
+      return { kind: 'observed', observedAt: read.observedAt, selected: githubTicketComments(read.comments) };
+    },
+    readDependencies: async () => tracker.readDependencies(ticket),
+  });

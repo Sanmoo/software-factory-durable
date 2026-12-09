@@ -34,6 +34,8 @@ import type {
 } from '../../src/code-repository/index.js';
 import type { PollingClock, SandboxPort } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
+import { resolveTicketAccess, unavailableTicketAccess } from '../../src/control/durable/ticket-access.js';
+import { githubTicketAccess } from '../../src/control/durable/ticket-access-github.js';
 import type { ChannelReport, EnvironmentDeclarationRead } from '../../src/contracts/index.js';
 import type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubUsage } from '../../src/contracts/index.js';
 
@@ -314,6 +316,10 @@ export const withoutClaims = <T extends { method: string; args?: unknown }>(call
   calls.filter(
     call => call.method !== 'findClaim' && !(call.method === 'postComment' && (call.args as { comment: { kind: string } }).comment.kind === 'claim'),
   );
+
+/** The reads of an admitted Ticket over a GitHub tracker double, as the Control composes them without a Jira client. */
+export const githubTicketAccessOf = (tracker: Parameters<typeof githubTicketAccess>[0]) =>
+  resolveTicketAccess({ github: githubTicketAccess(tracker), jira: unavailableTicketAccess });
 
 export function githubDoubles(remote: Remote) {
   const calls: { method: string; at: number; args?: unknown }[] = [];

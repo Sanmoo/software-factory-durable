@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import type { JiraCandidateObservation, JiraTicketObservation, JiraTicketRef, JiraUnavailable } from '../../issue-tracker/index.js';
-import type { AccessDependencies, JiraOriginTracker, TicketContent, TicketSource } from '../types.js';
+import type { AccessDependencies, JiraOriginTracker, TicketSource } from '../types.js';
 import { jiraAuthorizationFacts } from '../rules/cycles.js';
 import { suspendsAdmission } from '../rules/triage.js';
 import type { WorkRecord } from './admission.js';
@@ -152,31 +151,4 @@ export async function observeJiraAuthorization(access: Pick<AccessDependencies, 
     : await tracker.readTicket(work.ticket).catch(() => failedRead((work.ticket as JiraTicketRef).siteId));
   const source = jiraSourceOf(access, work);
   return { observation, facts: jiraAuthorizationFacts({ source, observation }) };
-}
-
-/** Jira ticket 04 (agent context): the Card's text for the Builder, read by the controller with its own adapter. */
-export async function readJiraContent(
-  access: Pick<AccessDependencies, 'trackers'>,
-  ticket: JiraTicketRef,
-): Promise<{ kind: 'observed'; content: TicketContent } | { kind: 'unavailable'; code: string }> {
-  const tracker = access.trackers?.jira;
-  if (!tracker) return { kind: 'unavailable', code: 'JIRA_TRACKER_NOT_COMPOSED' };
-  const read = await tracker.readTicketContent(ticket).catch(() => failedRead(ticket.siteId));
-  if (read.kind !== 'observed') return { kind: 'unavailable', code: read.code };
-  const sha256 = createHash('sha256')
-    .update(JSON.stringify([read.summary, read.description]))
-    .digest('hex');
-  return {
-    kind: 'observed',
-    content: {
-      source: 'jira-rest',
-      key: read.ticket.key,
-      url: read.ticket.url,
-      observedAt: read.observedAt,
-      summary: read.summary,
-      description: read.description,
-      truncated: read.truncated,
-      sha256,
-    },
-  };
 }

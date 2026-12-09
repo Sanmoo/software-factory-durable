@@ -30,44 +30,29 @@ import { pollingReserve } from '../rules/github-quota.js';
 import type { TriageDiscovery } from './triage-discovery.js';
 import type { AdmissionEvidence, AdmissionResult, WorkRecord } from './admission.js';
 import { evaluateJiraTicket, type JiraCandidateEvaluation } from './jira-evaluation.js';
+import { unreadObservation, type TicketAccessOf } from './ticket-access.js';
 
 const maxTimer = 2 ** 31 - 1;
-
-/** An observation that read nothing: never a release. */
-const unreadObservation = (ticket: TicketRef, observedCode: string, nextStep: string): DependencyObservation => ({
-  source: ticket.tracker === 'jira' ? 'jira-rest' : 'github-rest',
-  observedAt: new Date().toISOString(),
-  completeness: 'incomplete',
-  dependencies: [],
-  access: [],
-  limitations: [],
-  problems: [{ code: 'DEPENDENCY_READ_UNAVAILABLE', cause: 'read', url: ticket.url, observedCode, nextStep }],
-});
-/** A Ticket's Dependencies through the Dependency port of its ORIGIN adapter, selected by its persisted `tracker`. */
-async function readDependencies(access: Pick<AccessDependencies, 'tracker' | 'trackers'>, ticket: TicketRef): Promise<DependencyObservation> {
-  if (ticket.tracker === 'github') return access.tracker.readDependencies(ticket);
-  const jira = access.trackers?.jira;
-  if (jira) return jira.readDependencies(ticket);
-  return unreadObservation(ticket, 'JIRA_TRACKER_NOT_COMPOSED', 'This installation has no Jira adapter composed; nothing is read from the Card.');
-}
 
 /** One FRESH read of a Ticket's Dependencies through the Dependency port and its evaluation for the given attempt (polling round or dispatch
  * attempt), whatever its tracker. An unexpected read failure is an inconclusive observation, never a release. */
 export async function evaluateWorkDependencies(
-  access: Pick<AccessDependencies, 'tracker' | 'trackers'>,
+  ticketAccess: TicketAccessOf,
   ownCycles: (tickets: string[]) => Promise<Record<string, OwnCycleFacts>>,
   ticket: TicketRef,
   attemptId: string,
   /** The Base the Work may stack over, or the delivered Base that released it, given this evaluation (absent: nothing stacks). */
   stackBase?: (result: DependencyConclusion) => Promise<StackPlace | null>,
 ): Promise<{ evaluation: DependencyEvaluation; observation: DependencyObservation }> {
-  const observation = await readDependencies(access, ticket).catch(() =>
-    unreadObservation(
-      ticket,
-      'POLLING_QUERY_FAILED',
-      'Unexpected failure while reading the Dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
-    ),
-  );
+  const observation = await ticketAccess(ticket)
+    .readDependencies()
+    .catch(() =>
+      unreadObservation(
+        ticket,
+        'POLLING_QUERY_FAILED',
+        'Unexpected failure while reading the Dependencies; nothing is concluded. Inspect controller logs; polling retries with backoff.',
+      ),
+    );
   const own = await ownCycles(observation.dependencies.flatMap(item => (item.ticket === null ? [] : [item.ticket])));
   const result = evaluateDependencies({ observation, own });
   const place = (await stackBase?.(result)) ?? null;
@@ -157,6 +142,8 @@ type PendingWork = { work_id: string; ticket: TicketRef; environment?: WorkEnvir
  */
 export function createPoller(deps: {
   access: AccessDependencies;
+  /** The reads of an admitted Ticket, from its tracker. */
+  ticketAccess: TicketAccessOf;
   intervalSeconds: number;
   clock: PollingClock;
   paused(): Promise<boolean>;
@@ -445,7 +432,7 @@ export function createPoller(deps: {
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
       const { evaluation, observation } = await evaluateWorkDependencies(
-        deps.access,
+        deps.ticketAccess,
         deps.ownCycles,
         ticket,
         attemptId,
@@ -814,7 +801,7 @@ export function createPoller(deps: {
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
       const { observation, evaluation } = await evaluateWorkDependencies(
-        deps.access,
+        deps.ticketAccess,
         deps.ownCycles,
         work.ticket,
         attemptId,

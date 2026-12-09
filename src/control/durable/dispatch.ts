@@ -20,6 +20,7 @@ import { admitExecution, interruptionBasis, liftBaseAbsent, resumeBasis, awaitsA
 import { readOriginOf } from './origin-read.js';
 import { systemClock } from './polling.js';
 import { ticketOf } from './ticket-comments.js';
+import type { TicketAccessOf } from './ticket-access.js';
 import { readSpacing } from '../rules/github-quota.js';
 import { readQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
@@ -135,6 +136,8 @@ function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
 export function createDispatcher(deps: {
   session: Session;
   access: AccessDependencies;
+  /** The reads of an admitted Ticket, from its tracker. */
+  ticketAccess: TicketAccessOf;
   ports: AdapterExecutionPorts;
   /** Current polling round of the Work's evaluation source (GitHub: destination repository; Jira: origin source). */
   currentAttempt(work: WorkRecord): string | null;
@@ -214,7 +217,7 @@ export function createDispatcher(deps: {
   async function freshEvaluation(work: WorkRecord) {
     const attemptId = randomUUID();
     const { evaluation } = await evaluateWorkDependencies(
-      deps.access,
+      deps.ticketAccess,
       deps.ownCycles,
       work.ticket,
       attemptId,
@@ -976,7 +979,7 @@ export function createDispatcher(deps: {
     // Jira ticket 04 (agent context): the Builder has no Jira client or token; the controller reads the Card's text now and hands it over
     // with the request. An unreadable Card never starts on a guess.
     // So are the comments of the Ticket, read with the Work's first Execution (v1); later Executions carry the same.
-    const ticketText = await ticketOf(deps.access, work);
+    const ticketText = await ticketOf(deps.ticketAccess, work);
     if (ticketText.kind !== 'observed') {
       observe(work.work_id, 'refused', ticketText.reasons);
       return true;
