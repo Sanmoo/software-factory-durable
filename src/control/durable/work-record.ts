@@ -3,6 +3,7 @@ import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
 import type { ForgottenWork, WorkView } from '../types.js';
 import type { OwnCycle } from '../rules/dependencies.js';
 import { currentWork } from '../rules/divergence-records.js';
+import { ticketKey } from '../rules/admission.js';
 import type { Session } from './store.js';
 
 /** Installation-level Ticket → cycle index and FIFO admission sequence (spec §3.2), committed with each Work. */
@@ -94,4 +95,49 @@ export async function readWorks(session: Session): Promise<WorkRecord[]> {
 export async function readWork(session: Session, work_id: string): Promise<WorkRecord | undefined> {
   const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
   return work ? normalize(work) : undefined;
+}
+
+type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
+/** Whether a change on the Work still holds, checked inside its commit; it may read other documents (the Ticket index) through `tx`. */
+export type WorkPredicate = (work: WorkRecord, tx: Tx) => boolean | Promise<boolean>;
+/** The default predicate: the Work exists. */
+export const workExists: WorkPredicate = () => true;
+/** The Execution with this id is the Work's current one: a signal of an older Execution never changes the Work. */
+export const currentExecution =
+  (executionId: string): WorkPredicate =>
+  work =>
+    work.execution?.executionId === executionId;
+const currentOfTicket = async (work: WorkRecord, tx: Tx) => (await tx.doc(ticketIndex)).tickets[ticketKey(work.ticket)]?.current === work.work_id;
+/** The Work is open and the current one of its Ticket: a Work another one of the same Ticket replaced never changes. */
+export const openCurrentWork: WorkPredicate = async (work, tx) => work.result === 'open' && (await currentOfTicket(work, tx));
+/**
+ * The reconciliation variant of `openCurrentWork` (discovery and observation of a publication, never a request or an advance): it also
+ * passes a current Work closed without merge, and a cancelled Work even after another one of its Ticket replaced it.
+ */
+export const reconcilableWork: WorkPredicate = async (work, tx) =>
+  work.result === 'cancelled' || ((work.result === 'open' || work.result === 'closed-unmerged') && (await currentOfTicket(work, tx)));
+
+/** Combines general and domain predicates: all must hold, checked in order until one fails. */
+export const allOf =
+  (...predicates: WorkPredicate[]): WorkPredicate =>
+  async (work, tx) => {
+    for (const predicate of predicates) if (!(await predicate(work, tx))) return false;
+    return true;
+  };
+
+/**
+ * The guarded change on one Work: in one commit, loads the Work and applies `change` only when it exists and `predicate` holds; otherwise
+ * returns `'stale'` and writes nothing.
+ */
+export async function guardedChange<T>(
+  session: Session,
+  work_id: string,
+  predicate: WorkPredicate,
+  change: (work: WorkRecord, tx: Tx) => T | Promise<T>,
+): Promise<T | 'stale'> {
+  return session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work;
+    if (!work || !(await predicate(work, tx))) return 'stale' as const;
+    return change(work, tx);
+  }, BACKGROUND_CONTEXT);
 }

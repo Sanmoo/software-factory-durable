@@ -19,7 +19,7 @@ import {
   type Motive,
 } from '../rules/budget.js';
 import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
-import { legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './work-record.js';
+import { allOf, currentExecution, guardedChange, legacyCredentialLifecycle, ticketIndex, works, type WorkRecord } from './work-record.js';
 import { installation } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
@@ -663,15 +663,12 @@ function lifecycleOf(execution: ExecutionView) {
   execution.credentialLifecycle.workerNotice ??= null;
   return execution.credentialLifecycle;
 }
-async function onExecution<T>(session: Session, work_id: string, executionId: string, change: (execution: ExecutionView) => T): Promise<T | 'stale'> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    if (!execution || execution.executionId !== executionId) return 'stale' as const;
+const onExecution = <T>(session: Session, work_id: string, executionId: string, change: (execution: ExecutionView) => T) =>
+  guardedChange(session, work_id, currentExecution(executionId), work => {
+    const execution = work.execution!;
     lifecycleOf(execution);
     return change(execution);
-  }, BACKGROUND_CONTEXT);
-}
+  });
 
 /** Initial grant record of the current Execution (any state): intent before the call, then outcome/metadata. Never the token. */
 export async function recordIssuance(session: Session, work_id: string, executionId: string, update: Partial<CredentialGrantRecord>) {
@@ -841,40 +838,43 @@ export async function confirmStart(
   /** Identity of THIS controller process: the origin of the monotonic elapsed values of this Execution. */
   origin: string | null = null,
 ): Promise<'confirmed' | 'already-confirmed' | 'conflict' | 'stale'> {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    if (!document.work || !execution || execution.executionId !== executionId || receipt.workId !== work_id) return 'stale' as const;
-    if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return 'conflict' as const;
-    if (execution.start) return execution.start.receiptId === receipt.id ? ('already-confirmed' as const) : ('conflict' as const);
-    if (execution.state !== 'reserved' || execution.dispatch.phase !== 'activation-requested') return 'stale' as const;
-    execution.start = confirmedStart(receipt);
-    execution.state = 'started';
-    execution.dispatch.phase = 'started';
-    execution.dispatch.updatedAt = execution.start.confirmedAt;
-    history(document.work, 'execution-started', executionId, receipt.id);
-    // The single consumption of the reservation, in the same commit as the confirmed start.
-    consumeReservation(document.work, execution, execution.start.confirmedAt);
-    if (execution.timing)
-      Object.assign(execution.timing, {
-        origin,
-        startedAt: execution.start.confirmedAt,
-        lastActivity: { at: execution.start.confirmedAt, elapsedMs: 0, event: 'started' },
-      });
-    // The scope changes bound at admission were sent in THIS activation's first prompt: delivered (context), not proof of consumption.
-    for (const update of document.work.scopeUpdates ?? []) {
-      if (update.state !== 'pending' || !(execution.request.scopeUpdateIds ?? []).includes(update.scopeUpdateId)) continue;
-      Object.assign(update, { state: 'delivered', executionId, deliveredAt: execution.start.confirmedAt });
-      document.work.history.push({
-        at: execution.start.confirmedAt,
-        event: 'scope-update-delivered',
-        origin: 'controller-dispatch',
-        scopeUpdateId: update.scopeUpdateId,
-        detail: executionId,
-      });
-    }
-    return 'confirmed' as const;
-  }, BACKGROUND_CONTEXT);
+  return guardedChange(
+    session,
+    work_id,
+    allOf(currentExecution(executionId), () => receipt.workId === work_id),
+    work => {
+      const execution = work.execution!;
+      if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return 'conflict' as const;
+      if (execution.start) return execution.start.receiptId === receipt.id ? ('already-confirmed' as const) : ('conflict' as const);
+      if (execution.state !== 'reserved' || execution.dispatch.phase !== 'activation-requested') return 'stale' as const;
+      execution.start = confirmedStart(receipt);
+      execution.state = 'started';
+      execution.dispatch.phase = 'started';
+      execution.dispatch.updatedAt = execution.start.confirmedAt;
+      history(work, 'execution-started', executionId, receipt.id);
+      // The single consumption of the reservation, in the same commit as the confirmed start.
+      consumeReservation(work, execution, execution.start.confirmedAt);
+      if (execution.timing)
+        Object.assign(execution.timing, {
+          origin,
+          startedAt: execution.start.confirmedAt,
+          lastActivity: { at: execution.start.confirmedAt, elapsedMs: 0, event: 'started' },
+        });
+      // The scope changes bound at admission were sent in THIS activation's first prompt: delivered (context), not proof of consumption.
+      for (const update of work.scopeUpdates ?? []) {
+        if (update.state !== 'pending' || !(execution.request.scopeUpdateIds ?? []).includes(update.scopeUpdateId)) continue;
+        Object.assign(update, { state: 'delivered', executionId, deliveredAt: execution.start.confirmedAt });
+        work.history.push({
+          at: execution.start.confirmedAt,
+          event: 'scope-update-delivered',
+          origin: 'controller-dispatch',
+          scopeUpdateId: update.scopeUpdateId,
+          detail: executionId,
+        });
+      }
+      return 'confirmed' as const;
+    },
+  );
 }
 
 /** A scope update delivered by this Execution but not yet consumed (delivery alone never proves the Builder consumed it). */
@@ -966,35 +966,27 @@ function markTimeout(work: WorkRecord, execution: ExecutionView, elapsedMs: numb
 
 /** The live timer of THIS process reached the configured timeout of the CURRENT Execution (measured monotonic elapsed value). */
 export async function recordTimeout(session: Session, work_id: string, executionId: string, elapsedMs: number) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    if (
-      !document.work ||
-      !execution ||
-      execution.executionId !== executionId ||
-      !execution.timing ||
-      !timeoutReached(execution.timing.timeoutSeconds, elapsedMs)
-    )
-      return 'stale' as const;
+  const reached = (work: WorkRecord) => !!work.execution?.timing && timeoutReached(work.execution.timing.timeoutSeconds, elapsedMs);
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), reached), work => {
+    const execution = work.execution!;
+    const timing = execution.timing!;
     const at = new Date().toISOString();
-    markTimeout(document.work, execution, elapsedMs, 'measured', at);
+    markTimeout(work, execution, elapsedMs, 'measured', at);
     // The proven value is also the last durable activity of THIS origin: reconciliation after a crash must never lower it.
-    if ((execution.timing.lastActivity?.elapsedMs ?? -1) < elapsedMs) execution.timing.lastActivity = { at, elapsedMs, event: 'timeout-reached' };
+    if ((timing.lastActivity?.elapsedMs ?? -1) < elapsedMs) timing.lastActivity = { at, elapsedMs, event: 'timeout-reached' };
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /** Last activity observed by the controller (start, handoff, reviewers, question...): presentation and the proven lower bound after a crash. */
 export async function recordActivity(session: Session, work_id: string, executionId: string, event: string, elapsedMs: number) {
-  return session.commit(async tx => {
-    const document = await tx.doc(works, work_id, null);
-    const execution = document.work?.execution ?? null;
-    if (!execution || execution.executionId !== executionId || !execution.timing?.startedAt || execution.timing.duration) return 'stale' as const;
-    if ((execution.timing.lastActivity?.elapsedMs ?? 0) > elapsedMs) return 'stale' as const;
-    execution.timing.lastActivity = { at: new Date().toISOString(), elapsedMs, event };
+  // An activity is recorded only while the started Execution is measured, and never below the last one recorded.
+  const inOrder = ({ execution }: WorkRecord) =>
+    !!execution?.timing?.startedAt && !execution.timing.duration && (execution.timing.lastActivity?.elapsedMs ?? 0) <= elapsedMs;
+  return guardedChange(session, work_id, allOf(currentExecution(executionId), inOrder), work => {
+    work.execution!.timing!.lastActivity = { at: new Date().toISOString(), elapsedMs, event };
     return 'recorded' as const;
-  }, BACKGROUND_CONTEXT);
+  });
 }
 
 /**
