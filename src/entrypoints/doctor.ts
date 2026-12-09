@@ -1,7 +1,7 @@
 import { constants, lstat, readFile, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
-import { readConfiguration } from './configuration.js';
+import { readConfiguration, type DefinitionReport } from './configuration.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
@@ -9,6 +9,31 @@ import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, Lamb
 // A subscription token from `claude setup-token` lasts one year; the doctor warns a month before.
 const subscriptionWarningDays = 335;
 const login = 'Operator runs `factory login --harness claude-code --root <root>` on this host; doctor never calls the network.';
+
+/**
+ * What `doctor` says, offline, of a Factory definition from a repository: the commit of the applied copy, and the tip the last start refused,
+ * with its commit and error codes. Without a copy, the configuration errors say why.
+ */
+function definitionDiagnostics(report: DefinitionReport | undefined): Diagnostic[] {
+  if (!report || report.commit === null) return [];
+  const branch = `${report.repository}@${report.branch}`;
+  const tip = report.tip && 'commit' in report.tip ? report.tip : undefined;
+  return [
+    tip
+      ? {
+          id: 'factory-definition',
+          status: 'unverified',
+          message: `The tip ${tip.commit} of ${branch} was refused at the last start (${tip.errors.map(error => `${error.code} ${error.path}`).join(', ')}); the factory runs the applied copy ${report.commit}.`,
+          nextStep: `Fix factory.yaml in ${branch} by a pull request, checked first with \`factory definition validate\`; the applied copy keeps running meanwhile.`,
+        }
+      : {
+          id: 'factory-definition',
+          status: 'ok',
+          message: `The factory runs the applied copy ${report.commit} of ${branch}, the last valid tip the controller read.`,
+          nextStep: 'None; a merge into the branch is read at the next start.',
+        },
+  ];
+}
 
 /**
  * What `doctor` says of the Claude Code credential file, offline: readable and in the format of its type, and for a subscription token,
@@ -82,8 +107,8 @@ export async function doctor(
   const canonicalRoot = await realpath(root).catch(() => resolve(root));
   // Release first: only a recognized release contributes its production worker profile.
   const release = await inspectRelease(canonicalRoot, applicationRoot());
-  const { configuration, checks: configurationChecks, versions } = await readConfiguration(canonicalRoot, options);
-  const checks: Diagnostic[] = [...release.checks, ...configurationChecks];
+  const { configuration, checks: configurationChecks, versions, definition } = await readConfiguration(canonicalRoot, options);
+  const checks: Diagnostic[] = [...release.checks, ...configurationChecks, ...definitionDiagnostics(definition)];
   checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));
   const paths = {
     root: canonicalRoot,

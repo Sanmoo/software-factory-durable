@@ -267,3 +267,24 @@ test('a link to GitHub that is not https is shown as text', async () => {
   assert.ok(!text.includes('href="javascript:'), text);
   assert.ok(section(text, 'Sua vez').includes('acme/app#41'));
 });
+
+test('the Installation block names the commit of the applied Factory definition and a refused tip with its error codes', async () => {
+  const definition = {
+    repository: 'acme/factory-definition',
+    branch: 'main',
+    installationId: 7,
+    commit: '1'.repeat(40),
+    tip: { commit: '2'.repeat(40), errors: [{ file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.builder' }] },
+  };
+  const { text } = await rendered(() => list([blocked]), { ...status, definition } as unknown as ControlStatus);
+  const installation = text.split('<summary>Instalação</summary>')[1]!;
+  for (const shown of [
+    'status.definition.commit',
+    '1'.repeat(40),
+    'status.definition.tip.commit',
+    '2'.repeat(40),
+    'status.definition.tip.errors.0.code',
+    'CONFIGURATION_INVALID',
+  ])
+    assert.ok(installation.includes(shown), shown);
+});
