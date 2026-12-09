@@ -176,17 +176,6 @@ export function rollbackPrechecks(
   journal: RollbackJournal,
   definition?: { commit: string; refusal: RollbackRefusal | null },
 ): Diagnostic[] {
-  const definitionChecks = definition
-    ? [
-        check(
-          'rollback:definition',
-          definition.refusal === null,
-          definition.refusal?.message ??
-            `The applied copy of the Factory definition (commit ${definition.commit}) declares a schema version release ${journal.from.release} validates.`,
-          definition.refusal?.nextStep ?? 'Nothing to do.',
-        ),
-      ]
-    : [];
   return [
     check(
       'rollback:storage',
@@ -200,6 +189,14 @@ export function rollbackPrechecks(
       configurationRefusal?.message ?? `config.yaml declares a schema version release ${journal.from.release} validates.`,
       configurationRefusal?.nextStep ?? 'Nothing to do.',
     ),
-    ...definitionChecks,
+    ...(definition ? [definitionPrecheck(definition, journal)] : []),
   ];
+}
+function definitionPrecheck({ commit, refusal }: { commit: string; refusal: RollbackRefusal | null }, journal: RollbackJournal): Diagnostic {
+  return check(
+    'rollback:definition',
+    refusal === null,
+    refusal?.message ?? `The applied copy of the Factory definition (commit ${commit}) declares a schema version release ${journal.from.release} validates.`,
+    refusal?.nextStep ?? 'Nothing to do.',
+  );
 }

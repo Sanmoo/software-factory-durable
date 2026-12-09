@@ -1217,7 +1217,7 @@
     {
       "file": "src/entrypoints/controller/upgrade.ts",
       "function": "upgrade",
-      "complexity": 46,
+      "complexity": 45,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 55."
     },
     {
