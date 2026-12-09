@@ -1,5 +1,21 @@
+import type { BuilderGrant } from '../../contracts/index.js';
 import { impediment } from './impediment-owner.js';
-import type { BootDuration, BootLedgerEntry, Impediment, OriginObservation } from '../types.js';
+import { bootNoticeDue, newBootNotice, originContinuity, type OriginComparison } from './boot-notice.js';
+import { gateCorrectionPush, gateRefusedCode } from './preservation.js';
+import { bootCapacityWait, environmentEndedCode, isBootCapacityRefusal } from './recovery.js';
+import type { inheritedFindings } from './review.js';
+import type {
+  BootDuration,
+  BootLedgerEntry,
+  BootNoticeRecord,
+  BranchObservation,
+  ExecutionPorts,
+  Impediment,
+  OriginObservation,
+  PreservationOccasion,
+  PreservationView,
+  SessionRef,
+} from '../types.js';
 export type { BootLedgerEntry } from '../types.js';
 
 // Pure rules of the clock of one boot, bounded by the sandbox's maximum boot duration, the
@@ -110,4 +126,471 @@ export function noProgressImpediment(
       `sandbox profile, then let the Work try again with \`factory resume ${input.workId ?? '<work>'} --request-id <id>\` (it returns as one operational recovery and the sequence of ` +
       'boots is counted from zero), or cancel it.',
   });
+}
+
+type Sandbox = ExecutionPorts['sandbox'];
+type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
+type Completion = Awaited<Handle['completed']>;
+/** The environment and the boot this Execution owns now. */
+type OwnBoot = Omit<Parameters<Sandbox['stop']>[0], 'reason'>;
+type StartResult = Awaited<ReturnType<Sandbox['start']>>;
+type InterruptResult = Awaited<ReturnType<NonNullable<Sandbox['interruptCalls']>>>;
+/** Control's own read of the Work branch on `origin`. */
+export type OriginRead = { kind: 'observed'; branch: BranchObservation; comparison: OriginComparison | null } | { kind: string; code: string };
+type SwapEnd = { status: 'lost' | 'blocked' | 'held' | 'failed'; code: string | null };
+type SwapReturn = { kind: 'return' } | { kind: 'continued'; handle: Handle; firstRound: number };
+const returned = { kind: 'return' } as const;
+const codeOf = (error: unknown, fallback: string) => (error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback);
+const quietly = (recorded: Promise<unknown>) => recorded.catch(() => {});
+/**
+ * The session ref after a Host-initiated activation CONTINUED the working session (a gate correction, a swap notice): identity, hash and
+ * size are the latest activation's (the file grew), the profile stays the WORKING activation's. Those activations run without the handoff
+ * policy, so the Workers record their ref with a tool set that lacks `handoff`; recorded as the Execution's session it made the next
+ * resume, planned with the handoff policy, see a different tool set and REPLACE the session (V2-10; observed in a real account on
+ * 2026-11-21: `replace`/`SESSION_INCOMPATIBLE`, differences `tools`, after a correction the gate then accepted).
+ */
+export const continuedBy = (working: SessionRef, latest: SessionRef): SessionRef => ({ ...latest, profile: working.profile });
+const noticeStatus = (result: Completion) => (result.status === 'success' ? 'completed' : result.status === 'question' ? 'question' : 'failure');
+const noticeCode = (result: Completion) => (result.status === 'failure' ? result.code : result.status === 'boot-swap' ? 'SWAP_NOTICE_YIELDED' : null);
+const notContinuousDetail = (read: { outcome: string; code?: string }) => `BOOT_SWAP_ORIGIN_NOT_CONTINUOUS:${read.code ?? read.outcome}`;
+
+/** What the clock of a boot, its stop and its record in the Work's ledger touch in the world. */
+export type BootClockEffects = {
+  monotonic(): number;
+  /** Waits `ms` and rejects when `signal` aborts. */
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** The environment and boot of the Execution, while it has both. */
+  own(): OwnBoot | null;
+  deliver: ExecutionPorts['workers']['deliver'];
+  /** Undefined when the sandbox cannot interrupt a call. */
+  interruptCalls(input: OwnBoot & { invocationId: string }): Promise<InterruptResult> | undefined;
+  /** What a dropped tool channel left on the boot, read before its stop. */
+  channelReport(): Promise<unknown>;
+  stop: Sandbox['stop'];
+  /** The maximum duration was reached: the boot is over. */
+  durationReached(): void;
+  /** The Work branch tip on `origin`, at the end of a lost boot. */
+  readTip(): Promise<OriginRead>;
+  endSwap(outcome: SwapEnd): Promise<unknown>;
+  recordBootEnd(entry: BootLedgerEntry): Promise<ReturnType<typeof bootLoopDecision> | 'stale'>;
+  /** The calendar's now, as an ISO timestamp. */
+  at(): string;
+  observe(event: string, reasons?: string[]): void;
+};
+
+/** What the planned swap touches in the world besides the boot clock's effects. */
+export type SwapEffects = {
+  beginSwap(input: { fromBoot: string; yieldedInvocationId: string; interrupted: boolean }): Promise<unknown>;
+  /** The Builder invocation of this Execution, and the one that continues it after the swap. */
+  invocationId(): string;
+  setInvocation(invocationId: string): void;
+  newId(): string;
+  activity(event: string): Promise<void>;
+  /** The grant in force; undefined once withdrawn. */
+  credential(): BuilderGrant | undefined;
+  pullRequest(): Promise<boolean>;
+  recordNotice(notice: { invocationId: string; status?: 'not-started' | 'completed' | 'question' | 'failure'; code?: string | null }): Promise<unknown>;
+  checkStop(): void;
+  interrupted(): boolean;
+  activateNotice(input: OwnBoot & { invocationId: string; prompt: string; session: SessionRef; credential: BuilderGrant }): Promise<Handle>;
+  activateSuccessor(input: {
+    invocationId: string;
+    boot: OwnBoot['boot'];
+    prompt: string;
+    first: number;
+    findings: ReturnType<typeof inheritedFindings>;
+    session: SessionRef;
+    credential: BuilderGrant;
+  }): Promise<Handle>;
+  attach(worker: string): Promise<void>;
+  /** Ends with the interruption of the Execution. */
+  wait<T>(promise: Promise<T>): Promise<T>;
+  /** Renews the credential while `promise` runs. */
+  renewWhile<T>(promise: Promise<T>): Promise<T>;
+  gate(occasion: PreservationOccasion, returned: { session: SessionRef | null }): Promise<'accepted' | 'lost' | 'stale'>;
+  endAsLoss(code: string): Promise<void>;
+  /** The commit the gate confirmed for the Work. */
+  preservation(): Promise<PreservationView | null>;
+  /** Ends the watch of the environment of the boot being replaced. */
+  unwatch(): void;
+  hold(code: string, nextStep: string, detail?: string): Promise<unknown>;
+  /** The Execution ends without a boot: its timeout clock stops, its end is recorded, its credentials withdrawn and its Slot released. */
+  stopTimeout(): void;
+  recordEnd(code: string, session: SessionRef | null): Promise<unknown>;
+  withdraw(): Promise<void>;
+  release(): Promise<unknown>;
+  /** Starts the boot that replaces the swapped one, at `commit`. */
+  start(commit: string): Promise<StartResult>;
+  recordStartWait(input: { code: string; detail: string | null; attempt: number; waitSeconds: number }): Promise<unknown>;
+  /** Waits out a refusal for capacity; ends with the interruption of the Execution. */
+  capacitySleep(ms: number): Promise<void>;
+  /** The new boot is the Execution's own from now on. */
+  booted(boot: OwnBoot['boot']): void;
+  /** Control's read of the Work branch on `origin`, compared with `commit`. */
+  readFrom(commit: string): Promise<OriginRead>;
+  completeSwap(input: { fromBoot: string; toBoot: string; commit: string }): Promise<unknown>;
+  /** The first review round of the continuation and the findings its session holds. */
+  rounds(): Promise<{ first: number; findings: ReturnType<typeof inheritedFindings> }>;
+  recordContinuation(input: { boot: string; invocationId: string; bootNotice: BootNoticeRecord | null }): Promise<unknown>;
+};
+
+/**
+ * The clock of the boots of ONE Execution, the planned swap between two of them, the stop of its own boot and the record of its end in
+ * the Work's ledger. `scope` ends with the owner stop or the interruption of the Execution. Everything that touches the world is an
+ * injected function; no I/O, clock or timer of its own. This clock is the boot's: the Execution timeout keeps running across a swap.
+ */
+export function bootRotation(input: {
+  schedule: BootSchedule;
+  executionId: string;
+  branch: string;
+  remote: string;
+  checkoutPath: string;
+  scope: AbortSignal;
+  effects: BootClockEffects;
+}) {
+  const { schedule, executionId, branch, remote, scope, effects } = input;
+  let clock = new AbortController();
+  let mono = 0;
+  let begin: 'start' | 'planned-swap' = 'start';
+  let startTip: OriginObservation = { state: 'unknown', code: 'ORIGIN_NOT_READ' };
+  /** The commit the CURRENT boot cloned (Control's read of `origin`); null with a persistent disk. */
+  let startCommit: string | null = null;
+  let ceased = false;
+  /** `working`: the Builder activation doing the work of this Execution, while it runs (the only one a swap is asked of). */
+  const rotation: { due: boolean; requested: boolean; interrupted: boolean; working: { worker: string; invocationId: string } | null } = {
+    due: false,
+    requested: false,
+    interrupted: false,
+    working: null,
+  };
+
+  /**
+   * v2 ticket 09 (V2-13): the working Builder is told that the swap is due. Nothing is interrupted: its Host lets the call in flight
+   * return and then ends the activation `boot-swap` with the session preserved. A delivery that fails changes nothing here: the boot
+   * clock goes on to the interruption and, at the end of the boot, to the loss path.
+   */
+  async function requestYield() {
+    if (!rotation.due || rotation.requested || !rotation.working) return;
+    rotation.requested = true;
+    const delivered = await effects
+      .deliver(rotation.working.worker, { kind: 'boot-swap' })
+      .catch(() => ({ status: 'failure' as const, code: 'DELIVERY_UNCONFIRMED' }));
+    effects.observe('boot-swap-requested', [delivered.status === 'failure' ? delivered.code : delivered.status]);
+    // Not delivered (the worker had not started yet, or its channel did not answer): asked again with half the margin left.
+    if (delivered.status === 'failure') rotation.requested = false;
+  }
+  /** With half the margin left, the call of the working session that has not returned is interrupted by the sandbox. */
+  async function interruptCall() {
+    const own = effects.own();
+    if (!rotation.working || !own) return;
+    const pending = effects.interruptCalls({ ...own, invocationId: rotation.working.invocationId });
+    if (!pending) return;
+    const result = await pending.catch(() => ({ status: 'unavailable' as const, code: 'INTERRUPTION_FAILED' }));
+    // Only a call that was really cut is told to the session as interrupted.
+    rotation.interrupted = result.status === 'interrupted' && result.calls > 0;
+    effects.observe('boot-swap-call-interrupted', [result.status === 'interrupted' ? String(result.calls) : result.code]);
+  }
+  /**
+   * The clock of one boot, started when its start was requested: at the margin the swap becomes due; with half the margin left a call
+   * that has not returned is interrupted by the sandbox; at the maximum duration the boot is over and whatever the gate did not accept
+   * is lost (the loss path of the environment that ended, V2-13).
+   */
+  function arm() {
+    clock.abort();
+    clock = new AbortController();
+    Object.assign(rotation, { due: false, requested: false, interrupted: false });
+    const signal = AbortSignal.any([clock.signal, scope]);
+    const origin = mono;
+    const until = async (offset: number) => {
+      for (let left = offset - (effects.monotonic() - origin); left > 0 && !signal.aborted; left = offset - (effects.monotonic() - origin))
+        await effects.sleep(left, signal);
+      return !signal.aborted;
+    };
+    void (async () => {
+      if (!(await until(schedule.marginAtMs))) return;
+      rotation.due = true;
+      await requestYield();
+      if (!(await until(schedule.interruptAtMs))) return;
+      await requestYield();
+      await interruptCall();
+      if (await until(schedule.endAtMs)) effects.durationReached();
+    })().catch(() => {});
+  }
+  /** Stops the own boot; undefined when the Execution has none. */
+  async function stop(reason: string) {
+    clock.abort();
+    const own = effects.own();
+    if (!own) return undefined;
+    await effects.channelReport();
+    return effects.stop({ ...own, reason }).catch(() => ({ status: 'indeterminate' as const, cessationConfirmed: false as const, code: 'STOP_UNAVAILABLE' }));
+  }
+  /**
+   * v2 ticket 09 (V2-14): one ended boot of this Work enters its ledger; the limit against loops is decided in that same commit. `loss`
+   * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
+   */
+  async function noteEnd(end: 'loss' | 'end', code: string = environmentEndedCode) {
+    const own = effects.own();
+    if (!own) return;
+    const endTip: OriginObservation =
+      end === 'end'
+        ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }
+        : await effects.readTip().then(
+            read => ('branch' in read ? read.branch : { state: 'unknown' as const, code: read.code }),
+            () => ({ state: 'unknown' as const, code: 'ORIGIN_READ_FAILED' }),
+          );
+    if (end === 'loss') await quietly(effects.endSwap({ status: 'lost', code }));
+    await quietly(effects.recordBootEnd({ boot: own.boot, executionId, begin, end, startTip, endTip, at: effects.at() }));
+  }
+
+  /** The swap notice: its OWN activation of the working session, in the boot that is about to end. The session as it left it, or `stale`. */
+  async function notify(session: SessionRef, interrupted: boolean, own: OwnBoot, fx: SwapEffects): Promise<SessionRef | 'stale'> {
+    const invocationId = fx.newId();
+    const credential = fx.credential();
+    const pullRequest = await fx.pullRequest();
+    const prompt = swapNoticePrompt({
+      branch,
+      push: gateCorrectionPush(branch, remote),
+      secondsLeft: Math.max(0, (schedule.endAtMs - (effects.monotonic() - mono)) / 1000),
+      interrupted,
+      pullRequest,
+    });
+    if (!credential) {
+      await fx.recordNotice({ invocationId, status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' });
+      return session;
+    }
+    // The invocation is recorded BEFORE the launch: an activation of this Execution is never unknown to the authority.
+    if ((await fx.recordNotice({ invocationId })) === 'stale') {
+      effects.observe('stale');
+      return 'stale';
+    }
+    fx.checkStop();
+    const notifier = await fx.activateNotice({ ...own, invocationId, prompt, session, credential }).catch(async error => {
+      if (scope.aborted) throw error;
+      await fx.recordNotice({ invocationId, status: 'not-started', code: codeOf(error, 'SWAP_NOTICE_ACTIVATION_FAILED') });
+      return null;
+    });
+    return notifier ? noticed(notifier, invocationId, session, fx) : session;
+  }
+  /** The notice is part of the session from here on; a notice that failed leaves the session as the work left it. */
+  async function noticed(notifier: Handle, invocationId: string, session: SessionRef, fx: SwapEffects) {
+    await fx.attach(notifier.worker);
+    try {
+      await fx.wait(notifier.started);
+      await fx.activity('boot-swap-notice-started');
+      const result = await fx.wait(fx.renewWhile(notifier.completed));
+      await fx.recordNotice({ invocationId, status: noticeStatus(result), code: noticeCode(result) });
+      return result.status !== 'failure' && result.session ? continuedBy(session, result.session) : session;
+    } finally {
+      notifier.close();
+    }
+  }
+  /** Cessation confirmed BEFORE anything else starts: never two boots of one Work at the same time. */
+  async function cease(fx: SwapEffects): Promise<boolean> {
+    fx.unwatch();
+    const stopped = await fx.renewWhile(stop('planned-swap'));
+    if (stopped?.cessationConfirmed) return (ceased = true);
+    await quietly(effects.endSwap({ status: 'held', code: 'BOOT_SWAP_CESSATION_UNCONFIRMED' }));
+    await fx.hold(
+      'BOOT_SWAP_CESSATION_UNCONFIRMED',
+      'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
+        '(never two boots of one Work at once). The Slot is kept; the next controller boot reconciles it (ticket 26).',
+    );
+    return false;
+  }
+  /** The Execution ends here instead of continuing: its old boot ceased, so the Slot is released at once. */
+  async function endWithoutBoot(fx: SwapEffects, session: SessionRef | null, status: 'blocked' | 'failed', code: string, detail = code) {
+    fx.stopTimeout();
+    await quietly(effects.endSwap({ status, code: detail }));
+    await fx.recordEnd(code, session);
+    await fx.withdraw();
+    await fx.release();
+    effects.observe(`boot-swap-${status}`, [detail]);
+    return returned;
+  }
+  /**
+   * Operator decision 5, extended to the swap (final review, should-fix 5): a refusal of the service for capacity started nothing and
+   * the work is on `origin`, so the Execution waits (15 s, 60 s, then 300 s repeated) and tries again by itself: no impediment and no
+   * operational recovery. The Execution's own timeout still applies to the wait; an interruption ends it at once.
+   */
+  async function startNext(commit: string, fx: SwapEffects): Promise<StartResult | 'stale'> {
+    for (let attempt = 0; ; attempt += 1) {
+      fx.checkStop();
+      mono = effects.monotonic();
+      const next = await fx.renewWhile(fx.start(commit));
+      if (next.status !== 'failure' || !isBootCapacityRefusal(`START_${next.code}`)) return next;
+      const waitSeconds = bootCapacityWait(attempt);
+      if ((await fx.recordStartWait({ code: `START_${next.code}`, detail: next.detail ?? null, attempt, waitSeconds })) === 'stale') {
+        effects.observe('stale');
+        return 'stale';
+      }
+      effects.observe('boot-swap-capacity-wait', [`START_${next.code}`, String(waitSeconds)]);
+      await fx.wait(fx.renewWhile(fx.capacitySleep(waitSeconds * 1000)));
+    }
+  }
+  /**
+   * The same session continues in the new boot, starting with the fixed notice of the new boot (V2-11: it is the first activation it
+   * sees there). Review rounds go on after the ones this Execution already used; the session holds the findings delivered so far.
+   */
+  /** What the continued session reads first in the new boot, and the record of the new-boot notice (null when it is not due). */
+  function continuationOf(
+    next: Extract<StartResult, { status: 'success' }>,
+    read: Extract<ReturnType<typeof originContinuity>, { outcome: 'continuous' }>,
+    swap: { oldBoot: string; interrupted: boolean },
+  ): { prompt: string; bootNotice: BootNoticeRecord | null } {
+    const due = bootNoticeDue({ lastSeen: swap.oldBoot, boot: next.boot });
+    const artifacts = { restored: [...(next.artifacts?.restored ?? [])], lost: (next.artifacts?.lost.length ?? 0) > 0 };
+    const notice = newBootNotice({
+      branch,
+      checkout: input.checkoutPath,
+      startCommit: read.startCommit,
+      confirmed: read.confirmed,
+      commits: read.commits,
+      truncated: read.truncated,
+      artifacts,
+    });
+    const prompt = `${due ? `${notice}\n\n` : ''}${swapContinuationPrompt({ interrupted: swap.interrupted })}`;
+    const bootNotice = due
+      ? { boot: next.boot, previousBoot: swap.oldBoot, startCommit: read.startCommit, confirmed: read.confirmed, commits: read.commits.length, ...artifacts }
+      : null;
+    return { prompt, bootNotice };
+  }
+  async function continueIn(
+    next: Extract<StartResult, { status: 'success' }>,
+    read: Extract<ReturnType<typeof originContinuity>, { outcome: 'continuous' }>,
+    swap: { oldBoot: string; commit: string; session: SessionRef; interrupted: boolean },
+    fx: SwapEffects,
+  ): Promise<SwapReturn> {
+    const abandon = async () => {
+      effects.observe('stale');
+      await stop('boot swap abandoned');
+      return returned;
+    };
+    if ((await fx.completeSwap({ fromBoot: swap.oldBoot, toBoot: next.boot, commit: swap.commit })) === 'stale') return abandon();
+    // Interrupted while the boot started (timeout, cancellation, delivery): the ordinary interruption stops this new boot.
+    if (fx.interrupted()) throw new Error('EXECUTION_TIMEOUT');
+    const { prompt, bootNotice } = continuationOf(next, read, swap);
+    const { first, findings } = await fx.rounds();
+    const credential = fx.credential();
+    if (!credential) throw new Error('CREDENTIALS_WITHDRAWN');
+    const invocationId = fx.newId();
+    if ((await fx.recordContinuation({ boot: next.boot, invocationId, bootNotice })) === 'stale') return abandon();
+    // The Builder invocation of this Execution is now the one that continues the session (Questions and receipts are correlated with it).
+    fx.setInvocation(invocationId);
+    fx.checkStop();
+    const successor = await fx.activateSuccessor({ invocationId, boot: next.boot, prompt, first, findings, session: swap.session, credential });
+    await fx.attach(successor.worker);
+    await fx.wait(successor.started).catch(error => {
+      successor.close();
+      throw error;
+    });
+    await fx.activity('boot-swap-continued');
+    effects.observe('boot-swapped', [next.boot]);
+    return { kind: 'continued', handle: successor, firstRound: first };
+  }
+  /** The new boot starts at the tip of the Work branch on `origin`, only once the old one ceased; then the session continues in it. */
+  async function replace(preserved: PreservationView, oldBoot: string, session: SessionRef, interrupted: boolean, fx: SwapEffects) {
+    // V2-11: continuity is a fact of `origin`; the new boot starts at the tip (the confirmed commit, or whatever descends from it).
+    const origin = await fx.readFrom(preserved.commit);
+    const read =
+      'branch' in origin
+        ? originContinuity({ preserved, branch, origin: origin.branch, comparison: origin.comparison })
+        : { outcome: 'unknown' as const, code: origin.code };
+    // Not continuous (or unread): the next Execution's own read of origin decides it (ticket 08), as after any interruption.
+    if (!('branch' in origin) || read.outcome !== 'continuous')
+      return endWithoutBoot(fx, session, 'failed', 'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS', notContinuousDetail(read));
+    const next = await startNext(read.startCommit, fx);
+    if (next === 'stale') return returned;
+    // A definitive refusal started nothing: the Execution ends and comes back through the queue. An indeterminate one may have.
+    if (next.status === 'failure') return endWithoutBoot(fx, session, 'failed', 'BOOT_SWAP_START_REFUSED', `BOOT_SWAP_START_REFUSED:${next.code}`);
+    if (next.status !== 'success') {
+      await quietly(effects.endSwap({ status: 'held', code: `BOOT_SWAP_START_${next.code}` }));
+      await fx.hold(
+        `BOOT_SWAP_START_${next.code}`,
+        'The boot that replaces the swapped one did not become operational and its state is not known; no automatic retry. Observe/stop the environment explicitly.',
+        next.detail,
+      );
+      return returned;
+    }
+    ceased = false;
+    begin = 'planned-swap';
+    startTip = origin.branch;
+    startCommit = read.startCommit;
+    fx.booted(next.boot);
+    arm();
+    return continueIn(next, read, { oldBoot, commit: preserved.commit, session, interrupted }, fx);
+  }
+  /** After the notice: the gate must accept, the old boot must cease and the ledger must allow a third boot before the new one starts. */
+  async function afterNotice(noticedSession: SessionRef | null, own: OwnBoot, interrupted: boolean, fx: SwapEffects): Promise<SwapReturn> {
+    const swapping = { session: noticedSession };
+    const gate = await fx.gate('planned-swap', swapping);
+    const session = swapping.session;
+    // V2-13 with Operator decision 7: the gate did not accept, so the loss path applies at once (the boot is ended as a loss, the loss
+    // is recorded on the Work and a substitute session resumes from the last push through the queue).
+    if (gate === 'lost') {
+      await fx.endAsLoss(gateRefusedCode);
+      return returned;
+    }
+    const preserved = gate === 'accepted' ? await fx.preservation() : null;
+    if (!preserved) {
+      await quietly(effects.endSwap({ status: 'held', code: gate === 'stale' ? 'STALE' : 'PRESERVATION_NOT_RECORDED' }));
+      return returned;
+    }
+    if (!(await cease(fx))) return returned;
+    // V2-14: two boots in a row that published nothing block the Work instead of a third boot (decided in the ledger's commit).
+    const endTip = { state: 'present' as const, sha: preserved.commit };
+    const ended = await effects.recordBootEnd({ boot: own.boot, executionId, begin, end: 'planned-swap', startTip, endTip, at: effects.at() });
+    if (ended !== 'stale' && ended.outcome === 'blocked') return endWithoutBoot(fx, session, 'blocked', noProgressCode);
+    // Without the preserved session there is nothing to continue: the work is on origin, and a substitute resumes it through the queue.
+    if (!session) return endWithoutBoot(fx, session, 'failed', 'BOOT_SWAP_SESSION_NOT_PRESERVED');
+    return replace(preserved, own.boot, session, interrupted, fx);
+  }
+
+  return {
+    /** The boot that ceased with its work confirmed on `origin` (a planned swap between two boots): nothing is left to check or lose. */
+    get ceased() {
+      return ceased;
+    },
+    /** The commit the current boot cloned (Control's read of `origin`); null with a persistent disk. */
+    get startCommit() {
+      return startCommit;
+    },
+    /** The start of the first boot is requested now, from `tip`, cloning `commit`. */
+    starting(tip: OriginObservation, commit: string | null) {
+      mono = effects.monotonic();
+      startTip = tip;
+      startCommit = commit;
+    },
+    arm,
+    disarm: () => clock.abort(),
+    /** The Builder activation doing the work, while it runs; a swap already due is asked of it at once. */
+    working(working: { worker: string; invocationId: string } | null) {
+      rotation.working = working;
+      rotation.requested = false;
+      if (working) void requestYield().catch(() => {});
+    },
+    stop,
+    noteEnd,
+    /**
+     * v2 ticket 09 (V2-10, V2-13, V2-14): the planned swap of this Execution's boot. The working session yielded; the swap notice is its
+     * OWN activation of that same session, in the boot that is about to end (publish the work in progress); the preservation gate must
+     * accept; the cessation of the old boot must be confirmed; ONLY THEN is the new boot started (never two boots of one Work), at the
+     * tip of the Work branch on `origin`, and the same session continues in it after the fixed new-boot notice. Work, Execution, Slot,
+     * timeout clock and budget charge are untouched; nothing is admitted and no operational recovery is consumed.
+     */
+    async swap(yielded: { session?: SessionRef | null | undefined }, fx: SwapEffects): Promise<SwapReturn> {
+      const own = effects.own()!;
+      const interrupted = rotation.interrupted;
+      if ((await fx.beginSwap({ fromBoot: own.boot, yieldedInvocationId: fx.invocationId(), interrupted })) === 'stale') {
+        effects.observe('stale');
+        return returned;
+      }
+      await fx.activity('boot-swap-due');
+      effects.observe('boot-swap-due', interrupted ? ['CALL_INTERRUPTED'] : []);
+      // The swap notice goes to the session that is doing the work (continued, in the old boot). Without its preserved session the
+      // gate still decides, and its refusals go to the preservation session of ticket 07.
+      const session = yielded.session ? await notify(yielded.session, interrupted, own, fx) : null;
+      if (session === 'stale') return returned;
+      return afterNotice(session, own, interrupted, fx);
+    },
+  };
 }
