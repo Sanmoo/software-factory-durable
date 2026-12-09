@@ -368,6 +368,36 @@ test('a credential the Harness refused blocks the Work at once, consumes no reco
   assert.deepEqual([work.execution!.end!.outcome, work.impediments.some(item => item.code === 'RECOVERY_BLOCKED')], ['completed', false]);
 });
 
+for (const [code, fix] of [
+  ['WORKER_CREDENTIAL_INVALID', '`factory login --harness claude-code`'],
+  ['WORKER_HANDOFF_UNAVAILABLE', 'Inspect the Execution evidence'],
+] as const)
+  test(`#670: a worker refusal (${code}) blocks the Work at once, consumes no recovery and says what to fix`, async t => {
+    const h = await harness(t);
+    await h.start([{ kind: 'fail', code }, { kind: 'complete' }]);
+    await idle(h, 1);
+    h.current().doubles.jumpCalendar(600000);
+    await h.rounds(3);
+    const work = await h.work();
+    assert.deepEqual(
+      [work.execution!.end!.code, work.pendingRecovery, work.queue.pending, work.budget!.recoveries.consumed, h.current().doubles.calls('activate').length],
+      [code, null, false, 0, 1],
+    );
+    // What `factory history` shows: the end of the Execution and the block name the refusal.
+    for (const event of ['execution-ended', 'recovery-blocked'])
+      assert.ok(
+        work.history.some(item => item.event === event && 'detail' in item && item.detail === code),
+        event,
+      );
+    const blocked = work.impediments.filter(item => item.code === 'RECOVERY_BLOCKED');
+    assert.equal(blocked.length, 1);
+    assert.ok(
+      blocked[0]!.nextStep.includes(fix) &&
+        blocked[0]!.nextStep.includes(`factory resume ${work.work_id} --override-blocked-recovery request:${work.execution!.invocationId}:${code}`),
+      blocked[0]!.nextStep,
+    );
+  });
+
 test('the Harness quota limit waits for its reset, charges nothing, holds every Builder of the credential and lets them return by themselves', async t => {
   const h = await harness(t, { issues: [3, 4] });
   const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();

@@ -6,7 +6,15 @@ import { promisify } from 'node:util';
 import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { builderBudgetV1, harnessOf, qualificationRequestsV1, reviewerBudgetV1, sessionFormats, type InterruptionCause } from '../../contracts/index.js';
+import {
+  builderBudgetV1,
+  harnessOf,
+  isWorkerRefusal,
+  qualificationRequestsV1,
+  reviewerBudgetV1,
+  sessionFormats,
+  type InterruptionCause,
+} from '../../contracts/index.js';
 import {
   createOwnerSecretReceiver,
   interruptionCauseField,
@@ -182,6 +190,9 @@ async function interruptedSession(root: string, sessionsDirectory: string, sessi
   if (session) return { session };
   return (await sessionNeverWritten(root, sessionsDirectory, file).catch(() => false)) ? { sessionAbsent: true as const } : {};
 }
+/** #670: the code of a worker's refusal (only a failure carries a code), else the uncertain end. */
+const refusedOrUncertain = (result: object) =>
+  'code' in result && typeof result.code === 'string' && isWorkerRefusal(result.code) ? result.code : 'WORKER_EXECUTION_UNCERTAIN';
 const startedInvocation = z.strictObject({ executionId: z.string(), invocationId: z.string() });
 const askedSchema = workerQuestionSchema.extend({ acknowledged: z.boolean() });
 const completedSchema = z.discriminatedUnion('status', [
@@ -291,7 +302,9 @@ export function secretChannelEndCode(reason: SecretChannelFailure): string {
 }
 
 /** Spawn only inside the existing correlated boot owner. Failures after claiming
- * remain uncertain: caller retains its invocation tombstone and must not retry. */
+ * remain uncertain: caller retains its invocation tombstone and must not retry.
+ * Except a worker's refusal (#670, `isWorkerRefusal`): thrown before any model request
+ * or tool call, it ends the Execution with its own code. */
 export async function launchWorker(
   host: HostedWorkerBoot,
   input: WorkerLaunch,
@@ -487,7 +500,7 @@ function superviseWorker(
             completeResolve({
               status: 'failure',
               ...(result.status !== 'interrupted'
-                ? { code: 'WORKER_EXECUTION_UNCERTAIN' }
+                ? { code: refusedOrUncertain(result) }
                 : own && request.context.role === 'builder'
                   ? {
                       ...builderInterrupted(result),
@@ -500,6 +513,13 @@ function superviseWorker(
         })();
       }
     }
+  });
+  // #670: a refusal the worker reports, in any phase, ends the Execution with its code; any other error stays uncertain (`lost`).
+  child.on('message', message => {
+    const parsed = z.strictObject({ kind: z.literal('worker-error'), code: z.string() }).safeParse(message);
+    if (!parsed.success || !isWorkerRefusal(parsed.data.code) || resulted) return;
+    resulted = true;
+    completeResolve({ status: 'failure', code: parsed.data.code });
   });
   // Ticket 12: a started Builder with a handoff policy may notify its suspended handoff; the Host directive goes back on the same IPC.
   child.on('message', message => {
