@@ -94,21 +94,23 @@ const budgetAdjustment = (release: { requests: number; toolCalls: number; reques
     .strictObject({ requests: field(release.requests), toolCalls: field(release.toolCalls), requestTimeoutMinutes: field(release.requestTimeoutMinutes) })
     .optional();
 };
+const repositoryName = text.regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/);
+const branch = text.refine(
+  value =>
+    !/(?:\.\.|[\s~^:?*\[\\]|@\{|\/\/)/.test(value) &&
+    !value.startsWith('-') &&
+    !value.startsWith('/') &&
+    !value.endsWith('/') &&
+    !value.endsWith('.') &&
+    !value.includes('\x7f') &&
+    value !== '@' &&
+    value.split('/').every(part => !part.startsWith('.') && !part.endsWith('.lock')) &&
+    !/[\x00-\x1f]/.test(value),
+  'Invalid branch',
+);
 const repository = z.strictObject({
-  repository: text.regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
-  base: text.refine(
-    value =>
-      !/(?:\.\.|[\s~^:?*\[\\]|@\{|\/\/)/.test(value) &&
-      !value.startsWith('-') &&
-      !value.startsWith('/') &&
-      !value.endsWith('/') &&
-      !value.endsWith('.') &&
-      !value.includes('\x7f') &&
-      value !== '@' &&
-      value.split('/').every(part => !part.startsWith('.') && !part.endsWith('.lock')) &&
-      !/[\x00-\x1f]/.test(value),
-    'Invalid branch',
-  ),
+  repository: repositoryName,
+  base: branch,
   installationId: positive,
   workflows: z.boolean(),
   label: text.default('ready-for-agent'),
@@ -134,7 +136,7 @@ const repository = z.strictObject({
 });
 // Readable ONLY for native dependency reads (a blocker in another repository): never a Ticket origin, never executable, no base/label/limits.
 const dependencyRepository = z.strictObject({
-  repository: text.regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
+  repository: repositoryName,
   installationId: positive,
 });
 /**
@@ -147,7 +149,7 @@ export const factoryDefinitionSchemaVersion = 1;
 /** The top-level blocks of the Factory definition (factory.yaml), besides its schemaVersion. */
 export const factoryDefinitionBlocks = ['models', 'repositories', 'dependencyRepositories', 'ticketSources', 'mcpServers', 'mcpProfiles', 'triager'] as const;
 /** The top-level blocks of the Installation configuration (config.yaml), besides its schemaVersion. */
-const installationBlocks = ['githubApp', 'sandboxes', 'dashboard', 'pollingSeconds', 'retentionDays'] as const;
+const installationBlocks = ['githubApp', 'sandboxes', 'dashboard', 'pollingSeconds', 'retentionDays', 'definition'] as const;
 const exclusive = (value: { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] }) =>
   !value.dependencyRepositories.some(dependency =>
     value.repositories.some(executable => executable.repository.toLowerCase() === dependency.repository.toLowerCase()),
@@ -303,6 +305,8 @@ const installationSchema = z
     pollingSeconds: positive.default(60),
     retentionDays: positive.default(30),
     dashboard: dashboardSchema,
+    // The repository whose factory.yaml, at the tip of `branch`, is the Factory definition; absent, the installation's own factory.yaml.
+    definition: z.strictObject({ repository: repositoryName, branch, installationId: positive }).optional(),
   })
   .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
 const definitionSchema = z

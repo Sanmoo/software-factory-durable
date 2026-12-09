@@ -535,3 +535,24 @@ test('a Harness and a provider that do not go together are refused, and the Clau
     ]);
   }
 });
+
+test('config.yaml may name the repository of the Factory definition: its branch and the App installation that reads it', () => {
+  const block = 'definition: {repository: acme/factory-definition, branch: main, installationId: 789}\n';
+  assert.deepEqual(effectiveOf(configuration + block).definition, { repository: 'acme/factory-definition', branch: 'main', installationId: 789 });
+  assert.equal(effectiveOf(configuration).definition, undefined, 'absent: the local factory.yaml');
+  for (const [name, yaml] of [
+    ['invalid repository', block.replace('acme/factory-definition', 'factory-definition')],
+    ['invalid branch', block.replace('branch: main', 'branch: topic/.hidden')],
+    ['installation omitted', block.replace(', installationId: 789', '')],
+    ['unknown key', block.replace('}', ', path: factory.yaml}')],
+  ])
+    assert.ok(
+      errorsOf(configuration + yaml).some(error => error.path.startsWith('definition')),
+      name,
+    );
+  assert.deepEqual(errorsOfDefinition(`schemaVersion: 1\n${block}`)[0], {
+    code: 'CONFIGURATION_BLOCK_MISPLACED',
+    path: 'definition',
+    message: 'definition belongs in config.yaml.',
+  });
+});
