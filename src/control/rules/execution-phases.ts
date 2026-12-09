@@ -1,0 +1,101 @@
+// The phase machine of ONE Execution (spec #667): from the current phase and an event, the named transition, the next phase and the next
+// action. Every phase change of the Execution goes through it; it holds no state, does no I/O and reads no clock.
+
+/** The phases of an Execution. Their names are recorded: a failure in a phase is held as `<PHASE>_<code>` and an owner stop observes it. */
+export type ExecutionPhase = 'prepare' | 'start' | 'revalidate' | 'credential' | 'activate' | 'started' | 'review' | 'swap' | 'publish' | 'completed' | 'stop';
+
+/** Why the activity scope of the Execution was interrupted (the timeout unless something else is known). */
+export type ExecutionInterruption = 'timeout' | 'delivered' | 'cancelled' | 'environment-ended';
+
+export type PhaseEvent =
+  | { kind: 'prepared' | 'booted' | 'revalidated' | 'session-refused' | 'activated' | 'reviewed' | 'boot-swap' | 'publishing' | 'published' | 'ended' }
+  /** The credential was issued and confirmed: `resume` when the activation continues the session a previous Execution preserved. */
+  | { kind: 'credential-confirmed'; resume: boolean }
+  /** The Builder activation that does the work begins (again, after a swap): `review` when its proposals go through review rounds. */
+  | { kind: 'working'; review: boolean }
+  /** The owner stopped the controller: `activated` once the Host activated the Builder. */
+  | { kind: 'owner-stop'; activated: boolean }
+  | { kind: 'interrupted'; by: ExecutionInterruption };
+
+export type PhaseAction =
+  | 'start-boot'
+  | 'revalidate-activation'
+  | 'issue-credential'
+  | 'launch-new-session'
+  | 'launch-preserved-session'
+  | 'confirm-start'
+  | 'review-handoffs'
+  | 'await-completion'
+  | 'swap-boot'
+  | 'publish-in-boot'
+  | 'end-execution'
+  | 'stop-boot'
+  /** The Factory's check of the workspace (and its Checkpoint) first, then the administrative stop of a requested activity. */
+  | 'administrative-stop'
+  /** No worker request exists: the stop releases the reservation without consumption. */
+  | 'stop-before-activation'
+  | 'end-cancelled'
+  | 'end-delivered'
+  | 'end-environment-ended'
+  | 'end-by-timeout';
+
+export type PhaseStep = { transition: string; phase: ExecutionPhase; action: PhaseAction };
+
+type Transition = {
+  name: string;
+  on: string;
+  /** null: from any phase. */
+  from: readonly ExecutionPhase[] | null;
+  /** null: a stop or an interruption leaves the phase as it was, which is what the end records. */
+  to: ExecutionPhase | null;
+  action: PhaseAction;
+};
+
+const transitions: readonly Transition[] = [
+  { name: 'boot', on: 'prepared', from: ['prepare'], to: 'start', action: 'start-boot' },
+  { name: 'revalidate', on: 'booted', from: ['start'], to: 'revalidate', action: 'revalidate-activation' },
+  { name: 'issue-credential', on: 'revalidated', from: ['revalidate'], to: 'credential', action: 'issue-credential' },
+  { name: 'open-session', on: 'credential-confirmed:new', from: ['credential'], to: 'activate', action: 'launch-new-session' },
+  // ADR-0016: a Recovery on a preserved environment continues the session the previous Execution recorded.
+  { name: 'resume-preserved-session', on: 'credential-confirmed:resume', from: ['credential'], to: 'activate', action: 'launch-preserved-session' },
+  // ADR-0016: the Workers refused the preserved session; the same activation opens a new one.
+  { name: 'fall-back-to-new-session', on: 'session-refused', from: ['activate'], to: 'activate', action: 'launch-new-session' },
+  { name: 'await-start', on: 'activated', from: ['activate'], to: 'started', action: 'confirm-start' },
+  { name: 'open-review', on: 'working:review', from: ['started'], to: 'review', action: 'review-handoffs' },
+  { name: 'await-completion', on: 'working:alone', from: ['started'], to: 'completed', action: 'await-completion' },
+  // The planned swap of the boot continues the same session in a new boot: the loop goes round to a new activation.
+  { name: 'reactivate-after-swap', on: 'working:review', from: ['swap'], to: 'review', action: 'review-handoffs' },
+  { name: 'reactivate-after-swap', on: 'working:alone', from: ['swap'], to: 'completed', action: 'await-completion' },
+  { name: 'end-review', on: 'reviewed', from: ['review'], to: 'completed', action: 'await-completion' },
+  { name: 'swap-boot', on: 'boot-swap', from: ['completed'], to: 'swap', action: 'swap-boot' },
+  { name: 'publish-in-boot', on: 'publishing', from: ['completed'], to: 'publish', action: 'publish-in-boot' },
+  { name: 'end-publication', on: 'published', from: ['publish'], to: 'completed', action: 'end-execution' },
+  { name: 'stop', on: 'ended', from: ['completed'], to: 'stop', action: 'stop-boot' },
+  { name: 'administrative-stop', on: 'owner-stop:activated', from: null, to: null, action: 'administrative-stop' },
+  // At the activation phase itself a request may have reached the worker even before the Host confirmed it.
+  { name: 'administrative-stop', on: 'owner-stop:not-activated', from: ['activate'], to: null, action: 'administrative-stop' },
+  { name: 'stop-before-activation', on: 'owner-stop:not-activated', from: null, to: null, action: 'stop-before-activation' },
+  { name: 'cancel', on: 'interrupted:cancelled', from: null, to: null, action: 'end-cancelled' },
+  { name: 'deliver', on: 'interrupted:delivered', from: null, to: null, action: 'end-delivered' },
+  { name: 'environment-end', on: 'interrupted:environment-ended', from: null, to: null, action: 'end-environment-ended' },
+  { name: 'timeout', on: 'interrupted:timeout', from: null, to: null, action: 'end-by-timeout' },
+];
+
+const keyOf = (event: PhaseEvent): string => {
+  if (event.kind === 'credential-confirmed') return `${event.kind}:${event.resume ? 'resume' : 'new'}`;
+  if (event.kind === 'working') return `${event.kind}:${event.review ? 'review' : 'alone'}`;
+  if (event.kind === 'owner-stop') return `${event.kind}:${event.activated ? 'activated' : 'not-activated'}`;
+  if (event.kind === 'interrupted') return `${event.kind}:${event.by}`;
+  return event.kind;
+};
+
+/** The step `event` takes from `phase`; an event the phase does not accept is refused with `PHASE_TRANSITION_REFUSED`. */
+export function advance(phase: ExecutionPhase, event: PhaseEvent): PhaseStep {
+  const key = keyOf(event);
+  const found = transitions.find(item => item.on === key && (item.from === null || item.from.includes(phase)));
+  if (!found) throw new Error('PHASE_TRANSITION_REFUSED');
+  return { transition: found.name, phase: found.to ?? phase, action: found.action };
+}
+
+/** The code a failure in `phase` is held under. */
+export const phaseCode = (phase: ExecutionPhase, code: string) => `${phase.toUpperCase()}_${code}`;

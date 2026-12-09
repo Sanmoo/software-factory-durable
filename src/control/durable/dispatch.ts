@@ -70,6 +70,7 @@ import {
 import { systemClock } from './polling.js';
 import { ticketOf, workingTicket } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
+import { advance, phaseCode, type ExecutionInterruption, type ExecutionPhase, type PhaseEvent } from '../rules/execution-phases.js';
 import { readSpacing } from '../rules/github-quota.js';
 import { intactRequest, readQuestion, recordContentLost, registerQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
@@ -242,7 +243,8 @@ type ExecutionHandle = {
  * interrupted Execution and settles it from durable evidence instead of adopting it.
  */
 type ExecutionState = {
-  phase: string;
+  /** Changed only by the phase machine (`execution-phases.ts`). */
+  phase: ExecutionPhase;
   environment: EnvironmentRef | undefined;
   boot: BootRef | undefined;
   lifecycle: ReturnType<typeof credentialLifecycle> | undefined;
@@ -258,7 +260,7 @@ type ExecutionState = {
    * Ticket 25: `cancelled` — the operator cancelled the Work (its credentials were withdrawn first). The first reason is kept.
    * v2 ticket 10 (V2-15): `environment-ended` — the sandbox confirmed that the environment of the own boot ended on its own.
    */
-  interruption: 'timeout' | 'delivered' | 'cancelled' | 'environment-ended';
+  interruption: ExecutionInterruption;
   environmentWatch: AbortController;
   environmentEnd: { reason: string | null; terminatedAt: string | null } | null;
   /** Cleared when the Execution ends: the handle then reports it as not running. */
@@ -994,6 +996,12 @@ export function createDispatcher(deps: {
       unpublished: null,
       checkpointSaved: null,
     };
+    /** Every phase change of this Execution: the step the phase machine takes on `event`. */
+    const enter = (event: PhaseEvent) => {
+      const step = advance(state.phase, event);
+      state.phase = step.phase;
+      return step;
+    };
     // A Question recorded by THIS Execution whose activation then failed or became uncertain: explicit impediment, never a silent wait.
     const questionUncertain = async () => {
       for (const id of (await readWork(session, work.work_id))?.questions ?? []) {
@@ -1039,7 +1047,7 @@ export function createDispatcher(deps: {
      * the hold (host evidence at the next boot).
      */
     const refused = async (phaseOf: 'prepare' | 'start', result: { status: 'failure' | 'indeterminate'; code: string; detail?: string; boot?: BootRef }) => {
-      const code = `${phaseOf === 'prepare' ? 'PREPARE' : 'START'}_${result.code}`;
+      const code = phaseCode(phaseOf, result.code);
       await hold(
         code,
         phaseOf === 'prepare'
@@ -1692,7 +1700,7 @@ export function createDispatcher(deps: {
         observe(work.work_id, 'stale');
         return;
       }
-      state.phase = 'start';
+      enter({ kind: 'prepared' });
       checkStop();
       state.startRequested = true;
       const pass = passes.get(work.work_id);
@@ -1726,7 +1734,7 @@ export function createDispatcher(deps: {
         return;
       }
       // Revalidation immediately before activation: authorization and a FRESH dependency evaluation of THIS attempt.
-      state.phase = 'revalidate';
+      enter({ kind: 'booted' });
       checkStop();
       const authorization = await revalidateAuthorization(work);
       const { attemptId, evaluation } = await freshEvaluation(work);
@@ -1837,7 +1845,7 @@ export function createDispatcher(deps: {
         await refuse(['WORK_NOT_OPEN']);
         return;
       }
-      state.phase = 'credential';
+      enter({ kind: 'revalidated' });
       checkStop();
       // Durable issuance intent BEFORE the call: an issued token is never unknown to the authority.
       if ((await recordIssuance(session, work.work_id, executionId, { requestedAt: new Date().toISOString(), outcome: 'requested' })) !== 'recorded') {
@@ -1924,7 +1932,7 @@ export function createDispatcher(deps: {
         observe(work.work_id, 'stale');
         return;
       }
-      state.phase = 'activate';
+      enter({ kind: 'credential-confirmed', resume: Boolean(plan.continuation) });
       checkStop(); // owner stop: the catch below withdraws and attempts revocation
       if (state.lifecycle.withdrawn) {
         await withdrawnBeforeActivation();
@@ -2039,6 +2047,7 @@ export function createDispatcher(deps: {
         const fallback = plan.fallback;
         if (!fallback || interrupted() || stopping.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
         const code = codeOf(error, 'SESSION_RESUMPTION_REFUSED');
+        enter({ kind: 'session-refused' });
         const sha256 = createHash('sha256').update(fallback.prompt).digest('hex');
         if ((await recordResumptionRefused(session, work.work_id, executionId, { ...fallback.decision, reason: code }, sha256)).kind !== 'advanced')
           throw error;
@@ -2157,7 +2166,7 @@ export function createDispatcher(deps: {
       state.activated = true;
       await state.lifecycle.attach(handle.worker);
       try {
-        state.phase = 'started';
+        enter({ kind: 'activated' });
         const start = await untilStopped(handle.started);
         // The local monotonic clock of this Execution starts with the start receipt observation (never another process's origin).
         const startMark = clock.monotonic();
@@ -2189,7 +2198,7 @@ export function createDispatcher(deps: {
         for (;;) {
           bootClock.working({ worker: handle.worker, invocationId: execution.invocationId });
           if (ports.reviews && handle.handoffs) {
-            state.phase = 'review';
+            enter({ kind: 'working', review: true });
             const handoffs = handle.handoffs,
               working = handle,
               first = firstRound;
@@ -2240,8 +2249,8 @@ export function createDispatcher(deps: {
               }
               return;
             }
-          }
-          state.phase = 'completed';
+            enter({ kind: 'reviewed' });
+          } else enter({ kind: 'working', review: false });
           // Renewal happens only while waiting for THIS activity; it never restarts, replays or recovers the Builder.
           const outcome: WorkerCompletion = await wait(state.lifecycle.renewWhile(handle.completed));
           bootClock.working(null);
@@ -2251,7 +2260,7 @@ export function createDispatcher(deps: {
             completed = outcome;
             break;
           }
-          state.phase = 'swap';
+          enter({ kind: 'boot-swap' });
           const swapped = await bootClock.swap(outcome, swapEffects);
           if (swapped.kind === 'return') return;
           handle.close();
@@ -2337,14 +2346,14 @@ export function createDispatcher(deps: {
             // v2 ticket 06 (Operator decision 1A): the verified commit exists only in this boot's guest; it is published NOW, by a
             // publish-only Builder activation of this same Execution and boot, under the MVP publication rules.
             if (execution.request.publishInBoot) {
-              state.phase = 'publish';
+              enter({ kind: 'publishing' });
               try {
                 await publishInBoot(checkout.path);
               } catch (error) {
                 if (interrupted() || stopping.signal.aborted) throw error;
                 observe(work.work_id, 'in-boot-publication-failed', [codeOf(error, 'IN_BOOT_PUBLICATION_FAILED')]);
               }
-              state.phase = 'completed';
+              enter({ kind: 'published' });
             }
           }
           // v2 ticket 07 (V2-05): a completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
@@ -2397,7 +2406,7 @@ export function createDispatcher(deps: {
       // A boot ended as a loss keeps its credentials until the stop returned: the sandbox's terminate hook may still push the loss marker.
       const lossStop = Boolean(state.unpublished || state.channelLost);
       if (!lossStop) await state.lifecycle.withdraw('ended', { notifyWorker: false });
-      state.phase = 'stop';
+      enter({ kind: 'ended' });
       // Ticket 47: the budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
       const stop = await bootClock.stop(stopReasonOf('builder execution ended'));
       if (lossStop) await state.lifecycle.withdraw('ended', { notifyWorker: false });
@@ -2433,7 +2442,8 @@ export function createDispatcher(deps: {
       await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed', budgetEnd);
       observe(work.work_id, stop?.cessationConfirmed ? 'ended-slot-released' : 'ended-cessation-unconfirmed');
     } catch (error) {
-      if (interrupted() && !stopping.signal.aborted && state.interruption === 'cancelled') {
+      const ending = interrupted() && !stopping.signal.aborted ? enter({ kind: 'interrupted', by: state.interruption }).action : null;
+      if (ending === 'end-cancelled') {
         // Ticket 25 (spec §5.4/§12.3): the prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
         // the activity signal). A request already sent may conclude; nothing is rolled back. The end is recorded, the own boot stopped and the
         // Slot released ONLY after confirmed cessation; otherwise it stays held and the next boot reconciles it.
@@ -2456,7 +2466,7 @@ export function createDispatcher(deps: {
         ]);
         return;
       }
-      if (interrupted() && !stopping.signal.aborted && state.interruption === 'delivered') {
+      if (ending === 'end-delivered') {
         // Ticket 17: the own PR was merged while this activity ran. Delivery is already recorded; the agent takes no new action: its
         // credentials are withdrawn/revoked, its own boot stopped and the Slot released only after confirmed cessation (cleanup waits for it).
         await state.lifecycle?.withdraw('delivered', { notifyWorker: true }).catch(() => {});
@@ -2466,7 +2476,7 @@ export function createDispatcher(deps: {
         observe(work.work_id, stop?.cessationConfirmed ? 'delivered-slot-released' : 'delivered-cessation-unconfirmed', ['WORK_DELIVERED']);
         return;
       }
-      if (interrupted() && !stopping.signal.aborted && state.interruption === 'environment-ended') {
+      if (ending === 'end-environment-ended') {
         // v2 ticket 10 (V2-15): the environment is gone. The interruption already aborted every worker of this Execution (no model request
         // and no tool call follows; the sandbox denies them on its side too). The observed reason and the end are recorded, the own boot is
         // settled through the sandbox's Stop (it confirms from the service and collects nothing: there is nothing left) and the Slot is
@@ -2502,7 +2512,7 @@ export function createDispatcher(deps: {
         );
         return;
       }
-      if (interrupted() && !stopping.signal.aborted) {
+      if (ending === 'end-by-timeout') {
         // Timeout (spec §4.4/§5.7): recorded before the interruption; credentials withdrawn, own boot stopped, Slot only after cessation.
         // Blocked by EXECUTION_TIMEOUT for intervention: no retry, no new clock for it.
         await state.timer?.catch(() => {});
@@ -2520,15 +2530,16 @@ export function createDispatcher(deps: {
       await questionUncertain().catch(() => {});
       if (stopping.signal.aborted) {
         await state.reviewTask?.catch(() => {});
+        const administrative = enter({ kind: 'owner-stop', activated: state.activated }).action === 'administrative-stop';
         // Final review, must-fix 1: a graceful stop of the controller ends this boot too. Checked first, while the environment is alive.
-        if (state.activated || state.phase === 'activate') await checkBeforeStop('the controller was stopped').catch(() => {});
+        if (administrative) await checkBeforeStop('the controller was stopped').catch(() => {});
         // Owner stop: the host channel closes (worker revoked); the grants are still in memory, so their revocation is attempted.
         if (!state.unpublished) await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
         // Stopped before the activation phase: no worker request exists. Nothing is retried because nothing started. If nothing was
         // booted or the own boot cessation is proven, the Slot is released and the Work returns to its queue position; otherwise
         // the reservation is still released without consumption but the Slot is kept under hold. At the activation phase itself the
         // outcome stays uncertain (a request may have reached the worker).
-        if (state.activated || state.phase === 'activate') {
+        if (administrative) {
           // Ticket 26 (spec §11.4): administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
           // end was persisted; it then continues in a new Execution without a recovery charge. Otherwise it stays an interruption.
           const stop = await bootClock.stop(stopReasonOf('administrative stop'));
@@ -2577,7 +2588,7 @@ export function createDispatcher(deps: {
       const code = codeOf(error, 'UNEXPECTED_FAILURE');
       const proven = provenNonStartOf(error);
       await hold(
-        `${state.phase.toUpperCase()}_${code}`,
+        phaseCode(state.phase, code),
         proven
           ? 'No worker was launched; the reservation was released without consumption. Never retried automatically.'
           : 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).',
