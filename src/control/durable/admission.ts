@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
 import type { GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { StackSupportObservation } from '../../code-repository/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import { environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome } from '../rules/environment.js';
 import type {
@@ -517,18 +518,16 @@ const stackedStarts = (work: WorkRecord): string[] => startedOver(work).filter(b
 /** Whether the Work's last Execution started over another branch than the trunk: it started stacked. */
 const startedStacked = (work: WorkRecord): boolean => (startedOver(work).at(-1) ?? null) !== null;
 
-/** What the read of GitHub's native stacks in the repository observed (none: nothing could read it). */
-export type StackSupport = { kind: 'supported' } | { kind: 'unsupported' } | { kind: 'unavailable'; code: string } | undefined;
 /**
  * The Base a Work may start stacked over now, the delivered Base that released it, or why it did not stack (the pure `stackBase` over the
  * Work records), in a repository with `stackedPullRequests` on; null when nothing is pending. Before the Work's first start stacked, GitHub
- * must offer native stacks in the repository (`support`, read only then): without them the Work waits for the merge.
+ * must offer native stacks in the repository (`support`, read only then; undefined when no reader is composed): without them the Work waits for the merge.
  */
 export async function stackBaseFor(
   session: Session,
   work_id: string,
   result: StackDependencies,
-  support: () => Promise<StackSupport>,
+  support: () => Promise<StackSupportObservation | undefined>,
 ): Promise<StackPlace | null> {
   const work = (await session.snapshot(works, work_id, BACKGROUND_CONTEXT))?.work;
   if (!work) return null;
@@ -547,13 +546,14 @@ async function stackOver(
   session: Session,
   target: { repositoryId: number; started: boolean; startedOver: readonly string[] },
   result: StackDependencies,
-  support: () => Promise<StackSupport>,
+  support: () => Promise<StackSupportObservation | undefined>,
 ): Promise<StackPlace | null> {
   if (result.conclusion !== 'pending') return null;
   const blockers = await withOwnWorks(session, result.blockers);
   const found = stackBase({ result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) });
   // Native stacks are read only for a first start stacked: a release follows a start stacked, read before it.
   if (!found || !('stackedOn' in found) || target.started) return found;
+  // Undefined: no reader of native stacks is composed, so nothing observed them.
   const read = await support();
   if (read?.kind === 'supported') return found;
   if (read?.kind === 'unsupported') return { notStacked: { code: 'STACKS_UNSUPPORTED' } };
