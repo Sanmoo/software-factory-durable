@@ -997,3 +997,6 @@ export async function acceptPublicationReevaluation(
     return copy(receipt);
   }, BACKGROUND_CONTEXT);
 }
+/** Ticket 21/18: the ONE remote token of the publish-only instruction and of the Builder push policy (same value, never two forms). */
+/** The configured repository's URL (ticket 18: never the guest-writable `origin`). */
+export const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
