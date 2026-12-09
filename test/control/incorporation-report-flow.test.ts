@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, ControlStatus, ListView, WorkView } from '../../src/control/types.js';
 import type { IncorporationSummary } from '../../src/contracts/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource } from './jira-doubles.js';
@@ -53,6 +53,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const github = githubDoubles(remote);
   const jira = jiraDoubles({ cards: [card('81017', 'PAG-42')] });
   const execution = executionDoubles(remote, scripts);
+  // The calendar of the waits between sends: advanced by the test, never slept.
+  const skew = { ms: 0 };
+  execution.ports.calendar = { now: () => Date.now() + skew.ms };
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
     const time = manualClock();
@@ -116,7 +119,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
     humanPush(remote, branch!, human);
     await updateScope(current!.control, work_id);
   }
-  return { github, jira, work, settle, cycles, restart, humanPushBeforeUpdate };
+  const status = async () => (await current!.control.inspect({ kind: 'status' })) as ControlStatus;
+  return { github, jira, work, status, settle, cycles, restart, humanPushBeforeUpdate, skew };
 }
 
 /** The first publication of a Jira Work: its own branch and its own draft pull request, with the Card reference and found by branch only. */
@@ -197,4 +201,57 @@ test('a Jira Work gets its Incorporation report on its own GitHub pull request, 
   assert.equal(reportsOnPull(remote).length, 1);
   assert.deepEqual(work.incorporationReports![0]!.destination, { kind: 'pull-request', number: 4, url: 'https://github.com/acme/project/pull/4' });
   assert.ok(!(h.jira.comments['81017'] ?? []).some(item => JSON.stringify(item).includes('Incorporation report')), 'nothing on the Card');
+});
+
+/** Each postReport of the reports, by reference. */
+const reportSends = (h: Awaited<ReturnType<typeof harness>>) =>
+  h.github.calls.filter(call => call.method === 'postReport').map(call => (call.args as { report: { reportId: string } }).report.reportId);
+const reportState = (h: Awaited<ReturnType<typeof harness>>, state: string) => async () =>
+  (await h.work()).incorporationReports?.[0]?.publication.state === state;
+const none = { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 };
+
+test('an Incorporation report whose uncertain send a complete read does not find is sent again with the same reference', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], reportOutcomes: ['unknown-not-created'] };
+  const h = await harness(t, remote, incorporation({ kind: 'publish', publish: leasedPublish, end: 'success' }));
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  await h.humanPushBeforeUpdate();
+  await h.settle(reportState(h, 'published'), 'published by the second send');
+  const { reportId } = (await h.work()).incorporationReports![0]!;
+  assert.deepEqual(reportSends(h), [reportId, reportId]);
+  assert.equal(reportsOnPull(remote).length, 1);
+});
+
+test('an Incorporation report with several copies after an uncertain send is a conflict: nothing more is sent, and status shows it', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], reportOutcomes: ['unknown-created'] };
+  const h = await harness(t, remote, incorporation({ kind: 'publish', publish: leasedPublish, end: 'success' }));
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  await h.humanPushBeforeUpdate();
+  await h.settle(reportState(h, 'uncertain'), 'the send is uncertain');
+  const [copy] = reportsOnPull(remote);
+  (remote.feedback![4] as { comments: (typeof copy)[] }).comments.push({ ...copy!, commentId: copy!.commentId + 1000, url: `${copy!.url}0` });
+  await h.settle(reportState(h, 'conflict'), 'the read finds two copies');
+  await h.cycles(2);
+  assert.equal(reportSends(h).length, 1, 'no send after the conflict');
+  assert.deepEqual((await h.status()).reports, { ...none, conflict: 1 });
+  assert.equal((await h.work()).incorporationReports![0]!.publication.code, 'COMMENT_MULTIPLE_COPIES');
+});
+
+test('an Incorporation report the tracker refuses is never abandoned: it waits longer after each refusal and is published once accepted', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], reportOutcomes: ['failed', 'failed'] };
+  const h = await harness(t, remote, incorporation({ kind: 'publish', publish: leasedPublish, end: 'success' }));
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  await h.humanPushBeforeUpdate();
+  await h.settle(async () => reportSends(h).length === 2 && (await reportState(h, 'failed')()), 'refused twice, the first sent again at once');
+  assert.deepEqual((await h.status()).reports, { ...none, failed: 1 });
+  await h.cycles(2);
+  assert.equal(reportSends(h).length, 2, 'nothing is sent inside the wait');
+  h.skew.ms += 60_000;
+  await h.settle(reportState(h, 'published'), 'published after the wait');
+  const work = await h.work();
+  assert.deepEqual(
+    reportSends(h),
+    Array.from({ length: 3 }, () => work.incorporationReports![0]!.reportId),
+  );
+  assert.equal(work.incorporationReports![0]!.publication.failures, 2);
+  assert.equal(reportsOnPull(remote).length, 1);
 });

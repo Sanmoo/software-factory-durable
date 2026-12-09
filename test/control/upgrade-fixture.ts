@@ -169,7 +169,7 @@ export async function storageWithPendingQuestion(storagePath: string, options: {
   return { list, waiting, remote };
 }
 
-const singletons = ['factory.installation', 'factory.ticket-index', 'factory.slots'];
+const singletons = ['factory.installation', 'factory.ticket-index', 'factory.slots', 'factory.admission-refusal'];
 async function documentsOf(storage: SqliteStorage) {
   const result: { kind: string; key?: string; value: JsonObject; version: number }[] = [];
   let cursor: Cursor | undefined;
@@ -300,6 +300,8 @@ function olderDocuments(documents: { kind: string; key?: string; value: JsonObje
       ? { ...item, version: workVersion(format), value: work(item.value) }
       : item.kind === 'factory.question'
         ? { ...item, version: format < 8 ? 1 : 2, value: olderQuestion(item.value) }
+        : item.kind === 'factory.admission-refusal' && format < 9
+          ? { ...item, version: 1 }
         : item,
   );
   if (format >= 5) return older;

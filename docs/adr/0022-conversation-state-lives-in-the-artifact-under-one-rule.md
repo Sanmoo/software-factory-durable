@@ -25,3 +25,4 @@ Status: aceita (spec de #668, 2026-12-09; implementação começa em #718).
 - No GitHub, a mudança é visível: um envio incerto sem cópia é reenviado, e um comentário recusado nunca desiste. Isso reverte a decisão do ticket 27 de nunca repetir um envio incerto.
 - A retenção não esquece um Trabalho enquanto um comentário dele está em `attempting`, `uncertain`, `conflict` ou `failed`.
 - Os artefatos entram no seam um a um, na mesma migração do formato 9. A Reivindicação do GitHub é o primeiro, e a Pergunta do GitHub vem em seguida.
+- No GitHub, o Aviso (no Ticket ou no PR do Trabalho, de qualquer tracker), a resposta de orientação, o Relato de incorporação e o Aviso de recusa de admissão entram em seguida (#719). A destinação de um Relato pode ser o PR próprio do Trabalho, e o Aviso de recusa, que não tem Trabalho, guarda o estado no registro de recusas, que o formato 9 também converte (`factory.admission-refusal` v2).

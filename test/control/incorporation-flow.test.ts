@@ -7,7 +7,20 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import { app, executionDoubles, humanPush, leasedPublish, pushAs, updateScope, wipCorrection, type Activation, type Script } from './publication-doubles.js';
+import { card, jiraDoubles, jiraSource } from './jira-doubles.js';
+import {
+  app,
+  executionDoubles,
+  facts,
+  humanPush,
+  leasedPublish,
+  ownPull,
+  pushAs,
+  updateScope,
+  wipCorrection,
+  type Activation,
+  type Script,
+} from './publication-doubles.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds, verification, publication and discovery. Doubled:
 // GitHub (with Git lease semantics on the own branch), clock, the Lambda Sandbox, Workers (scripted Builder whose Host capture reports the
@@ -23,9 +36,11 @@ async function harness(
   remote: Remote,
   scripts: Script[],
   repository: typeof scope & { correctionLimit?: number } = scope,
+  tracker: 'github' | 'jira' = 'github',
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-incorporation-'));
   const github = githubDoubles(remote);
+  const jira = jiraDoubles({ cards: [card('81017', 'PAG-42')] });
   const execution = executionDoubles(remote, scripts);
   // Calendar of the persisted recovery waits: advanced by the test, never slept.
   execution.ports.calendar = { now: () => Date.now() + skew.ms };
@@ -38,7 +53,8 @@ async function harness(
       tracker: github.tracker,
       repository: github.repository,
       repositories: [repository],
-      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      sources: [tracker === 'github' ? { tracker: 'github', repository: scope.repository, discover: true } : jiraSource()],
+      ...(tracker === 'jira' ? { trackers: { jira: jira.tracker } } : {}),
       factoryApp: async () => app,
     },
     polling: { intervalSeconds: 60, clock: time.clock },
@@ -88,7 +104,7 @@ async function harness(
     await updateScope(current!.control, work_id);
     return { work_id, branch: branch! };
   }
-  return { github, execution, work, settle, cycles, activations, publishedThenUpdated, control: () => current!.control };
+  return { github, jira, execution, work, settle, cycles, activations, publishedThenUpdated, control: () => current!.control };
 }
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 const lastDivergence = (work: WorkView) => work.publication!.divergences!.at(-1)!;
@@ -507,4 +523,36 @@ test('a lost human commit the Builder cannot bring back (its reconciliation fail
   assert.equal(executionsOf(work).filter(item => item.request.reconciliation).length, 1, 'one reconciliation, never repeated');
   assert.equal(work.publication!.reconciliation!.state, 'failed');
   assert.ok(eventsOf(work).includes('reconciliation-failed'), eventsOf(work).join(','));
+});
+
+/** The first publication of a Jira Work: its own branch and draft pull request, with the Card reference and found by branch only. */
+const publishJira: Script = {
+  kind: 'publish',
+  publish: (remote, activation) => {
+    const { workId, branch, head } = facts(activation.prompt);
+    const body = [`<!-- software-factory:work:${workId} -->`, '## Summary', 'Adds the note.', 'Jira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42'];
+    (remote.refs ??= {})[branch] = head;
+    remote.pulls[3] = [
+      ...(remote.pulls[3] ?? []),
+      ownPull(workId, branch, head, { association: ['known-branch'], body: [...body, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n') }),
+    ];
+  },
+  end: 'success',
+};
+
+test('the Notice of a Jira Work told on its own pull request goes through the GitHub adapter, never to the Card', async t => {
+  const remote: Remote = { pulls: {}, issues: [], graph: lostGraph(), unserved: [human] };
+  const [implement, , ...rest] = losingScripts();
+  const h = await harness(t, remote, [implement!, publishJira, ...rest], scope, 'jira');
+  await h.publishedThenUpdated(() => {});
+  await h.settle(async () => (await h.work()).notices?.[0]?.publication.state === 'published', 'the Notice on the pull request is published');
+  const work = await h.work();
+  assert.equal(work.ticket.tracker, 'jira');
+  const [notice] = work.notices!;
+  assert.equal(notice!.onPullRequest, true);
+  const [comment, ...more] = remote.comments?.[4] ?? [];
+  assert.ok(comment && !more.length, 'one comment on the pull request');
+  assert.equal(comment.body, `<!-- software-factory:notice:${notice!.noticeId} -->\n${notice!.body}`);
+  assert.equal(notice!.publication.comment?.url, comment.url);
+  assert.ok(!JSON.stringify(h.jira.comments['81017'] ?? []).includes(notice!.noticeId), 'nothing on the Card');
 });

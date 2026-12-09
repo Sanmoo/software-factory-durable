@@ -95,3 +95,27 @@ contract('GitHub', () => {
     },
   };
 });
+
+test('GitHub: each kind of comment is sent and read under its own marker, and a report on the own pull request goes to its conversation', async () => {
+  const remote: Remote = { issues: [remoteIssue(3)], pulls: {} };
+  const { tracker } = githubDoubles(remote);
+  const adapter = githubConversation(tracker);
+  const id = (n: number) => `7a1d3c2e-0000-4000-8000-00000000001${n}`;
+  const kinds = ['notice', 'reply', 'report'] as const;
+  for (const [n, kind] of kinds.entries()) {
+    const comment: ConversationComment = { kind, id: id(n), effectId: id(n + 5), body: `the ${kind}` };
+    assert.deepEqual(await adapter.send(ticket(3), comment), { kind: 'accepted' }, kind);
+    const read = await adapter.read(ticket(3), comment);
+    assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true], kind);
+  }
+  assert.deepEqual(
+    (remote.comments?.[3] ?? []).map(item => item.body),
+    kinds.map((kind, n) => `<!-- software-factory:${kind}:${id(n)} -->\nthe ${kind}`),
+  );
+  const pull = { tracker: 'github', kind: 'pull-request', repository: 'acme/project', repositoryId: ticket(3).repositoryId, number: 4 } as const;
+  const report: ConversationComment = { kind: 'report', id: id(9), effectId: id(8), body: 'on the pull request' };
+  assert.deepEqual(await adapter.send(pull, report), { kind: 'accepted' });
+  const read = await adapter.read(pull, report);
+  assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.comment.url.includes('/pull/4#')), [true]);
+  assert.equal((await adapter.send(pull, { ...report, kind: 'notice' })).kind, 'failed', 'only a report goes to a pull request target');
+});
