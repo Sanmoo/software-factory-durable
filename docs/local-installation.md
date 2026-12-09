@@ -86,8 +86,24 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
 - Com o GitHub fora, a fábrica parte da cópia e escreve `FACTORY_DEFINITION_BRANCH_UNREAD` com o motivo.
 - Sem cópia, uma ponta inválida ou ilegível recusa a partida com `CONFIGURATION_INVALID`: os erros da ponta, com o commit,
   ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
-- O `doctor` não acessa a rede: ele lê só a cópia. A ponta é lida na partida; uma mudança na branch vale a partir da
-  próxima partida.
+- O `doctor` não acessa a rede: ele lê só a cópia.
+
+O merge na branch aplica a Factory definition sem comando do Operator. A cada ciclo de polling, o controlador lê a ponta
+da branch e, quando encontra um commit novo e válido:
+
+1. entra numa pausa automática, separada da pausa do Operator: nenhum Trabalho novo é admitido, nenhuma Execução nova é
+   despachada e nenhum Pedido de Triagem novo é investigado;
+2. espera zero Slots ocupados e nenhum Pedido de Triagem em investigação, sem interromper nenhuma Execução (um Trabalho que
+   espera uma Pergunta não ocupa Slot). A espera não tem tempo limite além do Tempo limite de cada Execução;
+3. para do jeito limpo e escreve `FACTORY_DEFINITION_APPLYING` com o commit; o processo dono sai com o código 76, e o
+   lançador do `factory run` sobe outro, sob o systemd ou em primeiro plano;
+4. a partida nova lê a ponta, aplica a definição e desfaz só a pausa automática. Uma pausa do Operator, anterior ou feita
+   durante a espera, continua valendo.
+
+Durante a espera, o `factory status` mostra `definitionApplication` (o commit e os Slots ainda ocupados), e o Painel avisa
+"Aplicando a Definição da fábrica `<commit>`". Um commit mais novo e válido que chega durante a espera substitui o anterior:
+a fábrica reinicia uma vez só, com a ponta mais nova. Uma ponta nova e inválida não pausa nem reinicia a fábrica: ela é
+recusada como na partida, e o `factory status` e o Painel mostram o commit e os erros em `definition.tip`.
 
 O `factory upgrade` confere a Factory definition contra a release nova (check `upgrade:definition`): a cópia aplicada e
 a ponta da branch, cada uma com o seu commit. A release nova aplica a ponta se ela for válida e, se não, parte da cópia;
