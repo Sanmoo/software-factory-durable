@@ -11,6 +11,7 @@ import {
   overageSchema,
   readPreservedSession,
   sessionRefSchema,
+  sessionRefusalSchema,
   workerLaunchSchema,
   workerOwnerEndpoint,
   workerQuestionSchema,
@@ -156,8 +157,9 @@ export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
   | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
-  /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded. */
-  | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef }
+  /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded.
+   * `sessionRefusal` (#789): why its owner did not observe the session it preserved, when it did not. */
+  | { status: 'boot-swap'; receipt: { workId: string; id: string }; session?: WorkerSessionRef; sessionRefusal?: string }
 ) & { mcpCalls?: Record<string, number>; overage?: true };
 
 /** `profiles` configures a model/profile per role (spec §6.1: explicit per role, may coincide; no silent fallback between roles). */
@@ -231,7 +233,14 @@ const completionSchema = z.discriminatedUnion('status', [
     mcpCalls,
     overage,
   }),
-  z.strictObject({ status: z.literal('boot-swap'), receipt: reference, session: sessionRefSchema.optional(), mcpCalls, overage }),
+  z.strictObject({
+    status: z.literal('boot-swap'),
+    receipt: reference,
+    session: sessionRefSchema.optional(),
+    sessionRefusal: sessionRefusalSchema.optional(),
+    mcpCalls,
+    overage,
+  }),
 ]);
 
 // Ticket 13: `closing` (the Host's capture after the session ended) and the Host-resolved `declarations` (treatments, gate evidence).

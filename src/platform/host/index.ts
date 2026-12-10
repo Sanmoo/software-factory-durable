@@ -21,11 +21,13 @@ export {
   copyPreservedSession,
   launchToolNames,
   observePreservedSession,
+  observePreservedSessionOutcome,
   readConfinedFile,
   readPreservedSession,
   readSessionFile,
   sessionNeverWritten,
   sessionRefSchema,
+  sessionRefusalSchema,
   sessionFileLimits,
   type HostSessionRef,
 } from './worker-session-file.js';

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkers } from '../../src/workers/index.js';
-import { copyPreservedSession, launchToolNames, observePreservedSession, readSessionFile } from '../../src/platform/host/index.js';
+import { copyPreservedSession, launchToolNames, observePreservedSession, observePreservedSessionOutcome, readSessionFile } from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
@@ -41,6 +41,20 @@ test(
       await observePreservedSession(root, first.sessions, join(first.directory, 'records', 'x.jsonl'), asked.result.sessionTools, launch),
       undefined,
     );
+    // #789: each refusal names its concrete reason.
+    const outcome = (file: unknown, tools: unknown, launched: Parameters<typeof observePreservedSessionOutcome>[4] = launch) =>
+      observePreservedSessionOutcome(root, first.sessions, file, tools, launched);
+    assert.deepEqual(await outcome(asked.result.sessionFile, asked.result.sessionTools, { ...launch, context: { role: 'spec' } }), {
+      refused: 'SESSION_OBSERVATION_NOT_BUILDER',
+    });
+    assert.deepEqual(await outcome(undefined, asked.result.sessionTools), { refused: 'SESSION_FILE_NOT_NAMED' });
+    assert.deepEqual(await outcome(asked.result.sessionFile, ['Bash!']), { refused: 'SESSION_TOOLS_INVALID' });
+    assert.deepEqual(await outcome(join(first.directory, 'records', 'x.jsonl'), asked.result.sessionTools), { refused: 'SESSION_FILE_OUTSIDE_SESSIONS' });
+    assert.deepEqual(await outcome(join(first.sessions, 'never-written.jsonl'), asked.result.sessionTools), { refused: 'SESSION_FILE_MISSING' });
+    assert.deepEqual(await outcome(asked.result.sessionFile, asked.result.sessionTools, { ...launch, editSourceMaxBytes: 8192 }), {
+      refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH',
+    });
+    assert.equal((await outcome(asked.result.sessionFile, asked.result.sessionTools)).session?.sessionId, ref.sessionId);
     assert.deepEqual((await observe({ ...ref, ref: '../etc/passwd' })).state, 'unavailable');
     assert.deepEqual(await observe({ ...ref, profile: { ...ref.profile, modelId: 'other' } }), {
       state: 'incompatible',

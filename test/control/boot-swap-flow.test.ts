@@ -300,6 +300,33 @@ test('V2-13 with Operator decision 7: a gate that refuses three times during the
   assert.ok(work.pendingRecovery);
 });
 
+test('#789: after a refusal of the preservation gate, the correction goes to the working session and that SAME session continues in the new boot, with no operational recovery', async t => {
+  const nothing = { kind: 'publish' as const, publish: () => {}, end: 'success' as const };
+  const h = await harness(t, guest => [
+    { kind: 'work', head: main, dirty: 1, yields: 'directive' },
+    nothing,
+    { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
+    { kind: 'implement', head },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  await h.working(1);
+  const before = (await h.work())!.execution!;
+  h.mono.advance(margin);
+  await h.settle('published in the second boot', value => value?.publication?.state === 'published' && value.execution?.end?.cessation === 'confirmed');
+  const work = (await h.work())!;
+  const execution = work.execution as ExecutionView;
+  const [, notice, correction, continued] = h.activations() as [Activation, Activation, Activation, Activation];
+  const session = (activation: Activation) => (activation.continuation as { session: unknown } | null)?.session ?? null;
+  // The notice and the one correction of the gate continue the working session (never a fresh preservation session), and the new boot
+  // continues it as the correction left it.
+  assert.deepEqual(
+    [notice.phaseId, session(notice), correction.phaseId, session(correction), continued.phaseId, session(continued)],
+    ['builder-swap-notice', sessionRef(1), 'builder-preservation', sessionRef(2), 'builder-continuation', sessionRef(3)],
+  );
+  assert.deepEqual([execution.executionId, work.previousExecutions.length, await h.recoveries()], [before.executionId, 0, 0]);
+  assert.deepEqual([execution.swaps![0]!.outcome?.status, execution.end?.outcome], ['swapped', 'completed']);
+});
+
 test('V2-14: two boots in a row that publish no new commit block the Work with "sem progresso entre boots" instead of a third boot without progress', async t => {
   const h = await harness(t, guest => [
     { kind: 'work', head: main, dirty: 1, yields: 'directive' },

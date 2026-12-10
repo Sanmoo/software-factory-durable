@@ -20,6 +20,8 @@ export function sessionRefParts(ref: string): { runtime: string; agent: string; 
     ? { runtime: parts[1]!, agent: parts[2]!, file: parts[5]! }
     : null;
 }
+/** The code of the reason the owner did not observe a preserved session (#789), the way a completion carries it. */
+export const sessionRefusalSchema = z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/);
 export const sessionRefSchema = z.strictObject({
   ref: z
     .string()

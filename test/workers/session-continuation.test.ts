@@ -11,7 +11,7 @@ import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkers, type WorkerQuestion } from '../../src/workers/index.js';
 import { builderToolNames } from '../../src/workers/session-ref.js';
-import { copyPreservedSession, launchToolNames, observePreservedSession } from '../../src/platform/host/index.js';
+import { copyPreservedSession, launchToolNames, observePreservedSession, observePreservedSessionOutcome } from '../../src/platform/host/index.js';
 import { skillPackContinues } from '../../src/workers/skill-pack.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -181,6 +181,14 @@ test(
       await observePreservedSession(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch),
       undefined,
       'a claim contradicting the launch policy is not adopted',
+    );
+    // #789: the refusal says why, and a tool outside the policy is still a contradiction.
+    assert.deepEqual(await observePreservedSessionOutcome(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch), {
+      refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH',
+    });
+    assert.deepEqual(
+      await observePreservedSessionOutcome(root, first.sessions, asked.result.sessionFile, [...asked.result.sessionTools, 'handoff'], launch),
+      { refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH' },
     );
     assert.equal(
       await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, { ...launch, editSourceMaxBytes: 8192 }),
