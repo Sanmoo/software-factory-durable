@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -70,6 +71,9 @@ func Check(root string, c contract.Contract) Report {
 	return r
 }
 
+// versionTimeout bounds each version command; a var so the package's tests can shorten it.
+var versionTimeout = 10 * time.Second
+
 func checkVersion(root string, search, env []string, item contract.Item) Result {
 	// A tool the Factory runs by its absolute path must be at that path; anywhere else on the PATH does not serve.
 	found := item.Path
@@ -82,9 +86,12 @@ func checkVersion(root string, search, env []string, item contract.Item) Result 
 		return Result{Status: "missing", Minimum: item.Minimum, Detail: found + " not found"}
 	}
 	// A tool may print its version with a non-zero exit (sshd before -V existed): the answer is judged, not the exit code.
-	output, _ := run(root, env, 10*time.Second, found, item.Args...)
+	output, err := run(root, env, versionTimeout, found, item.Args...)
 	match := regexp.MustCompile(item.Pattern).FindStringSubmatch(output)
 	if match == nil {
+		if err != nil {
+			return Result{Status: "failed", Minimum: item.Minimum, Path: found, Detail: fmt.Sprintf("no version in (%v): %s", err, clip(output))}
+		}
 		return Result{Status: "failed", Minimum: item.Minimum, Path: found, Detail: "no version in: " + clip(output)}
 	}
 	result := Result{Status: "ok", Found: match[1], Minimum: item.Minimum, Path: found}
@@ -251,9 +258,14 @@ func run(root string, env []string, timeout time.Duration, name string, args ...
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	timer := time.AfterFunc(timeout, func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	var killed atomic.Bool
+	timer := time.AfterFunc(timeout, func() { killed.Store(true); syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	defer timer.Stop()
 	err := cmd.Wait()
+	if killed.Load() {
+		// Said as such, so a slow image is not read as a tool without a version.
+		err = fmt.Errorf("killed after the limit of %s", timeout)
+	}
 	return output.String(), err
 }
 

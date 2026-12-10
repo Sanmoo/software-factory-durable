@@ -101,7 +101,10 @@ const verificationSchema = z.strictObject({
   version: z.literal(1),
   key: z.string().regex(/^[a-f0-9]{64}$/),
   contract: z.enum(['met', 'unmet']),
-  items: z.array(z.strictObject({ id: z.string(), status: z.string(), found: z.string().optional(), minimum: z.string().optional() })),
+  /** `detail`: why the doctor refused the item; absent in a record of an earlier Release. */
+  items: z.array(
+    z.strictObject({ id: z.string(), status: z.string(), found: z.string().optional(), minimum: z.string().optional(), detail: z.string().optional() }),
+  ),
   imageDigest: z.string().nullable(),
   bases: z.array(z.strictObject({ reference: z.string(), digest: z.string() })),
 });
@@ -127,6 +130,11 @@ const doctorReportSchema = z.object({
         status: z.string().max(16),
         found: z.string().max(128).optional(),
         minimum: z.string().max(64).optional(),
+        // Clipped, not refused: a long reason must not cost the whole report.
+        detail: z
+          .string()
+          .optional()
+          .transform(text => text?.replace(/\s+/g, ' ').trim().slice(0, 300)),
       }),
     )
     .max(64),
@@ -148,15 +156,20 @@ export function builtDigests(lines: readonly string[]): { imageDigest: string | 
   return { imageDigest, bases: [...bases].map(([reference, digest]) => ({ reference, digest })) };
 }
 
-/** Every item of a report that is not `ok`, in one line: `missing: git, sshd; outdated: gh 1.9.0 < 2.0.0; failed: dockerd-starts`. */
+/**
+ * Every item of a report that is not `ok`, in one line, then the doctor's reasons, so a cut at `causeLimit` drops reasons before ids:
+ * `missing: git, sshd; outdated: gh 1.9.0 < 2.0.0; failed: dockerd-starts. Why: git: git not found on /usr/bin; dockerd-starts: …`.
+ */
 export function unmetItems(items: Verification['items']): string {
+  const unmet = items.filter(entry => entry.status !== 'ok');
   const groups = new Map<string, string[]>();
-  for (const item of items.filter(entry => entry.status !== 'ok'))
+  for (const item of unmet)
     groups.set(item.status, [
       ...(groups.get(item.status) ?? []),
       item.status === 'outdated' && item.found ? `${item.id} ${item.found} < ${item.minimum ?? '?'}` : item.id,
     ]);
-  return [...groups].map(([status, ids]) => `${status}: ${ids.join(', ')}`).join('; ');
+  const reasons = unmet.filter(item => item.detail).map(item => `${item.id}: ${item.detail!.slice(0, 160)}`);
+  return [...groups].map(([status, ids]) => `${status}: ${ids.join(', ')}`).join('; ') + (reasons.length ? `. Why: ${reasons.join('; ')}` : '');
 }
 
 /** A verification boot: start, report and end, all bounded; the MicroVM ends at `maximumDurationSeconds` whatever happens to this host. */
@@ -549,7 +562,13 @@ export function parseReport(text: string): Pick<Verification, 'contract' | 'item
   }
   return {
     contract: parsed.contract,
-    items: parsed.items.map(({ id, status, found, minimum }) => ({ id, status, ...(found ? { found } : {}), ...(minimum ? { minimum } : {}) })),
+    items: parsed.items.map(({ id, status, found, minimum, detail }) => ({
+      id,
+      status,
+      ...(found ? { found } : {}),
+      ...(minimum ? { minimum } : {}),
+      ...(detail ? { detail } : {}),
+    })),
   };
 }
 
