@@ -451,7 +451,7 @@ export async function admitExecution(
 
 /**
  * The head was already attempted (recorded at an activation commit): never admitted again — except ONE PR-only continuation after a single
- * pushing attempt (it expected the branch absent), whose request names the remote already at that head and creates no update, and (#791)
+ * pushing attempt (it expected the branch absent), whose request names the remote already at that head and creates no update, and
  * the one publication activation of the basis of a correction with a developer's request, at a head an earlier basis already attempted.
  */
 const publicationAttemptedHead = (

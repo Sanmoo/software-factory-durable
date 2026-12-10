@@ -748,7 +748,7 @@ test('repair decisions name exactly why nothing changes, and refresh the details
   assert.equal(observationDriven({ trigger: 'human-feedback' }), true);
 });
 
-test('#791: a charged correction with a human request needs a publication activation of its own basis, once, even at a head already published', () => {
+test('a charged correction with a human request needs a publication activation of its own basis, once, even at a head already published', () => {
   const human = open([reason('HUMAN_CHANGES_REQUESTED', 'review-1')], true);
   const published = { ...publication, basisExecutionId: 'r1', verified: { ...publication.verified!, head } };
   const implementation = (id: string, correctionId: string | null = 'c1') => ({ executionId: id, charge: { correctionId }, request: {} });

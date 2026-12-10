@@ -217,15 +217,15 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   assert.equal(work.readiness?.stages.humanReview ?? 'human-stage', 'human-stage', 'the human review/merge stage stays human');
 });
 
-/** #791: the request of the operator that asks for a screenshot and an explanation in the description of the pull request. */
+/** The request of the operator that asks for a screenshot and an explanation in the description of the pull request. */
 const evidenceRequest = 'Add a screenshot of the screen and explain the change in the description of the pull request.';
-/** The order of the first `name` event after the last `after` event of the history (-1: none). */
-const after = (work: WorkView, earlier: string, later: string) => {
+/** Whether an event `later` follows the last event `earlier` in the history of the Work. */
+const occursAfter = (work: WorkView, earlier: string, later: string) => {
   const from = work.history.findLastIndex(item => item.event === earlier);
   return from >= 0 && work.history.slice(from).some(item => item.event === later);
 };
 
-test('#791 (the case of the Ticket): a correction whose commit a planned boot swap already published ends at that head with only Visual evidence: one publication activation, no push, the evidence published and the description updated before the request is treated', async t => {
+test('a correction whose commit a planned boot swap already published ends at that head with only Visual evidence: one publication activation, no push, the evidence published and the description updated before the request is treated', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
   // The commit of the correction reaches the Work branch as the Factory App before the Execution ends, and the own pull request follows it,
   // as the preservation of a planned boot swap leaves it; the Builder then only leaves the screenshot in /artifacts/evidence/.
@@ -269,14 +269,14 @@ test('#791 (the case of the Ticket): a correction whose commit a planned boot sw
   assert.deepEqual([closed.outcome, closed.head], ['published', second]);
   const record = work.feedback!.requests.find(item => item.feedbackId === `review-${requested.reviewId}`)!;
   assert.deepEqual([record.state, record.outcome], ['treated', 'published']);
-  assert.ok(after(work, 'publication-started', 'feedback-treated'), 'treated only after its publication activation');
+  assert.ok(occursAfter(work, 'publication-started', 'feedback-treated'), 'treated only after its publication activation');
   // The loop passes again: no new activation for the same correction and head.
   await h.cycles(5);
   work = await h.work();
   assert.deepEqual([h.activations().length, work.correction, work.publication!.state], [4, null, 'published']);
 });
 
-test('#791: a request that only asks for the description of the pull request, at a head an earlier activation already published, still gets one publication activation without a push', async t => {
+test('a request that only asks for the description of the pull request, at a head an earlier activation already published, still gets one publication activation without a push', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
   const explained = (target: Remote, activation: Activation) => {
     publishAt(first)(target, activation);
@@ -301,7 +301,7 @@ test('#791: a request that only asks for the description of the pull request, at
   assert.ok(remote.pulls[3]![0]!.body!.includes('The flag keeps the old name as an alias.'), 'the description was updated');
   assert.equal(remote.refs![work.publication!.branch], first, 'no push and no empty commit');
   assert.deepEqual([work.corrections![0]!.outcome, work.feedback!.requests[0]!.state], ['published', 'treated']);
-  assert.ok(after(work, 'publication-started', 'feedback-treated'));
+  assert.ok(occursAfter(work, 'publication-started', 'feedback-treated'));
   await h.cycles(5);
   work = await h.work();
   assert.deepEqual([h.activations().length, work.correction, work.publication!.state], [4, null, 'published']);

@@ -322,7 +322,7 @@ export function createDispatcher(deps: {
       deliveredBase: deliveredBaseRefs(publication.base, work.repository, listing),
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
-      // #791: a developer's request publishes its Visual evidence and description even when its basis added no commit to the own PR.
+      // A developer's request publishes its Visual evidence and description even when its basis added no commit to the own PR.
       feedbackPublication: feedbackPublicationDue({ correction: work.correction, publication, executions: executionsOf(work) }),
     });
     return { observation, observedAt, decision, visualEvidence };
