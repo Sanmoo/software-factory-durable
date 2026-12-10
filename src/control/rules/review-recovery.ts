@@ -9,7 +9,18 @@ import {
 } from '../../contracts/index.js';
 import type { CarriedOpinionView, ExecutionView, HarnessQuota, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
-import { harnessQuotaCode, harnessQuotaHold, isReviewerStop, recoveryWait, reviewerCredentialCode } from './recovery.js';
+import {
+  credentialRenewal,
+  harnessQuotaCode,
+  harnessQuotaHold,
+  isReviewerStop,
+  opencodeGoRefusalFix,
+  providerSaid,
+  recoveryWait,
+  reviewerCredentialCode,
+  reviewerProviderRefusedCode,
+  type ReviewerRefusal,
+} from './recovery.js';
 import { reviewerRoles, sameProposal } from './review.js';
 
 /**
@@ -54,6 +65,16 @@ function failedRoles(rounds: readonly ReviewRoundView[], code: string): Reviewer
 /** The reviewers of the last round whose credential the Harness refused. */
 export const credentialRefusedRoles = (rounds: readonly ReviewRoundView[]) => failedRoles(rounds, 'WORKER_CREDENTIAL_REFUSED');
 /**
+ * What the provider answered to the reviewers of the last round that failed with `code` (a refused credential, or a request refused for
+ * good), as their opinions recorded it.
+ */
+export function providerRefusals(rounds: readonly ReviewRoundView[], code: 'WORKER_CREDENTIAL_REFUSED' | 'WORKER_PROVIDER_REFUSED'): ReviewerRefusal[] {
+  return failedRoles(rounds, code).flatMap(role => {
+    const refusal = rounds.at(-1)!.reviewers[role].opinion?.providerRefusal;
+    return refusal ? [{ role, ...refusal }] : [];
+  });
+}
+/**
  * The first reviewer of the last round the Harness quota stopped, and the reset its Harness gave (null: none); null when none.
  * shortcut: one wait per stop; when both roles ran out on different credentials, the other's waits at its next round (its round barrier).
  */
@@ -80,11 +101,19 @@ export function quotaWaitOf(works: readonly Pick<WorkView, 'bootDeferral'>[], cr
 /** Why the round stops once both reviewers ended: a refused credential, the Harness quota (waits for its reset), or the retry limit; else null. */
 export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: boolean, credentialOf: (role: ReviewerRole) => string | null): RoundStop | null {
   // A credential the Harness refused to a reviewer: no retry fixes it, and the operator renews it before a new round.
+  const decide = 'then decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.';
   if (credentialRefusedRoles(rounds).length)
     return [
       reviewerCredentialCode,
-      'The Harness refused the Claude Code credential of a reviewer; nothing is retried. The own boot is stopped now; renew the credential with ' +
-        '`factory login --harness claude-code`, then decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
+      `The Harness refused the credential of a reviewer; nothing is retried. The own boot is stopped now.` +
+        `${providerSaid(providerRefusals(rounds, 'WORKER_CREDENTIAL_REFUSED'))} ${credentialRenewal}; ${decide}`,
+    ];
+  // The model's provider refused a reviewer's request for good: no retry fixes it either.
+  if (failedRoles(rounds, 'WORKER_PROVIDER_REFUSED').length)
+    return [
+      reviewerProviderRefusedCode,
+      `The model's provider refused the request of a reviewer for good; nothing is retried. The own boot is stopped now.` +
+        `${providerSaid(providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'))} ${opencodeGoRefusalFix}; ${decide}`,
     ];
   const quota = quotaLimitedReview(rounds);
   if (quota) return quotaStop(credentialOf(quota.role), quota.resetsAt);

@@ -391,6 +391,19 @@ export function blockedRequestImpediment(workId: string, reference: string, code
   );
 }
 
+/** What a provider said when it refused a reviewer's request: the role, the HTTP status and its own message. */
+export type ReviewerRefusal = { role: ReviewerRole; status: number; message: string };
+/** The provider's own words, as data the operator reads (never an instruction). */
+export const providerSaid = (refusals: readonly Omit<ReviewerRefusal, 'role'>[]) =>
+  refusals.map(item => ` The API answered ${item.status}: "${item.message}".`).join('');
+/** How the operator renews a refused credential: the login of the Harness or provider that reads it. */
+export const credentialRenewal =
+  'Renew it with `factory login --harness claude-code` (a role on Claude Code) or `factory login --provider opencode-go --root <root>` (a role ' +
+  'on opencode-go), or check the account of the subscription or API key (OpenCode Go: the subscription of the workspace)';
+/** What the operator checks when OpenCode Go refused a request for good: the model and the privacy settings of the workspace. */
+export const opencodeGoRefusalFix =
+  'Check the model of the role and the privacy settings of the OpenCode workspace (DeepSeek requires the region Global in Settings › Privacy)';
+
 // The worker refused the role's Claude Code credential file before opening the session.
 const unreadableCredential =
   'The worker could not read the Claude Code credential of the role (the `credentialFile` of `models.<role>`): it must be an absolute path to a ' +
@@ -407,6 +420,16 @@ const harnessFixes: Partial<Record<string, string>> = {
   WORKER_MODEL_OAUTH_UNSUPPORTED:
     'The model of `models.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`, and restart the Factory',
 };
+/** What the operator fixes when the model's provider itself refused the Builder's request (an opencode-go key), by the failure. */
+const providerRefusalFixes: Partial<Record<string, string>> = {
+  WORKER_CREDENTIAL_REFUSED: `The provider refused the API key of the Builder (the \`credentialFile\` of \`models.builder\`) or its subscription. ${credentialRenewal}`,
+  WORKER_PROVIDER_REFUSED: `The provider refused the request of the Builder's model for good. ${opencodeGoRefusalFix}, and restart the Factory`,
+};
+/** The fix of a returned failure, with the provider's own answer when its refusal ended the Execution. */
+function failureFix(code: string, cause: InterruptionCause | undefined) {
+  if (cause?.kind !== 'provider-refusal') return harnessFixes[code];
+  return `${providerSaid([cause]).trim()} ${providerRefusalFixes[code] ?? harnessFixes[code] ?? 'Inspect the Execution evidence (`factory show`, `factory logs`) and fix the cause'}`;
+}
 
 /**
  * Acceptance finding A9: `RECOVERY_BLOCKED` by a failure the Execution itself RETURNED, that is not transient and that the Factory does not
@@ -419,6 +442,8 @@ export function blockedFailureImpediment(
   code: string,
   since: string,
   why: 'deterministic' | 'repeated' | 'publication' | 'reconciled',
+  /** The cause the Builder's worker recorded at its end: a provider's refusal carries the API's answer. */
+  endCause?: InterruptionCause,
 ): Impediment {
   const cause =
     why === 'deterministic'
@@ -428,7 +453,7 @@ export function blockedFailureImpediment(
         : why === 'publication'
           ? 'not a transient operational failure of a publication activation (its effects are decided by the discovery, never by a repetition)'
           : 'not a transient operational failure';
-  const fix = harnessFixes[bareCode(code)];
+  const fix = failureFix(bareCode(code), endCause);
   return impediment(
     {
       code: 'RECOVERY_BLOCKED',
@@ -647,11 +672,14 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
 
 /** The code of an Execution stopped because the Harness refused a reviewer's credential: retrying the reviewer cannot fix it. */
 export const reviewerCredentialCode = 'REVIEWER_CREDENTIAL_REFUSED';
+/** The code of an Execution stopped because the model's provider refused a reviewer's request for good: retrying cannot fix it. */
+export const reviewerProviderRefusedCode = 'REVIEWER_PROVIDER_REFUSED';
 /** An Execution stopped in its review round for the operator's decision: a new review round, or cancel. */
-export const isReviewerStop = (code: string | null | undefined) => code === reviewerRetryLimitCode || code === reviewerCredentialCode;
+export const isReviewerStop = (code: string | null | undefined) =>
+  code === reviewerRetryLimitCode || code === reviewerCredentialCode || code === reviewerProviderRefusedCode;
 
-/** `RECOVERY_BLOCKED` by REVIEWER_CREDENTIAL_REFUSED, naming the credential of each refused reviewer and the login that renews it. */
-export function reviewerCredentialImpediment(workId: string, roles: readonly ReviewerRole[], since: string): Impediment {
+/** `RECOVERY_BLOCKED` by REVIEWER_CREDENTIAL_REFUSED, naming the credential of each refused reviewer, the API's answer and the login that renews it. */
+export function reviewerCredentialImpediment(workId: string, roles: readonly ReviewerRole[], since: string, refusals: readonly ReviewerRefusal[] = []): Impediment {
   const named = roles.map(role => `the ${role} reviewer (the \`credentialFile\` of \`models.${role}\`)`).join(' and of ');
   const credentials = named || 'a reviewer (the `credentialFile` of its entry in `models`)';
   return impediment(
@@ -660,10 +688,27 @@ export function reviewerCredentialImpediment(workId: string, roles: readonly Rev
       scope: 'work',
       since,
       nextStep:
-        `The Harness refused the Claude Code credential of ${credentials} (REVIEWER_CREDENTIAL_REFUSED); its own boot was stopped and nothing is ` +
-        'retried automatically. Renew it with `factory login --harness claude-code`, or check the account of the subscription or API key; then ' +
+        `The Harness refused the credential of ${credentials} (REVIEWER_CREDENTIAL_REFUSED); its own boot was stopped and nothing is ` +
+        `retried automatically.${providerSaid(refusals)} ${credentialRenewal}; then ` +
         `\`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit: the Builder resumes on the preserved ` +
         `workspace and hands off again for a new round), or \`factory cancel ${workId}\`.`,
+    },
+    blockedRecoveryOwner(null),
+  );
+}
+
+/** `RECOVERY_BLOCKED` by REVIEWER_PROVIDER_REFUSED: the provider refused a reviewer's request for good, with the API's answer. */
+export function reviewerProviderRefusedImpediment(workId: string, refusals: readonly ReviewerRefusal[], since: string): Impediment {
+  const roles = refusals.map(item => `the ${item.role} reviewer`).join(' and ') || 'a reviewer';
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        `The model's provider refused the request of ${roles} for good (REVIEWER_PROVIDER_REFUSED); its own boot was stopped and nothing is ` +
+        `retried automatically.${providerSaid(refusals)} ${opencodeGoRefusalFix}; then ` +
+        `\`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
     },
     blockedRecoveryOwner(null),
   );

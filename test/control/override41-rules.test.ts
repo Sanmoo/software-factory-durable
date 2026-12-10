@@ -161,6 +161,21 @@ test('A9: a returned blocking failure blocks the Work visibly, with the failure 
   );
 });
 
+test("A9: a Builder whose model's provider refused it blocks with the API's answer and the operator's next step, never recovered by itself", () => {
+  const blocked = blockedRequestReference(invocation, 'WORKER_CREDENTIAL_REFUSED');
+  const refusal = (status: number, message: string) => ({ kind: 'provider-refusal' as const, status, message });
+  const credential = blockedFailureImpediment('w-1', blocked, 'WORKER_CREDENTIAL_REFUSED', 'x', 'deterministic', refusal(401, 'Invalid credential'));
+  assert.match(credential.nextStep, /The API answered 401: "Invalid credential"\. The provider refused the API key of the Builder/);
+  assert.match(credential.nextStep, /`factory login --provider opencode-go --root <root>`/);
+  const permanent = blockedFailureImpediment('w-1', blocked, 'WORKER_PROVIDER_REFUSED', 'x', 'deterministic', refusal(404, 'Unknown model'));
+  assert.match(permanent.nextStep, /The API answered 404: "Unknown model"\..*region Global in Settings › Privacy/);
+  assert.equal(permanent.owner, 'operator');
+  assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_PROVIDER_REFUSED', previous: null }), { kind: 'block', why: 'deterministic' });
+  assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_CREDENTIAL_REFUSED', previous: null }), { kind: 'block', why: 'deterministic' });
+  // Without the provider's answer the Claude Code fix stays as it was.
+  assert.match(blockedFailureImpediment('w-1', blocked, 'WORKER_CREDENTIAL_REFUSED', 'x', 'deterministic').nextStep, /--harness claude-code/);
+});
+
 // Acceptance finding A9, part B (Operator decision): a returned failure that is not transient gets ONE automatic operational recovery,
 // unless repeating cannot fix it (configuration/credential) or the previous Execution of the Work already ended with the same code.
 test("A9 part B: a returned failure recovers by itself unless it is deterministic or repeats the previous Execution's failure", () => {

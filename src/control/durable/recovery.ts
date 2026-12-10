@@ -30,13 +30,15 @@ import {
   recoveryImpediment,
   reviewerCredentialCode,
   reviewerCredentialImpediment,
+  reviewerProviderRefusedCode,
+  reviewerProviderRefusedImpediment,
   reviewerRetryLimitCode,
   reviewerRetryLimitImpediment,
   startDecision,
   withoutCessationBlock,
   automaticStartRemedy,
 } from '../rules/recovery.js';
-import { credentialRefusedRoles, settleInterruptedReviews } from '../rules/review-recovery.js';
+import { credentialRefusedRoles, providerRefusals, settleInterruptedReviews } from '../rules/review-recovery.js';
 import { applyBootDeferral, applyRecoveryRequest } from './recovery-request.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
 import { allOf, currentExecution, guardedChange, readTicketIndex, readWork, type WorkRecord } from './work-record.js';
@@ -486,7 +488,10 @@ export async function settleInterruption(
 /** The Impediment of a settled failure that blocks. A reviewer stop names its two operator decisions (new review round, cancel). */
 function blockOf(work: WorkRecord, execution: NonNullable<WorkRecord['execution']>, code: string, now: string) {
   if (code === reviewerRetryLimitCode) return reviewerRetryLimitImpediment(work.work_id, now);
-  if (code === reviewerCredentialCode) return reviewerCredentialImpediment(work.work_id, credentialRefusedRoles(execution.review?.rounds ?? []), now);
+  const rounds = execution.review?.rounds ?? [];
+  if (code === reviewerCredentialCode)
+    return reviewerCredentialImpediment(work.work_id, credentialRefusedRoles(rounds), now, providerRefusals(rounds, 'WORKER_CREDENTIAL_REFUSED'));
+  if (code === reviewerProviderRefusedCode) return reviewerProviderRefusedImpediment(work.work_id, providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'), now);
   return recoveryImpediment('RECOVERY_BLOCKED', code, now);
 }
 
