@@ -228,6 +228,8 @@ export type ReviewOpinion = {
   overLimit?: VerdictFieldOverLimit[];
   /** `WORKER_HARNESS_QUOTA_LIMIT`: the reset the Harness gave, when it gave one. */
   quotaResetsAt?: string;
+  /** A refusal of the model's provider (`WORKER_CREDENTIAL_REFUSED`, `WORKER_PROVIDER_REFUSED`): its HTTP status and its own message. */
+  providerRefusal?: { status: number; message: string };
   recordedAt: string;
 };
 /** Small Builder handoff summary sent to Control; the full index/diffs live in the Work's artifact area for the reviewers. */
@@ -321,6 +323,8 @@ export type InterruptionCause = (
   | { kind: 'deadline' }
   | { kind: 'halt' }
   | { kind: 'tool-failure' }
+  /** The model's provider refused a request for good: its HTTP status and its own message (bounded, secrets filtered). */
+  | { kind: 'provider-refusal'; status: number; message: string }
 ) & { inFlight?: { tool: string; elapsedMs: number } };
 /**
  * What the Builder of a reconciliation says, with its handoff, of the human change it incorporated: the strategy it used, the conflicts it

@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { chmod, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
+import { copyPreservedSession, observePreservedSession, prepareReviewerContinuation } from '../../src/platform/host/index.js';
+import { piProfileId } from '../../src/contracts/index.js';
+import { createRecords } from '../../src/records/index.js';
+import { containsSecret } from '../../src/workers/secret-scan.js';
+import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import { createWorkerSession } from './pi-session.fixture.js';
+import { installation } from './session-continuation.fixture.js';
+import { filesHolding, opencodeGoApi, opencodeGoInstallation, opencodeGoProfile, ownerSecrets, syntheticKey, type Step } from './opencode-go-api.fixture.js';
+import { remainingMs } from '../runner/budget.js';
+
+// I-local: native Pi SDK sessions with the opencode-go provider of the Pi catalog and the key of the installation's credential file; doubled
+// ONLY the OpenCode Go API (chat completions and usage) and the VM exec. Not evidence of the real API.
+const reviewer = (round: number): ToolContext => ({
+  workId: 'work-go',
+  executionId: 'execution-go',
+  invocationId: `spec-execution-go-r${round}a1`,
+  role: 'spec',
+  environmentRef: 'environment-go',
+  bootRef: 'boot-go',
+  phaseId: `review-r${round}`,
+});
+const builder = (n: number): ToolContext => ({
+  workId: 'work-go',
+  executionId: `execution-go-${n}`,
+  invocationId: `builder-go-${n}`,
+  role: 'builder',
+  environmentRef: 'environment-go',
+  bootRef: `boot-go-${n}`,
+  phaseId: 'p',
+});
+const files: Record<string, string> = { '/artifacts/review/r1/index.json': '{"entries":[]}', '/artifacts/review/r2/index.json': '{"entries":[]}' };
+const verdict = JSON.stringify({
+  role: 'spec',
+  conclusion: 'clean',
+  coverage: { scope: 'broad', justification: 'Whole proposal.', examined: ['/artifacts/review/r1/index.json'] },
+  findings: [],
+  limitations: [],
+});
+const read = (path: string): Step => ({ toolCalls: [{ id: `call-${path.length}`, name: 'read', arguments: { path } }] });
+const review = (round: number, extra: object = {}) => ({
+  round,
+  attempt: 1,
+  handoffIndexSha256: 'e'.repeat(64),
+  required: [`/artifacts/review/r${round}/index.json`],
+  missing: [],
+  ...extra,
+});
+
+/** A boot owner whose guest serves the review files, recording every command the guest was asked to run. */
+async function guest(t: TestContext, context: ToolContext, commands: string[][]) {
+  const f = await nativeOwner(context, {
+    exec(argv) {
+      commands.push([...argv]);
+      const content = files[argv[5]!];
+      return {
+        async *output() {
+          if (content) yield { stream: 'stdout' as const, data: Buffer.from(content) };
+        },
+        result: Promise.resolve({ exitCode: content ? 0 : 1 }),
+      };
+    },
+  });
+  t.after(() => f.close());
+  return f;
+}
+
+/** One reviewer activation by import on opencode-go, in a worker directory of the installation. */
+async function reviewerRound(t: TestContext, paths: { profile: string }, credentialFile: string, round: number, commands: string[][], extra: object = {}) {
+  const f = await guest(t, reviewer(round), commands);
+  const owner = ownerSecrets(f.root);
+  const result = await createWorkerSession({
+    profile: opencodeGoProfile(paths.profile, credentialFile),
+    records: f.records,
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+    oauth: owner.oauth,
+  }).activate({
+    context: reviewer(round),
+    prompt: `Review round ${round} (ROUND-${round}-MARKER).`,
+    signal: f.authority.signal,
+    modelBudget: 'reviewer-v1',
+    review: review(round, extra),
+  });
+  return { f, owner, result };
+}
+
+test(
+  'a Reviewer on opencode-go sends its session header, stable in the conversation, and the reasoning format of the model; its second round continues the preserved session',
+  { timeout: remainingMs() },
+  async t => {
+    const api = opencodeGoApi(t, [read('/artifacts/review/r1/index.json'), { text: verdict }, read('/artifacts/review/r2/index.json'), { text: verdict }]);
+    const { root, credentialFile } = await opencodeGoInstallation(t);
+    const { root: runtime } = await installation(t);
+    // The reviewer workers of one boot owner's runtime directory, where a later round finds the earlier session.
+    const worker = async (suffix: string) => {
+      const profile = join(runtime, `w-${suffix}`, 'profile');
+      await mkdir(join(profile, 'sessions'), { recursive: true, mode: 0o700 });
+      await chmod(join(runtime, `w-${suffix}`), 0o700);
+      return { profile };
+    };
+    const commands: string[][] = [];
+    const first = await worker('aaaaaa');
+    const one = await reviewerRound(t, first, credentialFile, 1, commands);
+    assert.ok('opinion' in one.result && one.result.opinion);
+    assert.equal(one.result.opinion.code, null, JSON.stringify(one.result.opinion));
+    assert.deepEqual(one.result.opinion.model, { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' });
+    assert.deepEqual(one.owner.registered, [syntheticKey, syntheticKey], 'the key is registered with the boot owner and acknowledged before any request');
+    const second = await worker('bbbbbb');
+    const session = await prepareReviewerContinuation(runtime, second.profile, one.result.sessionFile!);
+    assert.equal(session.mode, 'continued');
+    const two = await reviewerRound(t, second, credentialFile, 2, commands, { session });
+    assert.ok('opinion' in two.result && two.result.opinion);
+    assert.deepEqual([two.result.opinion.session.mode, two.result.opinion.session.from], ['continued', one.result.sessionFile]);
+
+    assert.equal(api.requests.length, 4);
+    const sessions = new Set(api.requests.map(request => request.headers['x-opencode-session']));
+    assert.equal(sessions.size, 1, 'one conversation, one session header, across both rounds');
+    assert.match([...sessions][0] ?? '', /^[0-9a-z-]{8,}$/);
+    assert.match(JSON.stringify(api.requests[2]!.body), /ROUND-1-MARKER/, 'the second round carries the first round: the session was continued');
+    for (const { headers, body } of api.requests) {
+      assert.equal(headers.authorization, `Bearer ${syntheticKey}`);
+      assert.deepEqual([body.model, body.thinking, body.reasoning_effort, body.max_tokens], ['deepseek-v4.1-flash', { type: 'enabled' }, 'high', 384000]);
+      assert.doesNotMatch(JSON.stringify(body), new RegExp(syntheticKey), 'the key travels only in the authorization header');
+    }
+    // The key reaches no log, transcript, record, session, result nor guest command: only the credential file holds it.
+    for (const directory of [root, runtime, one.f.root, two.f.root])
+      assert.deepEqual(await filesHolding(directory, syntheticKey, [credentialFile]), [], directory);
+    assert.doesNotMatch(JSON.stringify([one.result, two.result]), new RegExp(syntheticKey));
+    assert.ok(commands.length >= 2);
+    assert.doesNotMatch(JSON.stringify(commands), new RegExp(syntheticKey));
+  },
+);
+
+test(
+  'a Reviewer whose key or subscription is refused, or whose request the API refuses for good, closes with the API message; a transient failure stays transient',
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const cases: [number, string, string, string | null][] = [
+      [401, '{"error":{"type":"authentication_error","message":"Invalid credential"}}', 'WORKER_CREDENTIAL_REFUSED', 'Invalid credential'],
+      [
+        403,
+        '{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}',
+        'WORKER_CREDENTIAL_REFUSED',
+        'OpenCode Go subscription required.',
+      ],
+      [400, '{"type":"error","error":{"type":"ModelError","message":"Model blocked by the privacy settings"}}', 'WORKER_PROVIDER_REFUSED', 'Model blocked by the privacy settings'],
+      [503, 'upstream unavailable', 'WORKER_PROVIDER_UNAVAILABLE', null],
+    ];
+    for (const [status, body, code, message] of cases) {
+      const api = opencodeGoApi(t, [{ status, body }]);
+      const { result } = await reviewerRound(t, await worker('boot-go', `c${status}`), credentialFile, 1, []);
+      assert.ok('opinion' in result && result.opinion, String(status));
+      assert.equal(result.opinion.code, code, String(status));
+      assert.deepEqual(result.opinion.providerRefusal, message === null ? undefined : { status, message }, String(status));
+      assert.equal(api.requests.length, 1, 'never retried inside the session');
+      t.mock.restoreAll();
+    }
+  },
+);
+
+test(
+  'a used-up quota closes the Reviewer with the latest reset among the meters the usage endpoint reports rate-limited, asked with the same key',
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const usage = {
+      usage: {
+        rolling: { status: 'rate-limited', percent: 100, resetsAt: '2026-12-10T05:00:00Z' },
+        weekly: { status: 'rate-limited', percent: 100, resetsAt: '2026-12-14T00:00:00.000Z' },
+        monthly: { status: 'ok', percent: 40, resetsAt: '2027-01-01T00:00:00Z' },
+      },
+    };
+    const api = opencodeGoApi(t, [{ status: 429, body: '{"error":{"type":"rate_limit","message":"Usage limit reached"}}' }], usage);
+    const { result } = await reviewerRound(t, await worker('boot-go', 'quota1'), credentialFile, 1, []);
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual([result.opinion.code, result.opinion.quotaResetsAt], ['WORKER_HARNESS_QUOTA_LIMIT', '2026-12-14T00:00:00.000Z']);
+    assert.deepEqual(
+      api.usageRequests.map(headers => headers.authorization),
+      [`Bearer ${syntheticKey}`],
+    );
+    t.mock.restoreAll();
+    // Without an answer of the usage endpoint the quota still closes it, and the wait takes the fixed interval (no reset).
+    opencodeGoApi(t, [{ status: 429, body: '{"error":{"message":"Usage limit reached"}}' }]);
+    const { result: unanswered } = await reviewerRound(t, await worker('boot-go', 'quota2'), credentialFile, 1, []);
+    assert.ok('opinion' in unanswered && unanswered.opinion);
+    assert.deepEqual([unanswered.opinion.code, unanswered.opinion.quotaResetsAt], ['WORKER_HARNESS_QUOTA_LIMIT', undefined]);
+  },
+);
+
+/** A Builder activation by import on opencode-go, with its records under its worker directory. */
+async function builderActivation(t: TestContext, paths: { directory: string; profile: string }, credentialFile: string, n: number, extra: object = {}) {
+  const f = await nativeOwner(builder(n), {
+    exec() {
+      return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
+    },
+  });
+  t.after(() => f.close());
+  const records = await createRecords({ root: join(paths.directory, 'records') });
+  return createWorkerSession({
+    profile: opencodeGoProfile(paths.profile, credentialFile, 'max'),
+    records,
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+    oauth: ownerSecrets(f.root).oauth,
+    questions: { send: async () => ({ status: 'recorded' }), containsSecret: text => containsSecret(text, [syntheticKey]) },
+  }).activate({
+    context: builder(n),
+    prompt: `Implement the Ticket (ACTIVATION-${n}).`,
+    signal: f.authority.signal,
+    skillPack: 'factory-skills-v4',
+    modelBudget: 'builder-v1',
+    ...extra,
+  });
+}
+const ask: Step = { toolCalls: [{ id: 'ask-1', name: 'ask_user', arguments: { question: 'Which file name?', context: 'The Ticket names none.' } }] };
+
+test('a Builder continuation reopens the preserved session with the opencode-go model and the same session header', { timeout: remainingMs() }, async t => {
+  const api = opencodeGoApi(t, [ask, ask]);
+  const { credentialFile } = await opencodeGoInstallation(t);
+  const { root, worker } = await installation(t);
+  const first = await worker('bootA', 'aaaa');
+  const asked = await builderActivation(t, first, credentialFile, 1);
+  assert.equal(asked.status, 'question');
+  const launch = {
+    context: { role: 'builder' },
+    profile: { id: piProfileId, providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' },
+    skillPack: 'factory-skills-v4',
+  };
+  const tools = 'sessionTools' in asked ? asked.sessionTools : [];
+  const ref = (await observePreservedSession(root, first.sessions, asked.sessionFile, tools, launch))!;
+  assert.ok(ref, 'the session is preserved');
+  const copied = await copyPreservedSession(root, (await worker('bootB', 'bbbb')).sessions, ref, ref.format);
+  const continued = await builderActivation(t, await worker('bootB', 'bbbb'), credentialFile, 2, { continuedSession: copied });
+  assert.equal(continued.status, 'question');
+  assert.equal(api.requests.length, 2);
+  assert.match(JSON.stringify(api.requests[1]!.body), /ACTIVATION-1/, 'the continuation carries the first conversation');
+  assert.equal(api.requests[0]!.headers['x-opencode-session'], api.requests[1]!.headers['x-opencode-session']);
+  assert.deepEqual(
+    api.requests.map(request => [request.body.model, request.body.reasoning_effort]),
+    [
+      ['deepseek-v4.1-flash', 'max'],
+      ['deepseek-v4.1-flash', 'max'],
+    ],
+  );
+});
+
+test(
+  'a Builder whose key is refused, whose request the API refuses for good or whose quota ran out ends with that failure and the API message, never as transient',
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const usage = { usage: { rolling: { status: 'rate-limited', resetsAt: '2026-12-10T05:00:00Z' } } };
+    const refusal = (status: number, message: string) => ({ kind: 'provider-refusal', status, message });
+    const cases: [number, string, object][] = [
+      [401, '{"error":{"message":"Invalid credential"}}', { harnessFailure: 'credential-refused', cause: refusal(401, 'Invalid credential') }],
+      [404, '{"error":{"message":"Unknown model"}}', { harnessFailure: 'provider-refused', cause: refusal(404, 'Unknown model') }],
+      [
+        429,
+        '{"error":{"message":"Usage limit reached"}}',
+        { harnessFailure: 'quota-limit', quotaResetsAt: '2026-12-10T05:00:00.000Z', cause: refusal(429, 'Usage limit reached') },
+      ],
+    ];
+    for (const [status, body, expected] of cases) {
+      opencodeGoApi(t, [{ status, body }], usage);
+      const result = (await builderActivation(t, await worker(`boot-${status}`, `b${status}`), credentialFile, status)) as Record<string, unknown>;
+      assert.equal(result.status, 'interrupted', String(status));
+      const { harnessFailure, quotaResetsAt, cause, providerUnavailable } = result;
+      assert.deepEqual({ harnessFailure, cause, ...(quotaResetsAt ? { quotaResetsAt } : {}) }, expected, String(status));
+      assert.equal(providerUnavailable, undefined, String(status));
+      t.mock.restoreAll();
+    }
+  },
+);

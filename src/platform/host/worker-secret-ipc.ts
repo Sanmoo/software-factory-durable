@@ -53,8 +53,16 @@ export const interruptionCauseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('deadline'), inFlight }),
   z.strictObject({ kind: z.literal('halt'), inFlight }),
   z.strictObject({ kind: z.literal('tool-failure'), inFlight }),
+  z.strictObject({
+    kind: z.literal('provider-refusal'),
+    status: z.number().int().min(400).max(499),
+    message: z.string().max(effectDescriptionLimit),
+    inFlight,
+  }),
 ]) as z.ZodType<InterruptionCause>;
 /** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
+/** Why a Builder or Reviewer session failed in its Harness, a failure repeating cannot fix (the quota waits for its reset). */
+export const harnessFailures = ['credential-refused', 'model-not-found', 'quota-limit', 'provider-refused'] as const;
 export const interruptionCauseField = interruptionCauseSchema.optional().catch(undefined);
 /** Calls per MCP server a Builder with active MCP Profiles made (names and counts only), on every hop to Control. */
 export const mcpCallsSchema = z.record(z.string().max(128), z.number().int().nonnegative());
@@ -80,8 +88,9 @@ const ownerLifecycleSchema = z.union([
     // without a Host abort.
     budgetExhausted: z.enum(['requests', 'tools']).optional(),
     providerUnavailable: z.literal(true).optional(),
-    // One on the Claude Code Harness whose credential was refused, whose model does not exist, or whose quota ran out (with its reset, if given).
-    harnessFailure: z.enum(['credential-refused', 'model-not-found', 'quota-limit']).optional(),
+    // One whose credential was refused, whose model does not exist, whose quota ran out (with its reset, if given), or whose provider
+    // refused its request for good.
+    harnessFailure: z.enum(harnessFailures).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),

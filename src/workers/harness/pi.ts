@@ -1,6 +1,6 @@
-import { piProfileId } from '../../contracts/index.js';
+import { opencodeGoModel, piProfileId } from '../../contracts/index.js';
 import type { HarnessAdapter } from './adapter.js';
-import type { LegacyProfile, ReviewerProfile, SessionUsage, SessionUsageEntry } from './types.js';
+import type { ApiKeyProfile, LegacyProfile, ReviewerProfile, SessionUsage, SessionUsageEntry } from './types.js';
 
 const legacyValid = (profile: LegacyProfile) =>
   !!profile.apiKey &&
@@ -8,6 +8,11 @@ const legacyValid = (profile: LegacyProfile) =>
   Object.keys(profile.provider).every(key => ['api', 'baseUrl', 'models'].includes(key));
 const oauthValid = (profile: Exclude<ReviewerProfile, LegacyProfile>) =>
   profile.auth === 'factory-oauth' && profile.providerId === 'openai' && profile.modelId === 'gpt-6-luna' && profile.api === 'openai-responses';
+const apiKeyValid = (profile: ApiKeyProfile) =>
+  profile.providerId === opencodeGoModel.providerId &&
+  profile.modelId === opencodeGoModel.modelId &&
+  profile.api === opencodeGoModel.api &&
+  profile.credentialFile.startsWith('/');
 
 const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 const text = (value: unknown) => (typeof value === 'string' && value.length <= 256 ? value : null);
@@ -64,11 +69,12 @@ function piSessionUsage(data: Buffer, sessionId: string): SessionUsage {
   return { state: 'read', sessionId, entries, malformed };
 }
 
-/** The Pi Harness: the Pi package this release installs, reaching its model by the Factory's OAuth or by an API key. */
+/** The Pi Harness: the Pi package this release installs, reaching its model by the Factory's OAuth or by an API key (its file's, or a fixture's). */
 export const piHarness: HarnessAdapter<ReviewerProfile> = {
   profileValid(profile) {
     if (profile.id !== piProfileId || !profile.providerId || !profile.modelId || !profile.systemPrompt) return false;
-    return 'apiKey' in profile ? legacyValid(profile) : oauthValid(profile);
+    if ('apiKey' in profile) return legacyValid(profile);
+    return profile.auth === 'api-key' ? apiKeyValid(profile) : oauthValid(profile);
   },
   startReceipt: () => ({ harness: 'pi', profile: { id: piProfileId }, format: 'pi-session-jsonl-v3' }),
   credentialKind: async profile => ('auth' in profile ? profile.auth : 'api-key'),

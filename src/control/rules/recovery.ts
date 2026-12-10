@@ -763,12 +763,14 @@ const interruptionDescriptions: Record<InterruptionCause['kind'], string> = {
   deadline: 'the invocation deadline ended the session',
   halt: 'a model request arrived after the turns were halted (a Question, a handoff, or a boot-swap yield)',
   'tool-failure': 'a Factory tool failed and closed the session',
+  'provider-refusal': "the model's provider refused a request for good; its message follows",
 };
 /** The cause of an interruption as fenced data: the path, the fields it knew, and the call in flight (name and elapsed time, never its text). */
 function interruptionCauseSection(cause: InterruptionCause) {
   const fields = [
     `kind: ${cause.kind}`,
     ...(cause.kind === 'command-timeout' ? [`command: ${cause.command}`, `timeout-seconds: ${cause.timeoutSeconds}`, `duration-ms: ${cause.durationMs}`] : []),
+    ...(cause.kind === 'provider-refusal' ? [`status: ${cause.status}`, `message: ${cause.message}`] : []),
     ...(cause.inFlight ? [`tool-in-flight: ${cause.inFlight.tool}`, `tool-in-flight-ms: ${cause.inFlight.elapsedMs}`] : []),
   ];
   const description = interruptionDescriptions[cause.kind] ?? 'an unrecognised path';

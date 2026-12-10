@@ -17,6 +17,7 @@ import {
 } from '../../contracts/index.js';
 import {
   createOwnerSecretReceiver,
+  harnessFailures,
   interruptionCauseField,
   mcpCallsSchema,
   overageSchema,
@@ -156,12 +157,13 @@ const limitCodes = {
   context: 'WORKER_CONTEXT_LIMIT',
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
-// The failures the Claude Code Harness reports that repeating cannot fix.
+// The failures a Harness reports that repeating cannot fix.
 const harnessFailureCodes = {
   'credential-refused': 'WORKER_CREDENTIAL_REFUSED',
   'model-not-found': 'WORKER_MODEL_NOT_FOUND',
   'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT',
-} as const;
+  'provider-refused': 'WORKER_PROVIDER_REFUSED',
+} as const satisfies Record<(typeof harnessFailures)[number], string>;
 /** An own interrupted Builder: its budget count, a Harness or provider failure or a byte limit, else a plain interruption. */
 function builderInterruptedCode(result: {
   budgetExhausted?: 'requests' | 'tools' | undefined;
@@ -452,7 +454,7 @@ function superviseWorker(
             opinion: z.record(z.string(), z.json()).optional(),
             budgetExhausted: z.enum(['requests', 'tools']).optional(),
             providerUnavailable: z.literal(true).optional(),
-            harnessFailure: z.enum(['credential-refused', 'model-not-found', 'quota-limit']).optional(),
+            harnessFailure: z.enum(harnessFailures).optional(),
             quotaResetsAt: z.iso.datetime().optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseField,
