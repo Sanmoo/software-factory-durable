@@ -41,6 +41,13 @@ const legacy = {
     ],
   },
 };
+const claudeCode = {
+  harness: 'claude-code',
+  systemPrompt: 'Build.',
+  providerId: 'anthropic',
+  modelId: 'claude-any-id',
+  credentialFile: '/installation/credentials/claude-code.json',
+};
 const launch = (profile: object, extra: object = {}) => workerLaunchSchema.safeParse({ context, knownSecrets: [], prompt: 'Read.', profile, ...extra }).success;
 
 test('an OAuth launch takes the fixed provider, model and API, and no credential, endpoint, environment or fallback of its own', () => {
@@ -96,13 +103,6 @@ test('a push policy names the Work whose Visual evidence ref the publication may
 });
 
 test('a launch takes a Claude Code profile for the Builder and the Reviewers, with an absolute credential file and no credential value', () => {
-  const claudeCode = {
-    harness: 'claude-code',
-    systemPrompt: 'Build.',
-    providerId: 'anthropic',
-    modelId: 'claude-any-id',
-    credentialFile: '/installation/credentials/claude-code.json',
-  };
   const builder = { context: { ...context, role: 'builder', phaseId: 'implementation' } };
   assert.equal(launch(claudeCode, builder), true);
   assert.equal(launch(claudeCode), true, 'a Reviewer runs on it too');
@@ -110,13 +110,6 @@ test('a launch takes a Claude Code profile for the Builder and the Reviewers, wi
     assert.equal(launch({ ...claudeCode, ...override }, builder), false, JSON.stringify(override));
 });
 
-const claudeCode = {
-  harness: 'claude-code',
-  systemPrompt: 'Build.',
-  providerId: 'anthropic',
-  modelId: 'claude-any-id',
-  credentialFile: '/installation/credentials/claude-code.json',
-};
 const opencodeGo = {
   id: 'pi-1.8.0',
   systemPrompt: 'Review.',
