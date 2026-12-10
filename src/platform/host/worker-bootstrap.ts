@@ -3,6 +3,7 @@ import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
   factorySkillPackIds,
+  opencodeGoModel,
   piProfileId,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
@@ -31,6 +32,21 @@ const oauthProfile = z.strictObject({
   api: z.literal('openai-responses'),
   // #48: the role's configured reasoning level (absent: the release default, the maximum).
   thinkingLevel: z.enum(workerThinkingLevels).exactOptional(),
+});
+// A Builder or Reviewer that reaches the opencode-go model of the Pi catalog with the API key its worker reads from the credential file.
+const apiKeyProfile = z.strictObject({
+  ...publicProfile,
+  auth: z.literal(opencodeGoModel.auth),
+  providerId: z.literal(opencodeGoModel.providerId),
+  modelId: z.literal(opencodeGoModel.modelId),
+  api: z.literal(opencodeGoModel.api),
+  thinkingLevel: z.enum(workerThinkingLevels).exactOptional(),
+  credentialFile: text.regex(/^\//),
+  // The loopback double of the provider API in tests: the key never goes to any other address than the catalog's own.
+  baseUrl: z
+    .string()
+    .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/)
+    .exactOptional(),
 });
 const legacyProfile = z.strictObject({
   ...publicProfile,
@@ -73,7 +89,7 @@ const claudeCodeProfile = z.strictObject({
     .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/)
     .exactOptional(),
 });
-const launchProfile = z.union([legacyProfile, oauthProfile, claudeCodeProfile]);
+const launchProfile = z.union([legacyProfile, oauthProfile, apiKeyProfile, claudeCodeProfile]);
 /** A repository budget override in the worker's terms: whole numbers from 1 up to `factor` times the release, the timeout in whole minutes. */
 const budgetOverride = (release: { requests: number; toolCalls: number; requestTimeoutMinutes: number }, factor: number) =>
   z

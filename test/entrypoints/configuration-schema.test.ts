@@ -512,11 +512,69 @@ test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code`
 });
 
 // The cases of the rule are its own tests (test/contracts/harness-choice.test.ts); this proves every role's entry goes through it.
-test("each role's models entry is refused by the Harness rule, at the field the rule names", () => {
+test("each role's models entry is refused by the Harness rule, at the field the rule names, with its reason", () => {
   for (const role of ['builder', 'standards', 'spec', 'triager'])
-    assert.deepEqual(errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, '{provider: anthropic, model: claude-any-id}')), [
-      { code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}.provider` },
-    ]);
+    assert.deepEqual(
+      errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, '{provider: anthropic, model: claude-any-id}')).map(({ code, path }) => ({
+        code,
+        path,
+      })),
+      [{ code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}.provider` }],
+    );
+  const [refused] = errorsOf(configuration.replace('{provider: example, model: builder-model}', '{provider: anthropic, model: claude-any-id}'));
+  assert.match(refused?.message ?? '', /anthropic goes with the Harness claude-code/);
+});
+
+const opencodeGo = '{provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high}';
+test('the Builder and the Reviewers take opencode-go with deepseek-v4.1-flash on the Pi, each role with its own provider', () => {
+  for (const role of ['builder', 'standards', 'spec'])
+    assert.deepEqual(effectiveOf(configuration.replace(`{provider: example, model: ${role}-model}`, opencodeGo)).models[role as 'builder'], {
+      provider: 'opencode-go',
+      model: 'deepseek-v4.1-flash',
+      harness: 'pi',
+      credentialFile: 'credentials/opencode-go.json',
+      thinkingLevel: 'high',
+    });
+  const mixed = effectiveOf(
+    configuration
+      .replace('{provider: example, model: builder-model}', opencodeGo)
+      .replace('{provider: example, model: spec-model}', claudeCodeBuilder.replace('claude-any-id', 'claude-spec')),
+  ).models;
+  assert.deepEqual([mixed.builder.provider, mixed.standards.provider, mixed.spec.provider], ['opencode-go', 'example', 'anthropic']);
+});
+
+test('an opencode-go entry with another model, level or credential file, or on the Triager, is refused at its field with the reason', () => {
+  const on = (role: string, entry: string) => errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, entry));
+  const cases: [string, string, string, string, RegExp][] = [
+    ['builder', opencodeGo.replace('deepseek-v4.1-flash', 'kimi-k3'), 'HARNESS_MODEL_UNSUPPORTED', 'models.builder.model', /runs only the model deepseek-v4\.1-flash/],
+    ['triager', opencodeGo, 'HARNESS_MODEL_UNSUPPORTED', 'models.triager.model', /for builder, standards, spec/],
+    ['spec', opencodeGo.replace('high', 'medium'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.spec.thinkingLevel', /only the thinkingLevel low, high, max/],
+    ['standards', opencodeGo.replace('high', 'xhigh'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.standards.thinkingLevel', /low, high, max/],
+    [
+      'builder',
+      opencodeGo.replace('opencode-go.json', 'go-key.json'),
+      'HARNESS_CREDENTIAL_FILE',
+      'models.builder.credentialFile',
+      /reads credentials\/opencode-go\.json, the file factory login --provider opencode-go writes/,
+    ],
+    ['builder', opencodeGo.replace('harness: pi', 'harness: claude-code'), 'HARNESS_PROVIDER_MISMATCH', 'models.builder.provider', /opencode-go goes with the Harness pi/],
+  ];
+  for (const [role, entry, code, path, reason] of cases) {
+    const errors = on(role, entry);
+    assert.deepEqual(
+      errors.map(error => ({ code: error.code, path: error.path })),
+      [{ code, path }],
+      entry,
+    );
+    assert.match(errors[0]?.message ?? '', reason, entry);
+  }
+});
+
+test('an OpenCode API key written in the configuration is refused as a secret, never echoed', () => {
+  const key = 'oc_' + 'sk_' + 'SYNTHETIC0123456789';
+  const errors = errorsOf(configuration.replace('{provider: example, model: builder-model}', `{provider: example, model: ${key}}`));
+  assert.deepEqual(errors, [{ code: 'CONFIGURATION_INVALID', path: 'models.builder.model' }]);
+  assert.doesNotMatch(JSON.stringify(errors), /SYNTHETIC/);
 });
 
 test('config.yaml may name the repository of the Factory definition: its branch and the App installation that reads it', () => {

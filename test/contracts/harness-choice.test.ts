@@ -76,3 +76,56 @@ test('the configuration refuses what does not depend on the release: an unsuppor
   assert.deepEqual(harnessConfigurationRefusal({ provider: 'anthropic', model: 'claude-any-id' }), { code: 'HARNESS_PROVIDER_MISMATCH', field: 'provider' });
   assert.deepEqual(harnessConfigurationRefusal({ ...claudeCode, credentialFile: undefined }), { code: 'HARNESS_CREDENTIAL_FILE', field: 'credentialFile' });
 });
+
+const opencodeGo = {
+  provider: 'opencode-go',
+  model: 'deepseek-v4.1-flash',
+  harness: 'pi' as const,
+  credentialFile: 'credentials/opencode-go.json',
+};
+
+test('a Builder or Reviewer on the Pi with opencode-go runs deepseek-v4.1-flash with the API key of its credential file, at max by default', () => {
+  const profile = {
+    harness: 'pi',
+    id: 'pi-under-test',
+    auth: 'api-key',
+    providerId: 'opencode-go',
+    modelId: 'deepseek-v4.1-flash',
+    api: 'openai-completions',
+    credentialFile: 'credentials/opencode-go.json',
+  };
+  for (const role of ['builder', 'standards', 'spec'] as const)
+    assert.deepEqual(chooseHarness(opencodeGo, pi, role), { status: 'chosen', profile: { ...profile, thinkingLevel: 'max' } }, role);
+  const { harness: _harness, ...absent } = opencodeGo;
+  assert.deepEqual(chooseHarness({ ...absent, thinkingLevel: 'low' }, pi, 'builder'), { status: 'chosen', profile: { ...profile, thinkingLevel: 'low' } });
+  // The pinned model with OAuth keeps its profile beside it.
+  assert.equal(chooseHarness({ provider: 'openai', model: 'pinned-model' }, pi, 'spec').status, 'chosen');
+});
+
+test('opencode-go runs only deepseek-v4.1-flash, at low, high or max, from credentials/opencode-go.json, never for the Triager', () => {
+  assert.deepEqual(harnessConfigurationRefusal({ ...opencodeGo, model: 'other-model' }, 'builder'), { code: 'HARNESS_MODEL_UNSUPPORTED', field: 'model' });
+  assert.deepEqual(harnessConfigurationRefusal(opencodeGo, 'triager'), { code: 'HARNESS_MODEL_UNSUPPORTED', field: 'model' });
+  for (const thinkingLevel of ['medium', 'xhigh'] as const)
+    assert.deepEqual(
+      harnessConfigurationRefusal({ ...opencodeGo, thinkingLevel }, 'spec'),
+      { code: 'HARNESS_THINKING_LEVEL_UNSUPPORTED', field: 'thinkingLevel' },
+      thinkingLevel,
+    );
+  for (const thinkingLevel of ['low', 'high', 'max'] as const) assert.equal(harnessConfigurationRefusal({ ...opencodeGo, thinkingLevel }, 'spec'), null);
+  for (const credentialFile of [undefined, 'credentials/other.json', 'credentials/claude-code.json'])
+    assert.deepEqual(
+      harnessConfigurationRefusal({ ...opencodeGo, credentialFile }, 'builder'),
+      { code: 'HARNESS_CREDENTIAL_FILE', field: 'credentialFile' },
+      String(credentialFile),
+    );
+  assert.deepEqual(chooseHarness({ ...opencodeGo, thinkingLevel: 'medium' }, pi, 'builder'), {
+    status: 'refused',
+    code: 'HARNESS_THINKING_LEVEL_UNSUPPORTED',
+    field: 'thinkingLevel',
+  });
+  assert.deepEqual(chooseHarness({ ...opencodeGo, harness: 'claude-code' }, pi, 'builder'), {
+    status: 'refused',
+    code: 'HARNESS_PROVIDER_MISMATCH',
+    field: 'provider',
+  });
+});

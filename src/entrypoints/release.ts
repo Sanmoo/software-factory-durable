@@ -16,6 +16,7 @@ import {
   defaultWorkerThinkingLevel,
   workerThinkingLevels,
   chooseHarness,
+  opencodeGoModel,
   type ConfiguredModel,
   type Diagnostic,
 } from '../contracts/index.js';
@@ -456,14 +457,20 @@ export async function inspectRelease(
   };
 }
 
+/** The provider and model pairs the Pi of this release runs, as the operator reads them. */
+export const piModelsAccepted =
+  `provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId} (factory login) for every role, and provider ` +
+  `${opencodeGoModel.providerId} with model ${opencodeGoModel.modelId} (factory login --provider ${opencodeGoModel.providerId}) for ` +
+  opencodeGoModel.roles.join(', ');
+
 /**
- * Exact configured provider/model of every role against the release's single production worker profile (no fallback).
+ * Exact configured provider/model of every role against the release's production worker profiles (no fallback).
  */
 export function productionModelChecks(models: Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredModel>): Diagnostic[] {
   const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
   const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
   return Object.entries(configured).map(([role, model]) => {
-    const choice = chooseHarness(model, productionProfile);
+    const choice = chooseHarness(model, productionProfile, role);
     // The real acceptances of every role on the Claude Code Harness passed: the Builder's, the Reviewers' and the Triager's.
     if (choice.status === 'chosen' && choice.profile.harness === 'claude-code')
       return {
@@ -473,12 +480,13 @@ export function productionModelChecks(models: Record<'builder' | 'standards' | '
         nextStep: 'None required.',
       };
     const supported = choice.status === 'chosen';
+    const auth = choice.status === 'chosen' && choice.profile.harness === 'pi' ? choice.profile.auth : productionProfile.model.auth;
     return {
       id: `worker-profile:${role}`,
       status: supported ? ('ok' as const) : ('blocked' as const),
       message: supported
-        ? `Supported by ${productionProfile.sdkProfileId} (${productionProfile.model.auth}); model access not tested offline.`
-        : `On the Pi, this release supports only provider ${productionProfile.model.providerId} with model ${productionProfile.model.modelId}; any role may run on the Claude Code Harness instead.`,
+        ? `Supported by ${productionProfile.sdkProfileId} (${auth}); model access not tested offline.`
+        : `On the Pi, this release supports ${piModelsAccepted}; any role may run on the Claude Code Harness instead.`,
       nextStep: 'Configure the supported provider/model explicitly per role; no default, inheritance or silent fallback exists.',
     };
   });
