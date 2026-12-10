@@ -938,7 +938,7 @@ test('a reviewer credential refused without a named role points at the reviewer 
   assert.equal(scope, 'work');
   assert.match(
     nextStep,
-    /^The Harness refused the Claude Code credential of a reviewer \(the `credentialFile` of its entry in `models`\) \(REVIEWER_CREDENTIAL_REFUSED\)/,
+    /^The Harness refused the credential of a reviewer \(the `credentialFile` of its entry in `models`\) \(REVIEWER_CREDENTIAL_REFUSED\)/,
   );
 });
 
@@ -977,8 +977,10 @@ test('a stopped review round tells the operator why and what to run next', () =>
     roundStopOf([round(failed('WORKER_CREDENTIAL_REFUSED'), clean)], false, () => null),
     [
       'REVIEWER_CREDENTIAL_REFUSED',
-      'The Harness refused the Claude Code credential of a reviewer; nothing is retried. The own boot is stopped now; renew the credential with ' +
-        `\`factory login --harness claude-code\`, then decide: ${decide}`,
+      'The Harness refused the credential of a reviewer; nothing is retried. The own boot is stopped now. Renew it with ' +
+        '`factory login --harness claude-code` (a role on Claude Code) or `factory login --provider opencode-go --root <root>` (a role on ' +
+        'opencode-go), or check the account of the subscription or API key (OpenCode Go: the subscription of the workspace); then decide: ' +
+        decide,
     ],
   );
   assert.deepEqual(
