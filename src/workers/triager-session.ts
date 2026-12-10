@@ -13,7 +13,7 @@ import {
 } from '#factory-pi';
 import type { InvestigationShell } from '../sandbox/index.js';
 import { openFactoryOAuth } from './factory-oauth.js';
-import { qualifyOAuth, type QualificationLimits } from './oauth-qualification.js';
+import { qualifySession, type QualificationLimits } from './oauth-qualification.js';
 import { openMcpTools, type McpSources } from './mcp-client.js';
 import { containsSecret } from './secret-scan.js';
 import { triagerAttemptLimits, triagerTools, type TriagerHost } from './triager-tools.js';
@@ -116,12 +116,12 @@ async function openRuntime(options: TriagerSessionOptions, secrets: string[], si
   };
 }
 
-type Qualification = Pick<ReturnType<typeof qualifyOAuth>, 'check' | 'tool' | 'failed' | 'exhausted' | 'providerFailed'>;
+type Qualification = Pick<ReturnType<typeof qualifySession>, 'check' | 'tool' | 'failed' | 'exhausted' | 'providerFailed'>;
 
 /**
  * The two counts of `triager-v1` for a profile with its own key, which has no OAuth qualification to hold them.
  * One request or tool call past its count closes the session, and a model request that ends in error while the Host did not abort is the
- * provider's failure. Host facts only; the byte bounds and the model pinning of the release profile stay with `qualifyOAuth`.
+ * provider's failure. Host facts only; the byte bounds and the model pinning of the release profile stay with `qualifySession`.
  */
 function countBudget(runtime: ModelRuntime, signal: AbortSignal, abort: () => void, limits: QualificationLimits): Qualification {
   let requests = 0;
@@ -279,7 +279,7 @@ export async function runTriagerSession(options: TriagerSessionOptions): Promise
     const qualification =
       'apiKey' in profile
         ? countBudget(runtime, signal, () => closed.abort(), limits)
-        : qualifyOAuth(runtime, signal, safe, () => closed.abort(), limits, thinkingLevelOf(profile));
+        : qualifySession(runtime, signal, safe, () => closed.abort(), limits, thinkingLevelOf(profile));
     return await converse(options, runtime, secrets, signal, qualification);
   } finally {
     await settle();

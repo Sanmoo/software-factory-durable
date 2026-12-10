@@ -10,7 +10,7 @@ import type { McpSources } from '../../src/workers/mcp-selection.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
 import type { ToolDefinition } from '#factory-pi';
 import { openMcpTools } from '../../src/workers/mcp-client.js';
-import { budgetFor, qualifyOAuth } from '../../src/workers/oauth-qualification.js';
+import { budgetFor, qualifySession } from '../../src/workers/oauth-qualification.js';
 import { giantAnswer, hostileInstruction, mcpSource } from '../control/mcp-source-fixture.js';
 import { offlineProvider, offlineSession, type Turn } from './offline-session.fixture.js';
 
@@ -239,8 +239,8 @@ test('an MCP call counts in the tool calls of the Builder budget: once they are 
     () => false,
   );
   t.after(() => mcp.close());
-  const runtime = { streamSimple: () => ({ push() {}, end() {} }) } as unknown as Parameters<typeof qualifyOAuth>[0];
-  const budget = qualifyOAuth(
+  const runtime = { streamSimple: () => ({ push() {}, end() {} }) } as unknown as Parameters<typeof qualifySession>[0];
+  const budget = qualifySession(
     runtime,
     stop.signal,
     () => true,

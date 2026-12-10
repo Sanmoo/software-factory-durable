@@ -7,7 +7,7 @@ import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from './pi-session.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
-import { qualifyOAuth, reviewerBudget } from '../../src/workers/oauth-qualification.js';
+import { qualifySession, reviewerBudget } from '../../src/workers/oauth-qualification.js';
 import { defaultWorkerThinkingLevel } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -26,7 +26,7 @@ test('#48: the OAuth request boundary sends the role reasoning level (default: m
       },
     }) as unknown as ModelRuntime;
   const runtime = fresh();
-  qualifyOAuth(
+  qualifySession(
     runtime,
     new AbortController().signal,
     () => true,
@@ -38,7 +38,7 @@ test('#48: the OAuth request boundary sends the role reasoning level (default: m
   assert.equal(defaultWorkerThinkingLevel, 'max');
   assert.deepEqual(seen, [defaultWorkerThinkingLevel, defaultWorkerThinkingLevel]);
   const configured = fresh();
-  qualifyOAuth(
+  qualifySession(
     configured,
     new AbortController().signal,
     () => true,

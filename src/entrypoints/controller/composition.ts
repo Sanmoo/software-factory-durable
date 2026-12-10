@@ -404,15 +404,15 @@ function launched(chosen: ChosenProfile) {
  * A quota wait holds every role of this credential (its entry's `credentialFile`): a Claude Code one, or the API key of opencode-go on the
  * Pi. The Pi's OAuth login names none.
  */
-const claudeCodeCredentialOf = (input: ProductionInput, role: Role) => {
+const quotaCredentialOf = (input: ProductionInput, role: Role) => {
   const model = input.effective.models[role];
   return model.harness === 'claude-code' || model.provider === opencodeGoModel.providerId ? model.credentialFile : undefined;
 };
 function quotaCredentials(input: ProductionInput) {
-  const builder = claudeCodeCredentialOf(input, 'builder');
+  const builder = quotaCredentialOf(input, 'builder');
   const reviewers = Object.fromEntries(
     (['standards', 'spec'] as const).flatMap(role => {
-      const credential = claudeCodeCredentialOf(input, role);
+      const credential = quotaCredentialOf(input, role);
       return credential ? [[role, credential]] : [];
     }),
   );

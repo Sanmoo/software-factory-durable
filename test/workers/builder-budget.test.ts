@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime, ToolDefinition } from '#factory-pi';
-import { budgetFor, builderBudget, builderBudgetOverrideValid, qualifyOAuth } from '../../src/workers/oauth-qualification.js';
+import { budgetFor, builderBudget, builderBudgetOverrideValid, qualifySession } from '../../src/workers/oauth-qualification.js';
 import { workerBootstrapSchema } from '../../src/platform/host/index.js';
 
 // Every Builder of a Java code Ticket exhausted the old `builder-v1` (60 requests) in 10-30 minutes; it is now 150 requests, 300 tool calls
@@ -76,7 +76,7 @@ test('the bootstrap carries the override only for a builder-v1 Builder and never
 
 test('ticket 48: the session knows which count of the budget closed it (requests or tools), and only then', async () => {
   const requests = runtime();
-  const gate = qualifyOAuth(
+  const gate = qualifySession(
     requests,
     new AbortController().signal,
     () => true,
@@ -89,7 +89,7 @@ test('ticket 48: the session knows which count of the budget closed it (requests
   assert.throws(request, /WORKER_QUALIFICATION_CLOSED/);
   assert.equal(gate.exhausted(), 'requests');
 
-  const tools = qualifyOAuth(
+  const tools = qualifySession(
     runtime(),
     new AbortController().signal,
     () => true,
@@ -103,7 +103,7 @@ test('ticket 48: the session knows which count of the budget closed it (requests
 
   // Closed for another reason (wrong model): not a budget end.
   const other = runtime();
-  const closed = qualifyOAuth(
+  const closed = qualifySession(
     other,
     new AbortController().signal,
     () => true,

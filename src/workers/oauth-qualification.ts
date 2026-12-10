@@ -157,9 +157,9 @@ const closedMessage = (message: Message, model: QualifiedModel): Message => ({
   timestamp: message.timestamp,
 });
 
-/** Native agent/accumulator/stream retained. Only this runtime instance's
- * public request/stream boundaries are narrowed before auth and persistence. */
-export function qualifyOAuth(
+/** Qualifies a production session (OAuth or API key) of the `qualified` model. Native agent/accumulator/stream retained. Only this
+ * runtime instance's public request/stream boundaries are narrowed before auth and persistence. */
+export function qualifySession(
   runtime: ModelRuntime,
   signal: AbortSignal,
   publicInputIsSafe: () => boolean,

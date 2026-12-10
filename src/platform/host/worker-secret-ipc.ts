@@ -60,9 +60,9 @@ export const interruptionCauseSchema = z.discriminatedUnion('kind', [
     inFlight,
   }),
 ]) as z.ZodType<InterruptionCause>;
-/** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
 /** Why a Builder or Reviewer session failed in its Harness, a failure repeating cannot fix (the quota waits for its reset). */
 export const harnessFailures = ['credential-refused', 'model-not-found', 'quota-limit', 'provider-refused'] as const;
+/** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
 export const interruptionCauseField = interruptionCauseSchema.optional().catch(undefined);
 /** Calls per MCP server a Builder with active MCP Profiles made (names and counts only), on every hop to Control. */
 export const mcpCallsSchema = z.record(z.string().max(128), z.number().int().nonnegative());

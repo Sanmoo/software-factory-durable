@@ -161,7 +161,7 @@ test('A9: a returned blocking failure blocks the Work visibly, with the failure 
   );
 });
 
-test("A9: a Builder whose model's provider refused it blocks with the API's answer and the operator's next step, never recovered by itself", () => {
+test("a Builder whose model's provider refused it blocks with the API's answer and the operator's next step, never recovered by itself", () => {
   const blocked = blockedRequestReference(invocation, 'WORKER_CREDENTIAL_REFUSED');
   const refusal = (status: number, message: string) => ({ kind: 'provider-refusal' as const, status, message });
   const credential = blockedFailureImpediment('w-1', blocked, 'WORKER_CREDENTIAL_REFUSED', 'x', 'deterministic', refusal(401, 'Invalid credential'));
