@@ -25,7 +25,14 @@ import {
   type SecretChannelFailure,
 } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
-import { copyPreservedSession, observePreservedSessionOutcome, sessionNeverWritten, sessionRefusalSchema, type HostSessionRef, type PreservedSessionOutcome } from './worker-session-file.js';
+import {
+  copyPreservedSession,
+  observePreservedSessionOutcome,
+  sessionNeverWritten,
+  sessionRefusalSchema,
+  type HostSessionRef,
+  type PreservedSessionOutcome,
+} from './worker-session-file.js';
 import {
   agentProfileDirectory,
   bootRef,
@@ -196,6 +203,20 @@ async function interruptedSession(root: string, sessionsDirectory: string, sessi
   if (session) return { session };
   return (await sessionNeverWritten(root, sessionsDirectory, file).catch(() => false)) ? { sessionAbsent: true as const } : {};
 }
+/** The session an own worker preserved, as this owner observes it after the worker ended, or why it does not (a failure reports none). */
+async function observedSession(
+  root: string,
+  sessionsDirectory: string,
+  result: { status: string; sessionFile?: unknown; sessionTools?: unknown },
+  request: WorkerLaunch,
+): Promise<PreservedSessionOutcome | undefined> {
+  if (result.status === 'failure') return undefined;
+  return observePreservedSessionOutcome(root, sessionsDirectory, result.sessionFile, result.sessionTools, request).catch((): PreservedSessionOutcome => ({
+    refused: 'SESSION_OBSERVATION_FAILED',
+  }));
+}
+/** The reason a completion carries when the owner did not observe the session (#789). */
+const sessionRefusalOf = (observed: PreservedSessionOutcome | undefined) => (observed?.refused ? { sessionRefusal: observed.refused } : {});
 /** The code of a worker's refusal (only a failure carries a code), else the uncertain end. */
 const refusedOrUncertain = (result: object) =>
   'code' in result && typeof result.code === 'string' && isWorkerRefusal(result.code) ? result.code : 'WORKER_EXECUTION_UNCERTAIN';
@@ -485,12 +506,7 @@ function superviseWorker(
         resulted = true; // the exit/secret-channel end that follows must not pre-empt this result while its session is observed
         // The preserved session is observed by this owner after the worker ended (no content leaves; absent if not observable).
         void (async () => {
-          const observed =
-            result.status !== 'failure' && own
-              ? await observePreservedSessionOutcome(root, sessionsDirectory, result.sessionFile, result.sessionTools, request).catch(
-                  (): PreservedSessionOutcome => ({ refused: 'SESSION_OBSERVATION_FAILED' }),
-                )
-              : undefined;
+          const observed = own ? await observedSession(root, sessionsDirectory, result, request) : undefined;
           const session = observed?.session;
           const preserved = { ...(session ? { session } : {}), ...ownCalls(result, own) };
           if (result.status === 'question' && own && request.context.role === 'builder' && result.question.reference.workId === request.context.workId) {
@@ -500,7 +516,7 @@ function superviseWorker(
           // v2 ticket 09: only a Builder yields for a boot swap.
           // #789: without the session, the swap is told the concrete reason the owner did not observe it.
           else if (result.status === 'boot-swap' && own && request.context.role === 'builder')
-            completeResolve({ status: 'boot-swap', receipt: result.receipt, ...preserved, ...(observed?.refused ? { sessionRefusal: observed.refused } : {}) });
+            completeResolve({ status: 'boot-swap', receipt: result.receipt, ...preserved, ...sessionRefusalOf(observed) });
           // Ticket 48: a Builder closed by its own budget count (worker Host fact) is told apart from any other interruption. Ticket 57: so is a
           // Builder whose model request failed without a Host abort (an operational recovery, bounded by the Work's recoveries; never retried here).
           else

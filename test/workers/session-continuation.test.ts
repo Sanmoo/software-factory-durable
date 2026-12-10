@@ -186,10 +186,9 @@ test(
     assert.deepEqual(await observePreservedSessionOutcome(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch), {
       refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH',
     });
-    assert.deepEqual(
-      await observePreservedSessionOutcome(root, first.sessions, asked.result.sessionFile, [...asked.result.sessionTools, 'handoff'], launch),
-      { refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH' },
-    );
+    assert.deepEqual(await observePreservedSessionOutcome(root, first.sessions, asked.result.sessionFile, [...asked.result.sessionTools, 'handoff'], launch), {
+      refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH',
+    });
     assert.equal(
       await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, { ...launch, editSourceMaxBytes: 8192 }),
       undefined,
