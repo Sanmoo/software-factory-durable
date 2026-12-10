@@ -204,7 +204,7 @@ export function correctionClosure(input: {
 const humanCharged = (correction: WorkCorrection | null | undefined): correction is WorkCorrection =>
   Boolean(correction?.consumed && (correction.reasons ?? []).some(isHumanReason));
 /**
- * #791: whether the verified basis of a charged correction that carries a developer's request still needs a publication activation of its
+ * Whether the verified basis of a charged correction that carries a developer's request still needs a publication activation of its
  * own. Such a request may produce no commit (Visual evidence, the description of the pull request) or a commit already on the own branch
  * (a planned boot swap preserved it): the own pull request then already sits at the verified head, and only a publication activation
  * publishes the evidence and updates the description (ADR 0021), without a push. Once, per correction and basis: an attempt of that basis

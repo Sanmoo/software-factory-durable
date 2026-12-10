@@ -630,7 +630,7 @@ export function decideDiscovery(input: {
   requireBaseProtection?: boolean;
   /** Visual evidence on: what Control read at the Work's evidence ref, for the description check of the own PR. */
   visualEvidence?: DescriptionVisualEvidence | undefined;
-  /** #791: the verified basis of a correction with a developer's request still needs its own publication activation (`feedbackPublicationDue`). */
+  /** The verified basis of a correction with a developer's request still needs its own publication activation (`feedbackPublicationDue`). */
   feedbackPublication?: boolean;
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
@@ -820,7 +820,7 @@ export function decideDiscovery(input: {
 }
 
 /**
- * The own PR at the verified head is linked; #791: unless it serves a developer's request whose basis still needs its own publication
+ * The own PR at the verified head is linked, unless it serves a developer's request whose basis still needs its own publication
  * activation, which then publishes its Visual evidence and updates the description, leasing the head the remote already holds (its request
  * says not to push).
  */

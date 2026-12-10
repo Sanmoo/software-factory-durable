@@ -1207,7 +1207,7 @@ export type PublicationView = {
   nextStep: string | null;
   updatedAt: string;
   /** Publication activations recorded at their ACTIVATION commit (before any launch), bound to the verified head they carried. An attempted
-   * head is never requested again (except once for the basis of a correction with a developer's request, #791); a later verified basis
+   * head is never requested again (except once for the basis of a correction with a developer's request); a later verified basis
    * (another head) may update the same own PR. */
   attempts?: { executionId: string; head: string; at: string; expectedRemote?: BranchObservation }[];
   /** Heads the Factory linked as its own PR head (the remote tip an update may lease against). */

@@ -213,7 +213,7 @@ test('AC2/AC4: ownership needs the marker, the App bot author, the own branch, r
   assert.deepEqual(classifyCandidate(own({ baseRef: 'release' }), expect).reasons, ['OTHER_BASE']);
 });
 
-test('#791: the own PR already at the verified head of a correction with a human request is updated by one activation without a push', () => {
+test('the own PR already at the verified head of a correction with a human request is updated by one activation without a push', () => {
   const request = { outcome: 'absent', expectedRemote: { state: 'present', sha: head }, update: own(), refs, reasons: [], candidates: [] };
   // The commit reached the branch before the end of its Execution (a planned boot swap preserved it): never attempted.
   const preserved = { expect, attempted: false, preservedHeads: [head], previousHeads: [head], wipPushes: true, observation: observed([own()]) };
