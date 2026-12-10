@@ -62,6 +62,25 @@ test('the Triager on the Claude Code Harness is accepted with any Anthropic mode
   assert.match(triager[3]?.message ?? '', /runs the Triager with claude-triager: proven by a real acceptance; model access not tested offline/);
 });
 
+test('the doctor accepts the Builder and the Reviewers on opencode-go with the API key, and names the accepted models of a refused one', () => {
+  const opencodeGo = { provider: 'opencode-go', model: 'deepseek-v4.1-flash', harness: 'pi' as const, credentialFile: 'credentials/opencode-go.json' };
+  const checks = productionModelChecks({ builder: opencodeGo, standards: opencodeGo, spec: pi, triager: { provider: 'openai', model: 'other-model' } });
+  assert.deepEqual(
+    checks.map(check => [check.id, check.status]),
+    [
+      ['worker-profile:builder', 'ok'],
+      ['worker-profile:standards', 'ok'],
+      ['worker-profile:spec', 'ok'],
+      ['worker-profile:triager', 'blocked'],
+    ],
+  );
+  assert.match(checks[0]?.message ?? '', /\(api-key\); model access not tested offline/);
+  assert.match(
+    checks[3]?.message ?? '',
+    /supports provider openai with model gpt-6-luna \(factory login\) for every role, and provider opencode-go with model deepseek-v4\.1-flash \(factory login --provider opencode-go\) for builder, standards, spec/,
+  );
+});
+
 async function credential(t: { after(fn: () => Promise<void>): void }, content: string, mode = 0o600) {
   const directory = await mkdtemp(join(tmpdir(), 'cc-doctor-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

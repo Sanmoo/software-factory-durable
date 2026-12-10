@@ -204,6 +204,53 @@ test("each Reviewer on the Claude Code Harness runs its own configured model and
   assert.equal(pi.status === 'composed' && 'reviewerCredentials' in pi.ports, false);
 });
 
+test("a Builder and a Reviewer on opencode-go run on the Pi with the installation's key file, beside a role on the OAuth login; their quota wait is that file's", async () => {
+  const opencodeGo = {
+    provider: 'opencode-go',
+    model: 'deepseek-v4.1-flash',
+    harness: 'pi' as const,
+    credentialFile: 'credentials/opencode-go.json',
+    thinkingLevel: 'high' as const,
+  };
+  const composed = await composeProductionExecution({
+    root: '/installation',
+    effective: { ...effective, models: { ...effective.models, builder: opencodeGo, spec: opencodeGo } },
+    github,
+  });
+  assert.equal(composed.status, 'composed', JSON.stringify(composed));
+  if (composed.status !== 'composed') return;
+  for (const role of ['builder', 'spec'] as const)
+    assert.deepEqual(composed.summary.profiles[role], {
+      harness: 'pi',
+      id: productionProfile.sdkProfileId,
+      auth: 'api-key',
+      providerId: 'opencode-go',
+      modelId: 'deepseek-v4.1-flash',
+      api: 'openai-completions',
+      thinkingLevel: 'high',
+      credentialFile: '/installation/credentials/opencode-go.json',
+      systemPromptSha256: createHash('sha256').update(productionProfile.prompts[role]).digest('hex'),
+    });
+  assert.deepEqual([composed.summary.profiles.standards.providerId, composed.summary.profiles.standards.modelId], ['openai', 'gpt-6-luna']);
+  assert.equal(composed.ports.builderCredential, 'credentials/opencode-go.json');
+  assert.deepEqual(composed.ports.reviewerCredentials, { spec: 'credentials/opencode-go.json' });
+  // The Triager keeps the model of the release: opencode-go is refused for it.
+  const triage = await composeProductionTriage({
+    root: '/installation',
+    release: 'release-under-test',
+    effective: {
+      triage: { status: 'on' },
+      triager: { capacity: 1, investigationMinutes: 15, attempts: 2, environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, mcpProfiles: [] },
+      mcpServers: [],
+      mcpProfiles: [],
+      models: { triager: opencodeGo },
+      repositories: [repository],
+    },
+    github,
+  });
+  assert.deepEqual(triage, { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] });
+});
+
 /** The model profile the production Triage composition hands to the agent of an attempt: the one its bootstrap file carries. */
 async function triagerProfile(
   t: { after(fn: () => Promise<void>): void },

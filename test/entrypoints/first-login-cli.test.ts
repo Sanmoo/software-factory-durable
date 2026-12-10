@@ -68,14 +68,18 @@ test('the Claude Code login takes only a canonical root and a trailing --api-key
       ['--harness', 'claude-code'],
       ['--harness', 'claude-code', '--root', '.'],
       ['--harness', 'claude-code', '--root', root, '--json'],
+      ['--provider', 'opencode-go'],
+      ['--provider', 'opencode-go', '--root', '.'],
+      ['--provider', 'opencode-go', '--root', root, '--api-key'],
       ['--root', root, '--harness', 'claude-code'],
     ]) {
       assert.equal(await main(['login', ...args]), 2, JSON.stringify(args));
     }
-    assert.deepEqual(output, Array(5).fill('{"code":"INVALID_ARGUMENTS"}'));
+    assert.deepEqual(output, Array(8).fill('{"code":"INVALID_ARGUMENTS"}'));
     output.length = 0;
     assert.equal(await main(['login', '--harness', 'claude-code', '--root', root, '--api-key']), 2);
-    assert.deepEqual(output, ['{"code":"TTY_REQUIRED"}'], 'the accepted shape reaches the terminal gate');
+    assert.equal(await main(['login', '--provider', 'opencode-go', '--root', root]), 2);
+    assert.deepEqual(output, ['{"code":"TTY_REQUIRED"}', '{"code":"TTY_REQUIRED"}'], 'the accepted shapes reach the terminal gate');
   } finally {
     if (descriptor) Object.defineProperty(process.stdin, 'isTTY', descriptor);
     else Reflect.deleteProperty(process.stdin, 'isTTY');

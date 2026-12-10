@@ -6,7 +6,14 @@ import { openSync, closeSync, writeSync, constants } from 'node:fs';
 import { isatty } from 'node:tty';
 import { createRecords } from '../records/index.js';
 import { spawn } from 'node:child_process';
-import { claudeCodeEnvironment, claudeCodeExecutable, firstFactoryOAuthLogin, saveClaudeCodeCredential, type ClaudeCodeCredential } from '../workers/index.js';
+import {
+  claudeCodeEnvironment,
+  claudeCodeExecutable,
+  firstFactoryOAuthLogin,
+  saveClaudeCodeCredential,
+  saveOpencodeGoCredential,
+  type ClaudeCodeCredential,
+} from '../workers/index.js';
 // The CLI reaches Workers only through setup: the pi SDK check of setup and doctor.
 export { resolvePiSdk } from '../workers/index.js';
 
@@ -251,6 +258,7 @@ export async function claudeCodeLogin(root: string, type: ClaudeCodeCredential['
       input,
       output,
       `Paste the Claude Code ${type === 'api-key' ? 'API key' : 'subscription token'} (it is not shown), then press Enter: `,
+      'CLAUDE_CODE_LOGIN_CANCELLED',
     );
     output.write('\n');
     await saveClaudeCodeCredential(root, type, value);
@@ -264,8 +272,32 @@ export async function claudeCodeLogin(root: string, type: ClaudeCodeCredential['
   }
 }
 
-/** One line from the terminal in raw mode, set before the prompt shows, so nothing is echoed. Bracketed-paste markers are dropped; Ctrl-C or Ctrl-D cancels. */
-function readHidden(input: NodeJS.ReadStream, output: NodeJS.WriteStream, prompt: string): Promise<string> {
+/**
+ * `factory login --provider opencode-go`: takes the OpenCode Go API key pasted on the operator's terminal without echo, checks its format and
+ * saves the installation's credential file. Nothing is renewed: when the key is revoked, the operator runs the login again.
+ */
+export async function opencodeGoLogin(root: string): Promise<number> {
+  const { stdin: input, stdout: output } = process;
+  if (!input.isTTY || !output.isTTY) {
+    console.error(JSON.stringify({ code: 'TTY_REQUIRED' }));
+    return 2;
+  }
+  try {
+    const value = await readHidden(input, output, 'Paste the OpenCode Go API key (it is not shown), then press Enter: ', 'OPENCODE_GO_LOGIN_CANCELLED');
+    output.write('\n');
+    await saveOpencodeGoCredential(root, value);
+    output.write('OpenCode Go API key saved. Its acceptance by the API is not tested here: `factory doctor` checks the file, the first Execution the key.\n');
+    return 0;
+  } catch (error) {
+    // Only our own codes are shown: no native message can carry the value.
+    const code = error instanceof Error && /^OPENCODE_GO_[A-Z_]+$/.test(error.message) ? error.message : 'OPENCODE_GO_LOGIN_FAILED';
+    output.write(`\n${code}: no credential saved.\n`);
+    return 2;
+  }
+}
+
+/** One line from the terminal in raw mode, set before the prompt shows, so nothing is echoed. Bracketed-paste markers are dropped; Ctrl-C or Ctrl-D cancels with `cancelled`. */
+function readHidden(input: NodeJS.ReadStream, output: NodeJS.WriteStream, prompt: string, cancelled: string): Promise<string> {
   return new Promise((resolve, reject) => {
     let value = '';
     const finish = (settle: () => void) => {
@@ -277,7 +309,7 @@ function readHidden(input: NodeJS.ReadStream, output: NodeJS.WriteStream, prompt
     const onData = (chunk: Buffer) => {
       for (const character of chunk.toString('utf8').replace(/\x1b\[20[01]~/g, '')) {
         if (character === '\r' || character === '\n') return finish(() => resolve(value.trim()));
-        if (character === '\x03' || character === '\x04') return finish(() => reject(new Error('CLAUDE_CODE_LOGIN_CANCELLED')));
+        if (character === '\x03' || character === '\x04') return finish(() => reject(new Error(cancelled)));
         value = character === '\x7f' || character === '\b' ? value.slice(0, -1) : value + character;
       }
     };
