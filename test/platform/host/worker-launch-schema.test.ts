@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { workerLaunchSchema } from '../../../src/platform/host/worker-bootstrap.js';
+import { workerBootstrapSchema, workerLaunchSchema } from '../../../src/platform/host/worker-bootstrap.js';
 
 const context = {
   workId: 'work',
@@ -108,4 +108,68 @@ test('a launch takes a Claude Code profile for the Builder and the Reviewers, wi
   assert.equal(launch(claudeCode), true, 'a Reviewer runs on it too');
   for (const override of [{ credentialFile: 'credentials/claude-code.json' }, { providerId: 'openai' }, { apiKey: 'forbidden' }])
     assert.equal(launch({ ...claudeCode, ...override }, builder), false, JSON.stringify(override));
+});
+
+const claudeCode = {
+  harness: 'claude-code',
+  systemPrompt: 'Build.',
+  providerId: 'anthropic',
+  modelId: 'claude-any-id',
+  credentialFile: '/installation/credentials/claude-code.json',
+};
+const opencodeGo = {
+  id: 'pi-1.8.0',
+  systemPrompt: 'Review.',
+  auth: 'api-key',
+  providerId: 'opencode-go',
+  modelId: 'deepseek-v4.1-flash',
+  api: 'openai-completions',
+  thinkingLevel: 'high',
+  credentialFile: '/installation/credentials/opencode-go.json',
+};
+const roles = ['builder', 'standards', 'spec'] as const;
+/** The worker's bootstrap of a launch of `profile` by `role`, in its worker's profile directory. */
+const bootstrapped = (profile: object, role: string) =>
+  workerBootstrapSchema.safeParse({
+    version: 1,
+    context: { ...context, role },
+    endpoint: '/runtime/owner',
+    recordsRoot: '/installation',
+    knownSecrets: [],
+    prompt: 'Read.',
+    profile: { ...profile, directory: '/runtime/w-aaaaaa/profile' },
+  }).success;
+
+test('every profile a launch request accepts is accepted by the bootstrap of its worker, for the Builder and both Reviewers', () => {
+  const profiles = { legacy, oauth, opencodeGo, claudeCode };
+  // Each kind of profile the launch request knows, found by the example it accepts: a new kind without an example fails here.
+  for (const [index, variant] of workerLaunchSchema.shape.profile.options.entries()) {
+    const accepted = Object.entries(profiles).filter(([, profile]) => variant.safeParse(profile).success);
+    assert.equal(accepted.length, 1, `launch profile variant ${index} has one example`);
+    const [name, profile] = accepted[0]!;
+    for (const role of roles) {
+      assert.equal(launch(profile, { context: { ...context, role } }), true, `${name} launch by ${role}`);
+      assert.equal(bootstrapped(profile, role), true, `${name} bootstrap of ${role}`);
+    }
+  }
+});
+
+test('an opencode-go profile with another model, API, provider or a relative credential file is refused by the launch and by the bootstrap', () => {
+  for (const override of [
+    { modelId: 'deepseek-v4-pro' },
+    { api: 'openai-responses' },
+    { providerId: 'opencode' },
+    { credentialFile: 'credentials/opencode-go.json' },
+    { auth: 'factory-oauth' },
+    { apiKey: 'oc_sk_inline' },
+  ]) {
+    const profile = { ...opencodeGo, ...override };
+    assert.equal(launch(profile), false, `launch ${JSON.stringify(override)}`);
+    for (const role of roles) assert.equal(bootstrapped(profile, role), false, `bootstrap of ${role} ${JSON.stringify(override)}`);
+  }
+  const { credentialFile: _credentialFile, ...withoutCredential } = opencodeGo;
+  assert.equal(launch(withoutCredential), false);
+  assert.equal(bootstrapped(withoutCredential, 'builder'), false);
+  const withoutDirectory = { version: 1, context, endpoint: '/o', recordsRoot: '/r', knownSecrets: [], prompt: 'Read.', profile: opencodeGo };
+  assert.equal(workerBootstrapSchema.safeParse(withoutDirectory).success, false, 'the bootstrap names the worker profile directory');
 });
