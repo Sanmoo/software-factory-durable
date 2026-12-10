@@ -1366,6 +1366,11 @@ perfil/skills/ferramentas/protocolo/formatos/limites de canal e host kernel/syst
 A construção fixa também TypeScript/npm, configuração ESM/typecheck, lockfile/dependências runtime e devdependency/configuração do checker arquitetural,
 com testes positivos/negativos e correspondência entre grafo documentado e executável; não exigir esses instrumentos de desenvolvimento no host operador.
 Preservar créditos/licenças aplicáveis; pesquisas distinguem MIT dos núcleos das condições de outras dependências/alternativas.
+A release leva o `@anthropic-ai/claude-agent-sdk` e o pacote nativo da plataforma (binário do Claude Code), proprietários e sob os
+Commercial Terms da Anthropic, não sob a MIT da fábrica: a seção "Can customers offer Claude Code in their products?" de
+<https://code.claude.com/docs/en/legal-and-compliance> permite pré-instalá-los com o binário sem alteração e cada usuário com a própria
+credencial, sem revenda nem intermediação. A construção grava `THIRD-PARTY-NOTICES` ao lado da `LICENSE`, gerado da closure copiada,
+com esses termos e a licença declarada e os textos de licença/aviso de cada pacote. Se os termos mudarem, a saída é a Installation obter o SDK à parte.
 Números/hashes finais e capacidade medida pertencem à construção/validação, não devem ser inventados para encerrar planejamento.
 Escolha de versão compatível não autoriza alterar backend/base/papéis/mecanismos silenciosamente.
 
