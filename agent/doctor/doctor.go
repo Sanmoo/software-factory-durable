@@ -71,8 +71,32 @@ func Check(root string, c contract.Contract) Report {
 	return r
 }
 
-// versionTimeout bounds each version command; a var so the package's tests can shorten it.
-var versionTimeout = 10 * time.Second
+// The doctor's own limits, outside the contract: the POSIX probe, one /_ping of dockerd and the wait for dockerd to stop after SIGTERM.
+const (
+	shellTimeout = 10 * time.Second
+	pingTimeout  = time.Second
+	stopGrace    = 10 * time.Second
+)
+
+// limitSecond is one second of a version item's limit (its timeoutSeconds); a var so the package's tests can shorten it.
+var limitSecond = time.Second
+
+// WorstCase bounds how long Check runs over c when every command takes its whole limit: what the adapters' wait for the report must
+// hold, so a stuck tool ends as a refusal with its reason, never as a verification without a report.
+func WorstCase(c contract.Contract) time.Duration {
+	var total time.Duration
+	for _, item := range c.Items {
+		switch item.Kind {
+		case "version":
+			total += time.Duration(item.TimeoutSeconds) * time.Second
+		case "posix-shell":
+			total += shellTimeout
+		case "dockerd-start":
+			total += time.Duration(item.TimeoutSeconds)*time.Second + pingTimeout + stopGrace
+		}
+	}
+	return total
+}
 
 func checkVersion(root string, search, env []string, item contract.Item) Result {
 	// A tool the Factory runs by its absolute path must be at that path; anywhere else on the PATH does not serve.
@@ -86,7 +110,7 @@ func checkVersion(root string, search, env []string, item contract.Item) Result 
 		return Result{Status: "missing", Minimum: item.Minimum, Detail: found + " not found"}
 	}
 	// A tool may print its version with a non-zero exit (sshd before -V existed): the answer is judged, not the exit code.
-	output, err := run(root, env, versionTimeout, found, item.Args...)
+	output, err := run(root, env, time.Duration(item.TimeoutSeconds)*limitSecond, found, item.Args...)
 	match := regexp.MustCompile(item.Pattern).FindStringSubmatch(output)
 	if match == nil {
 		if err != nil {
@@ -125,7 +149,7 @@ func checkShell(root string, env []string, item contract.Item) Result {
 	if resolve(root, item.Path) == "" {
 		return Result{Status: "missing", Detail: item.Path + " not found"}
 	}
-	output, err := run(root, env, 10*time.Second, item.Path, "-c", `set -eu; x=$((1 + 1)); [ "$x" = 2 ] && printf ok`)
+	output, err := run(root, env, shellTimeout, item.Path, "-c", `set -eu; x=$((1 + 1)); [ "$x" = 2 ] && printf ok`)
 	if err != nil || output != "ok" {
 		return Result{Status: "failed", Path: item.Path, Detail: fmt.Sprintf("the POSIX probe failed (%v): %s", err, clip(output))}
 	}
@@ -182,7 +206,7 @@ func checkDockerdStart(root string, search, env []string, item contract.Item) Re
 		return Result{Status: "failed", Path: found, Detail: "no socket path: " + err.Error()}
 	}
 	defer closeSocket()
-	client := http.Client{Timeout: time.Second, Transport: &http.Transport{
+	client := http.Client{Timeout: pingTimeout, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
@@ -224,7 +248,7 @@ func stop(daemon *exec.Cmd, exited chan error) {
 	syscall.Kill(-daemon.Process.Pid, syscall.SIGTERM)
 	select {
 	case <-exited:
-	case <-time.After(10 * time.Second):
+	case <-time.After(stopGrace):
 		syscall.Kill(-daemon.Process.Pid, syscall.SIGKILL)
 		<-exited
 	}

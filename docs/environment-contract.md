@@ -50,13 +50,13 @@ do binário recusa uma tabela diferente). Para mudar um item, edite o JSON e col
 <!-- contract:start -->
 | Item | Requirement | Why |
 | --- | --- | --- |
-| `git` | `/usr/bin/git`, version 2.31.0 or later | The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. The handoff capture runs /usr/bin/git by its path. |
-| `gh` | `/usr/bin/gh`, version 2.0.0 or later | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh. |
-| `docker` | `/usr/bin/docker`, version 20.10.0 or later | The Docker CLI of the Builder, from the same line as the daemon. |
-| `dockerd` | `dockerd` on the PATH, version 20.10.0 or later | The Sandbox runs dockerd under cgroup v2, supported since Docker 20.10. |
-| `sshd` | `sshd` on the PATH, version 8.7 or later | The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4). |
-| `python3` | `/usr/bin/python3`, version 3.6 or later | The Factory's read, write and edit tools, the reviewer's user switch, the handoff capture and the artifact programs run /usr/bin/python3 -I -S; json.loads of bytes needs Python 3.6. |
-| `bash` | `/bin/bash`, version 2.04 or later | Every command of the Builder and the reviewer runs under /bin/bash -c (bash on the PATH over the lambda channel), whose prelude reads its environment with read -d, since bash 2.04. |
+| `git` | `/usr/bin/git`, version 2.31.0 or later, reported within 60 s | The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. The handoff capture runs /usr/bin/git by its path. |
+| `gh` | `/usr/bin/gh`, version 2.0.0 or later, reported within 60 s | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh. |
+| `docker` | `/usr/bin/docker`, version 20.10.0 or later, reported within 60 s | The Docker CLI of the Builder, from the same line as the daemon. |
+| `dockerd` | `dockerd` on the PATH, version 20.10.0 or later, reported within 60 s | The Sandbox runs dockerd under cgroup v2, supported since Docker 20.10. |
+| `sshd` | `sshd` on the PATH, version 8.7 or later, reported within 60 s | The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4). |
+| `python3` | `/usr/bin/python3`, version 3.6 or later, reported within 60 s | The Factory's read, write and edit tools, the reviewer's user switch, the handoff capture and the artifact programs run /usr/bin/python3 -I -S; json.loads of bytes needs Python 3.6. |
+| `bash` | `/bin/bash`, version 2.04 or later, reported within 60 s | Every command of the Builder and the reviewer runs under /bin/bash -c (bash on the PATH over the lambda channel), whose prelude reads its environment with read -d, since bash 2.04. |
 | `env` | `/usr/bin/env` is executable | The Factory starts the Builder's commands and its guest programs with /usr/bin/env -i, an empty environment. |
 | `sh` | `/bin/sh` runs POSIX shell | A POSIX sh at /bin/sh runs the Factory's commands and the scripts of the repository. |
 | `utilities` | on the PATH: `awk`, `cat`, `grep`, `head`, `ln`, `mkdir`, `mount`, `mv`, `readlink`, `rm`, `rmdir`, `seq`, `setsid`, `sleep`, `sync`, `tail`, `timeout`, `wc` | The Factory's own guest scripts run these by name: boot wait, clone, preservation gate, Loss marker, end of a call, evidence, storage check and clean stop (sleep takes fractions of a second). |
@@ -88,6 +88,14 @@ shell POSIX em `/bin/sh`, lê o bundle de CAs e sobe o `dockerd` num socket e di
 
 O `status` de cada item é `ok`, `missing`, `outdated` ou `failed`. O código de saída é `0` com o contrato
 atendido, `1` com o contrato não atendido e `2` para uso inválido.
+
+Cada comando tem um limite: um comando que não termina nele é morto, e o item fica `failed` com o limite no
+`detail` (`killed after the limit of 1m0s`). O de cada item de versão é o `timeoutSeconds` dele no contrato (60 s,
+os mesmos do `dockerd-starts`): a primeira execução de um binário numa imagem grande pode ser lenta, e essa lentidão
+não reprova uma ferramenta que responde. A sonda de `/bin/sh` tem 10 s, cada `/_ping` 1 s, e o `dockerd` tem mais 10 s
+para parar depois do `SIGTERM`. Com todos os comandos no limite, o doctor termina em 501 s; a espera de cada adapter
+pelo relatório cobre esse pior caso, então uma ferramenta travada dá uma recusa com o motivo, e não uma verificação
+incompleta.
 
 - `factory-agent doctor` verifica o ambiente em que roda.
 - `factory-agent doctor --root <dir>` verifica um rootfs extraído num diretório: as ferramentas rodam com `<dir>`
