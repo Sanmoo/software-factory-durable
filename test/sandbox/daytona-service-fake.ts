@@ -44,8 +44,11 @@ export type FakeDaytonaAccount = {
   /** Preview tokens issued: one Sandbox, one port, an expiry in account time. */
   previewTokens: { token: string; sandboxId: string; port: number; expiresAt: number }[];
   previewTokenSeconds: number;
-  /** What `run` answers in a Sandbox: by the command's first word, else exit 0 and no output. */
-  commands: Record<string, { exitCode: number; output: string }>;
+  /**
+   * What `run` answers in a Sandbox: by the command's first word, else exit 0 and no output. `seconds` of account time pass while it runs,
+   * and a deletion of the Sandbox meanwhile ends it.
+   */
+  commands: Record<string, { exitCode: number; output: string; seconds?: number }>;
 };
 type FakeSearchEntry = { state: string; changedAt: number };
 export type DaytonaCall = { operation: keyof DaytonaService; apiKey: string; input?: unknown };
@@ -209,7 +212,11 @@ export function daytonaAccountFake(overrides: Partial<FakeDaytonaAccount> = {}, 
         const sandbox = live(id);
         if (!sandbox) return notFound();
         if (sandbox.state !== 'started') return { ok: false, failure: { kind: 'conflict', detail: `sandbox is ${sandbox.state}` } };
-        return { ok: true, value: account.commands[argv[0] ?? ''] ?? { exitCode: 0, output: '' } };
+        const { exitCode, output, seconds = 0 } = account.commands[argv[0] ?? ''] ?? { exitCode: 0, output: '' };
+        account.clock.now += seconds * 1000;
+        settle();
+        if (!live(id)) return notFound();
+        return { ok: true, value: { exitCode, output } };
       }),
     };
   };

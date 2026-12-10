@@ -55,9 +55,9 @@ func requirement(item Item) string {
 	switch item.Kind {
 	case "version":
 		if item.Path != "" {
-			return fmt.Sprintf("`%s`, version %s or later", item.Path, item.Minimum)
+			return fmt.Sprintf("`%s`, version %s or later, reported within %d s", item.Path, item.Minimum, item.TimeoutSeconds)
 		}
-		return fmt.Sprintf("`%s` on the PATH, version %s or later", item.Command, item.Minimum)
+		return fmt.Sprintf("`%s` on the PATH, version %s or later, reported within %d s", item.Command, item.Minimum, item.TimeoutSeconds)
 	case "executable":
 		return fmt.Sprintf("`%s` is executable", item.Path)
 	case "commands":

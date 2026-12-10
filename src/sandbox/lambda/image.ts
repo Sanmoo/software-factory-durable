@@ -172,8 +172,12 @@ export function unmetItems(items: Verification['items']): string {
   return [...groups].map(([status, ids]) => `${status}: ${ids.join(', ')}`).join('; ') + (reasons.length ? `. Why: ${reasons.join('; ')}` : '');
 }
 
-/** A verification boot: start, report and end, all bounded; the MicroVM ends at `maximumDurationSeconds` whatever happens to this host. */
-const verificationWaits = Object.freeze({ maximumDurationSeconds: 600, reportSeconds: 300, intervalSeconds: 5 });
+/**
+ * A verification boot: start, report and end, all bounded; the MicroVM ends at `maximumDurationSeconds` whatever happens to this host.
+ * `reportSeconds` holds the boot and the doctor's worst case (501 s with every command at its limit, `WorstCase` in agent/doctor), so a
+ * stuck tool is a refusal with its reason, never a verification without a report.
+ */
+const verificationWaits = Object.freeze({ maximumDurationSeconds: 900, reportSeconds: 720, intervalSeconds: 5 });
 
 export const causeLimit = 400;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();

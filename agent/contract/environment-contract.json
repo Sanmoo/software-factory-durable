@@ -6,6 +6,7 @@
     {
       "id": "git",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "git",
       "path": "/usr/bin/git",
       "args": ["--version"],
@@ -16,6 +17,7 @@
     {
       "id": "gh",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "gh",
       "path": "/usr/bin/gh",
       "args": ["--version"],
@@ -26,6 +28,7 @@
     {
       "id": "docker",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "docker",
       "path": "/usr/bin/docker",
       "args": ["--version"],
@@ -36,6 +39,7 @@
     {
       "id": "dockerd",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "dockerd",
       "args": ["--version"],
       "pattern": "Docker version ([0-9]+(?:\\.[0-9]+)+)",
@@ -45,6 +49,7 @@
     {
       "id": "sshd",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "sshd",
       "args": ["-V"],
       "pattern": "OpenSSH_([0-9]+(?:\\.[0-9]+)+)",
@@ -54,6 +59,7 @@
     {
       "id": "python3",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "python3",
       "path": "/usr/bin/python3",
       "args": ["--version"],
@@ -64,6 +70,7 @@
     {
       "id": "bash",
       "kind": "version",
+      "timeoutSeconds": 60,
       "command": "bash",
       "path": "/bin/bash",
       "args": ["--version"],

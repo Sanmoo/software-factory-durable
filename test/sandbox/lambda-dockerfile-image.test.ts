@@ -9,6 +9,8 @@ import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 
 // Prepare under the Lambda adapter from the pinned `.factory/` directory: the image is built by the service from the repository's
 // Dockerfile plus the Factory agent, and verified once per key by the agent's doctor in a MicroVM of it. In-memory account and guest.
+/** The doctor's run with every command at its limit, in seconds: `WorstCase` of agent/doctor over the contract, pinned by its Go test. */
+const doctorWorstCaseSeconds = 501;
 const configuration = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const works = { first: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1b01', second: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1b02', third: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1b03' };
 const dockerfile = [
@@ -212,6 +214,24 @@ test('a verification MicroVM that never reports leaves Prepare incomplete, never
   const next = await prepare(works.first);
   assert.ok(next.status === 'success');
   assert.equal(verifications().length, 2);
+});
+
+test('a doctor that takes its worst case after a slow boot is still read: a stuck tool is a refusal with its reason, within the MicroVM life', async t => {
+  const { fake, guests, prepare, verifications } = await installation(t);
+  // Every command of the contract at its limit (agent/doctor WorstCase, pinned by its test), after a boot of two minutes.
+  fake.account.pendingSeconds = 120;
+  guests.world.doctorSeconds = doctorWorstCaseSeconds;
+  guests.world.doctor = {
+    contract: 'unmet',
+    root: '/',
+    items: [{ id: 'dockerd', status: 'failed', minimum: '20.10.0', detail: 'no version in (killed after the limit of 1m0s): ' }],
+  };
+  const refused = await prepare(works.first);
+  assert.ok(refused.status === 'failure' && refused.code === 'ENVIRONMENT_CONTRACT_UNMET', JSON.stringify(refused));
+  assert.match(refused.detail!, /failed: dockerd\. Why: dockerd: no version in \(killed after the limit of 1m0s\)/);
+  const [microvm] = verifications();
+  assert.equal(microvm!.state, 'TERMINATED');
+  assert.ok(microvm!.request.maximumDurationSeconds >= 120 + doctorWorstCaseSeconds, 'the MicroVM outlives the doctor');
 });
 
 test('a .factory/ pin that does not hold is refused before the account is touched', async t => {

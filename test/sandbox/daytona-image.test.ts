@@ -17,6 +17,8 @@ const dockerfile = 'FROM docker.io/library/debian:trixie-slim\nUSER nobody\n';
 const pinned = (change: { dockerfile?: string } = {}) => pinnedFactoryDirectory({ Dockerfile: change.dockerfile ?? dockerfile, 'files/hello.txt': 'hello\n' });
 const works = { first: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01', second: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a02' };
 const agentCommand = '/opt/factory/factory-agent';
+/** The doctor's run with every command at its limit, in seconds: `WorstCase` of agent/doctor over the contract, pinned by its Go test. */
+const doctorWorstCaseSeconds = 501;
 const report = (contract: 'met' | 'unmet', items: object[]) => ({
   exitCode: contract === 'met' ? 0 : 1,
   output: JSON.stringify({ contract, root: '/', items }),
@@ -183,6 +185,21 @@ test('an image whose command never runs the agent is refused as unmet: its verif
   assert.deepEqual(codeOf(refused), ['failure', 'ENVIRONMENT_CONTRACT_UNMET']);
   assert.ok(refused.status === 'failure');
   assert.match(refused.detail!, /did not run the Factory agent: the verification Sandbox is error/);
+});
+
+test('a doctor that takes its worst case after the longest start is still read: a stuck tool is a refusal with its reason, before Daytona deletes the Sandbox', async t => {
+  const { fake, prepare, sandboxes } = await installation(t);
+  // The Sandbox starts at the end of its wait, then every command of the contract takes its limit (agent/doctor WorstCase, pinned by its test).
+  fake.account.creatingSeconds = 290;
+  fake.account.commands[agentCommand] = {
+    ...report('unmet', [{ id: 'dockerd', status: 'failed', minimum: '20.10.0', detail: 'no version in (killed after the limit of 1m0s): ' }]),
+    seconds: doctorWorstCaseSeconds,
+  };
+  const refused = await prepare(works.first);
+  assert.deepEqual(codeOf(refused), ['failure', 'ENVIRONMENT_CONTRACT_UNMET'], JSON.stringify(refused));
+  assert.ok(refused.status === 'failure');
+  assert.match(refused.detail!, /failed: dockerd\. Why: dockerd: no version in \(killed after the limit of 1m0s\)/);
+  assert.ok(sandboxes()[0]!.deleteAfterSeconds >= 300 + doctorWorstCaseSeconds, 'the Sandbox outlives the start wait and the doctor');
 });
 
 test('a failed build refuses with the cause read from its log; repeating Prepare builds nothing, only the retry rebuilds', async t => {

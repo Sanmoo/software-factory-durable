@@ -43,8 +43,12 @@ export const defaultDaytonaImageWait: DaytonaImageWait = Object.freeze({
     }),
 });
 
-/** The verification Sandbox: deleted by Daytona at `deleteAfterSeconds` whatever happens to this host; a report is awaited `reportSeconds`. */
-const verificationWaits = Object.freeze({ deleteAfterSeconds: 600, reportSeconds: 300 });
+/**
+ * The verification Sandbox: deleted by Daytona at `deleteAfterSeconds` whatever happens to this host; its start is awaited `reportSeconds`,
+ * then the doctor runs. `deleteAfterSeconds` holds that wait and the doctor's worst case (501 s with every command at its limit,
+ * `WorstCase` in agent/doctor), so a stuck tool is a refusal with its reason, never a verification without a report.
+ */
+const verificationWaits = Object.freeze({ deleteAfterSeconds: 900, reportSeconds: 300 });
 const directory = lambdaGuestPin.directory;
 
 /**
