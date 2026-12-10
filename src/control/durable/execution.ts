@@ -4,8 +4,9 @@ import { defineDocFamily } from '@earendil-works/pi-durable';
 import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { installationPaused } from '../rules/admission.js';
-import { discoveryAhead, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
+import { discoveryAhead, feedbackPublicationDue, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
 import { leftStack } from '../rules/base-merge.js';
+import { executionsOf } from '../rules/executions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 import {
   chargeDecision,
@@ -322,7 +323,7 @@ export async function admitExecution(
         asked.marker !== requested.marker ||
         JSON.stringify(asked.expectedRemote) !== JSON.stringify(requested.expectedRemote) ||
         (asked.pullRequest ?? null) !== (requested.update ?? null) ||
-        publicationAttemptedHead(requested, asked.head, asked) ||
+        publicationAttemptedHead(work, requested, asked.head, asked) ||
         input.request.branch !== requested.branch
       )
         reasons.push('RESUME_BASIS_CHANGED');
@@ -450,16 +451,18 @@ export async function admitExecution(
 
 /**
  * The head was already attempted (recorded at an activation commit): never admitted again — except ONE PR-only continuation after a single
- * pushing attempt (it expected the branch absent), whose request names the remote already at that head and creates no update.
+ * pushing attempt (it expected the branch absent), whose request names the remote already at that head and creates no update, and (#791)
+ * the one publication activation of the basis of a correction with a developer's request, at a head an earlier basis already attempted.
  */
 const publicationAttemptedHead = (
+  work: WorkRecord,
   publication: NonNullable<WorkRecord['publication']>,
   head: string,
   asked?: { expectedRemote: { state: string; sha?: string }; pullRequest?: number | null },
 ) => {
   // Ticket 21: under an authorization of one concrete divergence only the attempts that leased exactly its remote tip count.
   const attempts = attemptsOf(publication, head);
-  if (!attempts.length) return false;
+  if (!attempts.length || feedbackPublicationDue({ correction: work.correction, publication, executions: executionsOf(work) })) return false;
   const prOnly =
     attempts.length === 1 &&
     attempts[0]!.expectedRemote?.state === 'absent' &&

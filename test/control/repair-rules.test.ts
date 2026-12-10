@@ -4,6 +4,7 @@ import { evaluateChecks, type ChecksExpectation } from '../../src/control/rules/
 import {
   correctionClosure,
   correctionNextStep,
+  feedbackPublicationDue,
   fingerprint,
   observationDriven,
   queueOrder,
@@ -745,6 +746,41 @@ test('repair decisions name exactly why nothing changes, and refresh the details
   assert.equal(observationDriven(null), false);
   assert.equal(observationDriven(undefined), false);
   assert.equal(observationDriven({ trigger: 'human-feedback' }), true);
+});
+
+test('#791: a charged correction with a human request needs a publication activation of its own basis, once, even at a head already published', () => {
+  const human = open([reason('HUMAN_CHANGES_REQUESTED', 'review-1')], true);
+  const published = { ...publication, basisExecutionId: 'r1', verified: { ...publication.verified!, head } };
+  const implementation = (id: string, correctionId: string | null = 'c1') => ({ executionId: id, charge: { correctionId }, request: {} });
+  const activation = (id: string, basis: string, correctionId: string | null = 'c1') => ({
+    ...implementation(id, correctionId),
+    request: { publication: { basisExecutionId: basis } },
+  });
+  const due = (overrides: Partial<Parameters<typeof feedbackPublicationDue>[0]> = {}) =>
+    feedbackPublicationDue({ correction: human, publication: { ...published, attempts: [] }, executions: [implementation('r1')], ...overrides });
+  assert.equal(due(), true, 'the basis of the correction was never published by an activation of its own');
+  assert.equal(due({ correction: open([reason('EXPLICIT_REPAIR', null)], true) }), true, 'an explicit repair request is human too');
+  assert.equal(
+    due({
+      publication: { ...published, attempts: [{ executionId: 'p0', head, at: 'x' }] },
+      executions: [activation('p0', 'e0', null), implementation('r1')],
+    }),
+    true,
+    'an earlier activation of another basis at the same head does not publish this request',
+  );
+  assert.equal(
+    due({ publication: { ...published, attempts: [{ executionId: 'p1', head, at: 'x' }] }, executions: [implementation('r1'), activation('p1', 'r1')] }),
+    false,
+    'once its own activation was attempted, never again',
+  );
+  assert.equal(due({ publication: { ...published, attempts: [{ executionId: 'r1', head, at: 'x' }] } }), false, 'published in the boot of its own basis');
+  assert.equal(due({ correction: open([reason('MERGE_CONFLICT', 'main')], true) }), false, 'observed reasons only: as before');
+  assert.equal(due({ correction: open([reason('HUMAN_CHANGES_REQUESTED', 'review-1')], false) }), false, 'not charged');
+  assert.equal(due({ correction: null }), false, 'no correction');
+  assert.equal(due({ executions: [implementation('r1', 'c9')] }), false, 'a basis of another correction');
+  assert.equal(due({ executions: [] }), false, 'an unknown basis');
+  assert.equal(due({ publication: { ...published, verified: null } }), false, 'nothing verified');
+  assert.equal(due({ publication: null }), false);
 });
 
 test('a charged correction closes only on its own completed basis, whatever other Executions ran around it', () => {

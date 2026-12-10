@@ -213,6 +213,27 @@ test('AC2/AC4: ownership needs the marker, the App bot author, the own branch, r
   assert.deepEqual(classifyCandidate(own({ baseRef: 'release' }), expect).reasons, ['OTHER_BASE']);
 });
 
+test('#791: the own PR already at the verified head of a correction with a human request is updated by one activation without a push', () => {
+  const request = { outcome: 'absent', expectedRemote: { state: 'present', sha: head }, update: own(), refs, reasons: [], candidates: [] };
+  // The commit reached the branch before the end of its Execution (a planned boot swap preserved it): never attempted.
+  const preserved = { expect, attempted: false, preservedHeads: [head], previousHeads: [head], wipPushes: true, observation: observed([own()]) };
+  assert.equal(decideDiscovery(preserved).outcome, 'linked', 'without a human request: linked as before');
+  assert.deepEqual(decideDiscovery({ ...preserved, feedbackPublication: true }), {
+    ...request,
+    candidates: [{ number: 4, url: own().url, own: true, reasons: [] }],
+  });
+  // An earlier activation of another basis already published this head.
+  assert.equal(decideDiscovery({ expect, attempted: true, feedbackPublication: true, observation: observed([own()]) }).outcome, 'absent');
+  assert.equal(
+    decideDiscovery({ ...preserved, feedbackPublication: true, observation: observed([own()], { state: 'present', sha: head }, { refs: 'unknown' }) }).outcome,
+    'incomplete',
+    'a request needs a complete refs snapshot',
+  );
+  // Anything that blocks the link still blocks it.
+  assert.equal(decideDiscovery({ ...preserved, feedbackPublication: true, observation: observed([own({ draft: false })]) }).outcome, 'blocked');
+  assert.equal(decideDiscovery({ ...preserved, feedbackPublication: true, observation: observed([own({ state: 'closed' })]) }).outcome, 'blocked');
+});
+
 test('AC4/AC6: discovery links exactly one own draft PR at the verified head; absence (complete, never attempted) requests publication', () => {
   const linked = decideDiscovery({ expect, attempted: true, observation: observed([own()]) });
   assert.equal(linked.outcome, 'linked');

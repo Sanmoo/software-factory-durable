@@ -200,6 +200,36 @@ export function correctionClosure(input: {
   return { kind: 'open' };
 }
 
+/** A charged correction that carries a developer's request. */
+const humanCharged = (correction: WorkCorrection | null | undefined): correction is WorkCorrection =>
+  Boolean(correction?.consumed && (correction.reasons ?? []).some(isHumanReason));
+/**
+ * #791: whether the verified basis of a charged correction that carries a developer's request still needs a publication activation of its
+ * own. Such a request may produce no commit (Visual evidence, the description of the pull request) or a commit already on the own branch
+ * (a planned boot swap preserved it): the own pull request then already sits at the verified head, and only a publication activation
+ * publishes the evidence and updates the description (ADR 0021), without a push. Once, per correction and basis: an attempt of that basis
+ * (a publication activation of it, or its in-boot publication) ends it. A correction of observed reasons only is linked as before.
+ */
+export function feedbackPublicationDue(input: {
+  correction: WorkCorrection | null | undefined;
+  publication: Pick<PublicationView, 'basisExecutionId' | 'verified' | 'attempts'> | null | undefined;
+  executions: readonly {
+    executionId: string;
+    charge?: { correctionId: string | null } | null;
+    request: { publication?: { basisExecutionId: string } | null };
+  }[];
+}): boolean {
+  const { correction, publication } = input;
+  if (!humanCharged(correction) || !publication?.verified) return false;
+  const basis = input.executions.find(item => item.executionId === publication.basisExecutionId);
+  if (basis?.charge?.correctionId !== correction.correctionId) return false;
+  const ofBasis = new Set([
+    basis.executionId,
+    ...input.executions.filter(item => item.request.publication?.basisExecutionId === basis.executionId).map(item => item.executionId),
+  ]);
+  return !(publication.attempts ?? []).some(attempt => ofBasis.has(attempt.executionId));
+}
+
 /** Spec §4.3: repairs before normal Works, FIFO in each category (repair sequence / admission sequence), without preemption. */
 export function queueOrder<T extends { queue: { category: 'normal' | 'repair'; sequence: number; repairSequence?: number } }>(items: readonly T[]): T[] {
   const repairs = items
