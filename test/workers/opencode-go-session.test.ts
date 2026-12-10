@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { copyPreservedSession, observePreservedSession, prepareReviewerContinuation } from '../../src/platform/host/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createRecords } from '../../src/records/index.js';
+import { sessionUsage } from '../../src/workers/harness/index.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from './pi-session.fixture.js';
@@ -278,3 +279,31 @@ test(
     }
   },
 );
+
+test("the activation's budget bounds an opencode-go session, and its usage is recorded under the opencode-go model", { timeout: remainingMs() }, async t => {
+  opencodeGoApi(t, [read('/artifacts/review/r1/index.json'), { text: verdict }]);
+  const { credentialFile } = await opencodeGoInstallation(t);
+  const { worker } = await installation(t);
+  // One request of budget: the second one closes the session as the reviewer's own budget end, as on the OAuth profile.
+  const reviewerBudget = { requests: 1, tools: 160, deadlineMs: 30 * 60_000 };
+  const { result } = await reviewerRound(t, await worker('boot-go', 'budget'), credentialFile, 1, []);
+  assert.ok('opinion' in result && result.opinion);
+  t.mock.restoreAll();
+  opencodeGoApi(t, [read('/artifacts/review/r1/index.json'), { text: verdict }]);
+  const paths = await worker('boot-go', 'budget2');
+  const f = await guest(t, reviewer(1), []);
+  const bounded = await createWorkerSession({
+    profile: opencodeGoProfile(paths.profile, credentialFile),
+    records: f.records,
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+    oauth: ownerSecrets(f.root).oauth,
+  }).activate({ context: reviewer(1), prompt: 'Review round 1.', signal: f.authority.signal, modelBudget: 'reviewer-v1', reviewerBudget, review: review(1) });
+  assert.ok('opinion' in bounded && bounded.opinion);
+  assert.equal(bounded.opinion.code, 'REVIEWER_BUDGET_EXHAUSTED');
+  // The usage of the completed session (`factory usage` reads it): each answer under the opencode-go model.
+  const usage = sessionUsage('pi', await readFile(result.sessionFile!), 'unused');
+  assert.equal(usage.state, 'read');
+  if (usage.state !== 'read') return;
+  assert.ok(usage.entries.length >= 2);
+  for (const entry of usage.entries) assert.deepEqual([entry.provider, entry.model, entry.outcome], ['opencode-go', 'deepseek-v4.1-flash', 'ok']);
+});

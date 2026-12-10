@@ -15,6 +15,7 @@ test('every path that can end a session round-trips, with the call in flight whe
     { kind: 'deadline' },
     { kind: 'halt' },
     { kind: 'tool-failure', inFlight: { tool: 'bash', elapsedMs: 1200 } },
+    { kind: 'provider-refusal', status: 401, message: 'Invalid credential' },
   ];
   for (const cause of causes) assert.deepEqual(wire(interruptionCauseField.parse(cause)), cause);
 });
@@ -25,6 +26,8 @@ test('a cause that is not one the worker can produce is dropped, never turned in
     { kind: 'halt', command: 'rm -rf /' },
     { kind: 'deadline', timeoutSeconds: 1 },
     { kind: 'tool-failure', command: 'rm -rf /' },
+    { kind: 'provider-refusal', status: 502, message: 'a transient failure is never a refusal' },
+    { kind: 'provider-refusal', status: 401, message: 'x'.repeat(5000) },
   ])
     assert.deepEqual(wire(interruptionCauseField.parse(cause)), null, JSON.stringify(cause));
 });
