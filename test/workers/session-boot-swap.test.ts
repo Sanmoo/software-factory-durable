@@ -22,7 +22,7 @@ async function runWorker(
   paths: { directory: string; profile: string },
   toolContext: ToolContext,
   prompt: string,
-  options: { command?: (child: ReturnType<typeof fork>) => Promise<void> } = {},
+  options: { command?: (child: ReturnType<typeof fork>) => Promise<void>; bootstrap?: Record<string, unknown> } = {},
 ) {
   const executed: string[] = [];
   const f = await nativeOwner(toolContext, {
@@ -41,6 +41,7 @@ async function runWorker(
     prompt,
     skillPack: 'factory-skills-v4' as const,
     profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
+    ...options.bootstrap,
   };
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
     execPath: process.execPath,
@@ -67,14 +68,18 @@ async function runWorker(
   };
 }
 
+/** The Records capture of the whole Ticket the Host serves with `read_ticket` (the session reads it only when it calls the tool). */
+const ticket = { reference: { workId: context(1).workId, id: '00000000-0000-4000-8000-000000000789' }, bytes: 10 };
+
 test(
-  'a Builder told of the boot swap while a call is in flight lets the call return, makes no further model request and ends `boot-swap`; its session is then CONTINUED by another worker',
+  'a Builder served the Ticket and told of the boot swap while a call is in flight lets the call return, makes no further model request and ends `boot-swap`; the owner observes its session and another worker CONTINUES it',
   { timeout: remainingMs() },
   async t => {
     const { root, worker } = await installation(t);
     const first = await worker('bootA', 'aaaa');
     const order: string[] = [];
     const yielded = await runWorker(t, first, context(1), 'Implement the Ticket.', {
+      bootstrap: { ticket },
       command: async child => {
         // The command is running in the guest when the Host says the swap is due: it is NOT interrupted.
         order.push('command-started');
@@ -89,12 +94,14 @@ test(
     assert.deepEqual(order, ['command-started', 'command-returned']);
     assert.equal(yielded.executed.length, 1, 'the call in flight ran to its end, exactly once');
     assert.equal(yielded.requests.length, 1, 'no model request after the call returned');
-    assert.deepEqual(yielded.result!.sessionTools, ['ask_user', 'bash', 'read', 'write']);
-    // The owner observes the preserved session, and the result of the call that returned is in it.
+    assert.deepEqual(yielded.result!.sessionTools, ['ask_user', 'bash', 'read', 'read_ticket', 'write']);
+    // The owner observes the preserved session of a launch that serves the Ticket (#789: it withheld it, so the swap had no session),
+    // and the result of the call that returned is in it.
     const launch = {
       context: { role: 'builder' },
       profile: { id: piProfileId, providerId: 'offline-fixture', modelId: 'reader' },
       skillPack: 'factory-skills-v4',
+      ticket,
     };
     const ref = (await observePreservedSession(root, first.sessions, yielded.result!.sessionFile, yielded.result!.sessionTools, launch))!;
     assert.ok(ref, 'observed');
@@ -112,6 +119,7 @@ test(
       context(2),
       'continue\nFactory continuation of the SAME session after a planned boot swap: continue the work.',
       copied,
+      { ticket },
     );
     assert.equal(continued.result.status, 'completed');
     assert.deepEqual(
