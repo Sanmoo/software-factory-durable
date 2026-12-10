@@ -5,7 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../../src/control/durable/store.js';
-import { admitTicket, initialize, readWork, recordDependencies, type WorkRecord } from '../../src/control/durable/admission.js';
+import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
+import { readWork, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { admitExecution, holdExecution } from '../../src/control/durable/execution.js';
 import { createConductor, openExecution, type ConductorDependencies } from '../../src/control/durable/conductor.js';
 import { createOwnerStop } from '../../src/control/durable/owner-stop.js';
@@ -13,7 +14,7 @@ import type { PhaseEvent } from '../../src/control/rules/execution-phases.js';
 import { ticketOf } from '../../src/control/durable/ticket-comments.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, ExecutionView } from '../../src/control/types.js';
-import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { githubDoubles, githubTicketAccessOf, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { executionClock } from './budget-doubles.js';
 import { app, executionDoubles, pushWip, sessionRef, type GuestWorkspace, type Script } from './publication-doubles.js';
 
@@ -110,7 +111,7 @@ async function harness(
   const reserve = async () => {
     const work = (await readWork(session, work_id))!;
     const { attemptId } = await freshEvaluation(work, 'satisfied');
-    const text = await ticketOf(access, work);
+    const text = await ticketOf(githubTicketAccessOf(github.tracker), work);
     assert.equal(text.kind, 'observed');
     const admission = await admitExecution(session, {
       work_id,
