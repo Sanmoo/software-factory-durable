@@ -504,7 +504,9 @@ test('await-completion: a completed activation whose work is on origin ends the 
   const h = await harness(t, [pushed]);
   const opened = await h.open();
   await walk(opened, 5);
-  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'ended' });
+  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'returned' });
+  assert.equal((await h.record()).execution!.end, null);
+  assert.deepEqual(await opened.step({ kind: 'returned' }), { kind: 'ended' });
   let execution = (await h.record()).execution!;
   assert.deepEqual([execution.state, execution.end?.outcome, execution.slot.held], ['ended', 'completed', true]);
   assert.deepEqual(h.observed.at(-1), { outcome: 'preservation-accepted', reasons: [done] });
@@ -520,7 +522,8 @@ test('await-completion: work the gate never sees on origin ends the boot as a lo
   const h = await harness(t, [{ kind: 'implement', head: done }]);
   const opened = await h.open();
   await walk(opened, 5);
-  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'settled' });
+  assert.deepEqual(await opened.step({ kind: 'working', review: false }), { kind: 'returned' });
+  assert.deepEqual(await opened.step({ kind: 'returned' }), { kind: 'settled' });
   const execution = (await h.record()).execution!;
   assert.deepEqual(
     [execution.state, execution.end?.outcome, execution.end?.code, execution.slot.held],
@@ -686,6 +689,35 @@ test('an end the preservation gate already recorded settles the Execution: the c
   assert.equal(work.history.filter(item => item.event === 'execution-ended').length, 1);
   assert.deepEqual(h.kinds().slice(-2), ['stop', 'revoke']);
   assert.deepEqual(h.observed.at(-1), { outcome: 'gate-loss-slot-released', reasons: ['HEAD_NOT_PUBLISHED'] });
+});
+
+test('an end the boot swap already recorded settles the Execution: the conductor only ends it, without a second end', async t => {
+  const h = await harness(t, guest => [
+    { kind: 'work', head: main, dirty: 2, yields: 'directive' },
+    { kind: 'publish', publish: pushWip(guest, 'e'.repeat(40)), end: 'success' },
+  ]);
+  // The Sandbox refuses the boot that would replace the swapped one.
+  const start = h.doubles.sandbox.start;
+  h.doubles.sandbox.start = async input => {
+    if (!h.kinds().includes('deliver-boot-swap')) return start(input);
+    h.doubles.calls.push({ kind: 'start' });
+    return { status: 'failure', code: 'IMAGE_MISSING' };
+  };
+  const started = h.observation('started');
+  const handle = await h.conduct();
+  await started;
+  h.mono.advance(3000_000);
+  await handle.done;
+  const work = await h.record();
+  const execution = work.execution!;
+  assert.deepEqual([execution.state, execution.end?.outcome, execution.end?.code, execution.slot.held], ['ended', 'failure', 'BOOT_SWAP_START_REFUSED', false]);
+  assert.deepEqual(
+    execution.swaps?.map(swap => swap.outcome?.status),
+    ['failed'],
+  );
+  assert.equal(work.history.filter(item => item.event === 'execution-ended').length, 1);
+  assert.deepEqual(h.kinds().slice(-3), ['stop', 'start', 'revoke']);
+  assert.deepEqual(h.observed.at(-1), { outcome: 'boot-swap-failed', reasons: ['BOOT_SWAP_START_REFUSED:IMAGE_MISSING'] });
 });
 
 test('a preserved session the Workers refuse: the conductor opens a new session with the fallback prompt and the Execution completes (ADR 0016)', async t => {

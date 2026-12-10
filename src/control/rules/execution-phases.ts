@@ -9,6 +9,8 @@ export type ExecutionInterruption = 'timeout' | 'delivered' | 'cancelled' | 'env
 
 export type PhaseEvent =
   | { kind: 'prepared' | 'booted' | 'revalidated' | 'session-refused' | 'activated' | 'reviewed' | 'boot-swap' | 'publishing' | 'published' | 'ended' }
+  /** The working Builder returned control and nothing is published in its boot: the end of its work is recorded next. */
+  | { kind: 'returned' }
   /** The credential was issued and confirmed: `resume` when the activation continues the session a previous Execution preserved. */
   | { kind: 'credential-confirmed'; resume: boolean }
   /** The Builder activation that does the work begins (again, after a swap): `review` when its proposals go through review rounds. */
@@ -109,6 +111,7 @@ const transitions: readonly Transition[] = [
   { name: 'swap-boot', on: 'boot-swap', from: ['completed'], to: 'swap', action: 'swap-boot' },
   { name: 'publish-in-boot', on: 'publishing', from: ['completed'], to: 'publish', action: 'publish-in-boot' },
   { name: 'end-publication', on: 'published', from: ['publish'], to: 'completed', action: 'end-execution' },
+  { name: 'end-work', on: 'returned', from: ['completed'], to: 'completed', action: 'end-execution' },
   { name: 'stop', on: 'ended', from: ['completed'], to: 'stop', action: 'stop-boot' },
   { name: 'administrative-stop', on: 'owner-stop:activated', from: null, to: null, action: 'administrative-stop' },
   // At the activation phase itself a request may have reached the worker even before the Host confirmed it.

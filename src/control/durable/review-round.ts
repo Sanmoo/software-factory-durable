@@ -15,6 +15,7 @@ import {
   type CaptureClass,
   type ReviewPlan,
 } from '../rules/review.js';
+import type { OwnerStop } from './owner-stop.js';
 import { recordConclusion, recordDelivery, recordHandoff, recordReviewerEnd, recordReviewerStart } from './review.js';
 import {
   carryBasis,
@@ -71,12 +72,11 @@ export function createReviewRound(deps: {
   ports: AdapterExecutionPorts;
   readWorks(): Promise<WorkRecord[]>;
   clock: PollingClock;
-  /** The owner stop: no new effect starts after it. */
-  stopping: { readonly signal: AbortSignal };
-  checkStop(): void;
+  /** No new effect starts after the owner stop. */
+  ownerStop: OwnerStop;
   observe(work_id: string | null, outcome: string, reasons?: string[]): void;
 }) {
-  const { session, ports, clock, stopping, checkStop, observe } = deps;
+  const { session, ports, clock, ownerStop, observe } = deps;
   type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
   const unavailable = (code: string): ProposalIdentity => ({ status: 'unavailable', code });
   /**
@@ -116,7 +116,7 @@ export function createReviewRound(deps: {
         ? sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
         : unavailable('PROPOSAL_IDENTITY_NOT_COMPOSED');
     let failure: string | null = event.status === 'failure' ? 'HANDOFF_UNAVAILABLE' : null;
-    checkStop();
+    ownerStop.check();
     const before = failure ? null : await observeProposal();
     if (!failure && before?.status !== 'observed') failure = 'PROPOSAL_IDENTITY_UNAVAILABLE';
     // The host-read index must be the very index the Builder host reported; otherwise no reviewer starts on it.
@@ -197,7 +197,7 @@ export function createReviewRound(deps: {
     const deliver = async (prompt: string, end: boolean, findings?: { standards: string[]; spec: string[] }) => {
       if ((await recordDelivery(session, work.work_id, executionId, round, { promptSha256: createHash('sha256').update(prompt).digest('hex') })) !== 'recorded')
         return hold('REVIEW_DELIVERY_STALE', 'Delivery intent not recordable.');
-      checkStop();
+      ownerStop.check();
       // Q6 deliver (same union as the credential directives of ticket 20): the results to the CURRENT Builder of this Execution.
       const delivered = await scope.wait(
         ports.workers.deliver(handle.worker, {
@@ -249,7 +249,7 @@ export function createReviewRound(deps: {
         return;
       }
       try {
-        checkStop();
+        ownerStop.check();
         reviewer = await ports.workers.activate({
           context: {
             workId: work.work_id,
@@ -268,7 +268,7 @@ export function createReviewRound(deps: {
           ...workingTicket(work, execution.request),
         });
       } catch (error) {
-        if (stopping.signal.aborted || scope.interrupted()) throw error;
+        if (ownerStop.signal.aborted || scope.interrupted()) throw error;
         await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, launchRefusal(...launchError(error)));
         return;
       }
@@ -318,7 +318,7 @@ export function createReviewRound(deps: {
               : { failure: completed.status === 'failure' && /^[A-Z_]{1,64}$/.test(completed.code) ? completed.code : 'OPINION_MISSING' }),
         });
       } catch (error) {
-        if (stopping.signal.aborted || scope.interrupted()) throw error;
+        if (ownerStop.signal.aborted || scope.interrupted()) throw error;
         await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, { failure: 'REVIEWER_OUTCOME_UNCERTAIN', cessation: 'unconfirmed' });
       } finally {
         reviewer.close();
@@ -338,7 +338,7 @@ export function createReviewRound(deps: {
         shown?.execution?.executionId === executionId ? shown.execution.review?.rounds.find(item => item.round === round)?.reviewers[plan.role] : undefined;
       // A real result needs nothing (and no Host observation).
       if (!reviewer || !retryCause(reviewer)) return null;
-      checkStop();
+      ownerStop.check();
       const decision = retryDecision({ reviewer, before, now: reviewer.cessation === 'unconfirmed' ? null : await observeProposal() });
       if (decision.kind === 'none') return null;
       if (decision.kind === 'not-retried') {
@@ -371,7 +371,7 @@ export function createReviewRound(deps: {
         // The persisted wait runs on the Execution's clock (its timeout still applies); an interruption ends it at once.
         await scope.wait(clock.sleep(decision.waitSeconds * 1000, scope.signal));
         if (scope.interrupted()) throw new Error('EXECUTION_TIMEOUT');
-        checkStop();
+        ownerStop.check();
         // The proposal is re-observed right before the launch: a change during the wait is never reviewed on the old input.
         const changed = identityChange(before, await observeProposal());
         if (changed) {
@@ -415,7 +415,7 @@ export function createReviewRound(deps: {
       const settled = await Promise.allSettled(launched.map(runReviewer));
       const rejected = settled.find(item => item.status === 'rejected');
       if (rejected) {
-        if (stopping.signal.aborted || scope.interrupted()) throw rejected.reason;
+        if (ownerStop.signal.aborted || scope.interrupted()) throw rejected.reason;
         if (!(await stillRunning(work.work_id, executionId, round)))
           return hold(
             'REVIEWER_RECOVERY_FAILED',
@@ -425,7 +425,7 @@ export function createReviewRound(deps: {
       const stop = await reviewerStop();
       if (stop) return hold(...stop);
     }
-    checkStop();
+    ownerStop.check();
     if (await stillRunning(work.work_id, executionId, round))
       return hold(
         'REVIEWER_CESSATION_UNCONFIRMED',
