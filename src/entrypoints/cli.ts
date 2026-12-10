@@ -131,16 +131,20 @@ function loginRoot(args: string[], installation: string | undefined): string | u
  * `login --provider opencode-go --root <root>`, the API key of opencode-go.
  */
 async function login(args: string[], installation: string | undefined): Promise<number> {
-  const claudeCode = args[1] === '--harness' && args[2] === 'claude-code';
-  const opencodeGo = args[1] === '--provider' && args[2] === 'opencode-go';
-  const apiKey = claudeCode && args.at(-1) === '--api-key';
-  // What remains is `<word> --root <root>`, the Pi login's own shape.
-  const rootArguments = claudeCode || opencodeGo ? args.slice(2, apiKey ? -1 : undefined) : args;
+  const { kind, rootArguments } = loginKind(args);
   const root = loginRoot(rootArguments, installation);
   if (root === undefined) return 2;
   const { claudeCodeLogin, firstHumanLogin, opencodeGoLogin } = await import('./setup.js');
-  if (opencodeGo) return opencodeGoLogin(root);
-  return claudeCode ? claudeCodeLogin(root, apiKey ? 'api-key' : 'subscription-token') : firstHumanLogin(root);
+  if (kind === 'opencode-go') return opencodeGoLogin(root);
+  if (kind === 'pi') return firstHumanLogin(root);
+  return claudeCodeLogin(root, kind === 'claude-code-api-key' ? 'api-key' : 'subscription-token');
+}
+/** Which login the arguments ask for, and what remains of them: `<word> --root <root>`, the Pi login's own shape. */
+function loginKind(args: string[]) {
+  if (args[1] === '--provider' && args[2] === 'opencode-go') return { kind: 'opencode-go' as const, rootArguments: args.slice(2) };
+  if (args[1] !== '--harness' || args[2] !== 'claude-code') return { kind: 'pi' as const, rootArguments: args };
+  const apiKey = args.at(-1) === '--api-key';
+  return { kind: apiKey ? ('claude-code-api-key' as const) : ('claude-code' as const), rootArguments: args.slice(2, apiKey ? -1 : undefined) };
 }
 
 /** The doctor's line of the Slots of each adapter of a valid configuration, in the Operator's order. */
