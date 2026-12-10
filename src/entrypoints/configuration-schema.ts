@@ -9,6 +9,8 @@ import {
   defaultWorkerThinkingLevel,
   harnessConfigurationRefusal,
   harnesses,
+  opencodeGoCredentialFile,
+  opencodeGoModel,
   workerThinkingLevels,
 } from '../contracts/index.js';
 
@@ -65,8 +67,8 @@ const text = z
   .max(256)
   .refine(
     value =>
-      // Atlassian API tokens (ATATT…) join the refused shapes, since Jira sources exist.
-      !/(?:gh[pousr]_|github_pat_|sk-[a-zA-Z0-9]|ATATT[a-zA-Z0-9]|-----BEGIN.*PRIVATE KEY)/.test(value),
+      // Atlassian API tokens (ATATT…) join the refused shapes, since Jira sources exist; OpenCode API keys (oc_sk_…), since opencode-go exists.
+      !/(?:gh[pousr]_|github_pat_|sk-[a-zA-Z0-9]|ATATT[a-zA-Z0-9]|oc_sk_|-----BEGIN.*PRIVATE KEY)/.test(value),
     'Secret values are forbidden',
   );
 const positive = z.number().int().positive().safe();
@@ -310,12 +312,20 @@ const installationSchema = z
     definition: z.strictObject({ repository: repositoryName, branch, installationId: positive }).optional(),
   })
   .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
+const opencodeGo = `The provider ${opencodeGoModel.providerId}`;
 const harnessRefusalMessages = {
-  HARNESS_PROVIDER_MISMATCH: 'The provider anthropic goes with the Harness claude-code, and only with it',
+  HARNESS_PROVIDER_MISMATCH: `The provider anthropic goes with the Harness claude-code, and only with it; ${opencodeGoModel.providerId} goes with the Harness pi`,
   CONFIGURATION_INVALID: 'A Claude Code model id is letters, digits, dots, underscores and dashes',
-  // `factory login --harness claude-code` writes this file and no other, so the worker reads what the login wrote.
-  HARNESS_CREDENTIAL_FILE: `A role on Claude Code reads ${claudeCodeCredentialFile}, the file factory login writes`,
+  HARNESS_MODEL_UNSUPPORTED:
+    `${opencodeGo} runs only the model ${opencodeGoModel.modelId}, on the Harness pi, for ${opencodeGoModel.roles.join(', ')}; ` +
+    'the triager keeps the model of the release',
+  HARNESS_THINKING_LEVEL_UNSUPPORTED: `${opencodeGoModel.modelId} accepts only the thinkingLevel ${opencodeGoModel.thinkingLevels.join(', ')}`,
 };
+// `factory login` writes this file and no other, so the worker reads what the login wrote.
+const credentialFileMessage = (model: { provider: string }) =>
+  model.provider === opencodeGoModel.providerId
+    ? `A role on ${opencodeGoModel.providerId} reads ${opencodeGoCredentialFile}, the file factory login --provider ${opencodeGoModel.providerId} writes`
+    : `A role on Claude Code reads ${claudeCodeCredentialFile}, the file factory login writes`;
 const definitionSchema = z
   .strictObject({
     schemaVersion: z.literal(factoryDefinitionSchemaVersion),
@@ -336,13 +346,14 @@ const definitionSchema = z
   .superRefine((value, context) => {
     for (const [role, model] of Object.entries(value.models)) {
       // A Pi model the release does not run is accepted here and refused by the composition.
-      const refusal = harnessConfigurationRefusal(model);
+      const refusal = harnessConfigurationRefusal(model, role);
       if (refusal)
         context.addIssue({
           code: 'custom',
           path: ['models', role, refusal.field],
-          message: harnessRefusalMessages[refusal.code],
-          params: { code: refusal.code },
+          message: refusal.code === 'HARNESS_CREDENTIAL_FILE' ? credentialFileMessage(model) : harnessRefusalMessages[refusal.code],
+          // The Harness rule's reason reaches the operator with its code: which provider, model or level the release accepts.
+          params: { code: refusal.code, explained: true },
         });
     }
     value.ticketSources.forEach((source, index) => {
@@ -397,7 +408,7 @@ function installationVersionErrors(version: unknown) {
 const definitionVersionErrors = (version: unknown) =>
   version === factoryDefinitionSchemaVersion ? [] : [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1', path: 'schemaVersion' }];
 
-/** The issues of a document, each by its code and dotted path, never with the offending value. */
+/** The issues of a document, each by its code and dotted path, never with the offending value; a Harness refusal with its fixed reason. */
 const schemaErrors = (error: z.ZodError) =>
   error.issues.map(issue => ({
     code:
@@ -405,6 +416,7 @@ const schemaErrors = (error: z.ZodError) =>
         ? (issue.params['code'] as string)
         : (aboveMaximum(issue) ?? 'CONFIGURATION_INVALID'),
     path: issue.path.join('.'),
+    ...(issue.code === 'custom' && issue.params?.['explained'] === true ? { message: issue.message } : {}),
   }));
 
 type ConfigurationError = { code: string; path: string; message?: string };

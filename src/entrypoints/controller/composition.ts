@@ -78,6 +78,7 @@ import {
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
 import {
   chooseHarness,
+  opencodeGoModel,
   factorySkillPackIds,
   runtimeProfileOf,
   type ConfiguredModel,
@@ -379,14 +380,13 @@ export function productionSkillPack(): Promise<SkillPackId> {
 
 /** The profile a role launches with: the Harness the rule chooses for its entry, with the Factory's prompt; or the rule's refusal. */
 function chosenProfile(root: string, role: Role | 'triager', model: ConfiguredModel) {
-  const choice = chooseHarness(model, productionProfile);
+  const choice = chooseHarness(model, productionProfile, role);
   if (choice.status === 'refused') return choice;
   const { profile } = choice;
   const systemPrompt = productionProfile.prompts[role];
   return {
     status: choice.status,
-    profile:
-      profile.harness === 'claude-code' ? { ...profile, systemPrompt, credentialFile: join(root, profile.credentialFile) } : { ...profile, systemPrompt },
+    profile: 'credentialFile' in profile ? { ...profile, systemPrompt, credentialFile: join(root, profile.credentialFile) } : { ...profile, systemPrompt },
   };
 }
 type ChosenProfile = ReturnType<typeof chosenProfile>;
@@ -400,10 +400,13 @@ function launched(chosen: ChosenProfile) {
   if (chosen.status === 'refused') throw new Error(chosen.code);
   return chosen.profile;
 }
-/** A quota wait of the Claude Code Harness holds every role of this credential (its entry's `credentialFile`); the Pi names none. */
+/**
+ * A quota wait holds every role of this credential (its entry's `credentialFile`): a Claude Code one, or the API key of opencode-go on the
+ * Pi. The Pi's OAuth login names none.
+ */
 const claudeCodeCredentialOf = (input: ProductionInput, role: Role) => {
   const model = input.effective.models[role];
-  return model.harness === 'claude-code' ? model.credentialFile : undefined;
+  return model.harness === 'claude-code' || model.provider === opencodeGoModel.providerId ? model.credentialFile : undefined;
 };
 function quotaCredentials(input: ProductionInput) {
   const builder = claudeCodeCredentialOf(input, 'builder');

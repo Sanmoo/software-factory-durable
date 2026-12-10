@@ -545,6 +545,8 @@ export {
   harnessConfigurationRefusal,
   harnesses,
   harnessOf,
+  opencodeGoCredentialFile,
+  opencodeGoModel,
   workerThinkingLevels,
   type ConfiguredModel,
   type Harness,

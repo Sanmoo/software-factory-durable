@@ -5,13 +5,13 @@ import { serveControl } from './serve.js';
 import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { readConfiguration } from '../configuration.js';
 import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
-import { applicationRoot, inspectRelease } from '../release.js';
+import { applicationRoot, inspectRelease, piModelsAccepted } from '../release.js';
 import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
 
 const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID', string> = {
-  WORKER_PROFILE_UNSUPPORTED: 'Every role must name the release worker profile explicitly; storage was not opened.',
+  WORKER_PROFILE_UNSUPPORTED: `Every role must name a worker profile of the release explicitly: on the Pi, ${piModelsAccepted}. Storage was not opened.`,
   SANDBOX_CONFIGURATION_INVALID:
     'The configured sandbox adapter cannot be composed by this release; there is no fallback to another sandbox. Storage was not opened.',
 };

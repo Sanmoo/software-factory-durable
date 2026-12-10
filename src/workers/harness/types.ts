@@ -21,9 +21,30 @@ export type LegacyProfile = {
   apiKey: string;
   provider: { api: 'openai-completions'; baseUrl: string; models: ReviewerModel[] };
 };
+/**
+ * A Builder or Reviewer on the Pi that reaches the opencode-go model with the API key of its credential file: the provider's own
+ * definition in the Pi catalog (its model adjustments and its session header), the key read and registered as a secret by the worker.
+ */
+export type ApiKeyProfile = {
+  harness?: 'pi';
+  id: typeof piProfileId;
+  directory: string;
+  systemPrompt: string;
+  auth: 'api-key';
+  providerId: 'opencode-go';
+  modelId: 'deepseek-v4.1-flash';
+  api: 'openai-completions';
+  /** The role's configured reasoning level; absent means the release default (maximum). */
+  thinkingLevel?: WorkerThinkingLevel;
+  /** Absolute path of the installation's credential file. */
+  credentialFile: string;
+  /** The loopback double of the provider API that tests run against; absent, the catalog's own address. */
+  baseUrl?: string;
+};
 /** A role on the Pi Harness. */
 export type ReviewerProfile =
   | LegacyProfile
+  | ApiKeyProfile
   | {
       harness?: 'pi';
       id: typeof piProfileId;
