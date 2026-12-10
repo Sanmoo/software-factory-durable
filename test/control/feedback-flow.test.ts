@@ -7,7 +7,16 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import type { ConversationCommentFact, ReviewFact } from '../../src/code-repository/index.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote, type AssociationOptional } from './doubles.js';
-import { app, executionDoubles, leasedPublish, type Activation, type Script } from './publication-doubles.js';
+import {
+  app,
+  executionDoubles,
+  leasedPublish,
+  publishWithVisualEvidence,
+  pushAs,
+  visualEvidenceCommandOf,
+  type Activation,
+  type Script,
+} from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -206,6 +215,96 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
     'tombstone: a still-live review is never recorded (or charged) again, even after eviction',
   );
   assert.equal(work.readiness?.stages.humanReview ?? 'human-stage', 'human-stage', 'the human review/merge stage stays human');
+});
+
+/** #791: the request of the operator that asks for a screenshot and an explanation in the description of the pull request. */
+const evidenceRequest = 'Add a screenshot of the screen and explain the change in the description of the pull request.';
+/** The order of the first `name` event after the last `after` event of the history (-1: none). */
+const after = (work: WorkView, earlier: string, later: string) => {
+  const from = work.history.findLastIndex(item => item.event === earlier);
+  return from >= 0 && work.history.slice(from).some(item => item.event === later);
+};
+
+test('#791 (the case of the Ticket): a correction whose commit a planned boot swap already published ends at that head with only Visual evidence: one publication activation, no push, the evidence published and the description updated before the request is treated', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  // The commit of the correction reaches the Work branch as the Factory App before the Execution ends, and the own pull request follows it,
+  // as the preservation of a planned boot swap leaves it; the Builder then only leaves the screenshot in /artifacts/evidence/.
+  const preservedBySwap = (target: Remote) => {
+    const branch = Object.keys(target.refs ?? {}).find(name => name.startsWith('factory/'))!;
+    (target.graph ??= {})[second] = [first];
+    pushAs(target, branch, second, app);
+    for (const pull of target.pulls[3] ?? []) if (pull.headRef === branch) pull.headSha = second;
+    observe(target, second);
+  };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: publishAt(first), end: 'success' },
+    { kind: 'implement', head: second, during: preservedBySwap },
+    { kind: 'publish', publish: publishWithVisualEvidence(['screen.png']), end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  const requested = review('CHANGES_REQUESTED', operator, first, evidenceRequest);
+  reviewsOf(remote).reviews = [requested];
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  let work = await h.work();
+  const branch = work.publication!.branch;
+  const publisher = h.activations()[3]!;
+  assert.equal(publisher.phaseId, 'builder-publication', 'the correction is published by an activation of its own');
+  assert.ok(publisher.prompt.includes(`The remote branch ${branch} already holds the verified commit ${second}: do NOT push.`));
+  assert.ok(!publisher.prompt.includes('--force-with-lease'), 'no push of the branch');
+  assert.ok(publisher.prompt.includes('Do NOT create a pull request: #4 follows your branch. Update its description once'));
+  assert.ok(visualEvidenceCommandOf(publisher.prompt), 'the request carries the Visual evidence step');
+  const ref = `refs/factory/evidence/${work.work_id}/${second}`;
+  assert.deepEqual(remote.visualEvidence, { [ref]: { commit: 'c'.repeat(40), files: ['screen.png'] } });
+  assert.ok(remote.pulls[3]![0]!.body!.includes(`![screen.png](https://github.com/acme/project/raw/${'c'.repeat(40)}/screen.png)`));
+  assert.deepEqual(
+    remote.activity![branch]!.map(item => item.after),
+    [second, first],
+    'the branch moved only with the preservation of the swap: no push of the publication',
+  );
+  assert.equal(remote.refs![branch], second, 'no empty commit');
+  assert.equal(work.publication!.discoveries.at(-1)!.visualEvidence?.state, 'present');
+  const closed = work.corrections![0]!;
+  assert.deepEqual([closed.outcome, closed.head], ['published', second]);
+  const record = work.feedback!.requests.find(item => item.feedbackId === `review-${requested.reviewId}`)!;
+  assert.deepEqual([record.state, record.outcome], ['treated', 'published']);
+  assert.ok(after(work, 'publication-started', 'feedback-treated'), 'treated only after its publication activation');
+  // The loop passes again: no new activation for the same correction and head.
+  await h.cycles(5);
+  work = await h.work();
+  assert.deepEqual([h.activations().length, work.correction, work.publication!.state], [4, null, 'published']);
+});
+
+test('#791: a request that only asks for the description of the pull request, at a head an earlier activation already published, still gets one publication activation without a push', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  const explained = (target: Remote, activation: Activation) => {
+    publishAt(first)(target, activation);
+    target.pulls[3]![0]!.body += '\n## Why\nThe flag keeps the old name as an alias.';
+  };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: publishAt(first), end: 'success' },
+    // Nothing to commit: the Builder ends at the head already published.
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: explained, end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  const requested = review('CHANGES_REQUESTED', operator, first, 'Explain in the description why the flag keeps its old name.');
+  reviewsOf(remote).reviews = [requested];
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  let work = await h.work();
+  const publisher = h.activations()[3]!;
+  assert.equal(publisher.phaseId, 'builder-publication');
+  assert.ok(publisher.prompt.includes(`already holds the verified commit ${first}: do NOT push.`));
+  assert.ok(remote.pulls[3]![0]!.body!.includes('The flag keeps the old name as an alias.'), 'the description was updated');
+  assert.equal(remote.refs![work.publication!.branch], first, 'no push and no empty commit');
+  assert.deepEqual([work.corrections![0]!.outcome, work.feedback!.requests[0]!.state], ['published', 'treated']);
+  assert.ok(after(work, 'publication-started', 'feedback-treated'));
+  await h.cycles(5);
+  work = await h.work();
+  assert.deepEqual([h.activations().length, work.correction, work.publication!.state], [4, null, 'published']);
 });
 
 test('a pull request description that cannot be read does not stop the review round: the reviewers are told it could not be read', async t => {

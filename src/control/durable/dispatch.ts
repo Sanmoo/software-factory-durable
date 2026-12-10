@@ -45,9 +45,10 @@ import { evaluatePublication, recordDiscovery, recordStack, recordStackStop, ret
 import { installationCapacity, recordedSandbox } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
+import { feedbackPublicationDue, fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
 import { deliveredBaseRefs } from '../rules/base-merge.js';
+import { executionsOf } from '../rules/executions.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
@@ -321,6 +322,8 @@ export function createDispatcher(deps: {
       deliveredBase: deliveredBaseRefs(publication.base, work.repository, listing),
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
       requireBaseProtection: requiredBaseProtection(configured),
+      // #791: a developer's request publishes its Visual evidence and description even when its basis added no commit to the own PR.
+      feedbackPublication: feedbackPublicationDue({ correction: work.correction, publication, executions: executionsOf(work) }),
     });
     return { observation, observedAt, decision, visualEvidence };
   }

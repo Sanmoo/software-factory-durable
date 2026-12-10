@@ -630,6 +630,8 @@ export function decideDiscovery(input: {
   requireBaseProtection?: boolean;
   /** Visual evidence on: what Control read at the Work's evidence ref, for the description check of the own PR. */
   visualEvidence?: DescriptionVisualEvidence | undefined;
+  /** #791: the verified basis of a correction with a developer's request still needs its own publication activation (`feedbackPublicationDue`). */
+  feedbackPublication?: boolean;
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
   const { expect, observation } = input;
@@ -785,7 +787,7 @@ export function decideDiscovery(input: {
     const unpreserved = known
       ? unpreservedDecision(preservationCheck(pull.headSha, known, observation, expect.app, attributable), known, pull, candidates)
       : null;
-    return unpreserved ?? { outcome: 'linked', pullRequest: pull, reasons: [], candidates };
+    return unpreserved ?? linkedOrFeedbackPublication(input, pull, candidates, request);
   }
   if (tip.state === 'unknown') return { outcome: 'incomplete', reasons: [`REMOTE_BRANCH_UNKNOWN:${tip.code}`], candidates };
   const where = tip.state === 'absent' ? 'REMOTE_BRANCH_ABSENT' : tip.sha === expect.head ? 'REMOTE_BRANCH_AT_VERIFIED_HEAD' : 'REMOTE_BRANCH_UNKNOWN_CHANGE';
@@ -815,6 +817,23 @@ export function decideDiscovery(input: {
   if (where === 'REMOTE_BRANCH_UNKNOWN_CHANGE' && !ownWip) return blocked([where]);
   // The verified commit already on the own branch is a compatible push (only reachable from this Work's workspace); only the PR is missing.
   return request(tip.state === 'absent' ? { state: 'absent' } : { state: 'present', sha: tip.sha }, null);
+}
+
+/**
+ * The own PR at the verified head is linked; #791: unless it serves a developer's request whose basis still needs its own publication
+ * activation, which then publishes its Visual evidence and updates the description, leasing the head the remote already holds (its request
+ * says not to push).
+ */
+function linkedOrFeedbackPublication(
+  input: Parameters<typeof decideDiscovery>[0],
+  pull: CandidateFacts,
+  candidates: Summary,
+  request: (expectedRemote: BranchObservation, update: CandidateFacts | null) => DiscoveryDecision,
+): DiscoveryDecision {
+  const tip = input.observation.kind === 'observed' ? input.observation.branch : null;
+  const atHead = tip?.state === 'present' && tip.sha === input.expect.head;
+  if (input.feedbackPublication && atHead) return request({ state: 'present', sha: input.expect.head }, pull);
+  return { outcome: 'linked', pullRequest: pull, reasons: [], candidates };
 }
 
 /**
