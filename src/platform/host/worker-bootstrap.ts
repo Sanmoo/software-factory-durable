@@ -84,7 +84,14 @@ const claudeCodeProfile = z.strictObject({
     .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/)
     .exactOptional(),
 });
-const launchProfile = z.union([legacyProfile, oauthProfile, apiKeyProfile, claudeCodeProfile]);
+/**
+ * Every profile a worker runs, each with the fields `extra` adds. The launch request and the worker's bootstrap (which adds the worker's
+ * profile directory) take them from this one list, so no profile the launch accepts is refused by the worker that runs it.
+ */
+const profileVariants = <Extra extends z.ZodRawShape>(extra: Extra) =>
+  [legacyProfile.extend(extra), oauthProfile.extend(extra), apiKeyProfile.extend(extra), claudeCodeProfile.extend(extra)] as const;
+const launchProfile = z.union(profileVariants({}));
+const bootstrapProfile = z.union(profileVariants({ directory: text }));
 /** A repository budget override in the worker's terms: whole numbers from 1 up to `factor` times the release, the timeout in whole minutes. */
 const budgetOverride = (release: { requests: number; toolCalls: number; requestTimeoutMinutes: number }, factor: number) =>
   z
@@ -250,7 +257,7 @@ const bootstrap = z.strictObject({
   recordsRoot: text,
   knownSecrets: z.array(text).max(128),
   prompt: z.string().min(1).max(workerPromptMaxCharacters),
-  profile: z.union([legacyProfile.extend({ directory: text }), oauthProfile.extend({ directory: text }), claudeCodeProfile.extend({ directory: text })]),
+  profile: bootstrapProfile,
 });
 
 function rolePolicies(input: {

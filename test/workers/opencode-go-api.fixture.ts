@@ -8,6 +8,8 @@ import { saveOpencodeGoCredential, opencodeGoUsageUrl } from '../../src/workers/
 
 /** The chat completions address of the opencode-go model in the Pi catalog, the only one a session may reach. */
 export const chatCompletionsUrl = 'https://opencode.ai/inference/go/openai/v1/chat/completions';
+/** The file, in a worker process's TMPDIR, where the provider preload of that process notes each request it answered. */
+export const providerRequestsFile = 'opencode-go-provider-requests.jsonl';
 /** A synthetic OpenCode key, written in parts so the secret scanner does not take it for a real one. */
 export const syntheticKey = 'oc_' + 'sk_' + 'SYNTHETIC-opencode-go-key-0123456789';
 
