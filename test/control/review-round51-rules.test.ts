@@ -5,6 +5,7 @@ import {
   blocksReturnedFailure,
   newReviewRoundDecision,
   reviewerCredentialImpediment,
+  reviewerProviderRefusedImpediment,
   reviewerRetryLimitImpediment,
   reviewIncompleteStep,
   unpublishedIncompleteReview,
@@ -12,7 +13,8 @@ import {
 } from '../../src/control/rules/recovery.js';
 import { interruptedEnd } from '../../src/control/rules/questions.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
-import { retryDecision } from '../../src/control/rules/review-recovery.js';
+import { retryDecision, roundStopOf } from '../../src/control/rules/review-recovery.js';
+import type { ReviewRoundView } from '../../src/control/types.js';
 import type { PublicationView } from '../../src/control/types.js';
 
 // Rules level, ticket 51: the operator's explicit decision on an Execution stopped by REVIEWER_RETRY_LIMIT (ticket 28's cap of 2 retries per
@@ -206,10 +208,42 @@ test('a credential the Harness refused to a reviewer is never retried; it blocks
   assert.equal(code, 'RECOVERY_BLOCKED');
   assert.match(
     nextStep,
-    /Claude Code credential of the standards reviewer \(the `credentialFile` of `models\.standards`\) and of the spec reviewer \(the `credentialFile` of `models\.spec`\)/,
+    /credential of the standards reviewer \(the `credentialFile` of `models\.standards`\) and of the spec reviewer \(the `credentialFile` of `models\.spec`\)/,
   );
-  assert.match(nextStep, /`factory login --harness claude-code`/);
+  assert.match(nextStep, /`factory login --harness claude-code` \(a role on Claude Code\) or `factory login --provider opencode-go --root <root>`/);
   assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);
   const refused = { held: { code: 'REVIEWER_CREDENTIAL_REFUSED' }, end: { outcome: 'failure', code: 'REVIEWER_CREDENTIAL_REFUSED', cessation: 'confirmed' } };
   assert.equal(decided(facts({}, refused)), 'accept');
+});
+
+/** The last round of a review whose spec reviewer failed with `code`, with what the provider answered. */
+const refusedRound = (code: string, providerRefusal?: { status: number; message: string }) =>
+  [
+    {
+      round: 1,
+      reviewers: {
+        standards: { state: 'ended', opinion: { conclusion: 'clean', code: null } },
+        spec: { state: 'ended', opinion: { conclusion: 'failure', code, ...(providerRefusal ? { providerRefusal } : {}) } },
+      },
+    },
+  ] as unknown as ReviewRoundView[];
+
+test("a reviewer whose provider refused its key or its request for good stops the round with the API's answer, never retried", () => {
+  const credential = roundStopOf(refusedRound('WORKER_CREDENTIAL_REFUSED', { status: 403, message: 'OpenCode Go subscription required.' }), false, () => null);
+  assert.equal(credential?.[0], 'REVIEWER_CREDENTIAL_REFUSED');
+  assert.match(credential?.[1] ?? '', /The API answered 403: "OpenCode Go subscription required\."/);
+  assert.match(credential?.[1] ?? '', /`factory login --provider opencode-go --root <root>`/);
+  const refused = roundStopOf(refusedRound('WORKER_PROVIDER_REFUSED', { status: 400, message: 'Model blocked' }), false, () => null);
+  assert.equal(refused?.[0], 'REVIEWER_PROVIDER_REFUSED');
+  assert.match(refused?.[1] ?? '', /The API answered 400: "Model blocked"\..*region Global in Settings › Privacy/);
+  assert.deepEqual(classifyInterruption('REVIEWER_PROVIDER_REFUSED'), { kind: 'blocking', code: 'REVIEWER_PROVIDER_REFUSED' });
+  const end = { outcome: 'failure', code: 'REVIEWER_PROVIDER_REFUSED' };
+  assert.equal(blocksReturnedFailure({ result: 'open', cancelling: false, pendingRecovery: false, impediments: [], end, decided: false }), null);
+  const { code, nextStep } = reviewerProviderRefusedImpediment('w-1', [{ role: 'spec', status: 400, message: 'Model blocked' }], '2026-12-10T10:00:00.000Z');
+  assert.equal(code, 'RECOVERY_BLOCKED');
+  assert.match(nextStep, /refused the request of the spec reviewer for good \(REVIEWER_PROVIDER_REFUSED\).*The API answered 400: "Model blocked"/);
+  assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);
+  const stopped = { held: { code: 'REVIEWER_PROVIDER_REFUSED' }, end: { outcome: 'failure', code: 'REVIEWER_PROVIDER_REFUSED', cessation: 'confirmed' } };
+  assert.equal(decided(facts({}, stopped)), 'accept');
+  assert.equal(roundStopOf(refusedRound('WORKER_PROVIDER_UNAVAILABLE'), false, () => null), null, 'a transient failure keeps its retries');
 });

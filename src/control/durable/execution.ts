@@ -1186,7 +1186,7 @@ function settleReturnedFailure(work: WorkRecord, execution: ExecutionView, at: s
   );
   // Assigned as a new object: a doc value assigned then mutated in place is not what the commit persists.
   execution.blockedRequest = { reference, code, questionId: null, records: [], at, cause: 'returned-failure', override: null };
-  work.impediments.push(blockedFailureImpediment(work.work_id, reference, code, at, decision.why));
+  work.impediments.push(blockedFailureImpediment(work.work_id, reference, code, at, decision.why, execution.end?.cause));
   history(work, 'recovery-blocked', execution.executionId, code);
   return 'blocked';
 }
