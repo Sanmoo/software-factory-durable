@@ -338,6 +338,13 @@ A credencial entra por `factory login --harness claude-code --root <raiz>`, num 
 - **API key** (`--api-key`): a alternativa que não depende das condições da assinatura. O operador
   cola a chave, cobrada por uso na conta da API.
 
+O Claude Code e o Claude Agent SDK que a release traz são software proprietário da Anthropic: seguem os
+[Commercial Terms](https://www.anthropic.com/legal/commercial-terms) da Anthropic, não a `LICENSE` da fábrica,
+e a release os leva sem alteração sob as condições da seção "Can customers offer Claude Code in their products?"
+da página [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance). A credencial, seja
+`subscription-token` ou `api-key`, precisa ser do próprio operador: o uso é dele, sem revenda nem intermediação
+para outras pessoas. O `THIRD-PARTY-NOTICES` na raiz da release traz esses termos e as licenças dos demais pacotes.
+
 O arquivo é `credentials/claude-code.json`, modo `0600`, com o tipo, o valor e a data em que foi
 gravado. A fábrica nunca o renova: quando ele expira ou é revogado, o operador roda o login de novo.
 
@@ -654,7 +661,8 @@ construção falha por falta de compilador (registrados em `metadata.runtime.omi
 
 Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do
 `package-lock.json`, o link relativo `pi-sdk` para o pacote do pi instalado, os skill packs (`assets/skill-pack`) e o
-template da conta Lambda (`assets/lambda`), e grava
+template da conta Lambda (`assets/lambda`), grava ao lado da `LICENSE` o `THIRD-PARTY-NOTICES` (nome, versão,
+licença declarada e textos de licença e de aviso de cada pacote copiado) e grava
 `release-manifest.json` com a identidade da release, a faixa de Node (major e piso, do Node que roda o build), os pins de
 Pi/Durable/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
 `software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`

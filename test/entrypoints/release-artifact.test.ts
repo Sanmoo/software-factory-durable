@@ -43,6 +43,8 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.ok(listing.includes(`releases/${id}/LICENSE`));
   const license = spawnSync('tar', ['-xOf', join(output, report.archive), `releases/${id}/LICENSE`], { encoding: 'utf8' }).stdout;
   assert.match(license, /^MIT License\n\nCopyright \(c\) 2026 Samuel Santos\n/);
+  // The third-party notices travel next to it.
+  assert.ok(listing.includes(`releases/${id}/THIRD-PARTY-NOTICES`));
   const release = listing.filter(path => path.startsWith(`releases/${id}/`)).map(path => path.slice(`releases/${id}/`.length));
   // Development instruments are absent; type-only packages stay only where an upstream runtime package declares them (lockfile closure).
   for (const forbidden of [
@@ -69,6 +71,13 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.match(version(join(root, 'releases', id)), /\(Claude Code\)/);
   assert.equal(version(join(root, 'releases', id)), version(process.cwd()));
   const manifest = JSON.parse(await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
+  // Every shipped package has its section, and the Claude Agent SDK's says it follows Anthropic's Commercial Terms.
+  const sections = (await readFile(join(root, 'releases', id, 'THIRD-PARTY-NOTICES'), 'utf8')).split(`\n${'='.repeat(80)}\n`);
+  const section = (item: { name: string; version: string; path: string }) =>
+    sections.find(text => text.startsWith(`\n${item.name} ${item.version}\nPath: ${item.path}\n`));
+  for (const item of manifest.metadata.runtime.packages) assert.ok(section(item), `${item.name} ${item.version}`);
+  const sdk = manifest.metadata.runtime.packages.find((item: { name: string }) => item.name === '@anthropic-ai/claude-agent-sdk');
+  assert.match(section(sdk) ?? '', /proprietary software of Anthropic PBC[\s\S]*Anthropic's Commercial Terms of Service/);
   assert.equal(await readFile(join(output, 'release-manifest.json'), 'utf8'), await readFile(join(root, 'releases', id, 'release-manifest.json'), 'utf8'));
   assert.equal(sha(await readFile(join(output, 'release-manifest.json'))), report.manifestSha256);
   // Identity and pins only: no entry lists, no guest asset pin.

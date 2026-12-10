@@ -367,6 +367,46 @@ async function licenseFiles(directory: string) {
   return (await readdir(directory)).filter(name => /^(licen[cs]e|copying|notice)/i.test(name)).sort(compare);
 }
 
+const thirdPartyNoticesName = 'THIRD-PARTY-NOTICES';
+const legalAndCompliance = 'https://code.claude.com/docs/en/legal-and-compliance';
+const anthropicNotice =
+  "This package is proprietary software of Anthropic PBC. It is not covered by the Software Factory's LICENSE: its use is subject to " +
+  "Anthropic's Commercial Terms of Service (https://www.anthropic.com/legal/commercial-terms). It is preinstalled under the conditions of " +
+  `"Can customers offer Claude Code in their products?" (${legalAndCompliance}):\n` +
+  '1. the Claude Code binary is installed and run as published by Anthropic, unmodified, without removing, disabling or restricting any ' +
+  'authentication method built into it;\n' +
+  '2. each end user authenticates with their own credential (Anthropic API key or Claude subscription), and nobody pays for, resells or ' +
+  "intermediates Claude usage on the end users' behalf.";
+const anthropicProprietary = (name: string) => name === '@anthropic-ai/claude-agent-sdk' || name.startsWith('@anthropic-ai/claude-agent-sdk-');
+
+type NoticePackage = { path: string; name: string; version?: string; license: string | null; licenseFiles: string[] };
+
+/**
+ * The readable third-party notices of a release: one section per shipped package (name, version, declared license and the text of its
+ * license/notice files, read from the shipped copy), in name then path order, so two builds of the same tree write the same bytes.
+ */
+async function thirdPartyNotices(releaseDirectory: string, packages: readonly NoticePackage[]): Promise<string> {
+  const ordered = [...packages].sort((a, b) => compare(a.name, b.name) || compare(a.path, b.path));
+  const sections = [];
+  for (const item of ordered) {
+    const license = item.license ?? 'UNKNOWN';
+    const parts = [`${item.name} ${item.version ?? 'UNKNOWN'}\nPath: ${item.path}\nLicense: ${license}`];
+    if (anthropicProprietary(item.name)) parts.push(anthropicNotice);
+    const texts = [];
+    for (const file of item.licenseFiles) {
+      const path = join(releaseDirectory, item.path, file);
+      if ((await lstat(path)).isFile()) texts.push(`----- ${file} -----\n${(await readFile(path, 'utf8')).trimEnd()}`);
+    }
+    parts.push(...(texts.length > 0 ? texts : [`The package ships no license file; declared license: ${license}`]));
+    sections.push(parts.join('\n\n'));
+  }
+  const rule = '='.repeat(80);
+  const header =
+    'Third-party software included in this Software Factory release, one section per package. The Software Factory itself is licensed ' +
+    'under the terms of the LICENSE file next to this one.';
+  return [header, ...sections].join(`\n\n${rule}\n\n`) + '\n';
+}
+
 function hostVersion(command: string) {
   const result = spawnSync(command, ['--version'], { encoding: 'utf8', timeout: 2000, maxBuffer: 64 * 1024, env: environment });
   return result.status === 0 ? (result.stdout.split('\n')[0]?.slice(0, 200) ?? null) : null;
@@ -490,6 +530,9 @@ export async function buildRelease(input: BuildInput) {
       lockedAsDevelopment: entry.dev === true,
     });
   }
+  // The release ships Anthropic's proprietary Claude Agent SDK and Claude Code binary unmodified, as preinstalling is permitted by
+  // https://code.claude.com/docs/en/legal-and-compliance; the notices tell the Operator its terms next to every other package's license.
+  await writeFile(join(releaseDirectory, thirdPartyNoticesName), await thirdPartyNotices(releaseDirectory, runtimePackages), { mode: 0o644, flag: 'wx' });
   await copyTree(join(project, 'package-lock.json'), join(releaseDirectory, 'package-lock.json'));
   const releasePackage = {
     name: packageJson.name,
@@ -615,7 +658,8 @@ export async function buildRelease(input: BuildInput) {
         note: 'Build host observation; the qualification host is recorded by the qualification evidence.',
       },
       credits:
-        'Third-party packages keep their own license files inside node_modules; skill pack credits/licenses in each ' + 'assets/skill-pack/<id>/manifest.json.',
+        `Third-party notices (name, version, declared license and license/notice texts of every shipped package) in ${thirdPartyNoticesName}; ` +
+        'skill pack credits/licenses in each assets/skill-pack/<id>/manifest.json.',
     },
   };
   const manifestBytes = JSON.stringify(manifest) + '\n';
