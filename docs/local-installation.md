@@ -181,6 +181,8 @@ redução silenciosa.
 `models.<papel>.harness` (opcional) é o Harness do papel. Ausente, vale `pi`, e uma configuração
 existente continua válida sem edição. `claude-code` é aceito em qualquer papel: ver
 [Claude Code no Builder, nos Revisores e no Triager](#claude-code-no-builder-nos-revisores-e-no-triager).
+No Pi, o Builder e os Revisores também aceitam o `deepseek-v4.1-flash` do provedor `opencode-go`, com uma
+API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-nos-revisores).
 
 `sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Os adapters são
 `lambda` e `daytona`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o
@@ -363,6 +365,65 @@ situação tem `profile: null`: o perfil só é conhecido no início ao vivo.
 
 Para trocar o Harness de um papel: parar a fábrica, editar `factory.yaml` e reiniciar. A fábrica nunca
 troca de Harness, de modelo ou de credencial por conta própria.
+
+## OpenCode Go no Builder e nos Revisores
+
+No Pi, o Builder, o Revisor de Standards e o Revisor de Spec podem rodar o modelo `deepseek-v4.1-flash`
+do provedor `opencode-go` (a assinatura OpenCode Go), autenticado com uma API key. O Triager continua no
+modelo da release. Cada papel escolhe o seu provedor: o Builder no `opencode-go`, um Revisor no
+`gpt-6-luna` com o login OAuth e o outro no Claude Code é uma configuração válida.
+
+```yaml
+models:
+  builder:
+    { provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high }
+  standards: { provider: opencode-go, model: deepseek-v4.1-flash, credentialFile: credentials/opencode-go.json } # sem nível: max
+  spec: { provider: openai, model: gpt-6-luna } # este Revisor continua no login OAuth
+```
+
+- `opencode-go` vai com `harness: pi` (ou sem `harness`). Com `claude-code`, é recusado com `HARNESS_PROVIDER_MISMATCH`.
+- O único modelo aceito é `deepseek-v4.1-flash`, e só no `builder`, no `standards` e no `spec`. Outro modelo, ou o
+  `opencode-go` no `triager`, é recusado com `HARNESS_MODEL_UNSUPPORTED`, numa mensagem que diz o que é aceito.
+- O modelo aceita só os níveis `low`, `high` e `max`. `medium` e `xhigh` são recusados com
+  `HARNESS_THINKING_LEVEL_UNSUPPORTED`, nunca trocados em silêncio. Sem `thinkingLevel`, o papel roda em `max`.
+- `credentialFile` é sempre `credentials/opencode-go.json`, o arquivo que o login grava. Outro valor, ou a ausência
+  dele, é recusado com `HARNESS_CREDENTIAL_FILE`.
+- Uma chave da OpenCode (`oc_sk_…`) escrita na configuração é recusada como segredo.
+
+`factory definition validate` e a partida aplicam essas recusas com o campo e o motivo.
+
+A chave entra por `factory login --provider opencode-go --root <raiz>`, num terminal: o operador cola a chave, que
+não aparece na tela; o login confere o formato (`oc_sk_…`) e grava `credentials/opencode-go.json`, modo `0600`, com
+`{ type: "api-key", value, createdAt }`, o formato do arquivo do Claude Code. A fábrica nunca o renova: quando a chave
+é revogada, o operador roda o login de novo. O `doctor` confere que o arquivo existe e é privado
+(`credential-file:models.<papel>`), sem ler nem mostrar o conteúdo, e que o modelo de cada papel é aceito
+(`worker-profile:<papel>`, sem chamada de rede).
+
+A sessão usa a definição de `opencode-go` do catálogo do Pi, sem patch: o endereço
+`https://opencode.ai/inference/go/openai/v1`, os ajustes do modelo (o formato de raciocínio do DeepSeek e `max_tokens`)
+e o cabeçalho `x-opencode-session`, o mesmo em toda a conversa, inclusive numa continuação do Builder e na rodada
+seguinte de um Revisor. O worker lê a chave do arquivo, registra-a como segredo antes de qualquer requisição e a
+guarda só na memória: ela não vai para o guest, para os registros, para as sessões nem para os recibos. A janela de
+1.000.000 de tokens é a da compactação, e os orçamentos `builder-v1` e `reviewer-v1` e o registro de consumo
+(`factory usage`) valem como no `gpt-6-luna`.
+
+**Região da workspace.** O DeepSeek só roda numa workspace da OpenCode cuja configuração de privacidade aceita a
+região `Global`: em Settings › Privacy, um owner ou admin seleciona `Global` em Regions. Sem isso, a API recusa o modelo.
+
+O que a API responde decide o que acontece com o Trabalho:
+
+- **Chave recusada ou sem assinatura** (401, 403): o Trabalho bloqueia com `WORKER_CREDENTIAL_REFUSED` (no Revisor,
+  `REVIEWER_CREDENTIAL_REFUSED`), com a mensagem da API e o próximo passo: `factory login --provider opencode-go`, ou
+  conferir a assinatura Go da workspace.
+- **Cota esgotada** (429): o Go tem limites de 5 horas, semanal e mensal. A fábrica consulta o endpoint de uso
+  (`https://opencode.ai/inference/go/v1/usage`) com a mesma chave e espera até o `resetsAt` mais distante entre os
+  medidores em `rate-limited`; sem essa resposta, espera o intervalo fixo da espera de cota. Como
+  `WORKER_HARNESS_QUOTA_LIMIT` no Claude Code, a espera não gasta Recuperação e vale para todos os papéis da mesma
+  credencial.
+- **Outra recusa permanente** (outro 4xx, como modelo desconhecido ou bloqueado pela região): o Trabalho bloqueia com
+  `WORKER_PROVIDER_REFUSED` (no Revisor, `REVIEWER_PROVIDER_REFUSED`), com a mensagem da API e o próximo passo:
+  conferir o modelo e a configuração de privacidade da workspace.
+- **Falha transitória** (rede, tempo esgotado, 5xx): segue a regra de toda falha transitória do modelo.
 
 ## Fontes de Tickets
 
