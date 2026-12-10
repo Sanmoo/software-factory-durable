@@ -150,7 +150,12 @@ test(
         'WORKER_CREDENTIAL_REFUSED',
         'OpenCode Go subscription required.',
       ],
-      [400, '{"type":"error","error":{"type":"ModelError","message":"Model blocked by the privacy settings"}}', 'WORKER_PROVIDER_REFUSED', 'Model blocked by the privacy settings'],
+      [
+        400,
+        '{"type":"error","error":{"type":"ModelError","message":"Model blocked by the privacy settings"}}',
+        'WORKER_PROVIDER_REFUSED',
+        'Model blocked by the privacy settings',
+      ],
       [503, 'upstream unavailable', 'WORKER_PROVIDER_UNAVAILABLE', null],
     ];
     for (const [status, body, code, message] of cases) {

@@ -245,5 +245,9 @@ test("a reviewer whose provider refused its key or its request for good stops th
   assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);
   const stopped = { held: { code: 'REVIEWER_PROVIDER_REFUSED' }, end: { outcome: 'failure', code: 'REVIEWER_PROVIDER_REFUSED', cessation: 'confirmed' } };
   assert.equal(decided(facts({}, stopped)), 'accept');
-  assert.equal(roundStopOf(refusedRound('WORKER_PROVIDER_UNAVAILABLE'), false, () => null), null, 'a transient failure keeps its retries');
+  assert.equal(
+    roundStopOf(refusedRound('WORKER_PROVIDER_UNAVAILABLE'), false, () => null),
+    null,
+    'a transient failure keeps its retries',
+  );
 });

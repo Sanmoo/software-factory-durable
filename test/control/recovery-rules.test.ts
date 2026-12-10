@@ -936,10 +936,7 @@ test("a returned failure blocked for repeating, or in a publication, is the deve
 test('a reviewer credential refused without a named role points at the reviewer entries of the configuration', () => {
   const { scope, nextStep } = reviewerCredentialImpediment('w-1', [], '2026-12-04T10:00:00.000Z');
   assert.equal(scope, 'work');
-  assert.match(
-    nextStep,
-    /^The Harness refused the credential of a reviewer \(the `credentialFile` of its entry in `models`\) \(REVIEWER_CREDENTIAL_REFUSED\)/,
-  );
+  assert.match(nextStep, /^The Harness refused the credential of a reviewer \(the `credentialFile` of its entry in `models`\) \(REVIEWER_CREDENTIAL_REFUSED\)/);
 });
 
 test('without a reset from the Harness the quota waits the fixed interval, whatever the instant it was met', () => {

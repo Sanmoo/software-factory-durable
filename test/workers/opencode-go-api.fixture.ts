@@ -50,7 +50,10 @@ export function opencodeGoApi(t: TestContext, steps: Step[], usage?: object) {
     const chunks = [
       { index: 0, delta, finish_reason: null },
       { index: 0, delta: {}, finish_reason: 'text' in step ? 'stop' : 'tool_calls' },
-    ].map(choice => 'data: ' + JSON.stringify({ id: `r-${requests.length}`, object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4.1-flash', choices: [choice] }));
+    ].map(
+      choice =>
+        'data: ' + JSON.stringify({ id: `r-${requests.length}`, object: 'chat.completion.chunk', created: 1, model: 'deepseek-v4.1-flash', choices: [choice] }),
+    );
     return new Response(chunks.join('\n\n') + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
   });
   return { requests, usageRequests };
