@@ -93,3 +93,30 @@ test('doctor warns, without changing its exit code, for each repository whose ba
     },
   ]);
 });
+
+test('doctor checks that the opencode-go credential file exists and is private, without reading or showing it', async () => {
+  const entry = 'provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high';
+  const onGo = configuration.replace('provider: example, model: builder-model', entry).replace('provider: example, model: spec-model', entry);
+  const key = 'oc_' + 'sk_' + 'SYNTHETIC-doctor-key';
+  const withFile = (mode: number) => async (root: string) => {
+    await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+    await writeFile(join(root, 'credentials', 'opencode-go.json'), JSON.stringify({ type: 'api-key', value: key, createdAt: new Date().toISOString() }), {
+      mode,
+    });
+  };
+  const status = (report: { checks: { id: string; status: string }[] }) =>
+    report.checks.filter(check => /^credential-file:models\./.test(check.id)).map(check => [check.id, check.status]);
+  const private_ = await diagnose(onGo, withFile(0o600));
+  assert.equal(private_.report.configuration.valid, true, JSON.stringify(private_.report.configuration));
+  assert.deepEqual(status(private_.report), [
+    ['credential-file:models.builder', 'ok'],
+    ['credential-file:models.spec', 'ok'],
+  ]);
+  assert.doesNotMatch(private_.stdout + private_.stderr, /SYNTHETIC-doctor-key/);
+  const open = await diagnose(onGo, withFile(0o644));
+  assert.deepEqual(status(open.report), [
+    ['credential-file:models.builder', 'blocked'],
+    ['credential-file:models.spec', 'blocked'],
+  ]);
+  assert.doesNotMatch(open.stdout + open.stderr, /SYNTHETIC-doctor-key/);
+});

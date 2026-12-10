@@ -14,7 +14,7 @@ import { commandPayload, confirmationExitCode, exitCode, isMutable, parseCommand
 const usage =
   'factory <setup|doctor|cleanup-images [<image name>] [--yes]|definition validate <factory.yaml>|run|web|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy recreate-artifact-seed] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
   triageUsage +
-  '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login [--harness claude-code] --root <canonical-absolute-installation> [--api-key (claude-code only)]';
+  '|upgrade <check|apply|status|resume|rollback> [--migrate <id>]> [--root <installation>] [--json] [--request-id <id>] [doctor --authenticated] [setup --service [--service-directory <absolute dir>]] [history|logs: --execution <id> --role <builder|standards|spec> --limit <n>; history: --cursor <n>]; factory login [--harness claude-code|--provider opencode-go] --root <canonical-absolute-installation> [--api-key (claude-code only)]';
 const upgradeUsage =
   'factory upgrade <check|apply|status|resume|rollback> [--root <installation>] [--migrate <migration id>[,<next id>...]] — run with the NEW release: ' +
   'node <root>/releases/<id>/dist/src/entrypoints/cli.js upgrade ... (the host `node`, in the range the new release declares)';
@@ -126,15 +126,20 @@ function loginRoot(args: string[], installation: string | undefined): string | u
   return undefined;
 }
 
-/** `login --root <root>` is the Pi login; `login --harness claude-code --root <root> [--api-key]`, the Claude Code one. */
+/**
+ * `login --root <root>` is the Pi login; `login --harness claude-code --root <root> [--api-key]`, the Claude Code one;
+ * `login --provider opencode-go --root <root>`, the API key of opencode-go.
+ */
 async function login(args: string[], installation: string | undefined): Promise<number> {
   const claudeCode = args[1] === '--harness' && args[2] === 'claude-code';
+  const opencodeGo = args[1] === '--provider' && args[2] === 'opencode-go';
   const apiKey = claudeCode && args.at(-1) === '--api-key';
   // What remains is `<word> --root <root>`, the Pi login's own shape.
-  const rootArguments = claudeCode ? args.slice(2, apiKey ? -1 : undefined) : args;
+  const rootArguments = claudeCode || opencodeGo ? args.slice(2, apiKey ? -1 : undefined) : args;
   const root = loginRoot(rootArguments, installation);
   if (root === undefined) return 2;
-  const { claudeCodeLogin, firstHumanLogin } = await import('./setup.js');
+  const { claudeCodeLogin, firstHumanLogin, opencodeGoLogin } = await import('./setup.js');
+  if (opencodeGo) return opencodeGoLogin(root);
   return claudeCode ? claudeCodeLogin(root, apiKey ? 'api-key' : 'subscription-token') : firstHumanLogin(root);
 }
 

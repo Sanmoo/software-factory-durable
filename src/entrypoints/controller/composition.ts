@@ -429,6 +429,8 @@ type ProfileSummary =
       modelId: string;
       api: string;
       thinkingLevel: WorkerThinkingLevel;
+      /** The API key's file of a role on opencode-go; the OAuth login names none. */
+      credentialFile?: string;
       systemPromptSha256: string;
     }
   | {
