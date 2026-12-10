@@ -258,8 +258,8 @@ type ExecutionState = {
   /** Whether the Workers refused the preserved session: the activation then opens a new session with the plan's fallback (ADR 0016). */
   sessionRefused: boolean;
   /**
-   * Ticket 13: the first review round of the working activation. Round numbers continue the earlier Executions of this Work (their
-   * /artifacts/review/r<N> directories are preserved; without a persistent disk they are not sent back to a new boot, decision 3D, and the
+   * The first review round of the working activation. Round numbers continue the earlier Executions of this Work (their
+   * /artifacts/review/r<N> directories are preserved; without a persistent disk they are not sent back to a new boot, and the
    * numbering still never reuses a round), then the rounds before a planned swap.
    */
   firstRound: number;
@@ -475,9 +475,9 @@ async function startBoot(state: ExecutionState, ports: PhasePorts): Promise<Phas
   state.boot = started.boot;
   state.artifacts = started.artifacts;
   ports.watchEnvironment();
-  // v2 ticket 09 (V2-12): the boot's own clock starts with it.
+  // The boot's own clock starts with it.
   bootClock.arm();
-  // v2 ticket 06: a boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
+  // A boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
   const bootPack = started.seeds?.find(seed => seed.name.startsWith('factory/skill-pack/'));
   if (!state.pack && bootPack) state.pack = bootPack;
   const booted = await recordPhase(session, work.work_id, execution.executionId, 'prepared', 'booted', 'execution-booted', current => {
@@ -515,7 +515,7 @@ const noticedOrigin = (continuity: StartContinuity, base: string) =>
       : {};
 /**
  * The notice the first activation in this boot starts with, when the boot differs from the last one a Builder session of this Work saw
- * (v2 ticket 08, V2-11, decision 3D); tickets 09 (planned swap) and 13 (substitute) ask the same question.
+ * (a planned swap and a substitute ask the same question).
  */
 function bootNoticeOf(state: ExecutionState, { work, execution }: PhasePorts): BootNotice | null {
   const { checkout, clone, continuity } = state.prepared!;
@@ -581,7 +581,7 @@ async function revalidateActivation(state: ExecutionState, ports: PhasePorts): P
   const plan = await planActivation(state, ports, noticed);
   if (plan.kind === 'refused') return { kind: 'refused', reasons: plan.reasons };
   if (plan.kind === 'insufficient') return { kind: 'blocked', reasons: plan.reasons };
-  // Ticket 25: cancelled (or delivered) meanwhile: refused BEFORE any credential is issued (the commit below re-checks it anyway).
+  // Cancelled (or delivered) meanwhile: refused BEFORE any credential is issued (the commit below re-checks it anyway).
   if (ports.interrupted() || (await readWork(ports.session, work.work_id))?.result !== 'open') return { kind: 'refused', reasons: ['WORK_NOT_OPEN'] };
   state.revalidated = { attemptId, plan, noticed };
   return { kind: 'revalidated' };
@@ -639,7 +639,7 @@ function activationLifecycle({ session, access, ownerStop, work, execution, conf
     work_id: work.work_id,
     executionId: execution.executionId,
     stopping: ownerStop.signal,
-    // Ticket 14: the purpose is Control's, fixed by the activity (publication activations only); never chosen by the model.
+    // The purpose is Control's, fixed by the activity (publication activations only); never chosen by the model.
     context: {
       workId: work.work_id,
       executionId: execution.executionId,
@@ -699,7 +699,7 @@ async function blockDivergent(ports: PhasePorts, { code, current, confirmed }: E
   await blockBeforeStart(ports.session, ports.work.work_id, ports.execution.executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', nextStep);
   ports.observe(ports.work.work_id, 'recovery-context-insufficient', [code]);
 }
-/** Spec §5.5/§6.1: insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context. */
+/** Insufficient recovery context blocks explicitly (before any credential), never a `continue`/recovery without context. */
 const endBlocked: PhaseEnding = async (_state, ports, event) => {
   if (event.kind === 'blocked' && 'origin' in event)
     return event.origin.cause === 'base-absent' ? blockOverAbsentBase(ports, event.origin) : blockDivergent(ports, event.origin);
@@ -714,7 +714,7 @@ const endBlocked: PhaseEnding = async (_state, ports, event) => {
 };
 /** Withdrawn while issuing or before activation: the Builder is never activated with that grant; the own boot is stopped and held. */
 const endWithdrawn: PhaseEnding = async (state, ports) => {
-  // Ticket 25: a cancellation before activation is a proven non-start; the Slot is released once the own boot cessation is confirmed.
+  // A cancellation before activation is a proven non-start; the Slot is released once the own boot cessation is confirmed.
   if (ports.interrupted() && state.interruption === 'cancelled') return refuseActivation(ports, ['WORK_CANCELLED']);
   await ports.bootClock.stop('credentials withdrawn before activation');
   await ports.hold(
@@ -788,7 +788,7 @@ async function confirmStartReceipt(state: ExecutionState, ports: PhasePorts): Pr
   return working(state, ports);
 }
 /**
- * v2 ticket 09 (V2-10, V2-13): the Builder activation that does the work, once per boot of this Execution, followed by the boot clock. On a
+ * The Builder activation that does the work, once per boot of this Execution, followed by the boot clock. On a
  * sandbox that declares a boot duration it may end `boot-swap` (it yielded at a call boundary): the swap then continues the SAME session in
  * a new boot and the machine goes round. Everywhere else it runs exactly once.
  */
@@ -839,7 +839,7 @@ async function settleReviewerStop(state: ExecutionState, ports: PhasePorts) {
 }
 /**
  * The completion of the working Builder: a yielded boot asks for a planned swap; a verified commit is published in this boot first;
- * anything else ends the Execution.
+ * anything else records the end of the work next.
  */
 async function awaitCompletion(state: ExecutionState, ports: PhasePorts): Promise<PhaseEvent> {
   // Renewal happens only while waiting for THIS activity; it never restarts, replays or recovers the Builder.
@@ -858,15 +858,15 @@ async function awaitCompletion(state: ExecutionState, ports: PhasePorts): Promis
   if (outcome.status === 'failure') ports.stopTimer();
   // The session that returned control: the preservation gate returns a refusal to it, and the end records it as the gate left it.
   state.returned = { session: outcome.status === 'failure' ? null : (outcome.session ?? null) };
-  if (outcome.status !== 'success' || !ports.adapter.reviews?.rounds) return endExecution(state, ports);
+  if (outcome.status !== 'success' || !ports.adapter.reviews?.rounds) return { kind: 'returned' };
   await verifyRounds(state, ports);
-  // v2 ticket 06 (Operator decision 1A): the verified commit exists only in this boot's guest; it is published NOW, by a
+  // The verified commit exists only in this boot's guest; it is published NOW, by a
   // publish-only Builder activation of this same Execution and boot, under the MVP publication rules.
-  return ports.execution.request.publishInBoot ? { kind: 'publishing' } : endExecution(state, ports);
+  return ports.execution.request.publishInBoot ? { kind: 'publishing' } : { kind: 'returned' };
 }
 /**
- * Ticket 13: Control's presence/correlation verification of opinions, treatments, gates and waivers, committed BEFORE the end.
- * It does not gate completion (a `completed` Execution may be `not-verified`); GitHub readiness (tickets 14/15) must consume it.
+ * Control's presence/correlation verification of opinions, treatments, gates and waivers, committed BEFORE the end.
+ * It does not gate completion (a `completed` Execution may be `not-verified`); GitHub readiness must consume it.
  * Preserved-source authorizations are confirmed by the Host first (confined no-follow read); unverified ones never count.
  */
 async function verifyRounds(state: ExecutionState, ports: PhasePorts) {
@@ -918,10 +918,10 @@ async function endExecution(state: ExecutionState, ports: PhasePorts): Promise<P
   if (!(state.unpublished || state.channelLost)) await state.lifecycle!.withdraw('ended', { notifyWorker: false });
   return { kind: 'ended' };
 }
-/** v2 ticket 07 (V2-05): before the boot ends for a wait, the workspace must be on `origin`; a `lost` gate ends the boot as a loss. */
+/** Before the boot ends for a wait, the workspace must be on `origin`; a `lost` gate ends the boot as a loss. */
 async function gateAccepted(state: ExecutionState, ports: PhasePorts, occasion: 'question' | 'ci-wait') {
   const gated = await ports.gateBeforeReturn(ports.substitute ? 'substitute-end' : occasion, state.returned);
-  // Decision 7: the unpublished work is lost (a Question stays recorded and pending, and the substitute waits for the answer).
+  // The unpublished work is lost (a Question stays recorded and pending, and the substitute waits for the answer).
   if (gated === 'lost') await ports.endAsLoss(gateRefusedCode);
   return gated === 'accepted';
 }
@@ -980,7 +980,7 @@ async function recordCompletedQuestion(ports: PhasePorts, request: WorkerQuestio
 /** A Builder that completed or failed: its end recorded once the gate accepted a completion and the Factory checked a failed boot. */
 async function endWithCompletion(state: ExecutionState, ports: PhasePorts, completed: Exclude<WorkerCompletion, { status: 'question' | 'boot-swap' }>) {
   const { session, work, execution } = ports;
-  // v2 ticket 07 (V2-05): a completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
+  // A completed Execution returns control to the waits on GitHub (CI, readiness) and its boot ends: gate first.
   if (completed.status === 'success' && !(await gateAccepted(state, ports, 'ci-wait'))) return false;
   const failureCode = completed.status === 'success' ? null : await failureCodeOf(state, ports, completed);
   if (!(await checkFailedActivation(state, ports, failureCode))) return false;
@@ -1002,7 +1002,7 @@ async function endWithCompletion(state: ExecutionState, ports: PhasePorts, compl
   }
   return true;
 }
-/** v2 ticket 11: a failure caused by a tool channel that could not be recovered ends under that name (transient, Operator decision 6). */
+/** A failure caused by a tool channel that could not be recovered ends under that name (transient). */
 async function failureCodeOf(state: ExecutionState, ports: PhasePorts, completed: Extract<WorkerCompletion, { status: 'failure' }>) {
   const reported = await ports.channelReport();
   const failureCode = failureCodeAfter(completed.code, reported);
@@ -1035,7 +1035,7 @@ async function checkFailedSubstitute(state: ExecutionState, ports: PhasePorts, c
   await ports.questionUncertain();
   return false;
 }
-/** v2 ticket 09: the planned swap of the boot continues the same session in a new boot; `settled` when the swap ended the Execution. */
+/** The planned swap of the boot continues the same session in a new boot; `settled` when the swap ended the Execution. */
 async function swapBoot(state: ExecutionState, ports: PhasePorts): Promise<PhaseEvent> {
   const swapped = await ports.bootClock.swap(state.yielded!, ports.swapEffects);
   if (swapped.kind === 'return') return { kind: 'settled' };
@@ -1048,7 +1048,7 @@ async function swapBoot(state: ExecutionState, ports: PhasePorts): Promise<Phase
 const stopBoot: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
   const lossStop = Boolean(state.unpublished || state.channelLost);
-  // Ticket 47: the budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
+  // The budget end stops through the same clean stop as every end (guest shutdown, root read-only, then the VMM).
   const stop = await ports.bootClock.stop(ports.stopReasonOf('builder execution ended'));
   if (lossStop) await state.lifecycle!.withdraw('ended', { notifyWorker: false });
   await noteBootEnd(state, ports, stop);
@@ -1069,18 +1069,18 @@ async function noteBootEnd(state: ExecutionState, ports: PhasePorts, stop: Await
         { reason: channelLossReason(state.channelLost, ports.workspaceNote()), terminatedAt: null },
       )
       .catch(() => {});
-  // v2 ticket 09 (V2-14): every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;
+  // Every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;
   // a boot ended with its channel unrecoverable, or with unpublished work, is a loss like any other.
   if (state.channelLost) {
     if (stop?.cessationConfirmed) await ports.bootClock.noteEnd('loss');
   } else await ports.settleUnpublished(stop);
 }
-/** Ticket 48: after a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery. */
+/** After a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery. */
 async function budgetEndOf(state: ExecutionState, ports: PhasePorts, stop: Awaited<ReturnType<PhasePorts['bootClock']['stop']>>) {
   if (state.endCode !== budgetExhaustedCode || !stop?.cessationConfirmed || !state.environment || state.unpublished) return undefined;
   return {
-    // v2 ticket 06 (decision 2a): the boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
-    // (A budget end that left unpublished work is a loss: V2-10, one operational recovery and a substitute session.)
+    // The boot left nothing on the host; progress is the Work branch tip on `origin` having advanced.
+    // (A budget end that left unpublished work is a loss: one operational recovery and a substitute session.)
     atEnd: null,
     origin: await ports.readBranch().then(read => (read.kind === 'observed' ? read.branch : { state: 'unknown' as const, code: read.code })),
   };
@@ -1115,7 +1115,7 @@ async function activitySettled(state: ExecutionState) {
   await state.reviewTask?.catch(() => {});
 }
 /**
- * Ticket 25 (spec §5.4/§12.3): the prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
+ * The prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
  * the activity signal). A request already sent may conclude; nothing is rolled back. The end is recorded, the own boot stopped and the
  * Slot released ONLY after confirmed cessation; otherwise it stays held and the next boot reconciles it.
  */
@@ -1140,7 +1140,7 @@ const endCancelled: PhaseEnding = async (state, ports) => {
   ]);
 };
 /**
- * Ticket 17: the own PR was merged while this activity ran. Delivery is already recorded; the agent takes no new action: its
+ * The own PR was merged while this activity ran. Delivery is already recorded; the agent takes no new action: its
  * credentials are withdrawn/revoked, its own boot stopped and the Slot released only after confirmed cessation (cleanup waits for it).
  */
 const endDelivered: PhaseEnding = async (state, ports) => {
@@ -1152,10 +1152,10 @@ const endDelivered: PhaseEnding = async (state, ports) => {
   ports.observe(work.work_id, stop?.cessationConfirmed ? 'delivered-slot-released' : 'delivered-cessation-unconfirmed', ['WORK_DELIVERED']);
 };
 /**
- * v2 ticket 10 (V2-15): the environment is gone. The interruption already aborted every worker of this Execution (no model request
+ * The environment is gone. The interruption already aborted every worker of this Execution (no model request
  * and no tool call follows; the sandbox denies them on its side too). The observed reason and the end are recorded, the own boot is
  * settled through the sandbox's Stop (it confirms from the service and collects nothing: there is nothing left) and the Slot is
- * released after that confirmation. V2-10: a loss; the substitute returns through the queue as an operational recovery.
+ * released after that confirmation. It is a loss: the substitute returns through the queue as an operational recovery.
  */
 const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
@@ -1163,7 +1163,7 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   await activitySettled(state);
   await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
   if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, execution.executionId, state.boot, observed).catch(() => {});
-  // v2 ticket 09 (V2-13, V2-14): a swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
+  // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
   await ports.bootClock.noteEnd('loss');
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'failure', environmentEndedCode, null, ports.elapsed()).catch(() => ({
     kind: 'stale' as const,
@@ -1185,7 +1185,7 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   );
 };
 /**
- * v2 ticket 12 (V2-17): without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
+ * Without a persistent disk the death is a LOSS, recorded on the Work before the Slot is released (so before
  * any substitute can start): what Control itself reads on `origin` now (the Work branch tip and whether the terminate hook left a
  * marker ref), never the guest's word. The old session stays where it was recorded, as evidence; nothing continues it.
  */
@@ -1199,7 +1199,7 @@ async function environmentLoss(
   await releaseAfterStop(ports, stop);
 }
 /**
- * Timeout (spec §4.4/§5.7): recorded before the interruption; credentials withdrawn, own boot stopped, Slot only after cessation.
+ * Timeout: recorded before the interruption; credentials withdrawn, own boot stopped, Slot only after cessation.
  * Blocked by EXECUTION_TIMEOUT for intervention: no retry, no new clock for it.
  */
 const endByTimeout: PhaseEnding = async (state, ports) => {
@@ -1222,7 +1222,7 @@ async function ownerStopped(state: ExecutionState, ports: PhasePorts, administra
   if (!state.unpublished) await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
 }
 /**
- * Ticket 26 (spec §11.4): administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
+ * Administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
  * end was persisted; it then continues in a new Execution without a recovery charge. Otherwise it stays an interruption.
  */
 const stopAdministratively: PhaseEnding = async (state, ports) => {
@@ -1304,8 +1304,8 @@ const observeEnd = (ports: PhasePorts, event: PhaseEvent, otherwise: string | nu
   if (observed) ports.observe(ports.work.work_id, observed.outcome, observed.reasons);
   else if (otherwise) ports.observe(ports.work.work_id, otherwise);
 };
-/** The actions of the phase machine and their handlers. */
-const phaseHandlers: Partial<Record<PhaseAction, PhaseHandler>> = {
+/** The other actions of the phase machine and their handlers: with the endings, every action has exactly one, checked by the compiler. */
+const phaseHandlers: Record<Exclude<PhaseAction, EndingAction>, PhaseHandler> = {
   'start-boot': startBoot,
   'revalidate-activation': revalidateActivation,
   'issue-credential': issueCredential,
@@ -1319,7 +1319,7 @@ const phaseHandlers: Partial<Record<PhaseAction, PhaseHandler>> = {
   'end-execution': endExecution,
 };
 /** The terminal actions of the phase machine: each ends the Execution. */
-const phaseEndings: Partial<Record<PhaseAction, PhaseEnding>> = {
+const phaseEndings = {
   'end-stale': async (_state, ports, event) => observeEnd(ports, event, 'stale'),
   'end-refused': endRefused,
   'end-blocked': endBlocked,
@@ -1337,7 +1337,9 @@ const phaseEndings: Partial<Record<PhaseAction, PhaseEnding>> = {
   'end-environment-ended': endEnvironmentEnded,
   'end-by-timeout': endByTimeout,
   hold: holdFailure,
-};
+} satisfies Partial<Record<PhaseAction, PhaseEnding>>;
+type EndingAction = keyof typeof phaseEndings;
+const endsExecution = (action: PhaseAction): action is EndingAction => action in phaseEndings;
 
 /** The conductor's effects over the dispatcher's dependencies, and how it opens each Execution. */
 function conductorOf(deps: ConductorDependencies) {
@@ -1390,8 +1392,7 @@ function conductorOf(deps: ConductorDependencies) {
     ports,
     readWorks: () => deps.readWorks(),
     clock,
-    stopping: ownerStop,
-    checkStop: ownerStop.check,
+    ownerStop,
     observe,
   });
   /**
@@ -2227,7 +2228,7 @@ function conductorOf(deps: ConductorDependencies) {
       state.prepared = { checkout, clone, continuity, move, originAtStart };
       return { kind: 'prepared' };
     };
-    // ask_user: the ACK is sent only after the durable commit of Question + impediment + publication intent (spec §5.5).
+    // ask_user: the ACK is sent only after the durable commit of Question + impediment + publication intent.
     // A question can only follow the start: wait until THIS process committed "Confirmar início" (message order is not commit order).
     let startCommitted!: (confirmed: boolean) => void;
     const startConfirmed = new Promise<boolean>(resolve => {
@@ -2296,7 +2297,7 @@ function conductorOf(deps: ConductorDependencies) {
     let policies: ReturnType<typeof policiesOf> | undefined;
     const builderPolicies = () => (policies ??= policiesOf());
     // Publish-only (review HIGH 1): no handoff for a publication activation; its Builder can never open a review round.
-    // Ticket 22: a repair that updates the branch onto the current base is reviewed against THAT base tip (never the stale prepared base).
+    // A repair that updates the branch onto the current base is reviewed against THAT base tip (never the stale prepared base).
     const preserve = preservedTip(execution.request);
     const handoffPolicy = (first: number, findings: typeof delivered) =>
       ports.reviews && !execution.request.publication
@@ -2525,14 +2526,11 @@ function conductorOf(deps: ConductorDependencies) {
     const step = async (event: PhaseEvent): Promise<PhaseEvent | null> => {
       const next = advance(state.phase, event);
       state.phase = next.phase;
-      const ending = phaseEndings[next.action];
-      if (ending) {
-        await ending(state, phasePorts, event);
+      if (endsExecution(next.action)) {
+        await phaseEndings[next.action](state, phasePorts, event);
         return null;
       }
-      const handler = phaseHandlers[next.action];
-      if (!handler) throw new Error('PHASE_ACTION_NOT_HANDLED');
-      return handler(state, phasePorts);
+      return phaseHandlers[next.action](state, phasePorts);
     };
     /** Releases what THIS process holds for the Execution once it ended. */
     const close = () => {

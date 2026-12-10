@@ -73,6 +73,13 @@ test('a completed Execution publishes in its boot, then ends by stopping the boo
   assert.deepEqual(advance('completed', { kind: 'ended' }), { transition: 'stop', phase: 'stop', action: 'stop-boot' });
 });
 
+test('a Builder that returned control without a publication in its boot records the end of its work, then stops the boot', () => {
+  assert.deepEqual(advance('completed', { kind: 'returned' }), { transition: 'end-work', phase: 'completed', action: 'end-execution' });
+  assert.deepEqual(advance('completed', { kind: 'ended' }), { transition: 'stop', phase: 'stop', action: 'stop-boot' });
+  assert.throws(() => advance('publish', { kind: 'returned' }), refused);
+  assert.throws(() => advance('review', { kind: 'returned' }), refused);
+});
+
 test('an owner stop during a boot swap is an administrative stop that keeps the swap phase', () => {
   assert.deepEqual(advance('swap', { kind: 'owner-stop', activated: true }), {
     transition: 'administrative-stop',
