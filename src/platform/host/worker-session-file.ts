@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { harnessOf, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
+import { builderToolNames, harnessOf, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
 import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 /**
@@ -108,8 +108,9 @@ export function sessionRefOf(root: string, sessionsDirectory: string, file: stri
 }
 
 /**
- * The Builder tool set a launch policy must produce (the same rule `worker-session` applies). The owner DERIVES it from the launch, so a
- * session profile never depends on the worker's own claim.
+ * The Builder tool set a launch policy must produce: the very rule the worker applies (`builderToolNames` of `contracts`), `read_ticket`
+ * included when the launch serves the Ticket. The owner DERIVES it from the launch, so a session profile never depends on the worker's own
+ * claim.
  */
 export function launchToolNames(launch: {
   context: { role: string };
@@ -117,15 +118,15 @@ export function launchToolNames(launch: {
   copyOutput?: boolean | undefined;
   editSourceMaxBytes?: number | undefined;
   handoff: boolean;
+  ticket?: unknown;
 }): string[] {
-  return [
-    'write',
-    'bash',
-    'ask_user',
-    ...(launch.copyOutput === true || launch.skillPack !== undefined ? ['read'] : []),
-    ...(launch.editSourceMaxBytes !== undefined ? ['edit'] : []),
-    ...(launch.handoff ? ['handoff'] : []),
-  ].sort();
+  return builderToolNames({
+    skillPack: launch.skillPack,
+    copyOutput: launch.copyOutput,
+    editSourceMaxBytes: launch.editSourceMaxBytes,
+    handoff: launch.handoff,
+    ticket: launch.ticket !== undefined,
+  });
 }
 
 /** Owner side: the session file the Builder worker named under `sessionsDirectory` was never written (the SDK writes it at the first
@@ -152,6 +153,7 @@ export async function observePreservedSession(
     copyOutput?: boolean | undefined;
     editSourceMaxBytes?: number | undefined;
     handoff?: unknown;
+    ticket?: unknown;
   },
 ): Promise<HostSessionRef | undefined> {
   if (

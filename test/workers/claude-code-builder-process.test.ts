@@ -511,13 +511,16 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
   );
 
   test(
-    'on the boot swap directive the Builder stops at a tool boundary with its session preserved, and the next worker resumes it',
+    'on the boot swap directive a Builder served the Ticket stops at a tool boundary with its session preserved, the owner observes it and the next worker resumes it',
     { timeout: remainingMs() },
     async t => {
       const installed = await installation(t);
       const first = await installed.worker('boot-a', 'aaaa');
       let delivered = false;
+      // The Records capture of the Ticket the Host serves with `read_ticket` (read only when the session calls the tool).
+      const ticket = { reference: { workId: context.workId, id: '00000000-0000-4000-8000-000000000789' }, bytes: 10 };
       const run = await launch(t, [{ toolUses: [{ name: 'mcp__factory__bash', input: { command: 'echo first' } }, late] }], {
+        bootstrap: { ticket },
         directory: first.profile,
         // The swap arrives while the first call runs in the guest.
         async onBash(child) {
@@ -535,12 +538,15 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       assert.deepEqual(run.disk.calls, ['bash echo first']);
       assert.equal(run.api.messages().length, 1);
 
-      const ref = await observePreservedSession(installed.root, first.sessions, result.sessionFile, result.sessionTools, launched);
-      assert.ok(ref);
+      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'read_ticket', 'write']);
+      // #789: the owner withheld the session of every Builder served the Ticket, so the planned swap had no session to continue.
+      const ref = await observePreservedSession(installed.root, first.sessions, result.sessionFile, result.sessionTools, { ...launched, ticket });
+      assert.ok(ref, 'the owner observes the preserved session');
+      assert.deepEqual(ref.profile.tools, result.sessionTools);
       const second = await installed.worker('boot-b', 'bbbb');
       const copied = await copyPreservedSession(installed.root, second.sessions, ref, ref.format);
       const notice = 'FACTORY NOTICE: the environment was replaced; continue.';
-      const resumed = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: notice, continuedSession: copied } });
+      const resumed = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: notice, continuedSession: copied, ticket } });
       assert.equal(resultOf(resumed).status, 'completed');
       const [request] = resumed.api.messages();
       assert.match(JSON.stringify(request!.messages), /bash-ran.*NOT EXECUTED: the Factory is replacing this environment.*FACTORY NOTICE/);

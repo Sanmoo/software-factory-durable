@@ -8,6 +8,7 @@ import type { ToolContext } from '../../src/sandbox/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkerSession } from './pi-session.fixture.js';
+import type { TicketCapture } from '../../src/workers/read-ticket.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { offlineProvider } from './offline-session.fixture.js';
 
@@ -74,6 +75,7 @@ export async function runSession(
   toolContext: ToolContext,
   prompt: string,
   continuedSession?: Awaited<ReturnType<typeof copyPreservedSession>>,
+  served: { ticket?: TicketCapture } = {},
 ) {
   const executed: string[] = [];
   const f = await nativeOwner(toolContext, {
@@ -104,6 +106,7 @@ export async function runSession(
     signal: f.authority.signal,
     skillPack: 'factory-skills-v4',
     ...(continuedSession ? { continuedSession } : {}),
+    ...served,
   });
   return { executed, requests, result };
 }

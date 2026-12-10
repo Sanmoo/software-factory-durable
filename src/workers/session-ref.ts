@@ -20,33 +20,8 @@ export type WorkerSessionRef = { ref: string; sessionId: string; sha256: string;
 export type SessionObservation =
   { state: 'compatible'; session: WorkerSessionRef } | { state: 'lost' | 'altered' | 'incompatible' | 'unavailable'; code: string; differences: string[] };
 
-/**
- * The exact tool set of a Factory Builder session for its Host policies (the same rule `worker-session` applies): write and bash; read with
- * copied outputs or its pack; edit with an edit bound; ask_user (questions); handoff with the review policy; read_ticket when the Host serves
- * the Ticket. Sorted.
- */
-export function builderToolNames(policies: {
-  skillPack?: string | undefined;
-  copyOutput?: boolean | undefined;
-  editSourceMaxBytes?: number | undefined;
-  handoff: boolean;
-  /** The Host serves the whole Ticket (`read_ticket`). */
-  ticket?: boolean | undefined;
-}): string[] {
-  return [
-    'write',
-    'bash',
-    'ask_user',
-    ...(policies.copyOutput === true || policies.skillPack !== undefined ? ['read'] : []),
-    ...(editOffered('builder', policies.editSourceMaxBytes) ? ['edit'] : []),
-    ...(policies.handoff ? ['handoff'] : []),
-    ...(policies.ticket ? ['read_ticket'] : []),
-  ].sort();
-}
-/** A session is offered the native Edit only as a Builder with a Host edit source bound; a reviewer never is, whatever the bound. */
-export function editOffered(role: string, editSourceMaxBytes: number | undefined): boolean {
-  return role === 'builder' && editSourceMaxBytes !== undefined;
-}
+/** The Builder tool set and the native Edit offer are one rule of `contracts`, shared with the Host's observation of a preserved session. */
+export { builderToolNames, editOffered } from '../contracts/index.js';
 /** Fields of a recorded session profile that differ from the planned one (empty = compatible). */
 export function compareSessionProfile(recorded: SessionProfile, planned: SessionProfile): string[] {
   const differences: string[] = [];

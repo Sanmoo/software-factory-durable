@@ -108,6 +108,22 @@ test('finding 5: the Host tool set derived from the launch policy is exactly the
   for (const policy of policies) {
     assert.deepEqual(launchToolNames({ context: { role: 'builder' }, ...policy }), builderToolNames(policy), JSON.stringify(policy));
   }
+  // #789: a launch that serves the Ticket (its Records capture) gives the session `read_ticket`, and the Host derives it too.
+  const ticket = { reference: { workId: 'w', id: '00000000-0000-4000-8000-000000000789' }, bytes: 10 };
+  for (const policy of policies)
+    assert.deepEqual(
+      launchToolNames({ context: { role: 'builder' }, ...policy, ticket }),
+      builderToolNames({ ...policy, ticket: true }),
+      `${JSON.stringify(policy)} with the Ticket`,
+    );
+  assert.deepEqual(launchToolNames({ context: { role: 'builder' }, handoff: true, skillPack: 'factory-skills-v4', ticket }), [
+    'ask_user',
+    'bash',
+    'handoff',
+    'read',
+    'read_ticket',
+    'write',
+  ]);
   assert.deepEqual(launchToolNames({ context: { role: 'builder' }, handoff: false, copyOutput: true, editSourceMaxBytes: 0, skillPack: 'factory-skills-v4' }), [
     'ask_user',
     'bash',
