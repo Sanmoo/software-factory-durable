@@ -747,6 +747,17 @@ test('without the preserved session nothing is noticed and nothing continues: th
     'release',
     'observe boot-swap-failed BOOT_SWAP_SESSION_NOT_PRESERVED',
   ]);
+  // #789: why the owner did not observe the session the work yielded is in the end of the swap, not only that it was not preserved.
+  const refused = rotationOver();
+  await refused.rotation.swap({ sessionRefusal: 'SESSION_TOOLS_CONTRADICT_LAUNCH' }, swapOver(refused).fx);
+  assert.deepEqual(refused.log.slice(-6), [
+    'stop timeout',
+    'end swap failed BOOT_SWAP_SESSION_NOT_PRESERVED:SESSION_TOOLS_CONTRADICT_LAUNCH',
+    'end BOOT_SWAP_SESSION_NOT_PRESERVED none',
+    'withdraw',
+    'release',
+    'observe boot-swap-failed BOOT_SWAP_SESSION_NOT_PRESERVED:SESSION_TOOLS_CONTRADICT_LAUNCH',
+  ]);
   // The session the gate left is the one that continues.
   const gated = rotationOver({ holdClock: true });
   await gated.rotation.swap({}, swapOver(gated, { gated: sessionOf('gate-session') }).fx);

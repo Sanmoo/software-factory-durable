@@ -25,7 +25,7 @@ import {
   type SecretChannelFailure,
 } from './worker-secret-ipc.js';
 import { serveQuestionRelay, workerQuestionSchema, type QuestionRelayAck, type WorkerQuestionRequest } from './worker-question-ipc.js';
-import { copyPreservedSession, observePreservedSession, sessionNeverWritten, type HostSessionRef } from './worker-session-file.js';
+import { copyPreservedSession, observePreservedSessionOutcome, sessionNeverWritten, sessionRefusalSchema, type HostSessionRef, type PreservedSessionOutcome } from './worker-session-file.js';
 import {
   agentProfileDirectory,
   bootRef,
@@ -233,6 +233,7 @@ const completedSchema = z.discriminatedUnion('status', [
     status: z.literal('boot-swap'),
     receipt: reference,
     session: z.record(z.string(), z.json()).optional(),
+    sessionRefusal: sessionRefusalSchema.optional(),
     mcpCalls: mcpCallsSchema.optional(),
     overage: overageSchema,
   }),
@@ -484,18 +485,22 @@ function superviseWorker(
         resulted = true; // the exit/secret-channel end that follows must not pre-empt this result while its session is observed
         // The preserved session is observed by this owner after the worker ended (no content leaves; absent if not observable).
         void (async () => {
-          const session =
+          const observed =
             result.status !== 'failure' && own
-              ? await observePreservedSession(root, sessionsDirectory, result.sessionFile, result.sessionTools, request).catch(() => undefined)
+              ? await observePreservedSessionOutcome(root, sessionsDirectory, result.sessionFile, result.sessionTools, request).catch(
+                  (): PreservedSessionOutcome => ({ refused: 'SESSION_OBSERVATION_FAILED' }),
+                )
               : undefined;
+          const session = observed?.session;
           const preserved = { ...(session ? { session } : {}), ...ownCalls(result, own) };
           if (result.status === 'question' && own && request.context.role === 'builder' && result.question.reference.workId === request.context.workId) {
             completeResolve({ status: 'question', receipt: result.receipt, question: result.question, ...preserved });
           } else if (result.status === 'completed' && own)
             completeResolve({ status: 'success', receipt: result.receipt, ...(result.opinion ? { opinion: result.opinion } : {}), ...preserved });
           // v2 ticket 09: only a Builder yields for a boot swap.
+          // #789: without the session, the swap is told the concrete reason the owner did not observe it.
           else if (result.status === 'boot-swap' && own && request.context.role === 'builder')
-            completeResolve({ status: 'boot-swap', receipt: result.receipt, ...preserved });
+            completeResolve({ status: 'boot-swap', receipt: result.receipt, ...preserved, ...(observed?.refused ? { sessionRefusal: observed.refused } : {}) });
           // Ticket 48: a Builder closed by its own budget count (worker Host fact) is told apart from any other interruption. Ticket 57: so is a
           // Builder whose model request failed without a Host abort (an operational recovery, bounded by the Work's recoveries; never retried here).
           else

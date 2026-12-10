@@ -13,7 +13,7 @@ import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } fr
  * be a regular single-link file of this uid, not group/world-writable (the SDK writes it with the process umask; the private directories keep
  * it unreadable to others), within the size bound; a Pi session's first line is its header. Nothing is repaired or followed.
  */
-export { sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
+export { sessionFileLimits, sessionRefSchema, sessionRefusalSchema, type HostSessionRef } from './worker-session-ref.js';
 
 export async function privateDirectory(path: string) {
   const info = await lstat(path);
@@ -136,6 +136,19 @@ export async function sessionNeverWritten(root: string, sessionsDirectory: strin
   return ref !== null && (await readConfinedFile(root, ref)).state === 'lost';
 }
 
+/** The launch a preserved session is observed against: its role, profile and the policies its tool set derives from. */
+type ObservedLaunch = {
+  context: { role: string };
+  profile: { id?: string; providerId: string; modelId: string; harness?: Harness | undefined };
+  skillPack?: string | undefined;
+  copyOutput?: boolean | undefined;
+  editSourceMaxBytes?: number | undefined;
+  handoff?: unknown;
+  ticket?: unknown;
+};
+/** The session the owner observed, or the concrete reason it did not. */
+export type PreservedSessionOutcome = { session: HostSessionRef; refused?: never } | { refused: string; session?: never };
+
 /**
  * Owner side, after a Builder worker ended: the identity of the session it preserved, observed by the owner from its own sessions directory
  * (never the worker's claim alone). The profile is entirely the launch's (SDK profile, provider/model, pack and the tool set DERIVED from the
@@ -146,47 +159,56 @@ export async function observePreservedSession(
   sessionsDirectory: string,
   file: unknown,
   toolsClaimed: unknown,
-  launch: {
-    context: { role: string };
-    profile: { id?: string; providerId: string; modelId: string; harness?: Harness | undefined };
-    skillPack?: string | undefined;
-    copyOutput?: boolean | undefined;
-    editSourceMaxBytes?: number | undefined;
-    handoff?: unknown;
-    ticket?: unknown;
-  },
+  launch: ObservedLaunch,
 ): Promise<HostSessionRef | undefined> {
+  return (await observePreservedSessionOutcome(root, sessionsDirectory, file, toolsClaimed, launch)).session;
+}
+
+/**
+ * `observePreservedSession`, with the concrete reason when the owner withholds the observation (#789): not a Builder, no session file named,
+ * a malformed tool claim, a file outside the worker's sessions directory, the file's own read state (missing, unsafe, invalid) or a tool
+ * claim that contradicts the launch policy.
+ */
+export async function observePreservedSessionOutcome(
+  root: string,
+  sessionsDirectory: string,
+  file: unknown,
+  toolsClaimed: unknown,
+  launch: ObservedLaunch,
+): Promise<PreservedSessionOutcome> {
+  if (launch.context.role !== 'builder') return { refused: 'SESSION_OBSERVATION_NOT_BUILDER' };
+  if (typeof file !== 'string') return { refused: 'SESSION_FILE_NOT_NAMED' };
   if (
-    launch.context.role !== 'builder' ||
-    typeof file !== 'string' ||
     !Array.isArray(toolsClaimed) ||
     toolsClaimed.length > 16 ||
     toolsClaimed.some(tool => typeof tool !== 'string' || !/^[a-z_]{1,32}$/.test(tool))
   )
-    return undefined;
+    return { refused: 'SESSION_TOOLS_INVALID' };
   const ref = sessionRefOf(root, sessionsDirectory, file);
-  if (!ref) return undefined;
+  if (!ref) return { refused: 'SESSION_FILE_OUTSIDE_SESSIONS' };
   const harness = harnessOf(launch.profile.harness);
   const read = await readPreservedSession(root, ref, sessionFormats[harness]);
-  if (read.state !== 'read') return undefined;
+  if (read.state !== 'read') return { refused: read.code };
   // The tool set comes from the launch policy; a worker claim that contradicts it means the observation cannot be trusted.
   const tools = launchToolNames({ ...launch, context: launch.context, handoff: launch.handoff !== undefined });
-  if (JSON.stringify([...new Set(toolsClaimed as string[])].sort()) !== JSON.stringify(tools)) return undefined;
-  return sessionRefSchema.parse({
-    ref,
-    sessionId: read.sessionId,
-    sha256: read.sha256,
-    bytes: read.data.length,
-    format: sessionFormats[harness],
-    profile: {
-      harness,
-      sdkProfile: runtimeProfileOf(launch.profile),
-      providerId: launch.profile.providerId,
-      modelId: launch.profile.modelId,
-      skillPack: launch.skillPack ?? null,
-      tools,
-    },
-  });
+  if (JSON.stringify([...new Set(toolsClaimed as string[])].sort()) !== JSON.stringify(tools)) return { refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH' };
+  return {
+    session: sessionRefSchema.parse({
+      ref,
+      sessionId: read.sessionId,
+      sha256: read.sha256,
+      bytes: read.data.length,
+      format: sessionFormats[harness],
+      profile: {
+        harness,
+        sdkProfile: runtimeProfileOf(launch.profile),
+        providerId: launch.profile.providerId,
+        modelId: launch.profile.modelId,
+        skillPack: launch.skillPack ?? null,
+        tools,
+      },
+    }),
+  };
 }
 
 /**

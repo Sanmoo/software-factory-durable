@@ -124,3 +124,18 @@ test('#670: a refusal after the start notice still ends the Execution with its c
     code: 'WORKER_SKILL_PACK_DRIFT',
   });
 });
+
+test('#789: a Builder that yields for a boot swap without a session the owner can observe completes `boot-swap` with the concrete reason', async t => {
+  const receipt = started.receipt;
+  const yielded = { kind: 'worker-result', status: 'boot-swap', receipt, sessionTools: ['ask_user', 'bash', 'write'] };
+  assert.deepEqual(await launchWith(t, child => ended(child, started, { ...yielded, sessionFile: null })), {
+    status: 'boot-swap',
+    receipt,
+    sessionRefusal: 'SESSION_FILE_NOT_NAMED',
+  });
+  assert.deepEqual(await launchWith(t, child => ended(child, started, { ...yielded, sessionFile: '/elsewhere/session.jsonl' })), {
+    status: 'boot-swap',
+    receipt,
+    sessionRefusal: 'SESSION_FILE_OUTSIDE_SESSIONS',
+  });
+});

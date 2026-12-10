@@ -519,7 +519,13 @@ export function bootRotation(input: {
     return continueIn(next, read, { oldBoot, commit: preserved.commit, session, interrupted }, fx);
   }
   /** After the notice: the gate must accept, the old boot must cease and the ledger must allow a third boot before the new one starts. */
-  async function afterNotice(noticedSession: SessionRef | null, own: OwnBoot, interrupted: boolean, fx: SwapEffects): Promise<SwapReturn> {
+  async function afterNotice(
+    noticedSession: SessionRef | null,
+    own: OwnBoot,
+    interrupted: boolean,
+    fx: SwapEffects,
+    sessionRefusal: string | undefined,
+  ): Promise<SwapReturn> {
     const swapping = { session: noticedSession };
     const gate = await fx.gate('planned-swap', swapping);
     const session = swapping.session;
@@ -540,7 +546,15 @@ export function bootRotation(input: {
     const ended = await effects.recordBootEnd({ boot: own.boot, executionId, begin, end: 'planned-swap', startTip, endTip, at: effects.at() });
     if (ended !== 'stale' && ended.outcome === 'blocked') return endWithoutBoot(fx, session, 'blocked', noProgressCode);
     // Without the preserved session there is nothing to continue: the work is on origin, and a substitute resumes it through the queue.
-    if (!session) return endWithoutBoot(fx, session, 'failed', 'BOOT_SWAP_SESSION_NOT_PRESERVED');
+    // The end of the swap says why the owner did not observe the session the work yielded, when it said so.
+    if (!session)
+      return endWithoutBoot(
+        fx,
+        session,
+        'failed',
+        'BOOT_SWAP_SESSION_NOT_PRESERVED',
+        sessionRefusal ? `BOOT_SWAP_SESSION_NOT_PRESERVED:${sessionRefusal}` : 'BOOT_SWAP_SESSION_NOT_PRESERVED',
+      );
     return replace(preserved, own.boot, session, interrupted, fx);
   }
 
@@ -576,7 +590,7 @@ export function bootRotation(input: {
      * tip of the Work branch on `origin`, and the same session continues in it after the fixed new-boot notice. Work, Execution, Slot,
      * timeout clock and budget charge are untouched; nothing is admitted and no operational recovery is consumed.
      */
-    async swap(yielded: { session?: SessionRef | null | undefined }, fx: SwapEffects): Promise<SwapReturn> {
+    async swap(yielded: { session?: SessionRef | null | undefined; sessionRefusal?: string | undefined }, fx: SwapEffects): Promise<SwapReturn> {
       const own = effects.own()!;
       const interrupted = rotation.interrupted;
       if ((await fx.beginSwap({ fromBoot: own.boot, yieldedInvocationId: fx.invocationId(), interrupted })) === 'stale') {
@@ -589,7 +603,7 @@ export function bootRotation(input: {
       // gate still decides, and its refusals go to the preservation session.
       const session = yielded.session ? await notify(yielded.session, interrupted, own, fx) : null;
       if (session === 'stale') return returned;
-      return afterNotice(session, own, interrupted, fx);
+      return afterNotice(session, own, interrupted, fx, yielded.session ? undefined : yielded.sessionRefusal);
     },
   };
 }
