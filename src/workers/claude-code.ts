@@ -1,12 +1,11 @@
 import { spawn } from 'node:child_process';
-import { constants, existsSync } from 'node:fs';
-import { lstat, open, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readdir, readlink, realpath } from 'node:fs/promises';
 import { arch, platform } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { privateSetupDirectory, privateSetupFile } from './factory-oauth.js';
+import { readCredentialFile, saveCredentialFile } from './credential-file.js';
 import { claudeCodeCredentialFile, claudeCodeCredentialFormats } from '../contracts/index.js';
 
 /**
@@ -97,24 +96,7 @@ const credentialSchema = z.strictObject({
 export type ClaudeCodeCredential = z.infer<typeof credentialSchema>;
 
 /** Reads the credential file of a Claude Code role: a private (0600) regular file of this user, never followed through a link. */
-export async function readClaudeCodeCredential(path: string): Promise<ClaudeCodeCredential> {
-  const invalid = () => new Error('WORKER_CREDENTIAL_INVALID');
-  if (!isAbsolute(path)) throw invalid();
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
-    throw invalid();
-  });
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600 || info.size > 16384) throw invalid();
-    const parsed = credentialSchema.safeParse(JSON.parse(await file.readFile('utf8')));
-    if (!parsed.success) throw invalid();
-    return parsed.data;
-  } catch {
-    throw invalid();
-  } finally {
-    await file.close();
-  }
-}
+export const readClaudeCodeCredential = (path: string): Promise<ClaudeCodeCredential> => readCredentialFile(path, credentialSchema);
 
 /**
  * Writes the installation's Claude Code credential file (0600) with the type, the value and the creation date. The root and its
@@ -124,24 +106,5 @@ export async function readClaudeCodeCredential(path: string): Promise<ClaudeCode
 export async function saveClaudeCodeCredential(root: string, type: ClaudeCodeCredential['type'], value: string): Promise<void> {
   if (!claudeCodeCredentialFormats[type].test(value)) throw new Error('CLAUDE_CODE_CREDENTIAL_FORMAT');
   const credential: ClaudeCodeCredential = { type, value, createdAt: new Date().toISOString() };
-  const path = join(root, claudeCodeCredentialFile);
-  const temporary = join(dirname(path), `.claude-code-${randomUUID()}.json`);
-  try {
-    privateSetupDirectory(root);
-    privateSetupDirectory(dirname(path));
-    if (
-      await lstat(path).then(
-        () => true,
-        () => false,
-      )
-    )
-      privateSetupFile(path);
-    await writeFile(temporary, JSON.stringify(credential) + '\n', { flag: 'wx', mode: 0o600 });
-    privateSetupFile(temporary);
-    await rename(temporary, path); // Replaces the file itself, never a link's target.
-    privateSetupFile(path);
-  } catch {
-    await rm(temporary, { force: true });
-    throw new Error('CLAUDE_CODE_CREDENTIAL_PATH');
-  }
+  await saveCredentialFile(root, claudeCodeCredentialFile, credential, 'CLAUDE_CODE_CREDENTIAL_PATH');
 }

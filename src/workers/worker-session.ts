@@ -25,6 +25,8 @@ import { builderWrite } from './write.js';
 import { builderBash } from './bash.js';
 import { builderEdit } from './edit.js';
 import { bootSwapRefusal, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
+import type { ApiKeyProfile } from './harness/types.js';
+import { opencodeGoQuotaReset, providerFailureOf, readOpencodeGoCredential } from './opencode-go.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import {
   builderHandoff,
@@ -84,26 +86,67 @@ export const thinkingLevelOf = (profile: ReviewerProfile): WorkerThinkingLevel =
   ('thinkingLevel' in profile ? profile.thinkingLevel : undefined) ?? defaultWorkerThinkingLevel;
 
 /**
- * Why a freshly created SDK session must not run: it is not the profile's model, or (#48) the production model does not run at exactly the
- * profile's reasoning level. The SDK clamps silently when a model lacks a level, so a clamp refuses the session instead of running it with
- * another level. A legacy fixture model keeps the nearest level it declares.
+ * Why a freshly created SDK session must not run: it is not the profile's model, or (#48) a production model does not run at exactly the
+ * profile's reasoning level (`qualified`: the OAuth or the API-key profile). The SDK clamps silently when a model lacks a level, so a clamp
+ * refuses the session instead of running it with another level. A legacy fixture model keeps the nearest level it declares.
  */
 export function sessionRefusal(
   session: { model?: { provider: string; id: string } | undefined; thinkingLevel: string },
   profile: ReviewerProfile,
-  oauth: boolean,
+  qualified: boolean,
 ): 'WORKER_MODEL_MISMATCH' | 'WORKER_THINKING_LEVEL_UNSUPPORTED' | undefined {
   if (session.model?.provider !== profile.providerId || session.model.id !== profile.modelId) return 'WORKER_MODEL_MISMATCH';
-  if (oauth && session.thinkingLevel !== thinkingLevelOf(profile)) return 'WORKER_THINKING_LEVEL_UNSUPPORTED';
+  if (qualified && session.thinkingLevel !== thinkingLevelOf(profile)) return 'WORKER_THINKING_LEVEL_UNSUPPORTED';
   return undefined;
 }
 
-/** The profile's catalog model, refused as configuration when it is not there or an OAuth profile cannot speak its API. */
+/** How a Pi profile reaches its model: the Factory's OAuth login, the API key of its credential file, or a legacy fixture's own key. */
+const authOf = (profile: ReviewerProfile) => ('apiKey' in profile ? ('legacy' as const) : profile.auth);
+
+/**
+ * The profile's catalog model, refused as configuration when it is not there or a production profile cannot speak its API: the OAuth one
+ * speaks only `openai-responses`, the API-key one only the API its profile names.
+ */
 export function catalogModel(runtime: ModelRuntime, profile: ReviewerProfile, oauth: boolean) {
   const model = runtime.getModel(profile.providerId, profile.modelId);
   if (!model) throw new Error('WORKER_MODEL_NOT_FOUND');
   if (oauth && model.api !== 'openai-responses') throw new Error('WORKER_MODEL_OAUTH_UNSUPPORTED');
+  if (authOf(profile) === 'api-key' && model.api !== ('api' in profile ? profile.api : undefined)) throw new Error('WORKER_MODEL_NOT_FOUND');
   return model;
+}
+
+/**
+ * The API key of an API-key profile, read from its credential file and registered as a secret here and with the boot owner before any
+ * model request, so no record, session or result can carry it.
+ */
+async function registeredApiKey(profile: ApiKeyProfile, records: Options['records'], owner: NonNullable<Options['oauth']>) {
+  const { value } = await readOpencodeGoCredential(profile.credentialFile);
+  records.registerSecret(value);
+  owner.registerSecret(value);
+  await owner.acknowledgeSecrets([value]);
+  if (!owner.publicInputIsSafe()) throw new Error('WORKER_BOOTSTRAP_INVALID');
+  return value;
+}
+
+/**
+ * What a provider failure of an API-key session says to Control: a refused key or subscription, a used-up quota (with the latest reset the
+ * usage endpoint gives) or another permanent refusal, each a Harness failure with the API message as its cause; else a transient failure.
+ */
+type HarnessRefusal = { harnessFailure: 'credential-refused' | 'quota-limit' | 'provider-refused'; cause: InterruptionCause; quotaResetsAt?: string };
+type ApiKeyFailure = { providerUnavailable: true } | HarnessRefusal;
+async function apiKeyFailure(error: string | undefined, key: string, records: Options['records'], signal: AbortSignal): Promise<ApiKeyFailure> {
+  const failure = providerFailureOf(error);
+  if (failure.kind === 'transient') return { providerUnavailable: true as const };
+  let message = effectTextWithheld;
+  try {
+    message = records.filterText(failure.message).slice(0, effectDescriptionLimit);
+  } catch {
+    /* withheld, never the raw text */
+  }
+  const cause: InterruptionCause = { kind: 'provider-refusal', status: failure.status, message };
+  if (failure.kind !== 'quota-limit') return { harnessFailure: failure.kind, cause };
+  const quotaResetsAt = await opencodeGoQuotaReset(key, signal);
+  return { harnessFailure: failure.kind, cause, ...(quotaResetsAt ? { quotaResetsAt } : {}) };
 }
 
 /** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
@@ -134,6 +177,14 @@ function builderClosure(
   };
 }
 
+/** What a Builder's result says of its provider's refusal: the Harness failure, the quota's reset (when given). The cause goes with the closure. */
+const harnessEnd = (harness: HarnessRefusal) => ({
+  harnessFailure: harness.harnessFailure,
+  ...(harness.quotaResetsAt ? { quotaResetsAt: harness.quotaResetsAt } : {}),
+});
+/** Why a Reviewer's session closed when its provider refused it. */
+const reviewerClosures = { 'credential-refused': 'credential', 'quota-limit': 'quota', 'provider-refused': 'refused' } as const;
+
 const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invocation) ? ['read', 'bash'] : ['read']);
 
 /** Called only after the worker composition has synced its start evidence. */
@@ -142,7 +193,10 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const { profile } = options;
   if (invocation.signal.aborted) throw new Error('STALE_TOOL_CONTEXT');
   const qualificationAbort = new AbortController();
-  const oauth = !('apiKey' in profile);
+  const auth = authOf(profile);
+  const oauth = auth === 'factory-oauth';
+  // The production profiles (OAuth and API key) run inside the qualification: the activation's budget and the profile's one model.
+  const qualified = auth !== 'legacy';
   // After a question no further model request or tool runs in this activation (spec §5.5: the activation ends, nothing waits).
   let asked: AskedQuestion | undefined;
   // v2 ticket 09: set once this activation yielded for a boot swap (at a call boundary, never in the middle of a call).
@@ -154,8 +208,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
   // No implicit clock cut (spec §4.4): only an explicit Host deadline bounds the activation, and the Execution-level clock is the
   // repository's optional timeout enforced by the controller. `limits` still bounds requests/tools/bytes (request timeout included).
   const deadline = invocation.deadlineMs === undefined ? [] : [AbortSignal.timeout(invocation.deadlineMs)];
-  const signal = oauth ? AbortSignal.any([invocation.signal, qualificationAbort.signal, ...deadline]) : invocation.signal;
-  if (oauth && (!options.oauth || !promptWithinLimits(invocation.prompt, limits))) throw new Error('WORKER_QUALIFICATION_CLOSED');
+  const signal = qualified ? AbortSignal.any([invocation.signal, qualificationAbort.signal, ...deadline]) : invocation.signal;
+  if (qualified && (!options.oauth || !promptWithinLimits(invocation.prompt, limits))) throw new Error('WORKER_QUALIFICATION_CLOSED');
+  const apiKey = auth === 'api-key' ? await registeredApiKey(profile as ApiKeyProfile, options.records, options.oauth!) : undefined;
   // Explicit Factory resources only: the verified pack (guest-readable copies under /artifacts) or nothing; never a personal profile.
   // One pack serves every role: the session is offered only the skills and prompts its manifest gives this role.
   const selected = invocation.skillPack !== undefined ? skillPacks[invocation.skillPack] : undefined;
@@ -221,8 +276,14 @@ export async function executeSession(options: Options, invocation: Invocation, r
         runtime.registerProvider(profile.providerId, profile.provider);
         await runtime.setRuntimeApiKey(profile.providerId, profile.apiKey, { signal });
       }
-      const qualification = oauth
-        ? qualifyOAuth(runtime, signal, options.oauth!.publicInputIsSafe, () => qualificationAbort.abort(), limits, thinkingLevelOf(profile))
+      // The provider's own definition in the Pi catalog; the key stays in this runtime's memory (the profile's auth.json is never written).
+      if (apiKey !== undefined) await runtime.setRuntimeApiKey(profile.providerId, apiKey, { signal });
+      const qualification = qualified
+        ? qualifyOAuth(runtime, signal, options.oauth!.publicInputIsSafe, () => qualificationAbort.abort(), limits, thinkingLevelOf(profile), {
+            provider: profile.providerId,
+            id: profile.modelId,
+            api: 'api' in profile ? profile.api : 'openai-completions',
+          })
         : undefined;
       // After a question: no further model request of this activation, whatever the profile (outermost wrapper, before any auth/network).
       const stream = runtime.streamSimple.bind(runtime);
@@ -419,7 +480,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
           cacheWarming: 'off',
         }),
       });
-      const refusal = sessionRefusal(session, profile, oauth);
+      const refusal = sessionRefusal(session, profile, qualified);
       if (refusal) {
         session.dispose();
         throw new Error(refusal);
@@ -490,14 +551,21 @@ export async function executeSession(options: Options, invocation: Invocation, r
         }
         const status = signal.aborted || interrupted || qualification?.failed() ? ('interrupted' as const) : ('completed' as const);
         const sessionFile = manager.getSessionFile() ?? null;
-        const { budgetExhausted, providerUnavailable, limitExceeded } = closure(status === 'interrupted' ? qualification : undefined);
+        const closed = closure(status === 'interrupted' ? qualification : undefined);
+        const { budgetExhausted, limitExceeded } = closed;
+        // An API-key session tells a refusal of its provider from a transient failure.
+        const failure: ApiKeyFailure | undefined =
+          closed.providerUnavailable && apiKey !== undefined ? await apiKeyFailure(qualification?.providerError(), apiKey, options.records, invocation.signal) : undefined;
+        const providerUnavailable = failure ? 'providerUnavailable' in failure : closed.providerUnavailable;
+        const harness: HarnessRefusal | undefined = failure && 'harnessFailure' in failure ? failure : undefined;
         if (role === 'builder' || !invocation.review)
           return {
             status,
             receipt,
             sessionFile: manager.getSessionFile(),
             ...(role === 'builder' ? { sessionTools: [...tools].sort() } : {}),
-            ...(role === 'builder' ? builderClosure(budgetExhausted, providerUnavailable, limitExceeded, interruptionCause) : {}),
+            ...(role === 'builder' ? builderClosure(budgetExhausted, providerUnavailable, limitExceeded, interruptionCause ?? harness?.cause) : {}),
+            ...(role === 'builder' && harness ? harnessEnd(harness) : {}),
             mcpCalls: mcpCallsOf(mcp),
           };
         // Reviewer: the complete opinion from the FINAL assistant message is preserved durably BEFORE any notification.
@@ -517,7 +585,13 @@ export async function executeSession(options: Options, invocation: Invocation, r
           model: { providerId: profile.providerId, modelId: profile.modelId },
           profile: { id: profile.id, modelBudget: invocation.modelBudget ?? null },
           host: observer.summary(invocation.review.required),
-          ...(budgetExhausted ? { closedBy: budgetExhausted } : providerUnavailable ? { closedBy: 'provider' as const } : {}),
+          ...(budgetExhausted
+            ? { closedBy: budgetExhausted }
+            : harness
+              ? { closedBy: reviewerClosures[harness.harnessFailure], quotaResetsAt: harness.quotaResetsAt, providerRefusal: harness.cause }
+              : providerUnavailable
+                ? { closedBy: 'provider' as const }
+                : {}),
         });
         const opinion = await recordOpinion(options.records, invocation.context, composed);
         return { status, receipt, sessionFile: manager.getSessionFile(), opinion };

@@ -141,13 +141,16 @@ type Stream = ReturnType<ModelRuntime['streamSimple']>;
 type Message = Awaited<ReturnType<Stream['result']>>;
 const isFailure = (message: Message) => message.stopReason === 'error' || message.stopReason === 'aborted' || message.errorMessage !== undefined;
 const refusedAsTooLarge = (message: Message) => message.stopReason === 'error' && contextOverflow.test(message.errorMessage ?? '');
+/** The one model a qualified session may ask: the OAuth profile's, or the opencode-go model of an API-key profile. */
+export type QualifiedModel = { provider: string; id: string; api: string };
+const oauthModel: QualifiedModel = { provider: 'openai', id: 'gpt-6-luna', api: 'openai-responses' };
 /** A failed response without any provider text: only its usage and time survive. */
-const closedMessage = (message: Message): Message => ({
+const closedMessage = (message: Message, model: QualifiedModel): Message => ({
   role: 'assistant',
   content: [],
-  api: 'openai-responses',
-  provider: 'openai',
-  model: 'gpt-6-luna',
+  api: model.api as Message['api'],
+  provider: model.provider,
+  model: model.id,
   usage: structuredClone(message.usage),
   stopReason: 'error',
   errorMessage: 'WORKER_SESSION_CLOSED_BY_HOST',
@@ -163,6 +166,7 @@ export function qualifyOAuth(
   abort: () => void,
   limits: QualificationLimits = oauthQualification,
   thinkingLevel: WorkerThinkingLevel = defaultWorkerThinkingLevel,
+  qualified: QualifiedModel = oauthModel,
 ) {
   let requests = 0,
     tools = 0,
@@ -173,6 +177,8 @@ export function qualifyOAuth(
   // Ticket 57: a model request ended in error while the Host had NOT aborted this session (provider, transport or credential failure inside
   // the request). Host fact for the result's cause; the native SDK never retries it (maxRetries 0, SDK retry disabled).
   let providerFailed = false;
+  // The provider's own text of that failure, kept in this process only to classify it (never in the session, a record or a result).
+  let providerError: string | undefined;
   // #109: which byte limit closed the session (Host fact); null = closed for another reason or open.
   let limit: QualificationLimit | null = null;
   // The last model response was the provider's context-window refusal: the Pi compacts and retries once; if the session ends on it, the
@@ -198,12 +204,15 @@ export function qualifyOAuth(
     }
     if (!failed && !signal.aborted && refusedAsTooLarge(message)) {
       overflowed = true;
-      return { ...closedMessage(message), errorMessage: overflowMessage };
+      return { ...closedMessage(message, qualified), errorMessage: overflowMessage };
     }
-    if (!failed && message.stopReason !== 'aborted' && !signal.aborted) providerFailed = true;
+    if (!failed && message.stopReason !== 'aborted' && !signal.aborted) {
+      providerFailed = true;
+      providerError = message.errorMessage;
+    }
     failed = true;
     // Ticket 60: a closed label either way; a Host abort or Host close (budget, owner, critical tool) is never labelled the provider's.
-    return { ...closedMessage(message), errorMessage: providerFailed ? 'WORKER_PROVIDER_UNAVAILABLE' : 'WORKER_SESSION_CLOSED_BY_HOST' };
+    return { ...closedMessage(message, qualified), errorMessage: providerFailed ? 'WORKER_PROVIDER_UNAVAILABLE' : 'WORKER_SESSION_CLOSED_BY_HOST' };
   };
 
   const native = runtime.streamSimple.bind(runtime);
@@ -214,9 +223,9 @@ export function qualifyOAuth(
     if (count > limits.requests && !failed) exhausted = 'requests';
     if (
       count > limits.requests ||
-      model.provider !== 'openai' ||
-      model.id !== 'gpt-6-luna' ||
-      model.api !== 'openai-responses' ||
+      model.provider !== qualified.provider ||
+      model.id !== qualified.id ||
+      model.api !== qualified.api ||
       over(size(context), limits.contextBytes, 'context')
     )
       throw close();
@@ -256,6 +265,7 @@ export function qualifyOAuth(
     failed: () => failed || overflowed,
     exhausted: () => exhausted,
     providerFailed: () => providerFailed,
+    providerError: () => providerError,
     limit: () => limit ?? (overflowed ? ('context' as const) : null),
     tool(tool: ToolDefinition): ToolDefinition {
       return {

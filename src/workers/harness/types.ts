@@ -38,8 +38,6 @@ export type ApiKeyProfile = {
   thinkingLevel?: WorkerThinkingLevel;
   /** Absolute path of the installation's credential file. */
   credentialFile: string;
-  /** The loopback double of the provider API that tests run against; absent, the catalog's own address. */
-  baseUrl?: string;
 };
 /** A role on the Pi Harness. */
 export type ReviewerProfile =

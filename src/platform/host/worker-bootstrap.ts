@@ -42,11 +42,6 @@ const apiKeyProfile = z.strictObject({
   api: z.literal(opencodeGoModel.api),
   thinkingLevel: z.enum(workerThinkingLevels).exactOptional(),
   credentialFile: text.regex(/^\//),
-  // The loopback double of the provider API in tests: the key never goes to any other address than the catalog's own.
-  baseUrl: z
-    .string()
-    .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/)
-    .exactOptional(),
 });
 const legacyProfile = z.strictObject({
   ...publicProfile,

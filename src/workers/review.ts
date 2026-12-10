@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { z } from 'zod';
 import type { ToolDefinition } from '#factory-pi';
-import { reviewVerdictLimits as limits, type ReviewerRole, type ReviewOpinion, type VerdictFieldOverLimit } from '../contracts/index.js';
+import {
+  effectDescriptionLimit,
+  reviewVerdictLimits as limits,
+  type InterruptionCause,
+  type ReviewerRole,
+  type ReviewOpinion,
+  type VerdictFieldOverLimit,
+} from '../contracts/index.js';
 import type { createRecords } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 
@@ -213,6 +220,7 @@ const closedOpinions = {
   provider: ['failure', 'WORKER_PROVIDER_UNAVAILABLE'],
   credential: ['failure', 'WORKER_CREDENTIAL_REFUSED'],
   quota: ['failure', 'WORKER_HARNESS_QUOTA_LIMIT'],
+  refused: ['failure', 'WORKER_PROVIDER_REFUSED'],
   requests: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
   tools: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
 } as const;
@@ -222,6 +230,11 @@ const closedOpinion = (closedBy: keyof typeof closedOpinions | undefined) =>
 /** The reset the Harness gave with the quota that closed the session. */
 const quotaReset = ({ closedBy, quotaResetsAt }: { closedBy?: string | undefined; quotaResetsAt?: string | undefined }) =>
   closedBy === 'quota' && quotaResetsAt ? { quotaResetsAt } : {};
+/** The provider's status and message of a refusal that closed the session (a quota keeps only its reset). */
+const refusal = ({ closedBy, providerRefusal }: { closedBy?: string | undefined; providerRefusal?: InterruptionCause | undefined }) =>
+  (closedBy === 'credential' || closedBy === 'refused') && providerRefusal?.kind === 'provider-refusal'
+    ? { providerRefusal: { status: providerRefusal.status, message: providerRefusal.message } }
+    : {};
 
 export function composeOpinion(input: {
   role: ReviewerRole;
@@ -236,8 +249,10 @@ export function composeOpinion(input: {
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
   /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, a
    * credential the Harness refused, or the quota of that credential (with the reset the Harness gave). */
-  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota';
+  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota' | 'refused';
   quotaResetsAt?: string | undefined;
+  /** The refusal of the model's provider that closed it, with its own message. */
+  providerRefusal?: InterruptionCause | undefined;
 }): Omit<ReviewOpinion, 'reference' | 'recordedAt'> {
   const base = {
     version: 1 as const,
@@ -263,7 +278,7 @@ export function composeOpinion(input: {
   });
   if (input.status !== 'completed') {
     const [conclusion, code] = closedOpinion(input.closedBy);
-    return { ...failed(conclusion, code), ...quotaReset(input) };
+    return { ...failed(conclusion, code), ...quotaReset(input), ...refusal(input) };
   }
   const verdict = parseVerdict(input.finalText);
   if (!verdict.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(verdict.issues) };
@@ -378,5 +393,6 @@ export const opinionSchema = z.strictObject({
     .max(overLimitMax)
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
+  providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),
   recordedAt: z.iso.datetime(),
 });
