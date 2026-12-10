@@ -58,9 +58,7 @@ export const providerMessageLimit = 512;
  * refused key or subscription (401, 403), a used-up quota (429), another permanent refusal (any other 4xx but 408), or a transient
  * failure (network, timeout, 5xx), which keeps the rule of every transient failure. The API message is the body's `message`.
  */
-export type ProviderFailure =
-  | { kind: 'transient' }
-  | { kind: 'credential-refused' | 'quota-limit' | 'provider-refused'; status: number; message: string };
+export type ProviderFailure = { kind: 'transient' } | { kind: 'credential-refused' | 'quota-limit' | 'provider-refused'; status: number; message: string };
 export function providerFailureOf(errorMessage: string | undefined): ProviderFailure {
   const match = /^([1-5][0-9]{2}):?\s+([\s\S]*)$/.exec(errorMessage ?? '');
   const status = match ? Number(match[1]) : null;

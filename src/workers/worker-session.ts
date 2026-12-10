@@ -314,7 +314,15 @@ export async function executeSession(options: Options, invocation: Invocation, r
     try {
       await registerKey(runtime, profile, apiKey, signal);
       const qualification = qualified
-        ? qualifyOAuth(runtime, signal, options.oauth!.publicInputIsSafe, () => qualificationAbort.abort(), limits, thinkingLevelOf(profile), qualifiedModel(profile))
+        ? qualifyOAuth(
+            runtime,
+            signal,
+            options.oauth!.publicInputIsSafe,
+            () => qualificationAbort.abort(),
+            limits,
+            thinkingLevelOf(profile),
+            qualifiedModel(profile),
+          )
         : undefined;
       // After a question: no further model request of this activation, whatever the profile (outermost wrapper, before any auth/network).
       const stream = runtime.streamSimple.bind(runtime);

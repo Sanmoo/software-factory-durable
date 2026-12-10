@@ -546,7 +546,13 @@ test('the Builder and the Reviewers take opencode-go with deepseek-v4.1-flash on
 test('an opencode-go entry with another model, level or credential file, or on the Triager, is refused at its field with the reason', () => {
   const on = (role: string, entry: string) => errorsOf(configuration.replace(`{provider: example, model: ${role}-model}`, entry));
   const cases: [string, string, string, string, RegExp][] = [
-    ['builder', opencodeGo.replace('deepseek-v4.1-flash', 'kimi-k3'), 'HARNESS_MODEL_UNSUPPORTED', 'models.builder.model', /runs only the model deepseek-v4\.1-flash/],
+    [
+      'builder',
+      opencodeGo.replace('deepseek-v4.1-flash', 'kimi-k3'),
+      'HARNESS_MODEL_UNSUPPORTED',
+      'models.builder.model',
+      /runs only the model deepseek-v4\.1-flash/,
+    ],
     ['triager', opencodeGo, 'HARNESS_MODEL_UNSUPPORTED', 'models.triager.model', /for builder, standards, spec/],
     ['spec', opencodeGo.replace('high', 'medium'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.spec.thinkingLevel', /only the thinkingLevel low, high, max/],
     ['standards', opencodeGo.replace('high', 'xhigh'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.standards.thinkingLevel', /low, high, max/],
@@ -557,7 +563,13 @@ test('an opencode-go entry with another model, level or credential file, or on t
       'models.builder.credentialFile',
       /reads credentials\/opencode-go\.json, the file factory login --provider opencode-go writes/,
     ],
-    ['builder', opencodeGo.replace('harness: pi', 'harness: claude-code'), 'HARNESS_PROVIDER_MISMATCH', 'models.builder.provider', /opencode-go goes with the Harness pi/],
+    [
+      'builder',
+      opencodeGo.replace('harness: pi', 'harness: claude-code'),
+      'HARNESS_PROVIDER_MISMATCH',
+      'models.builder.provider',
+      /opencode-go goes with the Harness pi/,
+    ],
   ];
   for (const [role, entry, code, path, reason] of cases) {
     const errors = on(role, entry);
