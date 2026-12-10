@@ -5,7 +5,13 @@ import { test } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkers } from '../../src/workers/index.js';
-import { copyPreservedSession, launchToolNames, observePreservedSession, observePreservedSessionOutcome, readSessionFile } from '../../src/platform/host/index.js';
+import {
+  copyPreservedSession,
+  launchToolNames,
+  observePreservedSession,
+  observePreservedSessionOutcome,
+  readSessionFile,
+} from '../../src/platform/host/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { createRecords } from '../../src/records/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';

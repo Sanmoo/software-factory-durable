@@ -178,11 +178,7 @@ export async function observePreservedSessionOutcome(
 ): Promise<PreservedSessionOutcome> {
   if (launch.context.role !== 'builder') return { refused: 'SESSION_OBSERVATION_NOT_BUILDER' };
   if (typeof file !== 'string') return { refused: 'SESSION_FILE_NOT_NAMED' };
-  if (
-    !Array.isArray(toolsClaimed) ||
-    toolsClaimed.length > 16 ||
-    toolsClaimed.some(tool => typeof tool !== 'string' || !/^[a-z_]{1,32}$/.test(tool))
-  )
+  if (!Array.isArray(toolsClaimed) || toolsClaimed.length > 16 || toolsClaimed.some(tool => typeof tool !== 'string' || !/^[a-z_]{1,32}$/.test(tool)))
     return { refused: 'SESSION_TOOLS_INVALID' };
   const ref = sessionRefOf(root, sessionsDirectory, file);
   if (!ref) return { refused: 'SESSION_FILE_OUTSIDE_SESSIONS' };
