@@ -3,7 +3,7 @@ import { profileSessionsDirectory } from '../platform/host/index.js';
 import { fileURLToPath } from 'node:url';
 import { openFactoryOAuth } from './factory-oauth.js';
 import { builderMcp, mcpCallsOf, noMcp } from './builder-mcp.js';
-import { invocationBudget, oauthContextWindow, promptWithinLimits, qualifyOAuth, type QualificationLimit } from './oauth-qualification.js';
+import { invocationBudget, oauthContextWindow, promptWithinLimits, qualifySession, type QualificationLimit } from './oauth-qualification.js';
 import { editOffered } from './session-ref.js';
 import {
   createAgentSession,
@@ -86,7 +86,7 @@ export const thinkingLevelOf = (profile: ReviewerProfile): WorkerThinkingLevel =
   ('thinkingLevel' in profile ? profile.thinkingLevel : undefined) ?? defaultWorkerThinkingLevel;
 
 /**
- * Why a freshly created SDK session must not run: it is not the profile's model, or (#48) a production model does not run at exactly the
+ * Why a freshly created SDK session must not run: it is not the profile's model, or a production model does not run at exactly the
  * profile's reasoning level (`qualified`: the OAuth or the API-key profile). The SDK clamps silently when a model lacks a level, so a clamp
  * refuses the session instead of running it with another level. A legacy fixture model keeps the nearest level it declares.
  */
@@ -152,8 +152,8 @@ const qualifiedModel = (profile: ReviewerProfile) => ({
  * What a provider failure of an API-key session says to Control: a refused key or subscription, a used-up quota (with the latest reset the
  * usage endpoint gives) or another permanent refusal, each a Harness failure with the API message as its cause; else a transient failure.
  */
-type HarnessRefusal = { harnessFailure: 'credential-refused' | 'quota-limit' | 'provider-refused'; cause: InterruptionCause; quotaResetsAt?: string };
-type ApiKeyFailure = { providerUnavailable: true } | HarnessRefusal;
+type ProviderRefusalEnd = { harnessFailure: 'credential-refused' | 'quota-limit' | 'provider-refused'; cause: InterruptionCause; quotaResetsAt?: string };
+type ApiKeyFailure = { providerUnavailable: true } | ProviderRefusalEnd;
 async function apiKeyFailure(error: string | undefined, key: string, records: Options['records'], signal: AbortSignal): Promise<ApiKeyFailure> {
   const failure = providerFailureOf(error);
   if (failure.kind === 'transient') return { providerUnavailable: true as const };
@@ -178,13 +178,13 @@ export function sessionModel(runtime: ModelRuntime, profile: ReviewerProfile, oa
 /** Why an interrupted qualified session closed (Host facts, never a model claim). Ticket 48: its own request/tool count. Ticket 57: a model
  * request failed without a Host abort (reviewers too: their cause reaches Control in the opinion code). #109: a byte limit (tool result,
  * context, provider stream), never masked as a plain interruption. */
-function closure(qualification: ReturnType<typeof qualifyOAuth> | undefined) {
+function closure(qualification: ReturnType<typeof qualifySession> | undefined) {
   const budgetExhausted = qualification?.exhausted() ?? null;
   return { budgetExhausted, providerUnavailable: !budgetExhausted && qualification?.providerFailed() === true, limitExceeded: qualification?.limit() ?? null };
 }
 /** The closure of an interrupted qualified session; an API-key session tells a refusal of its provider from a transient failure. */
 async function closureOf(
-  qualification: ReturnType<typeof qualifyOAuth> | undefined,
+  qualification: ReturnType<typeof qualifySession> | undefined,
   apiKey: string | undefined,
   records: Options['records'],
   signal: AbortSignal,
@@ -196,7 +196,7 @@ async function closureOf(
   return { ...closed, providerUnavailable: !harness, harness };
 }
 /** Why a Reviewer's session closed: its own budget count, its provider's refusal (with the reset or the API message) or a failed request. */
-function reviewerClosure(budgetExhausted: 'requests' | 'tools' | null, providerUnavailable: boolean, harness: HarnessRefusal | undefined) {
+function reviewerClosure(budgetExhausted: 'requests' | 'tools' | null, providerUnavailable: boolean, harness: ProviderRefusalEnd | undefined) {
   if (budgetExhausted) return { closedBy: budgetExhausted };
   if (harness) return { closedBy: reviewerClosures[harness.harnessFailure], quotaResetsAt: harness.quotaResetsAt, providerRefusal: harness.cause };
   return providerUnavailable ? { closedBy: 'provider' as const } : {};
@@ -206,7 +206,7 @@ function builderClosure(
   providerUnavailable: boolean,
   limitExceeded: QualificationLimit | null,
   cause: InterruptionCause | undefined,
-  harness?: HarnessRefusal,
+  harness?: ProviderRefusalEnd,
 ) {
   // A tool's cause is set only by a critical tool failure, which always ends the session as interrupted; else the provider's refusal.
   const known = cause ?? harness?.cause;
@@ -220,7 +220,7 @@ function builderClosure(
 }
 
 /** What a Builder's result says of its provider's refusal: the Harness failure, the quota's reset (when given). The cause goes with the closure. */
-const harnessEnd = (harness: HarnessRefusal | undefined) =>
+const harnessEnd = (harness: ProviderRefusalEnd | undefined) =>
   harness ? { harnessFailure: harness.harnessFailure, ...(harness.quotaResetsAt ? { quotaResetsAt: harness.quotaResetsAt } : {}) } : {};
 /** Why a Reviewer's session closed when its provider refused it. */
 const reviewerClosures = { 'credential-refused': 'credential', 'quota-limit': 'quota', 'provider-refused': 'refused' } as const;
@@ -314,7 +314,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
     try {
       await registerKey(runtime, profile, apiKey, signal);
       const qualification = qualified
-        ? qualifyOAuth(
+        ? qualifySession(
             runtime,
             signal,
             options.oauth!.publicInputIsSafe,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime } from '#factory-pi';
-import { builderBudget, oauthQualification, promptWithinLimits, qualifyOAuth, reviewerBudget, triagerBudget } from '../../src/workers/oauth-qualification.js';
+import { builderBudget, oauthQualification, promptWithinLimits, qualifySession, reviewerBudget, triagerBudget } from '../../src/workers/oauth-qualification.js';
 import { composeOpinion } from '../../src/workers/review.js';
 
 // Ticket 57 (pilot 2, #126): the Spec reviewer sessions ended `aborted`/WORKER_QUALIFICATION_CLOSED at their 49th model request (the Host's
@@ -37,7 +37,7 @@ const failedMessage = (stopReason: 'error' | 'aborted') => ({
 
 test('ticket 57: a request that failed without a Host abort is a provider failure; a Host abort or a budget close is not', () => {
   const failing = runtime();
-  const gate = qualifyOAuth(
+  const gate = qualifySession(
     failing.value,
     new AbortController().signal,
     () => true,
@@ -57,7 +57,7 @@ test('ticket 57: a request that failed without a Host abort is a provider failur
   // The Host aborted the session (Execution stop, owner channel lost): the stream ends `aborted`; that is not the provider's failure.
   const host = new AbortController();
   const aborted = runtime();
-  const stopped = qualifyOAuth(
+  const stopped = qualifySession(
     aborted.value,
     host.signal,
     () => true,
@@ -73,7 +73,7 @@ test('ticket 57: a request that failed without a Host abort is a provider failur
 
   // Its own request budget (the pilot's reviewer case): the 49th request closes, never a provider failure.
   const counted = runtime();
-  const budget = qualifyOAuth(
+  const budget = qualifySession(
     counted.value,
     new AbortController().signal,
     () => true,
@@ -109,7 +109,7 @@ test('ticket 57: an interrupted reviewer opinion names its cause: own budget, pr
 // never enters the session or the model context, so measuring it closed every Builder whose `go test` printed more than 256 KiB.
 test('#109: a tool result whose full output exceeds toolBytes keeps the session; one whose model content exceeds it names the limit', async () => {
   const run = async (content: string, structured: string) => {
-    const gate = qualifyOAuth(
+    const gate = qualifySession(
       runtime().value,
       new AbortController().signal,
       () => true,
@@ -140,7 +140,7 @@ test('#109: a tool result whose full output exceeds toolBytes keeps the session;
 
 test('#109: a context or provider stream above its byte limit names that limit', async () => {
   const context = runtime();
-  const gate = qualifyOAuth(
+  const gate = qualifySession(
     context.value,
     new AbortController().signal,
     () => true,
@@ -160,7 +160,7 @@ test('#109: a context or provider stream above its byte limit names that limit',
       return { push() {}, end() {} };
     },
   } as unknown as ModelRuntime;
-  const streamed = qualifyOAuth(
+  const streamed = qualifySession(
     provider,
     new AbortController().signal,
     () => true,
@@ -196,7 +196,7 @@ const answered = { ...failedMessage('error'), stopReason: 'stop', errorMessage: 
 test('the Builder context is bounded by the Pi compaction, not a byte count; requests use the short prompt cache keyed by the session', () => {
   for (const budget of [builderBudget, reviewerBudget]) {
     const r = recording();
-    const gate = qualifyOAuth(
+    const gate = qualifySession(
       r.value,
       new AbortController().signal,
       () => true,
@@ -211,7 +211,7 @@ test('the Builder context is bounded by the Pi compaction, not a byte count; req
 
 test('a context-window refusal reaches the Pi so it compacts and retries; the session closes on it only when it ends there', () => {
   const r = recording();
-  const gate = qualifyOAuth(
+  const gate = qualifySession(
     r.value,
     new AbortController().signal,
     () => true,
@@ -229,7 +229,7 @@ test('a context-window refusal reaches the Pi so it compacts and retries; the se
 });
 
 test('tool arguments above toolBytes close the session naming that limit, before the tool runs', async () => {
-  const gate = qualifyOAuth(
+  const gate = qualifySession(
     runtime().value,
     new AbortController().signal,
     () => true,

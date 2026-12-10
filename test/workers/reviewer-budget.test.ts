@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime, ToolDefinition } from '#factory-pi';
-import { budgetFor, invocationBudget, qualifyOAuth, reviewerBudget } from '../../src/workers/oauth-qualification.js';
+import { budgetFor, invocationBudget, qualifySession, reviewerBudget } from '../../src/workers/oauth-qualification.js';
 
 // Ticket 51 (pilot 35, #126): the Spec reviewer of a medium change exhausted `reviewer-v1` (24 requests) three times and the Execution was held
 // REVIEWER_RETRY_LIMIT. Operator decision 2026-11-19: 48 requests, 160 tool calls and 30 minutes, fixed, recorded in the release.
@@ -17,7 +17,7 @@ test('ticket 51: the 48th request and the 160th tool call run; the next one clos
   const model = { provider: 'openai', id: 'gpt-6-luna', api: 'openai-responses' };
   const runtime = { streamSimple: () => ({ push() {}, end() {} }) } as unknown as ModelRuntime;
   let aborted = 0;
-  qualifyOAuth(
+  qualifySession(
     runtime,
     new AbortController().signal,
     () => true,
@@ -31,7 +31,7 @@ test('ticket 51: the 48th request and the 160th tool call run; the next one clos
   assert.throws(request, /WORKER_QUALIFICATION_CLOSED/);
   assert.equal(aborted, 1);
 
-  const tools = qualifyOAuth(
+  const tools = qualifySession(
     { streamSimple: () => ({ push() {}, end() {} }) } as unknown as ModelRuntime,
     new AbortController().signal,
     () => true,
@@ -44,7 +44,7 @@ test('ticket 51: the 48th request and the 160th tool call run; the next one clos
 });
 
 test('the reviewer bash counts in the same tool-call budget as its read', async () => {
-  const tools = qualifyOAuth(
+  const tools = qualifySession(
     { streamSimple: () => ({ push() {}, end() {} }) } as unknown as ModelRuntime,
     new AbortController().signal,
     () => true,
@@ -77,7 +77,7 @@ test('a reviewer with an adjusted budget runs to its adjusted request and tool-c
   const model = { provider: 'openai', id: 'gpt-6-luna', api: 'openai-responses' };
   const limits = budgetFor('standards', 'reviewer-v1', { requests: 60, tools: 200, deadlineMs: 30 * 60_000 });
   const runtime = { streamSimple: () => ({ push() {}, end() {} }) } as unknown as ModelRuntime;
-  const requests = qualifyOAuth(
+  const requests = qualifySession(
     runtime,
     new AbortController().signal,
     () => true,
@@ -89,7 +89,7 @@ test('a reviewer with an adjusted budget runs to its adjusted request and tool-c
   assert.throws(request, /WORKER_QUALIFICATION_CLOSED/);
   assert.equal(requests.exhausted(), 'requests');
 
-  const tools = qualifyOAuth(
+  const tools = qualifySession(
     { streamSimple: () => ({ push() {}, end() {} }) } as unknown as ModelRuntime,
     new AbortController().signal,
     () => true,
