@@ -827,7 +827,7 @@ test('a credential the Harness refused to a reviewer blocks the Work at once, na
   const blocked = work.impediments.filter(item => item.code === 'RECOVERY_BLOCKED');
   assert.equal(blocked.length, 1);
   assert.ok(
-    blocked[0]!.nextStep.includes('Claude Code credential of the spec reviewer (the `credentialFile` of `models.spec`)') &&
+    blocked[0]!.nextStep.includes('credential of the spec reviewer (the `credentialFile` of `models.spec`)') &&
       !blocked[0]!.nextStep.includes('models.standards') &&
       blocked[0]!.nextStep.includes('`factory login --harness claude-code`') &&
       blocked[0]!.nextStep.includes(`factory resume ${work.work_id} --new-review-round --request-id <id>`),
