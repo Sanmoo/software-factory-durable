@@ -148,12 +148,15 @@ test('an unmet contract refuses every Work of the key with every unmet item; onl
     { id: 'git', status: 'missing' },
     { id: 'gh', status: 'outdated', found: '1.9.0', minimum: '2.0.0' },
     { id: 'sshd', status: 'missing' },
-    { id: 'dockerd-starts', status: 'failed' },
+    { id: 'dockerd-starts', status: 'failed', detail: 'dockerd exited (exit status 1):\n  no cgroup mount' },
   ]);
   const refused = await prepare(works.first);
   assert.deepEqual(codeOf(refused), ['failure', 'ENVIRONMENT_CONTRACT_UNMET']);
   assert.ok(refused.status === 'failure');
-  assert.equal(refused.detail, 'The image does not meet the Environment contract: missing: git, sshd; outdated: gh 1.9.0 < 2.0.0; failed: dockerd-starts');
+  assert.equal(
+    refused.detail,
+    'The image does not meet the Environment contract: missing: git, sshd; outdated: gh 1.9.0 < 2.0.0; failed: dockerd-starts. Why: dockerd-starts: dockerd exited (exit status 1): no cgroup mount',
+  );
   assert.deepEqual(
     fake.account.sandboxes.map(sandbox => sandbox.state),
     ['destroyed'],

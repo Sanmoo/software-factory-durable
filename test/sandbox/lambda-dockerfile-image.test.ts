@@ -169,6 +169,7 @@ test('an image that does not meet the Environment contract is refused with every
       { id: 'gh', status: 'outdated', found: '1.9.2', minimum: '2.0.0' },
       { id: 'sshd', status: 'missing' },
       { id: 'dockerd-starts', status: 'failed' },
+      { id: 'dockerd', status: 'failed', minimum: '20.10.0', detail: `no version in (killed after the limit of 10s): ${'x'.repeat(1000)}` },
       { id: 'sh', status: 'ok' },
     ],
   };
@@ -176,14 +177,14 @@ test('an image that does not meet the Environment contract is refused with every
   assert.ok(refused.status === 'failure' && refused.code === 'ENVIRONMENT_CONTRACT_UNMET');
   assert.match(refused.detail!, /missing: git, sshd/);
   assert.match(refused.detail!, /outdated: gh 1\.9\.2 < 2\.0\.0/);
-  assert.match(refused.detail!, /failed: dockerd-starts/);
+  assert.match(refused.detail!, /failed: dockerd-starts, dockerd\. Why: dockerd: no version in \(killed after the limit of 10s\): x{113}$/);
   assert.doesNotMatch(refused.detail!, /\bsh\b(?!d)/);
   assert.deepEqual(
     verifications().map(microvm => microvm.state),
     ['TERMINATED'],
   );
 
-  // Another Work of the same key: the same refusal, without a new build or verification.
+  // Another Work of the same key: the same refusal, reasons included, read back from verification.json without a new verification.
   const repeated = await prepare(works.second);
   assert.deepEqual(repeated, refused);
   assert.equal(verifications().length, 1);
