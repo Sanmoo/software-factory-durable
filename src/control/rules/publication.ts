@@ -340,6 +340,11 @@ type ListedWork = {
   publication?: (Pick<PublicationView, 'branch' | 'state' | 'verified'> & Partial<Pick<PublicationView, 'attempts' | 'linkedHeads'>>) | null;
   preservation?: { branch: string; heads: readonly string[] } | undefined;
   execution?: { state: string; slot: { held: boolean } } | null | undefined;
+  /** The Work's result (`delivered`: only then does its Cleanup delete its own branch) and the merged own pull request head, from Control state. */
+  result?: string | null | undefined;
+  delivery?: { merge: { headSha: string } | null } | null | undefined;
+  /** The Cleanup of the Work's own resources: its `remote-branch` resource records what happened to that branch. */
+  cleanup?: { resources: readonly { id: string; attempts: readonly { outcome: string }[] }[] } | null | undefined;
 };
 /**
  * Ticket 61: the other Works' own publication expectations (same repository, not `self`, with at least one recorded head). Acceptance
@@ -362,6 +367,52 @@ export function otherPublications(works: readonly ListedWork[], self: { workId: 
 export const otherWorkBranches = (works: readonly ListedWork[], self: { workId: string; repositoryId: number }): string[] => [
   ...new Set(works.filter(work => work.work_id !== self.workId && work.repository.repositoryId === self.repositoryId).flatMap(work => ownBranchOf(work) ?? [])),
 ];
+/**
+ * The own branch of ANOTHER Work of this installation in the same repository that Control's own Cleanup deleted (or is deleting): the branch,
+ * the merged own pull request head the Cleanup deletes it at, and what the last attempt of its `remote-branch` resource recorded. Plain data
+ * from Control state; never inferred from the remote.
+ */
+export type OtherWorkCleanup = {
+  workId: string;
+  branch: string;
+  /** The Work is Delivered: only a Delivered Work's own branch is ever cleaned (an open or cancelled Work keeps its own). */
+  delivered: boolean;
+  /** `delivery.merge.headSha`: the merged own pull request head the tip must be for the Cleanup to delete the branch (none when never Delivered). */
+  headSha: string | null;
+  /** `removed`: an attempt recorded the deletion; `intended`: its result is not recorded yet; `other`: no attempt, or another result. */
+  outcome: 'removed' | 'intended' | 'other';
+};
+/** The result of the last recorded attempt of a `remote-branch` resource, as the deletion rule reads it. */
+const cleanupOutcomeOf = (resource: { attempts: readonly { outcome: string }[] }): OtherWorkCleanup['outcome'] => {
+  const last = resource.attempts.at(-1)?.outcome;
+  return last === 'removed' || last === 'intended' ? last : 'other';
+};
+/**
+ * What the Cleanup of the other Works of this installation in the same repository recorded for their own branches, from their listing. Only a
+ * Work whose Cleanup planned its own branch (`remote-branch:<branch>`) says anything about that branch.
+ *
+ * shortcut: a cleaned Work the operator forgot (`factory forget`) leaves the listing, so the deletion of its branch blocks again as any other;
+ * forgetting is an explicit act of the operator, requires the concluded Cleanup and is the accepted limit.
+ */
+export function otherWorkCleanups(works: readonly ListedWork[], self: { workId: string; repositoryId: number }): OtherWorkCleanup[] {
+  return works.flatMap(work => cleanupEntryOf(work, self));
+}
+/** One Work's entry of `otherWorkCleanups`: nothing when it is the Work itself, another repository, or its Cleanup never planned its branch. */
+const cleanupEntryOf = (work: ListedWork, self: { workId: string; repositoryId: number }): OtherWorkCleanup[] => {
+  const branch = ownBranchOf(work);
+  if (!anotherWorkInRepository(work, self) || !branch) return [];
+  const resource = resourceOf(work, `remote-branch:${branch}`);
+  if (!resource) return [];
+  const delivered = work.result === 'delivered';
+  return [
+    { workId: work.work_id, branch, delivered, headSha: delivered ? (work.delivery?.merge?.headSha ?? null) : null, outcome: cleanupOutcomeOf(resource) },
+  ];
+};
+/** Whether `work` is ANOTHER Work of this installation in the repository `self` decides for. */
+const anotherWorkInRepository = (work: ListedWork, self: { workId: string; repositoryId: number }) =>
+  work.work_id !== self.workId && work.repository.repositoryId === self.repositoryId;
+/** The Cleanup resource `id` of a Work, when its Cleanup planned it. */
+const resourceOf = (work: ListedWork, id: string) => (work.cleanup?.resources ?? []).find(item => item.id === id);
 const ownBranchOf = (work: ListedWork) => work.publication?.branch ?? work.preservation?.branch ?? work.branch;
 /** The heads Control recorded for a Work's publication: attempted, linked, and the verified head it requested. */
 const recordedHeads = (publication: ListedWork['publication']) => [
@@ -422,6 +473,61 @@ export function unsettledConcurrentPushes(changed: readonly string[], now: Recor
   return changed.length > 0 && changed.every(ref => live.has(ref) && now[ref] !== undefined);
 }
 
+/**
+ * Contents W is repository-wide: after an attempt, another branch or tag changed since the request's snapshot blocks (explicit refs) unless
+ * its push activity shows it is not the guest's effect; the changes another Work of this installation is still making decide nothing on this
+ * read. Null when this read may decide as it always does (before any attempt, or with no snapshot of the window).
+ */
+function refChangeDecision(
+  input: Parameters<typeof decideDiscovery>[0],
+  observation: Extract<DiscoveryObservation, { kind: 'observed' }>,
+  expect: Expect,
+  app: FactoryAppIdentity,
+  ownPullRequest: CandidateFacts | null,
+  candidates: Summary,
+): DiscoveryDecision | null {
+  if (!input.attempted || !input.refsBefore) return null;
+  const refs = observation.refs;
+  if (refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${refs.code}`], candidates };
+  const changed = guestReachableRefChanges(changedRefs(input.refsBefore, refs.refs, expect.branch, input.others ?? [], input.baseMerge), {
+    before: input.refsBefore,
+    now: refs.refs,
+    activity: observation.refActivity,
+    app,
+    otherBranches: input.otherBranches,
+    cleanups: input.cleanups,
+  }).slice(0, 16);
+  const unsettled = unsettledRefChangeReasons(changed, {
+    before: input.refsBefore,
+    now: refs.refs,
+    others: input.others ?? [],
+    cleanups: input.cleanups ?? [],
+    wipPushes: input.wipPushes,
+  });
+  if (unsettled) return { outcome: 'incomplete', reasons: unsettled, candidates };
+  return changed.length ? { outcome: 'blocked', reasons: [`UNEXPECTED_REF_CHANGE:${changed.join(',')}`], pullRequest: ownPullRequest, candidates } : null;
+}
+
+/**
+ * The changed refs this read may not decide on yet: another Work's own branch a live Builder may still be pushing (a sandbox without a
+ * persistent disk publishes work in progress), and a deletion another Work's own Cleanup is making now, its result not recorded yet. Both are
+ * read again on a later pass; anything else is the guest's effect or a settled change.
+ */
+function unsettledRefChangeReasons(
+  changed: readonly string[],
+  facts: {
+    before: Record<string, string>;
+    now: Record<string, string>;
+    others: readonly OtherPublication[];
+    cleanups: readonly OtherWorkCleanup[];
+    wipPushes?: boolean | undefined;
+  },
+): string[] | null {
+  if (facts.wipPushes && unsettledConcurrentPushes(changed, facts.now, facts.others)) return [`CONCURRENT_WORK_PUSH_UNSETTLED:${changed.join(',')}`];
+  if (unsettledCleanups(changed, facts.before, facts.now, facts.cleanups)) return [`CLEANUP_UNSETTLED:${changed.join(',')}`];
+  return null;
+}
+
 /** A branch's push activity as GitHub reports it, newest first: who moved it from which tip to which (a deletion ends at the zero tip). */
 export type PushActivity = NonNullable<Extract<DiscoveryObservation, { kind: 'observed' }>['activity']>;
 type Push = Extract<PushActivity, { state: 'complete' }>['entries'][number];
@@ -450,8 +556,10 @@ function pushesSince(activity: PushActivity | undefined, from: string | undefine
  * Which of `changed` (the result of `unexpectedRefChanges`) may be an effect of the guest. The publication token writes to the whole
  * repository and GitHub does not separate push from merge, so the push activity of each ref names who moved it since the snapshot: a ref
  * every one of whose pushes someone other than the Factory App made is a person's work, never the guest's; another Work's own branch the
- * Factory App created or moved is that Work's publication. A push of the Factory App anywhere else, a deletion of another Work's branch by
- * it, and a ref whose pushes cannot be read in full or whose author is not named still count.
+ * Factory App created or moved is that Work's publication; and the deletion of another Delivered Work's own branch at exactly the merged own
+ * pull request head, which that Work's own Cleanup recorded (`removed`), is the Cleanup, never the guest, whatever GitHub's account of the
+ * push says (the App of Control and the App of the guest are the same). A push of the Factory App anywhere else, a deletion of
+ * another Work's branch no recorded Cleanup explains, and a ref whose pushes cannot be read in full or whose author is not named still count.
  */
 export function guestReachableRefChanges(
   changed: readonly string[],
@@ -461,17 +569,41 @@ export function guestReachableRefChanges(
     activity: Record<string, PushActivity> | undefined;
     app: FactoryAppIdentity;
     otherBranches: readonly string[] | undefined;
+    /** The other Works' branches Control's own Cleanup deleted (or is deleting), from Control state. */
+    cleanups?: readonly OtherWorkCleanup[] | undefined;
   },
 ): string[] {
   const byApp = (actor: { login: string; id: number }) => actor.id === facts.app.id && actor.login.toLowerCase() === facts.app.login.toLowerCase();
   const otherWork = new Set((facts.otherBranches ?? []).map(branch => `refs/heads/${branch}`));
   const explained = (ref: string) => {
+    if (cleanupAt(facts.cleanups, ref, facts.before[ref], facts.now[ref])?.outcome === 'removed') return true;
     const pushes = pushesSince(facts.activity?.[ref], facts.before[ref], facts.now[ref]);
     if (!pushes || pushes.some(push => !push.actor)) return false;
     const fromApp = pushes.some(push => byApp(push.actor!));
     return !fromApp || (otherWork.has(ref) && facts.now[ref] !== undefined);
   };
   return changed.filter(ref => !explained(ref));
+}
+/**
+ * The other Work's Cleanup of `ref` when `ref` went from its snapshot tip to absent and that tip is exactly the merged own pull request head the
+ * Cleanup deletes the branch at; undefined otherwise (a creation, a move, another tip, a Work never Delivered).
+ */
+const cleanupAt = (cleanups: readonly OtherWorkCleanup[] | undefined, ref: string, tip: string | undefined, now: string | undefined) =>
+  tip !== undefined && now === undefined
+    ? (cleanups ?? []).find(cleanup => cleanup.delivered && cleanup.headSha === tip && `refs/heads/${cleanup.branch}` === ref)
+    : undefined;
+/**
+ * Whether every change of `changed` may be the deletion another Work's own Cleanup is making — its attempt recorded as `intended`, its result
+ * not recorded yet — so nothing is decided on this read and a later pass reads the ref again (as `unsettledConcurrentPushes`, and never a
+ * block on a cleanup that has just run).
+ */
+function unsettledCleanups(
+  changed: readonly string[],
+  before: Record<string, string>,
+  now: Record<string, string>,
+  cleanups: readonly OtherWorkCleanup[],
+): boolean {
+  return changed.length > 0 && changed.every(ref => cleanupAt(cleanups, ref, before[ref], now[ref])?.outcome === 'intended');
 }
 
 const refChange = /^UNEXPECTED_REF_CHANGE:/;
@@ -621,6 +753,8 @@ export function decideDiscovery(input: {
   deliveredBase?: BaseMergeRefs | null;
   /** The own branches of the other Works of this installation in this repository (Control state). */
   otherBranches?: readonly string[];
+  /** What Control's own Cleanup recorded for the other Works' own branches in this repository (Control state). */
+  cleanups?: readonly OtherWorkCleanup[];
   /** The only attempt of this head expected the own branch ABSENT (it pushed); no PR-only continuation ran yet. */
   prOnlyRecovery?: boolean;
   known?: KnownRemote;
@@ -686,21 +820,8 @@ export function decideDiscovery(input: {
     : [];
   const stopped = attemptStop(input, observation, own, unknownPulls, blocked);
   if (stopped) return { ...stopped, candidates };
-  // Contents W is repository-wide: after an attempt, another branch/tag changed since the request's snapshot blocks (explicit refs) unless
-  // its push activity shows it is not the guest's effect.
-  if (input.attempted && input.refsBefore) {
-    if (observation.refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${observation.refs.code}`], candidates };
-    const changed = guestReachableRefChanges(changedRefs(input.refsBefore, observation.refs.refs, expect.branch, input.others ?? [], input.baseMerge), {
-      before: input.refsBefore,
-      now: observation.refs.refs,
-      activity: observation.refActivity,
-      app: expect.app,
-      otherBranches: input.otherBranches,
-    }).slice(0, 16);
-    if (input.wipPushes === true && unsettledConcurrentPushes(changed, observation.refs.refs, input.others ?? []))
-      return { outcome: 'incomplete', reasons: [`CONCURRENT_WORK_PUSH_UNSETTLED:${changed.join(',')}`], candidates };
-    if (changed.length) return blocked([`UNEXPECTED_REF_CHANGE:${changed.join(',')}`], own[0] ?? null);
-  }
+  const refChange = refChangeDecision(input, observation, expect, expect.app, own[0] ?? null, candidates);
+  if (refChange) return refChange;
   if (unknownPulls.length) return { outcome: 'held', reasons: unknownPulls, candidates };
   const tip = observation.branch;
   const pull = own[0];

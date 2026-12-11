@@ -50,6 +50,7 @@
     "test/control/partial-review-recovery-rules.test.ts",
     "test/control/preservation-gate.test.ts",
     "test/control/preservation-rules.test.ts",
+    "test/control/publication-cleanup-rules.test.ts",
     "test/control/publication-rules.test.ts",
     "test/control/publication61-rules.test.ts",
     "test/control/question-rules.test.ts",
