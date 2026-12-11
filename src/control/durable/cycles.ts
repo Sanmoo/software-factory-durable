@@ -55,6 +55,7 @@ import { createLabelExitDesk, intendLabelExit } from './label-exit.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { blockedRequestResolved } from './self-recovery.js';
 import { readOriginTip } from './origin-read.js';
+import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
 
 // Ticket 25 durable commits and the cycle desk (spec §3.4 "Aceitar comando", "Interromper/cancelar", "Confirmar efeito"; §4.1; §11.3; §12.3).
@@ -896,11 +897,8 @@ export function createCycleDesk(deps: {
   async function ownPullRequestOutcome(work: WorkRecord) {
     const own = ownPullRequestOf(work);
     if (!own) return 'none' as const;
-    const scope = configured(work.repository.repository);
-    if (!scope || !deps.access.repository.readOwnMerge) return 'unread' as const;
-    const read = await deps.access.repository
-      .readOwnMerge({ repo: scope, repositoryId: work.repository.repositoryId, number: own.number, pullRequestId: own.pullRequestId, nodeId: own.nodeId })
-      .catch(() => null);
+    const target = ownMergeTarget(work, deps.access.repositories);
+    const read = target ? await readOwnMergeOf(deps.access.repository, target) : null;
     if (!read || read.kind !== 'observed') return 'unread' as const;
     return decideMerge(own, mergeExpectation(work), read.pullRequest).outcome;
   }

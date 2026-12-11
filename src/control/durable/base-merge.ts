@@ -1,6 +1,6 @@
 import type { GitHubScope } from '../../contracts/index.js';
 import type { MergeCommitOrigin } from '../../code-repository/index.js';
-import type { AccessDependencies, ConfiguredRepository } from '../types.js';
+import type { AccessDependencies } from '../types.js';
 import {
   baseMergeCandidate,
   baseMergeCommitUnreadStep,
@@ -11,7 +11,7 @@ import {
   type BaseMergeFacts,
   type DeliveredBaseUnread,
 } from '../rules/base-merge.js';
-import { ownPullRequestOf } from '../rules/delivery.js';
+import { configuredRepositoryOf, ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import { adoptBaseMerge } from './publication.js';
 import { recordMergeCommitCompleted } from './delivery.js';
 import { guardedChange, openCurrentWork, workExists, type WorkRecord } from './work-record.js';
@@ -57,44 +57,32 @@ export type BaseCompletion = {
  * CodeRepository contract gains no operation (it is the delivery read it already has). Returns how many commits were completed.
  */
 export async function completeBaseMerges(input: BaseCompletion): Promise<number> {
-  const read = input.access.repository.readOwnMerge;
-  if (!read) return 0;
+  const completable = unreadBaseMerges(input.works)
+    .slice(0, input.limit)
+    .filter(base => configuredRepositoryOf(base, input.access.repositories) !== undefined);
   let completed = 0;
-  for (const base of unreadBaseMerges(input.works).slice(0, input.limit)) if (await completeBase(input, read, base)) completed++;
+  for (const base of completable) if (await completeBase(input, base)) completed++;
   return completed;
 }
 
 /**
- * The merge commit a read of `base`'s own pull request reports, with its origin and what GitHub sent: null when the read did not conclude or
- * did not bring the commit (the delivery stays as it is and the next pass reads it again).
+ * The merge commit a delivery read of `base`'s own pull request reports, with its origin and what GitHub sent: null when the read did not
+ * conclude or did not bring the commit (the delivery stays as it is and the next pass reads it again).
  */
-async function readMergeCommit(
+async function mergeCommitOf(
   input: BaseCompletion,
-  read: NonNullable<AccessDependencies['repository']['readOwnMerge']>,
   base: WorkRecord,
-  scope: ConfiguredRepository,
 ): Promise<{ number: number; commit: string; origin: MergeCommitOrigin | null; reported: 'value' | 'null' | 'absent' } | null> {
-  const own = ownPullRequestOf(base);
-  if (!own) return null;
-  const observation = await read
-    .call(input.access.repository, {
-      repo: scope,
-      repositoryId: base.repository.repositoryId,
-      number: own.number,
-      pullRequestId: own.pullRequestId,
-      nodeId: own.nodeId,
-    })
-    .catch(() => null);
+  const target = ownMergeTarget(base, input.access.repositories);
+  const observation = target ? await readOwnMergeOf(input.access.repository, target) : null;
   const pull = observation?.kind === 'observed' ? observation.pullRequest : null;
   if (!pull?.merged || !pull.mergeCommitSha) return null;
   return { number: pull.number, commit: pull.mergeCommitSha, origin: pull.mergeCommitOrigin, reported: pull.reported.mergeCommitSha };
 }
 
 /** One read of the Delivered Base's own pull request, recording the merge commit it brings: whether it completed the delivery. */
-async function completeBase(input: BaseCompletion, read: NonNullable<AccessDependencies['repository']['readOwnMerge']>, base: WorkRecord): Promise<boolean> {
-  const scope = input.access.repositories.find(item => item.repository.toLowerCase() === base.repository.repository.toLowerCase());
-  if (!scope) return false;
-  const found = await readMergeCommit(input, read, base, scope);
+async function completeBase(input: BaseCompletion, base: WorkRecord): Promise<boolean> {
+  const found = await mergeCommitOf(input, base);
   if (!found) return false;
   const recorded = await recordMergeCommitCompleted(input.session, base.work_id, found);
   return recorded === 'completed';

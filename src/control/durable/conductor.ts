@@ -24,7 +24,6 @@ import type {
   PollingClock,
 } from '../types.js';
 import { stackedBase, startable } from '../rules/dependencies.js';
-import { ownPullRequestOf } from '../rules/delivery.js';
 import { recordEnvironment } from './admission.js';
 import { currentExecution, guardedChange, readWork, type WorkRecord } from './work-record.js';
 import type { OwnerStop } from './owner-stop.js';
@@ -112,6 +111,7 @@ import { recordChannelReport, recordChannelReportUnread } from './channel-report
 import { budgetExhaustedCode } from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
 import type { HandoffEvent, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
+import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
 import { createReviewRound } from './review-round.js';
 import { updateTarget } from '../rules/repair.js';
@@ -1497,13 +1497,8 @@ function conductorOf(deps: ConductorDependencies) {
   }
   /** Whether the Work's own pull request is merged on GitHub, by a read now; null when it does not conclude. */
   async function ownMerged(work: WorkRecord): Promise<boolean | null> {
-    const own = ownPullRequestOf(work);
-    const scope = configuredScope(work);
-    const ref =
-      own && scope
-        ? { repo: scope, repositoryId: work.repository.repositoryId, number: own.number, pullRequestId: own.pullRequestId, nodeId: own.nodeId }
-        : null;
-    const read = ref ? await deps.access.repository.readOwnMerge?.(ref).catch(() => null) : null;
+    const target = ownMergeTarget(work, deps.access.repositories);
+    const read = target ? await readOwnMergeOf(deps.access.repository, target) : null;
     return read?.kind === 'observed' ? read.pullRequest.merged : null;
   }
   /** The Base of this Stacked Work whose branch `branch` (not the trunk) is gone from `origin`, when that Base is known and not merged. */
