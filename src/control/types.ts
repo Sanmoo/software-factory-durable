@@ -1811,7 +1811,7 @@ export type StackTrunkConflict = { code: 'STACK_TRUNK_CONFLICT'; baseHead: strin
  * The wait of a Work whose publication targets the branch of a Delivered Base whose merge commit was not read yet: the wait code `status`
  * shows, which Base it is and the branch it was merged from, since when, and the next step (the Factory reads that merge again by itself).
  */
-export type BaseMergeUnread = { code: 'BASE_MERGE_COMMIT_UNREAD'; base: string; branch: string; since: string; nextStep: string };
+export type BaseMergeCommitUnread = { code: 'BASE_MERGE_COMMIT_UNREAD'; base: string; branch: string; since: string; nextStep: string };
 /**
  * Why a Stacked Work stopped, waiting for an act of the developer on GitHub (or the removal of its label): a Work below it in its pile closed
  * without merge or cancelled (`stopped`; `dependency`: whether it is one of the Work's Dependencies), its own pull request taken off its stack
@@ -2189,7 +2189,7 @@ export type WorkView = {
    * The Delivered Base whose merge commit was not read yet, whose branch this Work's publication targets: nothing is published nor activated
    * there and the Work waits, with this code in `status`, until a read of the Base brings the commit. Absent or null: no such wait.
    */
-  baseMergeUnread?: BaseMergeUnread | null;
+  baseMergeCommitUnread?: BaseMergeCommitUnread | null;
   /** The admission label taken off the Ticket once the cycle ended (delivery or cancellation). Absent: the cycle has not ended. */
   labelExit?: LabelExitView;
   /** Why the admission label back on the Ticket did not start the next cycle yet (latest reasons, re-read on each pass); absent: none. */

@@ -115,7 +115,7 @@ import type { HandoffEvent, WorkerCompletion, WorkerQuestion } from '../../worke
 import type { Session } from './store.js';
 import { createReviewRound } from './review-round.js';
 import { updateTarget } from '../rules/repair.js';
-import { deliveredBaseOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
+import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
 import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
 
@@ -1810,11 +1810,18 @@ function conductorOf(deps: ConductorDependencies) {
       if (stop?.cessationConfirmed) await bootClock.noteEnd(lost ? 'loss' : 'end');
     };
     /**
-     * The live basis evaluated for its publication in this boot, unless the Base the Execution started over was delivered meanwhile: then
-     * nothing is published over that Base's branch, and after the boot the Work is rebased onto the trunk.
+     * The live basis evaluated for its publication in this boot, unless the Base the Execution started over was delivered meanwhile — its
+     * merge commit read or not: then nothing is published over that Base's branch, and after the boot the Work is rebased onto the trunk,
+     * waiting for the commit first when GitHub did not give it.
      */
     const liveBasis = async () => {
-      if (!deliveredBaseOf(execution.request.base, work.repository, await deps.readWorks())) return evaluateLivePublication(session, work.work_id, executionId);
+      const listing = await deps.readWorks();
+      const unread = deliveredBaseUnreadOf(execution.request.base, work.repository, listing);
+      if (unread) {
+        observe(work.work_id, 'publication-base-merge-unread', [unread.branch]);
+        return 'stale' as const;
+      }
+      if (!deliveredBaseOf(execution.request.base, work.repository, listing)) return evaluateLivePublication(session, work.work_id, executionId);
       observe(work.work_id, 'publication-base-delivered', [execution.request.base]);
       return 'stale' as const;
     };
