@@ -24,7 +24,11 @@ function reasonLine(code: string, unit: string, message: string): number {
   return 0;
 }
 
-/** A YAML file of the installation root as a document, or undefined when it is missing, not a regular file or not plain YAML. */
+/**
+ * A YAML file of the installation root as a document, or undefined when it is missing, not a regular file or not plain YAML. It is the
+ * same tolerance as the installation's own reader, kept here beside the schema: this command runs while the controller is down, and
+ * loading the Sandbox and the definition validator to read one field of config.yaml is what it must not do.
+ */
 async function tolerantDocument(path: string): Promise<unknown> {
   try {
     const info = await lstat(path);
