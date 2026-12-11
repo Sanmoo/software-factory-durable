@@ -35,8 +35,7 @@ Funcionalidade: Orçamento e Bloqueios
     E a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot
 
   Cenário: Um repositório sem tempo limite declarado usa o padrão de 4 h
-    Dado um repositório sem tempo limite declarado
-    E um Trabalho em execução
+    Dado um Trabalho em execução
     Quando passam 4 horas
     Então o Ticket recebe um comentário com a Pergunta da fábrica sobre o tempo limite
     E a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot

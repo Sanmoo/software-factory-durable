@@ -7,6 +7,7 @@ import {
   counterOf,
   counterView,
   durationView,
+  executionTimeoutSeconds,
   exhaustionImpediment,
   grantDecision,
   initialBudget,
@@ -104,6 +105,12 @@ test('AC3: a grant applies only through an open current Work with a positive bou
   assert.deepEqual(grantDecision({ work: { result: 'open', current: false }, amount: 1 }), { kind: 'refuse', code: 'WORK_NOT_CURRENT' });
   for (const amount of [0, -1, 1.5, 101, Number.NaN])
     assert.deepEqual(grantDecision({ work: { result: 'open', current: true }, amount }), { kind: 'refuse', code: 'GRANT_AMOUNT_INVALID' }, String(amount));
+});
+
+test('the Tempo limite of an Execution is the value its repository declares, or the release default of 4 h when it declares none', () => {
+  assert.equal(executionTimeoutSeconds(undefined), 14400, 'a repository that declares no timeoutSeconds');
+  assert.equal(executionTimeoutSeconds(null), 14400, 'an Execution admitted when no value was known');
+  assert.equal(executionTimeoutSeconds(300), 300, 'a declared value still wins');
 });
 
 test('AC4/AC5/AC6: timeout is reached only on the local monotonic elapsed value; no timeout means no cut at 60 minutes or any other value', () => {

@@ -125,7 +125,7 @@ test('production composition: the release profile for all three roles, the deriv
     assert.match(summary.profiles[role].systemPromptSha256, /^[0-9a-f]{64}$/);
   }
   assert.notEqual(summary.profiles.builder.systemPromptSha256, summary.profiles.spec.systemPromptSha256);
-  // Spec §4.4: production composes NO worker clock deadline; the repository's timeout applies, 4 h when it declares none.
+  // Production composes NO worker clock deadline; the repository's timeout applies, 4 h when it declares none.
   assert.equal('deadlineMs' in ports.builder, false);
   assert.equal('deadlineSeconds' in ports.builder, false);
   assert.equal('timeoutSeconds' in ports.builder, false);
