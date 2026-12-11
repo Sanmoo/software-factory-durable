@@ -105,6 +105,25 @@ test('a change to the runner runs the static checks and the runner tests; one to
     assert.match(run(file).widened ?? '', /shared configuration changed/, file);
 });
 
+test('a change that only publishes a new version of the skill pack does not widen: its scope runs the registry tests, Format and Secrets', () => {
+  const registry = ['test/workers/skill-pack-versions.test.ts', 'test/workers/skill-pack-source.test.ts', 'test/workers/skill-pack.test.ts'];
+  const tests = [...registry, 'test/control/x.test.ts'];
+  for (const file of ['assets/skill-pack-versions.json', 'assets/skill-pack-source/manifest.json', 'assets/skill-pack-source/skills/implement/SKILL.md']) {
+    const plan = planValidation('change', policy, { files: [file], deleted: [] }, { edges: new Map(), unresolved: [] }, tests, undefined);
+    assert.equal(plan.widened, undefined, file);
+    assert.deepEqual(plan.configuration, [{ name: 'skill pack', files: [file] }], file);
+    assert.deepEqual(
+      plan.entries.flatMap(entry => (entry.decision === 'run' ? [[entry.check.id, entry.scope, entry.files]] : [])),
+      [
+        ['format', 'whole', []],
+        ['secrets', 'whole', []],
+        ['integration-tests', 'affected', [...registry].sort()],
+      ],
+      file,
+    );
+  }
+});
+
 test('a declared family names, by list, test files and roots that exist: renaming one fails here, not silently', () => {
   const families = policy.checks.filter(check => check.familyRoots);
   assert.deepEqual(

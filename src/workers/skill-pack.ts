@@ -3,7 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/index.js';
+import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill-pack.js';
 
 /** The Factory's own versioned Builder skill packs (spec §6.3): distributed with the Factory, never a personal profile or registry.
  * A published version is never edited in place; a change is a new version (v1 = ticket 09, v2 = ticket 10 ask_user/resume,

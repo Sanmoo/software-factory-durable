@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { factorySkillPackIds } from '../../src/contracts/index.js';
+import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { loadSkillPack, skillPackContinues, skillPacks, triagerActivationFields, triagerActivationPrompt } from '../../src/workers/skill-pack.js';
 
 // The rules of the pack the source holds, the one a new Work gets. A published version is its git tree and never changes

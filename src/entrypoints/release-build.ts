@@ -7,7 +7,8 @@ import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { arch, homedir, platform, release as kernelRelease } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
-import { controlStorageCompatibility, factorySkillPackIds } from '../contracts/index.js';
+import { controlStorageCompatibility } from '../contracts/index.js';
+import { factorySkillPackIds } from '../contracts/skill-pack.js';
 import { configurationSchemaVersion, factoryDefinitionSchemaVersion } from './configuration.js';
 import {
   applicationRoot,

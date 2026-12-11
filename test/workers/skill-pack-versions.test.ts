@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { factorySkillPackIds } from '../../src/contracts/index.js';
+import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { loadSkillPack, skillPacks } from '../../src/workers/skill-pack.js';
 import { publishedVersions, skillPackSource } from '../../scripts/skill-pack/materialize.ts';
 

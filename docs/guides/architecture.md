@@ -24,7 +24,7 @@ As fronteiras são verificadas, não confiadas: um import cruzado que o mapa nã
 
 ## Onde estão os fatos
 
-- Mapa de contextos, entradas públicas (`index.ts`), regras de composição, donos de SDK e ciclos: [.dependency-cruiser.cjs](../../.dependency-cruiser.cjs).
+- Mapa de contextos, entradas públicas (`index.ts`, mais `src/contracts/skill-pack.ts`, a lista de versões do pacote de skills que só os consumidores do registro importam), regras de composição, donos de SDK e ciclos: [.dependency-cruiser.cjs](../../.dependency-cruiser.cjs).
 - Regras de carregamento analisável e proibições de relógio/I/O nas regras puras: [eslint.config.mjs](../../eslint.config.mjs).
 - Testes das próprias regras de arquitetura: [test/architecture/](../../test/architecture/).
 - Núcleo (`control`, `workers`) para limites mais estritos: a política de seleção em [scripts/test-runner/policy.json](../../scripts/test-runner/policy.json).

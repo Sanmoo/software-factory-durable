@@ -7,7 +7,7 @@ import {
   latestContinuationPack,
   productionSkillPack,
 } from '../../src/entrypoints/controller/composition.js';
-import { factorySkillPackIds } from '../../src/contracts/index.js';
+import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -444,41 +444,6 @@ export const reviewVerdictFormat = (role: ReviewerRole) => {
 };
 
 /**
- * Versioned Factory skill packs shipped with this release (from v13 on one pack serves every role: its manifest names the role of each skill and prompt). A published pack is never edited: a change appends a new id (the pack
- * decides its own guest paths and, in its manifest, which session protocols it supports). Consumers derive their enum/registry from this
- * list. The repository holds only the current pack (assets/skill-pack-source); the published ones are git trees listed in
- * assets/skill-pack-versions.json, built into assets/skill-pack/<id>/ (docs/adr/0005-skill-packs-built-from-git.md).
- */
-export const factorySkillPackIds = [
-  'factory-skills-v1',
-  'factory-skills-v2',
-  'factory-skills-v3',
-  'factory-skills-v4',
-  'factory-skills-v5',
-  'factory-skills-v6',
-  'factory-skills-v7',
-  'factory-skills-v8',
-  'factory-skills-v9',
-  'factory-skills-v10',
-  'factory-skills-v11',
-  'factory-skills-v12',
-  'factory-skills-v13',
-  'factory-skills-v14',
-  'factory-skills-v15',
-  'factory-skills-v16',
-  'factory-skills-v17',
-  'factory-skills-v18',
-  'factory-skills-v19',
-  'factory-skills-v20',
-  'factory-skills-v21',
-  'factory-skills-v22',
-  'factory-skills-v23',
-  'factory-skills-v24',
-  'factory-skills-v25',
-] as const;
-export type FactorySkillPackId = (typeof factorySkillPackIds)[number];
-
-/**
  * Ticket 33: the Control storage format this release operates and the formats its explicit upgrade migrates from. Owned by Control
  * (which enforces it); declared in each release manifest so an upgrade or rollback can decide, BEFORE changing anything, whether a release
  * may operate a given storage. A release manifest without this declaration predates ticket 33 and operates format 1 only.
