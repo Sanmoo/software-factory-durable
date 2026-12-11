@@ -30,6 +30,7 @@ import {
   decideDiscovery,
   otherPublications,
   otherWorkBranches,
+  otherWorkCleanups,
   publicationAttempted,
   publicationResumes,
   publicationStep,
@@ -317,6 +318,8 @@ export function createDispatcher(deps: {
       // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
       others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
+      // The branches Control's own Cleanup deleted (or is deleting) in the same repository: what it recorded explains the deletion.
+      cleanups: otherWorkCleanups(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       baseMerge: baseMergeRefs(publication.baseMerge),
       // The Base whose branch the publication targets, once Delivered: its merge may have deleted that branch during the attempt.
       deliveredBase: deliveredBaseRefs(publication.base, work.repository, listing),
