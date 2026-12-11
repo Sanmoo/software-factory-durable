@@ -16,6 +16,13 @@ export const exhaustionCodes = {
   continuations: 'CONTINUATION_LIMIT_REACHED',
 } as const;
 
+/** A ceiling as the Budget records it at admission: the limit of the repository configuration, and no grant yet. */
+export const initialCost = (costLimitUsd?: number | undefined): BudgetCost => ({
+  limitUsd: costLimitUsd ?? defaultLimits.costUsd,
+  grantedUsd: 0,
+  grants: [],
+});
+
 /** Snapshot at admission of the repository configuration (defaults three/three). Later YAML changes never alter it. */
 export function initialBudget(
   limits: { correctionLimit?: number | undefined; recoveryLimit?: number | undefined; costLimitUsd?: number | undefined },
@@ -27,7 +34,7 @@ export function initialBudget(
     corrections: counter(limits.correctionLimit ?? defaultLimits.corrections),
     recoveries: counter(limits.recoveryLimit ?? defaultLimits.recoveries),
     continuations: counter(defaultLimits.continuations),
-    cost: { limitUsd: limits.costLimitUsd ?? defaultLimits.costUsd, grantedUsd: 0, grants: [] },
+    cost: initialCost(limits.costLimitUsd),
     source: { kind: 'repository-configuration', repository, recordedAt },
     grants: [],
   };
