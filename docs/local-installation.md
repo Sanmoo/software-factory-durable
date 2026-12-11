@@ -670,7 +670,9 @@ autorizada antes da operação.
 Pré-requisito do host: Node **>= 24.21.0 e < 25** no `PATH` (a faixa que o campo `node` do manifesto declara). A release
 não traz Node ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)): o launcher executa o `node` do `PATH`, sem
 `NODE_OPTIONS`, `NODE_PATH` e `NODE_COMPILE_CACHE`. Fora da faixa, todo comando termina com `RELEASE_NODE_UNSUPPORTED`
-(exit 3), a versão encontrada e a faixa exigida; só o `doctor` roda e mostra `release:node: blocked`.
+(exit 3), a versão encontrada e a faixa exigida. Duas exceções rodam assim mesmo, porque as duas relatam o estado da
+instalação: o `doctor`, que mostra `release:node: blocked`, e o `alert` da unidade de alerta, que publica o motivo no
+webhook (ver [o alerta](#controlador-parado) e o [ADR 0024](adr/0024-the-alert-runs-outside-the-release-node-range.md)).
 
 A release é construída **fora** do host operador por
 `dist/src/entrypoints/release-build.js` (ferramenta de desenvolvimento; nunca roda em produção):
@@ -986,10 +988,11 @@ caminho sem esperar uma falha. Uma instalação que já tinha a unidade do contr
 `OnFailure=`, só ganha a ligação depois de apagar essa unidade e rodar o `setup --service` de novo: a unidade preservada
 fica como estava, e o `setup` nunca a reescreve.
 
-**O que o webhook não cobre.** Fora da faixa de Node que a release declara, nada dela roda: a unidade de alerta é barrada
-no mesmo portão do controlador (`RELEASE_NODE_UNSUPPORTED`), e esse motivo fica no journal da unidade e no `doctor`
-(`release:node: blocked`), não no webhook. Sem um webhook legível, o motivo da falha também não sai da instalação: o
-`factory alert` escreve no journal da unidade de alerta, em uma linha JSON, por que não alertou.
+**A recusa do próprio Node.** O alerta vale também quando o motivo é o Node: fora da faixa que a release declara nenhum
+comando dela roda, mas o `factory alert` é a segunda exceção do portão, ao lado do `doctor`, e publica no webhook a linha
+que a unidade deixou no journal (`RELEASE_NODE_UNSUPPORTED`, com a versão encontrada e a faixa exigida). Sem um webhook
+legível, o motivo da falha não sai da instalação: o `factory alert` escreve no journal da unidade de alerta, em uma linha
+JSON, por que não alertou.
 
 A receita manual que a unidade de alerta substitui é a do `OnFailure=` escrito à mão. Uma ferramenta de observabilidade
 que o Operador já use continua valendo, e não é preciso abandoná-la: ler o estado `failed` da unidade

@@ -179,7 +179,7 @@ test('foreground run and the explicitly requested user service use the same stab
   assert.equal(resolve(root), root);
 });
 
-test('a Node outside the range the release declares: every command refuses with RELEASE_NODE_UNSUPPORTED, and doctor runs and shows release:node blocked', async () => {
+test('a Node outside the range the release declares: setup, status, run and upgrade refuse with RELEASE_NODE_UNSUPPORTED, and doctor runs and shows release:node blocked', async () => {
   const installation = join(work, 'installation-node-range');
   await mkdir(installation, { mode: 0o700 });
   const extracted = spawnSync('tar', ['-xpkf', join(output, report.archive), '-C', installation], { encoding: 'utf8' });
