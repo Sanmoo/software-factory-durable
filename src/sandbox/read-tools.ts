@@ -175,8 +175,8 @@ const hasBinaryBytes = (data: Buffer) => data.some(byte => (byte < 32 && byte !=
  * an unknown binary are that read's own answers, ordinary tool errors in the worker; every other failing capture keeps
  * PROTECTED_READ_UNAVAILABLE, as the Reviewer's read does.
  */
-const protectedFailureCode = (input: { evidenceBinary: boolean; imageSourceOverBudget: boolean; role: string }): string => {
-  if (input.evidenceBinary) return 'READ_BINARY_UNSUPPORTED';
+const protectedFailureCode = (input: { visualEvidenceBinary: boolean; imageSourceOverBudget: boolean; role: string }): string => {
+  if (input.visualEvidenceBinary) return 'READ_BINARY_UNSUPPORTED';
   if (input.imageSourceOverBudget && input.role === 'builder') return 'READ_IMAGE_TOO_LARGE';
   return 'PROTECTED_READ_UNAVAILABLE';
 };
@@ -263,7 +263,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   // opens: the guest still refuses a path whose resolved target is not itself, so a symlink never enters through this door.
   const builderOwn = (path: string) => packFiles.has(path) || mcpCopies.has(path) || underVisualEvidence(path);
   /** Whether this call is the Builder's own Visual evidence: the one place where a binary that is no image has its own answer. */
-  const builderEvidence = (path: string, editSource: boolean) => !editSource && bound.role === 'builder' && underVisualEvidence(path);
+  const isBuilderVisualEvidence = (path: string, editSource: boolean) => !editSource && bound.role === 'builder' && underVisualEvidence(path);
   async function mcpCopy(context: ToolContext, call: McpCopyCall): Promise<ReadResult> {
     if (!sameContext(context, bound) || !valid()) return failure('STALE_TOOL_CONTEXT');
     // The stream needs the qualified guest profile (stdin capacity); the Bash output copy policy does not govern it.
@@ -378,7 +378,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
     if (editSource) pendingSources++;
     // The Builder's own Visual evidence answers with its own codes, never a lost session (see the catch below).
     let imageSourceOverBudget = false;
-    let evidenceBinary = false;
+    let visualEvidenceBinary = false;
     try {
       if (call.operation === 'page') {
         if (call.reference.workId !== bound.workId || !captures.has(call.reference.id)) return failure('READ_REFERENCE_DENIED');
@@ -434,11 +434,11 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         let protectedBytes = 0;
         let written = 0;
         // Only the Builder's own Visual evidence is judged here; every other read keeps the routing it has today.
-        const evidenceText = builderEvidence(call.path, editSource);
+        const visualEvidenceRead = isBuilderVisualEvidence(call.path, editSource);
         const append = async (data: Buffer) => {
-          if (evidenceText && format === 'text' && hasBinaryBytes(data)) {
-            evidenceBinary = true;
-            throw new Error('EVIDENCE_BINARY_UNSUPPORTED');
+          if (visualEvidenceRead && format === 'text' && hasBinaryBytes(data)) {
+            visualEvidenceBinary = true;
+            throw new Error('VISUAL_EVIDENCE_BINARY');
           }
           if (format === 'raw' && imageSourceMaxBytes !== undefined && written + data.length > imageSourceMaxBytes) {
             imageSourceOverBudget = true;
@@ -493,8 +493,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
             sourceBytes += data.length;
             // Every original stdout FD byte, not the decoded input or excerpt.
             sourceHash.update(data);
-            if (sourceBytes > editSourceMaxBytes! || data.some(byte => (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte === 127))
-              return failure('EDIT_SOURCE_NOT_LOSSLESS');
+            if (sourceBytes > editSourceMaxBytes! || hasBinaryBytes(data)) return failure('EDIT_SOURCE_NOT_LOSSLESS');
           }
           if (!inspected) {
             const take = Math.min(12 - prefix.length, data.length);
@@ -554,7 +553,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         if (!completed) await output.abort();
       }
     } catch {
-      return failure(protectedFailureCode({ evidenceBinary, imageSourceOverBudget, role: bound.role }));
+      return failure(protectedFailureCode({ visualEvidenceBinary, imageSourceOverBudget, role: bound.role }));
     } finally {
       if (editSource) pendingSources--;
     }
