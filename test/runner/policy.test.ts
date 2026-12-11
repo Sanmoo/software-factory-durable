@@ -124,18 +124,24 @@ test('a change that only publishes a new version of the skill pack does not wide
   }
 });
 
-test('a change that appends an id to the version list selects the tests that reach the registry, without widening', () => {
+test('a change that appends an id to the version list selects what reaches the registry, without widening', () => {
+  // The reach of the version list is the reach of the registry, not of its few direct consumers: Control enters Workers only through the
+  // barrel, which re-exports the registry, so a test that goes through Control is selected too. One that only reads the contracts
+  // barrel no longer reaches the list, which is the whole point of the module of its own.
   const edges = new Map([
     ['src/contracts/skill-pack.ts', []],
     ['src/workers/skill-pack.ts', ['src/contracts/skill-pack.ts']],
+    ['src/workers/index.ts', ['src/workers/skill-pack.ts']],
+    ['src/control/types.ts', ['src/workers/index.ts']],
     ['test/workers/skill-pack.test.ts', ['src/workers/skill-pack.ts']],
-    ['test/control/x.test.ts', []],
+    ['test/control/x.test.ts', ['src/control/types.ts']],
+    ['test/entrypoints/y.test.ts', ['src/contracts/index.ts']],
   ]);
-  const tests = ['test/workers/skill-pack.test.ts', 'test/control/x.test.ts'];
+  const tests = ['test/workers/skill-pack.test.ts', 'test/control/x.test.ts', 'test/entrypoints/y.test.ts'];
   const plan = planValidation('change', policy, { files: ['src/contracts/skill-pack.ts'], deleted: [] }, { edges, unresolved: [] }, tests, undefined);
-  assert.equal(plan.widened, undefined);
+  assert.equal(plan.widened, undefined, 'a source file of the contracts zone never widens the validation');
   const integration = plan.entries.find(entry => entry.check.id === 'integration-tests');
-  assert.deepEqual(integration?.decision === 'run' ? integration.files : integration?.decision, ['test/workers/skill-pack.test.ts']);
+  assert.deepEqual(integration?.decision === 'run' ? integration.files : integration?.decision, ['test/control/x.test.ts', 'test/workers/skill-pack.test.ts']);
 });
 
 test('a declared family names, by list, test files and roots that exist: renaming one fails here, not silently', () => {
