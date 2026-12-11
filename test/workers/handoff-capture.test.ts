@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, unlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { handoffCaptureProgram, handoffCommand, parseHandoffSummary } from '../../src/workers/handoff.js';
+import { handoffCaptureProgram, handoffCommand, handoffFailureDetailSchema, handoffSummarySchema, parseHandoffSummary } from '../../src/workers/handoff.js';
 import { captureHandoff } from '../../src/workers/builder-handoff.js';
 
 // The capture program is GUEST code (constant, Factory-owned, run by the Host through the Builder's own binding). This test runs the same
@@ -329,4 +329,85 @@ test('a branch with more than 20 commits lists the latest 20 and declares the tr
   assert.equal(summary.commits!.length, 20);
   assert.deepEqual([summary.commits![0]!.subject, summary.commits![19]!.subject], ['step 2', 'step 21']);
   assert.deepEqual([summary.commitsTruncated, summary.commitCount], [true, 23]);
+});
+
+test('the size of a patch is not held to the counter bound, while a counter above the bound is still refused', async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.checkout, 'asset.txt'), `${'x'.repeat(1_100_000)}\n`);
+  git(f.checkout, 'add', 'asset.txt');
+  git(f.checkout, 'commit', '-q', '-m', 'a large asset');
+  const summary = JSON.parse(run(f));
+  assert.ok(summary.patches.committed.bytes > 1_000_000, 'the capture program reports a patch above the old bound');
+  assert.ok(parseHandoffSummary(JSON.stringify(summary), 1, f.base).patches.committed.bytes > 1_000_000, 'and the round of review starts on that summary');
+  const large = 1_138_516;
+  const patches = {
+    committed: { ...summary.patches.committed, bytes: large },
+    staged: { ...summary.patches.staged, bytes: large },
+    unstaged: { ...summary.patches.unstaged, bytes: large },
+    own: { path: '/artifacts/review/r1/own.patch', bytes: Number.MAX_SAFE_INTEGER, sha256: summary.patches.committed.sha256 },
+  };
+  const captured = { ...summary, patches, ownChanged: [], ownChangedTruncated: false, preserved: { commit: '9'.repeat(40), ancestor: true } };
+  const parsed = parseHandoffSummary(JSON.stringify(captured), 1, f.base, '9'.repeat(40));
+  assert.deepEqual(
+    [parsed.patches.committed.bytes, parsed.patches.staged.bytes, parsed.patches.unstaged.bytes, parsed.patches.own!.bytes],
+    [large, large, large, Number.MAX_SAFE_INTEGER],
+    'only the size of the guest file travels in the summary, so a patch above the counter bound is part of a valid one',
+  );
+  const refused = (input: unknown) => {
+    const result = handoffSummarySchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`);
+  };
+  assert.equal(handoffSummarySchema.safeParse({ ...captured, commitCount: 1_000_000 }).success, true, 'the counter bound itself is accepted');
+  assert.deepEqual(refused({ ...captured, counts: { ...summary.counts, entries: 1_000_001 } }), ['counts.entries:too_big']);
+  assert.deepEqual(refused({ ...captured, commitCount: 1_000_001 }), ['commitCount:too_big']);
+  const bytes = (value: number) => refused({ ...captured, patches: { ...patches, committed: { ...patches.committed, bytes: value } } });
+  assert.deepEqual(bytes(-1), ['patches.committed.bytes:too_small'], 'a patch size stays a non-negative integer');
+  assert.deepEqual([...new Set(bytes(Number.MAX_SAFE_INTEGER + 1))], ['patches.committed.bytes:too_big'], 'and stays a safe one');
+});
+
+test('a refused summary tells the capture which field failed and with which problem code, never a value or text of the guest', async t => {
+  const f = await fixture(t);
+  const summary = JSON.parse(run(f));
+  const context = { workId: 'w', executionId: 'e', invocationId: 'b', role: 'builder' as const, environmentRef: 'env', bootRef: 'boot', phaseId: 'p' };
+  const captured = (input: unknown) =>
+    captureHandoff(
+      context,
+      {
+        async executeTool(_context: unknown, _call: unknown, onData?: (data: Buffer) => void | Promise<void>) {
+          await onData?.(Buffer.from(JSON.stringify(input)));
+          return {
+            status: 'success' as const,
+            format: 'text' as const,
+            reference: { workId: 'w', id: '11111111-2222-4333-8444-555555555555' },
+            bytes: 1,
+            encoding: 'base64' as const,
+            data: '',
+            nextOffset: 0,
+            exitCode: 0,
+          };
+        },
+      },
+      1,
+      f.base,
+      new AbortController().signal,
+    );
+  assert.deepEqual(await captured({ ...summary, counts: { ...summary.counts, entries: 1_000_001 } }), {
+    round: 1,
+    status: 'failure',
+    code: 'HANDOFF_CAPTURE_INVALID',
+    detail: 'counts.entries:too_big',
+  });
+  assert.deepEqual(await captured({ ...summary, patches: { ...summary.patches, committed: { ...summary.patches.committed, bytes: -1 } } }), {
+    round: 1,
+    status: 'failure',
+    code: 'HANDOFF_CAPTURE_INVALID',
+    detail: 'patches.committed.bytes:too_small',
+  });
+  const unrecognized = await captured({ ...summary, ['guest-value '.repeat(20)]: 1 });
+  assert.deepEqual(unrecognized, { round: 1, status: 'failure', code: 'HANDOFF_CAPTURE_INVALID', detail: '$:unrecognized_keys' });
+  assert.doesNotMatch(JSON.stringify(unrecognized), /guest-value/, 'a key the guest chose never reaches the record');
+  assert.deepEqual(await captured({ ...summary, round: 2 }), { round: 1, status: 'failure', code: 'HANDOFF_CAPTURE_INVALID' }, 'a mismatch carries no field');
+  for (const detail of ['counts.entries:too_big', 'patches.committed.bytes:too_small', '$:unrecognized_keys', 'GIT_FAILED:git-head'])
+    assert.ok(handoffFailureDetailSchema.safeParse(detail).success, `${detail} is a detail the record carries`);
+  assert.equal(handoffFailureDetailSchema.safeParse('the guest said no').success, false, 'never free text of the guest');
 });

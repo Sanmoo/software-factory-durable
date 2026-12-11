@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 import type { ToolDefinition } from '#factory-pi';
 import type { HandoffDeclarations, ProposalHandoff } from '../contracts/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
-import { contentProbeCommand, contentProbeSchema, handoffCommand, parseHandoffSummary } from './handoff.js';
+import { contentProbeCommand, contentProbeSchema, handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
 import { declarationsMaxBytes, declarationsSchema, gateCommandDocumented, preservedGateSource, type createToolLedger, type Declarations } from './gates.js';
 
 /**
@@ -335,8 +335,10 @@ export async function captureHandoff(
     }
     if (bytes > 65536) return { round, status: 'failure', code: 'HANDOFF_CAPTURE_TOO_LARGE' };
     return { round, status: 'captured', summary: parseHandoffSummary(Buffer.concat(chunks).toString('utf8'), round, baseCommit, preserve) };
-  } catch {
-    return { round, status: 'failure', code: 'HANDOFF_CAPTURE_INVALID' };
+  } catch (error) {
+    // A refused summary names the field and the problem; the constant program's own failures carry their code line instead.
+    const detail = summaryRefusalDetail(error);
+    return { round, status: 'failure', code: 'HANDOFF_CAPTURE_INVALID', ...(detail === undefined ? {} : { detail }) };
   }
 }
 
