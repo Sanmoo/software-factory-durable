@@ -149,7 +149,8 @@ Ressalva de um Revisor que não o impede de julgar a Proposta, como não ter rod
 Decisão que o Builder declara sobre um Achado (corrigido ou não adotado), com justificativa. É informativa e não bloqueia a publicação: vai para o PR, onde um Achado sem Tratamento aparece como "sem tratamento declarado".
 
 **Validation** (Validação):
-Comando documentado no repositório que o Builder roda sobre a sua Proposta e declara ao entregá-la. A fábrica confere o resultado; uma Validação que falhou impede a publicação.
+Gate que o Builder declara ao entregar a sua Proposta: o que rodou e o resultado que declara (`passed`), o que rodou e falhou, ou o que não rodou, estes dois com o motivo. A fábrica confia na declaração e não confere se o comando foi executado: uma Validação que falhou ou não rodou não impede a publicação, e vai para o PR, na sua própria seção, para quem revisa e faz o merge decidir. A qualidade é do quality gate do próprio projeto (a CI e os checks do PR) e da revisão humana do PR.
+_Avoid_: evidência de gate, prova de execução
 
 **Triager** (Triador):
 Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado de triagem.

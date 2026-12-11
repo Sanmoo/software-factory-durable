@@ -3,7 +3,7 @@ Funcionalidade: Revisões e correção de achados
   Antes de publicar, a Proposta do Builder passa pelos Revisores de Spec e de Standards.
   O Builder decide se acata cada Achado: corrige, não adota e diz por quê, ou encerra sem tratá-lo.
   Um Achado sem Tratamento não impede a publicação: a Proposta vai para o PR com os Achados visíveis.
-  Uma Proposta com validação falhando não é publicada.
+  Uma Validação que o Builder declara falha ou não executada não impede a publicação: ela vai para o PR, na sua própria seção, com o motivo que ele deu.
   Uma Observação não é Achado: ela diz o que a revisão não verificou e vai para o PR sem Tratamento.
 
   Cenário: Um Revisor aponta um Achado, o Builder corrige e os Revisores não apontam mais nada
@@ -57,10 +57,10 @@ Funcionalidade: Revisões e correção de achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
 
-  Cenário: Uma validação do Builder falha e a Proposta não é publicada
+  Cenário: O Builder declara uma validação que falhou e a Proposta é publicada com o gate no PR
     Dado um Trabalho em execução
-    Quando o Builder entrega uma proposta com uma validação que falhou
+    Quando o Builder entrega uma proposta declarando uma validação que falhou
     E os Revisores não apontam achados
-    Então o Ticket recebe um comentário com a Pergunta da fábrica sobre a proposta que não pode ser publicada
-    E a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot
-    E o Ticket continua sem PR
+    E o Builder publica a proposta num PR rascunho, com os Gates declarados
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o PR traz o gate "t1" declarado como falho, com o motivo

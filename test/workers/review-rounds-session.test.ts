@@ -246,7 +246,7 @@ test(
       handoff: { baseCommit: base, rounds: { first: 1, max: 4 } },
     });
     assert.equal(result.status, 'completed');
-    assert.equal(bodies.length, 13, 'no provider request after the closing directive ended the activation');
+    assert.equal(bodies.length, 12, 'no provider request after the closing directive ended the activation');
     assert.match(bodies[4]!, /HANDOFF_DECLARATIONS_INVALID/, 'a declared failure without its reason is refused before any capture');
     assert.doesNotMatch(bodies[5]!, /HANDOFF_GATE_NOT_RUN|HANDOFF_GATE_FAILED|HANDOFF_GATE_NOT_DOCUMENTED/, 'no gate proof is checked in session');
     assert.match(bodies[7]!, /HANDOFF_TREATMENT_UNKNOWN_FINDING[^"]*1\/standards\/none/, 'an unlisted finding is refused before any capture');

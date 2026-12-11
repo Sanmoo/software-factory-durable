@@ -42,6 +42,8 @@ export const sessionRef = (
   format: 'pi-session-jsonl-v3',
   profile: { ...sessionProfile, skillPack: policies.skillPack ?? null, tools: builderToolNames(policies) },
 });
+/** The reason the scripted Builder gives for a gate it declares as failed or not run (the PR section must carry it). */
+export const failedGateReason = 'duas asserções falham no smoke';
 export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({
   id: 't1',
   source: '/artifacts/spec/v1/ticket.json#validation',
@@ -49,7 +51,7 @@ export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({
   cwd: '/workspace',
   requiredCheck: null,
   outcome,
-  reason: outcome === 'passed' ? null : 'declared by the Builder',
+  reason: outcome === 'passed' ? null : failedGateReason,
 });
 export type Activation = {
   prompt: string;
@@ -75,6 +77,8 @@ export type Script =
       during?: (remote: Remote, activation: Activation) => void;
       /** Real run q21-human-v4: the worker fails at once with this code (e.g. WORKER_INTERRUPTED after WORKER_PROVIDER_UNAVAILABLE). */
       failure?: string;
+      /** Ticket 794: a Host closing capture that failed with this code, the way a Work with nothing publishable is left without gates to blame. */
+      closingFailure?: string;
       /** ADR 0011: the Builder pushes `head` to its Work branch with its one push (no force) before it returns control. */
       pushes?: boolean;
       /** What a reconciliation's Builder declares with its handoff of the human change it incorporated. */
@@ -543,7 +547,9 @@ export function executionDoubles(
             summary: withPreserved(summary(1, script.head, branch, committed)),
             declarations: { treatments: [], gates: [gate(script.gate ?? 'passed')], ...(script.incorporation ? { incorporation: script.incorporation } : {}) },
           },
-          { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed)), closing: true },
+          script.closingFailure
+            ? { round: 2, status: 'failure', code: script.closingFailure, detail: 'GIT_FAILED:git-head', closing: true }
+            : { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed)), closing: true },
         ];
         const first = invocation.handoff && 'rounds' in invocation.handoff && invocation.handoff.rounds ? invocation.handoff.rounds.first : 1;
         for (const event of queue) {

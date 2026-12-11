@@ -103,7 +103,7 @@ const show = {
         ],
         gates: [
           { id: 'test', outcome: 'passed', reason: null },
-          { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
+          { id: 'bench', outcome: 'failed', reason: 'no GPU in the guest' },
         ],
         reviews: [
           {
@@ -299,7 +299,7 @@ test('each Execution has its adapter, state, result, duration, reviews, tokens, 
 test('each verified Execution shows its declared gates with result and reason, or that no gate was declared', async () => {
   const { text } = await rendered('/works/w-1', { show });
   const [first, second] = text.split('Execução <b>').slice(1) as [string, string];
-  assert.match(first, /Gates declarados:\s*<code>test<\/code> passed · <code>bench<\/code> waived \(no GPU in the guest\)/);
+  assert.match(first, /Gates declarados:\s*<code>test<\/code> passed · <code>bench<\/code> failed \(no GPU in the guest\)/);
   assert.ok(!second.includes('Gates declarados'), 'an Execution not verified yet says nothing about gates');
   const work = show as Extract<ShowView, { kind: 'work' }>;
   const none = { ...work, chain: { ...work.chain, executions: [execution('e-1', { verification: 'verified', gates: [] })] } };

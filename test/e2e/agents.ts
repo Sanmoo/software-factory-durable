@@ -91,6 +91,19 @@ function listedReviewerNotes(prompt: string): string[] {
  * The Reviewer findings a publication call lists, one line per finding as the description's section copies them. Fails when the call
  * lists none, as the description could not tell the human reviewer what the Builder did with each finding.
  */
+/**
+ * The declared gates a publication call lists (failed or not run), one line per gate as the description's section copies them. Fails when
+ * the call lists none, as the description could not tell the human reviewer which gate the Builder declared failed.
+ */
+function listedGates(prompt: string): string[] {
+  const lines = prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith('Declared gates ('));
+  if (start < 0) throw new Error(`a chamada de publicação não traz os Gates declarados: ${prompt}`);
+  const gates = lines.slice(start + 1).filter(line => line.startsWith('- "'));
+  if (!gates.length) throw new Error(`a chamada de publicação não lista nenhum gate declarado falho: ${prompt}`);
+  return gates;
+}
+
 function listedFindings(prompt: string): string[] {
   const lines = prompt.split('\n');
   const start = lines.findIndex(line => line.startsWith('Reviewer findings ('));
@@ -575,11 +588,12 @@ export function narratedAgents(input: {
      * a draft PR, or updates the description of the PR that already follows its branch. With `findings` (and `notes`), the description
      * carries the section of the Reviewer findings (and of the notes) the call lists, and the step fails when the call lists none.
      */
-    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean; notes?: boolean } = {}) {
+    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean; notes?: boolean; gates?: boolean } = {}) {
       const call = await take(until, 'o Builder', workId);
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
       const findings = options.findings ? listedFindings(call.request.prompt) : [];
       const notes = options.notes ? listedReviewerNotes(call.request.prompt) : [];
+      const gates = options.gates ? listedGates(call.request.prompt) : [];
       await call.act(async tools => {
         const prompt = call.request.prompt;
         const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;
@@ -598,6 +612,7 @@ export function narratedAgents(input: {
           'Low.',
           ...(findings.length ? ['## Achados dos Revisores', ...findings] : []),
           ...(notes.length ? ['## Observações dos Revisores', ...notes] : []),
+          ...(gates.length ? ['## Gates declarados', ...gates] : []),
         ].join('\n');
         await push(tools, command, () => verified);
         const edit = /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh pr edit .+)$/m.exec(prompt);

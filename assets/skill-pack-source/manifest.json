@@ -1,7 +1,7 @@
 {
-  "id": "factory-skills-v25",
-  "version": "25.0.0",
-  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v25",
+  "id": "factory-skills-v26",
+  "version": "26.0.0",
+  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v26",
   "capabilities": {
     "continuation": true
   },
@@ -202,7 +202,7 @@
     },
     {
       "path": "skills/implement/SKILL.md",
-      "sha256": "f23b98f01c2f9c14d03c614e3e0e341db00f546c33fec5faebf6e114554004d4",
+      "sha256": "aa42957723b482fd0a4c74d0dbc61b99d42e40ffa66ee77452f52312b9da301a",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -228,7 +228,7 @@
     },
     {
       "path": "skills/pr/SKILL.md",
-      "sha256": "edda0054f2027cd082b1147d2697aaecda1b2d74f68b3850874729cb86b04a73",
+      "sha256": "9378b46b5631d949fb9be5ef21cfa3ca8166222d24c04c40f700f76ee319749b",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",

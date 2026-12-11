@@ -385,7 +385,7 @@ test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the
     [verification.status, verification.reasons, verification.reviewedRound, verification.finalRound, verification.applicability.kind],
     ['verified', [], 2, 3, 'identical-commit'],
   );
-  assert.deepEqual(verification.gates, [{ id: 'docs', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }]);
+  assert.deepEqual(verification.gates, [{ id: 'docs', outcome: 'passed', reason: null, requiredCheck: null }]);
   const events = h.work.history.map(item => item.event);
   assert.deepEqual(
     events.filter(event => ['review-handoff', 'review-concluded', 'review-exempted', 'review-delivered', 'review-verified', 'execution-ended'].includes(event)),
