@@ -8,8 +8,8 @@ import { ended, untilHolds } from './budget.ts';
 
 const nightly = resolve('scripts/test-runner/nightly');
 // Run from the pre-commit hook, the inherited environment carries GIT_DIR/GIT_INDEX_FILE of this checkout: never pass them on.
-// Nor TMPDIR: without one the nightly picks its own.
-const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'TMPDIR'));
+// Nor TMPDIR: without one the nightly picks its own. Nor FACTORY_GO: each test names the go the nightly finds.
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'TMPDIR' && name !== 'FACTORY_GO'));
 
 // A stand-in for the runner, committed in the fixture: it records which tree it ran on and passes (STUB_NO_REPORT: writes nothing;
 // STUB_HANG: creates that file once it handles SIGTERM and runs until it, then reports the interruption as the real runner does).
@@ -23,6 +23,17 @@ if [ -n "\${STUB_HANG:-}" ]; then
   while :; do sleep 1; done
 fi
 printf 'RESULT: PASS (stub run of %s, TMPDIR=%s)\\n' "$(git rev-parse HEAD)" "$TMPDIR" > "$3"
+`;
+
+// The pin of the toolchain the release build compiles agent/ with, as mise.toml carries it.
+const miseToml = '# Standalone binaries the quality gates and the release build shell out to, pinned exactly.\n[tools]\ngitleaks = "8.30.1"\ngo = "1.27.4"\n';
+
+// A stand-in for the pinned go, in the fixture's bin: `go env GOVERSION` reports the pinned version unless the test names another
+// one (STUB_GO_VERSION), and fails as an absent command does when the test takes it away (STUB_GO_MISSING).
+const stubGo = `#!/bin/sh
+[ "$1" = env ] && [ "$2" = GOVERSION ] || exit 64
+[ -z "\${STUB_GO_MISSING:-}" ] || exit 127
+echo "\${STUB_GO_VERSION:-go1.27.4}"
 `;
 
 /**
@@ -50,6 +61,7 @@ function world() {
   chmodSync(join(upstream, 'scripts/test-runner/run'), 0o755);
   writeFileSync(join(upstream, 'package-lock.json'), '{"lockfileVersion":3}\n');
   writeFileSync(join(upstream, '.gitignore'), 'node_modules/\n');
+  writeFileSync(join(upstream, 'mise.toml'), miseToml);
   const integrate = (file: string, text: string) => {
     writeFileSync(join(upstream, file), text);
     git(upstream, 'add', '-A');
@@ -59,8 +71,10 @@ function world() {
   };
   integrate('a.txt', 'one');
   git(dir, 'clone', '-q', origin, checkout);
-  // npm stand-in: records each install in the worktree it ran in; NPM_FAIL makes it fail.
+  // The pinned go stand-in, and the npm stand-in: records each install in the worktree it ran in; NPM_FAIL makes it fail.
   mkdirSync(bin);
+  writeFileSync(join(bin, 'go'), stubGo);
+  chmodSync(join(bin, 'go'), 0o755);
   writeFileSync(
     join(bin, 'npm'),
     `#!/bin/sh\n[ -z "\${NPM_FAIL:-}" ] || { echo "npm ERR! stub failure" >&2; exit 1; }\nmkdir -p node_modules\necho "$*" >> "${dir}/npm.calls"\n`,
@@ -152,6 +166,63 @@ for (const [name, env, refusal] of [
     assert.doesNotMatch(report, /stub run/);
     assert.equal(existsSync(join(w.checkout, '.worktrees/nightly-full')), false);
   });
+
+for (const [name, env, refusal] of [
+  ['missing from PATH', { STUB_GO_MISSING: '1' }, /^NIGHTLY_GO_MISSING: the pinned go1\.27\.4 is not available: go reports no version/],
+  ['of another version', { STUB_GO_VERSION: 'go1.26.0' }, /^NIGHTLY_GO_MISSING: go reports go1\.26\.0, not the go1\.27\.4 mise\.toml pins/],
+] as const)
+  test(`a pinned go ${name} is a red report naming NIGHTLY_GO_MISSING, and nothing is installed`, async t => {
+    const w = world();
+    t.after(w.cleanup);
+    const { code, report } = await w.run(env);
+    assert.equal(code, 1);
+    assert.match(report, refusal);
+    assert.match(report, /RESULT: FAIL/);
+    assert.doesNotMatch(report, /stub run/);
+    assert.deepEqual(w.installs(), [], 'nothing is installed');
+    assert.equal(existsSync(join(w.checkout, '.worktrees/nightly-full')), false);
+  });
+
+test('the go must be the version the validated tree pins, whatever the checkout pins', async t => {
+  const w = world();
+  t.after(w.cleanup);
+  w.integrate('mise.toml', '[tools]\ngo = "1.28.0"\n');
+  const { code, report } = await w.run();
+  assert.equal(code, 1);
+  assert.match(report, /^NIGHTLY_GO_MISSING: go reports go1\.27\.4, not the go1\.28\.0 mise\.toml pins/);
+  assert.deepEqual(w.installs(), []);
+});
+
+test('a validated tree whose mise.toml pins no go is a red report, and nothing is installed', async t => {
+  const w = world();
+  t.after(w.cleanup);
+  w.integrate('mise.toml', '# no tool is pinned here\n');
+  const { code, report } = await w.run();
+  assert.equal(code, 1);
+  assert.match(report, /^NIGHTLY_GO_MISSING: .*mise\.toml pins no go version/);
+  assert.deepEqual(w.installs(), []);
+});
+
+test('FACTORY_GO names the go the version is judged on, before any go on PATH', async t => {
+  const w = world();
+  t.after(w.cleanup);
+  const stale = join(w.dir, 'stale-go');
+  writeFileSync(stale, '#!/bin/sh\necho go1.25.0\n');
+  chmodSync(stale, 0o755);
+  const { code, report } = await w.run({ FACTORY_GO: stale });
+  assert.equal(code, 1);
+  assert.match(report, new RegExp(`^NIGHTLY_GO_MISSING: ${stale} reports go1\\.25\\.0, not the go1\\.27\\.4 mise\\.toml pins`));
+  assert.deepEqual(w.installs(), []);
+});
+
+test('the pinned go FACTORY_GO names is the one the nightly validates with, as before', async t => {
+  const w = world();
+  t.after(w.cleanup);
+  const { code, report } = await w.run({ FACTORY_GO: join(w.dir, 'bin/go') });
+  assert.equal(code, 0);
+  assert.match(report, /RESULT: PASS \(stub run of /);
+  assert.deepEqual(w.installs(), ['ci']);
+});
 
 test('a failed fetch is a red report naming the environment failure, and the old tree is not validated', async t => {
   const w = world();
