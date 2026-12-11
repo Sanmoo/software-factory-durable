@@ -194,6 +194,8 @@ export type ReviewFinding = {
   summary: string;
 };
 export type ReviewLimitation = { code: 'SOURCE_UNREADABLE' | 'TRUNCATION_NOT_OVERCOME' | 'CONTEXT_INSUFFICIENT' | 'OTHER'; detail: string };
+/** What a Reviewer did not verify without it preventing its judgement (not running the Validations, for example): data for the Builder and the PR. */
+export type ReviewNote = { detail: string };
 /**
  * Complete reviewer opinion (spec §6.4), preserved durably by the reviewer worker BEFORE its completion is notified. A failure or a
  * cancellation is an opinion outcome, never zero findings. `hostChecks` are the Host's own observations (inputs actually read, read
@@ -216,6 +218,8 @@ export type ReviewOpinion = {
   coverage: { scope: 'incremental' | 'broad'; justification: string; examined: string[] } | null;
   findings: ReviewFinding[];
   limitations: ReviewLimitation[];
+  /** What the review did not verify; absent on an opinion recorded before notes existed, which counts as no observation. */
+  notes?: ReviewNote[];
   hostChecks: {
     reads: number;
     failedReads: { path: string; code: string; offset?: number }[];
@@ -380,6 +384,8 @@ export const reviewVerdictLimits = {
   'findings[].summary': { max: 800, unit: 'characters' },
   limitations: { max: 20, unit: 'items' },
   'limitations[].detail': { max: 500, unit: 'characters' },
+  notes: { max: 20, unit: 'items' },
+  'notes[].detail': { max: 500, unit: 'characters' },
 } as const;
 /** A verdict field the worker refused for passing its limit: the field's path, its limit and the size received (never its content). */
 export type VerdictFieldOverLimit = { path: string; limit: number; size: number; unit: 'characters' | 'items' };
@@ -404,7 +410,11 @@ export const reviewVerdictFormat = (role: ReviewerRole) => {
     `no second block; anything else is recorded as an invalid review. Schema: {"role":"${role}","conclusion":"clean"|"findings"|"incomplete",` +
     `"coverage":{"scope":"incremental"|"broad","justification":"...","examined":["<guest paths>"]},"findings":[{"id":"S1","basis":${basis},` +
     `"reference":"<preserved source path#section${standards ? ', or heuristic name' : ''}>","location":{"path":"<guest path>","line":1},"summary":"..."}],` +
-    '"limitations":[{"code":"SOURCE_UNREADABLE"|"TRUNCATION_NOT_OVERCOME"|"CONTEXT_INSUFFICIENT"|"OTHER","detail":"..."}]}. ' +
+    '"limitations":[{"code":"SOURCE_UNREADABLE"|"TRUNCATION_NOT_OVERCOME"|"CONTEXT_INSUFFICIENT"|"OTHER","detail":"..."}],' +
+    '"notes":[{"detail":"..."}]}. ' +
+    'Use "limitations" only for a missing or unreadable source, a read left truncated and not overcome, or insufficient context: those make the ' +
+    'opinion incomplete. What you did NOT verify (you have no build, tests or scripts: the Validations belong to the Builder and the Factory) is ' +
+    'not a limitation: record it under "notes", which never makes the opinion incomplete, and conclude with what your reading established. ' +
     (standards
       ? 'A Standards finding with basis "requirement" is refused, and the whole verdict with it (the Spec reviewer judges requirements). '
       : 'A Spec finding with any other basis is refused, and the whole verdict with it. ') +

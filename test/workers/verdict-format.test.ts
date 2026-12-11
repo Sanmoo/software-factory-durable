@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { composeOpinion } from '../../src/workers/review.js';
+import { composeOpinion, opinionSchema } from '../../src/workers/review.js';
 import { reviewVerdictFormat, reviewVerdictLimits } from '../../src/contracts/index.js';
 
 // Rules over the reviewer's FINAL message. Fixtures are the two real final assistant texts of the q12-review-v2 run (no secrets).
@@ -23,6 +23,30 @@ const clean = {
   coverage: { scope: 'broad', justification: 'j', examined: ['/workspace/checkout/a.md'] },
   findings: [],
   limitations: [],
+  notes: [{ detail: 'd' }],
+};
+/** The same verdict with no note declared at all. */
+const withoutNotes = (({ notes: _notes, ...rest }) => rest)(clean);
+/** A recorded opinion as Control reads it back, with the fields an earlier Release wrote (no `notes`). */
+const recorded = {
+  version: 1,
+  role: 'spec',
+  round: 1,
+  attempt: 1,
+  invocationId: 'spec-x',
+  reference: { workId: 'w', id: '11111111-2222-4333-8444-555555555555' },
+  session: { file: null },
+  model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+  profile: { id: 'p', modelBudget: 'reviewer-v1' },
+  input: { handoffIndexSha256: 'e'.repeat(64), required: [], missing: [] },
+  conclusion: 'clean',
+  code: null,
+  coverage: { scope: 'broad', justification: 'j', examined: [] },
+  findings: [],
+  limitations: [],
+  hostChecks: { reads: 0, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
+  finalMessageSha256: null,
+  recordedAt: '2026-12-10T00:00:00.000Z',
 };
 
 test('real-run q12-review-v2 fix: the Spec final message (one fenced json block, checkout-relative examined path) now parses; the Standards prose+block stays invalid', async () => {
@@ -76,6 +100,56 @@ test("reviewer prompt contract: the final message must be ONLY the verdict objec
   const spec = reviewVerdictFormat('spec');
   assert.match(spec, /"basis":"requirement"[,}]/);
   assert.doesNotMatch(spec, /"rule"|"heuristic"/);
+});
+
+test('a clean verdict that records a note keeps the note and stays clean', () => {
+  const opinion = input('spec', JSON.stringify({ ...clean, notes: [{ detail: 'This review is read-only: the build and the scripts were not run.' }] }));
+  assert.deepEqual([opinion.conclusion, opinion.code], ['clean', null]);
+  assert.deepEqual(opinion.notes, [{ detail: 'This review is read-only: the build and the scripts were not run.' }]);
+});
+
+test('a limitation the reviewer could only flag as OTHER becomes a note, after the declared ones, and no longer downgrades the opinion', () => {
+  const opinion = input(
+    'spec',
+    JSON.stringify({ ...clean, notes: [{ detail: 'First note.' }], limitations: [{ code: 'OTHER', detail: 'I did not run the Validations.' }] }),
+  );
+  assert.deepEqual([opinion.conclusion, opinion.limitations, opinion.hostChecks.downgraded], ['clean', [], []]);
+  assert.deepEqual(opinion.notes, [{ detail: 'First note.' }, { detail: 'I did not run the Validations.' }]);
+});
+
+test('each real limitation code still makes the opinion incomplete, with the reason and the limitation kept', () => {
+  for (const code of ['SOURCE_UNREADABLE', 'TRUNCATION_NOT_OVERCOME', 'CONTEXT_INSUFFICIENT'] as const) {
+    const opinion = input('spec', JSON.stringify({ ...withoutNotes, limitations: [{ code, detail: 'd' }] }));
+    assert.deepEqual(
+      [opinion.conclusion, opinion.hostChecks.downgraded, opinion.limitations],
+      ['incomplete', ['REVIEWER_DECLARED_LIMITATION'], [{ code, detail: 'd' }]],
+      code,
+    );
+    assert.equal(opinion.notes, undefined, `${code} is never a note`);
+  }
+});
+
+test('a verdict without notes is valid, and a note over its limit refuses the verdict with the field and the size', () => {
+  const without = input('spec', JSON.stringify(withoutNotes));
+  assert.deepEqual([without.conclusion, without.code, without.notes], ['clean', null, undefined]);
+  const tooMany = input('spec', sized('notes', reviewVerdictLimits.notes.max + 1));
+  assert.deepEqual(
+    [tooMany.code, tooMany.overLimit],
+    ['REVIEW_VERDICT_INVALID', [{ path: 'notes', limit: reviewVerdictLimits.notes.max, size: reviewVerdictLimits.notes.max + 1, unit: 'items' }]],
+  );
+  const longest = reviewVerdictLimits['notes[].detail'].max + 1;
+  const tooLong = input('spec', sized('notes[].detail', longest));
+  assert.deepEqual(
+    [tooLong.code, tooLong.overLimit],
+    ['REVIEW_VERDICT_INVALID', [{ path: 'notes[0].detail', limit: reviewVerdictLimits['notes[].detail'].max, size: longest, unit: 'characters' }]],
+  );
+});
+
+test('a recorded opinion without notes passes the schema of the opinion, and one with notes carries them', () => {
+  assert.equal(opinionSchema.safeParse(recorded).success, true, 'an opinion of an earlier Release stays readable');
+  assert.deepEqual(opinionSchema.parse(recorded).notes, undefined);
+  assert.deepEqual(opinionSchema.parse({ ...recorded, notes: [{ detail: 'n' }] }).notes, [{ detail: 'n' }]);
+  assert.equal(opinionSchema.safeParse({ ...recorded, notes: [{ code: 'OTHER', detail: 'n' }] }).success, false, 'a note is only a text');
 });
 
 test('a finding whose basis the role does not accept refuses the whole verdict: Standards with requirement, Spec with any other basis', () => {

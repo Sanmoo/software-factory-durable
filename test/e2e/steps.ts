@@ -476,11 +476,17 @@ When('o Builder entrega uma proposta', function (this: FactoryWorld) {
 When('os Revisores não apontam achados', function (this: FactoryWorld) {
   return reviewersFindNothing(this);
 });
+When('os Revisores não apontam achados e registram a observação {string}', async function (this: FactoryWorld, note: string) {
+  await (await this.factory()).agents.reviewersObserve(this.until.bind(this), note);
+});
 When('o Builder publica a proposta num PR rascunho', function (this: FactoryWorld) {
   return builderPublishes(this);
 });
 When('o Builder publica a proposta num PR rascunho, com os Achados dos Revisores', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { findings: true });
+});
+When('o Builder publica a proposta num PR rascunho, com as Observações dos Revisores', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { notes: true });
 });
 When('o Builder pergunta {string} e para', function (this: FactoryWorld, question: string) {
   return builderAsks(question)(this);
@@ -957,6 +963,11 @@ Then('o Ticket recebe um comentário da fábrica aceitando o pedido', function (
 Then('o PR continua rascunho', async function (this: FactoryWorld) {
   await this.fullCycle();
   assert.equal((await this.pullRequest()).draft, true, 'o PR saiu de rascunho');
+});
+Then('o PR traz a Observação {string}', async function (this: FactoryWorld, note: string) {
+  const body = (await this.pullRequest()).body ?? '';
+  const section = body.slice(body.indexOf('## Observações dos Revisores'));
+  assert.ok(section.includes(note), `o PR não traz a Observação na sua seção: ${body}`);
 });
 Then('a branch do Trabalho some do GitHub', async function (this: FactoryWorld) {
   const branch = (await this.pullRequest()).head.ref;

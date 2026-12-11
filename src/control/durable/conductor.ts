@@ -74,6 +74,7 @@ import {
 import { guestCheckoutPath } from '../rules/continuation.js';
 import {
   publicationFindings,
+  publicationNotes,
   publicationPrompt,
   preservedTip,
   type DescriptionTicket,
@@ -1865,6 +1866,7 @@ function conductorOf(deps: ConductorDependencies) {
         remote: publicationRemote(work.repository.repository),
         verified: { reviewedRound: recorded.verified.reviewedRound, gates: recorded.verified.gates, requiredChecks: recorded.verified.requiredChecks },
         findings: publicationFindings(fresh, recorded.verified.executionId),
+        notes: publicationNotes(fresh, recorded.verified.executionId),
         visualEvidence: visualEvidenceOf(configuredScope(work)),
       });
       const grant = state.lifecycle?.current;

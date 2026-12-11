@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v24
+# Credits and licenses — factory-skills-v25
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -115,6 +115,10 @@
 - `factory-skills-v24` (24.0.0, ticket 790) = `factory-skills-v23` with the check of the Visual evidence: `implement` says that, if images are
   left in that directory, each one is opened with `read` and checked against what the screen should show before handing off. The prompt
   templates point at this version's guest paths. v1–v23 are unchanged.
+- `factory-skills-v25` (25.0.0, ticket 785) = `factory-skills-v24` with the observations of the Reviewers in the pull request: `pr` gains the section
+  "Observações dos Revisores", filled only from the notes list of the publication request (the role and the text as the request gives them,
+  quoted as data, and how many were omitted) and left out when the request lists none; a note is never a finding and never gets a treatment,
+  so it never enters "Achados dos Revisores". The prompt templates point at this version's guest paths. v1–v24 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

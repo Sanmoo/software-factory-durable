@@ -7,6 +7,8 @@ import {
   reviewVerdictLimits as limits,
   type InterruptionCause,
   type ReviewerRole,
+  type ReviewLimitation,
+  type ReviewNote,
   type ReviewOpinion,
   type VerdictFieldOverLimit,
 } from '../contracts/index.js';
@@ -69,6 +71,11 @@ const verdictSchema = z.strictObject({
       }),
     )
     .max(limits.limitations.max),
+  // What the review did not verify, which never prevents its judgement; the codes of `limitations` are what makes it incomplete.
+  notes: z
+    .array(z.strictObject({ detail: text(limits['notes[].detail'].max) }))
+    .max(limits.notes.max)
+    .optional(),
 });
 const overLimitMax = 8;
 /** The verdict fields the schema refused for passing their limit, as `findings[0].summary`, with the size received; never their content. */
@@ -210,9 +217,28 @@ export function observedRead(read: ToolDefinition, observer: ReturnType<typeof c
   };
 }
 
+/** Why an opinion that judged the proposal complete is incomplete anyway: the real limitations it declared and the Host's own checks. */
+function downgrades(input: { declared: boolean; host: ReturnType<ReturnType<typeof createReadObserver>['summary']>; missing: boolean }) {
+  return [
+    ...(input.declared ? ['REVIEWER_DECLARED_LIMITATION'] : []),
+    ...(input.host.failedReads.length ? ['SOURCE_UNREADABLE'] : []),
+    ...(input.host.requiredNotFullyRead.length ? ['REQUIRED_INPUT_NOT_FULLY_READ'] : []),
+    ...(input.missing ? ['CONTEXT_INSUFFICIENT'] : []),
+  ];
+}
+
+/**
+ * The observations of the opinion and the real limitations left: the notes the verdict declared, then the limitations it could only flag as
+ * OTHER (which say nothing it could not judge). Only a real limitation left makes the opinion incomplete.
+ */
+function observations(limitations: readonly ReviewLimitation[], notes: readonly ReviewNote[]) {
+  const declared = limitations.flatMap(item => (item.code === 'OTHER' ? [{ detail: item.detail }] : []));
+  return { limitations: limitations.filter(item => item.code !== 'OTHER'), notes: [...notes, ...declared] };
+}
+
 /**
  * Builds the complete opinion from the reviewer's FINAL assistant message (never a streamed partial). The Host checks can only downgrade:
- * an unreadable source, a required input not fully read, missing context or a declared limitation prevents a clean conclusion; a
+ * an unreadable source, a required input not fully read, missing context or a declared real limitation prevents a clean conclusion; a
  * missing/invalid verdict is a failure, never zero findings.
  */
 /** The failed opinion of a session that closed before its verdict, by why it closed. */
@@ -288,12 +314,8 @@ export function composeOpinion(input: {
     return failed('failure', 'REVIEW_VERDICT_BASIS_INVALID');
   let conclusion: ReviewOpinion['conclusion'] = verdict.data.conclusion;
   if (conclusion === 'clean' && verdict.data.findings.length) conclusion = 'findings';
-  const reasons = [
-    ...(verdict.data.limitations.length ? ['REVIEWER_DECLARED_LIMITATION'] : []),
-    ...(hostChecks.failedReads.length ? ['SOURCE_UNREADABLE'] : []),
-    ...(hostChecks.requiredNotFullyRead.length ? ['REQUIRED_INPUT_NOT_FULLY_READ'] : []),
-    ...(input.review.missing.length ? ['CONTEXT_INSUFFICIENT'] : []),
-  ];
+  const { limitations, notes } = observations(verdict.data.limitations, verdict.data.notes ?? []);
+  const reasons = downgrades({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
   if (reasons.length && conclusion !== 'incomplete') {
     hostChecks.downgraded = reasons;
     conclusion = 'incomplete';
@@ -307,7 +329,8 @@ export function composeOpinion(input: {
       ...item,
       location: item.location.line === undefined ? { path: item.location.path } : { path: item.location.path, line: item.location.line },
     })),
-    limitations: verdict.data.limitations,
+    limitations,
+    ...(notes.length ? { notes } : {}),
     hostChecks,
   };
   if (Buffer.byteLength(JSON.stringify(opinion)) > opinionMaxBytes) return failed('failure', 'REVIEW_VERDICT_TOO_LARGE');
@@ -366,6 +389,8 @@ export const opinionSchema = z.strictObject({
   coverage: verdictSchema.shape.coverage.nullable(),
   findings: z.array(finding).max(40),
   limitations: verdictSchema.shape.limitations,
+  // Absent on an opinion recorded before notes existed: it counts as no observation, and the record is read as it is.
+  notes: verdictSchema.shape.notes,
   hostChecks: z.strictObject({
     reads: count,
     failedReads: z
