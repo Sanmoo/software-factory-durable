@@ -64,11 +64,24 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   }
   return { dir, checkout, artifacts, base };
 }
-const run = (f: { checkout: string; artifacts: string; base: string }, round = '1') =>
-  execFileSync('/usr/bin/python3', ['-I', '-S', '-c', handoffCaptureProgram, f.checkout, f.artifacts, round, f.base, '/workspace/checkout', '/artifacts'], {
-    encoding: 'utf8',
-    stdio: 'pipe',
-  });
+const run = (f: { checkout: string; artifacts: string; base: string }, round = '1', preserve?: string) =>
+  execFileSync(
+    '/usr/bin/python3',
+    [
+      '-I',
+      '-S',
+      '-c',
+      handoffCaptureProgram,
+      f.checkout,
+      f.artifacts,
+      round,
+      f.base,
+      '/workspace/checkout',
+      '/artifacts',
+      ...(preserve === undefined ? [] : ['capture', preserve]),
+    ],
+    { encoding: 'utf8', stdio: 'pipe' },
+  );
 
 test('AC1: the handoff index covers committed, staged, unstaged, new and removed paths with Git/base metadata, without a clean tree or candidate commit', async t => {
   const f = await fixture(t);
@@ -204,27 +217,19 @@ test('real-run fix 2: every failure writes one machine code line to stderr, and 
 test('ticket 21: with `preserve` the capture reports whether the authorized remote tip is an ancestor of HEAD (constant program, never the model)', async t => {
   const f = await fixture(t);
   const human = git(f.checkout, 'rev-parse', 'HEAD'); // the "remote" commit to preserve
-  const capture = (round: string, preserve: string) =>
-    JSON.parse(
-      execFileSync(
-        '/usr/bin/python3',
-        ['-I', '-S', '-c', handoffCaptureProgram, f.checkout, f.artifacts, round, f.base, '/workspace/checkout', '/artifacts', 'capture', preserve],
-        { encoding: 'utf8', stdio: 'pipe' },
-      ),
-    );
   git(f.checkout, 'stash', '-q', '-u');
   await writeFile(join(f.checkout, 'factory.txt'), 'factory on top\n');
   git(f.checkout, 'add', '.');
   git(f.checkout, 'commit', '-q', '-m', 'factory rebased on top of the human commit');
-  const kept = capture('1', human);
+  const kept = JSON.parse(run(f, '1', human));
   assert.deepEqual(kept.preserved, { commit: human, ancestor: true });
   assert.deepEqual(JSON.parse(await readFile(join(f.artifacts, 'review', 'r1', 'index.json'), 'utf8')).preserved, kept.preserved, 'the index carries it too');
   git(f.checkout, 'reset', '-q', '--hard', f.base); // the human commit dropped (rewritten history)
   await writeFile(join(f.checkout, 'factory.txt'), 'factory only\n');
   git(f.checkout, 'add', '.');
   git(f.checkout, 'commit', '-q', '-m', 'factory without the human commit');
-  assert.deepEqual(capture('2', human).preserved, { commit: human, ancestor: false });
-  assert.deepEqual(capture('3', '9'.repeat(40)).preserved, { commit: '9'.repeat(40), ancestor: false }, 'a commit never fetched is not preserved');
+  assert.deepEqual(JSON.parse(run(f, '2', human)).preserved, { commit: human, ancestor: false });
+  assert.deepEqual(JSON.parse(run(f, '3', '9'.repeat(40))).preserved, { commit: '9'.repeat(40), ancestor: false }, 'a commit never fetched is not preserved');
   assert.equal(JSON.parse(run(f, '4')).preserved, undefined, 'absent unless asked');
   assert.throws(
     () =>
@@ -255,27 +260,7 @@ test("q34-ghadv-v2/v3: a reconciliation capture writes the Builder's OWN patch (
   git(f.checkout, 'add', '.');
   git(f.checkout, 'commit', '-q', '-m', 'factory rebased on top');
   await writeFile(join(f.checkout, 'notes.md'), 'untracked own work\n');
-  const capture = (round: string, preserve?: string) =>
-    JSON.parse(
-      execFileSync(
-        '/usr/bin/python3',
-        [
-          '-I',
-          '-S',
-          '-c',
-          handoffCaptureProgram,
-          f.checkout,
-          f.artifacts,
-          round,
-          f.base,
-          '/workspace/checkout',
-          '/artifacts',
-          ...(preserve ? ['capture', preserve] : []),
-        ],
-        { encoding: 'utf8', stdio: 'pipe' },
-      ),
-    );
-  const summary = capture('1', human);
+  const summary = JSON.parse(run(f, '1', human));
   assert.ok(summary.changed.includes('/workspace/checkout/human.md'), 'the base-relative listing still shows the human file (context)');
   assert.deepEqual(
     summary.ownChanged,
@@ -294,9 +279,9 @@ test("q34-ghadv-v2/v3: a reconciliation capture writes the Builder's OWN patch (
   await writeFile(join(f.checkout, 'factory.md'), 'factory only\n');
   git(f.checkout, 'add', '.');
   git(f.checkout, 'commit', '-q', '-m', 'factory without the human commit');
-  const dropped = capture('2', human);
+  const dropped = JSON.parse(run(f, '2', human));
   assert.deepEqual([dropped.patches.own, dropped.ownChanged], [undefined, undefined]);
-  const plain = capture('3');
+  const plain = JSON.parse(run(f, '3'));
   assert.deepEqual([plain.patches.own, plain.ownChanged], [undefined, undefined], 'absent outside a reconciliation');
   const forged = JSON.stringify({ ...plain, ownChanged: [] });
   assert.throws(() => parseHandoffSummary(forged, 3, f.base), /HANDOFF_CAPTURE_INVALID/, 'an own listing without a preserved ancestor is refused');
@@ -432,26 +417,6 @@ async function imageFixture(t: { after(fn: () => Promise<void>): void }) {
   git(checkout, 'checkout', '-q', '-b', 'factory/804-ddd9cd12');
   return { dir, checkout, artifacts, base };
 }
-const capture = (f: { checkout: string; artifacts: string; base: string }, round: string, preserve?: string) =>
-  JSON.parse(
-    execFileSync(
-      '/usr/bin/python3',
-      [
-        '-I',
-        '-S',
-        '-c',
-        handoffCaptureProgram,
-        f.checkout,
-        f.artifacts,
-        round,
-        f.base,
-        '/workspace/checkout',
-        '/artifacts',
-        ...(preserve ? ['capture', preserve] : []),
-      ],
-      { encoding: 'utf8', stdio: 'pipe' },
-    ),
-  );
 const patchText = (f: { artifacts: string }, round: number, name: string) => readFile(join(f.artifacts, 'review', `r${round}`, `${name}.patch`), 'utf8');
 
 test('AC1/AC2: with images changed, committed, staged, unstaged and own patches name every changed binary path and carry none of its content', async t => {
@@ -463,7 +428,7 @@ test('AC1/AC2: with images changed, committed, staged, unstaged and own patches 
   git(f.checkout, 'commit', '-q', '-m', 'regenerate the images');
   git(f.checkout, 'rm', '-q', 'assets/gone.png');
   await writeFile(join(f.checkout, 'assets', 'kept.png'), png(5));
-  const summary = parseHandoffSummary(JSON.stringify(capture(f, '1', f.base)), 1, f.base, f.base);
+  const summary = parseHandoffSummary(run(f, '1', f.base), 1, f.base, f.base);
   const notice = /^Binary files .* differ$/m;
   const cases = {
     committed: { names: ['assets/fresh.png', 'assets/kept.png'], absent: ['assets/gone.png'] },
@@ -492,14 +457,14 @@ test('AC3/AC4: a change of images only still writes a non-empty, fully readable 
   const f = await imageFixture(t);
   await writeFile(join(f.checkout, 'assets', 'kept.png'), png(6));
   git(f.checkout, 'commit', '-q', '-m', 'regenerate one image', '-a');
-  const handoff = parseHandoffSummary(JSON.stringify(capture(f, '1')), 1, f.base);
+  const handoff = parseHandoffSummary(run(f, '1'), 1, f.base);
   const patch = await patchText(f, 1, 'committed');
+  // A round keeps every non-empty patch as a required input (the rule that lists them in src/control/rules/review.ts): a change of images
+  // alone still starts a review, on a patch a reviewer reads to its end.
   assert.ok(handoff.patches.committed.bytes > 0, 'the patch of a binary-only change is not empty');
   assert.match(patch, /^Binary files a\/assets\/kept\.png and b\/assets\/kept\.png differ$/m);
   assert.doesNotMatch(patch, /GIT binary patch/);
   assert.ok(patch.length < 1024, `the whole patch is a few lines a reviewer reads to the end (${patch.length} bytes)`);
-  // The round keeps every non-empty patch as a required input (src/control/rules/review.ts, fixed in test/control/review-rules.test.ts): a
-  // binary-only change therefore still starts a review, on a patch small enough to be read to its end.
   assert.ok(patch.split('\n').length <= 8, 'and no longer than a handful of lines');
 });
 
@@ -507,11 +472,11 @@ test('AC5: changing only the bytes of an image changes both the patchId and the 
   const f = await imageFixture(t);
   await writeFile(join(f.checkout, 'assets', 'kept.png'), png(7));
   git(f.checkout, 'commit', '-q', '-m', 'regenerate one image', '-a');
-  const first = capture(f, '1');
+  const first = JSON.parse(run(f, '1'));
   assert.match(first.patchId, /^[0-9a-f]{40}$/);
   await writeFile(join(f.checkout, 'assets', 'kept.png'), png(8));
   git(f.checkout, 'commit', '-q', '--amend', '--no-edit', '-a');
-  const amended = capture(f, '2');
+  const amended = JSON.parse(run(f, '2'));
   assert.deepEqual([amended.changed, amended.counts], [first.changed, first.counts], 'the same single path changed: only the bytes of the image differ');
   assert.notEqual(amended.content.sha256, first.content.sha256, 'the content identity of the proposal follows the bytes of the image');
   assert.notEqual(amended.patchId, first.patchId, 'and so does the identity of the patch, computed with the binary content');

@@ -165,8 +165,9 @@ def write(name, data):
 # A patch written for the Reviewer names every changed file and never carries the content of a binary one: without --binary Git prints
 # "Binary files ... differ" for an image, where --binary would bury the text of the change under thousands of lines of GIT binary patch. The
 # file itself stays in the checkout, for the read tool.
-diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
-diff_binary = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
+diff_options = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
+diff = ["diff"] + diff_options
+diff_binary = ["diff", "--binary"] + diff_options
 stage = "git-diff-patches"
 patches = {"committed": write("committed.patch", git(*diff, base, "HEAD")), "staged": write("staged.patch", git(*diff, "--cached")),
            "unstaged": write("unstaged.patch", git(*diff))}
