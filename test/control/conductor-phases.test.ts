@@ -585,6 +585,7 @@ test('the conductor follows the machine through the review rounds to the end of 
     'start-reason',
     'issue',
     'activate',
+    'write-context',
     'activate-standards',
     'activate-spec',
     'deliver-review-results',
