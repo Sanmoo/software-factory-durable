@@ -255,6 +255,9 @@ test('Visual evidence: implement and pr publish it only when the Factory names i
     "Produce evidence only when the repository's instructions or the Ticket ask for it",
     'never commit them to the repository and never open a Question about where to publish them',
     'Without that key, nothing publishes evidence',
+    // Being able to read is reading: the instruction asks for the check.
+    'If you leave images in that directory, open each one with `read`',
+    'and check that the screen shows what it should before you hand off',
   ]);
   assert.match(await text('prompts/implement.md'), /With `visual-evidence=<directory>` the Factory publishes the Visual evidence/);
   assertRules(await text('skills/pr/SKILL.md'), [
