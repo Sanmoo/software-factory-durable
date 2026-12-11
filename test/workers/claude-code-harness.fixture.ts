@@ -129,6 +129,8 @@ export type Reviewer = {
   directory?: string;
   /** The whole Ticket the Host serves with read_ticket; absent, none. */
   ticket?: string;
+  /** The repository's adjustment of `reviewer-v1` for this attempt; absent, the release's. */
+  reviewerBudget?: { requests: number; tools: number; deadlineMs: number };
 };
 
 /** A Reviewer's session on the doubled Harness, by import: its result, the guest disk's calls and what the Harness saw. */
@@ -139,6 +141,7 @@ export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owne
     prompt: 'Review round 1.',
     modelBudget: 'reviewer-v1' as const,
     review: owner.review as never,
+    ...(owner.reviewerBudget && { reviewerBudget: owner.reviewerBudget }),
   };
   const run = await inProcess(t, turns, owner, invocation, {}, owner.ticket === undefined ? {} : { ticket: owner.ticket });
   return { ...run, result: run.result as typeof run.result & { opinion: Record<string, unknown> } };

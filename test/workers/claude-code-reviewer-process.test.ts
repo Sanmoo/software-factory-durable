@@ -17,7 +17,7 @@ const files = { [index]: '{"round":1}\n', [sources]: '["a"]\n', '/workspace/chec
 const review = (required: string[]) => ({ review: { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required, missing: [] } });
 const use = (path: string) => ({ name: 'mcp__factory__read', input: { path } });
 const read = (path: string) => ({ toolUse: use(path) });
-const verdict = (conclusion: 'clean' | 'findings') =>
+const verdict = (conclusion: 'clean' | 'findings', override: Record<string, unknown> = {}) =>
   '```json\n' +
   JSON.stringify({
     role: 'spec',
@@ -25,6 +25,7 @@ const verdict = (conclusion: 'clean' | 'findings') =>
     coverage: { scope: 'broad', justification: 'Whole proposal and its preserved sources.', examined: ['/workspace/checkout/src/a.ts'] },
     findings: [],
     limitations: [],
+    ...override,
   }) +
   '\n```';
 type Run = Awaited<ReturnType<typeof launch>>;
@@ -187,20 +188,9 @@ test(`Reviewers on Claude Code running at the same time leave no Claude Code pro
 // The Pedido de reenvio on Claude Code: a final message that is not an Opinion goes back to the SAME open session as one more user turn, as on
 // the Pi, with the same fixed request text and the same bound. The route is the loopback API double: what the model receives is the request.
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const opinionText = (value: Record<string, unknown> = {}) =>
-  '```json\n' +
-  JSON.stringify({
-    role: 'spec',
-    conclusion: 'clean',
-    coverage: { scope: 'broad', justification: 'Whole proposal and its preserved sources.', examined: ['/workspace/checkout/src/a.ts'] },
-    findings: [],
-    limitations: [],
-    ...value,
-  }) +
-  '\n```';
 const unescapedQuotes = (quote: string) =>
   `\`\`\`json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"${quote}","examined":["/workspace/checkout/src/a.ts"]},"findings":[],"limitations":[]}\n\`\`\``;
-const tooLong = opinionText({ coverage: { scope: 'broad', justification: 'x'.repeat(1549), examined: [] } });
+const tooLong = verdict('clean', { coverage: { scope: 'broad', justification: 'x'.repeat(1549), examined: [] } });
 /** The resubmission requests the opinion records, by error class. */
 const resubmissionCodes = (opinion: Record<string, unknown>) => (opinion.resubmissions as { code: string }[] | undefined)?.map(item => item.code);
 /** The user turn the binary added for the last request: what the session was asked, never the conversation it already carries. */
@@ -289,12 +279,11 @@ test(
   'a verdict refused by role or by basis is NOT sent back on Claude Code: only a format error gets a resubmission request',
   { timeout: remainingMs() },
   async t => {
-    const wrongBasis = opinionText({
-      conclusion: 'findings',
+    const wrongBasis = verdict('findings', {
       findings: [{ id: 'X', basis: 'rule', reference: 'r', location: { path: '/workspace/checkout/src/a.ts' }, summary: 's' }],
     });
     for (const [expected, refused] of [
-      ['REVIEW_VERDICT_ROLE_MISMATCH', opinionText({ role: 'standards' })],
+      ['REVIEW_VERDICT_ROLE_MISMATCH', verdict('clean', { role: 'standards' })],
       ['REVIEW_VERDICT_BASIS_INVALID', wrongBasis],
     ] as const) {
       const run = await launch(t, [{ text: refused }], { role: 'spec', files, bootstrap: review([]) });

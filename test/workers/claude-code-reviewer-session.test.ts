@@ -16,7 +16,7 @@ const files = { [index]: '{"round":1}\n', [sources]: '["a"]\n', '/workspace/chec
 const review = (required: string[]) => ({ round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required, missing: [] });
 const use = (path: string) => ({ name: 'mcp__factory__read', input: { path } });
 const read = (path: string) => ({ toolUse: use(path) });
-const verdict = (conclusion: 'clean' | 'findings') =>
+const verdict = (conclusion: 'clean' | 'findings', override: Record<string, unknown> = {}) =>
   '```json\n' +
   JSON.stringify({
     role: 'spec',
@@ -24,6 +24,7 @@ const verdict = (conclusion: 'clean' | 'findings') =>
     coverage: { scope: 'broad', justification: 'Whole proposal and its preserved sources.', examined: ['/workspace/checkout/src/a.ts'] },
     findings: [],
     limitations: [],
+    ...override,
   }) +
   '\n```';
 type Run = Awaited<ReturnType<typeof reviewInProcess>>;
@@ -86,6 +87,64 @@ test(
     assert.deepEqual(
       [run.result.opinion.conclusion, run.result.opinion.code, run.result.opinion.resubmissions],
       ['clean', null, [{ code: 'parse', messageSha256: createHash('sha256').update(broken).digest('hex') }]],
+    );
+  },
+);
+
+test(
+  'three refused final messages: exactly two resubmission turns, and the attempt ends REVIEW_VERDICT_INVALID with the last message over its limit',
+  { timeout: remainingMs() },
+  async t => {
+    const truncated = verdict('clean').replace(/}\n```$/, '\n```');
+    const tooLong = verdict('clean', { coverage: { scope: 'broad', justification: 'y'.repeat(1549), examined: [] } });
+    const run = await reviewInProcess(t, [{ text: 'Everything looks fine.' }, { text: truncated }, { text: tooLong }], { files, review: review([]) });
+    assert.equal(run.harness.requests, 3, 'the first turn and exactly two resubmission turns: the limit is never passed');
+    const { opinion } = run.result;
+    assert.deepEqual([opinion.conclusion, opinion.code], ['failure', 'REVIEW_VERDICT_INVALID']);
+    assert.deepEqual(
+      (opinion.resubmissions as { code: string }[] | undefined)?.map(item => item.code),
+      ['format', 'parse'],
+    );
+    assert.deepEqual(opinion.overLimit, [{ path: 'coverage.justification', limit: 1500, size: 1549, unit: 'characters' }]);
+  },
+);
+
+test(
+  'a verdict refused by role or by basis is NOT sent back on Claude Code: only a format error gets a resubmission request',
+  { timeout: remainingMs() },
+  async t => {
+    const wrongBasis = verdict('findings', {
+      findings: [{ id: 'X', basis: 'rule', reference: 'r', location: { path: '/workspace/checkout/src/a.ts' }, summary: 's' }],
+    });
+    for (const [expected, refused] of [
+      ['REVIEW_VERDICT_ROLE_MISMATCH', verdict('clean', { role: 'standards' })],
+      ['REVIEW_VERDICT_BASIS_INVALID', wrongBasis],
+    ] as const) {
+      const run = await reviewInProcess(t, [{ text: refused }], { files, review: review([]) });
+      assert.equal(run.harness.requests, 1, `${expected} gets no resubmission turn`);
+      assert.deepEqual([run.result.opinion.conclusion, run.result.opinion.code], ['failure', expected]);
+      assert.equal('resubmissions' in run.result.opinion, false);
+    }
+  },
+);
+
+test(
+  'a budget that runs out while asking for the Opinion again ends REVIEWER_BUDGET_EXHAUSTED, with the request the session carried',
+  { timeout: remainingMs() },
+  async t => {
+    // Two requests of budget: the first turn and its resubmission turn. The third one passes it and closes the session.
+    const run = await reviewInProcess(t, [{ text: 'First.' }, { text: 'Second.' }, { text: 'Third.' }], {
+      files,
+      review: review([]),
+      reviewerBudget: { requests: 2, tools: 160, deadlineMs: 30 * 60_000 },
+    });
+    assert.equal(run.harness.requests, 3, 'the resubmission turn was a request of the same session, and the one past the budget closed it');
+    const { opinion } = run.result;
+    assert.deepEqual([opinion.conclusion, opinion.code], ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
+    assert.deepEqual(
+      (opinion.resubmissions as { code: string }[] | undefined)?.map(item => item.code),
+      ['format'],
+      'the one request the session carried is recorded; the one the budget refused is not',
     );
   },
 );
