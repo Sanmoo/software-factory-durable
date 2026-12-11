@@ -6,7 +6,7 @@ import {
   type ProposalIdentity,
   type ReviewerRole,
   type ReviewFinding,
-  type ReviewNote,
+  type ReviewerNote,
   type ReviewOpinion,
 } from '../../contracts/index.js';
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
@@ -247,7 +247,7 @@ export function concludeRound(input: {
 const reducedTextLimit = 200;
 /** The bounded results delivered when the full ones do not fit the frame: each reviewer's conclusion, findings and notes. */
 function reducedResults(
-  reviewers: readonly { role: ReviewerRole; conclusion: string; code: string | null; findings: readonly ReviewFinding[]; notes?: ReviewNote[] }[],
+  reviewers: readonly { role: ReviewerRole; conclusion: string; code: string | null; findings: readonly ReviewFinding[]; notes?: ReviewerNote[] }[],
 ): string {
   return JSON.stringify(
     reviewers.map(item => ({

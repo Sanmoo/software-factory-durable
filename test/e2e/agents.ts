@@ -78,7 +78,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex');
  * The Reviewer notes a publication call lists, one line per note as the description's section copies them. Fails when the call lists none,
  * as the description could not tell the human reviewer what the review did not verify.
  */
-function listedNotes(prompt: string): string[] {
+function listedReviewerNotes(prompt: string): string[] {
   const lines = prompt.split('\n');
   const start = lines.findIndex(line => line.startsWith('Reviewer notes ('));
   if (start < 0) throw new Error(`a chamada de publicação não traz as Observações dos Revisores: ${prompt}`);
@@ -573,7 +573,7 @@ export function narratedAgents(input: {
       const call = await take(until, 'o Builder', workId);
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
       const findings = options.findings ? listedFindings(call.request.prompt) : [];
-      const notes = options.notes ? listedNotes(call.request.prompt) : [];
+      const notes = options.notes ? listedReviewerNotes(call.request.prompt) : [];
       await call.act(async tools => {
         const prompt = call.request.prompt;
         const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;

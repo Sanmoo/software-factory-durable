@@ -13,7 +13,7 @@ import {
   sessionDecision,
   ticketBriefSection,
 } from '../rules/continuation.js';
-import { publicationFindings, publicationNotes, publicationPrompt, usesVisualEvidence } from '../rules/publication.js';
+import { publicationFindings, publicationPrompt, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';
 import { substituteEffects, substitutePackage, substituteVersions, type SubstituteBoot } from '../rules/substitute.js';
@@ -632,7 +632,7 @@ export function createActivationPlan(deps: {
       verified: { reviewedRound: requested.verified.reviewedRound, gates: requested.verified.gates, requiredChecks: requested.verified.requiredChecks },
       recreated: prepared.recreated?.notice ?? null,
       findings: publicationFindings(current, requested.verified.executionId),
-      notes: publicationNotes(current, requested.verified.executionId),
+      notes: publicationReviewerNotes(current, requested.verified.executionId),
       visualEvidence: visualEvidenceOf(configuredScope(work)),
     });
     if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };

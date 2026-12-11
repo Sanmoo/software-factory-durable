@@ -8,7 +8,7 @@ import {
   type InterruptionCause,
   type ReviewerRole,
   type ReviewLimitation,
-  type ReviewNote,
+  type ReviewerNote,
   type ReviewOpinion,
   type VerdictFieldOverLimit,
 } from '../contracts/index.js';
@@ -237,20 +237,22 @@ function downgradeReasons(input: { declared: boolean; host: ReturnType<ReturnTyp
 }
 
 /**
- * The opinion's observation list over its own limit, which it passes once its OTHER limitations join the verdict's notes: the record would
+ * The opinion's Reviewer notes over its own limit, which it passes once its OTHER limitations join the verdict's notes: the record would
  * refuse such an opinion, so the verdict is refused here, naming the field and the size for the next attempt.
  */
-function notesOverLimit(notes: readonly ReviewNote[]): VerdictFieldOverLimit | null {
+function reviewerNotesOverLimit(notes: readonly ReviewerNote[]): VerdictFieldOverLimit | null {
   return notes.length > limits.notes.max ? { path: 'notes', limit: limits.notes.max, size: notes.length, unit: 'items' } : null;
 }
 
+/** The real limitations the verdict declares: the ones that still make the opinion incomplete. */
+const realLimitations = (limitations: readonly ReviewLimitation[]) => limitations.filter(item => item.code !== 'OTHER');
+
 /**
- * The observations of the opinion and the real limitations it declares: the notes of the verdict, then the limitations it could only flag as
- * OTHER (which say nothing it could not judge). Only a real limitation left makes the opinion incomplete.
+ * The Reviewer notes of the opinion: the ones the verdict declared, then the limitations it could only flag as OTHER (which say nothing it
+ * could not judge).
  */
-function observationsOf(limitations: readonly ReviewLimitation[], notes: readonly ReviewNote[]) {
-  const declared = limitations.flatMap(item => (item.code === 'OTHER' ? [{ detail: item.detail }] : []));
-  return { limitations: limitations.filter(item => item.code !== 'OTHER'), notes: [...notes, ...declared] };
+function reviewerNotes(limitations: readonly ReviewLimitation[], notes: readonly ReviewerNote[]) {
+  return [...notes, ...limitations.flatMap(item => (item.code === 'OTHER' ? [{ detail: item.detail }] : []))];
 }
 
 /**
@@ -331,8 +333,9 @@ export function composeOpinion(input: {
     return failed('failure', 'REVIEW_VERDICT_BASIS_INVALID');
   let conclusion: ReviewOpinion['conclusion'] = verdict.data.conclusion;
   if (conclusion === 'clean' && verdict.data.findings.length) conclusion = 'findings';
-  const { limitations, notes } = observationsOf(verdict.data.limitations, verdict.data.notes ?? []);
-  const overLimitNotes = notesOverLimit(notes);
+  const limitations = realLimitations(verdict.data.limitations);
+  const notes = reviewerNotes(verdict.data.limitations, verdict.data.notes ?? []);
+  const overLimitNotes = reviewerNotesOverLimit(notes);
   if (overLimitNotes) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), overLimit: [overLimitNotes] };
   const reasons = downgradeReasons({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
   const applied = applyDowngrade({ reasons, conclusion });
