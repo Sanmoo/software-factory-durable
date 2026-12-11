@@ -88,6 +88,10 @@ execução noturna é versionada, **não instalada**:
   explícito vale. Antes de buscar ou validar qualquer árvore, ele confere esse diretório e, se ele não existe, é um
   tmpfs ou tem menos de `SF_NIGHTLY_TMPDIR_MIN_FREE_MB` livres (padrão 4096: os testes de release extraem mais de 1 GB cada, até quatro ao mesmo tempo), escreve o relatório
   vermelho com `NIGHTLY_TMPDIR_MISSING`, `NIGHTLY_TMPDIR_TMPFS` ou `NIGHTLY_TMPDIR_FULL` e não roda nenhum teste.
+- Antes de colocar o worktree em dia e de instalar, o `nightly` confere o Go fixado, o mesmo critério do build da release:
+  `FACTORY_GO`, senão o `go` do `PATH`, e só a versão que o `mise.toml` da árvore validada fixa (hoje 1.27.4). Sem ele, ou com outra
+  versão, escreve o relatório vermelho com `NIGHTLY_GO_MISSING` e não instala nem roda nenhum teste: uma unit instalada com só o Node
+  no `PATH` quebrava a família da Release e os cenários `@release` com `RELEASE_GO_NOT_PINNED` em vez de recusar.
 - Em todo tier, cada arquivo de teste tem um prazo próprio: três vezes o seu tempo registrado mais um minuto, ou 15 minutos
   sem tempo registrado, nunca além do fim do orçamento do tier. Ao estourá-lo, o runner mata a árvore de processos do
   arquivo, o relatório o lista como falha (`<arquivo>: stopped after N s, over its per-file deadline of M s`), a lane segue e
@@ -101,7 +105,7 @@ Instalação, quando o operador decidir:
 
 ```sh
 cp scripts/test-runner/systemd/software-factory-nightly-tests.* ~/.config/systemd/user/
-# ajustar SF_NIGHTLY_REPO e PATH (Node 24.21.0) no .service
+# ajustar SF_NIGHTLY_REPO e PATH (Node 24.21.0 e Go 1.27.4) no .service
 systemctl --user daemon-reload
 systemctl --user enable --now software-factory-nightly-tests.timer
 ```

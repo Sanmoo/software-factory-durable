@@ -9,6 +9,7 @@
 #   SF_NIGHTLY_BRANCH  integrated branch on origin (default main)
 #   TMPDIR             temporary directory of the run (default /var/tmp)
 #   SF_NIGHTLY_TMPDIR_MIN_FREE_MB  free space TMPDIR must have (default 4096)
+#   FACTORY_GO         the pinned go (default: the go on PATH)
 set -eu
 repo=${SF_NIGHTLY_REPO:?set SF_NIGHTLY_REPO to the main checkout}
 branch=${SF_NIGHTLY_BRANCH:-main}
@@ -41,6 +42,19 @@ git -C "$repo" fetch --quiet origin "+refs/heads/$branch:refs/remotes/$tracking"
   refuse "NIGHTLY_FETCH_FAILED: git fetch origin $branch failed; see $log"
 commit=$(git -C "$repo" rev-parse --verify -q "refs/remotes/$tracking^{commit}") ||
   refuse "NIGHTLY_FETCH_FAILED: $tracking does not resolve after the fetch"
+
+# The go of the toolchain: the release build compiles agent/ with it and the @release scenarios run it. FACTORY_GO, else the go on
+# PATH, and only the version the validated tree pins in mise.toml, the same criterion as the release build. A missing go, or another
+# version, is an environment failure of the unit's PATH, refused as the temporary directory is: before the worktree is placed,
+# nothing is installed and no test runs, so it never surfaces as broken release tests.
+go_cmd=${FACTORY_GO:-go}
+go_pinned=$(git -C "$repo" show "$commit:mise.toml" 2>/dev/null | sed -n 's/^go[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1) || go_pinned=
+[ -n "$go_pinned" ] || refuse "NIGHTLY_GO_MISSING: mise.toml pins no go version at $commit"
+go_reports=$(GOTOOLCHAIN=local "$go_cmd" env GOVERSION 2>/dev/null) || go_reports=
+[ -n "$go_reports" ] ||
+  refuse "NIGHTLY_GO_MISSING: the pinned go$go_pinned is not available: $go_cmd reports no version (set FACTORY_GO or fix the PATH of the nightly unit)"
+[ "$go_reports" = "go$go_pinned" ] ||
+  refuse "NIGHTLY_GO_MISSING: $go_cmd reports $go_reports, not the go$go_pinned mise.toml pins (fix the PATH of the nightly unit)"
 
 if [ ! -d "$worktree" ]; then
   # A worktree directory removed by hand stays registered until pruned.

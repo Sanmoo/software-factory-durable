@@ -52,6 +52,9 @@ test("every periodic check's recorded cadence is the schedule the versioned time
   for (const check of periodic) assert.equal(check.cron, schedule, check.id);
   const unit = readFileSync('scripts/test-runner/systemd/software-factory-nightly-tests.service', 'utf8');
   assert.match(unit, /^Environment=SF_NIGHTLY_BRANCH=main$/m, 'integral validation covers the integrated line (origin/main)');
+  const pinnedGo = /^go\s*=\s*"([^"]+)"/m.exec(readFileSync('mise.toml', 'utf8'))?.[1];
+  assert.ok(pinnedGo, 'mise.toml pins the go the release build compiles agent/ with');
+  assert.ok(unit.includes(`installs/go/${pinnedGo}/bin`), 'the unit puts the pinned go on PATH, which the release build and the @release scenarios need');
   assert.match(unit, /^Type=oneshot$/m);
   assert.match(unit, /^TimeoutStartSec=\d+h$/m, 'the ceiling of a oneshot unit is TimeoutStartSec=');
   assert.doesNotMatch(unit, /^RuntimeMaxSec=/m, 'systemd ignores RuntimeMaxSec= with Type=oneshot');
