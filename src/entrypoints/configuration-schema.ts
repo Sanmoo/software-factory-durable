@@ -83,7 +83,9 @@ export function declaredPollingSeconds(document: unknown): number {
   return typeof declared === 'number' && Number.isSafeInteger(declared) && declared > 0 ? declared : defaultPollingSeconds;
 }
 const positive = z.number().int().positive().safe();
-const credentialFile = text.regex(/^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
+// A credential is cited only by its path under credentials/: the value stays in the installation, never in the configuration.
+const credentialPath = /^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/;
+const credentialFile = text.regex(credentialPath);
 // `thinkingLevel` is the role's reasoning level; absent, the role runs at the release default (the maximum). There is no `off`.
 const model = z.strictObject({
   provider: text,
@@ -164,7 +166,7 @@ export const factoryDefinitionSchemaVersion = 1;
 /** The top-level blocks of the Factory definition (factory.yaml), besides its schemaVersion. */
 export const factoryDefinitionBlocks = ['models', 'repositories', 'dependencyRepositories', 'ticketSources', 'mcpServers', 'mcpProfiles', 'triager'] as const;
 /** The top-level blocks of the Installation configuration (config.yaml), besides its schemaVersion. */
-const installationBlocks = ['githubApp', 'sandboxes', 'dashboard', 'pollingSeconds', 'retentionDays', 'definition'] as const;
+const installationBlocks = ['githubApp', 'sandboxes', 'dashboard', 'alerts', 'pollingSeconds', 'retentionDays', 'definition'] as const;
 const exclusive = (value: { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] }) =>
   !value.dependencyRepositories.some(dependency =>
     value.repositories.some(executable => executable.repository.toLowerCase() === dependency.repository.toLowerCase()),
@@ -320,6 +322,8 @@ const installationSchema = z
     pollingSeconds: positive.default(defaultPollingSeconds),
     retentionDays: positive.default(30),
     dashboard: dashboardSchema,
+    // The webhook the alert unit posts a failed controller's reason to; absent, the installation alerts nowhere.
+    alerts: z.strictObject({ webhookFile: credentialFile }).optional(),
     // The repository whose factory.yaml, at the tip of `branch`, is the Factory definition; absent, the installation's own factory.yaml.
     definition: z.strictObject({ repository: repositoryName, branch, installationId: positive }).optional(),
   })
@@ -400,6 +404,16 @@ export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
 /** A top-level field of the parsed YAML, before any schema (undefined when the document is not an object or lacks it). */
 const fieldOf = (input: unknown, key: string): unknown =>
   input && typeof input === 'object' && key in input ? (input as Record<string, unknown>)[key] : undefined;
+
+/**
+ * The `credentials/` file config.yaml declares as the alerts webhook, read without validating the rest of the document: `factory alert`
+ * runs when that same document is the reason the controller is down. Anything else (no block, another path shape, a value that is not a
+ * string) declares no webhook, and the alert reports only why it could not be sent.
+ */
+export function declaredWebhookFile(document: unknown): string | undefined {
+  const file = fieldOf(fieldOf(document, 'alerts'), 'webhookFile');
+  return typeof file === 'string' && credentialPath.test(file) ? file : undefined;
+}
 
 const factoryDefinitionMove = `Move ${factoryDefinitionBlocks.slice(0, -1).join(', ')} and ${factoryDefinitionBlocks.at(-1)} to factory.yaml, with schemaVersion: ${factoryDefinitionSchemaVersion}, and declare schemaVersion: ${configurationSchemaVersion} in config.yaml.`;
 /** Why config.yaml's version is refused, or nothing when it is the one read: version 3 and 4 say what to move, any other is refused as such. */
