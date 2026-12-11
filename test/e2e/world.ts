@@ -126,6 +126,12 @@ const timeless = (key: string, value: unknown) =>
       ? 't'
       : value;
 
+/** Takes the machine out of the account's own list: the service no longer answers for it, and nothing records its end. */
+const vanishes = <T>(machines: T[], is: (machine: T) => boolean) => {
+  const at = machines.findIndex(is);
+  if (at >= 0) machines.splice(at, 1);
+};
+
 export class FactoryWorld {
   private readonly cleanups: (() => Promise<void> | void)[] = [];
   /** What closes the server of the CLI over the controller socket: a restart runs it before serving the new controller. */
@@ -327,7 +333,12 @@ export class FactoryWorld {
     if (this.onDaytona) {
       const daytona = await daytonaWorld(this, input);
       const { fake } = daytona;
-      return { ...daytona, liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id, machineDies: fake.deleteFromOutside };
+      return {
+        ...daytona,
+        liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id,
+        machineDies: fake.deleteFromOutside,
+        machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
+      };
     }
     const lambda = await (this.combined ? combinedWorld : lambdaWorld)(this, input);
     const { fake } = lambda;
@@ -335,6 +346,7 @@ export class FactoryWorld {
       ...lambda,
       liveMachine: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
       machineDies: (id: string) => fake.kill(id),
+      machineVanishes: (id: string) => void vanishes(fake.account.microvms, item => item.microvmId === id),
     };
   }
 
@@ -493,14 +505,15 @@ export class FactoryWorld {
 
   /**
    * The operator stops the factory once it sleeps (what it does on its own is done; its agents' calls wait for steps): the controller stops
-   * the clean way and its socket closes. The Painel's server stays up.
+   * the clean way, as the scenarios narrate it, and its socket closes. `end` is how it ends when a step says it ends otherwise: `uncertain`,
+   * with the cessation of an own activity the host did not confirm. The Painel's server stays up.
    */
-  async operatorStops() {
+  async operatorStops(end: 'clean' | 'uncertain' = 'clean') {
     await this.settle();
     const started = await this.factory();
     started.stop.abort();
-    const end = await started.running;
-    if (end.kind !== 'clean') throw new Error(`o controlador não parou do jeito limpo: ${end.kind}`);
+    const ended = await started.running;
+    if (ended.kind !== end) throw new Error(`o controlador não parou do jeito ${end}: ${ended.kind}`);
     await this.closeSocket();
     this.stopped = true;
   }
@@ -509,8 +522,8 @@ export class FactoryWorld {
    * The operator restarts the factory: it stops, and another controller opens over the same storage and composition. The AWS account, the
    * guests and the GitHub world are the same, and the CLI talks to the new controller over the same socket.
    */
-  async operatorRestarts() {
-    await this.operatorStops();
+  async operatorRestarts(end: 'clean' | 'uncertain' = 'clean') {
+    await this.operatorStops(end);
     const started = await this.factory();
     const run = await started.compose(started.storage);
     Object.assign(started, run, { cli: await this.serve(started.world.root, run) });
@@ -571,6 +584,27 @@ export class FactoryWorld {
       ),
     );
     return marked.flat();
+  }
+
+  /**
+   * The host loses the Builder's Sandbox without recording its end (of the Ticket `name`'s Work; without a name, the scenario's only Work):
+   * the service no longer answers for that machine, so nothing the host observes can say whether its processes are still running. The id of
+   * the Execution it ran.
+   */
+  async sandboxVanishes(name?: string): Promise<string> {
+    const started = await this.factory();
+    const execution = await this.until(
+      () => `a CLI não mostra a Execução do Trabalho${name === undefined ? '' : ` do Ticket "${name}"`} começada`,
+      async () => {
+        const works = await this.works();
+        const work = name === undefined ? works[0] : works.find(item => item.ticket.number === this.ticketNumber(name));
+        return work?.execution?.start ? work.execution : undefined;
+      },
+    );
+    const machine = started.liveMachine();
+    if (!machine) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
+    started.machineVanishes(machine);
+    return execution.executionId;
   }
 
   /** The commit the checkout of the Builder's live Sandbox holds: the one its boot started from, until the Builder commits. */

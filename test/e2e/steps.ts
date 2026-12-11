@@ -94,6 +94,11 @@ export const terms = {
   // The factory's Notice on the Ticket (its marker first) that names the operator as who resolves it.
   'Aviso para o operador': (comment: string) =>
     /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment) && comment.includes('Who resolves it: the operator of the Software Factory installation.'),
+  // The factory's Notice that the host did not confirm the cessation of the Work's Execution, with the act that lifts it.
+  'Aviso da cessação não confirmada': (comment: string) =>
+    terms['Aviso para o operador'](comment) &&
+    comment.includes('The host did not confirm that the processes of this Work') &&
+    comment.includes('restart the controller (`factory run`, or its service)'),
   // The factory's Claim on the Ticket (its marker first): it works on the Ticket while the admission label is on it, and removing it takes it away.
   Reivindicação: (comment: string) =>
     /^<!-- software-factory:claim:[0-9a-f-]+ -->\n/.test(comment) &&
@@ -524,6 +529,9 @@ When('o Sandbox do Builder morre', async function (this: FactoryWorld) {
 When('o Sandbox do Builder do Ticket {string} morre', async function (this: FactoryWorld, name: string) {
   lost.set(this, await this.sandboxDies(name));
 });
+When('o host perde o Sandbox do Builder sem registrar que ele parou', function (this: FactoryWorld) {
+  return this.sandboxVanishes();
+});
 /**
  * The Recovery of the Ticket `name`'s Work as the CLI shows it: its new Execution runs on `adapter`, after the one whose Sandbox died ran on
  * `previous`. The persisted wait before the Recovery passes at once: the calendar jumps past it once, never with each polling cycle.
@@ -598,6 +606,9 @@ When(
 );
 When('o operador reinicia a fábrica', function (this: FactoryWorld) {
   return this.operatorRestarts();
+});
+When('o operador reinicia a fábrica, que para sem a cessação confirmada', function (this: FactoryWorld) {
+  return this.operatorRestarts('uncertain');
 });
 When('o Builder retoma o Trabalho e entrega uma proposta', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderResumes(this.until.bind(this));
@@ -1123,6 +1134,17 @@ Then('o Ticket recebe um Aviso que diz que quem resolve é o operador', function
     () => 'o Ticket não recebeu um Aviso que diz que quem resolve é o operador',
     async () => ((await this.ticketComments()).some(terms['Aviso para o operador']) ? true : undefined),
   );
+});
+Then('o Ticket recebe um Aviso da cessação não confirmada, com o ato do operador', function (this: FactoryWorld) {
+  return this.until(
+    () => 'o Ticket não recebeu um Aviso da cessação não confirmada',
+    async () => ((await this.ticketComments()).some(terms['Aviso da cessação não confirmada']) ? true : undefined),
+  );
+});
+Then('o Ticket continua com um único Aviso da cessação não confirmada', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const notices = (await this.ticketComments()).filter(terms['Aviso da cessação não confirmada']);
+  assert.equal(notices.length, 1, `o Ticket tem ${notices.length} Avisos da cessação não confirmada`);
 });
 Then('a CLI mostra o Trabalho com um Bloqueio do operador', function (this: FactoryWorld) {
   return shown(this, 'com um Bloqueio do operador', terms['Bloqueio do operador']);
