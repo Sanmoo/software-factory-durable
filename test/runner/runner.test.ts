@@ -671,14 +671,40 @@ test('validation by change hands a changed-scope check only the changed files it
   assert.match(none.report, /not applicable lint \[Lint\]: no changed file it applies to/);
 });
 
-test('required validation over the approved budget is inconclusive: non-zero, the unverified scope named, no test started', async () => {
-  const { steps, events } = fakeSteps({ loadPolicy: async () => fixturePolicy({ budgetSeconds: 10 }) });
+test('an estimate over the approved budget warns with the estimate and the budget and starts the tests anyway', async () => {
+  const vulnerabilities = {
+    id: 'vulnerabilities',
+    gate: 'Dependency vulnerabilities',
+    tier: 'full',
+    appliesTo: ['package.json'],
+    scope: 'whole',
+    cadence: 'change',
+    costSeconds: 1,
+  };
+  const { steps, events } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ budgetSeconds: 10, checks: [...fixturePolicy().checks, vulnerabilities] }),
+  });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
-  assert.equal(outcome.exitCode, 3);
-  assert.ok(!events.some(event => event.startsWith('run ')));
-  assert.match(outcome.report, /INCONCLUSIVE: required validation is estimated at \d+ s, over the approved 10 s budget/);
-  assert.match(outcome.report, /Decision needed/);
-  assert.match(outcome.report, /RESULT: INCONCLUSIVE/);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.match(outcome.report, /WARNING: required validation is estimated at \d+ s, over the 10 s budget/);
+  assert.doesNotMatch(outcome.report, /INCONCLUSIVE|Decision needed/);
+  assert.match(outcome.report, /RESULT: PASS/);
+  assert.ok(events.includes('audit'), 'the audit runs before the tests, as when the estimate fits');
+  assert.ok(events.indexOf('audit') < events.indexOf('run test/a.test.ts'), 'the audit comes before the tests');
+  assert.ok(events.includes('run test/a.test.ts'), 'the affected tests started');
+  assert.ok(events.includes('timings'), 'a finished run records its times, so the estimate corrects itself');
+});
+
+test('an estimate over the approved budget leaves the result to the tests: a failing test fails the run', async () => {
+  const { steps } = fakeSteps({
+    loadPolicy: async () => fixturePolicy({ budgetSeconds: 10 }),
+    runFile: async (file): Promise<FileResult> => ({ file, ms: 10, ok: file !== 'test/a.test.ts', counts }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.match(outcome.report, /WARNING: required validation is estimated at \d+ s, over the 10 s budget/);
+  assert.match(outcome.report, /FAILURE: quality gate Integration tests \(integration-tests\): test\/a\.test\.ts failed/);
+  assert.match(outcome.report, /RESULT: FAIL/);
 });
 
 test('the budget pre-check estimates the tests over the lanes with their last times: a validation that fits in parallel runs', async () => {
