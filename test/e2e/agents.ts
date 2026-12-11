@@ -35,7 +35,7 @@ export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standa
 /** A failure the Harness of `agent` reported: the code the worker gives it, and the quota's reset when there is one. */
 export type HarnessFailure = { agent: AgentName; code: string; quotaResetsAt?: string };
 /** What one Reviewer answers: no findings, one finding with its summary, or a failure its Harness reported. */
-export type ReviewAnswer = { finding?: string; failure?: Omit<HarnessFailure, 'agent'> };
+export type ReviewAnswer = { finding?: string; failure?: Omit<HarnessFailure, 'agent'>; note?: string };
 /** What the Builder does with the findings of the last review: fixes them in a new commit, or does not adopt them, saying why. */
 export type Treatment = { outcome: 'fixed' } | { outcome: 'not-adopted'; justification: string };
 type Launch = Parameters<BootWorkerLauncher>[0];
@@ -74,6 +74,19 @@ const triagerEnd = (status: 'completed' | 'interrupted'): TriagerEnd => ({ statu
 
 const agentOf = (role: string): AgentName => (role === 'spec' ? 'o Revisor de Spec' : role === 'standards' ? 'o Revisor de Standards' : 'o Builder');
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+/**
+ * The Reviewer notes a publication call lists, one line per note as the description's section copies them. Fails when the call lists none,
+ * as the description could not tell the human reviewer what the review did not verify.
+ */
+function listedNotes(prompt: string): string[] {
+  const lines = prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith('Reviewer notes ('));
+  if (start < 0) throw new Error(`a chamada de publicação não traz as Observações dos Revisores: ${prompt}`);
+  const notes = lines.slice(start + 1).filter(line => /^- (standards|spec) · /.test(line));
+  if (!notes.length) throw new Error(`a chamada de publicação não lista nenhuma Observação: ${prompt}`);
+  return notes;
+}
+
 /**
  * The Reviewer findings a publication call lists, one line per finding as the description's section copies them. Fails when the call
  * lists none, as the description could not tell the human reviewer what the Builder did with each finding.
@@ -238,6 +251,7 @@ export function narratedAgents(input: {
         coverage: { scope: 'broad', justification: 'all', examined: [] },
         findings,
         limitations: [],
+        ...(answer.note ? { notes: [{ detail: answer.note }] } : {}),
         hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
         finalMessageSha256: null,
         recordedAt: new Date().toISOString(),
@@ -245,10 +259,13 @@ export function narratedAgents(input: {
       };
       return { status: 'success', receipt: tools.receipt, opinion: opinion as unknown as Record<string, never> };
     });
-  /** Both reviewers answer the round: without findings, except `failing`, whose opinion ends with the failure its Harness reported. */
-  const reviewersAnswer = async (until: Until, workId?: string, failing?: HarnessFailure) => {
+  /**
+   * Both reviewers answer the round: without findings, except `failing`, whose opinion ends with the failure its Harness reported; with
+   * `note`, each records that observation of the review.
+   */
+  const reviewersAnswer = async (until: Until, workId?: string, failing?: HarnessFailure, note?: string) => {
     const calls = [await take(until, 'o Revisor de Spec', workId), await take(until, 'o Revisor de Standards', workId)];
-    for (const call of calls) await review(call, failing?.agent === call.agent ? { failure: failing } : {});
+    for (const call of calls) await review(call, failing?.agent === call.agent ? { failure: failing } : { ...(note ? { note } : {}) });
   };
   /** The round and the finding ids of the last review whose findings a Builder's call waits to treat. */
   const toTreat = new WeakMap<HeldCall, { round: number; findings: Record<string, string[]> }>();
@@ -535,6 +552,9 @@ export function narratedAgents(input: {
     /** Both reviewers answer the round without findings; the step fails when either was not called. */
     reviewersFindNothing: (until: Until, workId?: string) => reviewersAnswer(until, workId),
 
+    /** Both reviewers answer the round without findings, each recording the same observation of the review. */
+    reviewersObserve: (until: Until, note: string, workId?: string) => reviewersAnswer(until, workId, undefined, note),
+
     /** One Reviewer answers on its own; the step fails when the factory did not call it at this point. */
     reviewerAnswers: async (until: Until, agent: AgentName, answer: ReviewAnswer) => review(await take(until, agent), answer),
 
@@ -546,13 +566,14 @@ export function narratedAgents(input: {
 
     /**
      * The publish-only Builder pushes the verified commit to its branch, with the token of its process, then does what the call says: opens
-     * a draft PR, or updates the description of the PR that already follows its branch. With `findings`, the description carries the
-     * section of the Reviewer findings the call lists, and the step fails when the call lists none.
+     * a draft PR, or updates the description of the PR that already follows its branch. With `findings` (and `notes`), the description
+     * carries the section of the Reviewer findings (and of the notes) the call lists, and the step fails when the call lists none.
      */
-    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean } = {}) {
+    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean; notes?: boolean } = {}) {
       const call = await take(until, 'o Builder', workId);
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
       const findings = options.findings ? listedFindings(call.request.prompt) : [];
+      const notes = options.notes ? listedNotes(call.request.prompt) : [];
       await call.act(async tools => {
         const prompt = call.request.prompt;
         const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;
@@ -570,6 +591,7 @@ export function narratedAgents(input: {
           '## Risk',
           'Low.',
           ...(findings.length ? ['## Achados dos Revisores', ...findings] : []),
+          ...(notes.length ? ['## Observações dos Revisores', ...notes] : []),
         ].join('\n');
         await push(tools, command, () => verified);
         const edit = /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh pr edit .+)$/m.exec(prompt);

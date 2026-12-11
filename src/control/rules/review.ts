@@ -6,6 +6,7 @@ import {
   type ProposalIdentity,
   type ReviewerRole,
   type ReviewFinding,
+  type ReviewNote,
   type ReviewOpinion,
 } from '../../contracts/index.js';
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
@@ -188,7 +189,8 @@ export function planReviews(input: {
       `${requiredNote}${required.join(', ')}.` + changedNote(changed),
       'Read the index first, then the patches, then whatever context beyond the hunks your judgement needs, from the changed files or elsewhere. Declare your coverage scope ' +
         '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +
-        'context is insufficient, list it under limitations and conclude "incomplete".',
+        'context is insufficient, list it under limitations and conclude "incomplete". Not running the build, the tests or the scripts is NOT a limitation ' +
+        '(the Validations belong to the Builder and the Factory): record it under notes, which never makes your opinion incomplete.',
       // Ticket 14 real run v7: instructions may name context (a glossary, an ADR directory) the repository does not have.
       'A read answered READ_NOT_FOUND means the path does not exist. Context the instructions name but which does not exist is NOT a limitation and ' +
         'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
@@ -241,6 +243,61 @@ export function concludeRound(input: {
   return { applicability, conclusion, reasons };
 }
 
+/** Each text of the bounded results is cut at this many characters. */
+const reducedTextLimit = 200;
+/** The bounded results delivered when the full ones do not fit the frame: each reviewer's conclusion, findings and notes. */
+function reducedResults(
+  reviewers: readonly { role: ReviewerRole; conclusion: string; code: string | null; findings: readonly ReviewFinding[]; notes?: ReviewNote[] }[],
+): string {
+  return JSON.stringify(
+    reviewers.map(item => ({
+      role: item.role,
+      conclusion: item.conclusion,
+      code: item.code,
+      findings: item.findings.map(finding => ({
+        id: finding.id,
+        basis: finding.basis,
+        location: finding.location,
+        summary: finding.summary.slice(0, reducedTextLimit),
+      })),
+      ...(item.notes?.length ? { notes: item.notes.map(note => ({ detail: note.detail.slice(0, reducedTextLimit) })) } : {}),
+    })),
+  );
+}
+
+/** A reviewer that produced no opinion: the code of its failure and what the operator does about a failure no retry fixes. */
+function failedReviewer(role: ReviewerRole, failure: ReviewerFailure | null) {
+  return {
+    role,
+    conclusion: 'failure',
+    code: failure?.code ?? 'OPINION_MISSING',
+    // The concrete error behind a refused launch, and what the operator does about a failure no retry fixes.
+    ...(failure?.launch ? { launch: failure.launch.code } : {}),
+    ...(failure?.nextStep ? { nextStep: failure.nextStep } : {}),
+    findings: [],
+  };
+}
+
+/** What the delivered results say about one reviewer: its opinion as recorded (notes and limitations included), or why it has none. */
+function deliveredReviewer(role: ReviewerRole, { opinion, failure }: { opinion: ReviewOpinion | null; failure: ReviewerFailure | null }) {
+  if (!opinion) return failedReviewer(role, failure);
+  return {
+    role,
+    conclusion: opinion.conclusion,
+    code: opinion.code,
+    coverage: opinion.coverage,
+    findings: opinion.findings,
+    limitations: opinion.limitations,
+    // What the review did not verify: an observation for the Builder, never a finding and never a treatment.
+    ...(opinion.notes?.length ? { notes: opinion.notes } : {}),
+    hostDowngrades: opinion.hostChecks.downgraded,
+    // An unreadable source is named (path and offset), so the Builder and the operator can tell what failed.
+    ...(opinion.hostChecks.failedReads.length ? { hostFailedReads: opinion.hostChecks.failedReads.slice(0, 10) } : {}),
+    model: opinion.model,
+    opinionReference: opinion.reference.id,
+  };
+}
+
 /** Pure: the effective results (or failures) delivered to the suspended Builder session, from the durable round record. `multi`
  * (ticket 13): the Builder treats the findings and hands off again with treatments and gates instead of finishing. */
 export function deliveryPrompt(
@@ -254,38 +311,14 @@ export function deliveryPrompt(
   },
   maxBytes = 40000,
 ): string {
-  const reviewers = reviewerRoles.map(role => {
-    const { opinion, failure } = input.reviewers[role];
-    return opinion
-      ? {
-          role,
-          conclusion: opinion.conclusion,
-          code: opinion.code,
-          coverage: opinion.coverage,
-          findings: opinion.findings,
-          limitations: opinion.limitations,
-          hostDowngrades: opinion.hostChecks.downgraded,
-          // Ticket 51: an unreadable source is named (path and offset), so the Builder and the operator can tell what failed.
-          ...(opinion.hostChecks.failedReads.length ? { hostFailedReads: opinion.hostChecks.failedReads.slice(0, 10) } : {}),
-          model: opinion.model,
-          opinionReference: opinion.reference.id,
-        }
-      : {
-          role,
-          conclusion: 'failure',
-          code: failure?.code ?? 'OPINION_MISSING',
-          // The concrete error behind a refused launch, and what the operator does about a failure no retry fixes.
-          ...(failure?.launch ? { launch: failure.launch.code } : {}),
-          ...(failure?.nextStep ? { nextStep: failure.nextStep } : {}),
-          findings: [],
-        };
-  });
+  const reviewers = reviewerRoles.map(role => deliveredReviewer(role, input.reviewers[role]));
   const head =
     `FACTORY REVIEW RESULTS — round ${input.round}. Round conclusion: ${input.conclusion}; applicability: ${input.applicability}` +
     `${input.reasons.length ? ` (${input.reasons.join(', ')})` : ''}. Your tools are available again.\n` +
     'Treat every finding: fix it, or justify why you do not adopt it (with evidence). You decide whether to adopt each finding, whatever its basis: ' +
     'declaring a treatment is recommended, goes to the pull request and never blocks the publication. A failed, cancelled or incomplete review is NOT zero findings and ' +
-    'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. ' +
+    'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. A Reviewer note (the "notes" of an opinion) ' +
+    'asks no treatment: it says what the review did not verify, never a finding. ' +
     (input.multi
       ? `Then call handoff again, alone, with \`treatments\` for EVERY finding listed above for round ${input.round} (round, role, findingId, outcome ` +
         'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your documented `gates` re-run as your LAST commands. The Factory decides whether Standards and Spec review again: any ' +
@@ -296,15 +329,7 @@ export function deliveryPrompt(
   // Bounded as ENCODED in the protocol frame (quotes/newlines escape again), not only as raw text.
   const size = (text: string) => Buffer.byteLength(JSON.stringify(text));
   let body = JSON.stringify(reviewers, null, 1);
-  if (size(head + body) > maxBytes)
-    body = JSON.stringify(
-      reviewers.map(item => ({
-        role: item.role,
-        conclusion: item.conclusion,
-        code: item.code,
-        findings: item.findings.map(finding => ({ id: finding.id, basis: finding.basis, location: finding.location, summary: finding.summary.slice(0, 200) })),
-      })),
-    );
+  if (size(head + body) > maxBytes) body = reducedResults(reviewers);
   if (size(head + body) > maxBytes)
     body = JSON.stringify(reviewers.map(item => ({ role: item.role, conclusion: item.conclusion, code: 'RESULTS_TOO_LARGE_FOR_DELIVERY' })));
   return head + body;
@@ -609,6 +634,7 @@ export function verifyExecution(input: {
     applicability: { kind: 'none', head: null, reviewedHead: null },
     gates: [],
     treatments: [],
+    notes: [],
     requiredChecks: [],
     ...extra,
   });
@@ -676,5 +702,7 @@ export function verifyExecution(input: {
     return { id: gate.id, outcome: gate.outcome, current: gate.current, boundToFinalContent: bound, requiredCheck: gate.requiredCheck };
   });
   const requiredChecks = [...new Set(gates.flatMap(gate => (gate.requiredCheck ? [gate.requiredCheck] : [])))];
-  return result({ applicability, gates, treatments, requiredChecks });
+  // The observations of the reviewed round's reviewers: what they did not verify, which no treatment answers.
+  const notes = reviewerRoles.flatMap(role => (reviewed.reviewers[role].opinion?.notes ?? []).map(note => ({ role, detail: note.detail })));
+  return result({ applicability, gates, treatments, notes, requiredChecks });
 }

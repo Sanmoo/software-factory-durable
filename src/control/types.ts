@@ -1267,9 +1267,13 @@ export type VerificationView = {
   applicability: { kind: 'reviewed' | 'unchanged' | 'identical-commit' | 'rebased' | 'none'; head: string | null; reviewedHead: string | null };
   gates: { id: string; outcome: string; current: boolean; boundToFinalContent: boolean; requiredCheck: string | null }[];
   treatments: VerificationTreatment[];
+  /** What each Reviewer of the reviewed round did not verify; absent on a verification recorded before notes existed. */
+  notes?: VerificationNote[];
   /** GitHub required checks named by gates: always still evaluated by the GitHub readiness (a waiver never satisfies them). */
   requiredChecks: string[];
 };
+/** One observation of the reviewed round: what a Reviewer did not verify without it preventing its judgement, as data for the Builder and the PR. */
+export type VerificationNote = { role: ReviewerRole; detail: string };
 /** A fact about a declared treatment that does not hold: a fix no later round reviewed on new content, or an authorization that does not match. */
 export type TreatmentDivergence = 'fix-not-reviewed' | 'authorization-not-correlated';
 /**

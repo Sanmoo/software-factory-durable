@@ -4,6 +4,7 @@ Funcionalidade: Revisões e correção de achados
   O Builder decide se acata cada Achado: corrige, não adota e diz por quê, ou encerra sem tratá-lo.
   Um Achado sem Tratamento não impede a publicação: a Proposta vai para o PR com os Achados visíveis.
   Uma Proposta com validação falhando não é publicada.
+  Uma Observação não é Achado: ela diz o que a revisão não verificou e vai para o PR sem Tratamento.
 
   Cenário: Um Revisor aponta um Achado, o Builder corrige e os Revisores não apontam mais nada
     Dado um Trabalho em execução
@@ -14,6 +15,14 @@ Funcionalidade: Revisões e correção de achados
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
+
+  Cenário: Os Revisores não apontam Achados e registram uma Observação
+    Dado um Trabalho em execução
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados e registram a observação "A revisão é somente de leitura: não rodei o build nem os scripts."
+    E o Builder publica a proposta num PR rascunho, com as Observações dos Revisores
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o PR traz a Observação "A revisão é somente de leitura: não rodei o build nem os scripts."
 
   Cenário: O Builder não adota um Achado e a Proposta é publicada como estava
     Dado um Trabalho em execução

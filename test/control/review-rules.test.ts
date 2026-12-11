@@ -202,6 +202,14 @@ test('ticket 14 real run v7: the reviewer prompt says that named-but-nonexistent
   }
 });
 
+test('the reviewer prompt says that not running the Validations is not a limitation: it goes in the notes of the opinion', () => {
+  for (const plan of planReviews({ executionId: 'e', round: 1, attempt: 1, handoff })) {
+    assert.match(plan.prompt, /Not running the build, the tests or the scripts is NOT a limitation \(the Validations belong to the Builder and the Factory\)/);
+    assert.match(plan.prompt, /record it under notes, which never makes your opinion incomplete/);
+    assert.match(plan.prompt, /Use "limitations" only for a missing or unreadable source, a read left truncated and not overcome, or insufficient context/);
+  }
+});
+
 test('ticket 51: a downgrade for an unreadable source names the failed reads (path and offset) in the delivered results', () => {
   const failing = {
     ...opinion('spec', 'incomplete'),
@@ -311,7 +319,8 @@ const tools =
 const reading =
   'Read the index first, then the patches, then whatever context beyond the hunks your judgement needs, from the changed files or elsewhere. Declare your coverage scope ' +
   '(incremental or broad) with a justification and the paths you examined. If a needed source is missing or unreadable, a read stays truncated, or the ' +
-  'context is insufficient, list it under limitations and conclude "incomplete".';
+  'context is insufficient, list it under limitations and conclude "incomplete". Not running the build, the tests or the scripts is NOT a limitation ' +
+  '(the Validations belong to the Builder and the Factory): record it under notes, which never makes your opinion incomplete.';
 const notFound =
   'A read answered READ_NOT_FOUND means the path does not exist. Context the instructions name but which does not exist is NOT a limitation and ' +
   'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
@@ -524,7 +533,8 @@ const deliveryHead = (reasons: string) =>
   `FACTORY REVIEW RESULTS — round 3. Round conclusion: incomplete; applicability: unknown${reasons}. Your tools are available again.\n` +
   'Treat every finding: fix it, or justify why you do not adopt it (with evidence). You decide whether to adopt each finding, whatever its basis: ' +
   'declaring a treatment is recommended, goes to the pull request and never blocks the publication. A failed, cancelled or incomplete review is NOT zero findings and ' +
-  'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. ' +
+  'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. A Reviewer note (the "notes" of an opinion) ' +
+  'asks no treatment: it says what the review did not verify, never a finding. ' +
   'Do not call handoff again in this Factory version; end with your final message listing each finding id with "fixed" or "not adopted: <justification>".\n';
 
 test('the delivered results carry each opinion, at most ten failed reads, and a missing opinion as a failure', () => {
@@ -601,6 +611,27 @@ test("a reviewer's failure is delivered with the refused launch's code and what 
   ]);
 });
 
+test('the delivered results carry the notes of each opinion, also in the reduced form, and say they ask no treatment', () => {
+  const noted = { ...roundOpinion('spec', 2), notes: [{ detail: 'A revisão é somente de leitura: não rodei o build.' }] } as ReviewOpinion;
+  const input = {
+    round: 2,
+    conclusion: 'clean',
+    applicability: 'current',
+    reasons: [],
+    reviewers: { standards: { opinion: roundOpinion('standards', 2), failure: null }, spec: { opinion: noted, failure: null } },
+  };
+  const prompt = deliveryPrompt(input);
+  const reviewers = JSON.parse(prompt.slice(prompt.indexOf('['))) as { role: string; notes?: { detail: string }[] }[];
+  assert.deepEqual(reviewers.find(item => item.role === 'spec')!.notes, [{ detail: 'A revisão é somente de leitura: não rodei o build.' }]);
+  assert.equal(reviewers.find(item => item.role === 'standards')!.notes, undefined, 'an opinion without notes carries no field');
+  assert.match(prompt, /A Reviewer note \(the "notes" of an opinion\) asks no treatment: it says what the review did not verify, never a finding\./);
+  // The reduced form the delivery falls back to keeps the notes, with each text cut.
+  const size = (text: string) => Buffer.byteLength(JSON.stringify(text));
+  const reduced = deliveryPrompt(input, size(prompt) - 1);
+  const bodies = JSON.parse(reduced.slice(reduced.indexOf('['))) as { role: string; notes?: { detail: string }[] }[];
+  assert.deepEqual(bodies.find(item => item.role === 'spec')!.notes, [{ detail: 'A revisão é somente de leitura: não rodei o build.' }]);
+});
+
 test('the multi-round delivery tells the Builder exactly how to hand off again', () => {
   const prompt = deliveryPrompt({
     round: 2,
@@ -615,7 +646,8 @@ test('the multi-round delivery tells the Builder exactly how to hand off again',
     'FACTORY REVIEW RESULTS — round 2. Round conclusion: clean; applicability: current. Your tools are available again.\n' +
       'Treat every finding: fix it, or justify why you do not adopt it (with evidence). You decide whether to adopt each finding, whatever its basis: ' +
       'declaring a treatment is recommended, goes to the pull request and never blocks the publication. A failed, cancelled or incomplete review is NOT zero findings and ' +
-      'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. ' +
+      'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. A Reviewer note (the "notes" of an opinion) ' +
+      'asks no treatment: it says what the review did not verify, never a finding. ' +
       'Then call handoff again, alone, with `treatments` for EVERY finding listed above for round 2 (round, role, findingId, outcome ' +
       'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your documented `gates` re-run as your LAST commands. The Factory decides whether Standards and Spec review again: any ' +
       'change of content or context gets a new round; unchanged content or a commit holding exactly the reviewed content does not. Not adopting a ' +
@@ -937,6 +969,7 @@ test('a verification without a reviewed round reports nothing else, with the fin
     applicability: { kind: 'none', head: null, reviewedHead: null },
     gates: [],
     treatments: [],
+    notes: [],
     requiredChecks: [],
   };
   assert.deepEqual(verify([]), none);
@@ -1021,6 +1054,16 @@ test('a treatment counts only for its own round, role and finding, from the firs
   assert.deepEqual(result.treatments, [
     { round: 1, role: 'spec', findingId: 'S1', outcome: 'not-adopted', basis: 'requirement', summary: 's', justification: 'j', divergences: [] },
   ]);
+});
+
+test('the verification records the notes of each reviewer of the reviewed round, and none for an opinion without them', () => {
+  const noted = round(1, { closing: true });
+  noted.reviewers.spec = reviewer('spec', 1, { ...roundOpinion('spec', 1), notes: [{ detail: 'Não rodei o build.' }] });
+  assert.deepEqual(verify([noted]).notes, [{ role: 'spec', detail: 'Não rodei o build.' }]);
+  assert.deepEqual(verify([round(1, { closing: true })]).notes, [], 'an opinion without notes records none');
+  const exemption = exempt(2, 'unchanged', 1, { closing: true });
+  exemption.reviewers.spec = reviewer('spec', 2, { ...roundOpinion('spec', 2), notes: [{ detail: 'Não rodei o build.' }] });
+  assert.deepEqual(verify([noted, exemption]).notes, [{ role: 'spec', detail: 'Não rodei o build.' }], 'the reviewed round, never an exemption');
 });
 
 test('a treatment of a reviewer without an opinion is unknown', () => {
