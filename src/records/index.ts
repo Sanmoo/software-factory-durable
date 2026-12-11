@@ -237,20 +237,35 @@ export async function createRecords({ root }: { root: string }) {
     return input.format === 'raw' ? { ...page, version: 2, format: 'raw' } : page;
   }
 
+  /** The first registered secret starting at or after `from` and before `end`; ties keep the registration order, as `find` does. */
+  function firstSecret(input: string, from: number, end: number): { at: number; secret: string } | undefined {
+    let first: { at: number; secret: string } | undefined;
+    for (const secret of secrets) {
+      const at = input.indexOf(secret, from);
+      if (at < 0 || at >= end) continue;
+      if (first === undefined || at < first.at) first = { at, secret };
+    }
+    return first;
+  }
+  /**
+   * Redacts every registered secret in one chunk of text, keeping the tail that may be the start of a secret split by the next chunk. The
+   * text between secrets is copied in one slice per stretch, never one UTF-16 unit at a time: every byte of every command's output passes
+   * through here, so a per-character loop costs the whole output of the command.
+   */
   function filter(input: string, final: boolean): { text: string; pending: string } {
     const retain = final ? 0 : Math.max(0, ...secrets.map(secret => secret.length - 1));
     const end = Math.max(0, input.length - retain);
     let cursor = 0;
     let text = '';
     while (cursor < end) {
-      const secret = secrets.find(secret => input.startsWith(secret, cursor));
-      if (secret) {
-        text += redactionMarker;
-        cursor += secret.length;
-      } else {
-        text += input[cursor];
-        cursor++;
+      const found = firstSecret(input, cursor, end);
+      if (found === undefined) {
+        text += input.slice(cursor, end);
+        cursor = end;
+        break;
       }
+      text += input.slice(cursor, found.at) + redactionMarker;
+      cursor = found.at + found.secret.length;
     }
     // Do not split a surrogate pair when the retained boundary bisects UTF-16.
     if (!final && text.length && /[\uD800-\uDBFF]$/.test(text)) {
