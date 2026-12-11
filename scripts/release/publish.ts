@@ -1,6 +1,7 @@
 // The maintainer's release publication: `npm run release:publish -- <version>`, a development script of this checkout, never a command of
 // the Factory and never part of a release. The decision is the pure rule of ./rules/publication.ts over the facts collected here (git, gh,
-// the host and the record of the last integral validation); with the permission, the script builds the release, creates the annotated tag
+// the host and the record of the last integral validation, each overridable for a test through FACTORY_RELEASE_BUILD and
+// FACTORY_RELEASE_HOST); with the permission, the script builds the release, creates the annotated tag
 // of HEAD, sends only that tag and creates the draft pre-release, in that order. A failed build creates no tag. The script never runs the
 // integral validation itself. Its answer is one JSON object: on stdout a publication (exit 0), on stderr a refusal of the rule (exit 1) or a
 // command that failed (exit 2).
@@ -61,6 +62,20 @@ async function integralValidation(): Promise<IntegralValidationRecord | undefine
   }
 }
 
+/**
+ * The host the facts name, as `<platform>-<arch>`: FACTORY_RELEASE_HOST overrides the one running the script, so a test proves both the
+ * host a release is published from and the host it is refused on, wherever the test runs. A value that is not `<platform>-<arch>` is never
+ * silently ignored: the facts are then unknown and nothing happens.
+ */
+function hostFacts(): ReleasePublicationFacts['host'] {
+  const declared = process.env.FACTORY_RELEASE_HOST;
+  if (!declared) return { platform: platform(), arch: arch() };
+  const [name, architecture, ...rest] = declared.split('-');
+  if (!name || !architecture || rest.length > 0)
+    throw publicationFailure('RELEASE_PUBLISH_FACTS_UNAVAILABLE', `FACTORY_RELEASE_HOST must be <platform>-<arch>; it is "${declared}"`);
+  return { platform: name, arch: architecture };
+}
+
 /** Whether the GitHub Release of the tag exists; a gh answer that is not "not found" is a fact the script could not collect. */
 async function githubReleaseExists(tag: string): Promise<boolean> {
   const result = await command('gh', ['release', 'view', tag, '--json', 'tagName']);
@@ -71,6 +86,8 @@ async function githubReleaseExists(tag: string): Promise<boolean> {
 
 /** Every fact the rule needs, read from this checkout, its origin after the fetch, gh, the host and the integral validation's record. */
 async function facts(version: string): Promise<ReleasePublicationFacts> {
+  // The host is read first: a seam the script cannot read fails before it asks anything of git or gh.
+  const host = hostFacts();
   await required('RELEASE_PUBLISH_FACTS_UNAVAILABLE', 'fetching origin/main', 'git', ['fetch', '--quiet', 'origin', 'main']);
   const head = (await required('RELEASE_PUBLISH_FACTS_UNAVAILABLE', 'reading HEAD', 'git', ['rev-parse', 'HEAD'])).stdout;
   const originMain = (await required('RELEASE_PUBLISH_FACTS_UNAVAILABLE', 'reading origin/main', 'git', ['rev-parse', 'origin/main'])).stdout;
@@ -93,7 +110,7 @@ async function facts(version: string): Promise<ReleasePublicationFacts> {
     originMain,
     tag: { local: local.code === 0, remote: remote.stdout.length > 0 },
     githubRelease: await githubReleaseExists(tag),
-    host: { platform: platform(), arch: arch() },
+    host,
     integralValidation: await integralValidation(),
   };
 }
