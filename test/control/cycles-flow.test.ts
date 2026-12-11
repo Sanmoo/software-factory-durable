@@ -5,7 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, AdapterExecutionPorts, ListView } from '../../src/control/types.js';
-import { lambdaConfiguration, lambdaSandbox, applyLabel, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
+import {
+  lambdaConfiguration,
+  lambdaSandbox,
+  applyLabel,
+  githubDoubles,
+  manualClock,
+  remoteIssue,
+  scope,
+  withoutClaims,
+  type Remote,
+  writtenContext,
+} from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Cycle flow level: real Control (poller, cycle desk, dispatcher, Pi Durable + SQLite). Doubled: GitHub, clock, Sandbox lifecycle, Workers
@@ -100,6 +111,7 @@ function ports(world: Remote, calls: string[], options: { stopConfirmed: () => b
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         calls.push(`deliver-${directive.kind}`);
         return { status: directive.kind === 'credential' ? 'delivered' : 'withdrawn' };

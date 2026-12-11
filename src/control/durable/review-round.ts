@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto';
-import { attributed } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
-import type { HandoffEvent } from '../../workers/index.js';
-import type { TicketRef } from '../../issue-tracker/index.js';
+import type { HandoffEvent, ReviewContextWrite } from '../../workers/index.js';
 import {
   classifyRepairCapture,
   exemptionBasis,
@@ -12,6 +10,7 @@ import {
   exemptionPrompt,
   lastReviewed,
   planReviews,
+  reviewContext,
   type CaptureClass,
   type ReviewPlan,
 } from '../rules/review.js';
@@ -57,6 +56,9 @@ const sessionsOf = (previous: ReviewRoundView | null | undefined) => ({
   standards: previous?.reviewers.standards.opinion?.session.file ?? null,
   spec: previous?.reviewers.spec.opinion?.session.file ?? null,
 });
+/** The plans with the sha256 of the review context their attempt wrote (unchanged when it was not written). */
+const withContext = (plans: ReviewPlan[], written: ReviewContextWrite) =>
+  written.status === 'written' ? plans.map(plan => ({ ...plan, review: { ...plan.review, contextSha256: written.sha256 } })) : plans;
 /** A reviewer retry continues the same session, unless it is a re-read that must start a new one (whose reads the Host counts). */
 const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
   plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
@@ -114,6 +116,32 @@ export function createReviewRound(deps: {
       sandbox.observeProposal
         ? sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
         : unavailable('PROPOSAL_IDENTITY_NOT_COMPOSED');
+    // Spec #857: one review context file per attempt of this round, written once by the suspended Builder's host (both roles of an attempt share it).
+    const contexts = new Map<number, Promise<ReviewContextWrite>>();
+    const writeContext = (attempt: number): Promise<ReviewContextWrite> => {
+      const known = contexts.get(attempt);
+      if (known) return known;
+      const writing = async (): Promise<ReviewContextWrite> => {
+        if (event.status !== 'captured') return { status: 'failure', code: 'HANDOFF_UNAVAILABLE' };
+        if (!ports.workers.writeReviewContext) return { status: 'failure', code: 'REVIEW_CONTEXT_NOT_COMPOSED' };
+        const content = reviewContext({
+          round,
+          attempt,
+          handoff: event.summary,
+          incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
+          developerRequests: await developerRequestsOf(work.work_id),
+        });
+        ownerStop.check();
+        return scope.wait(ports.workers.writeReviewContext(handle.worker, { round, attempt, content }));
+      };
+      // Only an interruption or the owner stop ends the round here; any other error is a failed write.
+      const written = writing().catch((error: unknown) => {
+        if (ownerStop.signal.aborted || scope.interrupted()) throw error;
+        return { status: 'failure' as const, code: 'REVIEW_CONTEXT_WRITE_FAILED' };
+      });
+      contexts.set(attempt, written);
+      return written;
+    };
     let failure: string | null = event.status === 'failure' ? 'HANDOFF_UNAVAILABLE' : null;
     ownerStop.check();
     const before = failure ? null : await observeProposal();
@@ -128,7 +156,7 @@ export function createReviewRound(deps: {
         : { kind: 'review' };
     // A later round prefers each role's compatible session of the last reviewed round (the Workers decide and record continuation/replacement).
     const previous = lastReviewed(prior);
-    const plans: ReviewPlan[] =
+    let plans: ReviewPlan[] =
       event.status === 'captured' && classification.kind === 'review'
         ? planReviews({
             executionId,
@@ -136,8 +164,7 @@ export function createReviewRound(deps: {
             attempt: 1,
             handoff: event.summary,
             incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
-            developerRequests: await developerRequestsOf(work.work_id),
-            ...(await reviewContextOf(work, execution)),
+            ticket: ticketBriefOf(work.ticket, execution.request),
             ...(multi
               ? {
                   previousSessions: sessionsOf(previous),
@@ -176,6 +203,8 @@ export function createReviewRound(deps: {
           : {};
       }
     }
+    // Spec #857: the review context of the first attempt is written before any reviewer launches; its sha256 goes into the recorded plans.
+    if (!failure && plans.some(plan => !carried[plan.role])) plans = withContext(plans, await writeContext(1));
     const recorded = await recordHandoff(session, work.work_id, executionId, {
       event,
       before,
@@ -242,6 +271,11 @@ export function createReviewRound(deps: {
     }
     const attemptReviewer = async (plan: ReviewPlan) => {
       let reviewer: Handle;
+      // A review context that was not written keeps the reviewer from launching: never a review without it, never zero findings.
+      if ((await contexts.get(plan.review.attempt))?.status !== 'written') {
+        await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, { failure: 'REVIEW_CONTEXT_WRITE_FAILED', cessation: 'never-started' });
+        return;
+      }
       try {
         ownerStop.check();
         reviewer = await ports.workers.activate({
@@ -341,17 +375,18 @@ export function createReviewRound(deps: {
         if (decision.code === 'REVIEWER_RETRY_LIMIT') retryLimited = true;
         return null;
       }
-      const next = planReviews({
+      const planned = planReviews({
         executionId,
         round,
         attempt: decision.attempt,
         handoff: event.summary,
         incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
-        developerRequests: await developerRequestsOf(work.work_id),
-        ...(await reviewContextOf(work, execution)),
+        ticket: ticketBriefOf(work.ticket, execution.request),
         previousFailures: { [plan.role]: refusedFailure(reviewer) },
         ...continuedSession(plan, decision),
       }).find(item => item.role === plan.role)!;
+      // A new attempt writes its own review context, with the developer requests read again.
+      const next = withContext([planned], await writeContext(decision.attempt))[0]!;
       const retried = await recordReviewerRetry(session, work.work_id, executionId, round, plan.role, {
         plan: next,
         attempt: decision.attempt,
@@ -462,25 +497,6 @@ export function createReviewRound(deps: {
         author: item.feedback.author?.login ?? 'local administrator',
         content: item.feedback.content,
       }));
-  }
-  /** The Ticket brief of the request and the description of the Work's PR (read now; a failed read never stops the round), for both reviewers.
-   * Its GitHub requests are the Reviewers'. */
-  function reviewContextOf(subject: { work_id: string; ticket: TicketRef }, execution: ExecutionView) {
-    return attributed(deps.access.github, 'reviewers', () => readReviewContext(subject, execution));
-  }
-  async function readReviewContext(subject: { work_id: string; ticket: TicketRef }, execution: ExecutionView) {
-    const ticket = ticketBriefOf(subject.ticket, execution.request);
-    try {
-      const work = await readWork(session, subject.work_id);
-      if (!work?.pullRequest) return { ticket, pullRequest: { kind: 'none' as const } };
-      const repo = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-      const read =
-        repo && deps.access.repository.readPullRequestBody ? await deps.access.repository.readPullRequestBody({ repo, number: work.pullRequest.number }) : null;
-      if (read?.kind !== 'observed') return { ticket, pullRequest: { kind: 'unreadable' as const } };
-      return { ticket, pullRequest: { kind: 'observed' as const, number: read.number, url: read.url, observedAt: read.observedAt, body: read.body } };
-    } catch {
-      return { ticket, pullRequest: { kind: 'unreadable' as const } };
-    }
   }
   async function incorporatedChangesOf(work_id: string, execution: ExecutionView) {
     const request = execution.request.reconciliation;

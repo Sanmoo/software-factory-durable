@@ -45,7 +45,6 @@ import {
   type BranchCleanupSelection,
   type CleanupEffect,
   type OwnPullRequestObservation,
-  type PullRequestBodyObservation,
   type PullRequestRef,
 } from './delivery.js';
 
@@ -155,8 +154,6 @@ export interface CodeRepository {
   /** Q4B `setDraft(pr, draft, effect)` (ticket 16): one draft/ready conversion of a known own PR, correlated by the effect identity. The
    * decision and its evidence belong to Control; a remote flag never stands in for internal readiness. Never review, approval or merge. */
   setDraft(pr: { repo: GitHubScope; number: number; nodeId: string }, draft: boolean, effect: { effectId: string }): Promise<DraftConversion>;
-  /** The description of a KNOWN pull request as written at the origin: one GET under `delivery-read`; untrusted text, never a decision. */
-  readPullRequestBody?(query: { repo: GitHubScope; number: number }): Promise<PullRequestBodyObservation>;
   /** Narrow delivery read (GETs under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts, and the
    * merge commit with where it came from (a merged pull request no longer sends it, so its issue's last `merged` event does).
    * Distinct from `readPullRequest` (checks/readiness facts, no merged_at); not a delivery decision. */
@@ -182,7 +179,6 @@ export type { ConversationCommentFact, FeedbackAuthor, FeedbackObservation, Feed
 export type { VisualEvidenceObservation, VisualEvidenceSelection } from './visual-evidence.js';
 export type { LostMarker, LostMarkerCleanupResult, LostMarkerSelection, LostMarkersObservation } from './loss-markers.js';
 export type {
-  PullRequestBodyObservation,
   PullRequestRef,
   MergeCommitOrigin,
   OwnPullRequestFacts,

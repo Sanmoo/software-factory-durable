@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { ControlReceipt, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, WorkerQuestion } from '../../src/workers/index.js';
-import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite; doubled GitHub, clock, Sandbox, Workers and credentials. Ticket 13 AC1:
@@ -156,6 +156,7 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
       },
     },
     workers: {
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         if (directive.kind !== 'review-results') return { status: 'withdrawn' as const };
         directives.push(directive);

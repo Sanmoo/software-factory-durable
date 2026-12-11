@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, ListView, QuestionView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionAck, WorkerQuestion } from '../../src/workers/index.js';
-import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
+import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote, writtenContext } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 import { questionCommentBody } from '../../src/control/rules/questions.js';
 
@@ -140,6 +140,7 @@ function executionDoubles(world: Remote, control: () => Control, scripts: Script
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(worker, directive) {
         calls.push({ kind: `deliver-${directive.kind}`, detail: worker });
         return { status: directive.kind === 'credential' ? ('delivered' as const) : ('withdrawn' as const) };

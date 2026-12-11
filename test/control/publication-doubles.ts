@@ -17,7 +17,7 @@ import {
   type WorkerSessionRef,
 } from '../../src/workers/index.js';
 import { checkpointCommitLimit, type CheckpointOutcome, type PreservationObservation } from '../../src/contracts/index.js';
-import { emptyChannelReport, lastingEnvironment, reachable, type Remote } from './doubles.js';
+import { emptyChannelReport, lastingEnvironment, reachable, type Remote, writtenContext } from './doubles.js';
 import { observedPull, summary } from './readiness-fixtures.js';
 export { summary };
 
@@ -337,7 +337,10 @@ export function executionDoubles(
       async activate(invocation, delivery, events) {
         const role = invocation.context.role;
         if (role !== 'builder') {
-          calls.push({ kind: `activate-${role}`, detail: { prompt: invocation.prompt, round: invocation.review?.round ?? null } });
+          calls.push({
+            kind: `activate-${role}`,
+            detail: { prompt: invocation.prompt, round: invocation.review?.round ?? null, required: invocation.review?.required ?? [] },
+          });
           const review = invocation.review!;
           const opinion: ReviewOpinion = {
             version: 1,
@@ -592,6 +595,10 @@ export function executionDoubles(
             : {}),
           close() {},
         };
+      },
+      async writeReviewContext(worker, input) {
+        calls.push({ kind: 'write-context', detail: input });
+        return writtenContext(worker, input);
       },
       async deliver(_worker, directive) {
         calls.push({ kind: `deliver-${directive.kind}` });

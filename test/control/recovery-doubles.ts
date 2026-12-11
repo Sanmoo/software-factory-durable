@@ -8,7 +8,7 @@ import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.j
 import type { AdapterExecutionPorts, SandboxPort } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers, type Invocation, type WorkerQuestion, type WorkerSessionRef } from '../../src/workers/index.js';
-import { lambdaSandbox, type Remote } from './doubles.js';
+import { lambdaSandbox, type Remote, writtenContext } from './doubles.js';
 
 export type HostState = {
   prepared: string[];
@@ -525,6 +525,7 @@ export function recoveryDoubles(
             : {}),
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         log(`deliver-${directive.kind}`);
         return { status: directive.kind === 'withdraw-credential' ? ('withdrawn' as const) : ('delivered' as const) };

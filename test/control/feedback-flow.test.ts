@@ -137,7 +137,7 @@ const repairs = (work: WorkView) => executionsOf(work).filter(item => item.reque
 const events = (work: WorkView, name: string) => work.history.filter(item => item.event === name).length;
 
 test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third parties) becomes ONE correction with its preserved content; after the push it is treated, never lost or re-charged', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: first },
     { kind: 'publish', publish: publishAt(first), end: 'success' },
@@ -187,19 +187,26 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
     'only the authorized request reaches the Builder',
   );
   // Real run q23-feedback-v2: the reviewers of the repair judge it with the operator's request as part of the authorized request (never "out of scope").
+  // Spec #857: the request reaches them in the review context the Builder host writes, which their prompt names as a required input.
+  const contexts = h.execution.calls.filter(call => call.kind === 'write-context').map(call => (call.detail as { content: string }).content);
+  assert.ok(contexts.length >= 2 && !contexts[0]!.includes('Developer requests authorized in this Work'), 'the first implementation has none');
+  assert.ok(
+    contexts.at(-1)!.includes('Developer requests authorized in this Work') &&
+      contexts.at(-1)!.includes(`review-${requested.reviewId}`) &&
+      contexts.at(-1)!.includes('`--dry-run` in docs/a.md') &&
+      contexts.at(-1)!.includes('in scope'),
+  );
   const specPrompts = h.execution.calls.filter(call => call.kind === 'activate-spec').map(call => (call.detail as { prompt: string }).prompt);
-  assert.ok(specPrompts.length >= 2 && !specPrompts[0]!.includes('Developer requests authorized in this Work'), 'the first implementation has none');
+  const specRequired = h.execution.calls.filter(call => call.kind === 'activate-spec').map(call => (call.detail as { required: string[] }).required);
+  assert.ok(!specPrompts.at(-1)!.includes('`--dry-run` in docs/a.md'), 'the prompt does not carry the request');
   assert.ok(
-    specPrompts.at(-1)!.includes('Developer requests authorized in this Work') &&
-      specPrompts.at(-1)!.includes(`review-${requested.reviewId}`) &&
-      specPrompts.at(-1)!.includes('`--dry-run` in docs/a.md') &&
-      specPrompts.at(-1)!.includes('in scope'),
+    specRequired.at(-1)!.some(path => /^\/artifacts\/review\/r\d+\/context-a1\.md$/.test(path)),
+    'the review context is a required input',
   );
-  // The reviewers of the repair also receive the description of the PR (context, not a requirement); the first implementation had no PR.
-  assert.ok(specPrompts[0]!.includes('has no pull request yet'));
-  assert.ok(
-    specPrompts.at(-1)!.includes('PR #4') && specPrompts.at(-1)!.includes('Adds the dry run flag.') && specPrompts.at(-1)!.includes('not a requirement'),
-  );
+  // The description of the PR never reaches the reviewers, neither in the prompt nor in the review context.
+  const description = remote.pulls[3]![0]!.body!;
+  assert.ok(description.length > 0);
+  for (const text of [...specPrompts, ...contexts]) assert.ok(!text.includes(description) && !text.includes('PR #4'));
   // The review stays CHANGES_REQUESTED on GitHub after the push (commit `first`, head now `second`): treated, never a second charge.
   await h.cycles(5);
   work = await h.work();
@@ -226,7 +233,7 @@ const occursAfter = (work: WorkView, earlier: string, later: string) => {
 };
 
 test('a correction whose commit a planned boot swap already published ends at that head with only Visual evidence: one publication activation, no push, the evidence published and the description updated before the request is treated', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   // The commit of the correction reaches the Work branch as the Factory App before the Execution ends, and the own pull request follows it,
   // as the preservation of a planned boot swap leaves it; the Builder then only leaves the screenshot in /artifacts/evidence/.
   const preservedBySwap = (target: Remote) => {
@@ -277,7 +284,7 @@ test('a correction whose commit a planned boot swap already published ends at th
 });
 
 test('a request that only asks for the description of the pull request, at a head an earlier activation already published, still gets one publication activation without a push', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const explained = (target: Remote, activation: Activation) => {
     publishAt(first)(target, activation);
     target.pulls[3]![0]!.body += '\n## Why\nThe flag keeps the old name as an alias.';
@@ -305,22 +312,6 @@ test('a request that only asks for the description of the pull request, at a hea
   await h.cycles(5);
   work = await h.work();
   assert.deepEqual([h.activations().length, work.correction, work.publication!.state], [4, null, 'published']);
-});
-
-test('a pull request description that cannot be read does not stop the review round: the reviewers are told it could not be read', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'throws' } };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: first },
-    { kind: 'publish', publish: publishAt(first), end: 'success' },
-    { kind: 'implement', head: second },
-    { kind: 'publish', publish: publishAt(second), end: 'success' },
-  ]);
-  await h.settle(work => work.publication?.state === 'published', 'publication');
-  observe(remote, first);
-  reviewsOf(remote).reviews = [review('CHANGES_REQUESTED', operator, first, 'Rename the `--dry` flag to `--dry-run` in docs/a.md.')];
-  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
-  const specPrompts = h.execution.calls.filter(call => call.kind === 'activate-spec').map(call => (call.detail as { prompt: string }).prompt);
-  assert.ok(specPrompts.at(-1)!.includes('The description of the pull request could not be read for this round'));
 });
 
 test('AC4/AC5/AC6/AC7: feedback during the repair accumulates for its next safe activation — same correction, preserved charge, no interruption, no duplicate; repair/resume during activity answer by phase', async t => {
@@ -529,7 +520,7 @@ test('a not-publishable Work whose WIP the Builder pushed is blocked without its
 });
 
 test('the feedback of a pull request waiting for a person is read after a growing number of cycles while it reads the same, and a review is still read', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], pullBodies: { 4: 'Adds the dry run flag.' } };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: first },
     { kind: 'publish', publish: publishAt(first), end: 'success' },

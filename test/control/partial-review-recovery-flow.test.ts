@@ -9,7 +9,7 @@ import { pendingReviewerReservations, settleReviewerReservations } from '../../s
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import { type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
-import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clocks, Sandbox lifecycle/identity, Workers (a scripted
@@ -97,6 +97,8 @@ function doubles(
 ) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
+  /** Spec #857: the review contexts the Builder host wrote, in order. */
+  const contexts: { round: number; attempt: number; content: string }[] = [];
   const kinds: string[] = [];
   const sleeps: number[] = [];
   let now = 0;
@@ -228,6 +230,11 @@ function doubles(
         const found = records.get(input.invocationId);
         return found ? { kind: 'opinion', opinion: found } : { kind: 'uncertain', code: 'OPINION_RECORD_INCOMPLETE' };
       },
+      async writeReviewContext(worker, input) {
+        kinds.push(`write-context-r${input.round}a${input.attempt}`);
+        contexts.push(input);
+        return writtenContext(worker, input);
+      },
       async deliver(_worker, directive) {
         if (directive.kind !== 'review-results') return { status: 'failure', code: 'DELIVERY_NOT_APPLICABLE' };
         kinds.push(`deliver-r${directive.round}${directive.end ? '-end' : ''}`);
@@ -347,6 +354,7 @@ function doubles(
     invocations,
     kinds,
     sleeps,
+    contexts,
     jumpCalendar: (ms: number) => {
       calendarOffsetMs += ms;
     },
@@ -453,6 +461,19 @@ test('a failed Spec reviewer is re-obtained alone in the same round; the valid S
     [undefined, undefined, 1],
   );
   assert.deepEqual(h.execution.sleeps, [5000], 'the persisted wait of the first retry of this role in this round');
+  // Spec #857: the new attempt writes its own review context, before its launch, and its reviewer reads that file.
+  const order = h.execution.kinds;
+  assert.deepEqual(
+    order.filter(kind => kind.startsWith('write-context')),
+    ['write-context-r1a1', 'write-context-r1a2'],
+  );
+  assert.ok(order.indexOf('write-context-r1a2') < order.indexOf('activate-spec-r1a2'));
+  const retried = h.execution.invocations.at(-1)!;
+  assert.ok(
+    retried.review!.required.includes('/artifacts/review/r1/context-a2.md') && !retried.review!.required.includes('/artifacts/review/r1/context-a1.md'),
+  );
+  assert.ok(retried.prompt.includes('Review context of this attempt: /artifacts/review/r1/context-a2.md.'));
+  assert.equal(spec.input.contextSha256, (await writtenContext('', h.execution.contexts[1]!)).sha256, 'the recorded plan names the file of attempt 2');
   const budget = h.shown!.budget!.recoveries;
   assert.deepEqual([budget.consumed, budget.reserved, budget.limit], [0, null, 3], 'a reviewer retry never charges the Work recoveries');
   assert.ok(
@@ -465,7 +486,6 @@ test('a failed Spec reviewer is re-obtained alone in the same round; the valid S
     false,
   );
   // The Builder stays suspended until BOTH reviewers' activity ended: the only delivery follows the retried Spec's end.
-  const order = h.execution.kinds;
   assert.ok(order.indexOf('deliver-r1') > order.indexOf('end-spec-r1a2') && order.indexOf('deliver-r1') > order.indexOf('end-standards-r1a1'));
   assert.equal(h.execution.directives.length, 1);
   assert.match(h.execution.directives[0]!.prompt, /Round conclusion: clean/);
@@ -627,7 +647,7 @@ test('a long Ticket travels in the review prompt only as its summary: both revie
   assert.equal(round.conclusion, 'clean');
 });
 
-test('a review prompt over 16384 characters launches both reviewers, and the round concludes as usual', async t => {
+test('a review context that made the prompt pass 16384 characters goes to its file: both reviewers launch with a short prompt, and the round concludes as usual', async t => {
   const changed = Array.from({ length: 400 }, (_, i) => `/workspace/checkout/src/a-long-module-path/file-${i}.ts`);
   const captured = capture(1, '1', true);
   if (captured.status === 'captured') captured.summary.changed = changed;
@@ -635,8 +655,9 @@ test('a review prompt over 16384 characters launches both reviewers, and the rou
   const round = h.work.execution!.review!.rounds[0]!;
   for (const role of ['standards', 'spec'] as const) assert.equal(round.reviewers[role].failure ?? null, null, role);
   assert.deepEqual(activations(h.execution.kinds).sort(), ['activate-builder', 'activate-spec-r1a1', 'activate-standards-r1a1']);
+  assert.ok(h.execution.contexts[0]!.content.length > 16384 && h.execution.contexts[0]!.content.includes(changed.at(-1)!));
   for (const invocation of h.execution.invocations.filter(item => item.context.role !== 'builder'))
-    assert.ok(invocation.prompt.length > 16384, invocation.context.role);
+    assert.ok(invocation.prompt.length < 16384 && !invocation.prompt.includes('file-0.ts'), invocation.context.role);
   assert.equal(round.conclusion, 'clean');
 });
 

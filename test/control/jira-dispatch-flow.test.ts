@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
-import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, scope, type Remote, writtenContext } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, refOf, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -94,6 +94,7 @@ function ports(world: Remote, calls: Call[]): AdapterExecutionPorts {
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         calls.push({ kind: `deliver-${directive.kind}` });
         return { status: directive.kind === 'credential' ? 'delivered' : 'withdrawn' };

@@ -57,10 +57,6 @@ export type BranchCleanupResult = {
   effectId: string;
 };
 
-export type PullRequestBodyObservation =
-  | { kind: 'observed'; source: 'github-rest'; observedAt: string; number: number; url: string; body: string | null }
-  | { kind: 'unavailable'; source: 'github-rest'; observedAt: string; code: string };
-
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 /**
  * Single pull request (GET /repos/{repo}/pulls/{n}). Required fields are the ones ticket 14's adapter already parses from REAL GitHub
@@ -153,24 +149,6 @@ async function branchTip(session: GitHubSession, repository: string, branch: str
 
 export function deliveryOperations(options: { github: GitHubAccess }) {
   return {
-    /** The description of a pull request as written at the origin (untrusted text, never interpreted here): one GET under `delivery-read`. */
-    async readPullRequestBody(query: { repo: GitHubScope; number: number }): Promise<PullRequestBodyObservation> {
-      if (!Number.isSafeInteger(query.number) || query.number <= 0) throw new Error('INVALID_PULL_REQUEST_REF');
-      const read = await options.github.read(query.repo, 'delivery-read', async session => {
-        const parsed = pullSchema.safeParse(await session.get(`/repos/${query.repo.repository}/pulls/${query.number}`));
-        if (!parsed.success || parsed.data.number !== query.number) throw new InvalidGitHubObservation();
-        return parsed.data;
-      });
-      if (!read.ok) return { kind: 'unavailable', source: 'github-rest', observedAt: read.observedAt, code: read.code };
-      return {
-        kind: 'observed',
-        source: 'github-rest',
-        observedAt: read.observedAt,
-        number: query.number,
-        url: read.value.html_url,
-        body: read.value.body ?? null,
-      };
-    },
     async readOwnMerge(pr: PullRequestRef): Promise<OwnPullRequestObservation> {
       if (!Number.isSafeInteger(pr.number) || pr.number <= 0) throw new Error('INVALID_PULL_REQUEST_REF');
       type Checked =

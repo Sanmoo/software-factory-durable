@@ -1,7 +1,7 @@
 // Execution boundary doubles for the active credential lifecycle (ticket 20). Control, Pi Durable and SQLite stay real; Sandbox lifecycle,
 // Workers activation/delivery and the Builder credential projection are doubled. Synthetic secrets only; not evidence of GitHub/VM/worker.
 import type { BuilderGrant, RevocationResult } from '../../src/contracts/index.js';
-import { lambdaConfiguration, lambdaSandbox, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, type Remote, writtenContext } from './doubles.js';
 import type { AdapterExecutionPorts } from '../../src/control/types.js';
 
 export type LifecycleCall = {
@@ -149,6 +149,7 @@ export function lifecycleDoubles(world: Remote, options: LifecycleOptions = {}) 
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(worker, directive) {
         if (directive.kind === 'withdraw-credential') {
           record({ kind: 'deliver', directive: directive.kind, detail: worker });

@@ -10,7 +10,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { recordRunStart } from '../../src/control/durable/migration.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
-import { dependencyPrincipal, githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { dependencyPrincipal, githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow-level fixture (ticket 33): a REAL Control + Pi Durable + SQLite storage holding a Work whose Builder asked a Question (open, published),
@@ -115,6 +115,7 @@ function ports(world: Remote, cessation: boolean, live = false): AdapterExecutio
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         return { status: directive.kind === 'credential' ? ('delivered' as const) : ('withdrawn' as const) };
       },

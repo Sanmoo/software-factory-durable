@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import { requestCorrection } from '../../src/control/durable/control.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { SessionObservation, WorkerQuestion, WorkerSessionRef } from '../../src/workers/index.js';
-import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote, writtenContext } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock and the execution boundaries (Sandbox lifecycle,
@@ -168,6 +168,7 @@ function executionDoubles(
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(worker, directive) {
         calls.push({ kind: `deliver-${directive.kind}`, detail: worker });
         return { status: directive.kind === 'credential' ? ('delivered' as const) : ('withdrawn' as const) };

@@ -73,7 +73,11 @@ export function recordReviewerRetry(
       failure: null,
       cessation: null,
       attempt: input.attempt,
-      input: { required: [...input.plan.review.required], missing: [...input.plan.review.missing] },
+      input: {
+        required: [...input.plan.review.required],
+        missing: [...input.plan.review.missing],
+        ...(input.plan.review.contextSha256 ? { contextSha256: input.plan.review.contextSha256 } : {}),
+      },
       charge: null,
       retry: {
         requestedAt: at.toISOString(),
