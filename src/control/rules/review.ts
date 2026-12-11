@@ -620,8 +620,8 @@ export function inheritedFindings(rounds: readonly ReviewRoundView[]): { round: 
   }));
 }
 
-/** The latest round that declares gates: the declaration the verification evaluates; undefined when none was declared. */
-export const latestGateDeclaration = (rounds: readonly ReviewRoundView[]) => [...rounds].reverse().find(item => (item.declarations?.gates.length ?? 0) > 0);
+/** The latest round that declares gates: the declaration the verification records; undefined when none was declared. */
+const latestGateDeclaration = (rounds: readonly ReviewRoundView[]) => [...rounds].reverse().find(item => (item.declarations?.gates.length ?? 0) > 0);
 /** The round whose opinions apply to the final capture: the published one for a final `rebased` exemption, else the last reviewed one. */
 const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundView | null | undefined) =>
   rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
