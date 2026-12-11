@@ -11,7 +11,7 @@ import { composeProductionAccess, composeProductionExecution } from '../../src/e
 import { productionBuilderPrompt, productionProfile } from '../../src/entrypoints/release.js';
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { builderToolNames, type BuilderDirective, type HandoffEvent, type Invocation, type WorkerQuestion } from '../../src/workers/index.js';
-import { bootDuration, emptyChannelReport, lastingEnvironment, manualClock, unreachableCheckpoint } from '../control/doubles.js';
+import { bootDuration, emptyChannelReport, lastingEnvironment, manualClock, unreachableCheckpoint, writtenContext } from '../control/doubles.js';
 import { gate, sessionRef, summary } from '../control/publication-doubles.js';
 import { builderGh, checkRun, commitStatus, githubWorld, issue, worldScope } from './github-world-fixture.js';
 
@@ -293,6 +293,7 @@ function journeyDoubles(executable: string) {
         },
       };
     },
+    writeReviewContext: writtenContext,
     async deliver(_worker, directive) {
       calls.push({ kind: `deliver-${directive.kind}` });
       if (directive.kind === 'review-results') {
