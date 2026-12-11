@@ -89,6 +89,7 @@ test('config.yaml schema 5 with factory.yaml gives the effective configuration a
           label: 'ready-for-agent',
           correctionLimit: 3,
           recoveryLimit: 3,
+          timeoutSeconds: 14400,
           mcpProfiles: [],
           stackedPullRequests: false,
           repairUpdate: 'rebase',

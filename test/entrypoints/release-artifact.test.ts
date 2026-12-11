@@ -124,7 +124,7 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.equal(manifest.production.builder.skillPack, factorySkillPackIds.at(-1));
   assert.deepEqual(manifest.production.reviewRounds, { max: 4 });
   assert.equal(manifest.production.limits.modelBudget.builderV1.requests, 150);
-  assert.match(manifest.production.limits.deadline, /only the optional configured per-repository timeoutSeconds applies/);
+  assert.match(manifest.production.limits.deadline, /the per-repository timeoutSeconds applies, 14400 s when the repository declares none/);
   assert.doesNotMatch(JSON.stringify(manifest.production.limits), /deadlineMinutes|deadlineMs/);
   assert.deepEqual(manifest.production.tools.standards, ['read']);
   assert.equal(manifest.qualification.status, 'unqualified');

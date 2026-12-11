@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { lambdaSandbox, type Remote } from './doubles.js';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
-import type { AdapterExecutionPorts, PollingClock } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, BootDuration, PollingClock } from '../../src/control/types.js';
 import type { Invocation, WorkerQuestion } from '../../src/workers/index.js';
 
 /** Controlled monotonic clock with any number of sleepers: `advance` wakes the due ones; `jump` moves time without waking (late timer). */
@@ -92,6 +92,8 @@ export function budgetDoubles(
     onPrepare?: () => Promise<void>;
     /** A preparation that fails before any environment/boot exists: a PROVEN non-start, never an uncertain activation. */
     prepareFailure?: () => boolean;
+    /** The boot duration the double Sandbox declares: the Lambda default profile unless the test needs a longer boot. */
+    bootDuration?: BootDuration;
   },
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
@@ -123,6 +125,7 @@ export function budgetDoubles(
         configuration: { schemaVersion: 1 },
         sandbox: {
           ...lambdaSandbox(options.world),
+          ...(options.bootDuration ? { bootDuration: options.bootDuration } : {}),
           async prepare(input) {
             calls.push({ kind: 'prepare', detail: input });
             await options.onPrepare?.();

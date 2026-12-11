@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
-import type { Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { BootDuration, Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { budgetDoubles, executionClock, type Script } from './budget-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -17,13 +17,22 @@ import { untilHolds } from '../runner/budget.js';
 const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0')}`;
 const minute = 60000;
 
-async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[], options: { timeoutSeconds?: number; reviews?: boolean } = {}) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  scripts: Script[],
+  options: { timeoutSeconds?: number; reviews?: boolean; bootDuration?: BootDuration } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-timeout-'));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   const monotonic = executionClock();
-  const execution = budgetDoubles(scripts, { world: remote, clock: monotonic.clock, ...(options.reviews ? { reviews: true } : {}) });
+  const execution = budgetDoubles(scripts, {
+    world: remote,
+    clock: monotonic.clock,
+    ...(options.reviews ? { reviews: true } : {}),
+    ...(options.bootDuration ? { bootDuration: options.bootDuration } : {}),
+  });
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
     const time = manualClock();
@@ -175,6 +184,33 @@ test('a configured per-repo timeout is measured on the local monotonic clock (ca
       substitute.impediments,
     ],
     [2, { previousExecutionId: execution.executionId, reason: 'OPERATIONAL_RECOVERY', code: 'EXECUTION_TIMEOUT' }, null, 1, []],
+  );
+});
+
+test('without a declared timeoutSeconds the Execution runs under the 4 h default: the value is recorded, the timer is armed and reaching it asks the developer on the Ticket', async t => {
+  // The production Lambda profile: a 28200 s boot rotated 1800 s before its end, so no rotation is due inside the 4 h of the timeout.
+  const h = await harness(t, [{ kind: 'hang' }], { bootDuration: { maxSeconds: 28200, rotationMarginSeconds: 1800 } });
+  await h.start();
+  await h.running();
+  // Two clocks wait on the monotonic clock: the Execution timeout (14400 s, never declared) and the boot's rotation.
+  await h.until(async () => h.monotonic.sleepers() === 2, 'timer armed without a declared timeout');
+  let view = await h.show();
+  assert.deepEqual(
+    [view.work.execution!.timing!.timeoutSeconds, view.work.limits.timeout.seconds, view.work.limits.timeout.scope, view.work.limits.timeout.reached],
+    [14400, 14400, 'per-execution', null],
+    'the effective value in the configuration of the Execution is the 4 h default',
+  );
+  assert.equal(view.chain.configuration.timeoutSeconds, 14400);
+  h.monotonic.advance(14399000);
+  await h.cycles(1);
+  view = await h.show();
+  assert.notEqual(view.work.execution!.end?.outcome, 'timeout', 'just before 4 h the Execution still runs');
+  h.monotonic.advance(1000);
+  await h.settle(async () => (await h.work()).execution?.slot.held === false, 'the 4 h timeout handled, the Slot released');
+  view = await h.show();
+  assert.deepEqual(
+    [view.work.execution!.end!.outcome, view.work.execution!.end!.code, view.work.execution!.timing!.timeout!.elapsedMs, view.work.execution!.timing!.overrun],
+    ['timeout', 'EXECUTION_TIMEOUT', 14400000, 'proven'],
   );
 });
 
