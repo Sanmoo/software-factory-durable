@@ -848,9 +848,11 @@ com `state` `available`, `unavailable`, `incompatible` ou `restarted`. Indispon�
 
 ### Unidade de serviço e upgrade
 
-`setup --service` grava, além da unidade do controlador, `software-factory-web-<hash>.service` (mesmo hash), sem iniciar nem
-habilitar e com as mesmas regras de não sobrescrever (`SERVICE_UNIT_CONFLICT`; texto igual é `preserved`). Na saída JSON,
-ela aparece em `service.dashboard`. A unidade roda `<raiz>/factory web` com `Restart=on-failure`, `RestartSec=5`,
+`setup --service` grava três unidades, todas com o mesmo hash da raiz, sem iniciar nem habilitar nenhuma e com as mesmas
+regras de não sobrescrever (`SERVICE_UNIT_CONFLICT`; texto igual é `preserved`): a do controlador, a de alerta
+(`software-factory-alert-<hash>.service`, ver [o alerta](#controlador-parado)) e `software-factory-web-<hash>.service`. Na
+saída JSON, a de alerta aparece em `service.alert` e a do Painel em `service.dashboard`; a do controlador, no próprio
+`service`. A do Painel roda `<raiz>/factory web` com `Restart=on-failure`, `RestartSec=5`,
 `StartLimitIntervalSec=0`, `UMask=0077` e `NoNewPrivileges=yes`, sem `Requires`/`After` para o controlador:
 
 ```sh
