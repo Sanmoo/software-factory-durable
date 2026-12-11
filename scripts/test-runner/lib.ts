@@ -208,7 +208,8 @@ export interface ValidationSummary {
   base: string | undefined;
   estimatedSeconds: number;
   outcomes: Record<string, 'passed' | 'failed' | 'not run'>;
-  inconclusive?: string;
+  /** The plan's estimate is over the budget: reported as a warning, and the tests still run (only the budget itself stops them). */
+  overBudget?: string;
 }
 export interface LaneResult {
   name: string;
@@ -283,13 +284,7 @@ export function formatReport(summary: RunSummary): string {
       : summary.validation?.plan.mode === 'integral'
         ? ' (integral validation of this tree: every check over its whole input)'
         : '';
-  lines.push(
-    summary.failures.length
-      ? 'RESULT: FAIL'
-      : summary.validation?.inconclusive
-        ? 'RESULT: INCONCLUSIVE'
-        : `RESULT: PASS${scope}${summary.filtered ? ' (filtered run: convenience only, never a gate)' : ''}`,
-  );
+  lines.push(summary.failures.length ? 'RESULT: FAIL' : `RESULT: PASS${scope}${summary.filtered ? ' (filtered run: convenience only, never a gate)' : ''}`);
   return lines.join('\n');
 }
 
@@ -334,6 +329,7 @@ function validationLines(validation: ValidationSummary): string[] {
       );
   }
   lines.push(`estimated cost: ${Math.round(validation.estimatedSeconds)} s`);
+  if (validation.overBudget) lines.push(`WARNING: ${validation.overBudget}`);
   for (const entry of plan.entries) {
     const label = `${entry.check.id} [${entry.check.gate}]`;
     if (entry.decision === 'run') {
@@ -348,6 +344,5 @@ function validationLines(validation: ValidationSummary): string[] {
           (entry.blocking ? ' — BLOCKS this change' : ''),
       );
   }
-  if (validation.inconclusive) lines.push(`INCONCLUSIVE: ${validation.inconclusive}`);
   return lines;
 }

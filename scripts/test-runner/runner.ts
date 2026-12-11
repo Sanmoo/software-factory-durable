@@ -304,19 +304,18 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
               `periodic check ${entry.check.id} (quality gate ${entry.check.gate}) failed in the last integral validation` +
                 ` at ${entry.last.commit ?? '?'}; this change verifies files in its scope, so its failure requires treatment`,
             );
-        if (mode === 'change' && summary.validation.estimatedSeconds > policy.budgetSeconds) {
-          summary.validation.inconclusive =
-            `required validation is estimated at ${Math.round(summary.validation.estimatedSeconds)} s, over the approved` +
-            ` ${policy.budgetSeconds} s budget; the affected tests were not started and stay unverified. Decision needed: approve a wider budget in` +
-            ' scripts/test-runner/policy.json for this change, or split it.';
-        }
+        // An estimate over the budget is a warning, never a refusal: only the run reaching the budget stops the tests, as BUDGET_EXCEEDED.
+        if (mode === 'change' && summary.validation.estimatedSeconds > policy.budgetSeconds)
+          summary.validation.overBudget =
+            `required validation is estimated at ${Math.round(summary.validation.estimatedSeconds)} s, over the ${policy.budgetSeconds} s budget;` +
+            ` the tests still run, and a run still going at ${policy.budgetSeconds} s is aborted as BUDGET_EXCEEDED.`;
         // Dependency vulnerabilities runs before the tests when the plan selects it; its failure stops validation by change like a static one.
-        if (selects('vulnerabilities') && summary.validation.inconclusive === undefined) {
+        if (selects('vulnerabilities')) {
           progress.stage = 'vulnerabilities';
           record(await steps.audit(controller.signal));
         }
       }
-      const proceed = !controller.signal.aborted && summary.validation?.inconclusive === undefined && (mode === 'integral' || !summary.failures.length);
+      const proceed = !controller.signal.aborted && (mode === 'integral' || !summary.failures.length);
       if (proceed) {
         progress.stage = 'test preparation';
         // fast: the unit level (a filter, a convenience that is never a gate, may still reach any level); ci: the plan's affected
@@ -465,7 +464,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
     }
     const report = formatReport(summary);
     steps.log(report);
-    const exitCode = summary.failures.length ? 1 : summary.validation?.inconclusive ? 3 : 0;
+    const exitCode = summary.failures.length ? 1 : 0;
     return { exitCode, report };
   } finally {
     lock?.release();

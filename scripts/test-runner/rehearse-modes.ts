@@ -2,7 +2,7 @@
 // commit carries a controlled fixture (a pruned test suite and, where needed, a budget). Kept out of both Entry Points; run
 // it with the pinned Node: `node scripts/test-runner/rehearse-modes.ts`. The transcript is run output and is not committed.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { disposableCopy, type Copy as Disposable } from './disposable.ts';
@@ -98,23 +98,29 @@ function scenario(name: string, body: (expect: (condition: boolean, what: string
   );
 }
 {
-  const copy = repository('budget', fixture =>
-    fixture.edit('scripts/test-runner/policy.json', text => text.replace('"budgetSeconds": 480', '"budgetSeconds": 120')),
-  );
+  const copy = repository('budget', fixture => {
+    fixture.edit('scripts/test-runner/policy.json', text => text.replace('"budgetSeconds": 480', '"budgetSeconds": 150'));
+    // Times that a run under heavy load left behind, far above what the tests cost now: the estimate is over the budget and the run fits.
+    const cache = join(fixture.dir, 'node_modules/.cache/software-factory-test-runner');
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, 'timings.json'), JSON.stringify({ 'test/control/budget-rules.test.ts': 300_000 }, null, 1) + '\n');
+  });
   copy.edit('src/control/rules/budget.ts', weakenTimeout);
   scenario(
-    'required validation beyond the budget is inconclusive and starts no expensive check',
+    'required validation beyond the budget warns with the estimate and the budget and still starts the tests',
     expect => {
       const { status, output } = entryPoint(copy, 'ci');
       console.log(
         output
           .split('\n')
-          .filter(line => /^(selection|INCONCLUSIVE|RESULT|ok |FAIL)/.test(line))
+          .filter(line => /^(selection|WARNING|RESULT|ok |FAIL)/.test(line))
           .join('\n'),
       );
-      expect(status === 3, `exit 3, got ${status}`);
-      expect(/INCONCLUSIVE: required validation is estimated at \d+ s, over the approved 120 s budget/.test(output), 'names the budget and the decision');
-      expect(!/^(ok |FAIL)/m.test(output), 'no test file started');
+      expect(status === 1, `exit 1, the tests' result, got ${status}`);
+      expect(/WARNING: required validation is estimated at \d+ s, over the 150 s budget/.test(output), 'names the estimate and the budget');
+      expect(!/Decision needed|INCONCLUSIVE/.test(output), 'the warning suggests nothing and refuses nothing');
+      expect(/FAIL .* test\/control\/budget-rules\.test\.ts/.test(output), 'the affected tests started and reported');
+      expect(/RESULT: FAIL/.test(output), "the result is the tests', not a refusal");
     },
     copy,
   );
