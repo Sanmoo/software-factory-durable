@@ -124,6 +124,20 @@ test('a change that only publishes a new version of the skill pack does not wide
   }
 });
 
+test('a change that appends an id to the version list selects the tests that reach the registry, without widening', () => {
+  const edges = new Map([
+    ['src/contracts/skill-pack.ts', []],
+    ['src/workers/skill-pack.ts', ['src/contracts/skill-pack.ts']],
+    ['test/workers/skill-pack.test.ts', ['src/workers/skill-pack.ts']],
+    ['test/control/x.test.ts', []],
+  ]);
+  const tests = ['test/workers/skill-pack.test.ts', 'test/control/x.test.ts'];
+  const plan = planValidation('change', policy, { files: ['src/contracts/skill-pack.ts'], deleted: [] }, { edges, unresolved: [] }, tests, undefined);
+  assert.equal(plan.widened, undefined);
+  const integration = plan.entries.find(entry => entry.check.id === 'integration-tests');
+  assert.deepEqual(integration?.decision === 'run' ? integration.files : integration?.decision, ['test/workers/skill-pack.test.ts']);
+});
+
 test('a declared family names, by list, test files and roots that exist: renaming one fails here, not silently', () => {
   const families = policy.checks.filter(check => check.familyRoots);
   assert.deepEqual(
