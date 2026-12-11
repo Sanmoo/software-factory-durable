@@ -128,6 +128,16 @@ _Avoid_: fonte necessária, entrada obrigatória, insumo obrigatório
 **Finding** (Achado):
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
 
+**Opinion** (Opinião):
+Conclusão que um Revisor registra numa rodada de review, com sua cobertura, seus Achados, suas Limitações e suas Observações.
+_Avoid_: parecer do Revisor
+
+**Limitation** (Limitação):
+O que impediu um Revisor de julgar a Proposta por inteiro, como uma fonte ilegível, uma leitura truncada ou contexto insuficiente. Torna a Opinião incompleta.
+
+**Reviewer note** (Observação):
+Ressalva de um Revisor que não o impede de julgar a Proposta, como não ter rodado as Validações. Vai para o Builder e para o PR, não pede Tratamento e não bloqueia nada.
+
 **Treatment** (Tratamento):
 Decisão que o Builder declara sobre um Achado (corrigido ou não adotado), com justificativa. É informativa e não bloqueia a publicação: vai para o PR, onde um Achado sem Tratamento aparece como "sem tratamento declarado".
 
