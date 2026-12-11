@@ -106,18 +106,30 @@ export type VerdictCheck =
   { success: true; verdict: z.infer<typeof verdictSchema> } | { success: false; refusal: VerdictRefusal; issues: readonly z.core.$ZodIssue[] };
 /** The fixed description of a message that is not one JSON object at all. */
 const notJson = 'it is not one JSON object (the bare object, or exactly one fenced block holding it, with nothing else around it)';
-/** The parse error of the candidate JSON with its position; the engine sometimes quotes a fragment of the input back, which is dropped. */
+/**
+ * The engine's parse messages in fixed words: the reason of the failure and its position, never the fragment of the refused text the engine
+ * quotes back in some of them (`Unexpected token 'c', ..."nclusion":clean}" is not valid JSON`).
+ */
+const parseReasons: readonly (readonly [RegExp, string])[] = [
+  [/unexpected end of json input/i, 'the JSON ends too early'],
+  [/expected property name or '\}'|expected double-quoted property name/i, 'a property name is not a double-quoted string'],
+  [/expected ':' after property name/i, "a ':' is missing after a property name"],
+  [/expected ',' or '\}' after property value/i, "a ',' or '}' is missing after a property value"],
+  [/expected ',' or '\]' after array element/i, "a ',' or ']' is missing after an array element"],
+  [/unterminated string/i, 'a string is not terminated'],
+  [/bad escaped character/i, 'a string escape is not valid'],
+  [/bad control character/i, 'a string holds a control character'],
+  [/unexpected non-whitespace character after json/i, 'there is text after the JSON object'],
+  [/unexpected (token|string|number|character)/i, 'a value the JSON grammar does not allow appears there'],
+];
+const endsEarly = /unexpected end of json input/i;
+
+/** The parse failure of the candidate JSON: its reason and position, and nothing of the message that was refused. */
 function parseRefusal(error: unknown, candidate: string): string {
-  const raw = error instanceof Error ? error.message : 'the JSON does not open';
-  const reason = raw
-    .replace(/,\s*"[\s\S]*$/, '')
-    .replace(/ is not valid JSON$/, '')
-    .trim();
-  const position = /at position (\d+)/.exec(reason)?.[1];
-  const why = reason.replace(/ in JSON at position \d+( \(line \d+ column \d+\))?$/, '').trim();
-  if (position) return `the JSON does not open: ${why} at position ${position}`;
-  if (/unexpected end of json input/i.test(why)) return `the JSON does not open: it ends too early, at position ${candidate.length}`;
-  return `the JSON does not open: ${why}`;
+  const raw = error instanceof Error ? error.message : '';
+  const position = /at position (\d+)/.exec(raw)?.[1] ?? (endsEarly.test(raw) ? String(candidate.length) : '');
+  const reason = parseReasons.find(([pattern]) => pattern.test(raw))?.[1] ?? 'the message is not valid JSON';
+  return `the JSON does not open: ${reason}${position ? ` at position ${position}` : ''}`;
 }
 /** The schema rules the JSON broke, each with its path. */
 function schemaRefusal(issues: readonly z.core.$ZodIssue[]): string {

@@ -243,10 +243,10 @@ const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invoc
 type ReviewerAttempt = { requests: ReviewResubmission[]; pending: ReviewResubmission | undefined };
 
 /**
- * The next prompt of a Reviewer attempt whose final message was not an Opinion: it asks only for the whole Opinion again, in the SAME open
- * session, up to the attempt's bounded requests. Null when the message was an Opinion, the requests are used up, or the session closed.
+ * Takes the Reviewer attempt's next turn: it records, in the attempt, the resubmission request the turn just delivered carried, and returns
+ * the prompt of the next one — or null when the message was an Opinion, the requests are used up, or the session closed.
  */
-function resubmissionPrompt(attempt: ReviewerAttempt, finalText: string | null, sessionClosed: boolean): string | null {
+function takeResubmissionTurn(attempt: ReviewerAttempt, finalText: string | null, sessionClosed: boolean): string | null {
   if (sessionClosed) return null;
   if (attempt.pending) {
     attempt.requests.push(attempt.pending);
@@ -612,7 +612,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
           // Reviewer: a final message out of format goes back to the SAME open session, within the attempt's bounded resubmissions, and
           // that turn charges the attempt's own budget; a valid one ends the session, as any other end already did.
           if (reviewer) {
-            const again = resubmissionPrompt(attempt, finalTextOf(), closed());
+            const again = takeResubmissionTurn(attempt, finalTextOf(), closed());
             if (again === null) break;
             prompt = again;
             continue;
