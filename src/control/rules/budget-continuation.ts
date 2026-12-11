@@ -9,7 +9,7 @@ import {
   reviewerBudgetV1,
   type ReviewerBudgetConfiguration,
   type CheckoutFingerprint,
-  type GateEvidence,
+  type DeclaredGate,
 } from '../../contracts/index.js';
 
 /** The end code of a Builder whose OWN request/tool count closed its session (worker Host fact, never a model claim). */
@@ -98,7 +98,7 @@ const fenced = (text: string) => {
 };
 const short = (sha: string | null) => (sha ? sha.slice(0, 12) : 'none');
 
-export type SummaryRound = { round: number; state: string; closing: boolean; conclusion: string | null; head: string | null; gates: readonly GateEvidence[] };
+export type SummaryRound = { round: number; state: string; closing: boolean; conclusion: string | null; head: string | null; gates: readonly DeclaredGate[] };
 export type AnsweredQuestion = { questionId: string; question: string; answer: string };
 export type SummaryInput = {
   previousExecutionId: string;
@@ -143,12 +143,12 @@ export function stateSummary(input: SummaryInput): string {
   );
   const gated = [...input.rounds].reverse().find(round => round.gates.length > 0);
   if (gated) {
-    lines.push(`- last-gates (round ${gated.round}, evidenced by the host from the real Bash results):`);
+    lines.push(`- last-gates (round ${gated.round}, as you declared them: the Factory does not verify that a gate ran):`);
     let shown = 0,
       used = 0;
     for (const gate of gated.gates.slice(0, summaryLimits.gates)) {
       const line =
-        `  - ${clip(gate.id, 64)}: outcome ${gate.outcome}${gate.exitCode === null ? '' : ` (exit ${gate.exitCode})`}${gate.current ? '' : ', not current'}; command:\n` +
+        `  - ${clip(gate.id, 64)}: ${gate.outcome}${gate.reason === null ? '' : ` (${clip(gate.reason, 120)})`}; command:\n` +
         fenced(clip(gate.command, summaryLimits.command));
       if (used + bytes(line) > summaryLimits.gatesBytes) break;
       lines.push(line);
@@ -156,7 +156,7 @@ export function stateSummary(input: SummaryInput): string {
       shown++;
     }
     if (gated.gates.length > shown) lines.push(`  - ${gated.gates.length - shown} more gates omitted`);
-  } else lines.push('- last-gates: none recorded by the host');
+  } else lines.push('- last-gates: none declared');
   const head = lines.join('\n');
   const rendered = input.answered
     .slice(-summaryLimits.questions)

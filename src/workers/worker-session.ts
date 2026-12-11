@@ -28,17 +28,7 @@ import { bootSwapRefusal, verifyContinuedCopy, type ReviewerProfile, type Invoca
 import type { ApiKeyProfile } from './harness/types.js';
 import { opencodeGoQuotaReset, providerFailureOf, readOpencodeGoCredential } from './opencode-go.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
-import {
-  builderHandoff,
-  dueRound,
-  readGateSource,
-  probeContent,
-  reviewRound,
-  suspendable,
-  type BuilderDirective,
-  type HandoffEvent,
-} from './builder-handoff.js';
-import { createToolLedger } from './gates.js';
+import { builderHandoff, dueRound, reviewRound, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
 import { ticketTools } from './read-ticket.js';
 import {
   composeOpinion,
@@ -410,22 +400,12 @@ export async function executeSession(options: Options, invocation: Invocation, r
         abortSession();
       };
       const observer = createReadObserver({ bash: reviewerBashOffered(invocation) });
-      // Ticket 13: the Host ledger of the Builder's own tool calls and real Bash results (the only source of gate evidence).
-      const ledger = invocation.handoff?.rounds ? createToolLedger() : undefined;
       const editEnabled = editOffered(invocation.context.role, invocation.editSourceMaxBytes);
       const customTools: ToolDefinition[] =
         invocation.context.role === 'builder'
           ? [
               builderWrite(invocation.context, options.sandbox, critical),
-              builderBash(
-                invocation.context,
-                options.sandbox,
-                critical,
-                copyOutput,
-                ledger ? (callId, observation) => ledger.bash(callId, observation) : undefined,
-                ledger ? () => probeContent(invocation.context, options.sandbox, invocation.handoff!.baseCommit, signal) : undefined,
-                invocation.pushPolicy,
-              ),
+              builderBash(invocation.context, options.sandbox, critical, copyOutput, invocation.pushPolicy),
             ]
           : reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
       const tools = invocation.context.role === 'builder' ? ['write', 'bash'] : reviewerToolNames(invocation);
@@ -475,7 +455,6 @@ export async function executeSession(options: Options, invocation: Invocation, r
                   if (inFlight === 0) yieldForSwap();
                   throw new Error(bootSwapRefusal);
                 }
-                ledger?.begin(tool.name, args[0]);
                 inFlight += 1;
                 try {
                   return await tool.execute(...args);
@@ -489,14 +468,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       );
       // Host suspension (spec §5.6): once the Builder hands off, EVERY Builder tool refuses and terminates the batch until the Host
       // delivers the review results; a new model turn while suspended interrupts the session (it is not merely a model phrase/agent_end).
-      // Ticket 18: declared gates must carry a command their cited preserved source documents (checked at the handoff, in session).
-      const gate = invocation.handoff
-        ? builderHandoff(
-            invocation.handoff.rounds,
-            ledger,
-            invocation.handoff.rounds ? path => readGateSource(invocation.context, options.sandbox, path, signal) : undefined,
-          )
-        : undefined;
+      const gate = invocation.handoff ? builderHandoff(invocation.handoff.rounds) : undefined;
       const sessionTools = gate ? [...gated.map(tool => suspendable(tool, gate)), gate.tool] : gated;
       if (gate) {
         // Synchronous backstop: no provider request can even start while suspended (the request itself is refused, not just aborted later).
@@ -598,7 +570,6 @@ export async function executeSession(options: Options, invocation: Invocation, r
           const round = closing ?? gate.round();
           const directive = await reviewRound({
             gate,
-            ledger,
             closing,
             context: invocation.context,
             sandbox: options.sandbox,

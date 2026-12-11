@@ -8,7 +8,7 @@ import type { ProposalHandoff } from '../contracts/index.js';
  * staged, unstaged, new (untracked, not ignored) and removed paths, each with presence/mode/hash, plus HEAD/branch/base/merge-base and
  * the latest COMPLETE preserved request/instructions versions. No commit, clean tree, copy or snapshot is required. Git runs in the guest
  * with hooks/fsmonitor/pager/external diff disabled; this is a cooperative capture, not a freeze against concurrent writers.
- * argv: checkout artifacts round baseCommit checkoutView artifactsView [mode] [preserve].
+ * argv: checkout artifacts round baseCommit checkoutView artifactsView [capture] [preserve].
  * Ticket 21: `preserve` (capture mode only) is the remote tip of the Work's branch whose concrete divergence the operator authorized to be
  * incorporated; the summary then states whether that commit is an ancestor of HEAD (`git merge-base --is-ancestor`), computed by this
  * constant program, never declared by the model.
@@ -29,9 +29,9 @@ if len(sys.argv) not in (7, 8, 9):
 checkout, artifacts, rnd, base, checkout_view, artifacts_view = sys.argv[1:7]
 mode = sys.argv[7] if len(sys.argv) >= 8 else "capture"
 preserve = sys.argv[8] if len(sys.argv) == 9 else None
-if mode not in ("capture", "probe") or not re.fullmatch(r"[1-9][0-9]?", rnd) or not re.fullmatch(r"[0-9a-f]{40}", base):
+if mode != "capture" or not re.fullmatch(r"[1-9][0-9]?", rnd) or not re.fullmatch(r"[0-9a-f]{40}", base):
     fail("INPUT_INVALID", 2)
-if preserve is not None and (mode != "capture" or not re.fullmatch(r"[0-9a-f]{40}", preserve)):
+if preserve is not None and not re.fullmatch(r"[0-9a-f]{40}", preserve):
     fail("INPUT_INVALID", 2)
 out = os.path.join(artifacts, "review", "r" + rnd)
 view = artifacts_view + "/review/r" + rnd
@@ -149,10 +149,6 @@ head_matches = all((e["headSha256"] is not None and e.get("kind") in ("file", "s
                    else e["headSha256"] is None for e in ordered)
 content = {"sha256": digest(json.dumps(identity, separators=(",", ":")).encode()), "clean": clean, "headMatches": head_matches}
 stage = "write"
-if mode == "probe":
-    # Ticket 13 (Host content snapshot): the SAME identity computation, writing nothing and opening no round directory.
-    sys.stdout.write(json.dumps(content, sort_keys=True))
-    raise SystemExit(0)
 os.makedirs(os.path.join(artifacts, "review"), exist_ok=True)
 try:
     os.mkdir(out, 0o755)
@@ -234,17 +230,14 @@ sys.stdout.write(json.dumps(summary, sort_keys=True))
 `;
 
 const hex40 = /^[0-9a-f]{40}$/;
-const command = (round: number, baseCommit: string, mode: 'capture' | 'probe', preserve?: string) => {
+/** Fixed Builder-binding Bash command (Host-originated): the program arrives on a quoted heredoc, never interpolated. */
+export const handoffCommand = (round: number, baseCommit: string, preserve?: string) => {
   if (!Number.isInteger(round) || round < 1 || round > 99 || !hex40.test(baseCommit)) throw new Error('HANDOFF_INPUT_INVALID');
-  if (preserve !== undefined && (mode !== 'capture' || !hex40.test(preserve))) throw new Error('HANDOFF_INPUT_INVALID');
+  if (preserve !== undefined && !hex40.test(preserve)) throw new Error('HANDOFF_INPUT_INVALID');
   if (handoffCaptureProgram.includes('FACTORY_HANDOFF_EOF')) throw new Error('HANDOFF_INPUT_INVALID');
-  const extra = mode === 'probe' ? ' probe' : preserve !== undefined ? ` capture ${preserve}` : '';
+  const extra = preserve !== undefined ? ` capture ${preserve}` : '';
   return `exec /usr/bin/python3 -I -S - /workspace/checkout /artifacts ${round} ${baseCommit} /workspace/checkout /artifacts${extra} <<'FACTORY_HANDOFF_EOF'\n${handoffCaptureProgram}\nFACTORY_HANDOFF_EOF\n`;
 };
-/** Fixed Builder-binding Bash command (Host-originated): the program arrives on a quoted heredoc, never interpolated. */
-export const handoffCommand = (round: number, baseCommit: string, preserve?: string) => command(round, baseCommit, 'capture', preserve);
-/** Ticket 13: the same constant program in probe mode (Host content snapshot before/after a Builder command; writes nothing). */
-export const contentProbeCommand = (baseCommit: string) => command(1, baseCommit, 'probe');
 
 const guestPath = (prefix: string) =>
   z
@@ -252,8 +245,6 @@ const guestPath = (prefix: string) =>
     .max(4096)
     .refine(path => path.startsWith(prefix) && !path.split('/').includes('..'));
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-/** Host parse of a probe's stdout; anything else is an unavailable snapshot (never a guessed identity). */
-export const contentProbeSchema = z.strictObject({ sha256, clean: z.boolean(), headMatches: z.boolean() });
 const count = z.number().int().nonnegative().max(1_000_000);
 /** A patch is a file of the guest and only its size travels in the summary: no counter bound holds it, a safe integer does. */
 const patchBytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);

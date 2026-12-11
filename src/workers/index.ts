@@ -27,7 +27,7 @@ import type { WorkerIpc } from './worker-process.js';
 import { handoffFailureDetailSchema, handoffSummarySchema } from './handoff.js';
 import { hostPushPolicy } from './push-policy.js';
 export { pushDenied, type PushPolicy } from './push-policy.js';
-import { resolvedDeclarationsSchema } from './gates.js';
+import { resolvedDeclarationsSchema } from './declarations.js';
 import { opinionSchema } from './review.js';
 import { observeOpinionRecord, type OpinionObservation } from './opinion-observation.js';
 export type { OpinionObservation } from './opinion-observation.js';
@@ -54,10 +54,10 @@ export type { BuilderDirective, HandoffEvent, ReviewContextWrite } from './build
 export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
 export { saveOpencodeGoCredential } from './opencode-go.js';
 export { builderSkillPack, builderSkillPacks, skillPackContinues, skillPacks, type SkillPackId } from './skill-pack.js';
-/** Ticket 13 gate evidence (Host ledger) as a public Worker surface, so Control-level tests can resolve real evidence instead of
- * synthesizing it. Runtime use remains inside the Builder host (`worker-session`). */
-export { createToolLedger, declarationsSchema } from './gates.js';
-export type { BashObservation, Declarations } from './gates.js';
+/** Ticket 13/794: the Builder's declarations (treatments and declared gates) as a public Worker surface, so Control-level tests can
+ * build them instead of synthesizing them. */
+export { declaredHandoff, declarationsSchema, resolvedDeclarationsSchema } from './declarations.js';
+export type { Declarations } from './declarations.js';
 import { skillPackContinues, skillPackGuestFiles } from './skill-pack.js';
 /** Transient material handed to the host handshake, never part of the (serializable) invocation. */
 export type ActivationDelivery = { credential?: Readonly<{ token: string }> };
@@ -245,7 +245,7 @@ const completionSchema = z.discriminatedUnion('status', [
   }),
 ]);
 
-// Ticket 13: `closing` (the Host's capture after the session ended) and the Host-resolved `declarations` (treatments, gate evidence).
+// `closing` (the Host's capture after the session ended) and the Builder's `declarations` (treatments and declared gates).
 /** The Workers outwait the launcher's own review context timeout, so its UNCONFIRMED answer arrives before they give up on the reply. */
 const reviewContextReplyTimeoutMs = reviewContextWriteTimeoutMs + 30000;
 const handoffExtras = { closing: z.literal(true).optional(), declarations: resolvedDeclarationsSchema.optional() };

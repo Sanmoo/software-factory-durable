@@ -689,8 +689,8 @@
     {
       "file": "src/control/rules/budget-continuation.ts",
       "function": "stateSummary",
-      "complexity": 31,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 31."
+      "complexity": 30,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 31. Baixou com a ticket 794 (a fábrica não confere mais os gates: saíram a prova de execução e o ledger)."
     },
     {
       "file": "src/control/rules/budget.ts",
@@ -1025,14 +1025,8 @@
     {
       "file": "src/control/rules/review.ts",
       "function": "verifyExecution",
-      "complexity": 44,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 44."
-    },
-    {
-      "file": "src/control/rules/review.ts",
-      "function": "verifyExecution > arrow#4",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
+      "complexity": 34,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 44. Baixou com a ticket 794 (a fábrica não confere mais os gates: saíram a prova de execução e o ledger)."
     },
     {
       "file": "src/control/rules/substitute.ts",
@@ -1595,8 +1589,8 @@
     {
       "file": "src/workers/bash.ts",
       "function": "builderBash > execute",
-      "complexity": 30,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 40."
+      "complexity": 29,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 40. Baixou com a ticket 794 (a fábrica não confere mais os gates: saíram a prova de execução e o ledger)."
     },
     {
       "file": "src/workers/bash.ts",
@@ -1609,12 +1603,6 @@
       "function": "guestPresentation",
       "complexity": 23,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 23."
-    },
-    {
-      "file": "src/workers/builder-handoff.ts",
-      "function": "builderHandoff > execute (2)",
-      "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
     },
     {
       "file": "src/workers/edit.ts",
@@ -1675,18 +1663,6 @@
       "function": "validatePath",
       "complexity": 19,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 19."
-    },
-    {
-      "file": "src/workers/gates.ts",
-      "function": "createToolLedger > resolve > evidence",
-      "complexity": 17,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
-    },
-    {
-      "file": "src/workers/handoff.ts",
-      "function": "command",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
     },
     {
       "file": "src/workers/handoff.ts",
@@ -1811,8 +1787,8 @@
     {
       "file": "src/workers/worker-session.ts",
       "function": "executeSession",
-      "complexity": 94,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 127; reduzida a 125 em #48, a 117 em #109, a 114 em #138, a 113 com as regras do Edit e do prompt OAuth extraídas, a 99 com a rodada de revisão e o ask_user gravado compartilhados com o Claude Code, a 97 com a observação de leituras e o registro do parecer compartilhados com o Claude Code e a 94 com a chave do provedor e o fechamento da sessão extraídos."
+      "complexity": 89,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 127; reduzida a 125 em #48, a 117 em #109, a 114 em #138, a 113 com as regras do Edit e do prompt OAuth extraídas, a 99 com a rodada de revisão e o ask_user gravado compartilhados com o Claude Code, a 97 com a observação de leituras e o registro do parecer compartilhados com o Claude Code e a 94 com a chave do provedor e o fechamento da sessão extraídos. Baixou com a ticket 794 (a fábrica não confere mais os gates: saíram a prova de execução e o ledger)."
     },
     {
       "file": "src/workers/worker-start.ts",

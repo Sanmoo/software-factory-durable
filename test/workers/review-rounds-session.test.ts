@@ -108,18 +108,16 @@ const gate = (id: string, command: string, extra: object = {}) => ({
   source: '/artifacts/spec/v1/ticket.json#validation',
   command,
   cwd: '/workspace',
-  status: 'run',
+  status: 'passed',
   ...extra,
 });
-/** The Host's own content probe (ticket 13 review fix 1): the SAME constant program in probe mode, chosen by the Host only. */
-const isProbe = (command: string) => command.includes(' /artifacts probe <<');
 const isCapture = (command: string) =>
   /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/.test(
     command,
   );
 
 test(
-  'AC1-AC3: repeated handoffs carry treatments and Host gate evidence from the real Bash results and their content snapshots; the round limit and the closing capture are enforced',
+  'AC1-AC3 ticket 794: repeated handoffs carry the treatments and the gates the Builder declares, exactly as it gave them; the round limit and the closing capture are enforced',
   { timeout: remainingMs() },
   async t => {
     const commands: string[] = [];
@@ -129,29 +127,11 @@ test(
       exec(argv) {
         const command = argv[argv.length - 1]!;
         commands.push(command);
-        if (isProbe(command))
-          return {
-            async *output() {
-              yield { stream: 'stdout' as const, data: Buffer.from(JSON.stringify({ sha256: content.repeat(64), clean: false, headMatches: false })) };
-            },
-            result: Promise.resolve({ exitCode: 0 }),
-          };
         const capture =
           /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/.exec(
             command,
           );
         const round = capture ? Number(capture[1]) : 0;
-        // Ticket 18: the Host reads the gate source the declarations cite (fixed command); this Ticket documents every gate command used here.
-        if (command.startsWith("p='/artifacts/spec/v1/ticket.json'"))
-          return {
-            async *output() {
-              yield {
-                stream: 'stdout' as const,
-                data: Buffer.from(JSON.stringify({ body: 'Gates: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm run ci`.' })),
-              };
-            },
-            result: Promise.resolve({ exitCode: 0 }),
-          };
         if (command.includes('echo fix')) {
           content = '2';
           return {
@@ -184,10 +164,22 @@ test(
       { tools: [{ name: 'bash', arguments: { command: 'npm test' } }] },
       { tools: [{ name: 'bash', arguments: { command: 'npm test' } }] },
       { tools: [{ name: 'bash', arguments: { command: 'npm run lint' } }] },
-      { tools: [{ name: 'handoff', arguments: { gates: [gate('ci', 'npm run ci', { status: 'waived', reason: 'faster' })] } }] },
-      // Ticket 56: a `run` gate never run as an exact bash call is refused in session, no round used.
-      { tools: [{ name: 'handoff', arguments: { gates: [gate('test', 'npm test'), gate('lint', 'npm run lint'), gate('typecheck', 'npm run typecheck')] } }] },
-      { tools: [{ name: 'handoff', arguments: { gates: [gate('test', 'npm test'), gate('lint', 'npm run lint')] } }] },
+      // Ticket 794: a declaration without the reason of a failure is refused (no round used); a gate the Builder did not run is not.
+      { tools: [{ name: 'handoff', arguments: { gates: [gate('ci', 'npm run ci', { status: 'failed' })] } }] },
+      {
+        tools: [
+          {
+            name: 'handoff',
+            arguments: {
+              gates: [
+                gate('test', 'npm test'),
+                gate('lint', 'npm run lint'),
+                gate('typecheck', 'npm run typecheck', { status: 'not-run', reason: 'no typecheck command is documented' }),
+              ],
+            },
+          },
+        ],
+      },
       { tools: [{ name: 'bash', arguments: { command: 'echo fix >> docs/a.md' } }] },
       // Real-run regression (q13-rounds-v3): a placeholder treatment for a reviewer without findings is refused, no round used.
       {
@@ -255,14 +247,10 @@ test(
     });
     assert.equal(result.status, 'completed');
     assert.equal(bodies.length, 13, 'no provider request after the closing directive ended the activation');
-    assert.match(bodies[4]!, /HANDOFF_DECLARATIONS_INVALID/, 'a waiver without authorization is refused before any capture');
-    assert.match(
-      bodies[5]!,
-      /HANDOFF_GATE_NOT_RUN[^"]*typecheck: run exactly this command ALONE/,
-      'a run gate without an exact bash call is refused before any capture',
-    );
-    assert.match(bodies[8]!, /HANDOFF_TREATMENT_UNKNOWN_FINDING[^"]*1\/standards\/none/, 'an unlisted finding is refused before any capture');
-    assert.match(bodies[12]!, /HANDOFF_ROUND_LIMIT/, 'the last capture is reserved for the closing one');
+    assert.match(bodies[4]!, /HANDOFF_DECLARATIONS_INVALID/, 'a declared failure without its reason is refused before any capture');
+    assert.doesNotMatch(bodies[5]!, /HANDOFF_GATE_NOT_RUN|HANDOFF_GATE_FAILED|HANDOFF_GATE_NOT_DOCUMENTED/, 'no gate proof is checked in session');
+    assert.match(bodies[7]!, /HANDOFF_TREATMENT_UNKNOWN_FINDING[^"]*1\/standards\/none/, 'an unlisted finding is refused before any capture');
+    assert.match(bodies[11]!, /HANDOFF_ROUND_LIMIT/, 'the last capture is reserved for the closing one');
     assert.deepEqual(
       events.map(event => [event.round, event.status, event.closing ?? false]),
       [
@@ -274,38 +262,37 @@ test(
     );
     const first = events[0]!.declarations!;
     assert.deepEqual(
-      first.gates.map(item => [item.id, item.outcome, item.exitCode, item.current, item.code]),
+      first.gates.map(item => [item.id, item.outcome, item.reason]),
       [
-        ['test', 'passed', 0, true, null],
-        ['lint', 'passed', 0, true, null],
+        ['test', 'passed', null],
+        ['lint', 'passed', null],
+        ['typecheck', 'not-run', 'no typecheck command is documented'],
       ],
+      'the declarations travel as the Builder gave them, whatever its bash calls were',
     );
-    assert.ok(first.gates[0]!.output && first.gates[0]!.output.workId === 'work-13', 'evidence is the protected output reference of the real Bash result');
-    const output = await f.records.read({ reference: first.gates[0]!.output!, offset: 0, limit: 4096 });
-    assert.match(output.data.toString('utf8'), /ran npm test/, 'the referenced protected output is the latest run of that command');
     const second = events[1]!.declarations!;
     assert.deepEqual(
       second.treatments.map(item => [item.round, item.role, item.findingId, item.outcome]),
       [[1, 'spec', 'S1', 'fixed']],
     );
     assert.deepEqual(
-      second.gates.map(item => [item.id, item.outcome, item.current, item.code]),
-      [['lint', 'passed', false, 'GATE_NOT_CURRENT']],
-      'the content changed after that lint run: a later Bash (even outside a declared gate) makes it not current',
+      second.gates.map(item => [item.id, item.outcome, item.reason]),
+      [['lint', 'passed', null]],
+      'a later Bash call never changes a declaration',
     );
     const third = events[2]!.declarations!;
     assert.deepEqual(
-      third.gates.map(item => [item.id, item.outcome, item.current, item.code]),
+      third.gates.map(item => [item.id, item.outcome, item.reason]),
       [
-        ['build', 'passed', false, 'GATE_MUTATED_CONTENT'],
-        ['build-wrong-cwd', 'passed', false, 'GATE_CWD_MISMATCH'],
-        ['test', 'passed', false, 'GATE_NOT_CURRENT'],
+        ['build', 'passed', null],
+        ['build-wrong-cwd', 'passed', null],
+        ['test', 'passed', null],
       ],
-      'the mutating build is not evidence of the captured content, the wrong cwd is not evidence, and the earlier test ran on other content',
+      'a declared command that changed the content or another cwd is never refused: the Factory does not observe it',
     );
     assert.equal(events[3]!.declarations, undefined, "the closing capture is the Host's own: no declarations");
-    assert.equal(commands.filter(command => isCapture(command)).length, 4, 'the probes are Host content snapshots, not captures');
-    assert.ok(commands.filter(command => isProbe(command)).length >= 8, 'content is probed before/after every model Bash command');
+    assert.equal(commands.filter(command => isCapture(command)).length, 4, 'four captures: three handoffs and the closing one');
+    assert.ok(!commands.some(command => command.includes(' probe ')), 'ticket 794: no content probe around the Builder commands');
     const transcript = await readFile(result.sessionFile!, 'utf8');
     assert.match(transcript, /FACTORY REVIEW RESULTS round 2/);
     assert.doesNotMatch(transcript, /Closing capture recorded/, 'the ending directive is not sent to the model');

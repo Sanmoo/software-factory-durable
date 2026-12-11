@@ -831,7 +831,8 @@ export type ExecutionView = {
   completion: { automatic: false; reason: string };
   /** Review rounds of this Execution (ticket 12); absent when reviews are not composed. Reviewers never hold a Slot of their own.
    * Ticket 13: `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation
-   * check of opinions, treatments, gates and waivers over the final captured content (never a semantic certification). */
+   * check of opinions and treatments over the final captured content (never a semantic certification); the declared gates are recorded as
+   * the Builder's declaration, never verified. */
   review?: { rounds: ReviewRoundView[]; firstRound?: number; verification?: VerificationView | null };
   /** Ticket 19 (absent on earlier records): budget charge and duration/timeout evidence of this Execution. */
   charge?: ExecutionCharge;
@@ -1217,7 +1218,8 @@ export type PublicationView = {
     contentSha256: string;
     verifiedAt: string | null;
     reviewedRound: number | null;
-    gates: { id: string; outcome: string }[];
+    /** The declared gates of the verified content, by id and declared result, and the reason the Builder gave for a failure or a gate not run. */
+    gates: { id: string; outcome: string; reason: string | null }[];
     requiredChecks: string[];
     /** The head the basis Execution verified, once GitHub's rebase after the Base's merge was adopted as `head` (same patch). */
     basisHead?: string;
@@ -1289,11 +1291,12 @@ export type VerificationView = {
   finalRound: number | null;
   contentSha256: string | null;
   applicability: { kind: 'reviewed' | 'unchanged' | 'identical-commit' | 'rebased' | 'none'; head: string | null; reviewedHead: string | null };
-  gates: { id: string; outcome: string; current: boolean; boundToFinalContent: boolean; requiredCheck: string | null }[];
+  /** The gates the Builder declared with its latest declaration, as its own word: never verified, and never a reason of its own. */
+  gates: { id: string; outcome: string; reason: string | null; requiredCheck: string | null }[];
   treatments: VerificationTreatment[];
   /** What each Reviewer of the reviewed round did not verify; absent on a verification recorded before notes existed. */
   notes?: VerificationReviewerNote[];
-  /** GitHub required checks named by gates: always still evaluated by the GitHub readiness (a waiver never satisfies them). */
+  /** GitHub required checks named by the declared gates: still evaluated by the GitHub readiness, which a declaration never satisfies. */
   requiredChecks: string[];
 };
 /** A Reviewer note of the reviewed round, with the role that recorded it: what it did not verify, as data for the Builder and the PR. */
@@ -3128,8 +3131,8 @@ export type ChainExecutionView = {
   /** Each finding of the Execution's verification with what the Builder declared about it (`missing`: no treatment declared). */
   treatments: ChainTreatmentView[];
   /**
-   * The gates the Builder declared, as the verification evaluated them, with the reason it gave (what was not run or waived and
-   * why): information for the human review, never a condition to publish. Empty = no gate declared; null = no verification yet.
+   * The gates the Builder declared, with the reason it gave (what failed or was not run and why): the Builder's own declaration,
+   * information for the human review, never a condition to publish. Empty = no gate declared; null = no verification yet.
    */
   gates: { id: string; outcome: string; reason: string | null }[] | null;
   recoveries: number;

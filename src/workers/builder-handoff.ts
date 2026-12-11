@@ -345,55 +345,6 @@ export async function captureHandoff(
 }
 
 /**
- * Ticket 13 review fix 1: Host content snapshot of the Builder checkout through the Builder's own binding. The same constant program as
- * the capture, in probe mode (writes nothing). Any failure is an unavailable snapshot, never a guessed identity, so gates fail closed.
- */
-export async function probeContent(context: ToolContext, sandbox: ToolProjection, baseCommit: string, signal: AbortSignal): Promise<string | null> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  try {
-    const result = await sandbox.executeTool(
-      context,
-      { name: 'bash', command: contentProbeCommand(baseCommit), timeout: 120, callId: `probe-${randomUUID()}` },
-      data => {
-        bytes += data.length;
-        if (bytes <= 4096) chunks.push(Buffer.from(data));
-      },
-      signal,
-    );
-    if (result.status !== 'success' || result.format !== 'text' || result.exitCode !== 0 || bytes > 4096) return null;
-    return contentProbeSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8'))).sha256;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Ticket 18: Host-originated fixed read of ONE preserved Ticket/instructions file through the Builder's own binding (no model input; the path
- * is re-validated against the preserved-source pattern, so it cannot carry shell syntax), bounded; a symlink or anything else is unreadable.
- */
-export async function readGateSource(context: ToolContext, sandbox: ToolProjection, path: string, signal: AbortSignal): Promise<string | null> {
-  if (preservedGateSource(path) !== path) return null;
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  try {
-    const result = await sandbox.executeTool(
-      context,
-      { name: 'bash', command: `p='${path}'; [ -f "$p" ] && [ ! -L "$p" ] && head -c 262144 -- "$p"`, timeout: 30, callId: `gate-source-${randomUUID()}` },
-      data => {
-        bytes += data.length;
-        if (bytes <= 262144) chunks.push(Buffer.from(data));
-      },
-      signal,
-    );
-    if (result.status !== 'success' || result.format !== 'text' || result.exitCode !== 0 || bytes > 262144) return null;
-    return Buffer.concat(chunks).toString('utf8');
-  } catch {
-    return null;
-  }
-}
-
-/**
  * GUEST-ONLY constant program: writes one part of the review context file `<artifacts>/review/r<N>/context-a<K>.md` of a round
  * the capture already opened. The first part creates the file exclusively (an existing file is never overwritten); each later part appends
  * at exactly the offset the Host expects; the last part reads the whole file back and prints its size and sha256. The content arrives as

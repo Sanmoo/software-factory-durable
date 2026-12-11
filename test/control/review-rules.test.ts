@@ -1018,26 +1018,38 @@ test('a verification without a reviewed round reports nothing else, with the fin
   assert.deepEqual(verify([noContent(exempt(1, 'unchanged', 0))]), { ...none, finalRound: 1 });
 });
 
-test('the final capture must be captured with content; gates are never bound to an unknown content', () => {
+test('the final capture must be captured with content; a declared gate never blocks on the content it was declared with', () => {
   const closing = () => round(1, { declarations: gates, closing: true });
   const reviewed = verify([closing()]);
   assert.deepEqual([reviewed.reasons, reviewed.applicability], [[], { kind: 'reviewed', head: b40, reviewedHead: b40 }]);
   assert.deepEqual(verify([{ ...closing(), handoff: { ...closing().handoff, status: 'failure' } }]).reasons, ['FINAL_CAPTURE_UNAVAILABLE']);
-  assert.deepEqual(verify([noContent(closing())]).reasons, ['FINAL_CAPTURE_UNAVAILABLE', 'GATES_NOT_BOUND_TO_FINAL_CONTENT']);
+  assert.deepEqual(verify([noContent(closing())]).reasons, ['FINAL_CAPTURE_UNAVAILABLE']);
   const blank = verify([noSummary(closing())]);
-  assert.deepEqual(blank.reasons, [
-    'FINAL_CAPTURE_UNAVAILABLE',
-    'STANDARDS_OPINION_NOT_CORRELATED',
-    'SPEC_OPINION_NOT_CORRELATED',
-    'GATES_NOT_BOUND_TO_FINAL_CONTENT',
-  ]);
+  assert.deepEqual(blank.reasons, ['FINAL_CAPTURE_UNAVAILABLE', 'STANDARDS_OPINION_NOT_CORRELATED', 'SPEC_OPINION_NOT_CORRELATED']);
   assert.deepEqual(blank.applicability, { kind: 'reviewed', head: null, reviewedHead: null });
   assert.deepEqual(verify([{ ...closing(), applicability: 'invalidated' }]).reasons, ['REVIEW_NOT_APPLICABLE']);
   const stale = verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', closing: true })]);
   assert.deepEqual([stale.reasons, stale.applicability], [['REVIEW_NOT_CURRENT'], { kind: 'none', head: null, reviewedHead: null }]);
   const undeclared = verify([round(1, { closing: true })]);
   assert.deepEqual([undeclared.status, undeclared.reasons, undeclared.gates, undeclared.requiredChecks], ['verified', [], [], []]);
-  assert.deepEqual(verify([round(1, { closing: true, declarations: { gates: [gate('lint', 'failed', { current: false })] } })]).reasons, ['GATE_FAILED:lint']);
+  // Ticket 794: a declared failure or a gate not run is recorded as the Builder's declaration and never a reason.
+  const declaredFailure = verify([
+    round(1, {
+      closing: true,
+      declarations: { gates: [gate('lint', 'failed', { reason: 'two lint errors' }), gate('e2e', 'not-run', { reason: 'no browser' })] },
+    }),
+  ]);
+  assert.deepEqual(
+    [declaredFailure.status, declaredFailure.reasons, declaredFailure.gates.map(item => [item.id, item.outcome, item.reason])],
+    [
+      'verified',
+      [],
+      [
+        ['lint', 'failed', 'two lint errors'],
+        ['e2e', 'not-run', 'no browser'],
+      ],
+    ],
+  );
 });
 
 test('only the findings of review rounds are owed, legacy rounds included, and only to a later capture', () => {

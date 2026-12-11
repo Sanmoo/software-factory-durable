@@ -188,10 +188,9 @@ const copyable = (result: NativeResult) => result.details?.truncation?.truncated
 
 /** Native Bash with COMPLETE remote operations. Only explicit trusted Host policy
  * copies completed native-truncated output. Host spill remains private SDK state. */
-import type { BashObservation } from './gates.js';
 import { pushDenied, type PushPolicy } from './push-policy.js';
 import { indeterminateResultText, isIndeterminateResult } from './indeterminate.js';
-/** The Bash tool's fixed working directory (Host policy): declared gate cwds must equal it; directory changes go inside the command. */
+/** The Bash tool's fixed working directory (Host policy): directory changes go inside the command. */
 export const bashCwd = '/workspace';
 export function builderBash(
   context: ToolContext,
@@ -199,10 +198,6 @@ export function builderBash(
   /** A command timeout names its cause (the raw command: the session filters and bounds it). */
   onCritical: (cause?: InterruptionCause) => void = () => {},
   copyOutput = false,
-  /** Ticket 13: the Host's own record of each completed (or lost) Bash result, the only source of gate evidence. */
-  observe?: (callId: string, observation: BashObservation) => void,
-  /** Ticket 13: the Host's content snapshot around the command (same identity as the capture); null when unavailable. */
-  snapshot?: () => Promise<string | null>,
   /** Review HIGH (ticket 21): the exact push of a publication activation (absent = no push allowed). */
   pushPolicy?: PushPolicy,
 ): ToolDefinition {
@@ -284,33 +279,14 @@ export function builderBash(
       // Private per-execute completion slot; neither model callId/args/context nor
       // another concurrent callback can choose this source reference.
       let completed: Extract<ReadResult, { status: 'success' }> | undefined;
-      let observed = false;
-      let beforeSha: string | null = null;
-      let afterSha: string | null = null;
       const startedAt = performance.now();
       // Ticket 60: the closed code of a failed copy of THIS command's completed capture, or of its native footer (recorded and thrown instead of "Command aborted").
       let copyFailure: string | undefined;
-      // The code of a failure of THIS command that ends only this call (never critical). An indeterminate result (v2 ticket 11) takes no
-      // "after" probe as its evidence; a command ended for its timeout does, as its whole process group is confirmed ended.
+      // The code of a failure of THIS command that ends only this call (never critical), with the command's own result as its evidence.
       let containedCode: string | undefined;
       let cut = false;
       const watch = watchTruncation(onUpdate);
-      const probe = async () => (snapshot && !signal?.aborted ? snapshot().catch(() => null) : null);
-      const record = (code: string | null) => {
-        if (observed || !observe) return;
-        observed = true;
-        observe(callId, {
-          command: input.command,
-          cwd: bashCwd,
-          exitCode: completed && 'exitCode' in completed ? (completed.exitCode ?? null) : null,
-          output: completed ? { ...completed.reference } : null,
-          code: copyFailure ?? (completed ? null : code),
-          contentBeforeSha: beforeSha,
-          contentAfterSha: afterSha,
-        });
-      };
       try {
-        beforeSha = await probe();
         let presented = await native(
           value => {
             completed = value;
@@ -326,9 +302,7 @@ export function builderBash(
         presented = withUnsavedNotice(presented);
         copyFailure = undefined;
         if (copyEnabled && copyable(presented)) {
-          // Ticket 60: the copy runs BEFORE the "after" content probe. The probe is itself a Bash command through this binding, and every new
-          // command spends the owner's latest capture, so a later copy was always BASH_COPY_DENIED. The copy writes only a new
-          // /artifacts/factory-output-<uuid>.txt, outside the /workspace/checkout the probe measures.
+          // Ticket 60: the copy writes only a new /artifacts/factory-output-<uuid>.txt, never the checkout.
           copyFailure = 'BASH_COPY_UNAVAILABLE';
           if (!completed || signal?.aborted || failed) throw new Error(copyFailure);
           const reply = await sandbox.executeTool(
@@ -348,17 +322,11 @@ export function builderBash(
           presented = guestPresentation(presented, path);
           copyFailure = undefined;
         }
-        afterSha = await probe();
-        record(null);
         return withCapNotice(presented, cut);
       } catch (error) {
         if (containedCode !== undefined && !failed && !signal?.aborted) {
-          if (containedCode === timeoutTerminated) afterSha = await probe();
-          record(containedCode);
           throw new Error(containedFailureText(containedCode, hostlessError(error as Error, watch.truncated), performance.now() - startedAt));
         }
-        afterSha = await probe();
-        record('BASH_EFFECTS_OR_CAPTURE_UNKNOWN');
         // critical() aborts the session signal, so an OUTSIDE abort is read before it (ticket 60).
         const aborted = signal?.aborted === true;
         critical(timeoutCause(input, startedAt));

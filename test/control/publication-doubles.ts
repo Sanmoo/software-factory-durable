@@ -2,7 +2,7 @@
 // Host's closing capture), clean scripted reviewers, Sandbox lifecycle/identity and Builder credentials. Never a real VM/worker/model.
 import assert from 'node:assert/strict';
 import type { AdapterExecutionPorts, Control } from '../../src/control/types.js';
-import type { GateEvidence, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type { DeclaredGate, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { PullRequestCandidate } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
 import {
@@ -42,21 +42,14 @@ export const sessionRef = (
   format: 'pi-session-jsonl-v3',
   profile: { ...sessionProfile, skillPack: policies.skillPack ?? null, tools: builderToolNames(policies) },
 });
-export const gate = (outcome: GateEvidence['outcome']): GateEvidence => ({
+export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({
   id: 't1',
   source: '/artifacts/spec/v1/ticket.json#validation',
   command: 'check t1',
   cwd: '/workspace',
   requiredCheck: null,
-  declared: 'run',
   outcome,
-  code: null,
-  exitCode: outcome === 'passed' ? 0 : 1,
-  output: { workId: 'w', id: '11111111-2222-4333-8444-555555555555' },
-  sequence: 3,
-  current: true,
-  reason: null,
-  authorization: null,
+  reason: outcome === 'passed' ? null : 'declared by the Builder',
 });
 export type Activation = {
   prompt: string;
@@ -75,7 +68,7 @@ export type Script =
   | {
       kind: 'implement';
       head: string;
-      gate?: GateEvidence['outcome'];
+      gate?: DeclaredGate['outcome'];
       committed?: boolean;
       /** Ticket 21: what the Host capture's ancestry check reports for the authorized tip (default: preserved); `during` runs at activation. */
       preserves?: boolean;

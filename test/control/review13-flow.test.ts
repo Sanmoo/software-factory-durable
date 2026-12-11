@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
-import type { GateEvidence, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type { DeclaredGate, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation } from '../../src/workers/index.js';
 import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
@@ -34,21 +34,14 @@ const summary = (round: number, content: string, extra: { head?: string; clean?:
   changedTruncated: false,
   content: { sha256: content.repeat(64), clean: extra.clean ?? false, headMatches: extra.clean ?? false },
 });
-const gate = (id: string, outcome: GateEvidence['outcome'], extra: Partial<GateEvidence> = {}): GateEvidence => ({
+const gate = (id: string, outcome: DeclaredGate['outcome'], extra: Partial<DeclaredGate> = {}): DeclaredGate => ({
   id,
   source: '/artifacts/spec/v1/ticket.json#validation',
   command: `check ${id}`,
   cwd: '/workspace/checkout',
   requiredCheck: null,
-  declared: 'run',
   outcome,
-  code: null,
-  exitCode: outcome === 'passed' ? 0 : null,
-  output: { workId: 'w', id: '11111111-2222-4333-8444-555555555555' },
-  sequence: 3,
-  current: true,
-  reason: null,
-  authorization: null,
+  reason: outcome === 'passed' ? null : 'declared by the Builder',
   ...extra,
 });
 const capture = (
@@ -314,7 +307,7 @@ test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the
     fix.summary.commits = Array.from({ length: 20 }, (_, i) => ({ sha: `${i % 10}`.repeat(40), subject: `fix ${i}`, author: 'Ana' }));
   const h = await harness(t, {
     captures: [
-      capture(1, '1', { declarations: { gates: [gate('docs', 'failed', { exitCode: 1 })] } }),
+      capture(1, '1', { declarations: { gates: [gate('docs', 'failed', { reason: 'the docs check fails' })] } }),
       fix,
       capture(3, '2', { head: 'd', clean: true, closing: true }),
     ],
@@ -482,7 +475,7 @@ test('AC1/AC5: a justified non-adoption without content change needs no new roun
   ]);
 });
 
-test('AC4/AC6/AC7: content changed after review without a handoff forces a round at the closing capture; gates of other content do not verify', async t => {
+test('ticket 794: content changed after review without a handoff forces a round at the closing capture; the declared gates never block', async t => {
   const h = await harness(t, {
     captures: [capture(1, '1', { declarations: { gates: [gate('docs', 'passed')] } }), capture(2, '2', { closing: true }), capture(3, '2', { closing: true })],
     verdicts: () => 'clean',
@@ -512,25 +505,20 @@ test('AC4/AC6/AC7: content changed after review without a handoff forces a round
   const verification = h.work.execution!.review!.verification!;
   assert.deepEqual(
     [verification.status, verification.reasons],
-    ['not-verified', ['GATES_NOT_BOUND_TO_FINAL_CONTENT']],
-    'the opinions are current, the old gate results are not',
+    ['verified', []],
+    'the opinions are current, and the gates are the Builder declaration: its content is not verified against them',
   );
 });
 
-test('AC6/AC7: a failed reviewer is never reused as approval; a lost gate result and a waiver of a required check never verify', async t => {
+test('AC6/AC7: a failed reviewer is never reused as approval; the declared gates are recorded and never block', async t => {
   const h = await harness(t, {
     max: 2,
     captures: [
       capture(1, '1', {
         declarations: {
           gates: [
-            gate('e2e', 'unknown', { exitCode: null, output: null, code: 'BASH_EFFECTS_OR_CAPTURE_UNKNOWN' }),
-            gate('ci', 'waived', {
-              declared: 'waived',
-              reason: 'operator',
-              requiredCheck: 'ci/build',
-              authorization: { kind: 'question', questionId: '22222222-2222-4333-8444-555555555555' },
-            }),
+            gate('e2e', 'not-run', { reason: 'the scenario needs a browser the sandbox does not have' }),
+            gate('ci', 'failed', { reason: 'a GitHub-only job', requiredCheck: 'ci/build' }),
           ],
         },
       }),
@@ -556,8 +544,11 @@ test('AC6/AC7: a failed reviewer is never reused as approval; a lost gate result
     'the closing capture in the last slot ends after its results',
   );
   const verification = h.work.execution!.review!.verification!;
-  assert.equal(verification.status, 'not-verified');
-  assert.deepEqual(verification.reasons, ['GATE_RESULT_UNKNOWN:e2e', 'WAIVER_NOT_AUTHORIZED:ci', 'WAIVER_CANNOT_BYPASS_REQUIRED_CHECK:ci']);
+  assert.deepEqual([verification.status, verification.reasons], ['verified', []], 'a declared failure or a gate not run blocks nothing');
+  assert.deepEqual(verification.gates, [
+    { id: 'e2e', outcome: 'not-run', reason: 'the scenario needs a browser the sandbox does not have', requiredCheck: null },
+    { id: 'ci', outcome: 'failed', reason: 'a GitHub-only job', requiredCheck: 'ci/build' },
+  ]);
   assert.deepEqual(verification.requiredChecks, ['ci/build']);
 });
 
@@ -597,7 +588,6 @@ test('AC6/AC7: a failed closing capture ends the activation and never verifies: 
     'SPEC_OPINION_MISSING',
     'REVIEW_INCOMPLETE',
     'REVIEW_NOT_APPLICABLE',
-    'GATES_NOT_BOUND_TO_FINAL_CONTENT',
   ]);
 });
 
