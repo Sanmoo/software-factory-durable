@@ -110,8 +110,10 @@ const notJson = 'it is not one JSON object (the bare object, or exactly one fenc
  * The engine's parse messages in fixed words: the reason of the failure and its position, never the fragment of the refused text the engine
  * quotes back in some of them (`Unexpected token 'c', ..."nclusion":clean}" is not valid JSON`).
  */
+/** The parse message of a JSON that ends before its grammar is complete: the only one the engine gives without a position. */
+const endsEarly = /unexpected end of json input/i;
 const parseReasons: readonly (readonly [RegExp, string])[] = [
-  [/unexpected end of json input/i, 'the JSON ends too early'],
+  [endsEarly, 'the JSON ends too early'],
   [/expected property name or '\}'|expected double-quoted property name/i, 'a property name is not a double-quoted string'],
   [/expected ':' after property name/i, "a ':' is missing after a property name"],
   [/expected ',' or '\}' after property value/i, "a ',' or '}' is missing after a property value"],
@@ -122,7 +124,6 @@ const parseReasons: readonly (readonly [RegExp, string])[] = [
   [/unexpected non-whitespace character after json/i, 'there is text after the JSON object'],
   [/unexpected (token|string|number|character)/i, 'a value the JSON grammar does not allow appears there'],
 ];
-const endsEarly = /unexpected end of json input/i;
 
 /** The parse failure of the candidate JSON: its reason and position, and nothing of the message that was refused. */
 function parseRefusal(error: unknown, candidate: string): string {
