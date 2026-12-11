@@ -16,11 +16,11 @@ import {
   costLimitCode,
   counterOf,
   counterView,
-  defaultLimits,
   exhaustionCodes,
   exhaustionImpediment,
   grantDecision,
   initialBudget,
+  initialCost,
   type BudgetCounterName,
 } from '../rules/budget.js';
 import { allOf, guardedChange, openCurrentWork, ticketIndexIn, loadWork, type TicketIndex, type WorkRecord } from './work-record.js';
@@ -130,7 +130,7 @@ export function applyCostGrant(
   at: string,
 ): BudgetCost {
   const budget = ensureBudget(work, limits, at);
-  const cost = (budget.cost ??= { limitUsd: limits?.costLimitUsd ?? defaultLimits.costUsd, grantedUsd: 0, grants: [] });
+  const cost = (budget.cost ??= initialCost());
   cost.grantedUsd += grant.amountUsd;
   cost.grants.push({ at, ...grant });
   work.impediments = work.impediments.filter(item => item.code !== costLimitCode);

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ConfiguredRepository, QuestionView } from '../types.js';
-import { costCeiling, costLimitCode, counterOf, defaultLimits, exhaustionCodes, usd, type BudgetCounterName } from '../rules/budget.js';
+import { costCeiling, costLimitCode, counterOf, defaultLimits, exhaustionCodes, initialCost, usd, type BudgetCounterName } from '../rules/budget.js';
 import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount, continueCostAmount, costQuestion } from '../rules/budget-question.js';
 import { occupying } from '../rules/cycles.js';
 import { impediment } from '../rules/impediment-owner.js';
@@ -226,7 +226,7 @@ const detailOf: Partial<Record<StopCode, (work: WorkRecord) => string | null>> =
 
 /** The Question about the Work's cost ceiling: what it spent, against which ceiling, and the two answers. */
 function costQuestionOf(work: WorkRecord, questionId: string, limits: (repository: string) => Limits | undefined, at: string, answers: string) {
-  const cost = ensureBudget(work, limits(work.repository.repository), at).cost ?? { limitUsd: defaultLimits.costUsd, grantedUsd: 0, grants: [] };
+  const cost = ensureBudget(work, limits(work.repository.repository), at).cost ?? initialCost();
   const spent = { usd: work.costMeasurement?.usd ?? 0, unmeasured: work.costMeasurement?.unmeasured ?? 0 };
   return {
     text: costQuestion({ questionId, workId: work.work_id, spent, cost }),

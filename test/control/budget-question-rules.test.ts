@@ -77,13 +77,13 @@ test('the Question names one unit in the singular and several in the plural, for
   );
 });
 
-test('AC4/AC5: continue at the cost ceiling grants another whole ceiling, the one fixed at admission', () => {
+test('continue at the cost ceiling grants another whole ceiling, the one fixed at admission', () => {
   assert.equal(continueCostAmount({ limitUsd: 10 }), 10);
   assert.equal(continueCostAmount({ limitUsd: 1 }), 1);
   assert.equal(continueCostAmount({ limitUsd: 0 }), 1, 'a ceiling of zero is still one whole ceiling per answer');
 });
 
-test('AC4: the cost Question says the spend and the ceiling and carries the exact comment for each answer', () => {
+test('the cost Question says the spend and the ceiling and carries the exact comment for each answer', () => {
   const cost = costQuestion({ questionId, workId: 'w1', spent: { usd: 12.345, unmeasured: 0 }, cost: { limitUsd: 10, grantedUsd: 0 } });
   assert.equal(
     cost.question,

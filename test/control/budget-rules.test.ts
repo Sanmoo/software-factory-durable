@@ -315,7 +315,7 @@ test('every duration state carries its evidence and its explanation', () => {
   });
 });
 
-test('AC1: the cost ceiling is fixed at admission from the repository configuration and defaults to ten dollars', () => {
+test('the cost ceiling is fixed at admission from the repository configuration and defaults to ten dollars', () => {
   assert.deepEqual(initialBudget({}, 'acme/project', at).cost, { limitUsd: 10, grantedUsd: 0, grants: [] });
   assert.deepEqual(initialBudget({ costLimitUsd: 25 }, 'acme/project', at).cost, { limitUsd: 25, grantedUsd: 0, grants: [] });
   assert.equal(defaultLimits.costUsd, 10);
@@ -323,7 +323,7 @@ test('AC1: the cost ceiling is fixed at admission from the repository configurat
 
 const measured = (total: number, measurement: 'complete' | 'partial' = 'complete') => ({ measurement, cost: { total } });
 
-test('AC6: the spend sums what the activities measured, counts a partial measurement and never counts an unavailable one', () => {
+test('the spend sums what the activities measured, counts a partial measurement and never counts an unavailable one', () => {
   assert.deepEqual(costSpent([]), { usd: 0, measurement: 'unavailable', measured: 0, unmeasured: 0 }, 'a Work with no activity has spent nothing measurable');
   assert.deepEqual(costSpent([measured(0.5), measured(0.25)]), { usd: 0.75, measurement: 'complete', measured: 2, unmeasured: 0 });
   assert.deepEqual(
@@ -345,7 +345,7 @@ test('AC6: the spend sums what the activities measured, counts a partial measure
   assert.equal(costSpent([measured(0.1), measured(0.2)]).usd, 0.3, 'the sum carries no floating noise');
 });
 
-test('AC3: with the spend equal to or above the ceiling the next Execution is not charged; a Budget without a ceiling never exhausts it', () => {
+test('with the spend equal to or above the ceiling the next Execution is not charged; a Budget without a ceiling never exhausts it', () => {
   const cost = (limitUsd: number, grantedUsd = 0): WorkBudget => ({ ...budget(), cost: { limitUsd, grantedUsd, grants: [] } });
   const spent = (usd: number) => costSpent([measured(usd)]);
   const correction = { kind: 'correction', correctionId: 'c1', consumed: false } as const;
@@ -385,7 +385,7 @@ test('AC3: with the spend equal to or above the ceiling the next Execution is no
   );
 });
 
-test('AC3/AC4: the Impediment of the cost ceiling belongs to the developer and says the spend, the ceiling and its exit', () => {
+test('the Impediment of the cost ceiling belongs to the developer and says the spend, the ceiling and its exit', () => {
   assert.equal(impedimentOwner('COST_LIMIT_REACHED'), 'developer');
   assert.deepEqual(costLimitImpediment('w1', at, costSpent([measured(12.345)]), 10), {
     code: 'COST_LIMIT_REACHED',
