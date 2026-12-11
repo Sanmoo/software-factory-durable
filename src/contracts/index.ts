@@ -243,11 +243,13 @@ export type ProposalHandoff = {
   base: string;
   mergeBase: string | null;
   counts: { entries: number; committed: number; staged: number; unstaged: number; untracked: number; removed: number };
-  /** `own` (reconciliation captures only, the authorized remote tip an ancestor of HEAD): the Builder's own changes, authorized tip..HEAD. */
+  /** Each patch lists every changed line of text and names a changed binary file by its path alone, without its content.
+   * `own` (reconciliation captures only, the authorized remote tip an ancestor of HEAD): the Builder's own changes, authorized tip..HEAD. */
   patches: Record<'committed' | 'staged' | 'unstaged', { path: string; bytes: number; sha256: string }> & {
     own?: { path: string; bytes: number; sha256: string };
   };
-  /** `git patch-id --stable` of the committed patch (null: no change): equal after a clean rebase. Absent in earlier captures. */
+  /** `git patch-id --stable` of the committed diff, with the binary content in its input (null: no change): equal after a clean rebase, and
+   * never equal for two versions of the same image. Absent in earlier captures. */
   patchId?: string | null;
   spec: { version: string; sources: string; sha256: string } | null;
   instructions: { version: string; sources: string; sha256: string } | null;
