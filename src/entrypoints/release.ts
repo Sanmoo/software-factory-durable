@@ -188,8 +188,9 @@ export function nodeSupported(version: string, range: NodeRange): boolean {
 }
 
 /**
- * The refusal at the CLI entry (every command but `doctor`): a release whose range the running Node is outside of does not run. A
- * development checkout or a release without a valid manifest is left to the checks that already refuse it.
+ * The refusal at the CLI entry (every command but the two that report a state: `doctor` and `alert`): a release whose range the running
+ * Node is outside of does not run. A development checkout or a release without a valid manifest is left to the checks that already
+ * refuse it.
  */
 export async function releaseNodeRefusal(): Promise<{ code: 'RELEASE_NODE_UNSUPPORTED'; found: string; required: string; message: string } | undefined> {
   const verification = await verifyReleaseTree(applicationRoot());
@@ -199,7 +200,7 @@ export async function releaseNodeRefusal(): Promise<{ code: 'RELEASE_NODE_UNSUPP
     code: 'RELEASE_NODE_UNSUPPORTED',
     found: process.versions.node,
     required,
-    message: `Node ${process.versions.node} is running; release ${verification.manifest.release} requires Node ${required}. Install a Node in that range on the PATH; \`factory doctor\` still runs.`,
+    message: `Node ${process.versions.node} is running; release ${verification.manifest.release} requires Node ${required}. Install a Node in that range on the PATH; \`factory doctor\` and \`factory alert\` still run.`,
   };
 }
 

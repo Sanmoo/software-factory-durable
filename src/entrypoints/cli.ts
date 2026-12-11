@@ -310,9 +310,12 @@ export async function main(args: string[]): Promise<number> {
   }
 }
 
-/** A release runs only on a Node in its declared range, before any command; `doctor` is exempt, so it can show `release:node` blocked. */
+/**
+ * A release runs only on a Node in its declared range, before any command. `doctor` is exempt, so it can show `release:node` blocked, and
+ * so is `alert`, so the reason a refused start leaves in the journal reaches the webhook even when the Node itself is the reason.
+ */
 async function entry(args: string[]): Promise<number> {
-  const refusal = args[0] === 'doctor' ? undefined : await releaseNodeRefusal();
+  const refusal = args[0] === 'doctor' || args[0] === 'alert' ? undefined : await releaseNodeRefusal();
   if (!refusal) return main(args);
   console.error(JSON.stringify(refusal));
   return 3;
