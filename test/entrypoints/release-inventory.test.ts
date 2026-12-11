@@ -347,6 +347,46 @@ test('service unit: default directory comes from the account database, never HOM
   await assert.rejects(setupService('/srv/factory', '/tmp/a/../units'), /SERVICE_DIRECTORY_UNSUPPORTED/);
 });
 
+test('service unit: the controller restarts after a crash, never after a refused start, and its watchdog follows the polling interval', async () => {
+  await workspace(async units => {
+    const root = join(units, 'installation');
+    await mkdir(root, { mode: 0o700 });
+    /** The unit `setup --service` writes for an installation whose config.yaml is `config` (absent: no document at all). */
+    const unitFor = async (config: string | undefined) => {
+      if (config === undefined) await rm(join(root, 'config.yaml'), { force: true });
+      else await writeFile(join(root, 'config.yaml'), config, { mode: 0o600 });
+      return await readFile((await setupService(root, await mkdtemp(join(units, 'units-')))).path, 'utf8');
+    };
+    // Without a configuration to read, the schema default of 60 s of polling still gives the safe minimum of 5 min.
+    const written = await unitFor(undefined);
+    for (const line of [
+      'Type=notify',
+      'NotifyAccess=all',
+      'Restart=on-failure',
+      'RestartPreventExitStatus=2 3 73',
+      'RestartSec=5',
+      'StartLimitIntervalSec=600',
+      'StartLimitBurst=5',
+      'WatchdogSec=300',
+      'TimeoutStartSec=300',
+      'TimeoutStopSec=120',
+      'UMask=0077',
+      'NoNewPrivileges=yes',
+    ])
+      assert.match(written, new RegExp(`^${line}$`, 'm'));
+    assert.match(written, /^ExecStart=\/[^\n]*\/factory run$/m);
+    assert.doesNotMatch(written, /^Restart=no$/m);
+    // 600 s of polling: three intervals of silence before the watchdog kills a controller that stops completing cycles.
+    assert.match(await unitFor('schemaVersion: 5\npollingSeconds: 600\n'), /^WatchdogSec=1800$/m);
+    // A short interval keeps the minimum, and so does a document that cannot be read back.
+    for (const config of ['schemaVersion: 5\npollingSeconds: 10\n', 'pollingSeconds: 0\n']) {
+      const unit = await unitFor(config);
+      assert.match(unit, /^WatchdogSec=300$/m);
+      assert.match(unit, /^TimeoutStartSec=300$/m);
+    }
+  });
+});
+
 test('service unit: the Painel gets its own unit with the controller hash, restarted on failure and independent of the controller', async () => {
   await workspace(async units => {
     const created = await setupService('/srv/factory', units);

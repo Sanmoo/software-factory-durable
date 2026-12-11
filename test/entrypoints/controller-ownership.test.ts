@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { setTimeout } from 'node:timers/promises';
 import { mkdir, mkdtemp, rm, readFile, readdir, symlink, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { connect } from 'node:net';
@@ -116,6 +117,66 @@ exec '${real}' "$@"
   );
   return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, calls: async () => (await readFile(calls, 'utf8')).split('\n').length - 1 };
 }
+
+/** A `systemd-notify` ahead of the real one on the launcher's PATH: it records each call and exits with `code`. */
+async function systemdNotifyStandIn(parent: string, code: number) {
+  const bin = join(parent, 'systemd-notify-bin');
+  const calls = join(parent, 'systemd-notify-calls');
+  await mkdir(bin);
+  await writeFile(join(bin, 'systemd-notify'), `#!/bin/sh\necho "$*" >> '${calls}'\nexit ${code}\n`, { mode: 0o700 });
+  return { bin, signals: async () => (await readFile(calls, 'utf8').catch(() => '')).split('\n').filter(Boolean) };
+}
+/** `prepareController` with a polling interval of 1 s, so a cycle (and its signal) comes within a test's patience. */
+async function pollingInstallation(parent: string, name: string): Promise<string> {
+  const root = join(parent, name);
+  await prepareController(root);
+  await writeFile(join(root, 'config.yaml'), `${await readFile(join(root, 'config.yaml'), 'utf8')}pollingSeconds: 1\n`, { mode: 0o600 });
+  return root;
+}
+
+test(
+  'under NOTIFY_SOCKET the controller reports the end of its start once and every completed cycle, and a failing systemd-notify never stops it',
+  { timeout: remainingMs() },
+  async t => {
+    const parent = await mkdtemp(join(tmpdir(), 'factory-heartbeat-'));
+    const root = await pollingInstallation(parent, 'installation');
+    const notify = await systemdNotifyStandIn(parent, 1);
+    const controller = launch(root, false, { ...process.env, PATH: `${notify.bin}:${process.env.PATH}`, NOTIFY_SOCKET: join(parent, 'notify.sock') });
+    t.after(async () => {
+      controller.child.kill('SIGTERM');
+      await controller.ended;
+      await rm(parent, { recursive: true, force: true });
+    });
+    await status(root, controller.child);
+    await untilHolds(`three signals: ${controller.stderr()}`, async () => (await notify.signals()).length >= 3);
+    const signals = await notify.signals();
+    assert.deepEqual(signals.slice(0, 2), ['READY=1', 'WATCHDOG=1'], 'the start ends before the first cycle signal');
+    assert.equal(signals.filter(signal => signal === 'READY=1').length, 1, 'one READY=1 per start');
+    // The stand-in fails on every call: the controller keeps completing cycles.
+    await untilHolds(`a later cycle: ${controller.stderr()}`, async () => (await notify.signals()).length >= 4);
+    assert.equal((await notify.signals()).filter(signal => signal === 'READY=1').length, 1, 'still one READY=1');
+    const alive = await runMain(['status', '--root', root, '--json']);
+    assert.equal(alive.code, 0, alive.stderr);
+    assert.equal(controller.child.exitCode, null, 'the failing systemd-notify never stopped the controller');
+  },
+);
+
+test('without NOTIFY_SOCKET the controller calls no systemd-notify, whatever the PATH holds', { timeout: remainingMs() }, async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'factory-heartbeat-off-'));
+  const root = await pollingInstallation(parent, 'installation');
+  const notify = await systemdNotifyStandIn(parent, 0);
+  const controller = launch(root, false, { ...process.env, PATH: `${notify.bin}:${process.env.PATH}` });
+  t.after(async () => {
+    controller.child.kill('SIGTERM');
+    await controller.ended;
+    await rm(parent, { recursive: true, force: true });
+  });
+  await status(root, controller.child);
+  // Three polling intervals of a controller that answers and completes cycles: outside systemd no signal is due.
+  await setTimeout(3000);
+  assert.equal(controller.child.exitCode, null, 'the controller is still running');
+  assert.deepEqual(await notify.signals(), [], 'no NOTIFY_SOCKET, no systemd-notify call');
+});
 
 test('run refuses the incomplete setup configuration before creating operational storage', { timeout: remainingMs() }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-incomplete-'));

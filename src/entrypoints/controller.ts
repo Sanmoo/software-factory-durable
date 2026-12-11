@@ -5,13 +5,21 @@ import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, prepareCon
 
 /**
  * The owner's environment: PATH and the C locale, plus ONLY the user-manager bus (real run qcand34-v1: without it `systemd-run --user` /
- * `systemctl --user` in the owner cannot reach the user manager, so no environment ever starts). Taken from the caller when present, else the
- * account's standard user bus (`/run/user/<uid>`, as the Sandbox adapter's own unit gets). Never credentials, HOME or Node options.
+ * `systemctl --user` in the owner cannot reach the user manager, so no environment ever starts) and the unit's notification socket (the
+ * owner completes the polling cycles, so it is the process that signals them). Taken from the caller when present, else the account's
+ * standard user bus (`/run/user/<uid>`, as the Sandbox adapter's own unit gets). Never credentials, HOME or Node options.
  */
 function ownerEnvironment(env: NodeJS.ProcessEnv, uid: number | undefined): Record<string, string> {
   const runtime = env.XDG_RUNTIME_DIR || (uid === undefined ? undefined : `/run/user/${uid}`);
   const bus = env.DBUS_SESSION_BUS_ADDRESS || (runtime ? `unix:path=${runtime}/bus` : undefined);
-  return { PATH: env.PATH ?? '', LANG: 'C', LC_ALL: 'C', ...(runtime ? { XDG_RUNTIME_DIR: runtime } : {}), ...(bus ? { DBUS_SESSION_BUS_ADDRESS: bus } : {}) };
+  return {
+    PATH: env.PATH ?? '',
+    LANG: 'C',
+    LC_ALL: 'C',
+    ...(runtime ? { XDG_RUNTIME_DIR: runtime } : {}),
+    ...(bus ? { DBUS_SESSION_BUS_ADDRESS: bus } : {}),
+    ...(env.NOTIFY_SOCKET === undefined ? {} : { NOTIFY_SOCKET: env.NOTIFY_SOCKET }),
+  };
 }
 
 /** `upgrade <command> [...]` (ticket 33) runs the upgrade owner under the SAME canonical-storage lock instead of the controller owner. */

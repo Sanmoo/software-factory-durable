@@ -71,6 +71,16 @@ const text = z
       !/(?:gh[pousr]_|github_pat_|sk-[a-zA-Z0-9]|ATATT[a-zA-Z0-9]|oc_sk_|-----BEGIN.*PRIVATE KEY)/.test(value),
     'Secret values are forbidden',
   );
+/** The polling interval of an installation that declares none. */
+export const defaultPollingSeconds = 60;
+/**
+ * The polling interval a configuration document declares, read without validating the rest: `setup --service` derives the unit's
+ * watchdog from it while the document is still incomplete. Anything but a positive integer keeps the default.
+ */
+export function declaredPollingSeconds(document: unknown): number {
+  const declared = (document as { pollingSeconds?: unknown } | null | undefined)?.pollingSeconds;
+  return typeof declared === 'number' && Number.isSafeInteger(declared) && declared > 0 ? declared : defaultPollingSeconds;
+}
 const positive = z.number().int().positive().safe();
 const credentialFile = text.regex(/^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
 // `thinkingLevel` is the role's reasoning level; absent, the role runs at the release default (the maximum). There is no `off`.
@@ -305,7 +315,7 @@ const installationSchema = z
     sandboxes: z.unknown().optional(),
     sandbox: z.unknown().optional(),
     concurrency: z.unknown().optional(),
-    pollingSeconds: positive.default(60),
+    pollingSeconds: positive.default(defaultPollingSeconds),
     retentionDays: positive.default(30),
     dashboard: dashboardSchema,
     // The repository whose factory.yaml, at the tip of `branch`, is the Factory definition; absent, the installation's own factory.yaml.

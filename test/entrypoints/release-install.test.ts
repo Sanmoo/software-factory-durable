@@ -143,7 +143,10 @@ test('foreground run and the explicitly requested user service use the same stab
   for (const decoy of Object.values(decoys)) await assert.rejects(stat(decoy), { code: 'ENOENT' });
   const text = await readFile(unit, 'utf8');
   assert.match(text, new RegExp(`^ExecStart=${root}/factory run$`, 'm'));
-  assert.match(text, /^Restart=no$/m);
+  // The installed controller restarts after a crash, never after a refused start, and its watchdog is derived from the polling interval.
+  for (const line of ['Type=notify', 'NotifyAccess=all', 'Restart=on-failure', 'RestartPreventExitStatus=2 3 73', 'WatchdogSec=300'])
+    assert.match(text, new RegExp(`^${line}$`, 'm'));
+  assert.doesNotMatch(text, /^Restart=no$/m);
   // The service finds the Node that ran the setup, whatever PATH systemd gives it.
   assert.match(text, new RegExp(`^Environment=PATH=${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin$`, 'm'));
   assert.match(text, /^NoNewPrivileges=yes$/m);
