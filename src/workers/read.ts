@@ -3,6 +3,7 @@ import type { ReadOperations, ToolDefinition } from '#factory-pi';
 import { createReadTool } from '#factory-pi-core/tools/read.js';
 import { detectSupportedImageMimeType } from '#factory-pi-mime';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
+import { visualEvidenceDirectory } from '../contracts/index.js';
 
 /** Shared confined native Read adapter (historical reviewerRead name). Owner,
  * not this Worker, authorizes reviewer paths and Builder published copies.
@@ -15,12 +16,24 @@ export const directoryMessage =
 export const notFoundMessage =
   'READ_NOT_FOUND: this path does not exist. Context that instructions name but that does not exist is not a ' +
   'limitation and not a failed source read; only required inputs or existing files that cannot be read are.';
-/** What a BUILDER sees when its confined read is denied. Its `read` serves only its own skill pack files and the
- * copies of its own Bash output and MCP results; a bare code was taken for an inaccessible source (a blocker). Same code prefix; the policy is unchanged. */
+/** What a BUILDER sees when its confined read is denied. Its `read` serves its own skill pack files, the copies of its own
+ * Bash output and MCP results, and the Visual evidence it left; a bare code was taken for an inaccessible source (a blocker). Same code
+ * prefix; the policy is unchanged. */
 export const builderPathDeniedMessage =
-  'READ_PATH_DENIED: the Builder read tool reads only your skill pack files and the copies of your own Bash output and MCP results. ' +
-  'To read a file in /workspace/checkout or /artifacts (for example the instructions or the request you preserved), use bash (cat, sed -n, head). ' +
-  'This is not a missing source and not a blocker.';
+  'READ_PATH_DENIED: the Builder read tool reads only your skill pack files, the copies of your own Bash output and MCP results, and the ' +
+  `files under the Visual evidence directory (${visualEvidenceDirectory}/). ` +
+  'To read a file in /workspace/checkout or elsewhere in /artifacts (for example the instructions or the request you preserved), use bash ' +
+  '(cat, sed -n, head). This is not a missing source and not a blocker.';
+/** What a BUILDER sees when an evidence image is over the image budget. An ordinary tool error that names the limit, never a
+ * lost session; the Reviewer's read keeps its own failure. */
+export const builderImageTooLargeMessage = (maxBytes: number) =>
+  `READ_IMAGE_TOO_LARGE: this image is larger than ${maxBytes} bytes, the image budget of the Builder read tool. ` +
+  'Capture a smaller image (or a smaller format) and read it again. This is not a missing source, not a product defect and not a blocker.';
+/** What a BUILDER sees when the bytes could not be delivered as an image (a corrupted or truncated capture). An ordinary tool
+ * error, so its own evidence never ends the session; the Reviewer's read keeps its own failure. */
+export const builderImageUnavailableMessage =
+  'READ_IMAGE_UNAVAILABLE: these bytes could not be read as an image (a corrupted or incomplete capture). Capture the screen again and ' +
+  'read the new file; this is not a missing source, not a product defect and not a blocker.';
 /**
  * The SDK counts the empty line after a final newline as one more line. For a file that ends with a newline, a window that reached the
  * last line with text has reached the end, so the reviewer and the Host observer see the end in the same window, without the notice.
@@ -31,7 +44,7 @@ function withoutFinalEmptyLine<T extends { content: { type: string; text?: strin
   const trimmed = text.replace(/\n\n\[1 more lines in file\. Use offset=\d+ to continue\.\]$/, '');
   return trimmed === text ? result : { ...result, content: [{ ...block, text: trimmed }] };
 }
-export function reviewerRead(context: ToolContext, sandbox: ToolProjection, criticalFailure = () => {}) {
+export function reviewerRead(context: ToolContext, sandbox: ToolProjection, criticalFailure = () => {}, imageSourceMaxBytes?: number) {
   const definition = createReadTool('/workspace');
   // Fixed host composition: the shared channel admits one tool at a time.
   return {
@@ -45,7 +58,13 @@ export function reviewerRead(context: ToolContext, sandbox: ToolProjection, crit
         // Ticket 13: a directory is a clear answer to the model, not a failed source read (the observer does not count it).
         if (code === 'READ_IS_DIRECTORY') throw new Error(directoryMessage);
         if (code === 'READ_NOT_FOUND') throw new Error(notFoundMessage);
-        if (code === 'READ_PATH_DENIED' && context.role === 'builder') throw new Error(builderPathDeniedMessage);
+        // The Builder's own Visual evidence answers as an ordinary tool error, so it never costs the session; the Reviewer's
+        // read keeps the failures it has today.
+        if (context.role === 'builder') {
+          if (code === 'READ_PATH_DENIED') throw new Error(builderPathDeniedMessage);
+          if (code === 'READ_IMAGE_TOO_LARGE' && imageSourceMaxBytes !== undefined) throw new Error(builderImageTooLargeMessage(imageSourceMaxBytes));
+          if (code === 'READ_IMAGE_UNAVAILABLE') throw new Error(builderImageUnavailableMessage);
+        }
         if (!['GUEST_READ_FAILED', 'READ_PATH_DENIED', 'READ_BINARY_UNSUPPORTED'].includes(code)) criticalFailure();
         throw new Error(code);
       }
@@ -134,7 +153,7 @@ export function reviewerRead(context: ToolContext, sandbox: ToolProjection, crit
         if (capture?.format === 'raw' && !result.content.some(block => block.type === 'image')) return failed('READ_IMAGE_UNAVAILABLE');
         return context.role === 'builder' || lastByte !== 0x0a ? result : withoutFinalEmptyLine(result);
       } catch (error) {
-        if (capture?.format === 'raw') criticalFailure();
+        if (capture?.format === 'raw' && context.role !== 'builder') criticalFailure();
         throw error;
       }
     },

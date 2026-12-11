@@ -115,7 +115,7 @@ const { runTriagerAgent } = await import('../../src/workers/triager.js');
 /** The boot owner's part of an in-process Reviewer session: as in the process fixture's `Owner`, for a Reviewer. */
 export type Reviewer = {
   role?: 'standards' | 'spec';
-  files?: Record<string, string>;
+  files?: Record<string, string | Buffer>;
   review: Record<string, unknown>;
   lostBash?: string[];
   onBash?: (command: string) => Promise<void>;
@@ -142,6 +142,10 @@ export async function reviewInProcess(t: TestContext, turns: HarnessTurn[], owne
 export type SessionPolicies = {
   /** The owner's abort signal of the invocation; absent, one that never aborts. */
   signal?: AbortSignal;
+  /** Files the guest disk holds when the worker starts, by guest path (`Buffer` for binary ones). */
+  files?: Record<string, string | Buffer>;
+  /** The Builder's image budget, as the production policy gives it; absent, the production one. */
+  imageSourceMaxBytes?: number;
   /** The invocation's explicit Host deadline. */
   deadlineMs?: number;
   /** Aborts when the boot is due to be swapped: the Builder yields at its next tool boundary. */
@@ -160,14 +164,15 @@ export async function buildInProcess(t: TestContext, turns: HarnessTurn[], polic
     modelBudget: 'builder-v1',
     skillPack: pack,
     editSourceMaxBytes: 8192,
+    imageSourceMaxBytes: policies.imageSourceMaxBytes ?? 5 * 1024 * 1024,
     ...(policies.deadlineMs === undefined ? {} : { deadlineMs: policies.deadlineMs }),
   };
   return inProcess(
     t,
     turns,
-    policies.onBash === undefined ? {} : { onBash: policies.onBash },
+    { ...(policies.onBash === undefined ? {} : { onBash: policies.onBash }), ...(policies.files === undefined ? {} : { files: policies.files }) },
     invocation,
-    { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192 },
+    { skillPackFiles: await skillPackGuestFiles(pack), editSourceMaxBytes: 8192, imageSourceMaxBytes: policies.imageSourceMaxBytes ?? 5 * 1024 * 1024 },
     policies,
   );
 }
@@ -198,7 +203,7 @@ async function inProcess(
   Object.assign(log, { options: [], requests: 0, calls: [] });
   script.splice(0, script.length, ...turns);
   const disk = guestDisk(owner.onBash ?? (async () => {}), async () => {}, owner.lostBash ?? []);
-  for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, Buffer.from(content));
+  for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, typeof content === 'string' ? Buffer.from(content) : content);
   const f = await nativeOwner(started.context, disk.vm, binding);
   t.after(() => f.close());
   const directory = owner.directory ?? join(f.root, 'profile');

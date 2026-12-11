@@ -422,7 +422,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
       const tools = invocation.context.role === 'builder' ? ['write', 'bash'] : reviewerToolNames(invocation);
       // Builder Read: selected output copies (copyOutput) and/or the files of its own pack version (owner-enforced exact paths).
       if (invocation.context.role === 'builder' && (copyOutput || invocation.skillPack !== undefined)) {
-        customTools.push(reviewerRead(invocation.context, options.sandbox, critical));
+        customTools.push(reviewerRead(invocation.context, options.sandbox, critical, invocation.imageSourceMaxBytes));
         tools.push('read');
       }
       if (editEnabled) {

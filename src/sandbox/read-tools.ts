@@ -12,6 +12,7 @@ import {
 import { boundBashTools, bashCallSchema, bashProgressSchema, type BashCall, type BashProgress } from './bash-tools.js';
 import { connect, listen, protocolVersion, type Envelope } from '../protocol/index.js';
 import type { TextOutput, RawOutput } from '../records/index.js';
+import { visualEvidenceDirectory } from '../contracts/index.js';
 import {
   commandLifetime,
   contextSchema,
@@ -165,6 +166,20 @@ export const skillPackFilePath = z
   .refine(path => !path.split('/').some(part => part === '.' || part === '..'));
 const copyPath = z.string().regex(/^\/artifacts\/factory-output-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.txt$/);
 const failure = (code: string): ReadResult => ({ status: 'failure', code });
+/** Whether a path is under the Visual evidence directory the Builder publishes from (the same constant the publisher uses). */
+const underVisualEvidence = (path: string) => path.startsWith(`${visualEvidenceDirectory}/`);
+/** The rule the protected edit source already applies to text: no control byte but tab, newline and carriage return. */
+const hasBinaryBytes = (data: Buffer) => data.some(byte => (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte === 127);
+/**
+ * The code of a capture that failed while the Builder was reading its own Visual evidence. An image over the image budget and
+ * an unknown binary are that read's own answers, ordinary tool errors in the worker; every other failing capture keeps
+ * PROTECTED_READ_UNAVAILABLE, as the Reviewer's read does.
+ */
+const protectedFailureCode = (input: { evidenceBinary: boolean; imageSourceOverBudget: boolean; role: string }): string => {
+  if (input.evidenceBinary) return 'READ_BINARY_UNSUPPORTED';
+  if (input.imageSourceOverBudget && input.role === 'builder') return 'READ_IMAGE_TOO_LARGE';
+  return 'PROTECTED_READ_UNAVAILABLE';
+};
 function sameContext(left: ToolContext, right: ToolContext): boolean {
   return Object.keys(right).every(key => left[key as keyof ToolContext] === right[key as keyof ToolContext]);
 }
@@ -244,7 +259,11 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   const commit = boundConditionalEditTools({ ...options, signal }, valid, revoke);
   const bash = boundBashTools({ ...options, signal }, valid, revoke, publishedCopies);
   const streamCopy = boundStreamCopyTools({ ...options, signal }, valid, revoke, mcpCopies, 'mcp');
-  const builderOwn = (path: string) => packFiles.has(path) || mcpCopies.has(path);
+  // The files the Builder leaves in the Visual evidence directory are its own to read, by path prefix only. Nothing else
+  // opens: the guest still refuses a path whose resolved target is not itself, so a symlink never enters through this door.
+  const builderOwn = (path: string) => packFiles.has(path) || mcpCopies.has(path) || underVisualEvidence(path);
+  /** Whether this call is the Builder's own Visual evidence: the one place where a binary that is no image has its own answer. */
+  const builderEvidence = (path: string, editSource: boolean) => !editSource && bound.role === 'builder' && underVisualEvidence(path);
   async function mcpCopy(context: ToolContext, call: McpCopyCall): Promise<ReadResult> {
     if (!sameContext(context, bound) || !valid()) return failure('STALE_TOOL_CONTEXT');
     // The stream needs the qualified guest profile (stdin capacity); the Bash output copy policy does not govern it.
@@ -357,6 +376,9 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
     }
     if (editSource && versions.size + pendingSources >= 32) return failure('EDIT_SOURCE_LIMIT');
     if (editSource) pendingSources++;
+    // The Builder's own Visual evidence answers with its own codes, never a lost session (see the catch below).
+    let imageSourceOverBudget = false;
+    let evidenceBinary = false;
     try {
       if (call.operation === 'page') {
         if (call.reference.workId !== bound.workId || !captures.has(call.reference.id)) return failure('READ_REFERENCE_DENIED');
@@ -410,8 +432,20 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         const protectedHash = createHash('sha256');
         let sourceBytes = 0;
         let protectedBytes = 0;
+        let written = 0;
+        // Only the Builder's own Visual evidence is judged here; every other read keeps the routing it has today.
+        const evidenceText = builderEvidence(call.path, editSource);
         const append = async (data: Buffer) => {
+          if (evidenceText && format === 'text' && hasBinaryBytes(data)) {
+            evidenceBinary = true;
+            throw new Error('EVIDENCE_BINARY_UNSUPPORTED');
+          }
+          if (format === 'raw' && imageSourceMaxBytes !== undefined && written + data.length > imageSourceMaxBytes) {
+            imageSourceOverBudget = true;
+            throw new Error('IMAGE_SOURCE_OVER_BUDGET');
+          }
           const text = await output.write(data);
+          written += data.length;
           if (editSource) {
             if (typeof text !== 'string') throw new Error('EDIT_SOURCE_NOT_TEXT');
             protectedHash.update(text, 'utf8');
@@ -520,7 +554,7 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
         if (!completed) await output.abort();
       }
     } catch {
-      return failure('PROTECTED_READ_UNAVAILABLE');
+      return failure(protectedFailureCode({ evidenceBinary, imageSourceOverBudget, role: bound.role }));
     } finally {
       if (editSource) pendingSources--;
     }
