@@ -4,13 +4,9 @@
 /node_modules/
 /dist/
 
-/.scratch/factory-development-sdk/
-/.scratch/factory-development-sdk-v2/
-# Output of earlier builds that prepared the Gondolin SDK profile.
-/.scratch/factory-development-gondolin-v1/
-
-# A preparation of the profile in progress, or one killed before it was published.
-/.scratch/factory-development-*.tmp-*/
+# A local development SDK profile of any version (a copy prepared for a Work), and a preparation of
+# the profile in progress or one killed before it was published (the same name with a .tmp- suffix).
+/.scratch/factory-development-*/
 
 # Built from assets/skill-pack-source and the trees of assets/skill-pack-versions.json (scripts/skill-pack/materialize.ts).
 /assets/skill-pack/
