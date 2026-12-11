@@ -107,7 +107,8 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
   that directory with your pull request (images png, jpg, gif, webp; videos mp4, webm). Produce evidence only when the repository's
   instructions or the Ticket ask for it (a screenshot or a short video of the change working): create the directory first
   (`mkdir -p <directory>`), leave the files there with plain names,
-  never commit them to the repository and never open a Question about where to publish them. Without that key, nothing
+  never commit them to the repository and never open a Question about where to publish them. If you leave images in that directory,
+  open each one with `read` and check that the screen shows what it should before you hand off. Without that key, nothing
   publishes evidence: follow the repository's instructions as before.
 - Commits use the fixed Factory identity set for your commands (`Software Factory Builder`).
   Never configure, copy or reuse a human's name or email for commits (no `git config user.*`, `--author` or `-c user.*`, from history or anywhere else).
