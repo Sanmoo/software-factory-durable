@@ -6,6 +6,7 @@
     "test/code-repository/pull-request-facts.test.ts",
     "test/code-repository/ref-facts.test.ts",
     "test/contracts/harness-choice.test.ts",
+    "test/contracts/skill-pack.test.ts",
     "test/control/github-quota-rules.test.ts",
     "test/control/admission-rules.test.ts",
     "test/control/base-merge-rules.test.ts",
