@@ -159,7 +159,7 @@ export interface CodeRepository {
   readPullRequestBody?(query: { repo: GitHubScope; number: number }): Promise<PullRequestBodyObservation>;
   /** Narrow delivery read (GETs under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts, and the
    * merge commit with where it came from (a merged pull request no longer sends it, so its issue's last `merged` event does).
-   * Distinct from the Q4B `readPullRequest` (checks/readiness facts, no merged_at); not a delivery decision. */
+   * Distinct from `readPullRequest` (checks/readiness facts, no merged_at); not a delivery decision. */
   readOwnMerge?(pr: PullRequestRef): Promise<OwnPullRequestObservation>;
   /** Ticket 17 (Q4B): delete ONE selected own branch under its own cleanup grant, revalidating ownership/concurrency first. */
   cleanupBranch?(selection: BranchCleanupSelection, effect: CleanupEffect): Promise<BranchCleanupResult>;
