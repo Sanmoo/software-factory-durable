@@ -254,35 +254,36 @@ async function gather(stdin: string | AsyncIterable<Buffer> | undefined): Promis
 }
 
 /**
- * The result of a call that arrives before its connection ends, and whether it did: the trailer of the guest program is what a call whose
- * output is still held by a background process reports as its end.
+ * The completion of a call that arrives before its connection ends, and whether it did: the trailer of the guest program is what a call
+ * whose output is still held by a background process reports as its end.
  */
-function callEnd() {
+function callCompletion() {
   let settle!: (result: GuestExecResult) => void;
   const result = new Promise<GuestExecResult>(resolve => {
     settle = resolve;
   });
-  let ended = false;
+  let done = false;
   return {
     result,
-    settle(value: GuestExecResult) {
-      ended = true;
+    complete(value: GuestExecResult) {
+      done = true;
       settle(value);
     },
-    ended: () => ended,
+    completed: () => done,
   };
 }
 
 /**
- * The connection of a call, held to the life of the call only until the call has its result: a process the call left in the background
- * keeps writing to the capture of a call that already returned, and closing the connection under it would end it.
+ * The lifetime of a call's connection, bound to the call only until the call has its result: a process the call left in the background keeps
+ * writing to the capture of a call that already returned, so the connection is detached from the call's abort signal then, and closing it
+ * stays the boot's decision.
  */
-function connectionLife(signal: AbortSignal) {
-  const life = new AbortController();
-  const end = () => life.abort();
-  signal.addEventListener('abort', end, { once: true });
-  if (signal.aborted) end();
-  return { signal: life.signal as AbortSignal, release: () => signal.removeEventListener('abort', end) };
+function connectionBinding(callSignal: AbortSignal) {
+  const own = new AbortController();
+  const abort = () => own.abort();
+  callSignal.addEventListener('abort', abort, { once: true });
+  if (callSignal.aborted) abort();
+  return { signal: own.signal as AbortSignal, detach: () => callSignal.removeEventListener('abort', abort) };
 }
 
 /**
@@ -317,7 +318,7 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
       const cut = new AbortController();
       // The call's own end, which the guest program reports inside the capture (its trailer) before the connection closes.
       const call = randomUUID();
-      const end = callEnd();
+      const completion = callCompletion();
       // The capture of the connection in flight. Bytes that only look like the beginning of the trailer are held back until the next read.
       let capture = callEndFilter(call);
       const releaseHeld = () => {
@@ -334,31 +335,31 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
         if (options.signal.aborted) return { status: 'lost' };
         if (gone?.aborted) return { status: 'dropped', outcome: 'environment-ended', started: false };
         const interrupt = () => cut.abort();
-        const life = connectionLife(options.signal);
-        const signal = AbortSignal.any([life.signal, cut.signal, ...(gone ? [gone] : [])]);
+        const connection = connectionBinding(options.signal);
+        const signal = AbortSignal.any([connection.signal, cut.signal, ...(gone ? [gone] : [])]);
         const run = () => {
           releaseHeld();
           capture = callEndFilter(call);
-          const connection = channel.exec(
+          const sent = channel.exec(
             { program: 'tool', script: toolScript(argv, options.cwd, call), environment: options.env ?? {}, ...(stdin.length > 0 ? { stdin } : {}) },
             {
               signal,
               onData: data => {
-                if (end.ended()) return;
+                if (completion.completed()) return;
                 const filtered = capture.push(data);
                 if (filtered.data.length > 0) {
                   pending.push(filtered.data);
                   wake?.();
                 }
                 if (filtered.exitCode === undefined) return;
-                life.release();
-                end.settle({ status: 'exited', exitCode: filtered.exitCode, stdout: '', stderr: '' });
+                connection.detach();
+                completion.complete({ status: 'exited', exitCode: filtered.exitCode, stdout: '', stderr: '' });
               },
             },
           );
           // The connection outlives the call when a background process holds the capture; its own result is then never awaited.
-          void connection.catch(() => {});
-          return Promise.race([connection, end.result]);
+          void sent.catch(() => {});
+          return Promise.race([sent, completion.result]);
         };
         interrupts?.add(interrupt);
         let first: GuestExecResult;
@@ -391,7 +392,7 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
       return {
         async terminate() {
           // A call that already has its result is not cut: its connection stays with the processes it left behind.
-          if (end.ended()) return false;
+          if (completion.completed()) return false;
           cause = 'timeout';
           cut.abort();
           await outcome;
