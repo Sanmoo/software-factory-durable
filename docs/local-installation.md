@@ -297,7 +297,8 @@ não hot reload: o controlador nunca aplica uma configuração em execução.
 Um papel no Pi com o `provider` e o `model` da release (`openai` / `gpt-6-luna`) lê a credencial OAuth da instalação,
 `credentials/chatgpt.json`, que o Operador cria no host, num terminal humano, com `<raiz>/factory login --root <raiz>`
 ([primeiro login humano](first-human-login.md)). O login não inicia nada: o `doctor` só confere que o arquivo existe e é
-privado (`factory-oauth`), sem ler nem testar a credencial, e a primeira Execução prova o acesso ao modelo.
+privado (`credential-file:factory-oauth`), sem ler nem testar a credencial, e a primeira Execução prova o acesso ao
+modelo.
 
 ## Claude Code no Builder, nos Revisores e no Triager
 

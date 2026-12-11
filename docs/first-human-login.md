@@ -15,7 +15,8 @@ Num checkout de desenvolvimento, o mesmo login é `node dist/src/entrypoints/cli
   não pode existir, **nem vazio**: um alvo existente recusa o login antes de qualquer atividade de rede, e nada é
   sobrescrito.
 - Use um terminal humano. O login exige um terminal: sem ele, nada é impresso e a saída é 2. Não é para sessão de
-  agente, transcrição, redirecionamento, chat nem CI. Não há flag de provedor, de arquivo de credencial nem saída JSON.
+  agente, transcrição, redirecionamento, chat nem CI. Este login não tem flag de provedor, de arquivo de credencial nem
+  saída JSON; `--harness claude-code` e `--provider opencode-go` são outros logins.
 
 ## 2. Autorizar num navegador do mesmo host
 
@@ -25,8 +26,9 @@ a instalação, completando a tela de consentimento do provedor.
 
 - O retorno é direto para `http://127.0.0.1:1455/auth/callback`, sem outra porta nem outro endereço de escuta. Se ele
   estiver ocupado ou bloqueado, o login falha fechado: não há troca para código colado à mão.
-- A URL, a senha, o código, o redirecionamento e os tokens nunca vão para o chat nem para o terminal. O programa não
-  abre navegador nem executa comando do sistema.
+- A URL aparece só no terminal; não a cole no chat nem numa transcrição. A senha, o código, o redirecionamento e os
+  tokens não passam pelo terminal, pela saída capturada, pelos Records nem por uma sessão. O programa não abre navegador
+  nem executa comando do sistema.
 - Ctrl-C ou SIGTERM cancelam o login, e um prazo de dez minutos o encerra sozinho. Cancelado, ele não deixa credencial.
 
 ## 3. O que fica gravado
@@ -41,10 +43,10 @@ a instalação, completando a tela de consentimento do provedor.
 
 ## O que o login não prova
 
-O check `factory-oauth` do [doctor](local-installation.md#o-que-doctor-prova-e-o-que-não-prova) só confere que o arquivo
-existe e é privado: ele não lê nem testa a credencial. Assinatura, cobrança, renovação, uma requisição real ao modelo,
-boot de guest, admissão no controlador e o primeiro Trabalho continuam provas separadas; o acesso ao modelo é provado
-pela primeira Execução.
+O check `credential-file:factory-oauth` do [doctor](local-installation.md#o-que-doctor-prova-e-o-que-não-prova) só
+confere que o arquivo existe e é privado: ele não lê nem testa a credencial. Assinatura, cobrança, renovação, uma
+requisição real ao modelo, boot de guest, admissão no controlador e o primeiro Trabalho continuam provas separadas; o
+acesso ao modelo é provado pela primeira Execução.
 
 ## Falha e retenção
 
