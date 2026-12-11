@@ -90,11 +90,32 @@ export const noticeCommitLimit = 30;
 /** Whether the commit a boot starts from is the last one the gate confirmed AND that commit is the Factory's own automatic checkpoint. */
 export const startsFromCheckpoint = (preserved: { commit: string; checkpoint?: true } | null | undefined, startCommit: string): boolean =>
   preserved?.checkpoint === true && preserved.commit === startCommit;
+/**
+ * The commits of the Builder a checkpoint published that no review round approved, when the boot starts from the commit that checkpoint
+ * published: a later confirmation of another commit leaves them behind with the history it confirmed.
+ */
+export const unreviewedAtStart = (preserved: { commit: string; unreviewed?: readonly string[] } | null | undefined, startCommit: string): readonly string[] =>
+  preserved?.commit === startCommit ? (preserved.unreviewed ?? []) : [];
 /** What the notice says when the starting commit is a checkpoint the Factory made: automatic, and the work in it possibly incomplete. */
 export const checkpointNotice =
   'CHECKPOINT: the starting commit is an AUTOMATIC checkpoint. The previous session ended while its environment was still alive and with work it had not committed, ' +
   'so the Factory committed and published that work itself (the commit message says so). The work in it is possibly incomplete: read what it changed and run what ' +
   'the Ticket asks before you continue, and never assume it is finished.';
+/**
+ * What the notice says when the checkpoint it starts from published commits of the Builder that no review round approved: the previous
+ * session ended with them unpublished, and the Factory published them instead of losing them.
+ */
+export function unreviewedNotice(commits: readonly string[]): string {
+  const shown = commits.slice(0, noticeCommitLimit).map(commit => line(commit, 40));
+  const cut = commits.length > shown.length;
+  return (
+    `CHECKPOINT: the Factory published ${commits.length === 1 ? '1 commit' : `${commits.length} commits`} of the Builder that NO review round approved ` +
+    `(oldest first): ${shown.join(', ')}${cut ? ', and more' : ''}. They existed only in the previous environment, which was about to end, so the Factory published ` +
+    'them instead of losing them: read what they changed before you continue, and never take them as work a review round approved.'
+  );
+}
+/** The line the notice gives to those commits, when a boot starts from the checkpoint that published them. */
+const unreviewedLines = (commits: readonly string[] | undefined): string[] => (commits?.length ? [unreviewedNotice(commits)] : []);
 
 /**
  * The fixed notice (V2-11, decision 3D): environment recreated, starting commit, what no longer exists (ignored files, packages, caches,
@@ -110,6 +131,8 @@ export function newBootNotice(input: {
   truncated: boolean;
   /** The starting commit is the Factory's own automatic checkpoint of work the previous session left uncommitted. */
   checkpoint?: boolean;
+  /** Commits of the Builder that same checkpoint published, which no review round approved (bounded, oldest first). */
+  unreviewed?: readonly string[];
   artifacts: RestoredArtifacts;
   /**
    * v2 ticket 13 (Operator decision 8): the Work branch no longer continues the confirmed commit. `rewritten`: its history changed and the
@@ -143,6 +166,7 @@ export function newBootNotice(input: {
       'Uncommitted or unpushed changes do not exist either.',
     ...commits,
     ...(input.checkpoint ? [checkpointNotice] : []),
+    ...unreviewedLines(input.unreviewed),
     restored.length
       ? `Restored into /artifacts (as collected before the previous boot stopped; returned as received): ${restored.join(', ')}.`
       : 'Nothing was restored into /artifacts/spec or /artifacts/instructions.',

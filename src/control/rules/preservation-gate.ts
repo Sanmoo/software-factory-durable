@@ -146,6 +146,11 @@ const headOf = (observation: PreservationObservation) => (observation.status ===
  */
 const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT'];
 /**
+ * The refusals the Factory's own checkpoint answers when no Builder session is left: the work nobody committed, and the commits of the
+ * Builder nobody published (published by the same push, which makes no commit of the Factory when there is nothing left uncommitted).
+ */
+const checkpointRefusals: readonly GateRefusalCode[] = [...uncommittedRefusals, 'HEAD_NOT_PUBLISHED'];
+/**
  * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
  * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.
  */
@@ -252,6 +257,8 @@ export type GateEffects<Grant> = {
     lease: GateLease | null;
     discarded: string[];
     checkpoint?: boolean;
+    /** An acceptance of what the checkpoint published: the commits of the Builder no review round approved (bounded, oldest first). */
+    unreviewed?: readonly string[];
   }): Promise<unknown>;
   recordCorrection(correction: { invocationId: string; status?: GateCorrected['status']; code?: string | null }): Promise<unknown>;
   /** The Builder's grant in force, null once withdrawn. */
@@ -415,9 +422,11 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     return effects.checkpoint({ lease, published: checkpointPublished(observation, origin), grant });
   }
   /**
-   * The work nobody committed, saved by the Factory itself and checked again: an acceptance of the commit it published is recorded as the
-   * checkpoint it is. What it cannot save stays refused, with why; so does what a published checkpoint left out (a stash entry that did
-   * not apply on top of it), while the checkpoint stays the Work's preservation.
+   * The work nobody committed (and the commits of the Builder nobody published), saved by the Factory itself and checked again: an
+   * acceptance of the commit it published is recorded as the checkpoint it is when the Factory made that commit, and always with the
+   * commits of the Builder the same push published, which no review round approved. What it cannot save stays refused, with why; so does
+   * what a published checkpoint left out (a stash entry that did not apply on top of it), while the checkpoint stays the Work's
+   * preservation.
    */
   async function checkpointed(occasion: PreservationOccasion, observation: Observed, refusal: GateRefusal) {
     const outcome = await checkpoint(observation);
@@ -426,15 +435,25 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     if (outcome.status !== 'pushed') return { refusal: checkpointRefusal(refusal, outcome), saved: null };
     const { decision } = await check();
     const confirmed = accepted(decision) && decision.commit === outcome.commit;
-    await effects.recordCheck({ occasion, decision, lease: null, discarded: [], checkpoint: confirmed }).catch(() => {});
+    await effects
+      .recordCheck({
+        occasion,
+        decision,
+        lease: null,
+        discarded: [],
+        checkpoint: confirmed && outcome.automatic === true,
+        ...(confirmed && outcome.commits?.length ? { unreviewed: outcome.commits } : {}),
+      })
+      .catch(() => {});
     observedOnce(decision);
     if (!accepted(decision)) return { refusal: { code: decision.code, detail: decision.detail }, saved: null };
     return { refusal: outcome.unkept ? checkpointUnkept(outcome.unkept) : null, saved: outcome.commit };
   }
   /**
    * The gate checked once, when no Builder session is left to be asked to correct a refusal: Control ends the boot itself (`boot-end`), or
-   * the Builder of a substitute session is what failed (`substitute-end`). Work nobody committed is saved by the Factory's checkpoint and
-   * checked again. A clean workspace at `cloned`, the very commit the boot cloned, holds nothing the Builder made: nothing to confirm and
+   * the Builder of a substitute session is what failed (`substitute-end`). Work nobody committed, and the commits of the Builder nobody
+   * published, are saved by the Factory's checkpoint and checked again: the refusal stays recorded and the checkpoint is the act that
+   * resolves it. A clean workspace at `cloned`, the very commit the boot cloned, holds nothing the Builder made: nothing to confirm and
    * nothing to lose.
    */
   async function checkOnce(occasion: PreservationOccasion, cloned?: string): Promise<CheckOutcome> {
@@ -447,9 +466,9 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     if (occasion === 'boot-end') await recording.catch(() => {});
     else if ((await recording) === 'stale') return { outcome: 'stale' };
     observedOnce(decision);
-    if (!uncommitted) return { outcome: 'checked', refusal, saved: null };
-    // Only an observed workspace is refused for uncommitted work.
-    return { outcome: 'checked', ...(await checkpointed(occasion, observation as Observed, refusal!)) };
+    if (!refusal || !checkpointRefusals.includes(refusal.code)) return { outcome: 'checked', refusal, saved: null };
+    // Only an observed workspace is refused for work nobody committed or published.
+    return { outcome: 'checked', ...(await checkpointed(occasion, observation as Observed, refusal)) };
   }
   return { gate, checkOnce };
 }

@@ -202,6 +202,26 @@ export function executionDoubles(
     receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
+  /** The commits of HEAD that origin does not have, oldest first: walking back to `published`, or to a tip of another branch (what `--not --remotes` knows). */
+  function notOnOrigin(head: string | null, published: string | null): string[] {
+    const known = new Set(Object.values(remote.refs ?? {}).filter(sha => sha && sha !== 'unknown'));
+    const out: string[] = [];
+    let node = head ?? undefined;
+    while (node && node !== published && !(published === null && known.has(node)) && out.length < 32) {
+      out.unshift(node);
+      node = remote.graph?.[node]?.[0];
+    }
+    return out;
+  }
+  /** Whether `ancestor` is `head` or a parent of it, as the graph the test scripts says (an unknown parent ends the walk). */
+  function contains(head: string, ancestor: string): boolean {
+    let node: string | undefined = head;
+    while (node) {
+      if (node === ancestor) return true;
+      node = remote.graph?.[node]?.[0];
+    }
+    return false;
+  }
   async function preservationGate(input: { branch: string }): Promise<PreservationObservation> {
     calls.push({ kind: 'gate', detail: input });
     if (!guest.head) return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
@@ -215,13 +235,31 @@ export function executionDoubles(
       remote: guest.remoteDown || tip === 'unknown' ? { state: 'unavailable' } : tip ? { state: 'present', sha: tip } : { state: 'absent' },
     };
   }
-  async function checkpoint(input: { branch: string }): Promise<CheckpointOutcome> {
+  /**
+   * The guest's fixed checkpoint program, as the real one answers: nothing left uncommitted is published as HEAD is, with no commit of the
+   * Factory, and the answer names the commits of the Builder the push publishes (the commits of HEAD the Work branch does not have).
+   */
+  async function checkpoint(input: { branch: string; lease?: string | null; published?: string | null }): Promise<CheckpointOutcome> {
     calls.push({ kind: 'checkpoint', detail: input });
     if (!guest.head) return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_UNAVAILABLE' };
     if (guest.checkpointAnswer) return guest.checkpointAnswer;
-    Object.assign(guest, { head: checkpointCommit, modified: 0, untracked: 0, stashes: 0 });
-    (remote.refs ??= {})[input.branch] = checkpointCommit;
-    return { status: 'pushed', commit: checkpointCommit, ...(guest.checkpointUnkept ? { unkept: guest.checkpointUnkept } : {}) };
+    // A push that would replace a tip HEAD does not contain is refused by the branch, as the real one is (the Factory leases no human tip).
+    const tip = remote.refs?.[input.branch];
+    if (!input.lease && tip && tip !== 'unknown' && !contains(guest.head, tip)) {
+      return { status: 'refused', code: 'PUSH_REJECTED', detail: 'the Work branch did not take the checkpoint' };
+    }
+    const automatic = guest.modified > 0 || guest.untracked > 0 || guest.stashes > 0;
+    const commits = notOnOrigin(guest.head, input.published ?? null);
+    const head = automatic ? checkpointCommit : guest.head;
+    Object.assign(guest, { head, modified: 0, untracked: 0, stashes: 0 });
+    (remote.refs ??= {})[input.branch] = head;
+    return {
+      status: 'pushed',
+      commit: head,
+      ...(automatic ? { automatic: true as const } : {}),
+      ...(commits.length ? { commits } : {}),
+      ...(guest.checkpointUnkept ? { unkept: guest.checkpointUnkept } : {}),
+    };
   }
   const ports: AdapterExecutionPorts = {
     ...(options.clock ? { clock: options.clock } : {}),

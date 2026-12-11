@@ -457,11 +457,12 @@ export type SandboxPort = {
   /**
    * The Factory's own checkpoint of an environment that is still alive: a fixed program run IN the guest of `boot` that commits what the
    * Builder left uncommitted (tracked changes, untracked files Git does not ignore, stash entries) under the Factory's identity and
-   * pushes that commit to the Work branch, leased on `lease` as the correction push is (null: without force). `credential` is the
-   * Builder's grant in force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A
-   * secret in the content, or in the commits of HEAD that `published` (a commit known on origin; null: none) does not contain, refuses
-   * the checkpoint before anything is committed; a stash entry that does not apply on top of it is left out of it and named in the
-   * outcome (`unkept`).
+   * pushes that commit to the Work branch, leased on `lease` as the correction push is (null: without force). With nothing left
+   * uncommitted it pushes HEAD as it is, with no commit of the Factory, and the outcome names the commits of the Builder that push
+   * published (`commits`) and whether the published commit is the Factory's own (`automatic`). `credential` is the Builder's grant in
+   * force; the adapter delivers it to that one command through the process environment and keeps it nowhere. A secret in the content, or
+   * in the commits of HEAD that `published` (a commit known on origin; null: none) does not contain, refuses the checkpoint before
+   * anything is committed; a stash entry that does not apply on top of it is left out of it and named in the outcome (`unkept`).
    */
   checkpoint(input: {
     environment: EnvironmentRef;
@@ -890,11 +891,19 @@ export type ExecutionView = {
       /** The Builder activation (own invocation, same boot) the refusal was returned to, and how it ended. */
       correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
       /**
-       * Where no Builder session was left to be asked, the Factory's own checkpoint of the uncommitted workspace this refusal found: the
-       * commit it published (with the `detail` of what it left out, if anything), or why it did not (`code`, and the `detail` a refusal
-       * gives, which never carries the secret).
+       * Where no Builder session was left to be asked, the Factory's own checkpoint of what this refusal found: the commit it published
+       * (with the `detail` of what it left out, if anything; `automatic` when the Factory made it; `commits`, the Builder's commits the same
+       * push published that no review round approved), or why it did not (`code`, and the `detail` a refusal gives, which never carries the
+       * secret).
        */
-      checkpoint?: { status: 'pushed' | 'refused' | 'unavailable'; commit?: string; code?: string; detail?: string };
+      checkpoint?: {
+        status: 'pushed' | 'refused' | 'unavailable';
+        commit?: string;
+        automatic?: true;
+        commits?: string[];
+        code?: string;
+        detail?: string;
+      };
     }[];
   };
   /**
@@ -956,6 +965,11 @@ export type PreservationView = {
   heads: string[];
   /** The confirmed commit is the Factory's own automatic checkpoint of work the Builder left uncommitted: possibly incomplete. */
   checkpoint?: true;
+  /**
+   * A checkpoint published these commits of the Builder (bounded, oldest first): no review round approved them, and the next boot that
+   * starts from `commit` is told so.
+   */
+  unreviewed?: string[];
 };
 /** `cause`: the GitHub failure behind a read that did not conclude; `waitSeconds`: the window GitHub gave when its rate limit refused it. */
 export type OriginObservation = BranchObservation | { state: 'unknown'; code: string; cause?: string; waitSeconds?: number };

@@ -371,6 +371,42 @@ test('a substitute session interrupted with its environment alive and files left
   assert.equal((await h.recoveries())?.consumed, 2);
 });
 
+test('a substitute session interrupted with its environment alive and its own commits unpublished has them published by the checkpoint: the loss that made it a substitute stays the only one, and the next session is told no review round approved them', async t => {
+  const h = await harness(t, () => [
+    { kind: 'hang', head: lost },
+    // The substitute commits its work and its worker is interrupted before it publishes anything.
+    { kind: 'implement', head: done, failure: 'WORKER_INTERRUPTED' },
+    { kind: 'hang', head: done },
+  ]);
+  const first = await lose(h);
+  await h.settle(
+    'substitute ended',
+    value => value?.execution?.executionId !== first.executionId && value?.execution?.end?.code === 'WORKER_INTERRUPTED' && !value.execution.slot.held,
+  );
+  const work = (await h.work())!;
+  const substitute = h.executions(work).find(item => item.executionId !== first.executionId)!;
+  assert.equal(substitute.preservationGate?.occasion, 'substitute-end');
+  // The refusal of the gate stays recorded and the checkpoint is the act that resolves it: the push published the commits of the Builder.
+  assert.deepEqual(
+    substitute.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status ?? null, item.commit ?? null]),
+    [
+      ['refused', 'HEAD_NOT_PUBLISHED', 'pushed', null],
+      ['accepted', null, null, done],
+    ],
+  );
+  assert.deepEqual(
+    [work.losses!.length, work.preservation?.commit, work.preservation?.checkpoint ?? null, work.preservation?.unreviewed, h.remote.refs![work.branch!]],
+    [1, done, null, [done], done],
+  );
+  // The next session starts from the commit the checkpoint published, told that no review round approved it.
+  await h.settle('next session started', value => value?.execution?.executionId !== substitute.executionId && value?.execution?.state === 'started');
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.match(prompt, /CHECKPOINT: the Factory published 1 commit of the Builder that NO review round approved/);
+  assert.ok(prompt.includes(done), prompt);
+  assert.equal(prompt.includes('CHECKPOINT: the starting commit is an AUTOMATIC checkpoint'), false, prompt);
+  assert.equal((await h.recoveries())?.consumed, 2);
+});
+
 test('a substitute session whose tool channel could not be re-established has its workspace saved by a checkpoint too, and the loss of that channel is the second one of the Work', async t => {
   const h = await harness(
     t,

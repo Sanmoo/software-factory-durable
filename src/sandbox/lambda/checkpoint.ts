@@ -8,6 +8,9 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
  * ignore under the Factory's own identity, applies the stash entries on top of that commit, and pushes the result to the Work branch;
  * the agent chooses neither the program nor its parameters.
  *
+ * A workspace with nothing left uncommitted is published as it is, with no commit of the Factory. The answer names the commits of HEAD the
+ * push published that origin did not have (the Builder's), so that the next boot never takes them as approved by a review round.
+ *
  * What the repository configures (hooks, signing, a filesystem monitor) never runs here. The content is scanned BEFORE anything is
  * committed: a secret in the lines the checkpoint would add refuses it, naming the files and never the secret, and nothing leaves the
  * guest. A stash entry that does not apply on top of the checkpoint is left out of it, never versioned half applied (no conflict marker is
@@ -22,6 +25,8 @@ const commitPattern = /^[0-9a-f]{40}$/;
 /** The push must end inside the bound the host puts on the whole program. */
 const pushSeconds = 60;
 export const checkpointSeconds = 180;
+/** How many commits of the Builder the answer names: the oldest ones the push publishes; the rest stay in the history it points at. */
+export const checkpointCommitLimit = 32;
 /** The longest detail a refusal gives: what it names (the files that hold a secret) is cut to it, so that no refusal is too long to be read as the refusal it is. */
 const detailLimit = 300;
 
@@ -84,9 +89,10 @@ const scan = [
   '  [ "$found" -eq 0 ]',
   '}',
   // A published commit the guest does not have (origin moved and the guest never fetched) is no bound: the remotes it knows are.
+  'not_on_origin() { { [ -n "$published" ] && g rev-list --reverse HEAD "^$published" 2> /dev/null; } || g rev-list --reverse HEAD --not --remotes 2> /dev/null || true; }',
   'scan_history() {',
   '  found=0; names=',
-  '  commits=$( { [ -n "$published" ] && g rev-list HEAD "^$published" 2> /dev/null; } || g rev-list HEAD --not --remotes 2> /dev/null) || commits=',
+  '  commits=$(not_on_origin)',
   '  for commit in $commits; do',
   '    parent=$(g rev-parse -q --verify "$commit^1") || parent=$(g hash-object -t tree /dev/null)',
   '    while IFS= read -r -d "" file; do',
@@ -126,6 +132,7 @@ export function checkpointProgram({
       `secrets=${quote(secretPattern)}`,
       `published=${published === null ? "''" : quote(published)}`,
       `subject=${quote(checkpointCommitSubject)}`,
+      `limit=${checkpointCommitLimit}`,
       `body=${quote(body)}`,
       'g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }',
       `refuse() { printf 'CHECKPOINT refused %s %.${detailLimit}s\\n' "$1" "$2"; exit 0; }`,
@@ -141,6 +148,9 @@ export function checkpointProgram({
       '}',
       // Before anything is staged: a secret in what origin does not have yet refuses the checkpoint, and the workspace stays as it was.
       'scan_history || refuse SECRET_FOUND "$found file(s) with a possible secret in commits not on origin:$names"',
+      // The commits of the Builder this push publishes: HEAD as the Builder left it, oldest first and bounded, before any commit of the Factory.
+      'builder=$(not_on_origin | head -n "$limit" | tr "\\n" " " || true)',
+      'builder=${builder% }',
       'g add -A -- . || { g reset -q; refuse COMMIT_FAILED "the workspace could not be staged"; }',
       'scan || { g reset -q; refuse SECRET_FOUND "$found file(s) with a possible secret:$names"; }',
       'commit_staged || { g reset -q; refuse COMMIT_FAILED "the checkpoint could not be committed"; }',
@@ -167,15 +177,38 @@ export function checkpointProgram({
       `timeout ${pushSeconds} git -c credential.helper= -c "credential.helper=$helper" -c core.hooksPath=/dev/null push --quiet ${leased}-- ${quote(remote)} "HEAD:${ref}" > /dev/null 2>&1 || refuse PUSH_REJECTED "the Work branch did not take the checkpoint"`,
       // What did not apply goes only once the checkpoint is on the Work branch, so that the workspace ends without stash.
       '[ "$skipped" -eq 0 ] || g stash clear',
-      `if [ "$skipped" -eq 0 ]; then printf "CHECKPOINT pushed %s\\n" "$head"; else printf "CHECKPOINT pushed %s unkept %.${detailLimit}s\\n" "$head" "$what and $was left out of it"; fi`,
+      // One answer line: the commit on the Work branch, whether the Factory made it, the commits of the Builder it published and what it left out.
+      '[ "$made" = 0 ] || automatic=automatic',
+      'answer="CHECKPOINT pushed $head${automatic:+ $automatic}${builder:+ commits $builder}"',
+      '[ "$skipped" -eq 0 ] || answer="$answer unkept $(printf %.300s "$what and $was left out of it")"',
+      'printf "%s\\n" "$answer"',
     ].join('\n'),
   };
 }
 
 const answer = new RegExp(
-  `^CHECKPOINT (?:pushed ([0-9a-f]{40,64})(?: unkept ([^\\n]{1,${detailLimit}}))?|refused ([A-Z_]{1,40}) ([^\\n]{0,${detailLimit}}))$`,
+  `^CHECKPOINT (?:pushed ([0-9a-f]{40,64})( automatic)?(?: commits ([0-9a-f ,]{40,${checkpointCommitLimit * 65}}))?` +
+    `(?: unkept ([^\\n]{1,${detailLimit}}))?|refused ([A-Z_]{1,40}) ([^\\n]{0,${detailLimit}}))$`,
   'm',
 );
+/**
+ * The one answer line as the outcome it says: the commit the push published (whether the Factory made it, and the commits of the Builder
+ * the same push published), or the refusal with its own code.
+ */
+function answered(match: RegExpExecArray): CheckpointOutcome {
+  if (!match[1]) {
+    const code = checkpointRefusalCodes.find(item => item === match[5]);
+    return code ? { status: 'refused', code, detail: match[6]!.trim() } : { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
+  }
+  const commits = match[3]?.trim().split(' ').filter(Boolean) ?? [];
+  return {
+    status: 'pushed',
+    commit: match[1],
+    ...(match[2] ? { automatic: true as const } : {}),
+    ...(commits.length ? { commits } : {}),
+    ...(match[4] ? { unkept: match[4].trim() } : {}),
+  };
+}
 /** What the program did in the boot behind `channel`. Anything but its one answer line is no answer (never a guessed one). */
 export async function runLambdaCheckpoint(channel: LambdaChannel, request: CheckpointRequest): Promise<CheckpointOutcome> {
   const program = checkpointProgram(request);
@@ -183,8 +216,5 @@ export async function runLambdaCheckpoint(channel: LambdaChannel, request: Check
   const result = await channel.exec(program, { signal: AbortSignal.timeout(checkpointSeconds * 1000) });
   if (result.status !== 'exited') return { status: 'unavailable', code: 'CHECKPOINT_CHANNEL_FAILED' };
   const match = result.exitCode === 0 ? answer.exec(result.stdout) : null;
-  if (!match) return { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
-  if (match[1]) return { status: 'pushed', commit: match[1], ...(match[2] ? { unkept: match[2].trim() } : {}) };
-  const code = checkpointRefusalCodes.find(item => item === match[3]);
-  return code ? { status: 'refused', code, detail: match[4]!.trim() } : { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' };
+  return !match ? { status: 'unavailable', code: 'CHECKPOINT_NOT_ANSWERED' } : answered(match);
 }

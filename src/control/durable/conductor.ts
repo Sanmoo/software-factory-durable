@@ -69,6 +69,7 @@ import {
   originContinuity,
   recreatedContext,
   startsFromCheckpoint,
+  unreviewedAtStart,
   type OriginContinuity,
 } from '../rules/boot-notice.js';
 import { guestCheckoutPath } from '../rules/continuation.js';
@@ -545,6 +546,7 @@ function bootNoticeOf(state: ExecutionState, { work, execution }: PhasePorts): B
         commits,
         truncated,
         checkpoint: startsFromCheckpoint(work.preservation, clone.commit),
+        unreviewed: unreviewedAtStart(work.preservation, clone.commit),
         artifacts: { restored, lost },
         ...noticedOrigin(continuity, execution.request.base),
       }),

@@ -65,7 +65,8 @@ test('a workspace with changed, new and ignored files is committed as the Factor
   await mkdir(join(g.checkout, 'ignored'));
   await writeFile(join(g.checkout, 'ignored', 'cache.bin'), 'rebuildable\n');
   await writeFile(join(g.checkout, 'build.log'), 'noise\n');
-  assert.deepEqual(await g.checkpoint(), { status: 'pushed', commit: g.head() });
+  // The answer says the commit is the Factory's own: the workspace held work nobody had committed.
+  assert.deepEqual(await g.checkpoint(), { status: 'pushed', commit: g.head(), automatic: true });
   assert.deepEqual([g.tip(), g.git(g.checkout, 'rev-parse', 'HEAD~1'), g.status()], [g.head(), published, '']);
   assert.deepEqual(g.files('HEAD'), ['a.txt', 'new file.txt']);
   const factory = `${factoryCommitIdentity.name} <${factoryCommitIdentity.email}>`;
@@ -92,6 +93,7 @@ test('a stash entry that does not apply on top of the checkpoint is left out of 
   assert.deepEqual(await g.checkpoint(), {
     status: 'pushed',
     commit: g.head(),
+    automatic: true,
     unkept: 'stash entry 0 does not apply on top of the checkpoint and was left out of it',
   });
   assert.deepEqual(
@@ -112,6 +114,7 @@ test('of several stash entries only those that do not apply are left out: the ot
   assert.deepEqual(await g.checkpoint(), {
     status: 'pushed',
     commit: g.head(),
+    automatic: true,
     unkept: 'stash entry 1 does not apply on top of the checkpoint and was left out of it',
   });
   assert.deepEqual(g.files('HEAD'), ['a.txt', 'newer.txt', 'older.txt']);
@@ -131,6 +134,7 @@ test('several entries that do not apply are named together, in the order the pro
   assert.deepEqual(await g.checkpoint(), {
     status: 'pushed',
     commit: g.head(),
+    automatic: true,
     unkept: 'stash entries 1, 0 do not apply on top of the checkpoint and were left out of it',
   });
   assert.equal(g.git(g.checkout, 'stash', 'list'), '');
@@ -268,7 +272,18 @@ test('without an origin tip the Factory could read, the commits the guest does n
   assert.equal(g.tip(), published);
 });
 
-test('what origin already has is not scanned again: a published commit never refuses a checkpoint, and clean local commits are published with it', async t => {
+test('an origin tip the guest does not have (origin moved and nothing was fetched) is no bound: the commits the guest knows on no remote are the ones scanned', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
+  g.git(g.checkout, 'add', 'config.txt');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'local only');
+  const outcome = await g.checkpoint({ published: '9'.repeat(40) });
+  assert.deepEqual(outcome, { status: 'refused', code: 'SECRET_FOUND', detail: '1 file(s) with a possible secret in commits not on origin: config.txt' });
+  assert.equal(g.tip(), published);
+});
+
+test('what origin already has is not scanned again: a published commit never refuses a checkpoint, and the local commit is published with it, named as one no review round approved', async t => {
   const g = await guest(t);
   await writeFile(join(g.checkout, 'config.txt'), `token=${tokenLike}\n`);
   g.git(g.checkout, 'add', 'config.txt');
@@ -278,10 +293,48 @@ test('what origin already has is not scanned again: a published commit never ref
   await writeFile(join(g.checkout, 'b.txt'), 'local\n');
   g.git(g.checkout, 'add', 'b.txt');
   g.git(g.checkout, 'commit', '--quiet', '-m', 'local only');
+  const local = g.head();
   await writeFile(join(g.checkout, 'a.txt'), 'two\n');
-  const outcome = await g.checkpoint({ lease: published, published });
-  assert.equal(outcome.status, 'pushed');
+  assert.deepEqual(await g.checkpoint({ lease: published, published }), { status: 'pushed', commit: g.head(), automatic: true, commits: [local] });
   assert.equal(g.tip(), g.head());
+});
+
+test('a workspace with nothing left uncommitted is published as it is, with no commit of the Factory, and the answer names the commits of the Builder it publishes, oldest first', async t => {
+  const g = await guest(t);
+  const published = g.tip();
+  for (const name of ['b.txt', 'c.txt']) {
+    await writeFile(join(g.checkout, name), `${name}\n`);
+    g.git(g.checkout, 'add', '.');
+    g.git(g.checkout, 'commit', '--quiet', '-m', `the Builder work ${name}`);
+  }
+  const commits = [g.git(g.checkout, 'rev-parse', 'HEAD~1'), g.head()];
+  const head = g.head();
+  assert.deepEqual(await g.checkpoint({ lease: published }), { status: 'pushed', commit: head, commits });
+  // HEAD is what the Builder left, it is the Work branch tip now, and the workspace stays clean: nothing was committed here.
+  assert.deepEqual([g.head(), g.tip(), g.status()], [head, head, '']);
+  assert.equal(g.git(g.checkout, 'rev-list', '--count', `${published}..HEAD`), '2');
+  assert.equal(
+    g
+      .git(g.checkout, 'log', '-2', '--format=%an')
+      .split('\n')
+      .every(name => name === 'b'),
+    true,
+    'no commit of the Factory is among them',
+  );
+});
+
+test('a dirty workspace on top of the commits of the Builder publishes both, and the answer names only the commits that were already committed', async t => {
+  const g = await guest(t);
+  await writeFile(join(g.checkout, 'b.txt'), 'b\n');
+  g.git(g.checkout, 'add', '.');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'the Builder work');
+  const builder = [g.head()];
+  await writeFile(join(g.checkout, 'c.txt'), 'c\n');
+  const outcome = await g.checkpoint();
+  assert.deepEqual(outcome, { status: 'pushed', commit: g.head(), automatic: true, commits: builder });
+  // The Factory's commit holds only what was left uncommitted; the Builder's own commit is under it.
+  assert.deepEqual([g.files('HEAD'), g.files('HEAD~1')], [['c.txt'], ['b.txt']]);
+  assert.equal(g.git(g.checkout, 'log', '-1', '--format=%s'), checkpointCommitSubject, 'the commit of the Factory is on top of the one of the Builder');
 });
 
 test('the push is leased on the origin tip the Factory read: a tip that moved away refuses the checkpoint and stays as it is', async t => {

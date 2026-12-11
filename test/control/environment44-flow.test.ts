@@ -390,6 +390,8 @@ test('a Recovery after a declaration change continues the base the Work started 
     { commit: admitted, sha256: oldSha256 },
     { commit: admitted, sha256: oldSha256 },
   ]);
-  assert.deepEqual(h.started(), [admitted, admitted], 'never the declaration of one base with the checkout of another');
+  // The commit the failed Builder left unpublished was published by the Factory's checkpoint: the recovery starts from it, with the
+  // declaration of the base the Work started from (never the declaration of one base with the checkout of another).
+  assert.deepEqual(h.started(), [admitted, wip]);
   assert.deepEqual(await h.changes(), []);
 });

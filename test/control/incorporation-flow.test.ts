@@ -333,7 +333,7 @@ test('reconciliations exhaust the correction budget: the Work stops on the exist
   for (const commit of [human, second]) assert.ok(reachable(remote, commit, remote.refs![branchName.name]!));
 });
 
-test('a reconciliation interrupted by a provider failure is recovered as the same reconciliation and publishes with a lease on the tip holding the human commit', async t => {
+test('a reconciliation interrupted by a provider failure has its commits published by the checkpoint and is recovered as the same reconciliation, publishing with a lease on that saved tip, which holds the human commit', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: factory },
@@ -366,7 +366,7 @@ test('a reconciliation interrupted by a provider failure is recovered as the sam
     'the recovery keeps the preservation check',
   );
   assert.ok(runs[1]!.prompt.startsWith('Factory reconciliation continues'), runs[1]!.prompt.slice(0, 200));
-  assert.ok(runs[1]!.prompt.includes(`rev-parse FETCH_HEAD must print exactly ${updated}`) && runs[1]!.prompt.includes(`${human} must remain an ancestor`));
+  assert.ok(runs[1]!.prompt.includes(`rev-parse FETCH_HEAD must print exactly ${reconciled}`) && runs[1]!.prompt.includes(`${human} must remain an ancestor`));
   const [interrupted, recovery] = executionsOf(work).filter(item => item.request.reconciliation);
   assert.deepEqual(recovery!.request.reconciliation, interrupted!.request.reconciliation, 'the same reconciliation');
   assert.deepEqual(
@@ -374,11 +374,14 @@ test('a reconciliation interrupted by a provider failure is recovered as the sam
     [interrupted!.executionId, null, [], 'recoveries'],
   );
   const publish = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  // The interrupted reconciliation's commits were on the branch already (the checkpoint published them): the publication leases that tip, and
+  // it holds the human commit.
   assert.deepEqual(
     publish.pushPolicy,
-    { branch, head: reconciled, expected: updated, remote: 'https://github.com/acme/project.git', visualEvidenceWork: (await h.work()).work_id },
+    { branch, head: reconciled, expected: reconciled, remote: 'https://github.com/acme/project.git', visualEvidenceWork: (await h.work()).work_id },
     'lease on exactly the tip holding the human commit',
   );
+  assert.ok(reachable(remote, human, reconciled));
   assert.equal(remote.refs![branch], reconciled);
   assert.ok(reachable(remote, human, reconciled));
   assert.deepEqual([work.publication!.reconciliation!.state, lastDivergence(work).state, work.publication!.divergences!.length], ['consumed', 'resolved', 1]);
