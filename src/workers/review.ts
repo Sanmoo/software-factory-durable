@@ -217,6 +217,15 @@ export function observedRead(read: ToolDefinition, observer: ReturnType<typeof c
   };
 }
 
+/**
+ * The conclusion the Host checks leave: an opinion that judged the proposal complete becomes incomplete, and the reasons are what the opinion
+ * records as its downgrade.
+ */
+function downgrade(input: { reasons: readonly string[]; conclusion: ReviewOpinion['conclusion'] }) {
+  if (!input.reasons.length || input.conclusion === 'incomplete') return { conclusion: input.conclusion, downgraded: [] as string[] };
+  return { conclusion: 'incomplete' as const, downgraded: [...input.reasons] };
+}
+
 /** Why an opinion that judged the proposal complete is incomplete anyway: the real limitations it declared and the Host's own checks. */
 function downgrades(input: { declared: boolean; host: ReturnType<ReturnType<typeof createReadObserver>['summary']>; missing: boolean }) {
   return [
@@ -225,6 +234,14 @@ function downgrades(input: { declared: boolean; host: ReturnType<ReturnType<type
     ...(input.host.requiredNotFullyRead.length ? ['REQUIRED_INPUT_NOT_FULLY_READ'] : []),
     ...(input.missing ? ['CONTEXT_INSUFFICIENT'] : []),
   ];
+}
+
+/**
+ * The verdict's observation list over the opinion's own limit, which it passes once its OTHER limitations join it: the record would refuse such
+ * an opinion, so the verdict is refused here, naming the field and the size for the next attempt.
+ */
+function notesOverLimit(notes: readonly ReviewNote[]) {
+  return notes.length > limits.notes.max ? { overLimit: [{ path: 'notes', limit: limits.notes.max, size: notes.length, unit: 'items' as const }] } : {};
 }
 
 /**
@@ -315,11 +332,12 @@ export function composeOpinion(input: {
   let conclusion: ReviewOpinion['conclusion'] = verdict.data.conclusion;
   if (conclusion === 'clean' && verdict.data.findings.length) conclusion = 'findings';
   const { limitations, notes } = observations(verdict.data.limitations, verdict.data.notes ?? []);
+  const over = notesOverLimit(notes);
+  if (over.overLimit) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...over };
   const reasons = downgrades({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
-  if (reasons.length && conclusion !== 'incomplete') {
-    hostChecks.downgraded = reasons;
-    conclusion = 'incomplete';
-  }
+  const downgraded = downgrade({ reasons, conclusion });
+  hostChecks.downgraded = downgraded.downgraded;
+  conclusion = downgraded.conclusion;
   const opinion = {
     ...base,
     conclusion,
