@@ -89,9 +89,9 @@ export const productionProfile = Object.freeze({
       }),
     }),
     // Ticket 57: automatic retries of one reviewer role per review round, the reviewers' OWN limit (never the Work's recoveries); the next
-    // failure stops the Execution REVIEWER_RETRY_LIMIT for the operator (ticket 51). A resubmission request is not a retry: it keeps the
-    // attempt's session and charges only its budget, and it is bounded by its own constant.
+    // failure stops the Execution REVIEWER_RETRY_LIMIT for the operator (ticket 51). No retry happens inside a session (below).
     reviewerRetriesPerRound,
+    // A resubmission request is not a retry: it keeps the attempt's session, charges only its budget, and has this limit of its own.
     reviewerResubmissionsPerAttempt,
     providerRetries: 0,
     sdkRetries: 0,
