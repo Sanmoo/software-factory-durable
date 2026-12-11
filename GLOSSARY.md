@@ -136,10 +136,6 @@ _Avoid_: pedido de correção (a correção é a do Preservation gate)
 **Finding** (Achado):
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
 
-**Opinion** (Opinião):
-Conclusão que um Revisor registra numa rodada de review, com sua cobertura, seus Achados, suas Limitações e suas Observações.
-_Avoid_: parecer do Revisor
-
 **Limitation** (Limitação):
 O que impediu um Revisor de julgar a Proposta por inteiro, como uma fonte ilegível, uma leitura truncada ou contexto insuficiente. Torna a Opinião incompleta.
 
