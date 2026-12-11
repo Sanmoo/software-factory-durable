@@ -44,6 +44,7 @@ const facts = (overrides: Partial<OwnPullRequestFacts> = {}): OwnPullRequestFact
   merged: true,
   mergedAt: '2026-11-14T12:00:00Z',
   mergeCommitSha: 'b'.repeat(40),
+  mergeCommitOrigin: { from: 'pull-request' },
   headRef: own.headRef,
   headSha: 'a'.repeat(40),
   headRepositoryId: 3,
@@ -116,6 +117,7 @@ test('delivery requires a confirmed merge of the SAME own pull request; closure,
   assert.deepEqual(merged.outcome === 'merged' && merged.merge, {
     mergedAt: '2026-11-14T12:00:00Z',
     mergeCommitSha: 'b'.repeat(40),
+    mergeCommitOrigin: { from: 'pull-request' },
     headSha: 'a'.repeat(40),
     pullRequestId: 9042,
     number: 42,
@@ -136,6 +138,12 @@ test('delivery requires a confirmed merge of the SAME own pull request; closure,
     decideMerge(own, expect, facts({ mergeCommitSha: null })).outcome,
     'merged',
     'merged_at on the closed own PR is the merge evidence; the merge commit is recorded when reported',
+  );
+  const unread = decideMerge(own, expect, facts({ mergeCommitSha: null, mergeCommitOrigin: { from: 'unread', reason: 'MERGE_EVENT_ABSENT' } }));
+  assert.deepEqual(
+    unread.outcome === 'merged' && [unread.merge.mergeCommitSha, unread.merge.mergeCommitOrigin],
+    [null, { from: 'unread', reason: 'MERGE_EVENT_ABSENT' }],
+    'a commit nobody could read is delivered with its origin and reason',
   );
   assert.deepEqual(
     decideMerge(own, expect, facts({ headSha: 'e'.repeat(40) })),

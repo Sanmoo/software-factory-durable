@@ -64,6 +64,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
         merged: false,
         mergedAt: null,
         mergeCommitSha: null,
+        mergeCommitOrigin: null,
         headRef: pull.headRef,
         headSha: pull.headSha,
         headRepositoryId: 3,

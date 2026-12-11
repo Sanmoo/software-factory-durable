@@ -157,7 +157,8 @@ export interface CodeRepository {
   setDraft(pr: { repo: GitHubScope; number: number; nodeId: string }, draft: boolean, effect: { effectId: string }): Promise<DraftConversion>;
   /** The description of a KNOWN pull request as written at the origin: one GET under `delivery-read`; untrusted text, never a decision. */
   readPullRequestBody?(query: { repo: GitHubScope; number: number }): Promise<PullRequestBodyObservation>;
-  /** Narrow delivery read (one GET under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts.
+  /** Narrow delivery read (GETs under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts, and the
+   * merge commit with where it came from (a merged pull request no longer sends it, so its issue's last `merged` event does).
    * Distinct from the Q4B `readPullRequest` (checks/readiness facts, no merged_at); not a delivery decision. */
   readOwnMerge?(pr: PullRequestRef): Promise<OwnPullRequestObservation>;
   /** Ticket 17 (Q4B): delete ONE selected own branch under its own cleanup grant, revalidating ownership/concurrency first. */
@@ -183,6 +184,7 @@ export type { LostMarker, LostMarkerCleanupResult, LostMarkerSelection, LostMark
 export type {
   PullRequestBodyObservation,
   PullRequestRef,
+  MergeCommitOrigin,
   OwnPullRequestFacts,
   OwnPullRequestObservation,
   BranchCleanupSelection,

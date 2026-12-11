@@ -66,6 +66,18 @@ function baseMatches(own: OwnPullRequestIdentity, expect: { repositoryId: number
 export type MergeDecision =
   { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
 
+/** The facts recorded for the confirmed merge, with where its commit came from when the read reported it. */
+const mergeFactsOf = (facts: OwnPullRequestFacts, mergedAt: string): MergeFacts => ({
+  mergedAt,
+  mergeCommitSha: facts.mergeCommitSha,
+  ...(facts.mergeCommitOrigin ? { mergeCommitOrigin: facts.mergeCommitOrigin } : {}),
+  headSha: facts.headSha,
+  pullRequestId: facts.pullRequestId,
+  number: facts.number,
+  url: facts.url,
+  mergeCommitShaReport: facts.reported.mergeCommitSha,
+});
+
 /**
  * Delivery of THIS cycle: the observed pull request must be the linked own one (id, node, own branch of this repository, base) and
  * GitHub must report it merged with its merge instant and commit. A closure without merge, an open PR, another identity or incomplete
@@ -90,18 +102,7 @@ export function decideMerge(
   if (facts.state !== 'closed' || !facts.mergedAt) return { outcome: 'merge-unconfirmed', reasons: ['MERGE_EVIDENCE_INCOMPLETE'] };
   // A merged head the Factory never published (e.g. a third-party push) is not the own content of this cycle.
   if (!own.heads.includes(facts.headSha)) return { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
-  return {
-    outcome: 'merged',
-    merge: {
-      mergedAt: facts.mergedAt,
-      mergeCommitSha: facts.mergeCommitSha,
-      headSha: facts.headSha,
-      pullRequestId: facts.pullRequestId,
-      number: facts.number,
-      url: facts.url,
-      mergeCommitShaReport: facts.reported.mergeCommitSha,
-    },
-  };
+  return { outcome: 'merged', merge: mergeFactsOf(facts, facts.mergedAt) };
 }
 
 type CleanupWork = {

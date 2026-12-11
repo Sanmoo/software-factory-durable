@@ -68,6 +68,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
         merged: pull.merged,
         mergedAt: pull.merged ? '2026-11-20T12:00:00Z' : null,
         mergeCommitSha: pull.merged ? 'b'.repeat(40) : null,
+        mergeCommitOrigin: pull.merged ? { from: 'pull-request' } : null,
         headRef: pull.headRef,
         headSha: pull.headSha,
         headRepositoryId: 3,

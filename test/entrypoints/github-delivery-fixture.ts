@@ -15,7 +15,8 @@ export type DeliveryPull = {
   draft: boolean;
   merged: boolean;
   merged_at: string | null;
-  merge_commit_sha: string | null;
+  /** Absent unless the world declares it: a merged pull request does not carry it in the API version the factory reads. */
+  merge_commit_sha?: string | null;
   head: { ref: string; sha: string; repo: { id: number } | null };
   base: { ref: string; repo: { id: number } | null };
 };
@@ -35,6 +36,10 @@ export type DeliveryWorld = {
   raceTip?: string;
   /** Endpoint substrings whose GET fails with this status. */
   faults?: Record<string, number>;
+  /** The `commit_id` of the default `merged` event a merged pull request's issue carries (default `mergeSha`). */
+  mergedEventCommit?: string;
+  /** Issue events per pull request number, served at /issues/{n}/events; absent: a merged pull request has one `merged` event. */
+  issueEvents?: Record<number, unknown[]>;
 };
 export type DeliveryTrace = { method: string; endpoint: string; permissions?: Record<string, string>; token?: string; body?: string };
 
@@ -49,7 +54,6 @@ export function ownPull(overrides: Partial<DeliveryPull> = {}): DeliveryPull {
     draft: false,
     merged: true,
     merged_at: '2026-11-14T12:00:00Z',
-    merge_commit_sha: mergeSha,
     head: { ref: 'factory/3-abcdef12', sha: ownSha, repo: { id: 3 } },
     base: { ref: 'main', repo: { id: 3 } },
     ...overrides,
@@ -146,6 +150,13 @@ else if (/^\\/pulls\\/\\d+$/.test(rest) && method === 'GET') {
   if (url.searchParams.get('state') !== 'open' || url.searchParams.get('per_page') !== '100') process.exit(17);
   const head = url.searchParams.get('head'); const base = url.searchParams.get('base');
   body = world.pulls.filter(p => p.state === 'open' && (!head || 'acme:' + p.head.ref === head) && (!base || p.base.ref === base)).map(p => ({ ...p, html_url: 'https://github.com/acme/project/pull/' + p.number }));
+} else if (/^\\/issues\\/\\d+\\/events$/.test(rest) && method === 'GET') {
+  if (url.searchParams.get('per_page') !== '100' || url.searchParams.get('page') !== '1') process.exit(17);
+  const pull = world.pulls.find(p => p.number === Number(rest.split('/')[2]));
+  const declared = world.issueEvents?.[Number(rest.split('/')[2])];
+  const merged = pull && pull.merged_at ? [{ id: 76000 + pull.number, node_id: 'MEE_' + pull.number, event: 'merged',
+    commit_id: world.mergedEventCommit ?? ${JSON.stringify(mergeSha)}, created_at: pull.merged_at, actor: { id: 9, login: 'human', type: 'User' }, performed_via_github_app: null }] : null;
+  if (declared) body = declared; else if (merged) body = merged; else { status = 404; body = { message: 'Not Found' }; }
 } else if (rest.startsWith('/git/matching-refs/heads/') && method === 'GET') {
   const prefix = decodeURIComponent(rest.slice('/git/matching-refs/heads/'.length));
   body = Object.entries(world.refs).filter(([name]) => name.startsWith(prefix)).map(([name, sha]) => ({ ref: 'refs/heads/' + name, object: { sha, type: 'commit' } }));

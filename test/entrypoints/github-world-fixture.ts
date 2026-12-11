@@ -52,6 +52,9 @@ export type WorldPull = {
   base?: { ref: string };
   /** GitHub's mergeability of the pull request as it is (default: mergeable, `clean`); `false` reports a conflict with the base (`dirty`). */
   mergeable?: boolean;
+  /** The `commit_id` the issue's `merged` event reports once this pull request is merged (default `'e'.repeat(40)`). A merged pull
+   * request does not carry `merge_commit_sha` itself in the API version the factory reads: GitHub reports it on the issue's event. */
+  mergedCommit?: string;
   /** Submitted reviews served at /pulls/{n}/reviews (html_url computed when absent). */
   reviews?: object[];
   /** Inline review comments served at /pulls/{n}/comments. */
@@ -451,6 +454,12 @@ exit "\${response%%"
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2])) ?? world.pulls.find(p => p.number === Number(rest.split('/')[2]));
   if (found) body = page(found.timeline ?? []);
   else { status = 404; body = { message: 'Not Found' }; }
+  } else if (/^\\/issues\\/\\d+\\/events$/.test(rest)) {
+  // The issue events of a pull request (a pull request is an issue too): its merged event carries the merge commit.
+  const found = world.pulls.find(p => p.number === Number(rest.split('/')[2]));
+  if (!found) { status = 404; body = { message: 'Not Found' }; }
+  else body = page(found.merged_at ? [{ id: 76000 + found.number, node_id: 'MEE_' + found.number, event: 'merged', commit_id: found.mergedCommit ?? 'e'.repeat(40),
+    created_at: found.merged_at, actor: found.user, performed_via_github_app: null }] : []);
   } else if (/^\\/issues\\/\\d+\\/dependencies\\/blocked_by$/.test(rest)) {
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2]));
   if (found) {
@@ -585,8 +594,11 @@ exit "\${response%%"
       const reads = (checks.reads ??= {})[number] = (checks.reads[number] ?? 0) + 1;
       saveWorld(world);
       const head = detail.change && reads >= detail.change.afterReads ? detail.change.head_sha : detail.head_sha;
-      body = { ...found, html_url: 'https://github.com/acme/project/pull/' + number, draft: detail.draft ?? true, merged: detail.merged ?? Boolean(found.merged_at),
-        mergeable: detail.mergeable === undefined ? true : detail.mergeable, mergeable_state: detail.mergeable_state ?? 'clean', merge_commit_sha: detail.merge_commit_sha ?? 'e'.repeat(40),
+      const merged = detail.merged ?? Boolean(found.merged_at);
+      // A merged pull request no longer carries the merge commit in the API version the factory reads; its issue's merged event does.
+      const mergeCommit = detail.merge_commit_sha !== undefined ? { merge_commit_sha: detail.merge_commit_sha } : merged ? {} : { merge_commit_sha: 'e'.repeat(40) };
+      body = { ...found, html_url: 'https://github.com/acme/project/pull/' + number, draft: detail.draft ?? true, merged,
+        mergeable: detail.mergeable === undefined ? true : detail.mergeable, mergeable_state: detail.mergeable_state ?? 'clean', ...mergeCommit,
         head: { ...found.head, sha: head }, base: { ref: detail.base_ref ?? 'main', sha: detail.base_sha ?? 'a'.repeat(40), repo: { id: 3 } } };
     }
   } else if (/^\\/rules\\/branches\\/.+$/.test(rest)) {
