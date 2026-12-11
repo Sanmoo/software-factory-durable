@@ -127,7 +127,7 @@ const firstEnded = (h: Harness) =>
   h.settle('first Execution settled', value => h.executions(value)[0]?.slot.held === false && Boolean(h.executions(value)[0]?.end));
 const branchOf = (activation: Activation) => /branch=(\S+)/.exec(activation.prompt)![1]!;
 
-test('V2-17: a Builder failure that leaves a commit nobody published is a LOSS when the Work branch no longer takes it: a human tip the HEAD does not contain is never replaced, so one check, the boot ended as a loss, the ledger fed, and the substitute package', async t => {
+test('a Builder failure that leaves a commit nobody published is a LOSS when the Work branch no longer takes it: a human tip the HEAD does not contain is never replaced, so one check, the boot ended as a loss, the ledger fed, and the substitute package', async t => {
   const h = await harness(t, { markerAfterLossStop: unpublished });
   // Someone else moved the Work branch while the Builder worked: the checkpoint has no lease on that tip and the branch refuses the push.
   h.queue.push(
@@ -257,7 +257,7 @@ test("a Builder failure that leaves its commits unpublished has them published b
   assert.equal(work.budget!.recoveries.consumed, 1);
 });
 
-test('V2-17: a Builder budget end that leaves unpublished work is a loss too when the checkpoint cannot publish it, and the substitute returns on one operational recovery', async t => {
+test('a Builder budget end that leaves unpublished work is a loss too when the checkpoint cannot publish it, and the substitute returns on one operational recovery', async t => {
   const h = await harness(t, { checkpoint: refusedPush });
   h.queue.push({ kind: 'implement', head: unpublished, failure: 'WORKER_BUDGET_EXHAUSTED' }, { kind: 'hang', head: unpublished });
   await firstEnded(h);
@@ -286,7 +286,7 @@ test('V2-17: an Execution timeout on a boot with unpublished work records the lo
   assert.ok(work.impediments.some(item => item.code === 'EXECUTION_TIMEOUT'));
 });
 
-test('V2-17: a graceful stop of the controller checks each running boot first: unpublished work it cannot publish is a recorded loss, and the session after the restart is the substitute', async t => {
+test('a graceful stop of the controller checks each running boot first: unpublished work it cannot publish is a recorded loss, and the session after the restart is the substitute', async t => {
   const h = await harness(t, { checkpoint: refusedPush });
   h.queue.push({ kind: 'hang', head: unpublished }, { kind: 'hang', head: unpublished });
   await h.settle('started', value => value?.execution?.state === 'started');
