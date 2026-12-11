@@ -1142,14 +1142,19 @@ function notesFacts(notes: readonly VerificationNote[] = []): string[] {
   ];
 }
 
+/** The verification of the Execution whose content a publication carries; null when that Execution or its verification is not found. */
+function publicationVerification(work: { execution: ExecutionView | null; previousExecutions: readonly ExecutionView[] } | null, executionId: string) {
+  if (!work) return null;
+  const verifying = [work.execution, ...work.previousExecutions].find(execution => execution?.executionId === executionId);
+  return verifying ? verificationOf(verifying) : null;
+}
+
 /** The notes of the verification of the Execution whose content a publication carries; none when it is not found or recorded none. */
 export function publicationNotes(
   work: { execution: ExecutionView | null; previousExecutions: readonly ExecutionView[] } | null,
   executionId: string,
 ): readonly VerificationNote[] {
-  if (!work) return [];
-  const verifying = [work.execution, ...work.previousExecutions].find(execution => execution?.executionId === executionId);
-  return verifying?.review?.verification?.notes ?? [];
+  return publicationVerification(work, executionId)?.notes ?? [];
 }
 
 /** The findings of the verification of the Execution whose content a publication carries; none when that Execution or its verification is not found. */
@@ -1157,9 +1162,7 @@ export function publicationFindings(
   work: { execution: ExecutionView | null; previousExecutions: readonly ExecutionView[] } | null,
   executionId: string,
 ): readonly VerificationTreatment[] {
-  if (!work) return [];
-  const verifying = [work.execution, ...work.previousExecutions].find(execution => execution?.executionId === executionId);
-  return verifying?.review?.verification?.treatments ?? [];
+  return publicationVerification(work, executionId)?.treatments ?? [];
 }
 
 /**

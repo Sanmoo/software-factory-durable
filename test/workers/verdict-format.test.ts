@@ -145,6 +145,22 @@ test('a verdict without notes is valid, and a note over its limit refuses the ve
   );
 });
 
+test('the observations of the opinion are its notes plus the OTHER limitations, and the opinion limit applies to that whole list', () => {
+  const many = reviewVerdictLimits.notes.max;
+  const declared = Array.from({ length: many - 1 }, () => ({ detail: 'n' }));
+  const atLimit = input('spec', JSON.stringify({ ...withoutNotes, notes: declared, limitations: [{ code: 'OTHER', detail: 'o' }] }));
+  assert.deepEqual([atLimit.code, atLimit.conclusion, atLimit.limitations, atLimit.notes?.length], [null, 'clean', [], many]);
+  const refused = input(
+    'spec',
+    JSON.stringify({ ...withoutNotes, notes: Array.from({ length: many }, () => ({ detail: 'n' })), limitations: [{ code: 'OTHER', detail: 'o' }] }),
+  );
+  assert.deepEqual(
+    [refused.code, refused.overLimit],
+    ['REVIEW_VERDICT_INVALID', [{ path: 'notes', limit: many, size: many + 1, unit: 'items' }]],
+    'an opinion that would carry more observations than its schema accepts is refused, with the field and the size',
+  );
+});
+
 test('a recorded opinion without notes passes the schema of the opinion, and one with notes carries them', () => {
   assert.equal(opinionSchema.safeParse(recorded).success, true, 'an opinion of an earlier Release stays readable');
   assert.deepEqual(opinionSchema.parse(recorded).notes, undefined);
@@ -165,7 +181,7 @@ function sized(field: string, size: number) {
     ...clean,
     conclusion: 'findings',
     findings: [{ id: 'S1', basis: 'requirement', reference: 'r', location: { path: '/workspace/checkout/a.ts' }, summary: 's' }],
-    limitations: [{ code: 'OTHER', detail: 'd' }],
+    limitations: [{ code: 'SOURCE_UNREADABLE', detail: 'd' }],
   }) as Record<string, unknown>;
   const keys = field.replace(/\[\]/g, '.0').split('.');
   const parent = keys.slice(0, -1).reduce((at: Record<string, unknown>, key) => at[key] as Record<string, unknown>, verdict);
