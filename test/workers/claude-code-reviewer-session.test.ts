@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -73,6 +74,21 @@ for (const [what, text] of [
     const { result } = await reviewInProcess(t, [{ text }, { text }, { text }], { files, review: review([]) });
     assert.deepEqual([result.opinion.conclusion, result.opinion.code, result.opinion.findings], ['failure', 'REVIEW_VERDICT_INVALID', []]);
   });
+
+test(
+  'a final message out of format gets a resubmission turn of the SAME session, and the valid answer is the attempt opinion',
+  { timeout: remainingMs() },
+  async t => {
+    // A final message whose object lost its closing brace: the JSON never opens.
+    const broken = verdict('clean').replace(/}\n```$/, '\n```');
+    const run = await reviewInProcess(t, [{ text: broken }, { text: verdict('clean') }], { files, review: review([]) });
+    assert.deepEqual([run.harness.requests, run.result.status], [2, 'completed'], 'the resubmission was one more model request of the same session');
+    assert.deepEqual(
+      [run.result.opinion.conclusion, run.result.opinion.code, run.result.opinion.resubmissions],
+      ['clean', null, [{ code: 'parse', messageSha256: createHash('sha256').update(broken).digest('hex') }]],
+    );
+  },
+);
 
 test(
   'a credential the Harness refuses ends a Reviewer on Claude Code with its own failure code, apart from a transient provider failure',
