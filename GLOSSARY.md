@@ -125,6 +125,14 @@ Conteúdo que o Builder entrega para revisão numa Execution; um conteúdo difer
 Documento que um agente precisa ler por inteiro: para o Builder, o Ticket e o que ele cita explicitamente; para um Revisor, o que a rodada de review lista como obrigatório.
 _Avoid_: fonte necessária, entrada obrigatória, insumo obrigatório
 
+**Opinion** (Opinião):
+Resultado que um Revisor registra para uma tentativa de uma rodada de revisão: conclusão, cobertura, Achados e limitações. Uma Opinião fora do formato não conta.
+_Avoid_: veredito, parecer (do Revisor)
+
+**Resubmission request** (Pedido de reenvio):
+Mensagem que a fábrica manda ao Revisor, na mesma sessão, quando a Opinião dele está fora do formato: diz o erro e pede só o reenvio da Opinião inteira, sem refazer a revisão.
+_Avoid_: pedido de correção (a correção é a do Preservation gate)
+
 **Finding** (Achado):
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
 

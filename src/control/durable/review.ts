@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import type { Harness, ProposalIdentity, ReviewerRole, ReviewOpinion, StartProfile } from '../../contracts/index.js';
+import {
+  reviewerResubmissionsPerAttempt,
+  type Harness,
+  type ProposalIdentity,
+  type ReviewerRole,
+  type ReviewOpinion,
+  type StartProfile,
+} from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
 import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView } from '../types.js';
 import {
@@ -229,6 +236,17 @@ export function recordReviewerStart(
   });
 }
 
+/** An attempt whose final messages were refused by format says how many resubmission requests it needed, against the limit. */
+function resubmissionHistory(work: WorkRecord, executionId: string, round: number, role: ReviewerRole, opinion: ReviewOpinion | null | undefined) {
+  if (!opinion?.resubmissions?.length) return;
+  history(
+    work,
+    'reviewer-resubmission-requested',
+    executionId,
+    `r${round}:${role}:a${opinion.attempt}:${opinion.resubmissions.length}/${reviewerResubmissionsPerAttempt}`,
+  );
+}
+
 /** The failure a reviewer end records: its code, the concrete launch error behind it and the operator's next step, when known. */
 const failureOf = (outcome: { failure: string } & Omit<ReviewerFailure, 'code'>): ReviewerFailure => ({
   code: outcome.failure,
@@ -272,6 +290,7 @@ export function recordReviewerEnd(
     }
     reviewer.endedAt = new Date().toISOString();
     reviewer.cessation = outcome.cessation;
+    resubmissionHistory(work, executionId, round, role, reviewer.opinion);
     // A retry attempt proven never launched releases its reservation without consumption; an uncertain launch keeps it.
     if (outcome.cessation === 'never-started') settleReviewerCharge(work, executionId, reviewer, 'released');
     history(

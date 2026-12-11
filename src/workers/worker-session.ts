@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { profileSessionsDirectory } from '../platform/host/index.js';
 import { fileURLToPath } from 'node:url';
@@ -40,13 +41,24 @@ import {
 } from './builder-handoff.js';
 import { createToolLedger } from './gates.js';
 import { ticketTools } from './read-ticket.js';
-import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
+import {
+  checkVerdict,
+  composeOpinion,
+  createReadObserver,
+  resubmissionRequest,
+  type SessionMode,
+  observedRead,
+  recordOpinion,
+  reviewerBashOffered,
+} from './review.js';
 import { reviewerTools } from './reviewer-tools.js';
 import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
   effectTextWithheld,
+  reviewerResubmissionsPerAttempt,
   type InterruptionCause,
+  type ReviewResubmission,
   type WorkerThinkingLevel,
 } from '../contracts/index.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -226,6 +238,30 @@ const harnessEnd = (harness: ProviderRefusalEnd | undefined) =>
 const reviewerClosures = { 'credential-refused': 'credential', 'quota-limit': 'quota', 'provider-refused': 'refused' } as const;
 
 const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invocation) ? ['read', 'bash'] : ['read']);
+
+/** One Reviewer attempt's format handling: the resubmission requests it made, oldest first, and the one its next turn carries. */
+type ReviewerAttempt = { requests: ReviewResubmission[]; pending: ReviewResubmission | undefined };
+
+/**
+ * The next prompt of a Reviewer attempt whose final message was not an Opinion: it asks only for the whole Opinion again, in the SAME open
+ * session, up to the attempt's bounded requests. Null when the message was an Opinion, the requests are used up, or the session closed.
+ */
+function resubmissionPrompt(attempt: ReviewerAttempt, finalText: string | null, sessionClosed: boolean): string | null {
+  if (sessionClosed) return null;
+  if (attempt.pending) {
+    attempt.requests.push(attempt.pending);
+    attempt.pending = undefined;
+  }
+  const check = checkVerdict(finalText);
+  if (check.success || attempt.requests.length >= reviewerResubmissionsPerAttempt) return null;
+  attempt.pending = {
+    code: check.refusal.code,
+    messageSha256: createHash('sha256')
+      .update(finalText ?? '')
+      .digest('hex'),
+  };
+  return resubmissionRequest(check.refusal);
+}
 
 /** Called only after the worker composition has synced its start evidence. */
 export async function executeSession(options: Options, invocation: Invocation, receipt: OutputReference) {
@@ -541,6 +577,16 @@ export async function executeSession(options: Options, invocation: Invocation, r
         if (signal.aborted) throw new Error('STALE_TOOL_CONTEXT');
         qualification?.check();
         let prompt = invocation.prompt;
+        // Reviewer: its own turn state (the resubmission requests of this attempt) and the text of its FINAL assistant message.
+        const reviewer = role !== 'builder' && invocation.review !== undefined;
+        const attempt: ReviewerAttempt = { requests: [], pending: undefined };
+        const closed = () => signal.aborted || interrupted || qualification?.failed() === true;
+        const finalTextOf = () => {
+          const last = [...session.messages].reverse().find(message => message.role === 'assistant');
+          return last && 'content' in last && Array.isArray(last.content)
+            ? last.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n')
+            : null;
+        };
         while (true) {
           await session.prompt(prompt).catch(error => {
             if (!asked && !yielded) throw error;
@@ -563,6 +609,14 @@ export async function executeSession(options: Options, invocation: Invocation, r
               sessionTools: [...tools].sort(),
               mcpCalls: mcpCallsOf(mcp),
             };
+          // Reviewer: a final message out of format goes back to the SAME open session, within the attempt's bounded resubmissions, and
+          // that turn charges the attempt's own budget; a valid one ends the session, as any other end already did.
+          if (reviewer) {
+            const again = resubmissionPrompt(attempt, finalTextOf(), closed());
+            if (again === null) break;
+            prompt = again;
+            continue;
+          }
           if (!gate || signal.aborted || interrupted || qualification?.failed()) break;
           // After the session ended without a pending handoff, the Host captures once more (closing), with no model request.
           const due = dueRound(gate);
@@ -606,11 +660,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
             mcpCalls: mcpCallsOf(mcp),
           };
         // Reviewer: the complete opinion from the FINAL assistant message is preserved durably BEFORE any notification.
-        const last = [...session.messages].reverse().find(message => message.role === 'assistant');
-        const finalText =
-          last && 'content' in last && Array.isArray(last.content)
-            ? last.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join('\n')
-            : null;
+        const finalText = finalTextOf();
         const composed = composeOpinion({
           role,
           invocationId: invocation.context.invocationId,
@@ -622,6 +672,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
           model: { providerId: profile.providerId, modelId: profile.modelId },
           profile: { id: profile.id, modelBudget: invocation.modelBudget ?? null },
           host: observer.summary(invocation.review.required),
+          resubmissions: attempt.requests,
           ...reviewerClosure(budgetExhausted, providerUnavailable, harness),
         });
         const opinion = await recordOpinion(options.records, invocation.context, composed);

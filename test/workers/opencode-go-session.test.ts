@@ -137,6 +137,41 @@ test(
 );
 
 test(
+  'a resubmission turn is charged to the attempt budget: a budget that runs out while asking for the Opinion again ends REVIEWER_BUDGET_EXHAUSTED',
+  { timeout: remainingMs() },
+  async t => {
+    // Two requests of budget: the first turn, then the resubmission turn. A third one would exceed it.
+    const api = opencodeGoApi(t, [{ text: 'The proposal looks fine to me.' }]);
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const paths = await worker('boot-go', 'resubmit-budget');
+    const f = await guest(t, reviewer(1), []);
+    const bounded = await createWorkerSession({
+      profile: opencodeGoProfile(paths.profile, credentialFile),
+      records: f.records,
+      sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+      oauth: ownerSecrets(f.root).oauth,
+    }).activate({
+      context: reviewer(1),
+      prompt: 'Review round 1.',
+      signal: f.authority.signal,
+      modelBudget: 'reviewer-v1',
+      reviewerBudget: { requests: 2, tools: 160, deadlineMs: 30 * 60_000 },
+      review: review(1),
+    });
+    assert.equal(api.requests.length, 2, 'the resubmission turn was a model request of the same session');
+    assert.match(JSON.stringify(api.requests[1]!.body.messages), /not an Opinion in the required format/, 'the second request carried the resubmission');
+    assert.ok('opinion' in bounded && bounded.opinion);
+    assert.deepEqual([bounded.opinion.conclusion, bounded.opinion.code], ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
+    assert.deepEqual(
+      bounded.opinion.resubmissions?.map(item => item.code),
+      ['format'],
+      'the one request the session ran is recorded; the one the budget refused is not',
+    );
+  },
+);
+
+test(
   'a Reviewer whose key or subscription is refused, or whose request the API refuses for good, closes with the API message; a transient failure stays transient',
   { timeout: remainingMs() },
   async t => {

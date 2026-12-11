@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -92,14 +93,14 @@ const profile = (directory: string) => ({
   },
 });
 
-/** External provider HTTP boundary only: scripted steps; records every request body (tools offered, messages). */
+/** External provider HTTP boundary only: scripted steps; records every request body (tools offered, text and messages). */
 function provider(t: { mock: { method: typeof import('node:test').mock.method } }, steps: Step[]) {
-  const bodies: { tools: string[]; text: string }[] = [];
+  const bodies: { tools: string[]; text: string; messages: { role: string; content: unknown }[] }[] = [];
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
     assert.equal(input instanceof Request ? input.url : String(input), 'https://offline.invalid/chat/completions');
     const body = input instanceof Request ? await input.text() : String(init?.body);
-    const parsed = JSON.parse(body) as { tools?: { function: { name: string } }[] };
-    bodies.push({ tools: (parsed.tools ?? []).map(tool => tool.function.name).sort(), text: body });
+    const parsed = JSON.parse(body) as { tools?: { function: { name: string } }[]; messages?: { role: string; content: unknown }[] };
+    bodies.push({ tools: (parsed.tools ?? []).map(tool => tool.function.name).sort(), text: body, messages: parsed.messages ?? [] });
     const step = steps[bodies.length - 1];
     assert.ok(step, `unexpected provider request ${bodies.length}`);
     const choices = step.tools
@@ -131,6 +132,12 @@ function provider(t: { mock: { method: typeof import('node:test').mock.method } 
   return bodies;
 }
 const verdict = (value: object) => '```json\n' + JSON.stringify(value) + '\n```';
+/** The text of the LAST message of a provider request: the turn the Factory sent, never the model's own earlier reply. */
+const lastTurn = (body: { messages: { role: string; content: unknown }[] }) => {
+  const last = body.messages.at(-1)!;
+  return [last.role, typeof last.content === 'string' ? last.content : JSON.stringify(last.content)] as const;
+};
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const clean = (role: string) => ({
   role,
   conclusion: 'clean',
@@ -350,6 +357,8 @@ test(
   async t => {
     const steps: Step[] = [
       { text: 'I looked around and everything seems fine.' },
+      { text: 'Still nothing to send.' },
+      { text: 'Nothing yet.' },
       {
         text: verdict({
           ...clean('spec'),
@@ -542,4 +551,109 @@ test('review fix 8: the returned opinion is the REDACTED protected record, never
   assert.ok('opinion' in result && result.opinion);
   assert.doesNotMatch(JSON.stringify(result.opinion), /synthetic-secret/);
   assert.match(result.opinion.findings[0]!.summary, /█/);
+});
+
+test(
+  'a final message whose JSON does not open is sent back on the SAME session: a valid resubmission is the attempt opinion, with 1 request',
+  { timeout: remainingMs() },
+  async t => {
+    // The a1 of the real run: the object lost its closing brace.
+    const broken = verdict(clean('spec')).replace(/}\n```$/, '\n```');
+    const bodies = provider(t, [{ text: broken }, { text: verdict(clean('spec')) }]);
+    const { f, session } = await reviewerSession(t, 'spec');
+    const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+    assert.equal(bodies.length, 2, 'exactly one resubmission turn');
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual(
+      [result.opinion.conclusion, result.opinion.code, result.opinion.resubmissions],
+      ['clean', null, [{ code: 'parse', messageSha256: sha256(broken) }]],
+    );
+    const [role, prompt] = lastTurn(bodies[1]!);
+    assert.equal(role, 'user');
+    assert.match(prompt, /not an Opinion in the required format \(parse\)/);
+    assert.match(prompt, /at position \d+/, 'the reviewer is told where its JSON broke');
+    assert.match(prompt, /do not redo the review/);
+  },
+);
+
+test(
+  'unescaped quotes inside coverage.justification (a2/a3 of the real run) are refused and a resubmission fixes only the format',
+  { timeout: remainingMs() },
+  async t => {
+    for (const quote of ['skill section "Observações dos Revisores"', 'the publication "Reviewer notes" fact']) {
+      const broken = `\`\`\`json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"${quote}","examined":["/workspace/checkout/src/a.ts"]},"findings":[],"limitations":[]}\n\`\`\``;
+      const bodies = provider(t, [{ text: broken }, { text: verdict(clean('spec')) }]);
+      const { f, session } = await reviewerSession(t, 'spec');
+      const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+      t.mock.restoreAll();
+      assert.equal(bodies.length, 2);
+      assert.ok('opinion' in result && result.opinion);
+      assert.deepEqual([result.opinion.conclusion, result.opinion.code], ['clean', null]);
+      assert.deepEqual(result.opinion.resubmissions, [{ code: 'parse', messageSha256: sha256(broken) }]);
+      const [, prompt] = lastTurn(bodies[1]!);
+      assert.match(prompt, /not an Opinion in the required format \(parse\)/);
+      assert.doesNotMatch(prompt, /Observações dos Revisores|Reviewer notes/, 'the request never repeats the refused text');
+    }
+  },
+);
+
+test(
+  'a coverage.justification over its limit returns a request that names the field, the limit and the size received; the resubmission is the opinion',
+  { timeout: remainingMs() },
+  async t => {
+    const tooLong = verdict({ ...clean('spec'), coverage: { scope: 'broad', justification: 'x'.repeat(1549), examined: [] } });
+    const bodies = provider(t, [{ text: tooLong }, { text: verdict(clean('spec')) }]);
+    const { f, session } = await reviewerSession(t, 'spec');
+    const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+    assert.equal(bodies.length, 2);
+    const [, prompt] = lastTurn(bodies[1]!);
+    assert.match(prompt, /coverage\.justification: 1549 characters \(limit 1500 characters\)/);
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual([result.opinion.conclusion, result.opinion.code], ['clean', null]);
+    assert.deepEqual(result.opinion.resubmissions, [{ code: 'limit', messageSha256: sha256(tooLong) }]);
+  },
+);
+
+test(
+  'three refused final messages: exactly two resubmission requests and the attempt ends REVIEW_VERDICT_INVALID with the last message overLimit',
+  { timeout: remainingMs() },
+  async t => {
+    const truncated = verdict(clean('spec')).replace(/}\n```$/, '\n```');
+    const tooLong = verdict({ ...clean('spec'), coverage: { scope: 'broad', justification: 'y'.repeat(1549), examined: [] } });
+    const bodies = provider(t, [{ text: 'Everything looks fine.' }, { text: truncated }, { text: tooLong }]);
+    const { f, session } = await reviewerSession(t, 'spec');
+    const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+    assert.equal(bodies.length, 3, 'the first turn and exactly two resubmission turns: the limit is never passed');
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual(
+      [result.opinion.conclusion, result.opinion.code, result.opinion.finalMessageSha256],
+      ['failure', 'REVIEW_VERDICT_INVALID', sha256(tooLong)],
+    );
+    assert.deepEqual(
+      result.opinion.resubmissions?.map(item => item.code),
+      ['format', 'parse'],
+    );
+    assert.deepEqual(result.opinion.overLimit, [{ path: 'coverage.justification', limit: 1500, size: 1549, unit: 'characters' }]);
+  },
+);
+
+test('a verdict refused by role or by basis is NOT sent back: only a format error gets a resubmission request', { timeout: remainingMs() }, async t => {
+  const wrongRole = verdict({ ...clean('standards') });
+  const wrongBasis = verdict({
+    ...clean('spec'),
+    conclusion: 'findings',
+    findings: [{ id: 'X', basis: 'rule', reference: 'r', location: { path: '/workspace/checkout/src/a.ts' }, summary: 's' }],
+  });
+  for (const [expected, text] of [
+    ['REVIEW_VERDICT_ROLE_MISMATCH', wrongRole],
+    ['REVIEW_VERDICT_BASIS_INVALID', wrongBasis],
+  ] as const) {
+    const bodies = provider(t, [{ text }]);
+    const { f, session } = await reviewerSession(t, 'spec');
+    const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+    assert.equal(bodies.length, 1, `${expected} gets no resubmission turn`);
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual([result.opinion.conclusion, result.opinion.code, 'resubmissions' in result.opinion], ['failure', expected, false]);
+    t.mock.restoreAll();
+  }
 });
