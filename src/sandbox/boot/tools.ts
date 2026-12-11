@@ -112,8 +112,9 @@ function readTrailerAt(stream: Buffer, at: number, head: Buffer): TrailerRead {
   const first = at + head.length;
   let end = first;
   while (end - first < maxStatusDigits && isDigit(stream[end])) end += 1;
-  if (end === first || end === stream.length) return end === first ? { kind: 'output' } : { kind: 'incomplete' };
-  if (stream[end] !== trailerEdge) return { kind: 'output' };
+  // The status, or the edge that closes it, may still be arriving: nothing after the digits yet is never "not a trailer".
+  if (end === stream.length) return { kind: 'incomplete' };
+  if (end === first || stream[end] !== trailerEdge) return { kind: 'output' };
   return { kind: 'trailer', exitCode: Number(stream.subarray(first, end).toString('utf8')) };
 }
 
@@ -148,6 +149,8 @@ export function callEndFilter(call: string) {
       }
       const read = readTrailerAt(stream, at, head);
       if (read.kind === 'incomplete') {
+        // What precedes the possible beginning of the trailer is output, even when the trailer itself has not arrived whole.
+        released.push(stream.subarray(offset, at));
         held = stream.subarray(at);
         break;
       }
