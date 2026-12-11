@@ -576,6 +576,7 @@ export async function openControl(input: {
           ticketAccess: ticketAccessOf(options.access),
           intervalSeconds: options.polling.intervalSeconds,
           clock: options.polling.clock ?? systemClock,
+          heartbeat: options.polling.heartbeat,
           paused: async () => installationPaused(await readInstallation(state)),
           indexed: ticket => polledWork(state, ticket),
           admit: evidence => admitTicket(state, evidence, configuredRepository(evidence.repository.repository) ?? {}),

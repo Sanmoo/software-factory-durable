@@ -685,6 +685,8 @@ tar -xpkf software-factory-<id>.tar -C <raiz>
 <raiz>/factory setup --json            # repetível; cria só os paths próprios
 <raiz>/factory setup --service --json  # opcional e explícito: grava a unit de usuário, NÃO inicia/habilita
 # A unit grava Environment=PATH= com o diretório do Node que rodou o setup; trocar o Node de lugar pede o setup de novo.
+# A unit do controlador reinicia depois de uma queda, não numa recusa de partida, e o systemd a vigia: o WatchdogSec
+# sai do pollingSeconds do config.yaml (três intervalos, mínimo de 5 min).
 # A unit vai para ~/.config/systemd/user da conta (home do passwd; HOME/XDG_CONFIG_HOME são ignorados),
 # ou para um diretório absoluto canônico explícito: setup --service --service-directory <dir>
 <raiz>/factory doctor --json
@@ -889,11 +891,26 @@ O controlador parado ou recusando partir **não gera Aviso**: sem ele, nenhum Tr
 Ticket. O Painel mostra "Controlador indisponível" (ver [Estados do controlador](#estados-do-controlador)) só para quem
 abre a página. Por isso o alerta sobre o controlador mora fora da fábrica.
 
-A unidade do controlador que o `setup --service` grava (`software-factory-<hash>.service`) tem `Restart=no`: ela **não
-reinicia sozinha**. A do Painel (`software-factory-web-<hash>.service`) tem `Restart=on-failure` e reinicia 5 s depois
-de sair com erro; não espere do controlador o comportamento do Painel.
+A unidade do controlador que o `setup --service` grava (`software-factory-<hash>.service`) **reinicia sozinha** depois de
+uma queda: `Restart=on-failure` com `RestartSec=5`. Ela também é vigiada: `Type=notify` com `NotifyAccess=all`, o
+controlador avisa `READY=1` quando a partida termina e `WATCHDOG=1` ao fim de cada ciclo de polling, e passado
+`WatchdogSec` sem um ciclo completo o systemd **mata e reinicia** o controlador. É assim que um controlador vivo que parou
+de avançar vira reinício, e não silêncio.
 
-Quando o controlador cai ou recusa partir, o processo sai com código diferente de 0 e a unidade fica **`failed`**:
+`WatchdogSec` é derivado do intervalo de polling do `config.yaml`: três intervalos, nunca menos de 5 min (o padrão de
+60 s dá 5 min). O valor é fixado quando o `setup --service` grava a unidade, e o `setup` nunca sobrescreve uma unidade
+existente: mudou o `pollingSeconds`, apague a unidade e rode o `setup --service` de novo, ou ajuste `WatchdogSec` na mão
+(`systemctl --user daemon-reload` depois). `TimeoutStartSec` tem o mesmo valor do watchdog, para uma partida lenta (a que
+lê o GitHub) não ser morta pelo prazo padrão de 90 s do systemd.
+
+**O que não reinicia.** Uma recusa de partida sai com 2 ou 3, e um segundo controlador sobre a mesma raiz sai com 73:
+`RestartPreventExitStatus=2 3 73` manda a unidade direto para **`failed`**, sem laço, e o motivo fica no journal uma vez
+só. Uma queda depois da partida sai com 1 e reinicia; com `StartLimitIntervalSec=600` e `StartLimitBurst=5`, cinco
+quedas em 10 min terminam em **`failed`** em vez de um laço. A do Painel (`software-factory-web-<hash>.service`) tem
+`Restart=on-failure` com `RestartSec=5` e `StartLimitIntervalSec=0`, sem laço limitado e sem watchdog.
+
+Quando a unidade entra em **`failed`** — recusa de partida ou reinícios esgotados — o processo saiu com código diferente
+de 0:
 
 - recusa de partida: exit 2 (por exemplo `CONFIGURATION_INVALID`, `RELEASE_INVALID`, `STORAGE_MIGRATION_REQUIRED`,
   `CONFIGURATION_UNSUPPORTED`) ou exit 3 (`CONTROLLER_START_FAILED`, `RELEASE_NODE_UNSUPPORTED`); um segundo controlador
@@ -945,8 +962,9 @@ Três formas de alertar, da mais simples à mais completa:
 
 **O que não é falha.** `systemctl --user stop` manda `SIGTERM` (`KillSignal=SIGTERM`, `KillMode=mixed`) ao
 `factory run`, que repassa a parada ao controlador. A parada administrativa espera a cessação confirmada de tudo o que
-ele começou; confirmada, o controlador sai com 0 e a unidade fica **`inactive`**, sem disparar `OnFailure=`. A unidade
-fica `failed` numa parada intencional só quando a cessação não se confirma (exit 1) ou quando a parada passa de
+ele começou; confirmada, o controlador sai com 0, `Restart=on-failure` não reinicia um exit 0 e a unidade fica
+**`inactive`**, sem disparar `OnFailure=` e sem o watchdog no meio. A unidade fica `failed` numa parada intencional só
+quando a cessação não se confirma (exit 1, que reinicia e pode esgotar as partidas) ou quando a parada passa de
 `TimeoutStopSec=120` e o systemd mata o resto com `SIGKILL`; nesses casos o alerta é legítimo, e o próximo boot
 reconcilia o que ficou.
 

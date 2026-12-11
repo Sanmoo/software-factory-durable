@@ -165,7 +165,12 @@ export type TicketSource =
 export type SourceTriage = { needsTriage: string; needsInfo: string; readyForHuman: string; wontfix: string; available: boolean };
 /** Monotonic local clock for live polling cadence; calendar time is only used for observation instants. Tests substitute it. */
 export type PollingClock = { monotonic(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
-export type PollingOptions = { intervalSeconds: number; clock?: PollingClock };
+export type PollingOptions = {
+  intervalSeconds: number;
+  clock?: PollingClock;
+  /** Signalled at the end of every completed polling cycle, before the sleep: the unit's watchdog measures these, never the calendar. */
+  heartbeat?: () => void;
+};
 /**
  * The Factory definition of a repository, as the controller follows it: asked each polling cycle, `pending` gives the commit of a valid
  * tip of its branch the controller does not run yet, otherwise null.

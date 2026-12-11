@@ -2,7 +2,14 @@ import { lstat, unlink } from 'node:fs/promises';
 import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePorts } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
-import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
+import {
+  controllerPaths,
+  createServiceHeartbeat,
+  newFactoryDefinitionExitCode,
+  onParentLost,
+  startFailureCause,
+  verifyControllerLock,
+} from '../../platform/host/index.js';
 import { readConfiguration } from '../configuration.js';
 import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
 import { applicationRoot, inspectRelease, piModelsAccepted } from '../release.js';
@@ -210,12 +217,14 @@ async function own(root: string): Promise<number> {
   // Each configured adapter is inventoried by its own means (the Lambda account by the installation tag).
   const { runtimeInventory, unavailable, refused } = await composeRuntimeInventory({ root: paths.root, effective });
   if (!reportInventory(unavailable, refused)) return 2;
+  // The unit's liveness: `READY=1` once this start ended and the controller answers, `WATCHDOG=1` at the end of every polling cycle.
+  const heartbeat = createServiceHeartbeat();
   const control = await openControl({
     storagePath: paths.storagePath,
     runtimeInventory,
     // Executable repositories are Ticket origins; dependency-only repositories are read solely for native blocked_by (composeProductionAccess).
     access: composeProductionAccess({ root: paths.root, github, effective }),
-    polling: { intervalSeconds: effective.pollingSeconds },
+    polling: { intervalSeconds: effective.pollingSeconds, heartbeat: () => heartbeat.watchdog() },
     triageDetails: composeTriageDetails(paths.root),
     ...composed.ports,
     definition,
@@ -227,6 +236,7 @@ async function own(root: string): Promise<number> {
   let server;
   try {
     server = await serveControl(paths.endpoint, withFactoryDefinition(control, definition), runId, () => stop.abort());
+    heartbeat.ready();
     return await exitCode(await running, definition);
   } finally {
     await server?.close();

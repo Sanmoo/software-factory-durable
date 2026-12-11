@@ -164,6 +164,8 @@ export function createPoller(deps: {
   refusals?(round: { repository: string; label: string; views: CandidateView[] }): Promise<unknown>;
   /** Called after every completed polling iteration (same loop; no scheduler). */
   afterCycle?(): Promise<void>;
+  /** Called with the end of every completed polling iteration, in both loops of `run` (the unit's watchdog). */
+  heartbeat?: (() => void) | undefined;
   /** Triage requests of the sources with a `triage` block, discovered in the same sequential rounds. */
   triage?: TriageDiscovery;
 }) {
@@ -867,10 +869,15 @@ export function createPoller(deps: {
     repositoryId: (repository: string) => repositoryIds.get(repository.toLowerCase()),
     /** Resolves when signalled; rejects only for durable-authority failures (never for remote observation failures). */
     async run(signal: AbortSignal): Promise<void> {
+      /** The end of one completed iteration: the cycle's own work, then the unit's signal for it (never a failure of the cycle). */
+      const iterationEnded = async () => {
+        if (!signal.aborted && deps.afterCycle) await deps.afterCycle();
+        deps.heartbeat?.();
+      };
       if (!repositories.length) {
         // Nothing to observe: a cycle is only what follows one (a Factory definition may bring the first repository), at the interval.
         while (!signal.aborted && deps.afterCycle) {
-          await deps.afterCycle();
+          await iterationEnded();
           if (!signal.aborted) await deps.clock.sleep(interval * 1000, signal);
         }
         await new Promise<void>(resolve => {
@@ -888,7 +895,7 @@ export function createPoller(deps: {
           await pollDue(sources, signal, jiraCycle);
           cycles++;
           lastCycleAt = new Date().toISOString();
-          if (!signal.aborted && deps.afterCycle) await deps.afterCycle();
+          await iterationEnded();
           if (signal.aborted) break;
           state = 'sleeping';
           await deps.clock.sleep(

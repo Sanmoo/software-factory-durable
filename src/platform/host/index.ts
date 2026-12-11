@@ -1,4 +1,6 @@
 export { workerBootstrapSchema, workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
+// The controller unit's liveness signals (READY=1, WATCHDOG=1) through `systemd-notify`, and none outside systemd.
+export { createServiceHeartbeat, type ServiceHeartbeat } from './service-heartbeat.js';
 // The MCP sources of an agent's bootstrap (Triager attempt, Builder Execution).
 export { mcpSourcesSchema, type McpSources } from './mcp-sources.js';
 // Private composition on an existing fixed child channel; no public tool/reader.

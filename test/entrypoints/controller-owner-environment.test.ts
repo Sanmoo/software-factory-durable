@@ -33,15 +33,18 @@ async function launch(t: { after(fn: () => Promise<void>): void }, env: Record<s
   );
 }
 
-test('the owner receives the user-manager bus (XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS) and nothing else from the caller', async t => {
+test('the owner receives the user-manager bus and the unit notification socket, and nothing else from the caller', async t => {
   const env = await launch(t, {
     XDG_RUNTIME_DIR: '/run/user/4242',
     DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/4242/bus',
+    NOTIFY_SOCKET: '/run/user/4242/systemd/notify',
     GH_TOKEN: 'never-forwarded',
     HOME: '/h',
   });
   assert.equal(env.XDG_RUNTIME_DIR, '/run/user/4242');
   assert.equal(env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=/run/user/4242/bus');
+  // The owner completes the polling cycles, so it is the process that signals them to the unit.
+  assert.equal(env.NOTIFY_SOCKET, '/run/user/4242/systemd/notify');
   assert.equal(env.GH_TOKEN, undefined);
   assert.equal(env.HOME, undefined);
   assert.equal(env.LANG, 'C');

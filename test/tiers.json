@@ -23,7 +23,7 @@
     },
     "test/entrypoints/controller-ownership.test.ts": {
       "slow": true,
-      "reason": "Real controller processes under flock with SIGKILL (on each launcher process and on the owner) and restart over the same storage. ~12 s alone (2026-12-02)."
+      "reason": "Real controller processes under flock with SIGKILL (on each launcher process and on the owner), restart over the same storage and the unit's heartbeat against a fake systemd-notify. ~12 s alone (2026-12-02), ~18 s with the heartbeat cases (2026-12-11)."
     },
     "test/workers/claude-code-builder-process.test.ts": {
       "full": true,
