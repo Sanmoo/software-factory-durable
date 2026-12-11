@@ -190,6 +190,33 @@ export function resubmissionRequest(refusal: VerdictRefusal): string {
     'already did is what the new Opinion states.'
   );
 }
+/** One Reviewer attempt's format handling: the resubmission requests it made, oldest first, and the one its next turn carries. */
+export type ReviewerAttempt = { requests: ReviewResubmission[]; pending: ReviewResubmission | undefined };
+/** The turn state of one Reviewer attempt, before any final message was refused. */
+export const reviewerAttempt = (): ReviewerAttempt => ({ requests: [], pending: undefined });
+
+/**
+ * Takes the Reviewer attempt's next turn: it records, in the attempt, the resubmission request the turn just delivered carried, and returns
+ * the prompt of the next one — or null when the message was an Opinion, the requests are used up, or the session closed. Both Harnesses ask
+ * the question here, so the same final message gets the same request and the same bound.
+ */
+export function takeResubmissionTurn(attempt: ReviewerAttempt, finalText: string | null, sessionClosed: boolean): string | null {
+  if (sessionClosed) return null;
+  if (attempt.pending) {
+    attempt.requests.push(attempt.pending);
+    attempt.pending = undefined;
+  }
+  const check = checkVerdict(finalText);
+  if (check.success || attempt.requests.length >= reviewerResubmissionsPerAttempt) return null;
+  attempt.pending = {
+    code: check.refusal.code,
+    messageSha256: createHash('sha256')
+      .update(finalText ?? '')
+      .digest('hex'),
+  };
+  return resubmissionRequest(check.refusal);
+}
+
 /** Bounded so the complete opinion fits one protected record and one protocol frame. */
 export const opinionMaxBytes = 20 * 1024;
 
