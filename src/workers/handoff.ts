@@ -162,14 +162,20 @@ def write(name, data):
     with open(os.path.join(out, name), "xb") as handle:
         handle.write(data)
     return {"path": view + "/" + name, "bytes": len(data), "sha256": digest(data)}
-diff = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
+# A patch written for the Reviewer names every changed file and never carries the content of a binary one: without --binary Git prints
+# "Binary files ... differ" for an image, where --binary would bury the text of the change under thousands of lines of GIT binary patch. The
+# file itself stays in the checkout, for the read tool.
+diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
+diff_binary = ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
 stage = "git-diff-patches"
-committed = git(*diff, base, "HEAD")
-patches = {"committed": write("committed.patch", committed), "staged": write("staged.patch", git(*diff, "--cached")),
+patches = {"committed": write("committed.patch", git(*diff, base, "HEAD")), "staged": write("staged.patch", git(*diff, "--cached")),
            "unstaged": write("unstaged.patch", git(*diff))}
-# The identity of the committed patch, blind to line numbers and blob ids: a clean rebase onto another base keeps it.
+# The identity of the committed patch, blind to line numbers and blob ids: a clean rebase onto another base keeps it. It is computed over a
+# diff that STILL carries the binary content, so two versions of the same image never share an identity; that diff is not written.
+stage = "git-diff-binary"
+committed_binary = git(*diff_binary, base, "HEAD")
 stage = "git-patch-id"
-p = subprocess.run(G + ["patch-id", "--stable"], input=committed, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+p = subprocess.run(G + ["patch-id", "--stable"], input=committed_binary, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
 if p.returncode != 0:
     fail("GIT_FAILED")
 patch_id = (text(p.stdout).split() or [None])[0]

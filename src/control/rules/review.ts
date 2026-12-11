@@ -147,7 +147,8 @@ export function planReviews(input: {
     const preserved = role === 'spec' ? handoff.spec : handoff.instructions;
     const missing = preserved ? [] : [role === 'spec' ? ('spec-version' as const) : ('instructions-version' as const)];
     // Required = must be read COMPLETELY (truncation continued) for a clean conclusion: index, preserved sources, non-empty patches. The patches
-    // already show every changed line, so the changed files are context the reviewer reads as its judgement needs.
+    // already show every changed line of text, and a changed binary file by its path alone, so the changed files are context the reviewer
+    // reads as its judgement needs.
     // A reconciliation review judges the Builder's OWN patch (incorporated remote tip..HEAD) and own changed files; the
     // base-relative patch and the incorporated human files are context only, never required changes to judge.
     const own = reconciliationSubject(handoff, input.incorporatedChanges);

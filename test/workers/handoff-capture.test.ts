@@ -411,3 +411,108 @@ test('a refused summary tells the capture which field failed and with which prob
     assert.ok(handoffFailureDetailSchema.safeParse(detail).success, `${detail} is a detail the record carries`);
   assert.equal(handoffFailureDetailSchema.safeParse('the guest said no').success, false, 'never free text of the guest');
 });
+
+// The patches the Reviewer reads describe each changed binary file by path and never by content, so regenerated images no longer bury the text
+// of the change in thousands of lines of `GIT binary patch`. The identity of the patch keeps the binary content in its input.
+const png = (seed: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]), Buffer.alloc(2048, seed)]);
+
+async function imageFixture(t: { after(fn: () => Promise<void>): void }) {
+  const dir = await mkdtemp(join(tmpdir(), 'handoff804-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const checkout = join(dir, 'workspace', 'checkout');
+  const artifacts = join(dir, 'artifacts');
+  await mkdir(join(checkout, 'assets'), { recursive: true });
+  git(checkout, 'init', '-q', '-b', 'main');
+  await writeFile(join(checkout, 'notes.md'), 'notes\n');
+  await writeFile(join(checkout, 'assets', 'kept.png'), png(1));
+  await writeFile(join(checkout, 'assets', 'gone.png'), png(2));
+  git(checkout, 'add', '.');
+  git(checkout, 'commit', '-q', '-m', 'base');
+  const base = git(checkout, 'rev-parse', 'HEAD');
+  git(checkout, 'checkout', '-q', '-b', 'factory/804-ddd9cd12');
+  return { dir, checkout, artifacts, base };
+}
+const capture = (f: { checkout: string; artifacts: string; base: string }, round: string, preserve?: string) =>
+  JSON.parse(
+    execFileSync(
+      '/usr/bin/python3',
+      [
+        '-I',
+        '-S',
+        '-c',
+        handoffCaptureProgram,
+        f.checkout,
+        f.artifacts,
+        round,
+        f.base,
+        '/workspace/checkout',
+        '/artifacts',
+        ...(preserve ? ['capture', preserve] : []),
+      ],
+      { encoding: 'utf8', stdio: 'pipe' },
+    ),
+  );
+const patchText = (f: { artifacts: string }, round: number, name: string) => readFile(join(f.artifacts, 'review', `r${round}`, `${name}.patch`), 'utf8');
+
+test('AC1/AC2: with images changed, committed, staged, unstaged and own patches name every changed binary path and carry none of its content', async t => {
+  const f = await imageFixture(t);
+  await writeFile(join(f.checkout, 'assets', 'fresh.png'), png(3));
+  await writeFile(join(f.checkout, 'assets', 'kept.png'), png(4));
+  await writeFile(join(f.checkout, 'notes.md'), 'notes\nadded line\n');
+  git(f.checkout, 'add', '.');
+  git(f.checkout, 'commit', '-q', '-m', 'regenerate the images');
+  git(f.checkout, 'rm', '-q', 'assets/gone.png');
+  await writeFile(join(f.checkout, 'assets', 'kept.png'), png(5));
+  const summary = parseHandoffSummary(JSON.stringify(capture(f, '1', f.base)), 1, f.base, f.base);
+  const notice = /^Binary files .* differ$/m;
+  const cases = {
+    committed: { names: ['assets/fresh.png', 'assets/kept.png'], absent: ['assets/gone.png'] },
+    staged: { names: ['assets/gone.png'], absent: ['assets/fresh.png', 'assets/kept.png'] },
+    unstaged: { names: ['assets/kept.png'], absent: ['assets/fresh.png', 'assets/gone.png'] },
+    own: { names: ['assets/fresh.png', 'assets/kept.png'], absent: ['assets/gone.png'] },
+  } as const;
+  for (const [name, wanted] of Object.entries(cases)) {
+    const patch = await patchText(f, 1, name);
+    for (const path of wanted.names) assert.match(patch, new RegExp(`^diff --git a/${path} b/${path}$`, 'm'), `${name} names ${path}`);
+    for (const path of wanted.absent) assert.doesNotMatch(patch, new RegExp(`diff --git a/${path} `), `${name} never shows ${path}`);
+    assert.match(patch, notice, `${name} says the binary changed without its content`);
+    assert.doesNotMatch(patch, /GIT binary patch/, `${name} carries no binary payload`);
+    assert.doesNotMatch(patch, /^(literal|delta) [0-9]+$/m, `${name} carries no encoded binary block`);
+    assert.ok(patch.length < 4096, `${name} stays a few lines (${patch.length} bytes)`);
+  }
+  const committed = await patchText(f, 1, 'committed');
+  assert.match(committed, /^\+added line$/m, 'AC2: every changed line of text is still shown');
+  for (const name of ['committed', 'staged', 'unstaged', 'own'] as const) {
+    assert.ok(summary.patches[name]!.bytes > 0, `${name} is not empty: a change of images alone still writes a patch`);
+    assert.equal(summary.patches[name]!.bytes, (await readFile(join(f.artifacts, 'review', 'r1', `${name}.patch`))).length);
+  }
+});
+
+test('AC3/AC4: a change of images only still writes a non-empty, fully readable patch that the round keeps as a required input', async t => {
+  const f = await imageFixture(t);
+  await writeFile(join(f.checkout, 'assets', 'kept.png'), png(6));
+  git(f.checkout, 'commit', '-q', '-m', 'regenerate one image', '-a');
+  const handoff = parseHandoffSummary(JSON.stringify(capture(f, '1')), 1, f.base);
+  const patch = await patchText(f, 1, 'committed');
+  assert.ok(handoff.patches.committed.bytes > 0, 'the patch of a binary-only change is not empty');
+  assert.match(patch, /^Binary files a\/assets\/kept\.png and b\/assets\/kept\.png differ$/m);
+  assert.doesNotMatch(patch, /GIT binary patch/);
+  assert.ok(patch.length < 1024, `the whole patch is a few lines a reviewer reads to the end (${patch.length} bytes)`);
+  // The round keeps every non-empty patch as a required input (src/control/rules/review.ts, fixed in test/control/review-rules.test.ts): a
+  // binary-only change therefore still starts a review, on a patch small enough to be read to its end.
+  assert.ok(patch.split('\n').length <= 8, 'and no longer than a handful of lines');
+});
+
+test('AC5: changing only the bytes of an image changes both the patchId and the content identity of the proposal', async t => {
+  const f = await imageFixture(t);
+  await writeFile(join(f.checkout, 'assets', 'kept.png'), png(7));
+  git(f.checkout, 'commit', '-q', '-m', 'regenerate one image', '-a');
+  const first = capture(f, '1');
+  assert.match(first.patchId, /^[0-9a-f]{40}$/);
+  await writeFile(join(f.checkout, 'assets', 'kept.png'), png(8));
+  git(f.checkout, 'commit', '-q', '--amend', '--no-edit', '-a');
+  const amended = capture(f, '2');
+  assert.deepEqual([amended.changed, amended.counts], [first.changed, first.counts], 'the same single path changed: only the bytes of the image differ');
+  assert.notEqual(amended.content.sha256, first.content.sha256, 'the content identity of the proposal follows the bytes of the image');
+  assert.notEqual(amended.patchId, first.patchId, 'and so does the identity of the patch, computed with the binary content');
+});
