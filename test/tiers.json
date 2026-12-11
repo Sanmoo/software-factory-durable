@@ -33,6 +33,11 @@
       "full": true,
       "reason": "Launches the real Claude Code binary and a worker process in each of its 3 tests: 34 s alone and 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
     },
+
+    "test/workers/native-bash-output-cap.test.ts": {
+      "full": true,
+      "reason": "Each of its two cases pushes more output than the cap (64MB of lines) through the real owner transport, the Records and the native tool: 1.7 s and 1.4 s alone, and the file with them took 52.0 s of the integral validation of 2026-12-07 with the 30 cheap cases it was split from, over the 30 s per-file limit. Validation by change proves the cut itself cheaply: bash-output-cap.test.ts holds the host disk and proves, for a Builder and a Reviewer, that the result stops at the cap with its notice while the command runs to its end, and native-bash-copy.test.ts proves the copy of a truncated output through the real owner with a small output. Nightly only: that a command past the cap keeps its WHOLE output in the Records and in the guest copy."
+    },
     "test/workers/claude-code-triager-process.test.ts": {
       "slow": true,
       "reason": "Launches the real Claude Code binary under a Triager agent process in each of its 2 tests, one of them a real SIGKILL of the agent (docs/guides/testing-strategy.md: real crashes stay out of fast). 1.8 s alone (2026-12-06). The Triager's policies run in fast on the doubled Harness in claude-code-triager-session.test.ts."
