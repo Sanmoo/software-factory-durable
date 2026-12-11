@@ -534,6 +534,8 @@ test('each recovery impediment says what is kept and what the operator inspects,
     scope: 'work',
     owner: 'operator',
     since,
+    // The host's evidence is kept: it is what the Work's Notice tells the Block by, once per evidence.
+    detail: 'observe-failed',
     nextStep:
       "The host could not confirm the cessation of this Work's own boot/worker/subprocesses (observe-failed); its Slot and reservation are kept and no " +
       'substitute starts. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +

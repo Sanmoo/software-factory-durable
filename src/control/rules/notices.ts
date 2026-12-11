@@ -42,6 +42,8 @@ type Actor = Exclude<ImpedimentOwner, 'none'>;
 
 /** What a Notice says: what happened, who resolves it and the act; its reasons make its identity. */
 type Told = { reasons: readonly string[]; happened: string[]; act: string; onPullRequest?: true };
+/** The Block being told, for the Notices whose text or identity comes from it (the evidence of an unconfirmed cessation). */
+type ToldBy = (work: NoticeFacts, impediment: Impediment) => Told | null;
 
 const quoted = (text: string) => `\`${text.replaceAll('`', "'")}\``;
 const reread = 'The Software Factory reads it again on each pass';
@@ -264,10 +266,28 @@ function recoveryBlocked(work: NoticeFacts): Told {
 }
 
 /**
- * The Impediments told by a Notice, with who resolves them and what it says (null while the facts behind it are missing); any other one is
- * told by a Question, passes by itself or is the operator's alone.
+ * A Block only the operator's act lifts: the host did not confirm that the processes of the Execution ceased. Its evidence is the reason, so
+ * another evidence is another Notice; the act is the host inspection and the restart that observes the cessation again.
  */
-const noticed: Readonly<Record<string, { owner: Actor; told(work: NoticeFacts): Told | null }>> = {
+function cessationUnconfirmed(_work: NoticeFacts, impediment: Impediment): Told {
+  const evidence = impediment.detail;
+  return {
+    reasons: evidence ? [evidence] : [],
+    happened: [
+      `The host did not confirm that the processes of this Work's Execution ceased${evidence ? ` (${quoted(evidence)})` : ''}; its Slot is kept and ` +
+        'no substitute starts.',
+    ],
+    act:
+      `Inspect the environment (${quoted('factory show')}) and stop what still runs on the host; then restart the controller (${quoted('factory run')}, ` +
+      'or its service): its boot observes the cessation again and releases the Slot.',
+  };
+}
+
+/**
+ * The Impediments told by a Notice, with who resolves them and what it says (null while the facts behind it are missing); any other one is
+ * told by a Question, passes by itself or is the operator's alone. The installation's pause is told by none: it is the operator's own act.
+ */
+const noticed: Readonly<Record<string, { owner: Actor; told: ToldBy }>> = {
   ENVIRONMENT_NOT_DECLARED: { owner: 'developer', told: undeclared },
   ENVIRONMENT_DECLARATION_INVALID: { owner: 'developer', told: invalidDeclaration },
   BASE_TARGET_CHANGED: { owner: 'developer', told: baseChanged },
@@ -276,6 +296,7 @@ const noticed: Readonly<Record<string, { owner: Actor; told(work: NoticeFacts): 
   STACK_STOPPED: { owner: 'developer', told: stackStopped },
   ORIGIN_BASE_ABSENT: { owner: 'developer', told: baseBranchAbsent },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
+  RECOVERY_CESSATION_UNCONFIRMED: { owner: 'operator', told: cessationUnconfirmed },
 };
 
 /** The label whose removal cancels the Work, as its admission read it. */
@@ -356,7 +377,7 @@ function dueOf(work: NoticeFacts, impediments: readonly Impediment[]): DueNotice
 function noticeOf(impediment: Impediment, work: NoticeFacts): DueNotice | null {
   const kind = noticed[impediment.code];
   if (!kind || impediment.owner !== kind.owner || impediment.questionId !== undefined) return null;
-  const told = kind.told(work);
+  const told = kind.told(work, impediment);
   if (!told) return null;
   return {
     key: [impediment.code, ...told.reasons].join(':'),

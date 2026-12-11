@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { impediment } from '../../src/control/rules/impediment-owner.js';
 import { noticeDestination, noticesDue, type NoticeFacts } from '../../src/control/rules/notices.js';
-import { blockedFailureImpediment, blockedStartImpediment } from '../../src/control/rules/recovery.js';
+import { blockedFailureImpediment, blockedStartImpediment, recoveryImpediment } from '../../src/control/rules/recovery.js';
 import type { WorkEnvironment } from '../../src/control/types.js';
 import type { NewCycleRefusalCode } from '../../src/control/rules/new-cycle.js';
 
@@ -167,6 +167,40 @@ test('an installation failure is noticed as the operator’s, with removing the 
   assert.match(unknown!.body, /^This Work stopped: its Execution ended, a failure/m);
 });
 
+test('a cessation the host did not confirm is noticed as the operator’s, once per evidence, with the restart as the act', () => {
+  const ceased = (detail: string) => work({ impediments: [recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', detail, at)] });
+  const [notice, ...rest] = noticesDue(ceased('sandbox-stop:CESSATION_NOT_CONFIRMED'));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    [notice!.key, notice!.code, notice!.owner],
+    ['RECOVERY_CESSATION_UNCONFIRMED:sandbox-stop:CESSATION_NOT_CONFIRMED', 'RECOVERY_CESSATION_UNCONFIRMED', 'operator'],
+  );
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      "The host did not confirm that the processes of this Work's Execution ceased (`sandbox-stop:CESSATION_NOT_CONFIRMED`); its Slot is kept and no substitute starts.",
+      '',
+      'Who resolves it: the operator of the Software Factory installation.',
+      '',
+      'Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, or its service): its boot observes the cessation again and releases the Slot.',
+      '',
+      operatorFooter,
+    ].join('\n'),
+  );
+  assert.deepEqual(noticesDue({ ...ceased('sandbox-stop:CESSATION_NOT_CONFIRMED'), told: [notice!.key] }), [], 'the same evidence is never told again');
+  assert.equal(
+    noticesDue(ceased('preparation:runtime-inventory-unknown'))[0]!.key,
+    'RECOVERY_CESSATION_UNCONFIRMED:preparation:runtime-inventory-unknown',
+    'another evidence is another Notice',
+  );
+  // A Block recorded before the evidence was kept is told once, without it.
+  const [unknown] = noticesDue(work({ impediments: [impediment({ code: 'RECOVERY_CESSATION_UNCONFIRMED', scope: 'work', since: at, nextStep: '' })] }));
+  assert.equal(unknown!.key, 'RECOVERY_CESSATION_UNCONFIRMED');
+  assert.match(unknown!.body, /The host did not confirm that the processes of this Work's Execution ceased; its Slot is kept/);
+});
+
 test('on a Jira Card the same Impediments are noticed with the same identity, without the title and with the label on the Card', () => {
   const credential = blockedFailureImpediment('w', 'ref', 'ACTIVATE_CREDENTIAL_UNAVAILABLE', at, 'deterministic');
   const onCard = (facts: Partial<NoticeFacts>) =>
@@ -203,7 +237,6 @@ test('no Notice for a closed Work, a wait without owner, the pause, a Question, 
     impediment({ code: 'DEPENDENCY_PENDING', scope: 'work', since: at, nextStep: '' }),
     impediment({ code: 'ENVIRONMENT_NOT_EVALUATED', scope: 'work', since: at, nextStep: '' }),
     impediment({ code: 'GLOBAL_PAUSE', scope: 'installation', nextStep: '' }),
-    impediment({ code: 'RECOVERY_CESSATION_UNCONFIRMED', scope: 'work', since: at, nextStep: '' }),
     impediment({ code: 'EXECUTION_TIMEOUT', scope: 'work', since: at, nextStep: '' }),
     // Facts not there yet: the closure of the pull request, or the reasons of the publication block.
     impediment({ code: 'PULL_REQUEST_CLOSED_UNMERGED', scope: 'work', since: at, nextStep: '' }),
