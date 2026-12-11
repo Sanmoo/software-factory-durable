@@ -15,6 +15,7 @@ import type {
   DivergenceComparison,
   ExecutionView,
   FactoryAppIdentity,
+  OriginObservation,
   PublicationDiscovery,
   PublicationView,
   UnverifiedBaseBranchView,
@@ -736,8 +737,14 @@ export function decideDiscovery(input: {
     // again later, never a new change.
     if (live && pullRequestLags(authorized, pull.headSha, current, attributable))
       return { outcome: 'incomplete', reasons: [`PULL_REQUEST_HEAD_UNSETTLED:${current}`], candidates };
-    const updatable =
-      !input.attempted && ownHead(input.previousHeads, pull.headSha, appPushed) && tip.state === 'present' && tip.sha === pull.headSha && pull.draft;
+    const updatable = updatableAt({
+      attempted: input.attempted,
+      previousHeads: input.previousHeads,
+      tip,
+      pull,
+      appPushed,
+      preservedHeads: input.preservedHeads,
+    });
     // A head the Factory never linked or pushed — a human push, or a push that raced our lease — is a divergence the Factory incorporates
     // before its next write. Never a recapture of the tip as a new lease.
     if (
@@ -774,7 +781,7 @@ export function decideDiscovery(input: {
     else if (pull.state === 'closed') reasons.push('OWN_PULL_REQUEST_CLOSED');
     if (pull.headSha !== expect.head) {
       // A later verified basis: the linked own PR at an earlier Factory head is UPDATED (never a second PR), once per verified head.
-      if (!reasons.length && updatable) return request({ state: 'present', sha: pull.headSha }, pull);
+      if (!reasons.length && updatable && tip.state === 'present') return request(tip, pull);
       reasons.push('PUBLISHED_HEAD_NOT_VERIFIED');
     } else if (tip.state === 'present' && tip.sha !== pull.headSha) reasons.push('REMOTE_BRANCH_CHANGED');
     else if (tip.state === 'absent' && pull.state === 'open') reasons.push('REMOTE_BRANCH_MISSING');
@@ -883,6 +890,24 @@ const ownWipPush = (
 /** A head the Factory linked or confirmed before, or pushed itself. */
 const ownHead = (previousHeads: readonly string[] | undefined, sha: string, appPushed: (sha: string) => boolean) =>
   Boolean(previousHeads?.includes(sha)) || appPushed(sha);
+/**
+ * Whether the linked own pull request may be updated at a later verified basis: nothing was attempted, the pull request is one the Factory
+ * linked (draft, at the head it linked), and the branch tip is that same head, or a head the preservation gate confirmed since — a checkpoint
+ * publishes the commits the Builder never published, and what the Factory itself confirmed on the branch is no effect of a guest out of its
+ * scope. The next write leases that tip and the own pull request follows it.
+ */
+const updatableAt = (input: {
+  attempted: boolean;
+  previousHeads: readonly string[] | undefined;
+  tip: OriginObservation;
+  pull: CandidateFacts;
+  appPushed: (sha: string) => boolean;
+  preservedHeads: readonly string[] | undefined;
+}): boolean => {
+  const { tip, pull } = input;
+  if (input.attempted || !pull.draft || tip.state !== 'present' || !ownHead(input.previousHeads, pull.headSha, input.appPushed)) return false;
+  return tip.sha === pull.headSha || input.preservedHeads?.includes(tip.sha) === true;
+};
 /** The pull request and the branch are both at the remote tip of the reconciliation in force. */
 const atReconciledTip = (authorized: KnownRemote['authorized'], pullHead: string, current: string) =>
   authorized !== null && current === authorized.tip && pullHead === current;

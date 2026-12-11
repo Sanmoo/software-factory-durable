@@ -827,8 +827,8 @@
     {
       "file": "src/control/rules/publication.ts",
       "function": "decideDiscovery",
-      "complexity": 96,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 107; baixada a 98 ao tirar a decisão de uma cabeça que não preserva os commits humanos para unpreservedDecision; a 96 ao tirar as paradas depois de uma tentativa para attemptStop."
+      "complexity": 93,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 107; baixada a 98 ao tirar a decisão de uma cabeça que não preserva os commits humanos para unpreservedDecision; a 96 ao tirar as paradas depois de uma tentativa para attemptStop; a 93 ao tirar a atualização do próprio PR para updatableAt."
     },
     {
       "file": "src/control/rules/publication.ts",
