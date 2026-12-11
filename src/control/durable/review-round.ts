@@ -142,6 +142,9 @@ export function createReviewRound(deps: {
       contexts.set(attempt, written);
       return written;
     };
+    /** The first attempt's review context, written before any reviewer launches unless none will (a failed round, or every role carried). */
+    const firstContext = async (planned: ReviewPlan[], failed: string | null, kept: CarryPlan) =>
+      failed || planned.every(plan => kept[plan.role]) ? planned : withContext(planned, await writeContext(1));
     let failure: string | null = event.status === 'failure' ? 'HANDOFF_UNAVAILABLE' : null;
     ownerStop.check();
     const before = failure ? null : await observeProposal();
@@ -204,7 +207,7 @@ export function createReviewRound(deps: {
       }
     }
     // Spec #857: the review context of the first attempt is written before any reviewer launches; its sha256 goes into the recorded plans.
-    if (!failure && plans.some(plan => !carried[plan.role])) plans = withContext(plans, await writeContext(1));
+    plans = await firstContext(plans, failure, carried);
     const recorded = await recordHandoff(session, work.work_id, executionId, {
       event,
       before,
@@ -271,11 +274,6 @@ export function createReviewRound(deps: {
     }
     const attemptReviewer = async (plan: ReviewPlan) => {
       let reviewer: Handle;
-      // A review context that was not written keeps the reviewer from launching: never a review without it, never zero findings.
-      if ((await contexts.get(plan.review.attempt))?.status !== 'written') {
-        await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, { failure: 'REVIEW_CONTEXT_WRITE_FAILED', cessation: 'never-started' });
-        return;
-      }
       try {
         ownerStop.check();
         reviewer = await ports.workers.activate({
@@ -352,6 +350,14 @@ export function createReviewRound(deps: {
         reviewer.close();
       }
     };
+    /** A review context that was not written keeps the reviewer from launching: never a review without it, never zero findings. */
+    const attemptWithContext = async (plan: ReviewPlan) =>
+      (await contexts.get(plan.review.attempt))?.status === 'written'
+        ? attemptReviewer(plan)
+        : void (await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, {
+            failure: 'REVIEW_CONTEXT_WRITE_FAILED',
+            cessation: 'never-started',
+          }));
     /**
      * Ticket 28: only the failed reviewer is re-obtained, alone, in the same round, while the Builder stays suspended and the other opinion
      * stays as recorded — under a re-observed UNCHANGED proposal identity, with known cessation, a transient failure and a retry left in the
@@ -408,7 +414,7 @@ export function createReviewRound(deps: {
           return null;
         }
         launched = true;
-        await attemptReviewer(next);
+        await attemptWithContext(next);
       } catch (error) {
         // Recorded but never launched (interruption, owner stop, failure before the launch): a proven non-start, recorded as such.
         if (!launched)
@@ -427,7 +433,7 @@ export function createReviewRound(deps: {
       return stop && !(await stillRunning(work.work_id, executionId, round)) ? stop : null;
     };
     const runReviewer = async (first: ReviewPlan) => {
-      await attemptReviewer(first);
+      await attemptWithContext(first);
       if (!recovery) return;
       for (let plan: ReviewPlan | null = first; plan;) plan = await retryOnce(plan);
     };

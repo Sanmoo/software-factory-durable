@@ -8,7 +8,7 @@ import {
   type StartProfile,
 } from '../../contracts/index.js';
 import type { HandoffEvent } from '../../workers/index.js';
-import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView } from '../types.js';
+import type { ExecutionView, QuestionView, ReviewerFailure, ReviewerView, ReviewRoundView } from '../types.js';
 import {
   concludeRound,
   exemptionBasis,
@@ -54,6 +54,13 @@ export async function withRound<T>(
  * of request/instructions/profile, and BOTH reviewer intents (identities, inputs, prompt hashes) — or, without a usable handoff, both
  * reviewers explicitly failed. Exactly the next round; a repeated or skipped round is refused.
  */
+/** What a reviewer's plan records as its input: the required inputs, the missing sources and the sha256 of its review context (spec #857). */
+export const plannedInput = ({ review }: ReviewPlan): ReviewerView['input'] => ({
+  required: [...review.required],
+  missing: [...review.missing],
+  ...(review.contextSha256 ? { contextSha256: review.contextSha256 } : {}),
+});
+
 export function recordHandoff(
   session: Session,
   work_id: string,
@@ -117,11 +124,7 @@ export function recordHandoff(
           opinion: null,
           failure: input.failure ? { code: input.failure } : null,
           cessation: input.failure || exemption ? ('never-started' as const) : null,
-          input: {
-            required: plan ? [...plan.review.required] : [],
-            missing: plan ? [...plan.review.missing] : [],
-            ...(plan?.review.contextSha256 ? { contextSha256: plan.review.contextSha256 } : {}),
-          },
+          input: plan ? plannedInput(plan) : { required: [], missing: [] },
         };
         return [role, view];
       }),

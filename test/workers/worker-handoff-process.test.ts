@@ -128,11 +128,14 @@ test(
     assert.equal(code, 0, output);
     const kinds = messages.map(message => message.kind).filter(kind => kind !== 'worker-secret-register');
     assert.deepEqual(kinds, ['worker-started', 'provider-request', 'worker-handoff', 'review-context-result', 'provider-request', 'worker-result']);
-    assert.deepEqual(messages.find(message => message.kind === 'review-context-result'), {
-      kind: 'review-context-result',
-      id: contextId,
-      result: { status: 'written', path: '/artifacts/review/r1/context-a1.md', sha256: sha('context') },
-    });
+    assert.deepEqual(
+      messages.find(message => message.kind === 'review-context-result'),
+      {
+        kind: 'review-context-result',
+        id: contextId,
+        result: { status: 'written', path: '/artifacts/review/r1/context-a1.md', sha256: sha('context') },
+      },
+    );
     assert.deepEqual(messages.find(message => message.kind === 'worker-handoff')!.event, { round: 1, status: 'captured', summary });
     assert.equal(messages.find(message => message.kind === 'worker-result')!.status, 'completed');
     assert.equal(commands.length, 2);
