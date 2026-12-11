@@ -49,7 +49,8 @@ export const productionProfile = Object.freeze({
     credential: 'credentials/chatgpt.json (factory login; never copied, read only by the worker native store)',
   }),
   // The Builder skill pack is derived at composition (latest registered pack with the continuation capability) and recorded in the manifest.
-  builder: Object.freeze({ modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 }),
+  // The Builder reads the Visual evidence it left, with the Reviewer's image limit; the Reviewer's policy is unchanged.
+  builder: Object.freeze({ modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192, imageSourceMaxBytes: 5 * 1024 * 1024 }),
   reviewer: Object.freeze({ modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5 * 1024 * 1024 }),
   // Ticket 13: captures per Builder activation (handoffs + the Host's closing capture); further rounds inside one Execution charge nothing.
   reviewRounds: Object.freeze({ max: 4 }),

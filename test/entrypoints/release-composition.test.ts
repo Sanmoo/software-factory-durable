@@ -72,7 +72,15 @@ test('production composition: the release profile for all three roles, the deriv
   const ports = { ...composedPorts, sandbox: adapter.sandbox };
   // Control receives the boot duration of the configured profile, never the adapter itself.
   assert.deepEqual(ports.sandbox.bootDuration, { maxSeconds: 28200, rotationMarginSeconds: 1800 });
-  assert.deepEqual(ports.builder, { skillPack: pack, modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 });
+  assert.deepEqual(ports.builder, {
+    skillPack: pack,
+    modelBudget: 'builder-v1',
+    copyOutput: true,
+    editSourceMaxBytes: 8192,
+    imageSourceMaxBytes: 5 * 1024 * 1024,
+  });
+  // The Builder reads the Visual evidence it left with the Reviewer's image limit, and the Reviewer's policy does not move.
+  assert.equal(ports.builder.imageSourceMaxBytes, productionProfile.reviewer.imageSourceMaxBytes);
   // Ticket 13: production repeats review rounds inside the Execution (treatments/gates/verification), bounded by the release profile.
   // Ticket 28: and recovers partial reviews (only the failed reviewer; lost notifications from Records; carried opinions after recovery).
   assert.deepEqual(ports.reviews, {

@@ -359,7 +359,7 @@ function builderTools(
         ledger && (() => probeContent(context, sandbox, handoff!.baseCommit, signal)),
         invocation.pushPolicy,
       ),
-    read: () => reviewerRead(context, sandbox, critical),
+    read: () => reviewerRead(context, sandbox, critical, invocation.imageSourceMaxBytes),
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
     ...(invocation.ticket && { read_ticket: () => readTicketTool(options.records, invocation.ticket!) }),
     ...(options.questions && { ask_user: () => recordedAskUser(context, options.records, options.questions!, question => (asked = question), critical) }),

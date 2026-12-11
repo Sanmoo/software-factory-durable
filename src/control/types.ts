@@ -607,7 +607,7 @@ export type ExecutionPorts = {
   /** Slot capacity (configuration `concurrency`). */
   capacity: number;
   /** Host Builder policies applied to every initial Builder invocation. */
-  builder: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes'>;
+  builder: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'imageSourceMaxBytes'>;
   /** the credential of the Builder's Harness (its `credentialFile`); a quota wait is this credential's. Absent: one unnamed credential. */
   builderCredential?: string;
   /** the credential of each Reviewer's Harness, as `builderCredential`: a quota wait of it holds the Executions and review rounds that use it. */
@@ -729,7 +729,9 @@ export type ExecutionView = {
     skillPack: { name: string; manifestSha256: string } | null;
     /** Ticket 44: identity of the environment base this Execution's environment was created from (declaration hash + resolved manifest). */
     environment?: EnvironmentBaseIdentity | null;
-    policies: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'builderBudget'> & { mcp?: NonNullable<Invocation['mcp']> };
+    policies: Pick<Invocation, 'skillPack' | 'modelBudget' | 'copyOutput' | 'editSourceMaxBytes' | 'imageSourceMaxBytes' | 'builderBudget'> & {
+      mcp?: NonNullable<Invocation['mcp']>;
+    };
     /** The repository's Reviewer budget adjustment as reserved with this Execution, for its every Reviewer attempt (absent: the release's;
      * outside `policies`, so a change of it never replaces the Builder's session). */
     reviewerBudget?: NonNullable<Invocation['reviewerBudget']>;
