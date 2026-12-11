@@ -5,6 +5,7 @@ import { test, type TestContext } from 'node:test';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { run } from '../../src/workers/worker-process.js';
+import { workerBootstrapSchema } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
 // The worker's bootstrap admission, run by import: the fixed entrypoint only forwards the refusal code (worker-process.test.ts).
@@ -97,6 +98,14 @@ test('an invalid bootstrap is refused before any start, provider request or gues
     await assert.rejects(run(invalid, new AbortController().signal), { message: 'WORKER_BOOTSTRAP_INVALID' });
   assert.deepEqual(effects(), { guestCalls: 0, providerRequests: 0 });
   assert.deepEqual(await persisted(), before);
+});
+
+test('a prompt of any length within the bootstrap file bound is accepted; a bootstrap over 65536 bytes is still refused', async t => {
+  const { bootstrap, effects } = await world(t);
+  assert.equal(workerBootstrapSchema.safeParse({ ...bootstrap, prompt: 'x'.repeat(16385) }).success, true);
+  assert.equal(workerBootstrapSchema.safeParse({ ...bootstrap, prompt: 'x'.repeat(65537) }).success, true, 'only the file bound refuses it');
+  await assert.rejects(run({ ...bootstrap, prompt: 'x'.repeat(65537) }, new AbortController().signal), { message: 'WORKER_BOOTSTRAP_INVALID' });
+  assert.deepEqual(effects(), { guestCalls: 0, providerRequests: 0 });
 });
 
 for (const [escape, secret] of [

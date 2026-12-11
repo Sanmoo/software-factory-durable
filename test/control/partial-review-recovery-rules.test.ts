@@ -13,7 +13,6 @@ import {
   notRetriedReasons,
   packIdentity,
   preservedReviewContext,
-  promptTooLarge,
   retryCause,
   retryDecision,
   reviewerFailure,
@@ -25,13 +24,7 @@ import {
   settleInterruptedReviews,
   undiscovered,
 } from '../../src/control/rules/review-recovery.js';
-import {
-  reviewerRetriesPerRound,
-  workerPromptMaxCharacters,
-  type ProposalHandoff,
-  type ProposalIdentity,
-  type ReviewOpinion,
-} from '../../src/contracts/index.js';
+import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { ExecutionView, ReviewerAttemptView, ReviewerView, ReviewRoundView } from '../../src/control/types.js';
 
 // Rules level (R): pure ticket 28 partial review recovery rules over canonical types. Not evidence of any real reviewer, Records or crash.
@@ -234,20 +227,6 @@ test('a launch GitHub refused for a while (rate limit, transport) waits its wind
   assert.deepEqual(decide(interrupted(5, [waited(1), waited(2), model, { ...model, attempt: 4 }])), { kind: 'not-retried', code: 'REVIEWER_RETRY_LIMIT' });
   // Any other launch refusal is configuration, not a wait.
   assert.equal(decide(unavailable({ code: 'WORKER_PROFILE_NOT_CONFIGURED' })).kind, 'not-retried');
-  assert.deepEqual(decide({ ...view('spec', 1), ...failed('REVIEWER_PROMPT_TOO_LARGE', 'never-started') }), {
-    kind: 'not-retried',
-    code: 'REVIEWER_FAILURE_NOT_TRANSIENT',
-  });
-});
-
-test('a review prompt over the launch bound is its own failure, whose next step names the context the Factory adds, never the Ticket', () => {
-  assert.equal(promptTooLarge('p'.repeat(workerPromptMaxCharacters)), null);
-  const oversized = promptTooLarge('p'.repeat(workerPromptMaxCharacters + 1));
-  assert.equal(oversized?.failure, 'REVIEWER_PROMPT_TOO_LARGE');
-  assert.match(oversized!.nextStep, /^The review prompt is too large for a launch \(16385 of 16384 characters\)/);
-  assert.match(oversized!.nextStep, /reference and a summary/);
-  assert.doesNotMatch(oversized!.nextStep, /Shorten the Ticket/);
-  assert.match(oversized!.nextStep, /retried\. Decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`\.$/);
 });
 
 test('a refused launch proves the reviewer never ran only for a worker refusal before any launch or a GitHub wait; the concrete error is kept', () => {

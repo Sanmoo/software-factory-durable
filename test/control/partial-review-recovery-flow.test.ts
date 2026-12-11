@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
-import { workerPromptMaxCharacters, type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
+import { type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { until } from '../runner/budget.js';
@@ -609,7 +609,7 @@ test("a launch GitHub's rate limit refused waits the window and launches again i
   ]);
 });
 
-test('a long Ticket never makes the review prompt too large: both reviewers are launched with its summary, within the launch bound', async t => {
+test('a long Ticket travels in the review prompt only as its summary: both reviewers are launched with it', async t => {
   // The issue body at its own bound and two comments of the repository's owner: the reviewers read them whole with read_ticket.
   const remote: Remote = {
     pulls: {},
@@ -622,9 +622,21 @@ test('a long Ticket never makes the review prompt too large: both reviewers are 
   for (const role of ['standards', 'spec'] as const) assert.equal(round.reviewers[role].failure ?? null, null, role);
   assert.deepEqual(activations(h.execution.kinds).sort(), ['activate-builder', 'activate-spec-r1a1', 'activate-standards-r1a1']);
   for (const invocation of h.execution.invocations.filter(item => item.context.role !== 'builder')) {
-    assert.ok(invocation.prompt.length <= workerPromptMaxCharacters, invocation.context.role);
     assert.doesNotMatch(invocation.prompt, /y{1001}|z{1001}/, 'no comment text in the prompt');
   }
+  assert.equal(round.conclusion, 'clean');
+});
+
+test('a review prompt over 16384 characters launches both reviewers, and the round concludes as usual', async t => {
+  const changed = Array.from({ length: 400 }, (_, i) => `/workspace/checkout/src/a-long-module-path/file-${i}.ts`);
+  const captured = capture(1, '1', true);
+  if (captured.status === 'captured') captured.summary.changed = changed;
+  const h = await harness(t, { captures: [captured], behaviour: () => 'clean' });
+  const round = h.work.execution!.review!.rounds[0]!;
+  for (const role of ['standards', 'spec'] as const) assert.equal(round.reviewers[role].failure ?? null, null, role);
+  assert.deepEqual(activations(h.execution.kinds).sort(), ['activate-builder', 'activate-spec-r1a1', 'activate-standards-r1a1']);
+  for (const invocation of h.execution.invocations.filter(item => item.context.role !== 'builder'))
+    assert.ok(invocation.prompt.length > 16384, invocation.context.role);
   assert.equal(round.conclusion, 'clean');
 });
 

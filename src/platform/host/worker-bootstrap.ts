@@ -6,7 +6,6 @@ import {
   piProfileId,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
-  workerPromptMaxCharacters,
   workerThinkingLevels,
   workIdPattern,
 } from '../../contracts/index.js';
@@ -256,7 +255,7 @@ const bootstrap = z.strictObject({
   endpoint: text,
   recordsRoot: text,
   knownSecrets: z.array(text).max(128),
-  prompt: z.string().min(1).max(workerPromptMaxCharacters),
+  prompt: z.string().min(1),
   profile: bootstrapProfile,
 });
 

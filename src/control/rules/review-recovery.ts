@@ -1,12 +1,5 @@
 // Pure partial review recovery rules (ticket 28, spec §4.4/§5.6/§6.4). No I/O, clock or randomness: callers supply every fact.
-import {
-  reviewerRetriesPerRound,
-  workerPromptMaxCharacters,
-  type ProposalHandoff,
-  type ProposalIdentity,
-  type ReviewerRole,
-  type ReviewOpinion,
-} from '../../contracts/index.js';
+import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewerRole, type ReviewOpinion } from '../../contracts/index.js';
 import type { CarriedOpinionView, ExecutionView, HarnessQuota, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 import {
@@ -191,21 +184,6 @@ export function launchRefusal(code: string | null, waitSeconds?: number): Launch
     ...(code === null ? {} : { launch: { code, ...window } }),
   };
 }
-/**
- * A review prompt longer than a worker launch accepts: the reviewer is never launched and no retry fixes it. The Ticket travels only as its
- * reference and a bounded summary, so what overflows is the context the Factory adds. Null when the prompt fits.
- */
-export function promptTooLarge(prompt: string): { failure: 'REVIEWER_PROMPT_TOO_LARGE'; nextStep: string } | null {
-  if (prompt.length <= workerPromptMaxCharacters) return null;
-  return {
-    failure: 'REVIEWER_PROMPT_TOO_LARGE',
-    nextStep:
-      `The review prompt is too large for a launch (${prompt.length} of ${workerPromptMaxCharacters} characters): the Ticket goes in it only as its ` +
-      'reference and a summary, so what does not fit is the context the Factory adds to the round. The reviewer was never launched and is not ' +
-      'retried. Decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
-  };
-}
-
 /** The proposal identity re-observed is NOT the one the round started on (or cannot be shown to be): never reviewed on the old input. */
 export function identityChange(before: ProposalIdentity | null, now: ProposalIdentity | null): 'PROPOSAL_CHANGED' | 'PROPOSAL_IDENTITY_UNKNOWN' | null {
   if (before?.status !== 'observed' || now?.status !== 'observed' || !before.consistent || !now.consistent) return 'PROPOSAL_IDENTITY_UNKNOWN';

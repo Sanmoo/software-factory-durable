@@ -623,7 +623,7 @@
     {
       "file": "src/control/durable/review-round.ts",
       "function": "createReviewRound > reviewRound > attemptReviewer",
-      "complexity": 23,
+      "complexity": 22,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711)."
     },
     {
@@ -833,7 +833,7 @@
     {
       "file": "src/control/rules/publication.ts",
       "function": "descriptionCheck",
-      "complexity": 13,
+      "complexity": 12,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
     },
     {

@@ -946,7 +946,7 @@ export function pushedByApp(activity: Extract<DiscoveryObservation, { kind: 'obs
 }
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-export const descriptionLimits = Object.freeze({ chars: 6000, fencedLines: 30 });
+export const descriptionLimits = Object.freeze({ fencedLines: 30 });
 /**
  * Spec §9.1: short Summary (change/reason/link), Validation (synthesis/limitations/waivers) and Risk; the marker first; no transcripts and no
  * local path presented as a useful remote link. A shape check for evidence, never an interpretation of the content.
@@ -967,7 +967,6 @@ export function descriptionCheck(
   else if (!new RegExp(`(?:^|[^\\w/])#${input.ticketNumber}(?!\\d)|/issues/${input.ticketNumber}(?!\\d)`).test(body)) reasons.push('TICKET_LINK_MISSING');
   if (/\]\(\s*(?!https:\/\/|#)[^)]*\)|\bfile:\/\/|href\s*=\s*["']\s*\//i.test(body)) reasons.push('LOCAL_PATH_AS_LINK');
   if (longestFence(lines) > descriptionLimits.fencedLines) reasons.push('TRANSCRIPT_LIKE');
-  if (body.length > descriptionLimits.chars) reasons.push('DESCRIPTION_TOO_LONG');
   reasons.push(...visualEvidenceReasons(body, input.visualEvidence));
   return { conformant: reasons.length === 0, reasons };
 }

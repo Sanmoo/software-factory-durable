@@ -512,7 +512,13 @@ test('AC3: the description is short summary/validation/risk with the marker and 
   assert.deepEqual(reasons(`${body}\nSee [the log](/artifacts/review/r1/standards.json).`), ['LOCAL_PATH_AS_LINK']);
   assert.deepEqual(reasons(`${body}\n[x](file:///workspace/checkout/a.ts)`), ['LOCAL_PATH_AS_LINK']);
   assert.deepEqual(reasons(`${body}\n\`\`\`\n${'line\n'.repeat(40)}\`\`\``), ['TRANSCRIPT_LIKE']);
-  assert.deepEqual(reasons(`${body}\n${'x'.repeat(7000)}`), ['DESCRIPTION_TOO_LONG']);
+});
+
+test('a conformant description is accepted at any length below the GitHub bound, and a long fenced block is still TRANSCRIPT_LIKE', () => {
+  const long = `${body}\n`.padEnd(60000, 'Detalhe do achado. ');
+  assert.equal(long.length, 60000);
+  assert.deepEqual(descriptionCheck(long, { workId, ticketNumber: 3 }), { conformant: true, reasons: [] });
+  assert.deepEqual(descriptionCheck(`${long}\n\`\`\`\n${'line\n'.repeat(40)}\`\`\``, { workId, ticketNumber: 3 }).reasons, ['TRANSCRIPT_LIKE']);
 });
 
 // Visual evidence: every own-repository `raw` link of the body points to the evidence commit Control read at the Work's evidence ref, and that
