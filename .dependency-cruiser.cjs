@@ -28,7 +28,7 @@ const allowed = {
   dashboard: ['contracts', 'protocol', 'control'],
 };
 
-const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\\.ts$|^src/entrypoints/(controller|worker|triager|dashboard)(\\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack|release)/|^(\\.dependency-cruiser\\.cjs|eslint\\.config\\.mjs)$`;
+const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|alert|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\.ts$|^src/entrypoints/(controller|worker|triager|dashboard)(\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack|release)/|^(\.dependency-cruiser\.cjs|eslint\.config\.mjs)$`;
 
 const compositions = {
   cli: ['contracts', 'protocol', 'records', 'sandbox', 'control', 'workers'],
@@ -41,7 +41,7 @@ const compositions = {
 };
 const entrypoint = role =>
   role === 'cli'
-    ? '^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\\.ts$'
+    ? '^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|setup|doctor|alert|image-cleanup|configuration|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\\.ts$'
     : `^src/entrypoints/${role}(\\.ts$|/)`;
 
 // Entrypoint files a composition may reach besides its own.

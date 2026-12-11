@@ -22,6 +22,8 @@ export const isMutable = (command: string) => mutableCommands.includes(command) 
 /** Filters/pages of `history`/`logs`/`list`/`show`/`usage`, and a `logs --read` page (read-only queries). */
 export type Inspection = { execution?: string; role?: string; cursor?: number; after?: string; limit?: number; read?: string; offset?: number };
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+// A systemd unit name, as `factory alert <unit>` takes the failed unit it reports: the one the alert unit's ExecStart names.
+const unitName = /^[a-zA-Z0-9][a-zA-Z0-9:_.@-]{0,254}$/;
 const count = (value: string | undefined, max: number) => (value?.match(/^(0|[1-9][0-9]{0,15})$/) && Number(value) <= max ? Number(value) : undefined);
 /** Parses inspection options from `args` (after the Work); returns the options and the remaining arguments, or null when invalid. */
 export function inspectionOptions(command: string, args: string[], hasWork: boolean): { options: Inspection; rest: string[] } | null {
@@ -171,6 +173,8 @@ const operandRules: Record<string, (args: string[]) => Operands | null> = {
   ...Object.fromEntries(['setup', 'doctor', 'run', 'web', 'status', 'pause', 'unpause'].map(command => [command, noOperand])),
   ...Object.fromEntries(['list', 'show', 'history', 'logs', 'usage'].map(command => [command, (args: string[]) => inspectionOperands(command, args)])),
   'cleanup-images': imageOperands,
+  // `alert <unit>`, the command the generated alert unit runs; the Operator may run it by hand the same way.
+  alert: args => (unitName.test(args[1] ?? '') ? named(args, 2) : null),
   definition: definitionOperands,
   request: args => (requestIdentity.test(args[1] ?? '') ? named(args, 2) : null),
   question: workOperand,
