@@ -217,6 +217,12 @@ export function scriptedWorkers(input: { root: string; gh: GhPort; guests: Retur
     return {
       started,
       completed,
+      // Spec #857: the Builder host writes the review context of each attempt; the guest file itself is not part of these journeys.
+      writeReviewContext: async input => ({
+        status: 'written' as const,
+        path: `/artifacts/review/r${input.round}/context-a${input.attempt}.md`,
+        sha256: sha(input.content),
+      }),
       deliver: async next => {
         const resolve = delivered;
         delivered = undefined;
