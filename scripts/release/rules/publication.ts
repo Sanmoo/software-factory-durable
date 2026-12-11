@@ -1,19 +1,16 @@
 // Pure rules of the release publication: the facts the maintainer's local script collects (git, gh, the host and the record of the last
 // integral validation) and the permission to build, tag and publish, or the refusal with its stable code and message. No I/O, clock or
 // randomness: scripts/release/publish.ts collects the facts and performs the effects in the order the permission allows.
+import type { IntegralRecord } from '../../test-runner/selection.ts';
 
 /** The annotation `v` the published tag carries, and the version the Release is built and named after. */
 export const releaseTag = (version: string) => `v${version}`;
 
-/** What `npm run test:full` records per check: the whole validation is proved only when every check passed. */
-export type IntegralCheckOutcome = 'passed' | 'failed' | 'not run';
-
-/** The record of the last integral validation, as `scripts/test-runner` wrote it beside its state directory. */
-export interface IntegralValidationRecord {
-  commit: string;
-  finishedAt: string;
-  checks: Record<string, IntegralCheckOutcome>;
-}
+/**
+ * The record of the last integral validation: the very shape `scripts/test-runner` declares and writes beside its state directory, so a
+ * field the runner adds is read here instead of drifting in a second copy. The whole validation is proved only when every check passed.
+ */
+export type IntegralValidationRecord = IntegralRecord;
 
 export interface ReleasePublicationFacts {
   /** The version the maintainer asked to publish. */
