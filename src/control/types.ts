@@ -1545,6 +1545,8 @@ export type Impediment = {
   since?: string;
   nextStep: string;
   questionId?: string;
+  /** The evidence the Block rests on, kept when a person reads it (`RECOVERY_CESSATION_UNCONFIRMED` is told by it, once per evidence). */
+  detail?: string;
 };
 /**
  * Durable record of one Dependency evaluation, the evidence of a release: origin, token-free access evidence, instants, completeness, the direct

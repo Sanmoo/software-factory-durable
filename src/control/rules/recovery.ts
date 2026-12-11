@@ -338,7 +338,9 @@ export function recoveryImpediment(
             'nothing is retried automatically. Fix it in the installation, then `factory cancel <work>` and `factory new <owner/repo#number>` for a new cycle.'
           : `The interrupted Execution ended with ${detail}, which is not a transient operational failure: nothing is retried automatically. Inspect ` +
             'the Execution evidence and decide explicitly.';
-  return impediment({ code, scope: 'work', since, nextStep }, code === 'RECOVERY_BLOCKED' ? blockedRecoveryOwner(detail) : undefined);
+  // The evidence the host gave for an unconfirmed cessation is what the Notice tells it by: another evidence, another Notice.
+  const evidence = code === 'RECOVERY_CESSATION_UNCONFIRMED' ? { detail } : {};
+  return impediment({ code, scope: 'work', since, nextStep, ...evidence }, code === 'RECOVERY_BLOCKED' ? blockedRecoveryOwner(detail) : undefined);
 }
 
 /**
