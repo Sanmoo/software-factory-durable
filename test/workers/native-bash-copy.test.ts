@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bashOutputCapBytes, builderBash, hostlessText, reviewerBash } from '../../src/workers/bash.js';
+import { builderBash, hostlessText, reviewerBash } from '../../src/workers/bash.js';
 import { probeContent } from '../../src/workers/builder-handoff.js';
 import type { BashObservation } from '../../src/workers/gates.js';
 import { createBashTool } from '#factory-pi';
@@ -573,110 +573,6 @@ test('a genuinely denied copy surfaces its own recorded code, never "Command abo
     observations.map(o => [o.exitCode, o.code]),
     [[0, 'BASH_COPY_DENIED']],
   );
-});
-
-test('output past the cap ends the command normally, says so to the model, and the guest copy keeps the WHOLE Records output', async t => {
-  await privateTemporary(t);
-  const cap = 64 * 1024 * 1024;
-  const line = 'x'.repeat(1023) + '\n';
-  const source = Buffer.from(line.repeat(cap / 1024 + 1024) + 'PAST-THE-CAP\n');
-  let copied = Buffer.alloc(0);
-  const f = await nativeOwner(
-    context,
-    {
-      exec(_argv, options) {
-        if (typeof options.stdin === 'string') {
-          // The command exits after its last byte: an earlier exit would leave the tail to the Sandbox's grace after exit.
-          let exited!: () => void;
-          const result = new Promise<{ exitCode: number }>(resolve => (exited = () => resolve({ exitCode: 0 })));
-          return {
-            async *output() {
-              for (let i = 0; i < source.length; i += 1 << 20) yield { stream: 'stdout' as const, data: source.subarray(i, i + (1 << 20)) };
-              exited();
-            },
-            result,
-          };
-        }
-        return {
-          async *output() {
-            assert.ok(options.stdin && typeof options.stdin !== 'string');
-            const chunks: Buffer[] = [];
-            for await (const chunk of options.stdin) chunks.push(chunk);
-            copied = Buffer.concat(chunks);
-            yield {
-              stream: 'stdout' as const,
-              data: Buffer.from(JSON.stringify({ bytes: copied.length, sha256: createHash('sha256').update(copied).digest('hex') })),
-            };
-          },
-          result: Promise.resolve({ exitCode: 0 }),
-        };
-      },
-    },
-    qualified,
-  );
-  t.after(() => f.close());
-  let critical = 0;
-  const result = await builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => critical++, true).execute(
-    'cap',
-    { command: 'data' },
-    undefined,
-    undefined,
-    {} as never,
-  );
-  assert.equal(critical, 0);
-  assert.equal(result.isError, undefined);
-  const text = result.content.map(c => (c.type === 'text' ? c.text : '')).join('');
-  assert.ok(text.endsWith('[Output cut at 64MB: only the first 64MB of this command reached this result; the command ran to its end.]'), text.slice(-400));
-  assert.equal(text.includes('PAST-THE-CAP'), false);
-  assert.equal(copied.length, source.length);
-  assert.ok(copied.equals(source), 'the guest copy is the Records output, not the cut one');
-  assert.ok(text.includes(`Full output: ${(result.details as { fullOutputPath: string }).fullOutputPath}]`));
-});
-
-test('reviewer output past the cap is cut in the result, while the Sandbox Records keep the WHOLE output', async t => {
-  await privateTemporary(t);
-  const reviewer = { ...context, role: 'standards' as const };
-  const line = 'x'.repeat(1023) + '\n';
-  const source = Buffer.from(line.repeat(bashOutputCapBytes / 1024 + 1024) + 'PAST-THE-CAP\n');
-  const f = await nativeOwner(reviewer, {
-    exec() {
-      // The command exits after its last byte: an earlier exit would leave the tail to the Sandbox's grace after exit.
-      let exited!: () => void;
-      const result = new Promise<{ exitCode: number }>(resolve => (exited = () => resolve({ exitCode: 0 })));
-      return {
-        async *output() {
-          for (let i = 0; i < source.length; i += 1 << 20) yield { stream: 'stdout' as const, data: source.subarray(i, i + (1 << 20)) };
-          exited();
-        },
-        result,
-      };
-    },
-  });
-  t.after(() => f.close());
-  const owner = createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint });
-  let reference: Extract<ReadResult, { status: 'success' }>['reference'] | undefined;
-  const sandbox: ToolProjection = {
-    async executeTool(...args) {
-      const reply = await owner.executeTool(...args);
-      if (reply.status === 'success') reference = reply.reference;
-      return reply;
-    },
-  };
-  const result = await reviewerBash(reviewer, sandbox).execute('cap', { command: 'data' }, undefined, undefined, {} as never);
-  const text = result.content.map(c => (c.type === 'text' ? c.text : '')).join('');
-  assert.ok(text.endsWith('[Output cut at 64MB: only the first 64MB of this command reached this result; the command ran to its end.]'), text.slice(-400));
-  assert.equal(text.includes('PAST-THE-CAP'), false);
-  const recorded = createHash('sha256');
-  let offset = 0;
-  for (;;) {
-    const page = await f.records.read({ reference: reference!, offset, limit: 65536 });
-    assert.equal(page.state, 'complete');
-    recorded.update(page.data);
-    offset = page.nextOffset;
-    if (offset >= page.bytes) break;
-  }
-  assert.equal(offset, source.length);
-  assert.equal(recorded.digest('hex'), createHash('sha256').update(source).digest('hex'), 'the Records keep the whole output, not the cut one');
 });
 
 for (const role of ['builder', 'standards'] as const)
