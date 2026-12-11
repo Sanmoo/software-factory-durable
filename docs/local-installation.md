@@ -982,7 +982,20 @@ systemctl --user start software-factory-<hash>.service
 
 Uma unidade existente nunca é sobrescrita (`SERVICE_UNIT_CONFLICT`); por isso a mudança do webhook não pede um `setup`
 novo: o arquivo de credencial é lido a cada alerta. O `factory alert <unidade>` também roda à mão, para conferir o
-caminho sem esperar uma falha.
+caminho sem esperar uma falha. Uma instalação que já tinha a unidade do controlador, de uma release anterior a este
+`OnFailure=`, só ganha a ligação depois de apagar essa unidade e rodar o `setup --service` de novo: a unidade preservada
+fica como estava, e o `setup` nunca a reescreve.
+
+**O que o webhook não cobre.** Fora da faixa de Node que a release declara, nada dela roda: a unidade de alerta é barrada
+no mesmo portão do controlador (`RELEASE_NODE_UNSUPPORTED`), e esse motivo fica no journal da unidade e no `doctor`
+(`release:node: blocked`), não no webhook. Sem um webhook legível, o motivo da falha também não sai da instalação: o
+`factory alert` escreve no journal da unidade de alerta, em uma linha JSON, por que não alertou.
+
+A receita manual que a unidade de alerta substitui é a do `OnFailure=` escrito à mão. Uma ferramenta de observabilidade
+que o Operador já use continua valendo, e não é preciso abandoná-la: ler o estado `failed` da unidade
+(`systemctl --user is-failed software-factory-<hash>.service`) ou procurar as linhas JSON com `code` no journal
+(`journalctl --user -u software-factory-<hash>.service -n 20 -o cat`) chega ao mesmo motivo por um canal que não depende
+desta release.
 
 **O que não é falha.** `systemctl --user stop` manda `SIGTERM` (`KillSignal=SIGTERM`, `KillMode=mixed`) ao
 `factory run`, que repassa a parada ao controlador. A parada administrativa espera a cessação confirmada de tudo o que

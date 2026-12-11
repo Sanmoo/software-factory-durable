@@ -66,6 +66,9 @@ Condição explícita que impede o avanço de um Work, com a sua saída e com qu
 **Question** (Pergunta):
 Pedido de informação ou aprovação a uma pessoa, publicado no Ticket, que o Work espera para avançar. Pergunta o Builder, durante uma Execution, que então cessa e libera o Slot; ou a fábrica, quando o Work não avança sem uma decisão. Uma mudança humana na branch do Work não gera Pergunta: a fábrica a incorpora sozinha e a conta num Relato de incorporação, e o descarte de commits humanos é um ato nativo do desenvolvedor (revert ou force push). Não é um Impediment.
 
+**Alert** (Alerta):
+Mensagem que a fábrica manda para fora dela quando a unidade do controlador fica `failed`, por uma recusa de partida ou por quedas esgotadas: leva a unidade, o `code` e a `message` da última linha JSON do journal dela e sai pelo webhook que a Installation configuration declara em `alerts.webhookFile`. É o único canal próprio da fábrica, porque sem controlador nenhum Work avança e ninguém publica nada no Ticket. Não é um Aviso, que é um comentário no Ticket, nem uma Pergunta, que espera resposta.
+
 **Notice** (Aviso):
 Comentário que a fábrica publica no Ticket quando um Work para à espera de uma pessoa e não há o que responder, ou quando recusa a admissão do Ticket por um motivo que uma pessoa levanta no GitHub, ou cancela o Work porque o Ticket ganhou sub-issues: diz o que aconteceu, quem resolve e qual é o ato. Quando o ato é no PR do Work, o Aviso sai no PR, também num Work do Jira: um commit humano que a ponta da fábrica perdeu e que o GitHub já não entrega pelo SHA, cujo ato é o desenvolvedor fazer o push dele de novo. Também sai no PR, sem ato de ninguém, o Aviso de um Stacked Work cujo PR conflita só com o tronco: explica o conflito que o GitHub mostra e que a fábrica resolve depois do merge da Base, uma vez por Base. Sai uma vez por motivo; um Aviso que ainda não foi enviado quando o motivo some é retirado e nunca é enviado, e o que já foi enviado fica onde saiu.
 
@@ -229,7 +232,7 @@ Artefato verificável a partir do qual a Factory é instalada e roda, sobre o No
 Uma Factory instalada num host a partir de uma Release. Reúne, sob um diretório raiz, a Release selecionada, a Installation configuration, a Factory definition (o `factory.yaml` local ou a cópia aplicada), as credenciais e os dados.
 
 **Installation configuration** (Configuração da Instalação):
-O que depende do host, das contas e do custo de uma Installation: o GitHub App, os Sandbox adapters com os seus Slots, o Painel, o intervalo de polling e a retenção. Vive no `config.yaml` da Installation.
+O que depende do host, das contas e do custo de uma Installation: o GitHub App, os Sandbox adapters com os seus Slots, o Painel, o webhook de alerta, o intervalo de polling e a retenção. Vive no `config.yaml` da Installation.
 
 **Factory definition** (Definição da fábrica):
 O comportamento da fábrica: os modelos de cada papel, os repositórios atendidos e os só de dependência, as Ticket sources, os MCP servers e os MCP Profiles, e o Triager. Vive num `factory.yaml` e cita credenciais só pelo caminho, sob `credentials/` da Installation. O `factory.yaml` fica na raiz da Installation ou na raiz de um repositório GitHub que a Installation configuration declara; com o repositório, a Installation guarda a **cópia aplicada** (_applied copy_): a última Factory definition válida da branch, com o seu commit.
