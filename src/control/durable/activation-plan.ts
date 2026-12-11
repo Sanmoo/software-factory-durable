@@ -79,8 +79,8 @@ export function createActivationPlan(deps: {
   async function answeredOf(current: WorkRecord | null | undefined): Promise<AnsweredQuestion[]> {
     return current
       ? (await readQuestions(session, current))
-          // A Factory Question is about the Work's budget or stop, not the Ticket: nothing for the Builder.
-          .filter(item => item.state === 'answered' && item.answer && !item.budget && !item.stop)
+          // A Factory Question is about the Work's budget, its cost ceiling or a stop, not the Ticket: nothing for the Builder.
+          .filter(item => item.state === 'answered' && item.answer && !item.budget && !item.cost && !item.stop)
           .map(item => ({ questionId: item.questionId, question: item.content.question, answer: item.answer!.text }))
       : [];
   }
