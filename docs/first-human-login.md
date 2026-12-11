@@ -1,85 +1,63 @@
-# First Factory ChatGPT login (source prerequisite)
+# Primeiro login humano: a credencial OAuth do Pi
 
-This is a standalone human setup operation, not worker activation, model qualification,
-credential CRUD, or a wizard. No live login is authorized by its implementation/tests.
-Do not run it until the operator approves a concrete finite operational manifest.
+`<raiz>/factory login --root <raiz>` é o login do **Pi**: uma operação humana, feita pelo Operador no host da
+Instalação, que cria a credencial OAuth lida pelos papéis que rodam o modelo da Release (`openai` / `gpt-6-luna`). Não é uma Execução, um Trabalho nem uma qualificação de modelo: o login não fala com o
+controlador, não abre o storage operacional e não escreve fora de `credentials/`.
 
-## Proposed ordered human stages (for confirmation, not execution)
+Num checkout de desenvolvimento, o mesmo login é `node dist/src/entrypoints/cli.js login --root <raiz>`.
 
-1. **Choose the installation and local terminal.** Confirm canonical absolute installation
-   root `R` owned by the installation UID, mode `0700`, with no symlink components.
-   `R/credentials` must be absent or owned `0700`; `R/credentials/chatgpt.json` must
-   not exist, even empty. No existing path is repaired/chmodded. Use an unrecorded
-   human terminal, not an agent session, terminal recording, redirected transcript,
-   chat, or CI. This stage produces only the nonsecret root choice.
-2. **Authorize exactly one first login.** Compiled entrypoint shape:
-   `/home/sanmoo/.local/share/mise/installs/node/24.21.0/bin/node dist/src/entrypoints/cli.js login --root R`.
-   Use the approved absolute Node 24.21.0 binary and release working directory.
-   There are no provider/auth-file/profile/key/JSON flags and no default root.
-   No command in this document has been executed as a live CLI login.
-3. **Complete native browser authorization on the same host.** The program writes
-   only the validated native authorization URL directly to `/dev/tty`, never captured
-   stdout/stderr, Records, JSONL, or sessions. The human deliberately opens that URL
-   in their browser; the program never opens a browser or runs OS commands.
-   Sign in with the chosen ChatGPT account and complete the provider's actual consent
-   UI. No specific dashboard labels are assumed. URL state/public client ID/PKCE
-   challenge are intentionally delivered to that human only. Never paste the URL,
-   password, auth code, redirect, or tokens into chat or this terminal.
-4. **Observe generic completion.** Native direct callback is
-   `http://127.0.0.1:1455/auth/callback` (no fallback port/bind host). If blocked or
-   occupied, fail closed; do not switch to manual copy/paste. Manual native prompt
-   stays input-free pending callback or cancellation; no redirect/code is collected.
-   Ctrl-C/SIGTERM and a ten-minute deadline use supported AbortSignals. Native flow
-   calls `server.close()` and `closeAllConnections()`; these and credential-write
-   draining are not proof of physical cessation.
-5. **Hold subsequent live actions for separate approval.** Success means the fixed
-   private credential was created, not entitlement, billing, refresh qualification,
-   a model request, guest/VM qualification, controller admission, or worker ACK.
-   The accepted worker later independently reads the file and registers/ACKs values
-   with its actual owner before use. No active owner exists in standalone setup.
+## 1. Antes de começar
 
-## Values and destinations
+- A raiz `R` é canônica e absoluta, do UID da instalação, modo `0700`, sem symlink no caminho. O login não descobre
+  instalação: a raiz vem só de `--root`, o launcher de uma Release aceita somente a raiz da própria instalação
+  (`RELEASE_ROOT_MISMATCH`), e argumento a mais é `INVALID_ARGUMENTS`.
+- `R/credentials` pode faltar (o login cria, `0700`) ou já existir privado e do mesmo UID. `R/credentials/chatgpt.json`
+  não pode existir, **nem vazio**: um alvo existente recusa o login antes de qualquer atividade de rede, e nada é
+  sobrescrito.
+- Use um terminal humano. O login exige um terminal: sem ele, nada é impresso e a saída é 2. Não é para sessão de
+  agente, transcrição, redirecionamento, chat nem CI. Não há flag de provedor, de arquivo de credencial nem saída JSON.
 
-- Public canonical root: CLI `--root` only; fixed derived credential path, no discovery.
-- Stable nonsecret installation UUID: generated locally into
-  `R/credentials/setup/device-id`, own `0600`; never imported from personal SDK state.
-- Native model catalog: in memory. With `modelsPath:null` and no explicit
-  `modelsStore`, the selected native runtime uses `InMemoryCodingAgentModelsStore`;
-  the supplied `modelsStorePath` is not used for persistence. The helper preflights
-  `R/credentials/setup/models-store.json` as a reserved pathname but does not create
-  or use that cache file in this configuration. Setup directory remains private
-  `0700`; explicit credentials, model network disabled, `refreshOnCreate:false`.
-  No personal/default profile is read or copied.
-- Authorization URL: native
-  `https://auth.openai.com/api/accounts/authorize`, dynamic public-client authorization
-  code + PKCE S256, resource `https://api.openai.com/v1`, direct scope
-  `chatgpt.tokens.use.direct`. Only the human TTY gets this URL.
-- Code/issued client ID: direct native in-memory loopback callback, no manual entry.
-- Native token exchange: `https://auth.openai.com/api/accounts/oauth/token`;
-  access/refresh/issued client ID are registered in the existing in-memory Records
-  registry before native memory commit/post-login synchronization/private commit.
-  No runtime key/environment/provider fallback or inference request occurs.
-- Validated credential document: only `{openai: <native OAuth credential>}` in
-  `R/credentials/chatgpt.json`, exclusively created own `0600`, regular single link,
-  **after** memory login succeeds. No bearer is returned to the CLI, written to
-  setup `auth.json`, sessions, argv, environment, logs, or public results.
+## 2. Autorizar num navegador do mesmo host
 
-## Failure and retention
+O programa entrega a URL de autorização do provedor direto no terminal (`/dev/tty`), nunca na saída capturada, nos
+Records ou numa sessão. O Operador abre essa URL no navegador do mesmo host e entra com a conta ChatGPT escolhida para
+a instalação, completando a tela de consentimento do provedor.
 
-An existing target refuses before native activity. A concurrent target appearance
-fails exclusive creation without overwrite. Missing credentials/setup directories
-may be created privately; existing unsafe objects refuse, without repair. Own
-setup UUID and directories may remain after cancellation, but no credential reservation is
-created before login success. The selected model catalog remains in memory; the
-reserved models-store pathname is only preflighted, not written by this setup.
-Native FileAuthStorageBackend performs the final
-locked **in-place** write, not atomic replacement. A failed/torn private commit
-retains the private empty/partial file and any already-written credential bytes;
-there is no rollback, deletion, rename, retry, or automatic repair. A later consumer
-rejects invalid contents. Recovery requires a separately scoped operator decision;
-do not ask an agent to inspect or print credential contents. Failure outputs are
-closed generic codes/messages without SDK bodies, causes, stacks or error URLs.
+- O retorno é direto para `http://127.0.0.1:1455/auth/callback`, sem outra porta nem outro endereço de escuta. Se ele
+  estiver ocupado ou bloqueado, o login falha fechado: não há troca para código colado à mão.
+- A URL, a senha, o código, o redirecionamento e os tokens nunca vão para o chat nem para o terminal. O programa não
+  abre navegador nem executa comando do sistema.
+- Ctrl-C ou SIGTERM cancelam o login, e um prazo de dez minutos o encerra sozinho. Cancelado, ele não deixa credencial.
 
-The same-UID/trusted-ancestor premise remains: checks and native locks are not atomic
-hostile-filesystem confinement. Human terminal recording and browser/account trust
-are operational obligations, not properties established by closed tests.
+## 3. O que fica gravado
+
+- `R/credentials/chatgpt.json`, criado exclusivamente, modo `0600`, arquivo regular de uma única ligação, com o
+  documento `{ "openai": { … } }` da credencial OAuth. Nenhum bearer é devolvido à CLI, gravado em argv, ambiente, log,
+  sessão ou resultado.
+- `R/credentials/setup/device-id`, `0600`: um UUID da instalação, gerado localmente, nunca importado de estado pessoal.
+- O catálogo de modelos do Pi fica em memória. O caminho reservado `R/credentials/setup/models-store.json` é conferido,
+  mas o login não o escreve.
+- No fim, o terminal mostra `Factory OAuth credential created. Model access and runtime operation are not qualified.`
+
+## O que o login não prova
+
+O check `factory-oauth` do [doctor](local-installation.md#o-que-doctor-prova-e-o-que-não-prova) só confere que o arquivo
+existe e é privado: ele não lê nem testa a credencial. Assinatura, cobrança, renovação, uma requisição real ao modelo,
+boot de guest, admissão no controlador e o primeiro Trabalho continuam provas separadas; o acesso ao modelo é provado
+pela primeira Execução.
+
+## Falha e retenção
+
+- Um alvo existente recusa antes de qualquer atividade do provedor. Um arquivo que aparece no meio do caminho faz a
+  criação exclusiva falhar, sem sobrescrever.
+- Diretórios `credentials/` e `credentials/setup/` ausentes podem ser criados privados; um objeto existente fora das
+  regras (modo, dono, symlink) recusa, sem reparo. O UUID e os diretórios próprios podem ficar depois de um
+  cancelamento, mas nenhuma reserva de credencial existe antes de o login dar certo.
+- O backend nativo grava no lugar, sem substituição atômica: uma falha pode deixar o arquivo privado vazio ou parcial,
+  e o login não desfaz, não apaga, não renomeia nem tenta de novo. Um consumidor posterior recusa o conteúdo inválido.
+  Recuperar é uma decisão separada do Operador; não peça a um agente para ler ou imprimir o conteúdo da credencial.
+- Uma falha sai com 2 e, com o terminal aberto, imprime só `Factory OAuth login unavailable. No automatic repair or
+  retry.`: nada de corpo do provedor, causa, pilha ou URL de erro.
+- Valem as premissas do host: o UID da instalação e os ancestrais confiáveis. As conferências e os locks nativos não são
+  confinamento atômico contra um sistema de arquivos hostil; gravar o terminal e confiar no navegador e na conta são
+  obrigações do Operador.

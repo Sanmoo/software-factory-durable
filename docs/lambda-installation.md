@@ -5,7 +5,7 @@ Operador. A Factory **nunca cria IAM** e **não guarda credenciais AWS**: o Oper
 conta com o template da release e configura um perfil AWS nomeado; a Factory passa só o nome do
 perfil ao `aws` (CLI), que resolve as credenciais.
 
-Nesta release o adapter é **validado** por `factory doctor`, **prepara** a imagem de MicroVM de um
+O adapter é **validado** por `factory doctor`, **prepara** a imagem de MicroVM de um
 ambiente (seção 5) e o controlador **executa Trabalhos** sob ele, do Ticket ao PR (seção 6).
 
 **Requisito da instalação: a branch base de cada repositório precisa estar protegida** por branch
@@ -28,7 +28,7 @@ A Visual evidence vem ligada em cada repositório (`visualEvidence`, [configura�
 programa da fábrica inline e roda com o `python3` do guest, sem nada a instalar.
 
 O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a release se
-constrói e se instala como descrito em [release](local-installation.md#release-incremento-32).
+constrói e se instala como descrito em [release](local-installation.md#release).
 A unidade de serviço do controlador é a mesma; como a Instalação avisa o time e como alertar sobre o controlador
 parado está em [Avisos e alertas](local-installation.md#avisos-e-alertas-quem-fica-sabendo-do-quê).
 
@@ -421,7 +421,7 @@ ser inspecionado: na reconciliação ele é encerrado e registrado como perda co
 `cause: not-inspected`, a partir do que a Factory lê no `origin`. Em todos os casos o boot entra no
 histórico de boots do Trabalho e a próxima sessão recebe o pacote da sessão substituta. A parada
 limpa do controlador não consome retomada operacional; as demais seguem a regra do motivo que
-encerrou a Execução (o timeout continua bloqueando, como no MVP).
+encerrou a Execução (o timeout continua bloqueando, com o Bloqueio `EXECUTION_TIMEOUT` do desenvolvedor).
 
 **Checkpoint.** Quando essa conferência acha trabalho sem commit e não há sessão do Builder para
 receber a correção (worker interrompido, sessão encerrada, canal de ferramentas fechado com o
@@ -475,11 +475,11 @@ para o hook ainda empurrar o marcador.
 
 ## 11. Atualizar para a release com `.factory/Dockerfile`
 
-A partir desta release o ambiente de cada repositório é `.factory/Dockerfile`, e `.factory/environment.yaml` deixa de
-ser lido, numa troca direta, sem período de convivência. Antes de atualizar:
+O ambiente de cada repositório é `.factory/Dockerfile`, e `.factory/environment.yaml` não é mais lido, numa troca
+direta, sem período de convivência. Antes de atualizar:
 
 1. Conclua ou entregue os Trabalhos em andamento. Um Trabalho fixado em `.factory/environment.yaml` não prepara nem
-   inicia mais o seu ambiente nesta release, e um repositório só com `.factory/environment.yaml` bloqueia os Trabalhos
+   inicia mais o seu ambiente, e um repositório só com `.factory/environment.yaml` bloqueia os Trabalhos
    novos com `ENVIRONMENT_DECLARATION_INVALID` (`.factory/Dockerfile: required`).
 2. Em cada repositório configurado, faça o merge de um `.factory/Dockerfile` na branch base, equivalente ao
    `.factory/environment.yaml` de hoje: parta de um dos [exemplos](environment-examples), acrescente os pacotes que a
