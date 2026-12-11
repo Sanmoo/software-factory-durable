@@ -139,6 +139,31 @@ export const merged = (overrides: Partial<OwnPullRequestFacts> = {}) =>
   });
 
 /** CodeRepository double for ticket 17 (only the two delivery operations; everything else throws). */
+/**
+ * GitHub's own branch cleanup as the CodeRepository port performs it: the branch goes only while its tip is exactly the merged own pull
+ * request head. `forced` supplies a synthetic outcome for the failure paths (absent, refused, failed, kept, indeterminate).
+ */
+export function branchCleanupDouble(branch: Record<string, string>, forced?: () => BranchCleanupResult['outcome'] | undefined) {
+  return async (selection: BranchCleanupSelection, effect: { effectId: string }): Promise<BranchCleanupResult> => {
+    const observedAt = new Date().toISOString();
+    const result = (outcome: BranchCleanupResult['outcome'], code: string, tip: string | null): BranchCleanupResult => ({
+      outcome,
+      code,
+      observedAt,
+      tip,
+      revocation: 'revoked',
+      nextStep: 'synthetic',
+      effectId: effect.effectId,
+    });
+    const override = forced?.();
+    if (override) return result(override, `SYNTHETIC_${override.toUpperCase()}`, null);
+    const tip = branch[selection.branch];
+    if (tip === undefined) return result('absent', 'BRANCH_ABSENT', null);
+    if (tip !== selection.expectedTip) return result('refused', 'BRANCH_TIP_CHANGED', tip);
+    delete branch[selection.branch];
+    return result('removed', 'BRANCH_DELETED', tip);
+  };
+}
 export function deliveryRepository(state: {
   pull: OwnPullRequestFacts | 'unavailable';
   branch: Record<string, string>;
@@ -167,25 +192,9 @@ export function deliveryRepository(state: {
         ? { kind: 'unavailable', source: 'github-rest', observedAt, code: 'GITHUB_QUERY_FAILED', nextStep: 'synthetic' }
         : { kind: 'observed', source: 'github-rest', observedAt, repositoryId: 3, pullRequest: structuredClone(state.pull) };
     },
-    async cleanupBranch(selection: BranchCleanupSelection, effect) {
+    cleanupBranch(selection, effect) {
       calls.push({ method: 'cleanupBranch', args: { selection, effect } });
-      const observedAt = new Date().toISOString();
-      const forced = state.branchOutcomes?.shift();
-      const result = (outcome: BranchCleanupResult['outcome'], code: string, tip: string | null): BranchCleanupResult => ({
-        outcome,
-        code,
-        observedAt,
-        tip,
-        revocation: 'revoked',
-        nextStep: 'synthetic',
-        effectId: effect.effectId,
-      });
-      if (forced) return result(forced, `SYNTHETIC_${forced.toUpperCase()}`, null);
-      const tip = state.branch[selection.branch];
-      if (tip === undefined) return result('absent', 'BRANCH_ABSENT', null);
-      if (tip !== selection.expectedTip) return result('refused', 'BRANCH_TIP_CHANGED', tip);
-      delete state.branch[selection.branch];
-      return result('removed', 'BRANCH_DELETED', tip);
+      return branchCleanupDouble(state.branch, () => state.branchOutcomes?.shift())(selection, effect);
     },
     async cleanupLostMarkers(selection, effect) {
       calls.push({ method: 'cleanupLostMarkers', args: { selection, effect } });

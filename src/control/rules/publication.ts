@@ -374,9 +374,8 @@ export const otherWorkBranches = (works: readonly ListedWork[], self: { workId: 
  */
 export type OtherWorkCleanup = {
   branch: string;
-  /** The Work is Delivered: only a Delivered Work's own branch is ever cleaned (an open or cancelled Work keeps its own). */
-  delivered: boolean;
-  /** `delivery.merge.headSha`: the merged own pull request head the tip must be for the Cleanup to delete the branch (none when never Delivered). */
+  /** `delivery.merge.headSha`: the merged own pull request head the tip must be for the Cleanup to delete the branch. A Work never Delivered
+   * (an open or cancelled one) has none: its own branch is never cleaned. */
   headSha: string | null;
   /** `removed`: an attempt recorded the deletion; `intended`: its result is not recorded yet; `other`: no attempt, or another result. */
   outcome: 'removed' | 'intended' | 'other';
@@ -402,8 +401,8 @@ const cleanupEntryOf = (work: ListedWork, self: { workId: string; repositoryId: 
   if (!anotherWorkInRepository(work, self) || !branch) return [];
   const resource = resourceOf(work, `remote-branch:${branch}`);
   if (!resource) return [];
-  const delivered = work.result === 'delivered';
-  return [{ branch, delivered, headSha: delivered ? (work.delivery?.merge?.headSha ?? null) : null, outcome: cleanupOutcomeOf(resource) }];
+  const headSha = work.result === 'delivered' ? (work.delivery?.merge?.headSha ?? null) : null;
+  return [{ branch, headSha, outcome: cleanupOutcomeOf(resource) }];
 };
 /** Whether `work` is ANOTHER Work of this installation in the repository `self` decides for. */
 const anotherWorkInRepository = (work: ListedWork, self: { workId: string; repositoryId: number }) =>
@@ -586,9 +585,7 @@ export function guestReachableRefChanges(
  * Cleanup deletes the branch at; undefined otherwise (a creation, a move, another tip, a Work never Delivered).
  */
 const cleanupAt = (cleanups: readonly OtherWorkCleanup[] | undefined, ref: string, tip: string | undefined, now: string | undefined) =>
-  tip !== undefined && now === undefined
-    ? (cleanups ?? []).find(cleanup => cleanup.delivered && cleanup.headSha === tip && `refs/heads/${cleanup.branch}` === ref)
-    : undefined;
+  tip !== undefined && now === undefined ? (cleanups ?? []).find(cleanup => cleanup.headSha === tip && `refs/heads/${cleanup.branch}` === ref) : undefined;
 /**
  * Whether every change of `changed` may be the deletion another Work's own Cleanup is making — its attempt recorded as `intended`, its result
  * not recorded yet — so nothing is decided on this read and a later pass reads the ref again (as `unsettledConcurrentPushes`, and never a
