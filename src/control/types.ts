@@ -98,7 +98,7 @@ export type AccessView = {
   /** One diagnosis per configured Jira source (absent without Jira sources). */
   jiraResults?: JiraAccessDiagnostic[];
 };
-/** Per-repository limits of the validated configuration (spec §11.2): defaults 3/3, and a Tempo limite of 4 h when the repository declares none. */
+/** Per-repository limits of the validated configuration: defaults 3/3, and a Tempo limite of 4 h when the repository declares none. */
 export type ConfiguredRepository = GitHubScope & {
   base: string;
   label: string;
