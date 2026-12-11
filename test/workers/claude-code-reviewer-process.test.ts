@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -182,3 +183,141 @@ test(`Reviewers on Claude Code running at the same time leave no Claude Code pro
     } else assert.equal(run.api.messages().length, 1);
   }
 });
+
+// The Pedido de reenvio on Claude Code: a final message that is not an Opinion goes back to the SAME open session as one more user turn, as on
+// the Pi, with the same fixed request text and the same bound. The route is the loopback API double: what the model receives is the request.
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const opinionText = (value: Record<string, unknown> = {}) =>
+  '```json\n' +
+  JSON.stringify({
+    role: 'spec',
+    conclusion: 'clean',
+    coverage: { scope: 'broad', justification: 'Whole proposal and its preserved sources.', examined: ['/workspace/checkout/src/a.ts'] },
+    findings: [],
+    limitations: [],
+    ...value,
+  }) +
+  '\n```';
+const unescapedQuotes = (quote: string) =>
+  `\`\`\`json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"${quote}","examined":["/workspace/checkout/src/a.ts"]},"findings":[],"limitations":[]}\n\`\`\``;
+const tooLong = opinionText({ coverage: { scope: 'broad', justification: 'x'.repeat(1549), examined: [] } });
+/** The resubmission requests the opinion records, by error class. */
+const resubmissionCodes = (opinion: Record<string, unknown>) => (opinion.resubmissions as { code: string }[] | undefined)?.map(item => item.code);
+/** The user turn the binary added for the last request: what the session was asked, never the conversation it already carries. */
+const lastUserTurn = (body: { messages: unknown[] }) => {
+  const message = body.messages.at(-1) as { role: string; content: { type: string; text?: string }[] };
+  return { role: message.role, text: message.content.map(block => block.text ?? '').join('\n') };
+};
+
+test(
+  'a final message whose JSON does not open is sent back on the SAME session: the valid resubmission is the attempt opinion, with one request',
+  { timeout: remainingMs() },
+  async t => {
+    const broken = verdict('clean').replace(/}\n```$/, '\n```');
+    const run = await launch(t, [{ text: broken }, { text: verdict('clean') }], { role: 'spec', files, bootstrap: review([]) });
+    assert.equal(run.code, 0, run.output);
+    const result = resultOf(run);
+    const { opinion } = result;
+    assert.deepEqual([result.status, opinion.conclusion, opinion.code], ['completed', 'clean', null]);
+    assert.deepEqual(opinion.resubmissions, [{ code: 'parse', messageSha256: digest(broken) }]);
+    const bodies = run.api.messages();
+    assert.equal(bodies.length, 2, 'the first turn and exactly one resubmission turn of the same session');
+    const request = lastUserTurn(bodies[1]!);
+    assert.equal(request.role, 'user');
+    assert.match(request.text, /not an Opinion in the required format \(parse\)/);
+    assert.match(request.text, /the JSON does not open: .*at position \d+/, 'the Reviewer is told where its JSON broke');
+    assert.match(request.text, /do not redo the review/);
+    assert.doesNotMatch(request.text, /"role"|"coverage"|"justification"/, 'the request never repeats the refused text');
+  },
+);
+
+test(
+  'unescaped quotes inside coverage.justification are refused, and the resubmission fixes only the format on Claude Code',
+  { timeout: remainingMs() },
+  async t => {
+    for (const quote of ['skill section "Observações dos Revisores"', 'the publication "Reviewer notes" fact']) {
+      const refused = unescapedQuotes(quote);
+      const run = await launch(t, [{ text: refused }, { text: verdict('clean') }], { role: 'spec', files, bootstrap: review([]) });
+      const result = resultOf(run);
+      assert.deepEqual([result.status, result.opinion.conclusion, result.opinion.code], ['completed', 'clean', null]);
+      assert.deepEqual(result.opinion.resubmissions, [{ code: 'parse', messageSha256: digest(refused) }]);
+      const bodies = run.api.messages();
+      assert.equal(bodies.length, 2);
+      const request = lastUserTurn(bodies[1]!);
+      assert.match(request.text, /not an Opinion in the required format \(parse\)/);
+      assert.doesNotMatch(request.text, /Observações dos Revisores|Reviewer notes/, 'the request never repeats the refused text');
+    }
+  },
+);
+
+test(
+  'a coverage.justification over its limit returns a request that names the field, the limit and the size received, and the resubmission is the opinion',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(t, [{ text: tooLong }, { text: verdict('clean') }], { role: 'spec', files, bootstrap: review([]) });
+    const result = resultOf(run);
+    assert.deepEqual([result.status, result.opinion.conclusion, result.opinion.code], ['completed', 'clean', null]);
+    assert.deepEqual(result.opinion.resubmissions, [{ code: 'limit', messageSha256: digest(tooLong) }]);
+    const bodies = run.api.messages();
+    assert.equal(bodies.length, 2);
+    const request = lastUserTurn(bodies[1]!);
+    assert.match(request.text, /coverage\.justification: 1549 characters \(limit 1500 characters\)/);
+    assert.doesNotMatch(request.text, /x{10}/, 'the request never repeats the refused text');
+  },
+);
+
+test(
+  'three refused final messages: exactly two resubmission requests, and the attempt ends REVIEW_VERDICT_INVALID with the last message over its limit',
+  { timeout: remainingMs() },
+  async t => {
+    const truncated = verdict('clean').replace(/}\n```$/, '\n```');
+    const run = await launch(t, [{ text: 'Everything looks fine.' }, { text: truncated }, { text: tooLong }], {
+      role: 'spec',
+      files,
+      bootstrap: review([]),
+    });
+    const result = resultOf(run);
+    const { opinion } = result;
+    assert.equal(run.api.messages().length, 3, 'the first turn and exactly two resubmission turns: the limit is never passed');
+    assert.deepEqual([opinion.conclusion, opinion.code, opinion.finalMessageSha256], ['failure', 'REVIEW_VERDICT_INVALID', digest(tooLong)]);
+    assert.deepEqual(resubmissionCodes(opinion), ['format', 'parse']);
+    assert.deepEqual(opinion.overLimit, [{ path: 'coverage.justification', limit: 1500, size: 1549, unit: 'characters' }]);
+  },
+);
+
+test(
+  'a verdict refused by role or by basis is NOT sent back on Claude Code: only a format error gets a resubmission request',
+  { timeout: remainingMs() },
+  async t => {
+    const wrongBasis = opinionText({
+      conclusion: 'findings',
+      findings: [{ id: 'X', basis: 'rule', reference: 'r', location: { path: '/workspace/checkout/src/a.ts' }, summary: 's' }],
+    });
+    for (const [expected, refused] of [
+      ['REVIEW_VERDICT_ROLE_MISMATCH', opinionText({ role: 'standards' })],
+      ['REVIEW_VERDICT_BASIS_INVALID', wrongBasis],
+    ] as const) {
+      const run = await launch(t, [{ text: refused }], { role: 'spec', files, bootstrap: review([]) });
+      const result = resultOf(run);
+      assert.equal(run.api.messages().length, 1, `${expected} gets no resubmission turn`);
+      assert.deepEqual([result.opinion.conclusion, result.opinion.code, 'resubmissions' in result.opinion], ['failure', expected, false]);
+    }
+  },
+);
+
+test(
+  'a resubmission turn is charged to the attempt budget on Claude Code: a budget that runs out while asking for the Opinion again ends REVIEWER_BUDGET_EXHAUSTED',
+  { timeout: remainingMs() },
+  async t => {
+    // Two requests of budget: the first turn and its resubmission turn. The third one passes it and closes the session.
+    const run = await launch(t, [{ text: 'First.' }, { text: 'Second.' }, { text: 'Third.' }], {
+      role: 'spec',
+      files,
+      bootstrap: { ...review([]), reviewerBudget: { requests: 2, tools: 160, deadlineMs: 30 * 60_000 } },
+    });
+    const result = resultOf(run);
+    assert.ok(run.api.messages().length >= 2, 'the resubmission turn was a model request of the same session');
+    assert.deepEqual([result.status, result.opinion.conclusion, result.opinion.code], ['interrupted', 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
+    assert.deepEqual(resubmissionCodes(result.opinion), ['format'], 'the one request the session carried is recorded; the one the budget refused is not');
+  },
+);

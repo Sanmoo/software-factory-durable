@@ -69,7 +69,8 @@ for (const [what, text] of [
   ['leaves out', ''],
 ] as const)
   test(`a verdict a Reviewer on Claude Code ${what} is a failure, never zero findings`, { timeout: remainingMs() }, async t => {
-    const { result } = await reviewInProcess(t, [{ text }], { files, review: review([]) });
+    // The model answers the same way to the resubmission requests, so the attempt ends on its last message.
+    const { result } = await reviewInProcess(t, [{ text }, { text }, { text }], { files, review: review([]) });
     assert.deepEqual([result.opinion.conclusion, result.opinion.code, result.opinion.findings], ['failure', 'REVIEW_VERDICT_INVALID', []]);
   });
 

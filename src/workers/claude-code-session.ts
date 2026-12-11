@@ -45,7 +45,17 @@ import { builderEdit } from './edit.js';
 import { createToolLedger } from './gates.js';
 import { invocationBudget, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
-import { composeOpinion, createReadObserver, type SessionMode, observedRead, recordOpinion, reviewerBashOffered } from './review.js';
+import {
+  composeOpinion,
+  createReadObserver,
+  type ReviewerAttempt,
+  type SessionMode,
+  observedRead,
+  recordOpinion,
+  reviewerAttempt,
+  reviewerBashOffered,
+  takeResubmissionTurn,
+} from './review.js';
 import { reviewerTools } from './reviewer-tools.js';
 import { readTicketTool, ticketTools } from './read-ticket.js';
 import { builderToolNames } from './session-ref.js';
@@ -662,6 +672,34 @@ async function builderTurns(
 }
 
 /**
+ * A Reviewer's turns. Once the inventory is verified the first turn runs; a turn that ends normally with a final message that is not an
+ * Opinion asks for the whole Opinion again as the next turn of the SAME open session, exactly as on the Pi and within the attempt's bounded
+ * resubmission requests, and that turn charges the attempt's own budget. A message that is an Opinion, an attempt whose requests are used up,
+ * or a session that closed for any other reason ends it; a session that ended while the next turn was awaited ended interrupted.
+ */
+async function reviewerTurns(
+  turns: ReturnType<typeof sessionTurns>,
+  input: ReturnType<typeof sessionInput>,
+  attempt: ReviewerAttempt,
+  finalText: () => string | null,
+  closed: () => boolean,
+) {
+  if (turns.sessionId() === undefined) throw new Error('WORKER_TOOLS_DRIFT');
+  input.turn([]);
+  let result = await turns.next();
+  for (;;) {
+    const again = takeResubmissionTurn(attempt, finalText(), closed() || result?.subtype !== 'success');
+    if (again === null) break;
+    input.turn(again);
+    const next = await turns.next();
+    // The binary ended the session while the resubmission turn was awaited: the attempt is interrupted, never an Opinion of silence.
+    if (next === undefined) return { result: undefined, interrupted: true };
+    result = next;
+  }
+  return { result, interrupted: false };
+}
+
+/**
  * One session of a role on this Harness, run by the Agent SDK with the pinned binary as a subprocess: `tools` (Pi definitions) served by the
  * in-process MCP server and announced as its own, none of the binary's tools, no other MCP server and none of the operator's configuration.
  * Any other tool call is denied, and the turn ends after a call once `stop` says so. `exits` receives the end of each binary started.
@@ -786,6 +824,8 @@ async function activation(options: Options, invocation: Invocation, receipt: Out
   };
   const opened: ReturnType<typeof open>[] = [];
   let ended: Awaited<ReturnType<typeof builderTurns>> | undefined;
+  // A Reviewer's attempt keeps its own resubmission requests, as its opinion records them.
+  const attempt = reviewerAttempt();
   try {
     const first = await firstTurn(item => {
       const session = open(item);
@@ -793,7 +833,16 @@ async function activation(options: Options, invocation: Invocation, receipt: Out
       return session;
     }, resumed);
     Object.assign(resumed, first.resumed);
-    ended = await builderTurns(first.turns, first.input, roleTools, options, invocation, signal);
+    ended =
+      invocation.context.role === 'builder'
+        ? await builderTurns(first.turns, first.input, roleTools, options, invocation, signal)
+        : await reviewerTurns(
+            first.turns,
+            first.input,
+            attempt,
+            () => verdict.text(),
+            () => signal.aborted || failure !== undefined || budget.closure() !== undefined,
+          );
   } catch (error) {
     if (!signal.aborted && !roleTools.asked()) throw error;
   } finally {
@@ -809,7 +858,10 @@ async function activation(options: Options, invocation: Invocation, receipt: Out
   const ends = outcome(roleTools.asked(), roleTools.yielded(), completedNormally(signal, ended), ending.cause(), failure, turns.quota(), budget.closure());
   const sessionFile = await preservedSession(profile.directory, directories.config, turns.sessionId(), resumed.continued);
   if (invocation.context.role === 'builder') return { ...ends, receipt, sessionFile, ...builderFacts(roleTools.tools, mcp) };
-  return { ...(await reviewerOpinion(options, invocation, ends, verdict.text(), { file: sessionFile, ...resumed.mode }, observer)), receipt };
+  return {
+    ...(await reviewerOpinion(options, invocation, ends, verdict.text(), { file: sessionFile, ...resumed.mode }, observer, attempt.requests)),
+    receipt,
+  };
 }
 
 /**
@@ -868,6 +920,7 @@ async function reviewerOpinion(
   finalText: string | null,
   session: SessionMode & { file: string | null },
   observer: ReturnType<typeof createReadObserver>,
+  resubmissions: ReviewerAttempt['requests'],
 ) {
   const { profile } = options;
   // A Reviewer's tools exist only with its review input.
@@ -892,6 +945,7 @@ async function reviewerOpinion(
     model: { providerId: profile.providerId, modelId: profile.modelId },
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
     host: observer.summary(review.required),
+    resubmissions,
     ...(closedBy && { closedBy }),
     quotaResetsAt: 'quotaResetsAt' in ends ? ends.quotaResetsAt : undefined,
   });

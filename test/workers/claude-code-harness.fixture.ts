@@ -49,46 +49,52 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
       await mkdir(native, { recursive: true });
       await writeFile(join(native, `${sessionId}.jsonl`), `${JSON.stringify({ sessionId })}\n`);
       yield message({ type: 'result', subtype: 'success', total_cost_usd: 0 });
-      if ((await input.next()).done) return;
-      for (let turn = turns.shift(); turn; turn = turns.shift()) {
-        if (signal.aborted) return;
-        assert.ok(!('announce' in turn), 'only the first turn announces');
-        if ('retry' in turn) {
-          for (let attempt = 1; attempt <= 10 && !signal.aborted; attempt++) {
-            log.requests++;
-            yield message({ type: 'system', subtype: 'api_retry', error: turn.retry, attempt });
-          }
-          return;
-        }
-        if ('waitMs' in turn) {
-          log.requests++;
-          await new Promise(resolve => setTimeout(resolve, turn.waitMs));
-          continue;
-        }
-        log.requests++;
-        const id = `msg_${log.requests}`;
-        if ('quota' in turn) {
-          yield message({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: turn.quota } });
-          yield message({ type: 'assistant', error: 'rate_limit', parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
-          return;
-        }
-        const model = turn.model ?? options.model;
-        yield event({ type: 'message_start', message: { id, model, usage: { input_tokens: 10, output_tokens: 1 } } });
-        if (signal.aborted) return;
-        const uses = 'toolUse' in turn ? [turn.toolUse] : 'toolUses' in turn ? turn.toolUses : [];
-        const content = uses.length ? uses.map(use => ({ type: 'tool_use', ...use })) : [{ type: 'text', text: 'text' in turn ? turn.text : '' }];
-        yield message({ type: 'assistant', parent_tool_use_id: null, message: { id, model, content } });
-        yield event({ type: 'message_delta', usage: { output_tokens: 5 } });
-        yield event({ type: 'message_stop' });
-        if (!uses.length) break;
-        for (const use of uses) {
+      // As the binary does: each later user message runs one turn, and the session stays open for the next one until the script ends.
+      let cost = 0;
+      for (let asked = await input.next(); !asked.done; asked = await input.next()) {
+        for (let turn = turns.shift(); turn; turn = turns.shift()) {
           if (signal.aborted) return;
-          const tool = tools.find(item => `mcp__factory__${item.name}` === use.name);
-          const result = tool ? await tool.handler(use.input, {}) : { content: [{ type: 'text', text: `No such tool available: ${use.name}` }], isError: true };
-          log.calls.push({ name: use.name, result });
+          assert.ok(!('announce' in turn), 'only the first turn announces');
+          if ('retry' in turn) {
+            for (let attempt = 1; attempt <= 10 && !signal.aborted; attempt++) {
+              log.requests++;
+              yield message({ type: 'system', subtype: 'api_retry', error: turn.retry, attempt });
+            }
+            return;
+          }
+          if ('waitMs' in turn) {
+            log.requests++;
+            await new Promise(resolve => setTimeout(resolve, turn.waitMs));
+            continue;
+          }
+          log.requests++;
+          const id = `msg_${log.requests}`;
+          if ('quota' in turn) {
+            yield message({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: turn.quota } });
+            yield message({ type: 'assistant', error: 'rate_limit', parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
+            return;
+          }
+          const model = turn.model ?? options.model;
+          yield event({ type: 'message_start', message: { id, model, usage: { input_tokens: 10, output_tokens: 1 } } });
+          if (signal.aborted) return;
+          const uses = 'toolUse' in turn ? [turn.toolUse] : 'toolUses' in turn ? turn.toolUses : [];
+          const content = uses.length ? uses.map(use => ({ type: 'tool_use', ...use })) : [{ type: 'text', text: 'text' in turn ? turn.text : '' }];
+          yield message({ type: 'assistant', parent_tool_use_id: null, message: { id, model, content } });
+          yield event({ type: 'message_delta', usage: { output_tokens: 5 } });
+          yield event({ type: 'message_stop' });
+          if (!uses.length) break;
+          for (const use of uses) {
+            if (signal.aborted) return;
+            const tool = tools.find(item => `mcp__factory__${item.name}` === use.name);
+            const result = tool
+              ? await tool.handler(use.input, {})
+              : { content: [{ type: 'text', text: `No such tool available: ${use.name}` }], isError: true };
+            log.calls.push({ name: use.name, result });
+          }
         }
+        yield message({ type: 'result', subtype: 'success', total_cost_usd: (cost += 0.001) });
+        if (!turns.length) return;
       }
-      yield message({ type: 'result', subtype: 'success', total_cost_usd: 0.001 });
     }
     return Object.assign(session(), { close() {} });
   };
