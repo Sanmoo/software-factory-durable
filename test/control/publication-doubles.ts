@@ -213,15 +213,6 @@ export function executionDoubles(
     }
     return out;
   }
-  /** Whether `ancestor` is `head` or a parent of it, as the graph the test scripts says (an unknown parent ends the walk). */
-  function contains(head: string, ancestor: string): boolean {
-    let node: string | undefined = head;
-    while (node) {
-      if (node === ancestor) return true;
-      node = remote.graph?.[node]?.[0];
-    }
-    return false;
-  }
   async function preservationGate(input: { branch: string }): Promise<PreservationObservation> {
     calls.push({ kind: 'gate', detail: input });
     if (!guest.head) return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
@@ -245,7 +236,7 @@ export function executionDoubles(
     if (guest.checkpointAnswer) return guest.checkpointAnswer;
     // A push that would replace a tip HEAD does not contain is refused by the branch, as the real one is (the Factory leases no human tip).
     const tip = remote.refs?.[input.branch];
-    if (!input.lease && tip && tip !== 'unknown' && !contains(guest.head, tip)) {
+    if (!input.lease && tip && tip !== 'unknown' && !reachable(remote, tip, guest.head)) {
       return { status: 'refused', code: 'PUSH_REJECTED', detail: 'the Work branch did not take the checkpoint' };
     }
     const automatic = guest.modified > 0 || guest.untracked > 0 || guest.stashes > 0;
