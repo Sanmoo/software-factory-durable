@@ -689,10 +689,10 @@ test('the multi-round delivery tells the Builder exactly how to hand off again',
       'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. A Reviewer note (the "notes" of an opinion) ' +
       'asks no treatment: it says what the review did not verify, never a finding. ' +
       'Then call handoff again, alone, with `treatments` for EVERY finding listed above for round 2 (round, role, findingId, outcome ' +
-      'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your documented `gates` re-run as your LAST commands. The Factory decides whether Standards and Spec review again: any ' +
+      'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your `gates` as you declare them (passed, or failed/not run with your reason). The Factory decides whether Standards and Spec review again: any ' +
       'change of content or context gets a new round; unchanged content or a commit holding exactly the reviewed content does not. Not adopting a ' +
-      'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. A ' +
-      'waiver or an approval required by a skill without a concrete prior authorization is a question for the operator (ask_user), never a guess.\n',
+      'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. An approval a skill requires, ' +
+      'without a concrete prior authorization, is a question for the operator (ask_user), never a guess.\n',
   );
 });
 

@@ -113,7 +113,7 @@ export type SummaryInput = {
 
 /**
  * Ticket 48: the structured, bounded state a new Builder session receives instead of re-reading its whole previous session — the last phase,
- * the last gates the Host evidenced with their real results, and every answered Question with its answer (which must never be asked again).
+ * the last gates as the Builder declared them, and every answered Question with its answer (which must never be asked again).
  * Guest/model-originated text (questions, gate commands) and operator answers are fenced data. Older answered Questions are dropped first
  * (counted) when the bound is reached; the newest are kept.
  */

@@ -1400,7 +1400,7 @@ export type ReviewRoundView = {
   kind?: 'review' | 'exemption';
   closing?: boolean;
   exemption?: { kind: 'unchanged' | 'identical-commit' | 'rebased'; reviewedRound: number; head: string; reviewedHead: string; contentSha256: string } | null;
-  /** Treatments and Host gate evidence the Builder host attached to this capture. */
+  /** Treatments and the gates the Builder declared with this capture. */
   declarations?: HandoffDeclarations | null;
   handoff: { at: string; invocationId: string; status: 'captured' | 'failure'; code: string | null; detail: string | null; summary: ProposalHandoff | null };
   versions: {

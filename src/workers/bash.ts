@@ -347,7 +347,7 @@ function reviewerFailure(code: string, options: ExecOptions): Error {
 /**
  * The Bash of a Standards or Spec reviewer: the native tool over the Sandbox's `bash`, which runs it as the guest's read-only user. Unlike the
  * Builder's, a failed, timed out or lost command is an ordinary tool error: the reviewer has no effects to protect, so its `read` goes on.
- * No output copy (a truncated output is repeated with a smaller selection), no gate evidence and no push policy.
+ * No output copy (a truncated output is repeated with a smaller selection) and no push policy.
  */
 export function reviewerBash(context: ToolContext, sandbox: ToolProjection): ToolDefinition {
   let cut = false;
