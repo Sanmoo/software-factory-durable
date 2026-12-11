@@ -28,6 +28,8 @@ function noteDiscarded(
 
 /** What marks the confirmed commit of an acceptance as the Factory's own checkpoint. */
 const checkpointMark = (made: boolean | undefined) => (made ? { checkpoint: true as const } : {});
+/** The commits a checkpoint published that no review round approved: bounded like the heads of the Work, oldest kept. */
+const unreviewedMark = (commits: readonly string[] | undefined) => (commits?.length ? { unreviewed: [...new Set(commits)].slice(-32) } : {});
 
 /** One check of the gate. An acceptance is the Work's new confirmed commit, in the same commit. */
 export async function recordGateCheck(
@@ -43,6 +45,8 @@ export async function recordGateCheck(
     discarded?: string[];
     /** An acceptance of the commit the Factory's own checkpoint published: the Work records it as such. */
     checkpoint?: boolean;
+    /** The commits of the Builder that checkpoint published, which no review round approved (bounded, oldest first). */
+    unreviewed?: readonly string[];
   },
 ) {
   return guardedChange(
@@ -66,6 +70,7 @@ export async function recordGateCheck(
           boot: input.boot,
           occasion: input.occasion,
           ...checkpointMark(input.checkpoint),
+          ...unreviewedMark(input.unreviewed),
         });
         // Acceptance finding A6: a publication blocked because its live basis was not seen on `origin` is no dead end once the gate confirms it there.
         liftLiveBlock(work, at, 'preservation-gate');
@@ -110,10 +115,16 @@ function lastRefusal(work: WorkRecord | null | undefined, executionId: string) {
   return work && execution && gate && last?.outcome === 'refused' ? { work, execution, gate, last } : null;
 }
 
-/** What the refusal records of the Factory's checkpoint: the commit it published, or the code (and the bounded reason) it was refused for. */
+/** What the refusal records of the Factory's checkpoint: the commit it published (and whether the Factory made it), the commits of the Builder it published, or why it was refused. */
 function checkpointRecord(outcome: CheckpointOutcome) {
   if (outcome.status === 'pushed')
-    return { status: outcome.status, commit: outcome.commit, ...(outcome.unkept ? { detail: outcome.unkept.slice(0, 300) } : {}) };
+    return {
+      status: outcome.status,
+      commit: outcome.commit,
+      ...(outcome.automatic ? { automatic: outcome.automatic } : {}),
+      ...(outcome.commits?.length ? { commits: outcome.commits } : {}),
+      ...(outcome.unkept ? { detail: outcome.unkept.slice(0, 300) } : {}),
+    };
   if (outcome.status === 'refused') return { status: outcome.status, code: outcome.code, detail: outcome.detail.slice(0, 300) };
   return { status: outcome.status, code: outcome.code };
 }

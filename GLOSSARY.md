@@ -58,7 +58,7 @@ Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o tra
 Execution que a fábrica começa sozinha depois de uma falha que não pede o julgamento de ninguém, como uma Perda; cada uma gasta uma unidade do orçamento de recuperações do Work. A retomada depois de um reinício feito pelo operador não é uma Recovery.
 
 **Checkpoint**:
-Commit que a própria fábrica faz, com a sua identidade fixa e marcado como automático, do trabalho que o Builder deixou sem commit num Sandbox ainda vivo quando já não há sessão do Builder para corrigir o workspace. Vai para a branch do Work e evita uma Perda; a Recovery seguinte é avisada de que ele é automático e possivelmente incompleto. Um stash que não se aplica sobre ele fica de fora e é registrado como Perda, com o motivo.
+Publicação que a própria fábrica faz na branch do Work, num Sandbox ainda vivo quando já não há sessão do Builder para corrigir o workspace, do trabalho que o Builder deixou sem commit (num commit com a identidade fixa dela, marcado como automático) ou commitado e não publicado. Evita uma Perda; a Recovery seguinte é avisada do que ele publicou: um commit automático e possivelmente incompleto, ou commits do Builder que nenhuma rodada de revisão aprovou. Um stash que não se aplica sobre ele fica de fora e é registrado como Perda, com o motivo.
 
 **Impediment** (Bloqueio):
 Condição explícita que impede o avanço de um Work, com a sua saída e com quem a resolve: o desenvolvedor, pelo issue tracker ou pelo GitHub; o operador, na instalação; ou ninguém, quando ela se resolve sozinha.

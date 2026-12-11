@@ -27,10 +27,13 @@ export const unpublishedRefusal = (decision: GateDecision) => decision.outcome =
  * correction integrates it under the Builder's work and publishes over exactly it; the lease never authorizes replacing it.
  */
 export type GateLease = { sha: string; human: boolean };
-/** The refusal the loss records when the checkpoint did not save the work: the refusal of the gate, then why the Factory could not commit it. */
+/**
+ * The refusal the loss records when the checkpoint did not save the work: the refusal of the gate, then why the Factory could not publish it.
+ * The part of the gate's own detail is wide enough for the commits it names whole; the whole reason stays within its bound.
+ */
 export function checkpointRefusal(refusal: GateRefusal, outcome: Exclude<CheckpointOutcome, { status: 'pushed' }>): GateRefusal {
   const cause = outcome.status === 'refused' ? `refused (${outcome.code}): ${outcome.detail}` : `not made (${outcome.code})`;
-  return { code: refusal.code, detail: `${refusal.detail.slice(0, 120)}; the Factory's checkpoint of it was ${cause}`.slice(0, 400) };
+  return { code: refusal.code, detail: `${refusal.detail.slice(0, 200)}; the Factory's checkpoint of it was ${cause}`.slice(0, 400) };
 }
 
 /**

@@ -363,7 +363,8 @@ export function guestFake(host: FakeGuestHost) {
     },
     // The fixed checkpoint program (`src/sandbox/lambda/checkpoint.ts`): the real one runs with the local bash and git in
     // `lambda-checkpoint.test.ts`; here only its contract is modelled. What the checkout holds uncommitted becomes ONE commit on top of HEAD that
-    // the remote takes when it accepts the credential and the push is a creation, a fast-forward of HEAD or on the lease the command names.
+    // the remote takes when it accepts the credential and the push is a creation, a fast-forward of HEAD or on the lease the command names;
+    // with nothing uncommitted, HEAD is published as it is and the answer says so (no commit of the Factory, the Builder's own commits).
     checkpoint: async (guest, request) => {
       const pushed = /push --quiet (?:--force-with-lease=refs\/heads\/\S+?:([0-9a-f]{40}) )?-- '([^']+)' "HEAD:refs\/heads\/([^"]+)"/.exec(request.script);
       if (!guest.repository || !pushed) return { exitCode: 3 };
@@ -380,7 +381,9 @@ export function guestFake(host: FakeGuestHost) {
       }
       const onLease = lease ? tip === lease : tip === null || tip === guest.repository.commit;
       if (!origin?.advance || !taken || !onLease) return refused('PUSH_REJECTED', 'the Work branch did not take the checkpoint');
-      const commit = sha256(`checkpoint ${guest.repository.commit} ${JSON.stringify(guest.worktree)}`).slice(0, 40);
+      const { modified, untracked, stashes } = guest.worktree;
+      const automatic = modified > 0 || untracked > 0 || stashes > 0;
+      const commit = automatic ? sha256(`checkpoint ${guest.repository.commit} ${JSON.stringify(guest.worktree)}`).slice(0, 40) : guest.repository.commit;
       try {
         await origin.advance(branch!, commit);
       } catch {
@@ -389,7 +392,8 @@ export function guestFake(host: FakeGuestHost) {
       origin.commits.push(commit);
       guest.repository = { ...guest.repository, commit };
       guest.worktree = { modified: 0, untracked: 0, stashes: 0 };
-      return { exitCode: 0, stdout: `CHECKPOINT pushed ${commit}\n` };
+      const answer = `CHECKPOINT pushed ${commit}${automatic ? ' automatic' : ` commits ${commit}`}`;
+      return { exitCode: 0, stdout: `${answer}\n` };
     },
     // v2 ticket 12: the loss marker holder (`src/sandbox/lambda/loss-marker.ts`); the real programs run with the local bash and git in
     // `lambda-loss-marker.test.ts`. Here: who holds what, so `terminateHook` can do what the guest's hook would.

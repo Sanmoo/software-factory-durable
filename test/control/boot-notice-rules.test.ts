@@ -8,6 +8,7 @@ import {
   originContinuity,
   recreatedContext,
   startsFromCheckpoint,
+  unreviewedAtStart,
   withNotice,
 } from '../../src/control/rules/boot-notice.js';
 import { continuationPrompt, recoveryContext } from '../../src/control/rules/continuation.js';
@@ -417,4 +418,54 @@ test('a boot starts from a checkpoint only when the commit the gate confirmed la
   assert.equal(startsFromCheckpoint({ commit: confirmed }, confirmed), false, 'a commit the Builder published is not a checkpoint');
   assert.equal(startsFromCheckpoint(null, confirmed), false);
   assert.equal(startsFromCheckpoint(undefined, confirmed), false);
+});
+
+test('a boot whose starting commit is a checkpoint that published commits of the Builder is told which ones, and that no review round approved them', () => {
+  const commits = ['a'.repeat(40), 'b'.repeat(40)];
+  const text = notice({ unreviewed: commits });
+  const said = text.split('\n').filter(line => line.startsWith('CHECKPOINT: '));
+  assert.deepEqual(said.length, 1);
+  assert.match(said[0]!, /CHECKPOINT: the Factory published 2 commits of the Builder that NO review round approved \(oldest first\): a{40}, b{40}\./);
+  assert.match(said[0]!, /They existed only in the previous environment, which was about to end, so the Factory published them instead of losing them/);
+  assert.match(said[0]!, /never take them as work a review round approved/);
+  // It comes with the commits of the boot and before what was restored, like the notice of an automatic checkpoint.
+  assert.ok(
+    text.split('\n').findIndex(line => line.startsWith('CHECKPOINT: ')) < text.split('\n').findIndex(line => line.startsWith('Restored into /artifacts')),
+  );
+  // One commit of the Builder is said in the singular.
+  assert.match(
+    notice({ unreviewed: [commits[0]!] })
+      .split('\n')
+      .find(line => line.startsWith('CHECKPOINT: '))!,
+    /published 1 commit of the Builder that NO review round approved/,
+  );
+  // A long list is cut at the same bound as the commits of the boot, and says so.
+  const many = Array.from({ length: 40 }, (_, index) => `c${String(index).padStart(39, '0')}`);
+  const long = notice({ unreviewed: many })
+    .split('\n')
+    .find(line => line.startsWith('CHECKPOINT: '))!;
+  assert.ok(long.includes(`published 40 commits of the Builder`));
+  assert.ok(long.includes(`${many[29]!}, and more.`), long);
+  assert.equal(long.includes(many[30]!), false);
+  // Nothing about commits nobody reviewed when there are none.
+  assert.equal(notice({ unreviewed: [] }), notice());
+  assert.doesNotMatch(notice(), /no review round|NO review round/);
+});
+
+test('the two checkpoint notices are told together: the automatic commit the Factory made, and the commits of the Builder under it that no review round approved', () => {
+  const text = notice({ checkpoint: true, unreviewed: [other] });
+  const said = text.split('\n').filter(line => line.startsWith('CHECKPOINT: '));
+  assert.deepEqual(said.length, 2);
+  assert.match(said[0]!, /the starting commit is an AUTOMATIC checkpoint/);
+  assert.match(said[1]!, /published 1 commit of the Builder that NO review round approved/);
+  assert.equal(text.includes(checkpointNotice), true);
+});
+
+test('the commits nobody reviewed are those of the checkpoint the boot starts from, and of no other commit', () => {
+  const published = { commit: third, unreviewed: [other] };
+  assert.deepEqual(unreviewedAtStart(published, third), [other]);
+  assert.deepEqual(unreviewedAtStart(published, confirmed), [], 'a boot that starts elsewhere is not told of them');
+  assert.deepEqual(unreviewedAtStart({ commit: third }, third), []);
+  assert.deepEqual(unreviewedAtStart(null, third), []);
+  assert.deepEqual(unreviewedAtStart(undefined, third), []);
 });

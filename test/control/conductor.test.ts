@@ -211,7 +211,7 @@ test('an owner stop during a planned boot swap: the swap completes into the new 
   assert.equal(h.uncertain(), 0);
 });
 
-test('the timeout during the preservation gate ends the Execution by timeout: the gate is interrupted, the Factory checks once before the stop, and the unpublished work is a loss', async t => {
+test('the timeout during the preservation gate ends the Execution by timeout: the gate is interrupted, the Factory checks once before the stop, and the commits nobody published are saved by its checkpoint', async t => {
   const h = await harness(t, () => [{ kind: 'implement', head: 'd'.repeat(40) }], { timeoutSeconds: 600 });
   const gate = h.doubles.sandbox.preservationGate;
   let held = false;
@@ -238,11 +238,11 @@ test('the timeout during the preservation gate ends the Execution by timeout: th
   assert.deepEqual([execution.timing?.timeout?.elapsedMs, execution.timing?.duration?.kind], [600_000, 'measured']);
   assert.equal(execution.slot.held, false);
   assert.equal(execution.credentialLifecycle?.reason, 'timeout');
-  assert.deepEqual(
-    work.losses?.map(loss => [loss.executionId, loss.cause]),
-    [[execution.executionId, 'ended-unpublished']],
-  );
-  assert.deepEqual(h.kinds().slice(-4), ['gate-held', 'gate', 'stop', 'revoke']);
+  // The commit the Builder left unpublished is on the Work branch: nothing is lost, and the recovery starts from it.
+  assert.deepEqual([work.losses ?? [], work.preservation?.commit, work.preservation?.checkpoint ?? null], [[], 'd'.repeat(40), null]);
+  // The check before the stop is the one that runs (the held gate call was interrupted with the Execution), and its checkpoint publishes
+  // what the Builder left before the boot is stopped.
+  assert.deepEqual(h.kinds().slice(-6), ['gate-held', 'gate', 'checkpoint', 'gate', 'revoke', 'stop']);
   assert.deepEqual(h.observed.at(-1), { outcome: 'timeout-slot-released', reasons: ['EXECUTION_TIMEOUT'] });
 });
 

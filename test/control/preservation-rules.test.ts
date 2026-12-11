@@ -167,7 +167,13 @@ test('a loss that follows a checkpoint that was not made keeps the gate code and
   });
   const long = checkpointRefusal({ code: 'STASH_PRESENT', detail: 'd'.repeat(500) }, { status: 'refused', code: 'PUSH_REJECTED', detail: 'p'.repeat(300) });
   assert.equal(long.detail.length, 400, 'the reason of a refusal stays within its bound');
-  assert.ok(long.detail.startsWith(`${'d'.repeat(120)}; the Factory's checkpoint`));
+  // The part of the gate's detail is wide enough for an unpublished HEAD to name both commits whole.
+  assert.ok(long.detail.startsWith(`${'d'.repeat(200)}; the Factory's checkpoint`));
+  const unpublished = checkpointRefusal(
+    { code: 'HEAD_NOT_PUBLISHED', detail: `HEAD ${'a'.repeat(40)} is not the tip of the Work branch on origin (${'b'.repeat(40)})` },
+    { status: 'refused', code: 'PUSH_REJECTED', detail: 'the Work branch did not take the checkpoint' },
+  );
+  assert.ok(unpublished.detail.includes(`${'b'.repeat(40)}); the Factory's checkpoint`), unpublished.detail);
 });
 
 test('what the Factory found in the workspace of an environment whose tool channel was lost is said as saved, as not saved, or as saved but not all', () => {

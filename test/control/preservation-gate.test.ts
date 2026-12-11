@@ -76,9 +76,19 @@ test('a check reads `origin` only for a HEAD the guest claims published or an un
     await gate.checkOnce('boot-end');
     assert.deepEqual(log.reads, [], 'what the guest itself refuses spends no read');
   }
-  const unpublished = gateOver({ observations: [guest({ remote: { state: 'present', sha: other } })], origins: [tip(other)], activity: activityOf([]) });
+  // The check itself never reads the push activity; the checkpoint its refusal leads to reads it, to tell whose the tip it leases is.
+  const unpublished = gateOver({
+    observations: [guest({ remote: { state: 'present', sha: other } }), guest({ remote: { state: 'present', sha: head } })],
+    origins: [tip(other), tip(other), tip(head)],
+    activity: activityOf([]),
+    checkpoint: { status: 'pushed', commit: head, commits: [head] },
+  });
   await unpublished.gate.checkOnce('boot-end');
-  assert.deepEqual(unpublished.log.reads, [{ compareFrom: undefined, activity: false }]);
+  assert.deepEqual(unpublished.log.reads, [
+    { compareFrom: undefined, activity: false },
+    { compareFrom: undefined, activity: true },
+    { compareFrom: undefined, activity: false },
+  ]);
   const failed = gateOver({ observations: [guest()], origins: [unread] });
   assert.deepEqual(await failed.gate.checkOnce('substitute-end'), {
     outcome: 'checked',
@@ -466,7 +476,7 @@ test('the instruction returned to the Builder is exactly this text, for every oc
 
 // The single check, when no Builder session is left to correct a refusal: the Factory's checkpoint and the check after it.
 const saved = '3'.repeat(40);
-const pushedCheckpoint = (unkept?: string) => ({ status: 'pushed' as const, commit: saved, ...(unkept ? { unkept } : {}) });
+const pushedCheckpoint = (unkept?: string) => ({ status: 'pushed' as const, commit: saved, automatic: true as const, ...(unkept ? { unkept } : {}) });
 /** A workspace dirty on top of `on`, saved by a checkpoint that the check after it finds on origin. */
 const dirtyThenSaved = (dirty: object, world: object = {}) =>
   gateOver({
@@ -504,11 +514,7 @@ test('each refusal of a workspace with uncommitted work leads to the checkpoint,
 });
 
 test('no other refusal has a workspace to save: it is the refusal left, with no checkpoint', async () => {
-  for (const observation of [
-    guest({ remote: { state: 'unavailable' } }),
-    guest({ remote: { state: 'present', sha: other } }),
-    { status: 'unavailable' as const, code: 'X' },
-  ]) {
+  for (const observation of [guest({ remote: { state: 'unavailable' } }), { status: 'unavailable' as const, code: 'X' }]) {
     const { log, gate } = gateOver({ observations: [observation], origins: [tip(other)] });
     const checked = await gate.checkOnce('boot-end');
     assert.equal(checked.outcome === 'checked' && checked.refusal?.code, codes(log)[0]);
@@ -659,4 +665,128 @@ test('nothing but the clone is never an accepted check, a workspace with uncommi
   assert.equal(await outcome(guest({ remote: { state: 'present', sha: other } }), other), 'checked');
   assert.equal(await outcome({ status: 'unavailable', code: 'X' }), 'checked');
   assert.equal(await outcome(guest({ remote: { state: 'present', sha: other } })), 'checked');
+});
+
+// The single check of a boot that ends with the Builder's commits nobody published: the Factory's checkpoint publishes them, instead of
+// recording a loss, and the next boot is told they passed no review round.
+const builderCommit = '4'.repeat(40),
+  builderTip = '5'.repeat(40);
+/** The Builder's two commits on top of `other`, which the Work branch on origin holds. */
+const builderCommits = [builderCommit, builderTip];
+/** A clean workspace whose HEAD is `builderTip`, unpublished, with `other` the Work branch tip Control read. */
+const unpublishedThenPublished = (world: object = {}) =>
+  gateOver({
+    observations: [
+      guest({ head: builderTip, remote: { state: 'present', sha: other } }),
+      guest({ head: builderTip, remote: { state: 'present', sha: builderTip } }),
+    ],
+    origins: [tip(other), tip(other), tip(builderTip)],
+    facts: { preserved: [other] },
+    checkpoint: { status: 'pushed', commit: builderTip, commits: builderCommits },
+    ...world,
+  });
+
+test('a boot that ends with the commits of the Builder unpublished has them published by the Factory checkpoint: the refusal stays recorded, no automatic commit is made, and the check after it accepts exactly what it pushed', async () => {
+  const { log, gate } = unpublishedThenPublished();
+  assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved: builderTip });
+  // The refusal of the gate is recorded first, under its own reason: the checkpoint is the act that resolves it, never a reason to forget it.
+  assert.deepEqual(codes(log), ['HEAD_NOT_PUBLISHED', builderTip]);
+  // Published with the grant of the Builder, leased on the tip Control read, scanned from that same tip.
+  assert.deepEqual(log.checkpoints, [{ lease: other, published: other, grant: 'grant' }]);
+  assert.deepEqual(log.checkpointRecords, [{ status: 'pushed', commit: builderTip, commits: builderCommits }]);
+  // The acceptance names the commits nobody reviewed and is NOT the Factory's own automatic commit: it made none.
+  assert.deepEqual(log.checks[1], {
+    occasion: 'boot-end',
+    decision: { outcome: 'accepted', commit: builderTip },
+    lease: null,
+    discarded: [],
+    checkpoint: false,
+    unreviewed: builderCommits,
+  });
+  assert.deepEqual(log.events, [
+    ['preservation-refused', ['HEAD_NOT_PUBLISHED']],
+    ['preservation-checkpoint', [builderTip]],
+    ['preservation-accepted', [builderTip]],
+  ]);
+});
+
+test('the same check in substitute-end publishes the commits of the Builder whose session failed, with no loss', async () => {
+  const { log, gate } = unpublishedThenPublished();
+  assert.deepEqual(await gate.checkOnce('substitute-end'), { outcome: 'checked', refusal: null, saved: builderTip });
+  assert.deepEqual(
+    log.checks.map(check => check.occasion),
+    ['substitute-end', 'substitute-end'],
+  );
+  assert.deepEqual([log.checkpointRecords.length, log.events.at(-1)], [1, ['preservation-accepted', [builderTip]]]);
+});
+
+test('a checkpoint that also commits work nobody committed publishes both: the automatic commit is confirmed as one, and the commits of the Builder under it are named as unreviewed', async () => {
+  const { log, gate } = gateOver({
+    observations: [guest({ modified: 2, remote: { state: 'present', sha: other } }), guest({ head: saved, remote: { state: 'present', sha: saved } })],
+    origins: [tip(other), tip(saved)],
+    facts: { preserved: [other] },
+    checkpoint: { status: 'pushed', commit: saved, automatic: true, commits: builderCommits },
+  });
+  assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved });
+  assert.deepEqual(log.checks[1], {
+    occasion: 'boot-end',
+    decision: { outcome: 'accepted', commit: saved },
+    lease: null,
+    discarded: [],
+    checkpoint: true,
+    unreviewed: builderCommits,
+  });
+});
+
+test('a human tip the HEAD does not contain is never published over: the checkpoint is refused without a lease, and the refusal of the gate stays with both reasons', async () => {
+  const { log, gate } = gateOver({
+    observations: [guest({ head: builderTip, remote: { state: 'present', sha: human } })],
+    origins: [tip(human), tip(human)],
+    checkpoint: { status: 'refused', code: 'PUSH_REJECTED', detail: 'the Work branch did not take the checkpoint' },
+  });
+  assert.deepEqual(await gate.checkOnce('boot-end'), {
+    outcome: 'checked',
+    refusal: {
+      code: 'HEAD_NOT_PUBLISHED',
+      detail:
+        `HEAD ${builderTip} is not the tip of the Work branch on origin (${human}); the Factory's checkpoint of it was refused (PUSH_REJECTED): ` +
+        'the Work branch did not take the checkpoint',
+    },
+    saved: null,
+  });
+  // The tip is someone else's: the push carries no lease, so it can never replace it.
+  assert.deepEqual(log.checkpoints, [{ lease: null, published: human, grant: 'grant' }]);
+  assert.deepEqual(log.checks.length, 1, 'nothing is checked again');
+});
+
+test('without the grant of the Builder in force the commits of an unpublished HEAD are not published, and the reason names the withdrawal', async () => {
+  const { log, gate } = gateOver({
+    observations: [guest({ head: builderTip, remote: { state: 'present', sha: other } })],
+    origins: [tip(other)],
+    grant: null,
+  });
+  const checked = await gate.checkOnce('boot-end');
+  assert.deepEqual(checked, {
+    outcome: 'checked',
+    refusal: {
+      code: 'HEAD_NOT_PUBLISHED',
+      detail: `HEAD ${builderTip} is not the tip of the Work branch on origin (${other}); the Factory's checkpoint of it was not made (CREDENTIALS_WITHDRAWN)`,
+    },
+    saved: null,
+  });
+  assert.deepEqual([log.checkpoints, log.checkpointRecords], [[], [{ status: 'unavailable', code: 'CREDENTIALS_WITHDRAWN' }]]);
+});
+
+test('a HEAD equal to the commit the boot cloned is nothing unpublished even when nobody published it: no push and nothing recorded', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ remote: { state: 'present', sha: other } })], origins: [tip(other)] });
+  assert.deepEqual(await gate.checkOnce('boot-end', head), { outcome: 'nothing-unpublished' });
+  assert.deepEqual([log.checkpoints, log.checks, log.events], [[], [], []]);
+});
+
+test('a commit the checkpoint published that the check after it does not find on origin is the refusal left, with nothing saved', async () => {
+  const { log, gate } = unpublishedThenPublished({ origins: [tip(other), tip(other), tip(other)] });
+  const checked = await gate.checkOnce('boot-end');
+  assert.equal(checked.outcome === 'checked' && checked.refusal?.code, 'REMOTE_UNCONFIRMED');
+  assert.equal(checked.outcome === 'checked' && checked.saved, null);
+  assert.equal(log.checks[1]!.checkpoint, false);
 });

@@ -368,14 +368,23 @@ export const checkpointCommitSubject = 'WIP: automatic Factory checkpoint';
 export const checkpointRefusalCodes = ['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED'] as const;
 export type CheckpointRefusalCode = (typeof checkpointRefusalCodes)[number];
 /**
- * What the fixed checkpoint program did IN the guest: it committed the uncommitted work under the Factory's own identity and pushed that
- * commit to the Work branch (`pushed`), refused to (`refused`, with a detail that never carries the secret itself) or could not run at
- * all (`unavailable`). `unkept` says what a pushed checkpoint could not keep: the stash entries that do not apply on top of it, which the
- * guest dropped after the push and which are therefore lost. Guest-attested: the caller runs the preservation check again before it counts
+ * What the fixed checkpoint program did IN the guest: it pushed HEAD to the Work branch (`pushed`), committing the uncommitted work under
+ * the Factory's own identity first when there was any, refused to (`refused`, with a detail that never carries the secret itself) or could
+ * not run at all (`unavailable`). `automatic` says the published commit is the Factory's own, `commits` the Builder's commits the same
+ * push published, and `unkept` what a pushed checkpoint could not keep: the stash entries that do not apply on top of it, which the guest
+ * dropped after the push and which are therefore lost. Guest-attested: the caller runs the preservation check again before it counts
  * anything as preserved.
  */
 export type CheckpointOutcome =
-  | { status: 'pushed'; commit: string; unkept?: string }
+  | {
+      status: 'pushed';
+      commit: string;
+      /** The commit is the Factory's own automatic one: the workspace held work nobody had committed. Absent when the push only published commits that already existed (the Builder's). */
+      automatic?: true;
+      /** The commits of the Builder the push published (oldest first, bounded): no review round approved them. */
+      commits?: string[];
+      unkept?: string;
+    }
   | { status: 'refused'; code: CheckpointRefusalCode; detail: string }
   | { status: 'unavailable'; code: string };
 export type ProposalIdentity =

@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import type { ChannelReport } from '../../src/contracts/index.js';
+import type { ChannelReport, CheckpointOutcome } from '../../src/contracts/index.js';
 import { executionClock } from './budget-doubles.js';
-import { app, checkpointCommit, executionDoubles, pushAs, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
+import { app, checkpointCommit, executionDoubles, humanPush, pushAs, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Final review of the v2 Lambda work, must-fix 1 (V2-10, V2-14, V2-17), flow level: real Control + Pi Durable + temporary SQLite.
@@ -16,7 +16,10 @@ import { untilHolds } from '../runner/budget.js';
 // (plain failure, budget end, Execution timeout, controller stop, reconciliation at controller start) is preceded by ONE non-correcting
 // preservation check, or recorded as a loss; a loss feeds the ledger of boots and the next session gets the substitute package.
 const main = 'b'.repeat(40),
-  unpublished = 'c'.repeat(40);
+  unpublished = 'c'.repeat(40),
+  human = '1'.repeat(40);
+/** The Work branch did not take the checkpoint (someone else moved it): what the Factory cannot save is what it loses. */
+const refusedPush = { status: 'refused' as const, code: 'PUSH_REJECTED' as const, detail: 'the Work branch did not take the checkpoint' };
 const packageHeader = 'Factory substitute-session package (recovery after a LOSS)';
 
 /** `markerAfterLossStop`: the commit a boot's terminate hook pushes to its marker ref once the sandbox stopped it as a loss (none before). */
@@ -26,6 +29,8 @@ async function harness(
     timeoutSeconds?: number;
     markerAfterLossStop?: string;
     /** The sandbox answers this report for a boot. */ channel?: (boot: string) => ChannelReport;
+    /** The guest's checkpoint program refuses or cannot run, instead of publishing the workspace (the loss is what it cannot save). */
+    checkpoint?: Exclude<CheckpointOutcome, { status: 'pushed' }>;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-end-loss-'));
@@ -34,6 +39,7 @@ async function harness(
   const queue: Script[] = [];
   const mono = executionClock();
   const execution = executionDoubles(remote, queue, { clock: mono.clock });
+  if (options.checkpoint) execution.guest.checkpointAnswer = options.checkpoint;
   /** What the sandbox answers to the next stops (default: cessation confirmed). */
   const stops: 'unconfirmed'[] = [];
   const lostBoots: string[] = [];
@@ -121,9 +127,18 @@ const firstEnded = (h: Harness) =>
   h.settle('first Execution settled', value => h.executions(value)[0]?.slot.held === false && Boolean(h.executions(value)[0]?.end));
 const branchOf = (activation: Activation) => /branch=(\S+)/.exec(activation.prompt)![1]!;
 
-test('V2-17: a Builder failure that leaves unpublished work is a LOSS: one check, the boot ended as a loss, the ledger fed, and the next session gets the substitute package', async t => {
+test('V2-17: a Builder failure that leaves a commit nobody published is a LOSS when the Work branch no longer takes it: a human tip the HEAD does not contain is never replaced, so one check, the boot ended as a loss, the ledger fed, and the substitute package', async t => {
   const h = await harness(t, { markerAfterLossStop: unpublished });
-  h.queue.push({ kind: 'implement', head: unpublished, failure: 'WORKER_INTERRUPTED' }, { kind: 'hang', head: unpublished });
+  // Someone else moved the Work branch while the Builder worked: the checkpoint has no lease on that tip and the branch refuses the push.
+  h.queue.push(
+    {
+      kind: 'implement',
+      head: unpublished,
+      failure: 'WORKER_INTERRUPTED',
+      during: (remote, activation) => humanPush(remote, branchOf(activation), human),
+    },
+    { kind: 'hang', head: unpublished },
+  );
   await firstEnded(h);
   let work = (await h.work())!;
   const [failed] = h.executions(work);
@@ -136,10 +151,12 @@ test('V2-17: a Builder failure that leaves unpublished work is a LOSS: one check
   );
   assert.equal(failed!.preservationGate?.occasion, 'boot-end');
   const [loss] = work.losses!;
+  // What origin holds is the human tip: the Factory published nothing over it, and the marker ref counts for nothing.
   assert.deepEqual(
-    [loss!.executionId, loss!.boot, loss!.cause, loss!.confirmed.commit, loss!.marker.state],
-    [failed!.executionId, failed!.dispatch.boot, 'ended-unpublished', null, 'present'],
+    [loss!.executionId, loss!.boot, loss!.cause, loss!.confirmed.commit, loss!.marker.state, h.remote.refs![branchOf(h.activations()[0]!)]],
+    [failed!.executionId, failed!.dispatch.boot, 'ended-unpublished', human, 'present', human],
   );
+  assert.match(loss!.reason!, /the Factory's checkpoint of it was refused \(PUSH_REJECTED\): the Work branch did not take the checkpoint$/);
   // Control reads the marker refs on origin only after the stop as a loss, when the boot's terminate hook has pushed its HEAD there.
   assert.deepEqual(
     [loss!.marker.ref, loss!.marker.state === 'present' && loss!.marker.commit],
@@ -196,8 +213,52 @@ test('V2-17: a Builder failure with a clean workspace whose HEAD is the Work bra
   assert.equal(h.activations().at(-1)!.prompt.includes(packageHeader), false);
 });
 
-test('V2-17: a Builder budget end that leaves unpublished work is a loss too, and the substitute returns on one operational recovery', async t => {
+test("a Builder failure that leaves its commits unpublished has them published by the Factory's checkpoint: no loss, the boot ends as it should, and the recovery is told which commit no review round approved", async t => {
   const h = await harness(t);
+  // The Builder commits its work and its worker is interrupted before it publishes anything.
+  h.queue.push({ kind: 'implement', head: unpublished, failure: 'WORKER_INTERRUPTED' }, { kind: 'hang', head: unpublished });
+  await firstEnded(h);
+  let work = (await h.work())!;
+  const [failed] = h.executions(work);
+  assert.deepEqual([failed!.end?.code, work.losses ?? []], ['WORKER_INTERRUPTED', []]);
+  // The refusal of the gate stays recorded, the checkpoint is the act that resolves it, and the check after it accepts what it published.
+  assert.deepEqual(
+    failed!.preservationGate?.attempts.map(item => [
+      item.outcome,
+      item.code,
+      item.checkpoint?.status ?? null,
+      item.checkpoint?.automatic ?? null,
+      item.checkpoint?.commits ?? null,
+      item.commit ?? null,
+    ]),
+    [
+      ['refused', 'HEAD_NOT_PUBLISHED', 'pushed', null, [unpublished], null],
+      ['accepted', null, null, null, null, unpublished],
+    ],
+  );
+  // Published with the grant of the Builder, without force because the Work branch does not exist yet, and with no commit of the Factory.
+  const [call, ...others] = h.checkpoints();
+  assert.deepEqual([others.length, call!.lease, call!.published, call!.credential.token === h.activations()[0]!.token], [0, null, null, true]);
+  assert.deepEqual(
+    [work.preservation?.commit, work.preservation?.checkpoint ?? null, work.preservation?.unreviewed, h.remote.refs![branchOf(h.activations()[0]!)]],
+    [unpublished, null, [unpublished], unpublished],
+  );
+  // Nothing waits for the Operator and the boot ends as it should: no loss, and the ledger records an ordinary end.
+  assert.deepEqual([h.stopReasons(), work.bootLedger?.map(item => item.end)], [['builder execution ended'], ['end']]);
+  assert.deepEqual(work.impediments, []);
+  // The recovery starts from the saved commit and is told which commit no review round approved.
+  await recoveryStarted(h, failed!);
+  work = (await h.work())!;
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.match(prompt, /CHECKPOINT: the Factory published 1 commit of the Builder that NO review round approved/);
+  assert.ok(prompt.includes(unpublished), prompt);
+  assert.equal(prompt.includes(checkpointMarker), false, 'the Factory committed nothing of its own: this is no automatic checkpoint');
+  assert.equal(prompt.includes(packageHeader), false);
+  assert.equal(work.budget!.recoveries.consumed, 1);
+});
+
+test('V2-17: a Builder budget end that leaves unpublished work is a loss too when the checkpoint cannot publish it, and the substitute returns on one operational recovery', async t => {
+  const h = await harness(t, { checkpoint: refusedPush });
   h.queue.push({ kind: 'implement', head: unpublished, failure: 'WORKER_BUDGET_EXHAUSTED' }, { kind: 'hang', head: unpublished });
   await firstEnded(h);
   const work = (await h.work())!;
@@ -211,7 +272,7 @@ test('V2-17: a Builder budget end that leaves unpublished work is a loss too, an
 });
 
 test('V2-17: an Execution timeout on a boot with unpublished work records the loss before the boot is ended; the timeout still blocks as in the MVP', async t => {
-  const h = await harness(t, { timeoutSeconds: 120 });
+  const h = await harness(t, { timeoutSeconds: 120, checkpoint: refusedPush });
   h.queue.push({ kind: 'hang', head: unpublished });
   await h.settle('started', value => value?.execution?.state === 'started' && h.mono.sleepers() > 0);
   h.mono.advance(120_000);
@@ -225,8 +286,8 @@ test('V2-17: an Execution timeout on a boot with unpublished work records the lo
   assert.ok(work.impediments.some(item => item.code === 'EXECUTION_TIMEOUT'));
 });
 
-test('V2-17: a graceful stop of the controller checks each running boot first: unpublished work is a recorded loss, and the session after the restart is the substitute', async t => {
-  const h = await harness(t);
+test('V2-17: a graceful stop of the controller checks each running boot first: unpublished work it cannot publish is a recorded loss, and the session after the restart is the substitute', async t => {
+  const h = await harness(t, { checkpoint: refusedPush });
   h.queue.push({ kind: 'hang', head: unpublished }, { kind: 'hang', head: unpublished });
   await h.settle('started', value => value?.execution?.state === 'started');
   const stopped = (await h.work())!.execution!;
@@ -253,7 +314,7 @@ test('V2-17: a graceful stop of the controller checks each running boot first: u
 });
 
 test("V2-17: an Execution whose stop could not be settled is reconciled at the next controller start: the loss its live check found is recorded then, from Control's own reads, without inspecting the guest again", async t => {
-  const h = await harness(t);
+  const h = await harness(t, { checkpoint: refusedPush });
   h.queue.push({ kind: 'hang', head: unpublished }, { kind: 'hang', head: unpublished });
   await h.settle('started', value => value?.execution?.state === 'started');
   const left = (await h.work())!.execution!;
