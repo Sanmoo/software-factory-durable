@@ -50,8 +50,10 @@ test('the verbatim real payload of open draft PR #5 parses into its facts', asyn
 });
 
 test('merged and closed-unmerged transitions of the real payload parse; merge is never inferred from closed', async () => {
+  // A merged pull request no longer carries the merge commit in the API version the factory reads: the merged fixture drops the field.
+  const { merge_commit_sha: _openMergeCommit, ...withoutMergeCommit } = await real();
   const merged = {
-    ...(await real()),
+    ...withoutMergeCommit,
     state: 'closed',
     draft: false,
     merged: true,
@@ -67,6 +69,7 @@ test('merged and closed-unmerged transitions of the real payload parse; merge is
     true,
     '2026-11-15T12:00:00Z',
   ]);
+  // An unmerged pull request still carries it, as the real open payload does: only the merge transition loses it.
   const closed = { ...(await real()), state: 'closed', closed_at: '2026-11-15T12:00:00Z' };
   const unmerged = await createCodeRepository({ github: stub(closed) }).readOwnMerge!(ref);
   assert.deepEqual(unmerged.kind === 'observed' && [unmerged.pullRequest.state, unmerged.pullRequest.merged, unmerged.pullRequest.mergedAt], [
