@@ -20,6 +20,8 @@ test('another failing gate, an unattributed failure, a green run or a crash prov
   assert.match(attribute({ exitCode: 0, report: report() }, 'Types', 'src/a.ts').reason, /stayed green/);
   assert.match(attribute({ exitCode: 2, report: 'DEPENDENCIES_MISMATCH: run npm ci' }, 'Types', 'src/a.ts').reason, /did not complete a report/);
   assert.match(attribute({ exitCode: null, report: '' }, 'Types', 'src/a.ts').reason, /did not complete a report/);
+  const foreign = 'FAILURE: quality gate Types (types): TS2345 at src/a.ts:1\nRESULT: INCONCLUSIVE';
+  assert.match(attribute({ exitCode: 1, report: foreign }, 'Types', 'src/a.ts').reason, /did not complete a report/, 'a shape the runner never writes');
 });
 
 test('a changed-set proof counts only when the gate analyzed exactly the declared files', () => {
