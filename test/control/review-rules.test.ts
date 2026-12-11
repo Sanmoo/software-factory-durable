@@ -1032,7 +1032,7 @@ test('the final capture must be captured with content; a declared gate never blo
   assert.deepEqual([stale.reasons, stale.applicability], [['REVIEW_NOT_CURRENT'], { kind: 'none', head: null, reviewedHead: null }]);
   const undeclared = verify([round(1, { closing: true })]);
   assert.deepEqual([undeclared.status, undeclared.reasons, undeclared.gates, undeclared.requiredChecks], ['verified', [], [], []]);
-  // Ticket 794: a declared failure or a gate not run is recorded as the Builder's declaration and never a reason.
+  // A declared failure or a gate not run is recorded as the Builder's declaration and never a reason.
   const declaredFailure = verify([
     round(1, {
       closing: true,

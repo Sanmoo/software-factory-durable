@@ -78,14 +78,15 @@ export const preservationTips = (known: KnownRemote) =>
 export const comparisonBase = (known: KnownRemote) => sha(known.expected);
 
 /**
- * The duties of a reconciliation activation, identical to an implementation's: every documented Validation gate re-run and DECLARED with
- * the handoff on the reconciled content; every review finding treated like any finding, including one about the human commits, which is
- * fixed in a new commit of the Factory on top of them, never by rewriting them. Besides, its summary for the Incorporation report.
+ * The duties of a reconciliation activation, identical to an implementation's: every documented Validation gate declared with the handoff
+ * on the reconciled content (what ran and the result declared, or that it did not run and why); every review finding treated like any
+ * finding, including one about the human commits, which is fixed in a new commit of the Factory on top of them, never by rewriting them.
+ * Besides, its summary for the Incorporation report.
  */
 export function reconciliationDuties() {
   return [
-    'Gates: re-run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation (the reconciled content needs ' +
-      'its own passed gate; an earlier result never counts).',
+    'Gates: run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation: what you ran with the result you ' +
+      'declare, and any gate you did not run with the reason you give (a declared failure or a gate not run does not block; the pull request shows it).',
     'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your ' +
       'own on top of them, never by rewriting, reordering, squashing or removing a remote commit. You decide whether to adopt each finding: a treatment with its ' +
       'justification is recommended, goes to the pull request and does not block.',

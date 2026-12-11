@@ -10,7 +10,7 @@ import { declaredHandoff } from '../../src/workers/declarations.js';
 type Fixture = { findings: Record<string, { standards: string[]; spec: string[] }>; handoffs: Record<string, { treatments: object[]; gates: object[] }> };
 const real = async () => JSON.parse(await readFile('test/workers/fixtures/real-run-q13v3-declarations.json', 'utf8')) as Fixture;
 /** The gates of that record as this version declares them: the run declared `status: "run"`, the Builder declaring no result; the same
- * declaration is `passed` here (ticket 794: the declaration carries the result, nothing observes it). */
+ * declaration is `passed` here (the declaration carries the result, nothing observes it). */
 const declared = (handoff: { treatments: object[]; gates: object[] }) => ({
   ...handoff,
   gates: handoff.gates.map(gate => ({ ...gate, status: 'passed' })),

@@ -18,7 +18,7 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * command before the handoff, never inside a compound command); v12 = Jira ticket 04: v11 plus a Jira Card as Ticket from the controller's
  * `Ticket content` section (no Jira access, no `gh issue view`) and the Card reference instead of `Closes #N`; v13 = Triage:
  * v12 plus a role on every skill and prompt, the Triager's `triage` skill, support document and activation prompt template, and the
- * Builder reading the Ticket comments with the precedence between people and the Verdict; v26 = ticket 794: v25 plus the gates the Builder
+ * Builder reading the Ticket comments with the precedence between people and the Verdict; v26 = v25 plus the gates the Builder
  * declares (passed/failed/not-run with the reason) trusted by the Factory, which never verifies that a gate ran, and the PR section that lists
  * the gates declared failed or not run). */
 const pack = <T extends string>(id: T) =>

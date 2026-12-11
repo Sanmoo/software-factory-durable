@@ -91,7 +91,7 @@ export function publishableContent(
       contentSha256: content.sha256,
       verifiedAt: verification.at,
       reviewedRound: verification.reviewedRound,
-      // A verification recorded before ticket 794 carries no reason: the declaration of the gate is kept as it was.
+      // A verification recorded before the declaration carried a reason has none: the gate is kept as it was declared.
       gates: verification.gates.slice(0, 32).map(gate => ({ id: gate.id, outcome: gate.outcome, reason: gate.reason ?? null })),
       requiredChecks: verification.requiredChecks.slice(0, 32),
     },
@@ -1329,8 +1329,8 @@ const declaredGateLine = (item: { id: string; outcome: string; reason: string | 
   `- ${quoted(item.id, publicationGateTextLimit)} · ${item.outcome} · reason ${item.reason === null ? 'none' : quoted(item.reason, publicationGateTextLimit)}`;
 
 /**
- * Ticket 794: the gates the Builder declared as failed or not run, as its own declaration and with the reason it gave, so the description
- * tells the human reviewer what is wrong before merging (no warning in the title and no new check).
+ * The gates the Builder declared as failed or not run, as its own declaration and with the reason it gave, so the description tells the
+ * human reviewer what is wrong before merging (no warning in the title and no new check).
  */
 function declaredGatesFacts(gates: readonly { id: string; outcome: string; reason: string | null }[] = []): string[] {
   return boundedFact({

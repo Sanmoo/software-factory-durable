@@ -828,6 +828,9 @@ test('a chained Execution shows its declared gates with result and reason, an em
     ],
     'the declaration as the verification recorded it: what the Builder declared and why',
   );
+  // A verification recorded before the declaration carried a reason has none: the view says null, never undefined.
+  const legacy = { ...declared, verification: { ...declared.verification, gates: [{ id: 'old', outcome: 'passed', requiredCheck: null }] } };
+  assert.deepEqual(chained(legacy), [{ id: 'old', outcome: 'passed', reason: null }]);
 });
 
 test('the chain of a Jira Work correlates its questions, sessions, models, evidence and every side dimension with its freshness', () => {

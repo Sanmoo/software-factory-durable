@@ -475,7 +475,7 @@ test('AC1/AC5: a justified non-adoption without content change needs no new roun
   ]);
 });
 
-test('ticket 794: content changed after review without a handoff forces a round at the closing capture; the declared gates never block', async t => {
+test('AC4/AC6/AC7: content changed after review without a handoff forces a round at the closing capture, and the declared gates never block', async t => {
   const h = await harness(t, {
     captures: [capture(1, '1', { declarations: { gates: [gate('docs', 'passed')] } }), capture(2, '2', { closing: true }), capture(3, '2', { closing: true })],
     verdicts: () => 'clean',

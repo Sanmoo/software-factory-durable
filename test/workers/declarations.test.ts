@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { declaredHandoff, declarationsSchema, resolvedDeclarationsSchema } from '../../src/workers/declarations.js';
 
-// Ticket 794: the Factory trusts what the Builder declares about the gates. The declaration itself carries what the Builder ran and the
-// result it declares, or that it did not run and why; nothing resolves it against an observed Bash result (no exit code, protected output,
-// content snapshot or waiver of the Host's own record).
+// The Factory trusts what the Builder declares about the gates. The declaration itself carries what the Builder ran and the result it
+// declares, or that it did not run and why; nothing resolves it against an observed Bash result (no exit code, protected output, content
+// snapshot or waiver of the Host's own record).
 const gate = (extra: object = {}) => ({ id: 'test', source: '/artifacts/spec/v1/ticket.json#Tests', command: 'npm test', cwd: '/workspace', ...extra });
 
 test('a gate declaration carries its own result: passed, or failed/not run with the reason the Builder gives', () => {

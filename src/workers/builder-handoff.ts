@@ -58,7 +58,8 @@ export function builderHandoff(
     pending = false,
     rounds = 0,
     batch = 0;
-  // Ticket 13 review fix 1: the model's declarations are stored RAW; the Host resolves them against the capture's content snapshot.
+  // The model's declarations are stored as the Builder gave them and recorded with the capture; nothing is resolved against the Host's
+  // own record of the Builder's Bash calls.
   let declarations: Declarations | undefined;
   // Ticket 13: findings delivered per round (null = a round delivered without a Host list: only the end-of-Execution check applies).
   const listed = new Map<number, { standards: Set<string>; spec: Set<string> } | null>();
@@ -110,7 +111,7 @@ export function builderHandoff(
     },
   };
   const refused = (text: string) => ({ content: [{ type: 'text' as const, text }], details: { refused: true }, isError: true });
-  // Ticket 13: repeated rounds with treatments and gate declarations; the Host resolves gate evidence from its own ledger.
+  // Repeated rounds with treatments and the gates the Builder declares with them.
   const multi: ToolDefinition = {
     ...legacy,
     description:

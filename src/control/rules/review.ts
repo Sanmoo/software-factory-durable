@@ -628,8 +628,8 @@ const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundV
 /**
  * Pure end-of-Execution verification: presence and correlation of the two current opinions over the FINAL captured content, and the record
  * of what the Builder declared about every finding and every gate. A missing or divergent treatment is recorded in its item and never blocks
- * (the Builder decides whether to adopt each finding); a treatment of an unknown finding does. Ticket 794: the declared gates are recorded as
- * the Builder's declaration and are never a reason (a declared failure or a gate not run blocks nothing). Control never interprets the
+ * (the Builder decides whether to adopt each finding); a treatment of an unknown finding does. The declared gates are recorded as the
+ * Builder's declaration and are never a reason (a declared failure or a gate not run blocks nothing). Control never interprets the
  * documents or certifies the sources; absence of evidence is never success.
  */
 export function verifyExecution(input: {
@@ -707,7 +707,7 @@ export function verifyExecution(input: {
       if (!source?.reviewers[item.role].opinion?.findings.some(finding => finding.id === item.findingId))
         reasons.push(`TREATMENT_UNKNOWN_FINDING:${item.round}/${item.role}/${item.findingId}`);
     }
-  // Gates (ticket 794): what the Builder DECLARED with its latest declaration, kept visible (show, Dashboard, PR) and never a reason. The
+  // Gates: what the Builder DECLARED with its latest declaration, kept visible (show, Dashboard, PR) and never a reason. The
   // Factory does not verify that a gate ran; the project's own quality gate (CI and the PR checks) and the human review of the PR own quality.
   // No declared gate is no reason either, and the empty list stays visible as "no gate declared".
   const declaring = latestGateDeclaration(rounds);

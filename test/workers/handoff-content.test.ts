@@ -96,7 +96,7 @@ test('AC4/AC5: any content change after the reviewed capture changes the identit
   assert.notEqual(capture(f, 4).content!.sha256, reviewed.content!.sha256);
 });
 
-test('ticket 794: the capture program reads no mode but capture, and the fixed command carries it on a quoted heredoc', async t => {
+test('the capture program reads no mode but capture, and the fixed command carries it on a quoted heredoc', async t => {
   const f = await fixture(t);
   const run = (mode?: string) =>
     execFileSync(
@@ -117,7 +117,7 @@ test('ticket 794: the capture program reads no mode but capture, and the fixed c
       { encoding: 'utf8', stdio: 'pipe' },
     );
   assert.equal(JSON.parse(run()).round, 1);
-  // The probe mode existed only for the content snapshot around a Builder command (ticket 794): it is gone with that proof.
+  // The probe mode existed only for the content snapshot around a Builder command: it is gone with that proof.
   assert.throws(() => run('probe'), 'a mode this version does not read is invalid');
   assert.throws(() => run('other'), 'an unknown mode is invalid');
   assert.match(handoffCommand(2, f.base), / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/);

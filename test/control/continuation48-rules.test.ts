@@ -89,7 +89,7 @@ const gate = (id: string, command: string, outcome: DeclaredGate['outcome'], rea
   reason,
 });
 
-test('ticket 794: the summary names the last phase, the gates as the Builder declared them and every answered Question (fenced data)', () => {
+test('the summary names the last phase, the gates as the Builder declared them and every answered Question (fenced data)', () => {
   const summary = stateSummary({
     previousExecutionId: 'e-1',
     code: 'WORKER_BUDGET_EXHAUSTED',

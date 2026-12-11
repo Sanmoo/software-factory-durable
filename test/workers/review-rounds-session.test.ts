@@ -117,7 +117,7 @@ const isCapture = (command: string) =>
   );
 
 test(
-  'AC1-AC3 ticket 794: repeated handoffs carry the treatments and the gates the Builder declares, exactly as it gave them; the round limit and the closing capture are enforced',
+  'AC1-AC3: repeated handoffs carry the treatments and the gates the Builder declares, exactly as it gave them; the round limit and the closing capture are enforced',
   { timeout: remainingMs() },
   async t => {
     const commands: string[] = [];
@@ -164,7 +164,7 @@ test(
       { tools: [{ name: 'bash', arguments: { command: 'npm test' } }] },
       { tools: [{ name: 'bash', arguments: { command: 'npm test' } }] },
       { tools: [{ name: 'bash', arguments: { command: 'npm run lint' } }] },
-      // Ticket 794: a declaration without the reason of a failure is refused (no round used); a gate the Builder did not run is not.
+      // A declaration without the reason of a failure is refused (no round used); a gate the Builder did not run is not.
       { tools: [{ name: 'handoff', arguments: { gates: [gate('ci', 'npm run ci', { status: 'failed' })] } }] },
       {
         tools: [
@@ -292,7 +292,7 @@ test(
     );
     assert.equal(events[3]!.declarations, undefined, "the closing capture is the Host's own: no declarations");
     assert.equal(commands.filter(command => isCapture(command)).length, 4, 'four captures: three handoffs and the closing one');
-    assert.ok(!commands.some(command => command.includes(' probe ')), 'ticket 794: no content probe around the Builder commands');
+    assert.ok(!commands.some(command => command.includes(' probe ')), 'no content probe runs around the Builder commands');
     const transcript = await readFile(result.sessionFile!, 'utf8');
     assert.match(transcript, /FACTORY REVIEW RESULTS round 2/);
     assert.doesNotMatch(transcript, /Closing capture recorded/, 'the ending directive is not sent to the model');

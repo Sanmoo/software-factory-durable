@@ -29,8 +29,8 @@ const treatment = z.strictObject({
   authorization: authorization.optional(),
 });
 /**
- * Ticket 794: the gate as the Builder declares it. `status` is the result the Builder declares (`passed`, `failed`) or that it did not run
- * it (`not-run`), and the last two state the reason; there is no `run` status, because there is no observed exit code to bind one to, and no
+ * The gate as the Builder declares it. `status` is the result the Builder declares (`passed`, `failed`) or that it did not run it
+ * (`not-run`), and the last two state the reason; there is no `run` status, because there is no observed exit code to bind one to, and no
  * `waived`, because a gate never needs an authorization to not pass.
  */
 const gate = z

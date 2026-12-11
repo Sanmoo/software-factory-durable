@@ -310,10 +310,10 @@ export type FindingTreatment = {
   authorization: ConcreteAuthorization | null;
 };
 /**
- * Ticket 794: one gate as the BUILDER DECLARES IT with its handoff: what it ran and the result it declares (`passed`/`failed`), or that it
- * did not run and why (`not-run`). The Factory trusts the declaration and never verifies that the command ran (no exit code, protected
- * output, content snapshot or waiver is bound to it): the project's own quality gate (its CI and the PR checks) and the human review of the
- * PR own quality. `requiredCheck` names a GitHub required check the gate corresponds to, still observed by the GitHub readiness.
+ * One gate as the BUILDER DECLARES IT with its handoff: what it ran and the result it declares (`passed`/`failed`), or that it did not run
+ * and why (`not-run`). The Factory trusts the declaration and never verifies that the command ran (nothing observed is bound to it): the
+ * project's own quality gate (its CI and the PR checks) and the human review of the PR own quality. `requiredCheck` names a GitHub required
+ * check the gate corresponds to, still observed by the GitHub readiness.
  */
 export type DeclaredGate = {
   id: string;

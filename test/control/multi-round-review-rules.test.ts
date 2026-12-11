@@ -292,7 +292,7 @@ test('a fix declared and reviewed by the SAME capture is reviewed after the decl
   assert.deepEqual([result.status, result.treatments[0]!.divergences], ['verified', []], 'the first declaration fixes when the treatment happened');
 });
 
-test('ticket 794: a gate the Builder declares failed or not run is recorded and never blocks the verification', () => {
+test('a gate the Builder declares failed or not run is recorded with its reason and never blocks the verification', () => {
   const result = verify([
     round(1, {
       declarations: {

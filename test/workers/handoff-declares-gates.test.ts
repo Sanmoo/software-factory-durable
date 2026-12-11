@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { builderHandoff } from '../../src/workers/builder-handoff.js';
 
-// Ticket 794 (real case #790): the Factory trusts the gates the Builder declares. The handoff no longer refuses a declaration because the
-// command was never called alone in `bash`, because the last exact call failed, or because its command is not documented in a preserved
-// source: what the Builder declares (what ran, its result, what did not run and why) is recorded as its declaration, and a declared failure
-// or a gate not run never blocks the delivery.
+// The Factory trusts the gates the Builder declares. The handoff refuses no declaration because of how `bash` was called: the command never
+// run alone, the last exact call failed, or a command the preserved source does not document. What the Builder declares (what ran, its
+// result, what did not run and why) is recorded as its declaration, and a declared failure or a gate not run never blocks the delivery.
 type Result = { content: { type: string; text?: string }[]; isError?: boolean; terminate?: boolean };
 const text = (result: Result) => result.content.map(block => block.text ?? '').join('');
 const call = async (gate: ReturnType<typeof builderHandoff>, args: object) => {
@@ -21,7 +20,7 @@ const declaration = (extra: object = {}) => ({
   ...extra,
 });
 
-test('real case #790: a gate declared passed is accepted however the Builder called it in bash, and no round is lost to a refusal', async () => {
+test('a gate declared passed is accepted however the Builder called it in bash, and no round is lost to a refusal', async () => {
   const gate = builderHandoff({ first: 1, max: 4 });
   const accepted = await call(gate, { gates: [declaration()] });
   assert.equal(accepted.isError, undefined);

@@ -169,11 +169,12 @@ const treatmentShown = (item: VerificationTreatment): ChainTreatmentView => ({
 });
 const treatmentsOf = (execution: ExecutionView) => (execution.review?.verification?.treatments ?? []).map(treatmentShown);
 /** The gates the Builder declared, as the verification recorded them (result and the reason it gave); [] when none was declared, null before
- * the verification. Ticket 794: the Builder's own word, never a verification of the Host. */
+ * the verification. The Builder's own word, never a verification of the Host. */
 function gatesOf(execution: ExecutionView): ChainExecutionView['gates'] {
   const verification = execution.review?.verification;
   if (!verification) return null;
-  return verification.gates.map(gate => ({ id: gate.id, outcome: gate.outcome, reason: gate.reason }));
+  // A verification recorded before the declaration carried a reason has none: the null the view documents, never undefined.
+  return verification.gates.map(gate => ({ id: gate.id, outcome: gate.outcome, reason: gate.reason ?? null }));
 }
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {

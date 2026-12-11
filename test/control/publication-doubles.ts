@@ -77,7 +77,7 @@ export type Script =
       during?: (remote: Remote, activation: Activation) => void;
       /** Real run q21-human-v4: the worker fails at once with this code (e.g. WORKER_INTERRUPTED after WORKER_PROVIDER_UNAVAILABLE). */
       failure?: string;
-      /** Ticket 794: a Host closing capture that failed with this code, the way a Work with nothing publishable is left without gates to blame. */
+      /** A Host closing capture that failed with this code: a Work with nothing publishable, and no gate to blame for it. */
       closingFailure?: string;
       /** ADR 0011: the Builder pushes `head` to its Work branch with its one push (no force) before it returns control. */
       pushes?: boolean;

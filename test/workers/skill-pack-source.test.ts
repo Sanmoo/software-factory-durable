@@ -194,7 +194,7 @@ test('the Builder hands off for review, treats every listed finding, and declare
     'name it in `requiredCheck`: the GitHub readiness still observes it, whatever you declare',
     'Commit first, and run the gates again after your last change',
   ]);
-  // Ticket 794: the rules that existed only to prove a gate ran (a call shape, a content snapshot, a waiver) are gone from the skill.
+  // The rules that existed only to prove a gate ran (a call shape, a content snapshot, a waiver) are gone from the skill.
   assert.doesNotMatch(
     await text('skills/implement/SKILL.md'),
     /Run each gate exactly, alone, last|never inside a compound command|content snapshot ONLY from its own record|A waiver never satisfies|`waived`|waiver/,

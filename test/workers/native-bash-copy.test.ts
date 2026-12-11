@@ -497,7 +497,7 @@ test('truncated output publishes the copy and the session continues', async t =>
     status: 'failure',
     code: 'BASH_COPY_DENIED',
   });
-  assert.deepEqual(seen, ['big', 'copy', 'small', 'other'], 'ticket 794: no content probe around the command any more');
+  assert.deepEqual(seen, ['big', 'copy', 'small', 'other'], 'no content probe runs around the command');
 });
 
 test('a genuinely denied copy surfaces its own recorded code, never "Command aborted", even though critical() aborts the session', async t => {

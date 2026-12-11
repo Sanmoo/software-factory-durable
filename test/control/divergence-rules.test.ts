@@ -570,7 +570,8 @@ test('the reconciliation instructions carry the gate-declaration and findings-tr
   if (prompt.kind !== 'prompt') return;
   for (const text of reconciliationDuties()) assert.ok(prompt.prompt.includes(text), text);
   const duties = reconciliationDuties().join('\n');
-  assert.match(duties, /declare EVERY documented Validation gate/);
+  assert.match(duties, /declare EVERY documented Validation gate of the request with your handoff/);
+  assert.match(duties, /a declared failure or a gate not run does not block/);
   assert.match(duties, /fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit/);
   assert.doesNotMatch(duties, /not-adopted|authorization|Question/);
   assert.match(
@@ -1042,7 +1043,7 @@ test('the preservation tips are the distinct required tips nobody waived, at mos
 });
 
 const dutyLines = [
-  'Gates: re-run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation (the reconciled content needs its own passed gate; an earlier result never counts).',
+  'Gates: run and declare EVERY documented Validation gate of the request with your handoff, exactly as in an implementation: what you ran with the result you declare, and any gate you did not run with the reason you give (a declared failure or a gate not run does not block; the pull request shows it).',
   'Findings: treat every review finding as in any implementation, also a finding about the remote commits you incorporated: fix it in a new commit of your own on top of them, never by rewriting, reordering, squashing or removing a remote commit. You decide whether to adopt each finding: a treatment with its justification is recommended, goes to the pull request and does not block.',
   'Incorporation report: declare `incorporation` with your handoff: the strategy you used (rebase or merge), each conflict you resolved and how, and every human file you changed (empty lists when there were none). The Factory tells it to the developer on the pull request once it publishes your result.',
 ];
@@ -1210,9 +1211,9 @@ test('a reconciliation prompt over its byte budget drops commits to five, then a
   const none = reconcile({ commits: commits(3000) });
   assert.equal(listed(none), 0);
   assert.ok(none.kind === 'prompt' && !none.prompt.includes('Remote commits to preserve'));
-  const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(11803)}` });
+  const atBudget = reconcile({ ticketUrl: `https://t/3${'u'.repeat(11711)}` });
   assert.ok(atBudget.kind === 'prompt' && new TextEncoder().encode(atBudget.prompt).length === reconciliationPromptBudgetBytes);
-  assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 23186 });
+  assert.deepEqual(reconcile({ ticketUrl: 'u'.repeat(20000) }), { kind: 'too-large', bytes: 23278 });
 });
 
 test('a human change detected now queues its incorporation; a lost commit blocks the Work, which waits for nothing else', () => {
