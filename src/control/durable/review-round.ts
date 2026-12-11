@@ -32,7 +32,6 @@ import {
   reviewProfile,
   undiscovered,
   launchRefusal,
-  promptTooLarge,
   type CarryPlan,
 } from '../rules/review-recovery.js';
 import { recordNotRetried, recordReviewerRetry, releaseReviewerRetry } from './review-recovery.js';
@@ -243,11 +242,6 @@ export function createReviewRound(deps: {
     }
     const attemptReviewer = async (plan: ReviewPlan) => {
       let reviewer: Handle;
-      const oversized = promptTooLarge(plan.prompt);
-      if (oversized) {
-        await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, { ...oversized, cessation: 'never-started' });
-        return;
-      }
       try {
         ownerStop.check();
         reviewer = await ports.workers.activate({
