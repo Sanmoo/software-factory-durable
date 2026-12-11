@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   baseMergeCandidate,
+  baseMergeCommitUnread,
   baseMergeQuery,
   baseMergeReasons,
   baseMergedReason,
   deliveredBaseRefs,
   deliveredBaseOf,
+  deliveredBaseUnreadOf,
   leftStack,
   trunkMove,
+  unreadBaseMerges,
   type BaseMergeFacts,
 } from '../../src/control/rules/base-merge.js';
 
@@ -259,4 +262,70 @@ test("a Work continuing its branch over the trunk after the delivery of the Base
     ['started on the merge commit itself', { executions: [run('e-1', 'factory/1-a', mergeCommit)] }],
   ] as const)
     assert.equal(trunkMove({ ...input, ...changed }), null, label);
+});
+
+// A Delivered Base whose merge was confirmed without a known merge commit (the API version in use no longer sends it on the pull request):
+// nothing is published nor activated against its branch, and the commit is completed on demand by a later read of its own pull request.
+const unreadBase = { ...deliveredBase, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } };
+
+test('a Delivered Base whose merge commit is not known is found by its branch, so its commit can be completed on demand', () => {
+  assert.deepEqual(deliveredBaseUnreadOf('factory/1-a', unpublished.repository, [unreadBase]), { work_id: 'w-base', branch: 'factory/1-a' });
+  const unlinked = { ...unreadBase, publication: null, branch: 'factory/1-a' };
+  assert.deepEqual(deliveredBaseUnreadOf('factory/1-a', unpublished.repository, [unlinked]), { work_id: 'w-base', branch: 'factory/1-a' }, 'by its own branch');
+  for (const [label, branch, bases] of [
+    ['the commit is known', 'factory/1-a', [deliveredBase]],
+    ['over the trunk', 'main', [unreadBase]],
+    ['over another branch', 'factory/9-z', [unreadBase]],
+    ['Base still open', 'factory/1-a', [{ ...unreadBase, result: 'open' }]],
+    ['Base of another repository', 'factory/1-a', [{ ...unreadBase, repository: { repositoryId: 4 } }]],
+    ['delivery without merge', 'factory/1-a', [{ ...unreadBase, delivery: { merge: null } }]],
+    ['delivery unknown', 'factory/1-a', [{ ...unreadBase, delivery: null }]],
+    ['publication on the trunk itself', 'main', [{ ...unreadBase, publication: { branch: 'main' } }]],
+  ] as const)
+    assert.equal(deliveredBaseUnreadOf(branch, unpublished.repository, bases), null, label);
+});
+
+test('an open Work whose publication targets the branch of a Delivered Base waits for its merge commit', () => {
+  const work = (state: string, pullRequest: unknown = null) => ({ ...unpublished, publication: { ...unpublished.publication, state, pullRequest } });
+  for (const state of ['awaiting-discovery', 'requested'])
+    assert.deepEqual(baseMergeCommitUnread(work(state), [unreadBase]), { work_id: 'w-base', branch: 'factory/1-a' }, state);
+  for (const [label, candidate, bases] of [
+    ['its own pull request exists', work('published', { headSha: verifiedHead }), [unreadBase]],
+    ['already blocked', work('blocked'), [unreadBase]],
+    ["the Base's commit is known", work('awaiting-discovery'), [deliveredBase]],
+    ['the Base is still open', work('awaiting-discovery'), [{ ...unreadBase, result: 'open' }]],
+    ['no publication', { ...unpublished, publication: null }, [unreadBase]],
+    ['the Work is not open', { ...work('awaiting-discovery'), result: 'cancelled' }, [unreadBase]],
+    ['published over the trunk', { ...work('awaiting-discovery'), publication: { ...unpublished.publication, base: 'main' } }, [unreadBase]],
+  ] as const)
+    assert.equal(baseMergeCommitUnread(candidate as typeof unpublished, bases), null, label);
+});
+
+test('only the Bases Delivered without a commit that an open Stacked Work depends on are read again', () => {
+  const base = (work_id: string, mergeCommitSha: string | null) => ({
+    work_id,
+    result: 'delivered',
+    repository: unpublished.repository,
+    delivery: { merge: { headSha: baseHead, mergeCommitSha } },
+  });
+  const stacked = (work_id: string, result: string, over: string | null) => ({
+    work_id,
+    result,
+    repository: unpublished.repository,
+    publication: null,
+    stack: over ? { base: over } : null,
+  });
+  assert.deepEqual(
+    unreadBaseMerges([
+      base('w-base', null),
+      base('w-known', mergeCommit),
+      base('w-old', null),
+      stacked('w-1', 'open', 'w-base'),
+      stacked('w-2', 'delivered', 'w-old'),
+    ]),
+    ['w-base'],
+    'the old delivery no open Stacked Work depends on is never re-read',
+  );
+  assert.deepEqual(unreadBaseMerges([base('w-base', null), stacked('w-1', 'cancelled', 'w-base')]), [], 'a cancelled dependent reads nothing');
+  assert.deepEqual(unreadBaseMerges([base('w-base', null), stacked('w-1', 'open', null)]), [], 'a Work off the stack depends on no Base');
 });

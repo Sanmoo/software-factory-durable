@@ -114,13 +114,29 @@ export function baseMergeReasons(adoption: BaseMergeAdoption, facts: BaseMergeFa
 
 /** The Delivered Base whose branch the Work is published over, with the commit that merged it into the trunk. */
 export type DeliveredBase = { work_id: string; branch: string; mergeCommit: string };
+/** A Delivered Base whose merge commit is not known, so its readers may still complete it: the Base and the branch it was merged from. */
+export type DeliveredBaseUnread = { work_id: string; branch: string };
 type DeliveredCandidate = BaseWork & { repository?: { repositoryId: number }; branch?: string | null };
+/** An open Work of a pile, as the Bases it depends on are read: its own Base and the Base its publication targets. */
+type OpenDependent = DeliveredCandidate & {
+  work_id: string;
+  result: string;
+  repository: { base: string; repositoryId: number };
+  publication?: { branch: string; state: string; base: string; pullRequest: unknown } | null;
+  stack?: { base: string } | null;
+};
 
+/** The Work of `bases` whose own branch is `branch` in the repository `repositoryId`; null when none is. */
+function branchOwnerOf(base: DeliveredCandidate, branch: string, repositoryId: number): DeliveredCandidate | null {
+  const own = base.publication?.branch ?? base.branch;
+  return own === branch && base.repository?.repositoryId === repositoryId ? base : null;
+}
+/** The recorded merge of a Delivered Work, without its commit: the merge stands, the commit may still be read. */
+const mergeWithoutCommit = (base: DeliveredCandidate) => (base.result === 'delivered' ? (base.delivery?.merge ?? null) : null);
 /** The merge commit of a Work Delivered in the repository `repositoryId` whose own branch is `branch`; null otherwise. */
 function mergeCommitOf(base: DeliveredCandidate, branch: string, repositoryId: number): string | null {
-  const mergeCommit = base.result === 'delivered' ? base.delivery?.merge?.mergeCommitSha : null;
-  const own = base.publication?.branch ?? base.branch;
-  return own === branch && base.repository?.repositoryId === repositoryId ? (mergeCommit ?? null) : null;
+  const owner = branchOwnerOf(base, branch, repositoryId);
+  return owner ? (mergeWithoutCommit(owner)?.mergeCommitSha ?? null) : null;
 }
 /** The Work Delivered with a merge commit, in the same repository, whose own branch is `branch` (another than the trunk); null otherwise. */
 export function deliveredBaseOf(
@@ -134,6 +150,63 @@ export function deliveredBaseOf(
     if (mergeCommit) return { work_id: base.work_id, branch, mergeCommit };
   }
   return null;
+}
+
+/**
+ * The Base Delivered in the repository `repositoryId` whose own branch is `branch` (another than the trunk) and whose merge commit is not
+ * known: a merge confirmed without the commit GitHub no longer sends on the pull request. Nothing is published nor activated against that
+ * branch while it is null, and a read of the Base's own pull request may still complete the commit. Null otherwise.
+ */
+export function deliveredBaseUnreadOf(
+  branch: string,
+  repository: { base: string; repositoryId: number },
+  bases: readonly DeliveredCandidate[],
+): DeliveredBaseUnread | null {
+  if (branch === repository.base) return null;
+  for (const base of bases) {
+    const owner = branchOwnerOf(base, branch, repository.repositoryId);
+    const merge = owner ? mergeWithoutCommit(owner) : null;
+    if (owner && merge && !merge.mergeCommitSha) return { work_id: owner.work_id, branch };
+  }
+  return null;
+}
+
+/**
+ * The wait of an open Work whose publication targets the branch of a Delivered Base without a known merge commit ({@link
+ * deliveredBaseUnreadOf}): nothing is requested nor activated there, no Question nor Notice is said, and the Work shows the code
+ * `BASE_MERGE_COMMIT_UNREAD` in `status` until a read brings the commit. Null otherwise (its own pull request exists, the publication is
+ * already made, or the Base's commit is known).
+ */
+export function baseMergeCommitUnread(work: PublicationOverBase, bases: readonly DeliveredCandidate[]): DeliveredBaseUnread | null {
+  const publication = work.publication;
+  if (work.result !== 'open' || !publication || !notYetPublished(publication)) return null;
+  return deliveredBaseUnreadOf(publication.base, work.repository, bases);
+}
+
+/**
+ * The next step `status` shows of a Work waiting for the merge commit of its Delivered Base: where the commit comes from and that the wait
+ * ends by itself, so nobody has to act.
+ */
+export const baseMergeCommitUnreadStep = (base: string, branch: string) =>
+  `The Base ${base} is Delivered and its merge commit was not read yet, so nothing is published nor activated against its branch \`${branch}\`. ` +
+  'The Factory reads that merge again on each pass and goes on with the Repair onto the trunk as soon as the commit comes; no action is needed.';
+
+/**
+ * The Bases Delivered without a known merge commit that an open Stacked Work depends on — its `stack.base`, or the Base whose branch its
+ * publication targets ({@link baseMergeCommitUnread}): the only deliveries a read completes. One no open Stacked Work depends on is never
+ * read again.
+ */
+export function unreadBaseMerges(works: readonly OpenDependent[]): string[] {
+  const depended = new Set<string>();
+  for (const work of works) {
+    if (work.result !== 'open') continue;
+    if (work.stack) depended.add(work.stack.base);
+    const overBase = baseMergeCommitUnread(work, works);
+    if (overBase) depended.add(overBase.work_id);
+  }
+  return works
+    .filter(work => depended.has(work.work_id) && work.result === 'delivered' && work.delivery?.merge && !work.delivery.merge.mergeCommitSha)
+    .map(work => work.work_id);
 }
 
 /**
@@ -177,6 +250,12 @@ type OntoTrunkCandidate = {
  */
 export const notYetPublished = (publication: { state: string; pullRequest: unknown } | null | undefined) =>
   !publication?.pullRequest && ['awaiting-discovery', 'requested'].includes(publication?.state ?? '');
+/** An open Work as the base of its publication sees it before anything is published there. */
+type PublicationOverBase = {
+  result: string;
+  repository: { base: string; repositoryId: number };
+  publication?: { state: string; base: string; pullRequest: unknown } | null;
+};
 /**
  * The open Work's verified publication without its own pull request, never attempted or attempted only until the Base's delivery released
  * it; null otherwise.

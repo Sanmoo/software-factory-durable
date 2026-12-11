@@ -1013,14 +1013,26 @@ registrada, e mostrada no Painel, passa a ser esse Trabalho logo abaixo. Um reba
 Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o rebaseia. A fábrica adota esse
 novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
 o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.
+**De onde vem o commit de merge.** A versão da API REST que a fábrica usa (`2026-03-10`) não traz mais `merge_commit_sha`
+na resposta do PR mergeado. Quando o PR está mergeado e a resposta não traz o campo, a fábrica lê os eventos da issue do PR
+(`GET /repos/{repo}/issues/{n}/events`, que a permissão de leitura da entrega já cobre) e grava o `commit_id` do último evento
+`merged`, registrando a origem junto ao commit (o PR, o evento `merged` ou não lido, com o motivo). Uma entrega em que o
+commit não pôde ser lido continua registrada como Entregue, com o motivo.
+**Enquanto o commit de uma Base entregue não é conhecido**, a fábrica não pede publicação nem ativação contra a branch dessa
+Base: ela espera com o código `BASE_MERGE_COMMIT_UNREAD` no `status` do Trabalho empilhado, com o próximo passo, sem
+Pergunta, sem Aviso e sem `PUBLICATION_BLOCKED`, e lê de novo a entrega a cada passagem. A entrega é completada sob demanda,
+quando um Trabalho empilhado aberto depende dela: se a leitura trouxer o commit, ele é gravado na entrega da Base, com a
+origem, e o evento `delivery-merge-completed` no histórico dela. A espera termina sozinha na leitura que traz o commit, e aí
+seguem as regras de hoje — Reparo `BASE_MERGED`, `publication-base-delivered`, retarget e adoção do rebase. Uma entrega
+antiga da qual nenhum Trabalho empilhado aberto depende não é relida, e o contrato do CodeRepository não ganhou operação nova.
 Quando um conflito com o tronco impede o rebase, o GitHub só troca a base do PR para o tronco e o head não muda. Com a Base
-entregue, o `merge_commit_sha` informado pelo GitHub, o PR aberto com base no tronco, `automatic_base_change_succeeded` sem
+entregue, o commit de merge da Base, o PR aberto com base no tronco, `automatic_base_change_succeeded` sem
 `base_ref_changed` depois dele e o head igual ao registrado, o Trabalho sai da pilha: a publicação passa a apontar para o
 tronco (`CHECKS_BASE_NOT_WORK_BASE` deixa de valer) e a fábrica abre o Reparo `BASE_MERGED` descrito abaixo, com
 `git rebase --onto <commit de merge da Base> <head da Base no merge>`. O Builder resolve o conflito e a publicação atualiza
 o mesmo PR, que termina sem conflito contra o tronco, sem intervenção do operador. Um `REPAIR_EVENT_ALREADY_TREATED` de um
-conflito antigo contra a branch da Base não segura esse Reparo, porque o alvo mudou. Sem `merge_commit_sha`, a fábrica
-espera a próxima leitura; com `base_ref_changed` depois do evento automático, a mudança segue tratada como de uma pessoa.
+conflito antigo contra a branch da Base não segura esse Reparo, porque o alvo mudou. Com `base_ref_changed` depois do evento
+automático, a mudança segue tratada como de uma pessoa.
 Os Trabalhos acima seguem pelo Reparo de atualização sobre o head da Base, descrito mais abaixo, quando este volta a ficar Pronto.
 Depois do merge da Base, o Trabalho empilhado não espera o Done dela, com ou sem PR: a entrega da Base o libera sem
 satisfazer a Dependência ([ADR 0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md)).

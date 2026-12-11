@@ -578,6 +578,12 @@ function deliver(work: WorkRecord, commit: string | null) {
     nextStep: '',
   };
 }
+/** Pull request `number` merged in the world, its merge commit `commit` or — `null`: not readable yet — none. */
+function worldMerge(remote: Remote, commit: string | null, number: number) {
+  const pull = remote.pullRequests?.[number];
+  if (pull?.kind === 'observed') pull.pullRequest = { ...pull.pullRequest, state: 'closed', merged: true, mergeCommitSha: commit };
+  (remote.ownMerges ??= { mergedAt: {} }).mergedAt[number] = new Date().toISOString();
+}
 const rebasedHead = '5'.repeat(40);
 const samePatch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
 /**
@@ -599,8 +605,10 @@ async function mergedBase(
     graph?: Remote['graph'];
     top?: 'published';
     configured?: { correctionLimit?: number; repairUpdate?: RepairUpdate };
-    /** The merge commit GitHub reports for #1 (default `mergeCommit`). */
+    /** The merge commit GitHub reports for #1 (default `mergeCommit`); `null`: the delivery is recorded without it. */
     merged?: string | null;
+    /** With `merged: null`, the commit the next read of #7 brings (default `mergeCommit`); `false`: a read that brings none. */
+    bringCommit?: string | false;
     /** What #2's record holds when the merge happens. */
     stacked?: (work: WorkRecord) => void;
   } = {},
@@ -610,7 +618,13 @@ async function mergedBase(
     ...(rebased.heads ? { heads: rebased.heads } : {}),
     ...(rebased.top ? { top: rebased.top } : {}),
     ...(rebased.configured ? { configured: rebased.configured } : {}),
-    execution: remote => ((shared = remote), rebased.graph && (remote.graph = rebased.graph), executionDoubles(remote, []).ports),
+    execution: remote => {
+      shared = remote;
+      if (rebased.graph) remote.graph = rebased.graph;
+      // A merge whose commit GitHub gives only later: the delivery read is composed to bring it.
+      if (rebased.merged === null) remote.ownMerges = { mergedAt: {} };
+      return executionDoubles(remote, []).ports;
+    },
   });
   const remote = shared!;
   for (let round = 0; round < 3 && !(await h.byNumber())[2]!.stack; round++) await h.cycle();
@@ -623,6 +637,8 @@ async function mergedBase(
   await opened.close();
   // The merge closes the Base's Ticket as completed (Done), as GitHub does for a pull request that closes it; on Jira it may stay not Done.
   if (rebased.baseDone !== false) Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
+  // A merge whose commit GitHub did not give on the read that confirmed it: completed later, by a read of #7.
+  if (rebased.merged === null) worldMerge(remote, rebased.bringCommit === false ? null : (rebased.bringCommit ?? mergeCommit), 7);
   const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
   const head = rebased.head ?? rebasedHead;
   observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: head, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
@@ -654,6 +670,40 @@ test("after its Base's merge, GitHub's retarget and rebase of the stacked pull r
     h.github.calls.filter(call => call.method === 'readBaseMerge').map(call => call.args),
     [{ number: 8, before: { from: 'd'.repeat(40), to: 'd'.repeat(40) }, after: { from: mergeCommit, to: rebasedHead } }],
     'read once: adopted, the pull request is on the trunk in the record',
+  );
+});
+
+test("the Base's merge commit GitHub gives only later is completed on demand, and GitHub's rebase of the stacked pull request is then adopted as today", async t => {
+  const { h, ids } = await mergedBase(t, githubRebase, { merged: null });
+  const work = await showOf(h, ids[2]!);
+  assert.deepEqual(
+    [work.publication?.base, work.publication?.pullRequest?.headSha, work.publication?.verified?.head],
+    ['main', rebasedHead, rebasedHead],
+    'the pull request follows on the trunk, at the rebased head',
+  );
+  assert.ok(
+    work.history.some(item => item.event === 'publication-base-merge-adopted'),
+    'the rebase is adopted',
+  );
+  assert.equal(work.previousExecutions.length + (work.execution ? 1 : 0), 1, 'no new Execution: no new review round');
+  const base = (await h.byNumber())[1]!;
+  assert.equal(base.delivery?.merge?.mergeCommitSha, mergeCommit, 'the commit came from a later read of #7');
+  assert.deepEqual(
+    base.history.flatMap(item => (item.event === 'delivery-merge-completed' ? [item.detail] : [])),
+    [`#7:${mergeCommit}:pull-request`],
+    'the completion is in the Base history',
+  );
+});
+
+test("the retarget of the stacked pull request is adopted after the Base's merge commit is completed on demand", async t => {
+  const { h, ids } = await retargetedWithoutRebase(t, retargetOnly, { merged: null });
+  const base = (await h.byNumber())[1]!;
+  assert.equal(base.delivery?.merge?.mergeCommitSha, mergeCommit, 'the commit came from a later read of #7');
+  const work = await showOf(h, ids[2]!);
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.upstream]),
+    [['BASE_MERGED', 'main', divergedHead, mergeCommit, 'd'.repeat(40)]],
+    'the Repair onto the trunk, as with the commit known at the merge',
   );
 });
 
@@ -742,16 +792,19 @@ const reviewedOn = 'a'.repeat(40);
  * #1 published with pull request #7 on the trunk; #2 started stacked over #1's branch and either verified its content without any pull
  * request yet (`commits`: its publication awaiting discovery, or already requested), or failed with no verified publication, its Recovery
  * pending: with nothing of its own, or with its work preserved on its branch (`preserved`: its WIP at `ownHead` on `origin`). Then the
- * human merge of #1 at `merged` (#1 Delivered), before the controller sees it. The corrections budget is zero.
+ * human merge of #1 at `merged` (#1 Delivered), before the controller sees it. With `unread`, GitHub gives no merge commit in that read
+ * (the delivery is recorded without it) and `bringCommit` makes a later read of #7 bring it. The corrections budget is zero.
  */
 async function deliveredBeforePublication(
   t: { after(fn: () => Promise<void>): void },
-  options: { commits: boolean; merged?: string; baseDone?: boolean; requested?: boolean; preserved?: boolean },
+  options: { commits: boolean; merged?: string; baseDone?: boolean; requested?: boolean; preserved?: boolean; unread?: boolean },
 ) {
   const remote: Remote = {
     pulls: {},
     issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
     pullRequests: { 7: { ...observedPull(), pullRequest: { ...observedPull().pullRequest, headRef: 'factory/1-a' } } },
+    // With `unread` the delivery read is composed: it does not conclude at first, and a later one brings the merge commit.
+    ...(options.unread ? { ownMerges: { mergedAt: {} } } : {}),
   };
   const doubles = executionDoubles(remote, []);
   const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 0 }, doubles.ports);
@@ -763,7 +816,7 @@ async function deliveredBeforePublication(
     Object.assign(work.publication!, { branch: 'factory/1-a' });
     Object.assign(work.publication!.pullRequest!, { headRef: 'factory/1-a' });
     work.branch = 'factory/1-a';
-    deliver(work, options.merged ?? mergeCommit);
+    deliver(work, options.unread ? null : (options.merged ?? mergeCommit));
   });
   await seedReady(opened.session, ids[2]!, work => {
     const execution = basisExecution('over-the-base');
@@ -796,11 +849,29 @@ async function deliveredBeforePublication(
   });
   await opened.close();
   if (options.baseDone) Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
+  // The merge of #7 stands and its commit is not read yet: the first reads of the delivery do not conclude.
+  if (options.unread) {
+    worldMerge(remote, null, 7);
+    remote.ownMerges!.unavailable = [7];
+  }
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 6; round++) await h.cycle();
-  const stacked = (await h.byNumber())[2]!;
-  const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
-  return { h, remote, stacked, show, executions: [...show.previousExecutions, ...(show.execution ? [show.execution] : [])], calls: doubles.calls };
+  const current = async () => {
+    const works = await h.byNumber();
+    const stacked = works[2]!;
+    const show = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+    return { works, stacked, show, executions: [...show.previousExecutions, ...(show.execution ? [show.execution] : [])] };
+  };
+  const first = await current();
+  /** A later read of #7 brings the merge commit (default the one the Base was merged at): cycles until the controller sees it. */
+  const bringCommit = async (commit = options.merged ?? mergeCommit) => {
+    const pull = remote.pullRequests?.[7];
+    if (pull?.kind === 'observed') pull.pullRequest = { ...pull.pullRequest, mergeCommitSha: commit };
+    if (remote.ownMerges) delete remote.ownMerges.unavailable;
+    for (let round = 0; round < 4; round++) await h.cycle();
+    return current();
+  };
+  return { h, remote, ...first, current, bringCommit, calls: doubles.calls };
 }
 
 test('a Stacked Work whose Base is merged before its pull request exists is rebased onto the trunk by a free Repair, with no Question nor block', async t => {
@@ -850,6 +921,75 @@ test("a publication requested before the Base's delivery is never activated agai
   assert.ok(!executions.some(item => item.request.publication), 'no publication activation');
   assert.deepEqual([executions.at(-1)?.request.base, executions.at(-1)?.request.repair?.reasons.map(item => item.code)], ['main', ['BASE_MERGED']]);
   assert.equal(show.correction?.reasons?.[0]?.code, 'BASE_MERGED');
+});
+
+test('a Base Delivered without its merge commit, before the stacked pull request exists, waits for it and then gets the Repair onto the trunk, with nothing said', async t => {
+  for (const requested of [false, true]) {
+    const label = requested ? 'requested' : 'awaiting discovery';
+    const { h, show, executions, remote, bringCommit } = await deliveredBeforePublication(t, { commits: true, requested, unread: true });
+    assert.ok(!show.history.some(item => item.event === 'publication-requested'), `${label}: nothing requested against the Base's branch`);
+    assert.deepEqual(
+      executions.flatMap(item => (item.request.publication ? [item.request.publication] : [])),
+      [],
+      `${label}: no publication activation`,
+    );
+    assert.equal(show.correction ?? null, null, `${label}: no Repair before the commit`);
+    // `status` shows the wait and its next step; no Impediment, no Question, no Aviso on the Ticket.
+    const phase = (await h.list()).works.find(work => work.ticket.number === 2)!.phase;
+    assert.deepEqual([phase.code, phase.waitingFor], ['BASE_MERGE_COMMIT_UNREAD', `base-merge-commit:${(await h.byNumber())[1]!.work_id}`], label);
+    assert.match(phase.nextStep ?? '', /merge commit.*Repair onto the trunk/s, label);
+    assert.deepEqual((await h.byNumber())[2]!.impediments, [], label);
+    assert.deepEqual(remote.comments?.[2] ?? [], [], `${label}: nothing said on the Ticket`);
+    // The wait ends on the read that brings the commit: the Base's delivery is completed, with the event in its history, and the Repair follows.
+    const after = await bringCommit();
+    const base = after.works[1]!;
+    assert.equal(base.delivery?.merge?.mergeCommitSha, mergeCommit, label);
+    assert.deepEqual(
+      base.history.flatMap(item => (item.event === 'delivery-merge-completed' ? [item.detail] : [])),
+      [`#7:${mergeCommit}:pull-request`],
+      `${label}: the completion is in the Base's history`,
+    );
+    assert.deepEqual(
+      after.show.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.upstream]),
+      [['BASE_MERGED', 'main', ownHead, mergeCommit, reviewedOn]],
+      `${label}: the Repair onto the trunk follows`,
+    );
+    assert.notEqual((await h.list()).works.find(work => work.ticket.number === 2)!.phase.code, 'BASE_MERGE_COMMIT_UNREAD', label);
+    await h.stop();
+  }
+});
+
+test('a delivery recorded without its merge commit that no open Stacked Work depends on is never read again', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    execution: remote => {
+      shared = remote;
+      // The delivery read is composed: only a dependent of the Base's delivery would make the controller use it.
+      remote.ownMerges = { mergedAt: {} };
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  const remote = shared!;
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    deliver((await tx.doc(works, ids[1]!, null)).work!, null);
+    deliver((await tx.doc(works, ids[2]!, null)).work!, null);
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  // Both merges stand in the world, their commits not given for now: only a dependent of the Base would read #7 or #8 again.
+  worldMerge(remote, null, 7);
+  worldMerge(remote, null, 8);
+  // The reads of the open Works that preceded the seeding say nothing about these deliveries: only a new one would.
+  const reads = h.github.calls.filter(call => call.method === 'readOwnMerge').length;
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 4; round++) await h.cycle();
+  assert.equal(h.github.calls.filter(call => call.method === 'readOwnMerge').length, reads, 'no delivery is read');
+  for (const number of [1, 2]) {
+    const work = (await h.byNumber())[number]!;
+    assert.ok(!work.history.some(item => item.event === 'delivery-merge-completed'), `#${number} is not completed`);
+    assert.equal(work.delivery?.merge?.mergeCommitSha ?? null, null, `#${number} stays without its commit`);
+  }
 });
 
 test('a Stacked Work without any commit of its own when its Base is delivered gets no Repair: its Recovery starts over the trunk', async t => {
@@ -1432,21 +1572,14 @@ test("after its Base's merge without GitHub's rebase, every Repair asked for the
   }
 });
 
-test("without the merge commit GitHub reports, or with a person's base change after GitHub's, the retarget is not adopted: nothing is repaired", async t => {
-  const cases: [string, typeof retargetOnly, string | null][] = [
-    ['merge commit not reported yet', retargetOnly, null],
-    ['a person changed the base after GitHub', { ...retargetOnly, events: ['automatic_base_change_succeeded', 'base_ref_changed'] }, mergeCommit],
-  ];
-  for (const [label, facts, merged] of cases) {
-    const { h } = await retargetedWithoutRebase(t, facts, { merged });
-    const stacked = (await h.byNumber())[2]!;
-    const work = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
-    assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.headSha], ['factory/1-a', divergedHead], label);
-    assert.ok(!work.history.some(item => item.event === 'publication-base-merge-adopted'), label);
-    assert.ok(!(work.correction?.reasons ?? []).some(item => item.code === 'BASE_MERGED'), `${label}: no Repair onto the trunk`);
-    assert.notEqual(stacked.readiness?.internal, 'ready', label);
-    await h.stop();
-  }
+test("a person's base change after GitHub's retarget is not adopted: nothing is repaired", async t => {
+  const { h } = await retargetedWithoutRebase(t, { ...retargetOnly, events: ['automatic_base_change_succeeded', 'base_ref_changed'] }, { merged: mergeCommit });
+  const stacked = (await h.byNumber())[2]!;
+  const work = ((await h.control().inspect({ kind: 'show', work_id: stacked.work_id })) as Extract<ShowView, { kind: 'work' }>).work;
+  assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.headSha], ['factory/1-a', divergedHead], 'the change stays a person');
+  assert.ok(!work.history.some(item => item.event === 'publication-base-merge-adopted'));
+  assert.ok(!(work.correction?.reasons ?? []).some(item => item.code === 'BASE_MERGED'), 'no Repair onto the trunk');
+  assert.notEqual(stacked.readiness?.internal, 'ready');
 });
 
 test('siblings over the same ready Dependency both start stacked over it, in parallel', async t => {
@@ -1956,6 +2089,44 @@ async function mergedDuringPublication(t: { after(fn: () => Promise<void>): void
   const work = await show();
   return { h, remote, work, executions: [...work.previousExecutions, ...(work.execution ? [work.execution] : [])] };
 }
+
+test("the real sequence of a published stacked pull request against the Base's deleted branch ends in the Repair onto the trunk, waiting for the merge commit instead of blocking", async t => {
+  // GitHub confirmed the merge but gave no commit in the read that recorded it: the delivery stands without it, as in the real sequence.
+  const hidden = (remote: Remote) => {
+    const pull = remote.pullRequests?.[7];
+    if (pull?.kind === 'observed') pull.pullRequest = { ...pull.pullRequest, mergeCommitSha: null };
+  };
+  const { h, remote, work } = await mergedDuringPublication(t, hidden);
+  assert.deepEqual(work.impediments, [], 'no Impediment: it waits');
+  assert.ok(!work.history.some(item => item.event === 'publication-blocked'), 'never blocked');
+  assert.deepEqual(remote.comments?.[2] ?? [], [], 'nothing said on the Ticket');
+  const phase = (await h.list()).works.find(item => item.ticket.number === 2)!.phase;
+  assert.equal(phase.code, 'BASE_MERGE_COMMIT_UNREAD', 'status shows the wait');
+  // Nothing more is asked against the deleted branch: not even the pull request-only continuation the failure used to queue.
+  assert.equal(work.history.filter(item => item.event === 'publication-requested').length, 1, 'the request that was already made, and no other');
+  // The read that brings the commit completes the Base's delivery: the failed attempt is released and the Repair onto the trunk follows.
+  const pull = remote.pullRequests?.[7];
+  if (pull?.kind === 'observed') pull.pullRequest = { ...pull.pullRequest, mergeCommitSha: '6'.repeat(40) };
+  for (let round = 0; round < 30 && !['published', 'blocked'].includes((await showOf(h, work.work_id)).publication?.state ?? ''); round++) await h.cycle();
+  const after = await showOf(h, work.work_id);
+  assert.equal((await h.byNumber())[1]!.delivery?.merge?.mergeCommitSha, '6'.repeat(40));
+  assert.ok(
+    after.history.some(item => item.event === 'publication-base-delivered'),
+    'the failed attempt is released',
+  );
+  assert.deepEqual([after.publication?.state, after.publication?.base], ['published', 'main']);
+  assert.deepEqual(
+    remote.pulls[2]!.map(item => [item.baseRef, item.headSha]),
+    [['main', trunkHead]],
+    'one pull request, against the trunk, at the rebased head',
+  );
+  assert.deepEqual([after.questions, after.impediments], [[], []], 'no Question, no block');
+  assert.deepEqual(
+    after.history.flatMap(item => (item.event === 'stack-left' ? [item.detail] : [])),
+    ['factory/1-a->main'],
+    'the Work left the stack onto the trunk',
+  );
+});
 
 test("a publication activation that fails because the Base's merge deleted its branch meanwhile is not blocked: the Repair onto the trunk publishes there", async t => {
   const { remote, work, executions } = await mergedDuringPublication(t);
