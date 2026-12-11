@@ -1,4 +1,10 @@
-import { checkpointCommitSubject, checkpointRefusalCodes, factoryCommitIdentity, type CheckpointOutcome } from '../../contracts/index.js';
+import {
+  checkpointCommitLimit,
+  checkpointCommitSubject,
+  checkpointRefusalCodes,
+  factoryCommitIdentity,
+  type CheckpointOutcome,
+} from '../../contracts/index.js';
 import { branchPattern, gitCredentialHelper, guestRepositoryDirectory, quote } from './guest-programs.js';
 import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
@@ -25,8 +31,6 @@ const commitPattern = /^[0-9a-f]{40}$/;
 /** The push must end inside the bound the host puts on the whole program. */
 const pushSeconds = 60;
 export const checkpointSeconds = 180;
-/** How many commits of the Builder the answer names: the oldest ones the push publishes; the rest stay in the history it points at. */
-export const checkpointCommitLimit = 32;
 /** The longest detail a refusal gives: what it names (the files that hold a secret) is cut to it, so that no refusal is too long to be read as the refusal it is. */
 const detailLimit = 300;
 

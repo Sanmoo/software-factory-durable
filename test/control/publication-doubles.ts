@@ -16,7 +16,7 @@ import {
   type WorkerQuestion,
   type WorkerSessionRef,
 } from '../../src/workers/index.js';
-import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
+import { checkpointCommitLimit, type CheckpointOutcome, type PreservationObservation } from '../../src/contracts/index.js';
 import { emptyChannelReport, lastingEnvironment, reachable, type Remote } from './doubles.js';
 import { observedPull, summary } from './readiness-fixtures.js';
 export { summary };
@@ -207,7 +207,7 @@ export function executionDoubles(
     const known = new Set(Object.values(remote.refs ?? {}).filter(sha => sha && sha !== 'unknown'));
     const out: string[] = [];
     let node = head ?? undefined;
-    while (node && node !== published && !(published === null && known.has(node)) && out.length < 32) {
+    while (node && node !== published && !(published === null && known.has(node)) && out.length < checkpointCommitLimit) {
       out.unshift(node);
       node = remote.graph?.[node]?.[0];
     }
