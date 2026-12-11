@@ -17,14 +17,17 @@ const unit = 'software-factory-0123456789ab.service';
 /** The part of the webhook URL that must never leave the installation: the whole URL is the secret the credential file holds. */
 const canary = 'CANARY-webhook-7f3a91';
 
-/** A webhook at a local HTTP server: it records the body of every request and answers with `status`, or never answers at all. */
+/** A request the webhook received: its method, its content type and its body. */
+type Received = { method: string; contentType: string; body: string };
+
+/** A webhook at a local HTTP server: it records every request and answers with `status`, or never answers at all. */
 async function webhook(t: TestContext, status: number | 'never' = 200) {
-  const bodies: string[] = [];
+  const requests: Received[] = [];
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
-      bodies.push(Buffer.concat(chunks).toString('utf8'));
+      requests.push({ method: request.method ?? '', contentType: request.headers['content-type'] ?? '', body: Buffer.concat(chunks).toString('utf8') });
       if (status === 'never') return;
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end('{}');
@@ -35,7 +38,7 @@ async function webhook(t: TestContext, status: number | 'never' = 200) {
     server.closeAllConnections();
     server.close();
   });
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/services/${canary}`, bodies };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/services/${canary}`, requests };
 }
 
 /** An installation root: its config.yaml, and the webhook credential file `webhook` when one is given. */
@@ -60,9 +63,12 @@ async function journal(t: TestContext, lines: string[]) {
   return { path: `${directory}:${process.env.PATH ?? ''}`, arguments: () => readFile(argumentsFile, 'utf8') };
 }
 
-/** The command as the alert unit runs it: `<root>/factory alert <unit>` with the installation as the working directory. */
-async function alertCommand(root: string, path = process.env.PATH ?? '') {
-  const child = spawn(process.execPath, [cli, 'alert', unit, '--root', root], {
+/**
+ * The command as the alert unit runs it: `<root>/factory alert <unit>` with the installation as the working directory. `named` adds the
+ * `--root` an operator types by hand; without it the working directory is the installation, as in the unit's own ExecStart.
+ */
+async function alertCommand(root: string, { path = process.env.PATH ?? '', named = false } = {}) {
+  const child = spawn(process.execPath, [cli, 'alert', unit, ...(named ? ['--root', root] : [])], {
     cwd: root,
     env: { ...process.env, PATH: path },
     detached: true,
@@ -94,23 +100,27 @@ test('the alert posts the failed unit and the last journal line that names a cod
     '{"code":"CONFIGURATION_INVALID","errors":[{"code":"CONFIGURATION_INVALID","path":"pollingSeconds"}],"message":"Complete the explicit configuration."}',
   ]);
 
-  const run = await alertCommand(root, lines.path);
+  const run = await alertCommand(root, { path: lines.path });
   assert.equal(run.code, 0, run.stderr);
   assert.equal(run.stdout, '', 'the command writes nothing on stdout');
   assert.equal(run.stderr, '', 'a delivered alert says nothing');
   assert.deepEqual(
-    server.bodies.map(body => JSON.parse(body)),
+    server.requests.map(request => [request.method, request.contentType, JSON.parse(request.body)]),
     [
-      {
-        text: `${unit} failed: CONFIGURATION_INVALID: Complete the explicit configuration.`,
-        unit,
-        code: 'CONFIGURATION_INVALID',
-        message: 'Complete the explicit configuration.',
-      },
+      [
+        'POST',
+        'application/json',
+        {
+          text: `${unit} failed: CONFIGURATION_INVALID: Complete the explicit configuration.`,
+          unit,
+          code: 'CONFIGURATION_INVALID',
+          message: 'Complete the explicit configuration.',
+        },
+      ],
     ],
   );
   // The last line with a code, not the first: the earlier warning of the same journal is not the reason of the failure.
-  assert.doesNotMatch(String(server.bodies[0]), /RUNTIME_INVENTORY_UNKNOWN/);
+  assert.doesNotMatch(server.requests[0]!.body, /RUNTIME_INVENTORY_UNKNOWN/);
   assert.match(await lines.arguments(), new RegExp(`^--user -u ${unit} `), 'it reads the user journal of that unit');
   assert.doesNotMatch(run.stdout + run.stderr, new RegExp(canary), 'the webhook URL is a secret: it is never printed');
 });
@@ -123,11 +133,11 @@ test('a config.yaml the installation refuses still alerts when its alerts.webhoo
   const root = await installation(t, { config, webhook: server.url });
   const lines = await journal(t, ['{"code":"CONFIGURATION_INVALID","message":"Complete the explicit configuration."}']);
 
-  const run = await alertCommand(root, lines.path);
+  const run = await alertCommand(root, { path: lines.path, named: true });
   assert.equal(run.code, 0, run.stderr);
   assert.equal(run.stderr, '');
   assert.deepEqual(
-    server.bodies.map(body => JSON.parse(body)),
+    server.requests.map(request => JSON.parse(request.body)),
     [
       {
         text: `${unit} failed: CONFIGURATION_INVALID: Complete the explicit configuration.`,
@@ -145,10 +155,10 @@ test('a journal with no JSON line that names a code still alerts, saying so', as
   const root = await installation(t, { config: complete('alerts: {webhookFile: credentials/webhook}\n'), webhook: server.url });
   const lines = await journal(t, ['{"event":"started","at":"2026-12-11T00:00:00.000Z"}', 'a line of the Node runtime, not JSON']);
 
-  const run = await alertCommand(root, lines.path);
+  const run = await alertCommand(root, { path: lines.path });
   assert.equal(run.code, 0, run.stderr);
   assert.deepEqual(
-    server.bodies.map(body => JSON.parse(body)),
+    server.requests.map(request => JSON.parse(request.body)),
     [{ text: `${unit} failed, and its journal ends without a JSON line that names a code.`, unit, code: null, message: null }],
   );
 });
@@ -165,7 +175,7 @@ test('without a declared webhook the alert writes the reason on stderr and exits
     unit,
     message: 'config.yaml declares no alerts.webhookFile under credentials/, so the alert has nowhere to go.',
   });
-  assert.deepEqual(server.bodies, [], 'nothing is posted without a webhook');
+  assert.deepEqual(server.requests, [], 'nothing is posted without a webhook');
 });
 
 test('a webhook file that is missing, unreadable or holds no URL is a reason on stderr, and the command still exits 0', async t => {
@@ -182,7 +192,7 @@ test('a webhook file that is missing, unreadable or holds no URL is a reason on 
   const notAUrl = await alertCommand(await installation(t, { config: complete(declared), webhook: 'not a webhook\n' }));
   assert.equal(notAUrl.code, 0, notAUrl.stderr);
   assert.deepEqual(reason(notAUrl.stderr), expected);
-  assert.deepEqual(server.bodies, [], 'nothing is posted without a readable webhook');
+  assert.deepEqual(server.requests, [], 'nothing is posted without a readable webhook');
 });
 
 test('a POST that fails, that is refused or that the webhook never answers is a reason on stderr, never the URL', async t => {
