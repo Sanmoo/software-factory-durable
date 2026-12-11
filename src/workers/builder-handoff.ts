@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { Type } from 'typebox';
 import type { ToolDefinition } from '#factory-pi';
 import type { HandoffDeclarations, ProposalHandoff } from '../contracts/index.js';
@@ -388,5 +389,108 @@ export async function readGateSource(context: ToolContext, sandbox: ToolProjecti
     return Buffer.concat(chunks).toString('utf8');
   } catch {
     return null;
+  }
+}
+
+/**
+ * GUEST-ONLY constant program (spec #857): writes one part of the review context file `<artifacts>/review/r<N>/context-a<K>.md` of a round
+ * the capture already opened. The first part creates the file exclusively (an existing file is never overwritten); each later part appends
+ * at exactly the offset the Host expects; the last part reads the whole file back and prints its size and sha256. The content arrives as
+ * base64 on stdin, never as code. argv: artifacts round attempt offset more|last bytes sha256.
+ */
+export const reviewContextProgram = String.raw`import base64, hashlib, json, os, re, sys
+def fail(code):
+    sys.stderr.write("FACTORY_CONTEXT_ERROR " + code + "\n")
+    raise SystemExit(3)
+if len(sys.argv) != 8:
+    fail("INPUT_INVALID")
+artifacts, rnd, attempt, offset, last, size, digest = sys.argv[1:]
+if (not re.fullmatch(r"[1-9][0-9]?", rnd) or not re.fullmatch(r"[1-9]", attempt) or not re.fullmatch(r"[0-9]{1,9}", offset)
+        or last not in ("more", "last") or not re.fullmatch(r"[0-9]{1,9}", size) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+    fail("INPUT_INVALID")
+try:
+    data = base64.b64decode(sys.stdin.buffer.read().strip(), validate=True)
+except Exception:
+    fail("INPUT_INVALID")
+os.umask(0o022)
+name = "context-a" + attempt + ".md"
+try:
+    directory = os.open(os.path.join(artifacts, "review", "r" + rnd), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+except OSError:
+    fail("ROUND_MISSING")
+flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+try:
+    if offset == "0":
+        fd = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=directory)
+    else:
+        fd = os.open(name, flags | os.O_APPEND, dir_fd=directory)
+except FileExistsError:
+    fail("CONTEXT_EXISTS")
+except OSError:
+    fail("OPEN_FAILED")
+if os.fstat(fd).st_size != int(offset):
+    fail("OFFSET_MISMATCH")
+while data:
+    data = data[os.write(fd, data):]
+os.close(fd)
+if last == "last":
+    reader = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+    h, count = hashlib.sha256(), 0
+    for chunk in iter(lambda: os.read(reader, 1048576), b""):
+        h.update(chunk)
+        count += len(chunk)
+    if count != int(size) or h.hexdigest() != digest:
+        fail("CONTENT_MISMATCH")
+    sys.stdout.write(json.dumps({"bytes": count, "sha256": h.hexdigest()}))
+`;
+/** Bytes of content each guest command carries: its base64 plus the program stay within the binding's Bash command bound. */
+const reviewContextPartBytes = 9000;
+export type ReviewContextWrite = { status: 'written'; path: string; sha256: string } | { status: 'failure'; code: string };
+
+/**
+ * Spec #857: the Host writes the review context of one attempt of a round through the suspended Builder's own binding, with the constant
+ * program above (no model input), in parts the binding's Bash command bound allows. Any failure is a failed write, never a guessed one.
+ */
+export async function writeReviewContext(
+  context: ToolContext,
+  sandbox: ToolProjection,
+  input: { round: number; attempt: number; content: string },
+  signal: AbortSignal,
+): Promise<ReviewContextWrite> {
+  const { round, attempt } = input;
+  const failure = (code = 'REVIEW_CONTEXT_WRITE_FAILED') => ({ status: 'failure' as const, code });
+  if (!Number.isInteger(round) || round < 1 || round > 99 || !Number.isInteger(attempt) || attempt < 1 || attempt > 9) return failure();
+  if (reviewContextProgram.includes("'") || reviewContextProgram.includes('FACTORY_CONTEXT_EOF')) return failure();
+  const data = Buffer.from(input.content, 'utf8');
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  try {
+    for (let offset = 0; offset === 0 || offset < data.length; offset += reviewContextPartBytes) {
+      const part = data.subarray(offset, offset + reviewContextPartBytes);
+      const last = offset + reviewContextPartBytes >= data.length;
+      const command =
+        `exec /usr/bin/python3 -I -S -c '${reviewContextProgram}' /artifacts ${round} ${attempt} ${offset} ${last ? 'last' : 'more'} ${data.length} ${sha256} ` +
+        `<<'FACTORY_CONTEXT_EOF'\n${part.toString('base64')}\nFACTORY_CONTEXT_EOF\n`;
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      const result = await sandbox.executeTool(
+        context,
+        { name: 'bash', command, timeout: 30, callId: `review-context-${randomUUID()}` },
+        chunk => {
+          bytes += chunk.length;
+          if (bytes <= 4096) chunks.push(Buffer.from(chunk));
+        },
+        signal,
+      );
+      const output = Buffer.concat(chunks).toString('utf8');
+      if (result.status !== 'success' || result.format !== 'text' || result.exitCode !== 0 || bytes > 4096)
+        return failure(/FACTORY_CONTEXT_ERROR CONTEXT_EXISTS/.test(output) ? 'REVIEW_CONTEXT_EXISTS' : undefined);
+      if (last) {
+        const receipt = z.strictObject({ bytes: z.number().int(), sha256: z.string() }).parse(JSON.parse(output));
+        if (receipt.bytes !== data.length || receipt.sha256 !== sha256) return failure();
+      }
+    }
+    return { status: 'written', path: `/artifacts/review/r${round}/context-a${attempt}.md`, sha256 };
+  } catch {
+    return failure();
   }
 }
