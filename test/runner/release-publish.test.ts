@@ -8,7 +8,8 @@ import { remainingMs } from './budget.ts';
 
 // The maintainer's publication command as the maintainer runs it: one process, a temporary repository with a bare local origin, a stand-in
 // `gh` first on the PATH that records every call, the record of an integral validation fabricated here and a stand-in build. The real build
-// stays out of this test: packaging and installing a release are what the release family of the integral validation proves.
+// stays out of this test: packaging and installing a release are what the release family of the integral validation proves. The host is
+// injected (FACTORY_RELEASE_HOST), so the same cases prove the permitted path and the refusal of another host on linux-x64 and on arm64.
 const command = resolve('dist/scripts/release/publish.js');
 const version = '0.1.0';
 const tag = `v${version}`;
@@ -109,12 +110,20 @@ exit 64
   const validate = (covered: string, checks: Record<string, string> = { types: 'passed', 'integral-pass': 'passed', 'e2e-release': 'passed' }) =>
     writeFileSync(record, `${JSON.stringify({ policyVersion: 'v16', commit: covered, finishedAt: '2026-12-11T03:30:00.000Z', checks })}\n`);
   validate(head);
-  const publish = () =>
+  const publish = (env: NodeJS.ProcessEnv = {}) =>
     spawnSync(process.execPath, [command, version], {
       cwd: checkout,
       encoding: 'utf8',
       timeout: remainingMs(),
-      env: { ...process.env, ...identity, PATH: `${bin}:${process.env.PATH ?? ''}`, FACTORY_INTEGRAL_RECORD: record, FACTORY_RELEASE_BUILD: build },
+      env: {
+        ...process.env,
+        ...identity,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        FACTORY_INTEGRAL_RECORD: record,
+        FACTORY_RELEASE_BUILD: build,
+        FACTORY_RELEASE_HOST: 'linux-x64',
+        ...env,
+      },
     });
   const recorded = () =>
     readFileSync(calls, 'utf8')
@@ -185,6 +194,43 @@ test('a failed build leaves no tag, local or in the origin, and creates no relea
   assert.deepEqual(
     world.recorded().map(call => call[0]),
     ['gh', 'build'],
+  );
+  assert.equal(world.releaseExists(), false);
+});
+
+test('a host that is not linux-x64 is refused with its code, whatever the machine runs, with no effect at all', async t => {
+  const world = publicationWorld(t);
+  for (const host of ['linux-arm64', 'darwin-x64']) {
+    const result = world.publish({ FACTORY_RELEASE_HOST: host });
+    assert.equal(result.status, 1, result.stderr);
+    const refusal = JSON.parse(result.stderr) as { code: string; message: string };
+    assert.equal(refusal.code, 'RELEASE_PUBLISH_HOST_UNSUPPORTED');
+    assert.match(refusal.message, new RegExp(`The host is ${host}; only linux-x64 publishes a release`));
+  }
+  assert.equal(world.localTags(), '');
+  assert.equal(world.remoteTags(), '');
+  assert.deepEqual(world.remoteRefs(), ['refs/heads/main']);
+  assert.deepEqual(
+    world.recorded().map(call => call[0]),
+    ['gh', 'gh'],
+    'the refused publication builds nothing',
+  );
+  assert.equal(world.releaseExists(), false);
+});
+
+test('a host the script cannot read is refused as a fact it could not collect, with no effect', async t => {
+  const world = publicationWorld(t);
+  const result = world.publish({ FACTORY_RELEASE_HOST: 'linux' });
+  assert.equal(result.status, 2);
+  const refusal = JSON.parse(result.stderr) as { code: string; message: string };
+  assert.equal(refusal.code, 'RELEASE_PUBLISH_FACTS_UNAVAILABLE');
+  assert.match(refusal.message, /FACTORY_RELEASE_HOST must be <platform>-<arch>; it is "linux"/);
+  assert.equal(world.localTags(), '');
+  assert.equal(world.remoteTags(), '');
+  assert.deepEqual(
+    world.recorded().map(call => call[0]),
+    [],
+    'nothing is read from gh either',
   );
   assert.equal(world.releaseExists(), false);
 });
