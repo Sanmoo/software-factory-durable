@@ -232,7 +232,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
                 resolve(parsed.data.directive);
               }
             });
-            // Spec #857: only while suspended at this round, the Host's review context is written through this Builder's own binding.
+            // Only while suspended at this round, the Host's review context is written through this Builder's own binding.
             const stopWrites = ipc.onMessage(value => {
               const parsed = reviewContextRequestSchema.safeParse(value);
               if (!parsed.success || parsed.data.round !== event.round || !projection) return;

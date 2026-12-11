@@ -356,7 +356,7 @@ test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the
       ['spec', '/run/w-spec1/profile/sessions/s.jsonl'],
     ],
   );
-  // Spec #857: the context of each round goes to its own file, so a later round's prompt grows neither with the rounds nor with the history.
+  // The context of each round goes to its own file, so a later round's prompt grows neither with the rounds nor with the history.
   for (const role of ['standards', 'spec'] as const) {
     const [first, later] = h.execution.invocations.filter(item => item.context.role === role).map(item => item.prompt.length);
     assert.equal(later, first, role);

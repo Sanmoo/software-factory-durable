@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
+import { openStore } from '../../src/control/durable/store.js';
+import { works } from '../../src/control/durable/work-record.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
@@ -96,7 +99,7 @@ async function harness(
     if (options.stop) await stop();
     return { work_id, branch: branch! };
   }
-  return { github, execution, start, stop, work, settle, cycles, activations, implemented, control: () => current!.control };
+  return { github, execution, start, stop, work, settle, cycles, activations, implemented, control: () => current!.control, storagePath };
 }
 const publicationOf = (work: WorkView) => work.publication!;
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
@@ -281,7 +284,7 @@ test('a discovery of the own publication that keeps ending the same is read agai
     ['read', 'read', 'read', '-', 'read', '-', '-', '-', 'read', '-', '-', '-'],
   );
   assert.equal(publicationOf(await h.work()).state, 'awaiting-discovery');
-  // The discoveries were counted as the publication's; the review round reads nothing on GitHub (spec #857: no PR description).
+  // The discoveries were counted as the publication's; the review round reads nothing on GitHub (no PR description).
   assert.ok(!github.state.origins.includes('reviewers') && github.state.origins.includes('publication'), JSON.stringify(github.state.origins));
   // Once GitHub answers, the next read (at most 16 cycles later) goes on with the publication.
   delete remote.publicationFailure;
@@ -427,4 +430,33 @@ test("Visual evidence: an evidence commit with a file the program never accepts 
     work.impediments.map(item => item.code),
     ['PUBLICATION_BLOCKED'],
   );
+});
+
+test('a Work recorded with codes the Factory no longer emits stays readable: a reviewer REVIEWER_PROMPT_TOO_LARGE, a description DESCRIPTION_TOO_LONG', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  await h.implemented();
+  await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published');
+  const { work_id } = await h.work();
+  await h.stop();
+  const store = await openStore(h.storagePath);
+  await store.session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    const reviewed = [...(work.previousExecutions ?? []), work.execution].find(execution => execution?.review?.rounds.length)!;
+    const reviewer = reviewed.review!.rounds[0]!.reviewers.standards;
+    Object.assign(reviewer, { state: 'failed', opinion: null, failure: { code: 'REVIEWER_PROMPT_TOO_LARGE', nextStep: 'Shorten the Ticket.' } });
+    work.publication!.description = { conformant: false, reasons: ['DESCRIPTION_TOO_LONG'] };
+  }, BACKGROUND_CONTEXT);
+  await store.close();
+  const stored = await openControl({ storagePath: h.storagePath, runtimeInventory: 'unknown' });
+  const shown = (await stored.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
+  const round = executionsOf(shown.work).find(execution => execution.review?.rounds.length)!.review!.rounds[0]!;
+  assert.deepEqual(round.reviewers.standards.failure, { code: 'REVIEWER_PROMPT_TOO_LARGE', nextStep: 'Shorten the Ticket.' });
+  assert.deepEqual(publicationOf(shown.work).description, { conformant: false, reasons: ['DESCRIPTION_TOO_LONG'] });
+  const stopped = new AbortController();
+  stopped.abort();
+  await stored.run(stopped.signal);
 });

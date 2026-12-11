@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ReviewOpinion } from '../../src/contracts/index.js';
+import { reviewContextPath, type ReviewOpinion } from '../../src/contracts/index.js';
 import { createSandbox, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
@@ -217,10 +217,10 @@ export function scriptedWorkers(input: { root: string; gh: GhPort; guests: Retur
     return {
       started,
       completed,
-      // Spec #857: the Builder host writes the review context of each attempt; the guest file itself is not part of these journeys.
+      // The Builder host writes the review context of each attempt; the guest file itself is not part of these journeys.
       writeReviewContext: async input => ({
         status: 'written' as const,
-        path: `/artifacts/review/r${input.round}/context-a${input.attempt}.md`,
+        path: reviewContextPath(input.round, input.attempt),
         sha256: sha(input.content),
       }),
       deliver: async next => {

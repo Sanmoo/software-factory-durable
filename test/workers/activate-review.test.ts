@@ -137,7 +137,7 @@ test('AC3: activate exposes the Builder handoff and delivers the review results 
   t.after(() => handle.close());
   await handle.started;
   assert.deepEqual(await handle.handoffs.next(), { round: 1, status: 'captured', summary });
-  // Spec #857: the review context goes to the same suspended launch, and what its host wrote comes back.
+  // The review context goes to the same suspended launch, and what its host wrote comes back.
   assert.deepEqual(await facade.writeReviewContext(handle.worker, { round: 1, attempt: 1, content: 'context' }), {
     status: 'written',
     path: '/artifacts/review/r1/context-a1.md',

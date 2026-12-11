@@ -623,7 +623,7 @@ test('reviewers of a reconciliation get the incorporated human commits and files
     changedTruncated: false,
   } as never;
   const incorporated = { commits: [human], files: ['docs/FACTORY_HUMAN_NOTE.md'] };
-  // Spec #857: both reviewers read them in the review context of the attempt, the same file for both.
+  // Both reviewers read them in the review context of the attempt, the same file for both.
   const context = reviewContext({ round: 7, attempt: 1, handoff, incorporatedChanges: incorporated });
   assert.ok(context.includes(`Incorporated human changes: commits ${human}; files docs/FACTORY_HUMAN_NOTE.md.`));
   assert.match(context, /A finding about them is reported like any other: the Builder fixes it in a new commit of its own, never by rewriting them\./);

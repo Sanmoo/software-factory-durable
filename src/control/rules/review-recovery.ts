@@ -1,4 +1,4 @@
-// Pure partial review recovery rules (ticket 28, spec §4.4/§5.6/§6.4). No I/O, clock or randomness: callers supply every fact.
+// Pure partial review recovery rules. No I/O, clock or randomness: callers supply every fact.
 import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewerRole, type ReviewOpinion } from '../../contracts/index.js';
 import type { CarriedOpinionView, ExecutionView, HarnessQuota, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';

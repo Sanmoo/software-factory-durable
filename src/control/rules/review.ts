@@ -1,4 +1,5 @@
 import {
+  reviewContextPath,
   reviewVerdictFormat,
   type ConcreteAuthorization,
   type FindingTreatment,
@@ -25,7 +26,7 @@ export type ReviewPlan = {
     round: number;
     attempt: number;
     handoffIndexSha256: string;
-    /** Spec #857: the sha256 of the review context file this attempt's reviewer reads (absent until the Host wrote it). */
+    /** The sha256 of the review context file this attempt's reviewer reads (absent until the Host wrote it). */
     contextSha256?: string;
     required: string[];
     missing: ('handoff-index' | 'spec-version' | 'instructions-version')[];
@@ -136,8 +137,6 @@ export function planReviews(input: {
   previousSessions?: Partial<Record<ReviewerRole, string | null>>;
   /** The remote changes a reconciliation incorporated (as data): someone else's commits that stay on the branch as they are. */
   incorporatedChanges?: { commits: readonly string[]; files: readonly string[] } | null;
-  /** Developer requests accepted in this Work (treated or in the current correction). */
-  developerRequests?: readonly AuthorizedRequest[];
   /** The failure of the role's previous attempt in this round (a retry), so a refused verdict format is explained. */
   previousFailures?: ReviewFailures;
   /** The Ticket the Control read (absent: no section), for both reviewers. */
@@ -212,11 +211,8 @@ export function planReviews(input: {
   });
 }
 
-/** Spec #857: where the review context of one attempt of a round is written (a new file per attempt, in the round's capture directory). */
-export const reviewContextPath = (round: number, attempt: number) => `/artifacts/review/r${round}/context-a${attempt}.md`;
-
 /**
- * Spec #857: the review context file of one attempt, the same for both reviewers: the developer requests, the incorporated human changes,
+ * The review context file of one attempt, the same for both reviewers: the developer requests, the incorporated human changes,
  * the branch's commits and the changed files, rendered as the reviewer prompt carried them before, third-party text quoted as data.
  */
 export function reviewContext(input: {
@@ -224,6 +220,7 @@ export function reviewContext(input: {
   attempt: number;
   handoff: ProposalHandoff;
   incorporatedChanges?: { commits: readonly string[]; files: readonly string[] } | null;
+  /** Developer requests accepted in this Work (treated or in the current correction). */
   developerRequests?: readonly AuthorizedRequest[];
 }): string {
   const { handoff } = input;

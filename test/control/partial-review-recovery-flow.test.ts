@@ -97,7 +97,7 @@ function doubles(
 ) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
-  /** Spec #857: the review contexts the Builder host wrote, in order. */
+  /** The review contexts the Builder host wrote, in order. */
   const contexts: { round: number; attempt: number; content: string }[] = [];
   const kinds: string[] = [];
   const sleeps: number[] = [];
@@ -461,7 +461,7 @@ test('a failed Spec reviewer is re-obtained alone in the same round; the valid S
     [undefined, undefined, 1],
   );
   assert.deepEqual(h.execution.sleeps, [5000], 'the persisted wait of the first retry of this role in this round');
-  // Spec #857: the new attempt writes its own review context, before its launch, and its reviewer reads that file.
+  // The new attempt writes its own review context, before its launch, and its reviewer reads that file.
   const order = h.execution.kinds;
   assert.deepEqual(
     order.filter(kind => kind.startsWith('write-context')),

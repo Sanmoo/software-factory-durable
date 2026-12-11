@@ -82,7 +82,7 @@ test(
     const messages: Record<string, unknown>[] = [];
     child.on('message', message => {
       messages.push(message as Record<string, unknown>);
-      // Spec #857: while suspended, the Builder's host writes the review context through its own binding before the directive comes.
+      // While suspended, the Builder's host writes the review context through its own binding before the directive comes.
       if ((message as { kind: string }).kind === 'worker-handoff')
         child.send({ kind: 'write-review-context', id: contextId, round: 1, attempt: 1, content: 'context' });
       if ((message as { kind: string }).kind === 'review-context-result')

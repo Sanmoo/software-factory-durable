@@ -37,7 +37,7 @@ import type { PollingClock, SandboxPort } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
 import { resolveTicketAccess, unavailableTicketAccess } from '../../src/control/durable/ticket-access.js';
 import { githubTicketAccess } from '../../src/control/durable/ticket-access-github.js';
-import type { ChannelReport, EnvironmentDeclarationRead } from '../../src/contracts/index.js';
+import { reviewContextPath, type ChannelReport, type EnvironmentDeclarationRead } from '../../src/contracts/index.js';
 import type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubUsage } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
@@ -1242,9 +1242,9 @@ export function githubConsumption(quota?: GitHubQuota) {
   return { port, usage, state };
 }
 
-/** Spec #857: the Builder host's write of a review context, as the Workers answer it: the file of the attempt and the sha256 of its content. */
+/** The Builder host's write of a review context, as the Workers answer it: the file of the attempt and the sha256 of its content. */
 export const writtenContext = async (_worker: string, input: { round: number; attempt: number; content: string }) => ({
   status: 'written' as const,
-  path: `/artifacts/review/r${input.round}/context-a${input.attempt}.md`,
+  path: reviewContextPath(input.round, input.attempt),
   sha256: createHash('sha256').update(input.content).digest('hex'),
 });

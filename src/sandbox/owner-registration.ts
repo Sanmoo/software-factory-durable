@@ -67,13 +67,13 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
   const credentials = new Map<Channel, { token: string | undefined; readonly invocationId: string; withdrawn: boolean }>();
   // ask_user relays awaiting the Control's ACK on the SAME host-boot channel that launched the worker (bounded wait, no retry).
   const questionAcks = new Map<string, { channel: Channel; resolve(ack: z.infer<typeof questionAckSchema>): void; reject(error: Error): void }>();
-  // Ticket 12: the launched worker of each host-boot channel, for Host directives to a suspended Builder (Q6 deliver).
+  // The launched worker of each host-boot channel, for Host directives to a suspended Builder.
   const launched = new Map<
     Channel,
     {
       launchId: string;
       deliver(directive: Record<string, unknown>): Promise<boolean>;
-      /** Spec #857: the review context of one attempt, written by the suspended Builder's host through its own binding. */
+      /** The review context of one attempt, written by the suspended Builder's host through its own binding. */
       writeReviewContext?(input: { round: number; attempt: number; content: string }): Promise<z.infer<typeof reviewContextWriteSchema>>;
     }
   >();
@@ -99,7 +99,7 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
         );
       },
     ],
-    // Spec #857: the review context of one attempt, written by the suspended Builder's host through its own binding.
+    // The review context of one attempt, written by the suspended Builder's host through its own binding.
     [
       'write-review-context',
       async (request, channel) => {

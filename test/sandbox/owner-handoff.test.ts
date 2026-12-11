@@ -99,7 +99,7 @@ test('AC3: the owner forwards the suspended Builder handoff to the host-boot cha
     [handoff.kind, handoff.reply_to, handoff.payload],
     ['worker-handoff', 'l1', { round: 1, status: 'failure', code: 'HANDOFF_CAPTURE_FAILED' }],
   );
-  // Spec #857: the review context reaches only this launch's worker, and what it wrote comes back on the channel.
+  // The review context reaches only this launch's worker, and what it wrote comes back on the channel.
   await send('w0', 'write-review-context', { round: 1, attempt: 1, content: 'context' }, 'other-launch');
   assert.deepEqual((await messages.next()).value!.payload, { status: 'failure', code: 'REVIEW_CONTEXT_NOT_APPLICABLE' }, 'not correlated to this launch');
   await send('w1', 'write-review-context', { round: 1, attempt: 1, content: 'context' }, 'l1');
