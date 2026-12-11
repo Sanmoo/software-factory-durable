@@ -616,3 +616,24 @@ test('config.yaml may name the repository of the Factory definition: its branch 
     message: 'definition belongs in config.yaml.',
   });
 });
+
+test('config.yaml may declare the alert webhook as a credential file, and only under credentials/', () => {
+  const block = 'alerts: {webhookFile: credentials/webhook}\n';
+  assert.deepEqual(effectiveOf(configuration + block).alerts, { webhookFile: 'credentials/webhook' });
+  assert.equal(effectiveOf(configuration).alerts, undefined, 'absent: the installation alerts nowhere');
+  for (const [name, yaml] of [
+    ['the URL itself', block.replace('credentials/webhook', 'https://hooks.example.com/services/T000/B000/x')],
+    ['a path outside credentials', block.replace('credentials/webhook', 'data/webhook')],
+    ['a traversal out of credentials', block.replace('credentials/webhook', 'credentials/../webhook')],
+    ['unknown key', block.replace('}', ', url: credentials/webhook}')],
+  ])
+    assert.ok(
+      errorsOf(configuration + yaml).some(error => error.path.startsWith('alerts')),
+      name,
+    );
+  assert.deepEqual(errorsOfDefinition(`schemaVersion: 1\n${block}`)[0], {
+    code: 'CONFIGURATION_BLOCK_MISPLACED',
+    path: 'alerts',
+    message: 'alerts belongs in config.yaml.',
+  });
+});
