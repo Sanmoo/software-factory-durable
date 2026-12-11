@@ -817,8 +817,8 @@ export function decideDiscovery(input: {
     : [];
   const stopped = attemptStop(input, observation, own, unknownPulls, blocked);
   if (stopped) return { ...stopped, candidates };
-  const refChange = refChangeDecision(input, observation, expect, expect.app, own[0] ?? null, candidates);
-  if (refChange) return refChange;
+  const refsDecided = refChangeDecision(input, observation, expect, expect.app, own[0] ?? null, candidates);
+  if (refsDecided) return refsDecided;
   if (unknownPulls.length) return { outcome: 'held', reasons: unknownPulls, candidates };
   const tip = observation.branch;
   const pull = own[0];
