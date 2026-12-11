@@ -31,7 +31,7 @@
     },
     "test/workers/claude-code-reviewer-process.test.ts": {
       "full": true,
-      "reason": "Launches the real Claude Code binary and a worker process in each of its 3 tests: 34 s alone and 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
+      "reason": "Launches the real Claude Code binary and a worker process in each of its tests: 34 s alone for the three it had and 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
     },
     "test/workers/native-bash-output-cap.test.ts": {
       "full": true,
