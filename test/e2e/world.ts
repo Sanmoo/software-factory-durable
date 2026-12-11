@@ -237,12 +237,6 @@ export class FactoryWorld {
     Object.assign(this.repository, change);
   }
 
-  /** The scenario's repository declares no Execution timeout, so the Factory's own 4 h applies; before the factory starts. */
-  withoutRepositoryTimeout() {
-    if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
-    delete this.repository.timeoutSeconds;
-  }
-
   /** The installation's one Sandbox adapter is `daytona`, before the factory starts. */
   sandboxesOnDaytona() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');

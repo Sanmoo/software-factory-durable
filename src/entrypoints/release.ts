@@ -8,6 +8,7 @@ import {
   claudeCodeProfileId,
   piProfileId,
   builderBudgetMaximumFactor,
+  defaultExecutionTimeoutSeconds,
   builderBudgetV1,
   continuationsPerWork,
   reviewerBudgetMaximumFactor,
@@ -95,9 +96,9 @@ export const productionProfile = Object.freeze({
     reviewerResubmissionsPerAttempt,
     providerRetries: 0,
     sdkRetries: 0,
-    // Spec §4.4: the production composition sets NO worker clock deadline. The per-repository `timeoutSeconds` is the only deadline:
-    // a repository declaring none runs under 4 h, and this release invents no other.
-    deadline: 'not set by production composition; the per-repository timeoutSeconds applies, 14400 s when the repository declares none',
+    // The production composition sets NO worker clock deadline. The per-repository `timeoutSeconds` is the only deadline: a repository
+    // declaring none runs under the release default, and this release invents no other.
+    deadline: `not set by production composition; the per-repository timeoutSeconds applies, ${defaultExecutionTimeoutSeconds} s when the repository declares none`,
   }),
   prompts: Object.freeze({
     // Ticket 18: one Builder system prompt PER SESSION MODE (selected by `productionBuilderPrompt`): each names only the tools that session has.

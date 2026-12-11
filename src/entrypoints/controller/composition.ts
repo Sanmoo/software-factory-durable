@@ -621,7 +621,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     },
     credentials: createBuilderCredentials({ github: input.github, repositories: input.effective.repositories }),
     ...quotaCredentials(input),
-    // No `deadlineMs` policy: the worker gets no clock from production (spec §4.4). `modelBudget` bounds requests/tools/bytes only.
+    // No `deadlineMs` policy: the worker gets no clock from production. `modelBudget` bounds requests/tools/bytes only.
     // Per-repository correction/recovery limits and the `timeoutSeconds` (4 h when the repository declares none) reach Control with the
     // configured repositories.
     builder: { ...productionProfile.builder, skillPack },

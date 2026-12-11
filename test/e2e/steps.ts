@@ -432,9 +432,6 @@ Given('um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçame
 Given('um repositório com tempo limite de {int} minutos por Execução', function (this: FactoryWorld, minutes: number) {
   this.configureRepository({ timeoutSeconds: minutes * 60 });
 });
-Given('um repositório sem tempo limite declarado', function (this: FactoryWorld) {
-  this.withoutRepositoryTimeout();
-});
 Given('um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket', function (this: FactoryWorld) {
   return replay(this, toCancelledByLabel);
 });
