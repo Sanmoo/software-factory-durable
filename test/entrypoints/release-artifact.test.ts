@@ -90,7 +90,7 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     assert.equal(pin.sha256, sha(await readFile(join(root, 'releases', id, pin.path))), platform);
   }
   const { metadata } = manifest;
-  // Ticket 835: the release manifests the real version of the package, copied from package.json instead of a placeholder, and ships it.
+  // The release manifests the real version of the package, copied from package.json instead of a placeholder, and ships it.
   const project = JSON.parse(await readFile('package.json', 'utf8')) as { name: string; version: string; private: boolean };
   assert.equal(project.version, '0.1.0');
   assert.equal(project.private, true, 'nothing is published to npm');
