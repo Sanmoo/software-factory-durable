@@ -221,13 +221,13 @@ export function observedRead(read: ToolDefinition, observer: ReturnType<typeof c
  * The conclusion the Host checks leave: an opinion that judged the proposal complete becomes incomplete, and the reasons are what the opinion
  * records as its downgrade.
  */
-function downgrade(input: { reasons: readonly string[]; conclusion: ReviewOpinion['conclusion'] }) {
+function applyDowngrade(input: { reasons: readonly string[]; conclusion: ReviewOpinion['conclusion'] }) {
   if (!input.reasons.length || input.conclusion === 'incomplete') return { conclusion: input.conclusion, downgraded: [] as string[] };
   return { conclusion: 'incomplete' as const, downgraded: [...input.reasons] };
 }
 
 /** Why an opinion that judged the proposal complete is incomplete anyway: the real limitations it declared and the Host's own checks. */
-function downgrades(input: { declared: boolean; host: ReturnType<ReturnType<typeof createReadObserver>['summary']>; missing: boolean }) {
+function downgradeReasons(input: { declared: boolean; host: ReturnType<ReturnType<typeof createReadObserver>['summary']>; missing: boolean }) {
   return [
     ...(input.declared ? ['REVIEWER_DECLARED_LIMITATION'] : []),
     ...(input.host.failedReads.length ? ['SOURCE_UNREADABLE'] : []),
@@ -334,10 +334,10 @@ export function composeOpinion(input: {
   const { limitations, notes } = observations(verdict.data.limitations, verdict.data.notes ?? []);
   const over = notesOverLimit(notes);
   if (over.overLimit) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...over };
-  const reasons = downgrades({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
-  const downgraded = downgrade({ reasons, conclusion });
-  hostChecks.downgraded = downgraded.downgraded;
-  conclusion = downgraded.conclusion;
+  const reasons = downgradeReasons({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
+  const applied = applyDowngrade({ reasons, conclusion });
+  hostChecks.downgraded = applied.downgraded;
+  conclusion = applied.conclusion;
   const opinion = {
     ...base,
     conclusion,
