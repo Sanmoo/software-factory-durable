@@ -237,18 +237,18 @@ function downgradeReasons(input: { declared: boolean; host: ReturnType<ReturnTyp
 }
 
 /**
- * The verdict's observation list over the opinion's own limit, which it passes once its OTHER limitations join it: the record would refuse such
- * an opinion, so the verdict is refused here, naming the field and the size for the next attempt.
+ * The opinion's observation list over its own limit, which it passes once its OTHER limitations join the verdict's notes: the record would
+ * refuse such an opinion, so the verdict is refused here, naming the field and the size for the next attempt.
  */
-function notesOverLimit(notes: readonly ReviewNote[]) {
-  return notes.length > limits.notes.max ? { overLimit: [{ path: 'notes', limit: limits.notes.max, size: notes.length, unit: 'items' as const }] } : {};
+function notesOverLimit(notes: readonly ReviewNote[]): VerdictFieldOverLimit | null {
+  return notes.length > limits.notes.max ? { path: 'notes', limit: limits.notes.max, size: notes.length, unit: 'items' } : null;
 }
 
 /**
- * The observations of the opinion and the real limitations left: the notes the verdict declared, then the limitations it could only flag as
+ * The observations of the opinion and the real limitations it declares: the notes of the verdict, then the limitations it could only flag as
  * OTHER (which say nothing it could not judge). Only a real limitation left makes the opinion incomplete.
  */
-function observations(limitations: readonly ReviewLimitation[], notes: readonly ReviewNote[]) {
+function observationsOf(limitations: readonly ReviewLimitation[], notes: readonly ReviewNote[]) {
   const declared = limitations.flatMap(item => (item.code === 'OTHER' ? [{ detail: item.detail }] : []));
   return { limitations: limitations.filter(item => item.code !== 'OTHER'), notes: [...notes, ...declared] };
 }
@@ -331,9 +331,9 @@ export function composeOpinion(input: {
     return failed('failure', 'REVIEW_VERDICT_BASIS_INVALID');
   let conclusion: ReviewOpinion['conclusion'] = verdict.data.conclusion;
   if (conclusion === 'clean' && verdict.data.findings.length) conclusion = 'findings';
-  const { limitations, notes } = observations(verdict.data.limitations, verdict.data.notes ?? []);
-  const over = notesOverLimit(notes);
-  if (over.overLimit) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...over };
+  const { limitations, notes } = observationsOf(verdict.data.limitations, verdict.data.notes ?? []);
+  const overLimitNotes = notesOverLimit(notes);
+  if (overLimitNotes) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), overLimit: [overLimitNotes] };
   const reasons = downgradeReasons({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
   const applied = applyDowngrade({ reasons, conclusion });
   hostChecks.downgraded = applied.downgraded;
