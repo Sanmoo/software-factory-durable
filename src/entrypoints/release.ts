@@ -95,9 +95,9 @@ export const productionProfile = Object.freeze({
     reviewerResubmissionsPerAttempt,
     providerRetries: 0,
     sdkRetries: 0,
-    // Spec §4.4: the production composition sets NO worker clock deadline. Without a configured repository timeout there is no cut; the
-    // optional per-repository `timeoutSeconds` is the only deadline (tickets 19) and this release never invents another.
-    deadline: 'not set by production composition; only the optional configured per-repository timeoutSeconds applies',
+    // Spec §4.4: the production composition sets NO worker clock deadline. The per-repository `timeoutSeconds` is the only deadline
+    // (tickets 19); a repository declaring none runs under 4 h, and this release invents no other.
+    deadline: 'not set by production composition; the per-repository timeoutSeconds applies, 14400 s when the repository declares none',
   }),
   prompts: Object.freeze({
     // Ticket 18: one Builder system prompt PER SESSION MODE (selected by `productionBuilderPrompt`): each names only the tools that session has.

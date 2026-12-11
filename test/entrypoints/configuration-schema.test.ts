@@ -69,6 +69,7 @@ test('a complete document takes only the approved defaults and the explicit role
       label: 'ready-for-agent',
       correctionLimit: 3,
       recoveryLimit: 3,
+      timeoutSeconds: 14400,
       mcpProfiles: [],
       stackedPullRequests: false,
       repairUpdate: 'rebase',
@@ -82,6 +83,12 @@ test('a complete document takes only the approved defaults and the explicit role
     'the Sandbox list is left to the Sandbox',
   );
   assert.deepEqual(effective.dependencyRepositories, [], 'none by default: no repository is discovered or inherited');
+});
+
+test('a repository that declares no timeoutSeconds gets the Execution timeout of 4 h, and a declared one still wins', () => {
+  assert.equal(effectiveOf(configuration).repositories[0]?.timeoutSeconds, 14400);
+  const declared = configuration.replace('    workflows: false\n', '    workflows: false\n    timeoutSeconds: 300\n');
+  assert.equal(effectiveOf(declared).repositories[0]?.timeoutSeconds, 300);
 });
 
 test('an invalid document is refused as a whole, with no secret in what is reported', () => {

@@ -85,7 +85,7 @@ import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
 import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/dependencies.js';
-import { counterView, defaultLimits, durationView, maxGrantAmount } from '../rules/budget.js';
+import { counterView, defaultLimits, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
@@ -861,7 +861,7 @@ export async function openControl(input: {
         : null,
       grants: work.budget?.grants.length ?? 0,
       timeout: {
-        seconds: timing ? timing.timeoutSeconds : (configuredRepository(work.repository.repository)?.timeoutSeconds ?? null),
+        seconds: timing ? timing.timeoutSeconds : executionTimeoutSeconds(configuredRepository(work.repository.repository)?.timeoutSeconds),
         scope: 'per-execution',
         reached: timing?.timeout ?? null,
         overrun: timing?.overrun ?? null,
@@ -1143,7 +1143,7 @@ export async function openControl(input: {
             const time = at ? Date.parse(at) : Number.NaN;
             return Number.isFinite(time) ? Math.max(0, Math.round((calendar.now() - time) / 1000)) : null;
           },
-          timeoutSeconds: configuredRepository(work.repository.repository)?.timeoutSeconds ?? null,
+          timeoutSeconds: executionTimeoutSeconds(configuredRepository(work.repository.repository)?.timeoutSeconds),
           lastPolledAt: lastPolled?.observedAt ?? null,
           lastPolledCompleteness: lastPolled ? (polled?.completeness ?? null) : null,
         });

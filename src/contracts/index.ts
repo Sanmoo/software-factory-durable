@@ -159,6 +159,11 @@ export type ReviewerBudgetConfiguration = BuilderBudgetConfiguration;
 /** Ticket 48: a budget end WITH Host-observed progress continues in a new Execution charged to this per-Work counter, not to recoveries. */
 export const continuationsPerWork = 5;
 /**
+ * The Tempo limite of one Execution when the repository declares no `timeoutSeconds`: 4 h. An Execution that drags on holds a Slot and spends
+ * in silence, so the release fixes a ceiling; a repository declaring another value overrides it.
+ */
+export const defaultExecutionTimeoutSeconds = 14400;
+/**
  * Operator decision 2026-11-15 (ticket 28), own budget since ticket 57: automatic retries of ONE reviewer role in ONE review round (attempt 3
  * is the last). They charge nothing to the Work's `recoveries`; the next failure stops the Execution `REVIEWER_RETRY_LIMIT` (ticket 51).
  */

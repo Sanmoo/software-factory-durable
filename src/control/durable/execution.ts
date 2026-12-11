@@ -12,6 +12,7 @@ import {
   chargeDecision,
   classifyOverrun,
   counterOf,
+  executionTimeoutSeconds,
   exhaustionImpediment,
   initialBudget,
   overrunNotExcludedImpediment,
@@ -199,7 +200,7 @@ export async function admitExecution(
       /** Ticket 21: present only for a reconciliation Execution; re-checked against the authorization in force in this commit. */
       reconciliation?: ExecutionView['request']['reconciliation'];
     };
-    /** Configured limits of the repository: initialize a budget absent on a pre-19 Work, and the per-Execution timeout (absent = none). */
+    /** Configured limits of the repository: initialize a budget absent on a pre-19 Work, and the per-Execution timeout (absent = the release default). */
     limits?: { correctionLimit?: number | undefined; recoveryLimit?: number | undefined; timeoutSeconds?: number | undefined };
     /** Recovery basis after an answered Question; re-checked in this commit (the answer and the previous Execution must still match). */
     resume?: NonNullable<ExecutionView['request']['resume']>;
@@ -419,7 +420,7 @@ export async function admitExecution(
       },
       charge,
       timing: {
-        timeoutSeconds: input.limits?.timeoutSeconds ?? null,
+        timeoutSeconds: executionTimeoutSeconds(input.limits?.timeoutSeconds),
         clock: 'controller-monotonic',
         origin: null,
         startedAt: null,

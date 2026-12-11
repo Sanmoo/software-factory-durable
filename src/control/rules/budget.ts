@@ -1,7 +1,7 @@
 // Pure budget/timeout rules (spec §4.4/§5.7). No I/O, clock or randomness: callers pass the configuration, instants and elapsed values.
 import { impediment } from './impediment-owner.js';
 import type { BudgetCounter, CounterView, DurationView, ExecutionTiming, Impediment, WorkBudget } from '../types.js';
-import { continuationsPerWork } from '../../contracts/index.js';
+import { continuationsPerWork, defaultExecutionTimeoutSeconds } from '../../contracts/index.js';
 
 /** Ticket 48: `continuations` (budget ends with progress) is fixed per Work by the release (5), not configured; only grants add to it. */
 export const defaultLimits = { corrections: 3, recoveries: 3, continuations: continuationsPerWork } as const;
@@ -129,7 +129,19 @@ export function grantDecision(input: {
   return { kind: 'apply' };
 }
 
-/** Timeout on the live local monotonic elapsed value only. Absent timeout: never reached (no implicit 60 min or other cut). */
+/**
+ * The Tempo limite of one Execution: the value the repository declares, or the release default when it declares none, so a work that drags
+ * on never occupies a Slot for an unbounded time. The Execution records the value it runs under, so a later configuration change never
+ * rewrites the evidence of one already admitted.
+ */
+export function executionTimeoutSeconds(declared: number | null | undefined): number {
+  return declared ?? defaultExecutionTimeoutSeconds;
+}
+
+/**
+ * Timeout on the live local monotonic elapsed value only. A null passed here is the recorded value of an Execution admitted without one:
+ * it is never reached, and no rule invents a cut of its own.
+ */
 export function timeoutReached(timeoutSeconds: number | null, elapsedMs: number): boolean {
   return timeoutSeconds !== null && elapsedMs >= timeoutSeconds * 1000;
 }

@@ -6,6 +6,7 @@ import {
   claudeCodeCredentialFile,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
+  defaultExecutionTimeoutSeconds,
   defaultWorkerThinkingLevel,
   harnessConfigurationRefusal,
   harnesses,
@@ -119,7 +120,8 @@ const repository = z.strictObject({
   label: text.default('ready-for-agent'),
   correctionLimit: z.number().int().nonnegative().safe().default(3),
   recoveryLimit: z.number().int().nonnegative().safe().default(3),
-  timeoutSeconds: positive.optional(),
+  // The Tempo limite of one Execution: the release default (4 h) unless the repository declares another value.
+  timeoutSeconds: positive.default(defaultExecutionTimeoutSeconds),
   // Per-repository adjustment of the Builder budget of one Execution (release values 150 requests, 300 tool calls, 60 minutes per
   // model request). Each value from 1 up to 8x the release value; above it the whole configuration is refused (BUILDER_BUDGET_ABOVE_MAXIMUM).
   builderBudget: budgetAdjustment(builderBudgetV1, builderBudgetMaximumFactor),
