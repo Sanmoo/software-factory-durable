@@ -138,7 +138,6 @@ export const merged = (overrides: Partial<OwnPullRequestFacts> = {}) =>
     ...overrides,
   });
 
-/** CodeRepository double for ticket 17 (only the two delivery operations; everything else throws). */
 /**
  * GitHub's own branch cleanup as the CodeRepository port performs it: the branch goes only while its tip is exactly the merged own pull
  * request head. `forced` supplies a synthetic outcome for the failure paths (absent, refused, failed, kept, indeterminate).
@@ -164,6 +163,7 @@ export function branchCleanupDouble(branch: Record<string, string>, forced?: () 
     return result('removed', 'BRANCH_DELETED', tip);
   };
 }
+/** CodeRepository double of a delivery (only the merge read and the own cleanup operations; everything else throws). */
 export function deliveryRepository(state: {
   pull: OwnPullRequestFacts | 'unavailable';
   branch: Record<string, string>;
