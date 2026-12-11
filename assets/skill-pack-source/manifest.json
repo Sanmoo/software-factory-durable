@@ -92,7 +92,7 @@
   "files": [
     {
       "path": "CREDITS.md",
-      "sha256": "6ce007a04a72c405377aeab89363cb51bbef8bba28cedb59762da794d6c76cc5",
+      "sha256": "aad6127c02b289b09a40ad24904ee7125a7ad0d079f51b83b71b17e1433a25cb",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -114,7 +114,7 @@
     },
     {
       "path": "prompts/implement.md",
-      "sha256": "6355c75eaaea1be465e1092d42ac66c707e3ce2cbbe2f353bf71cc5067e1cbf0",
+      "sha256": "638ca0d078d5d4083f5681b4e4be4ff9bf80d9bbae4683f1d150604ba39d46ae",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -123,7 +123,7 @@
     },
     {
       "path": "prompts/pr.md",
-      "sha256": "9b00c1cd29ab88d61d20b0a18e6773948cabc817603c6abf8274aa7f6fae14ef",
+      "sha256": "d87170f4dd45a2b4815eea6e70d4e26b9d21965f83aa94645092063336b9af2a",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"

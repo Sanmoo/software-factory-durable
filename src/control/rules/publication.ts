@@ -1066,8 +1066,9 @@ export function pushedByApp(activity: Extract<DiscoveryObservation, { kind: 'obs
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const descriptionLimits = Object.freeze({ fencedLines: 30 });
 /**
- * Spec §9.1: short Summary (change/reason/link), Validation (synthesis/limitations), Risk and the section of the declared gates that failed or did not run; the marker first; no transcripts and no
- * local path presented as a useful remote link. A shape check for evidence, never an interpretation of the content.
+ * Spec §9.1: short Summary (change/reason/link), Validation (synthesis/limitations), Risk and the section of the declared gates that failed or
+ * did not run; the marker first; no transcripts and no local path presented as a useful remote link. A shape check for evidence, never an
+ * interpretation of the content.
  */
 export function descriptionCheck(
   body: string | null,
