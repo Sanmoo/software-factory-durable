@@ -387,6 +387,34 @@ test('service unit: the controller restarts after a crash, never after a refused
   });
 });
 
+test('service unit: the controller starts an alert unit on failure, which runs `factory alert` for its own unit', async () => {
+  await workspace(async units => {
+    const root = join(units, 'installation');
+    await mkdir(root, { mode: 0o700 });
+    const written = await setupService(root, units);
+    const alert = written.unit.replace('software-factory-', 'software-factory-alert-');
+    assert.deepEqual([written.alert.unit, written.alert.state], [alert, 'created']);
+    // The controller's own failure starts the alert: a refused start and an exhausted start limit both end in `failed`.
+    assert.ok((await readFile(written.path, 'utf8')).split('\n').includes(`OnFailure=${alert}`));
+    const lines = (await readFile(written.alert.path, 'utf8')).split('\n');
+    for (const line of [
+      'Type=oneshot',
+      `WorkingDirectory=${root}`,
+      `Environment=PATH=${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
+      `ExecStart=${root}/factory alert ${written.unit}`,
+      'UMask=0077',
+      'NoNewPrivileges=yes',
+    ])
+      assert.ok(lines.includes(line), line);
+    // It runs once and reports itself on stderr: nothing restarts it, and nothing watches it.
+    assert.ok(!lines.some(line => /^(Restart|WatchdogSec)=/.test(line)), 'the alert unit is not restarted nor watched');
+    assert.equal((await setupService(root, units)).alert.state, 'preserved');
+    await writeFile(written.alert.path, '# operator edited\n');
+    await assert.rejects(setupService(root, units), /SERVICE_UNIT_CONFLICT/);
+    assert.equal(await readFile(written.alert.path, 'utf8'), '# operator edited\n');
+  });
+});
+
 test('service unit: the Painel gets its own unit with the controller hash, restarted on failure and independent of the controller', async () => {
   await workspace(async units => {
     const created = await setupService('/srv/factory', units);

@@ -301,7 +301,7 @@ export async function main(args: string[]): Promise<number> {
     console.log(
       json
         ? JSON.stringify(result)
-        : `Prepared ${result.root}; created: ${result.created.join(', ') || 'none'}.${unit ? ` Service definitions ${unit.state}: ${unit.path}, ${unit.dashboard.state}: ${unit.dashboard.path} (not started).` : ''}\n${result.diagnostics.code}: preparation is not runtime qualification. Run doctor --json for details.`,
+        : `Prepared ${result.root}; created: ${result.created.join(', ') || 'none'}.${unit ? ` Service definitions ${unit.state}: ${unit.path}, ${unit.alert.unit} ${unit.alert.state}, ${unit.dashboard.state}: ${unit.dashboard.path} (not started).` : ''}\n${result.diagnostics.code}: preparation is not runtime qualification. Run doctor --json for details.`,
     );
     return 0;
   } catch {
