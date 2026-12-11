@@ -59,3 +59,13 @@ Funcionalidade: Orçamento e Bloqueios
     Quando o Builder falha porque o login da instalação no modelo expirou
     Então o Ticket recebe um Aviso que diz que quem resolve é o operador
     E a CLI mostra o Trabalho com um Bloqueio do operador
+
+  Cenário: O host não confirma que o Sandbox parou e o operador é avisado no Ticket
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o Ticket
+    Quando o host perde o Sandbox do Builder sem registrar que ele parou
+    E o operador reinicia a fábrica, que para sem a cessação confirmada
+    Então o Ticket recebe um Aviso da cessação não confirmada, com o ato do operador
+    E a CLI mostra o Trabalho com um Bloqueio do operador
+    E o Ticket continua com um único Aviso da cessação não confirmada

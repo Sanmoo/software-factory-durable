@@ -858,12 +858,15 @@ controlador parado, fica na ferramenta de observabilidade do Operador.
 - **Perguntas.** Um Trabalho que espera uma decisão (inclusive um Tempo limite alcançado ou um orçamento esgotado)
   publica uma Pergunta no Ticket.
 - **Avisos.** Um Trabalho que para à espera de uma pessoa, sem nada a responder, publica um Aviso que diz o que aconteceu,
-  quem resolve e qual é o ato. Isso inclui o Bloqueio cujo dono é o Operador: uma recuperação bloqueada por falha da
+  quem resolve e qual é o ato. Isso inclui todo Bloqueio cujo dono é o Operador: uma recuperação bloqueada por falha da
   instalação (configuração, credencial ou login; `RECOVERY_BLOCKED`) vira um Aviso que diz "the operator of the Software
-  Factory installation" e "The operator fixes the installation". Sai um Aviso por motivo.
-- **O que não vira Aviso.** A Pausa global, que é um ato do próprio Operador, e o Bloqueio
-  `RECOVERY_CESSATION_UNCONFIRMED` (o host não confirmou que os processos de uma Execução cessaram) aparecem só em
-  `factory status`, `factory show` e no Painel. O mesmo vale para o que a fábrica resolve sozinha.
+  Factory installation" e "The operator fixes the installation"; e o Bloqueio `RECOVERY_CESSATION_UNCONFIRMED`, em que o
+  host não confirmou que os processos de uma Execução cessaram, vira um Aviso com o mesmo dono e com o ato que o
+  destrava: inspecionar o ambiente (`factory show`) e parar o que ainda roda no host; depois reiniciar o controlador
+  (`factory run`, ou o serviço), cujo boot observa a cessação de novo e libera o Slot. Sai um Aviso por motivo; na
+  cessação não confirmada, o motivo é a evidência que o host deu.
+- **O que não vira Aviso.** A Pausa global, que é um ato do próprio Operador, aparece só em `factory status`, `factory
+  show` e no Painel. O mesmo vale para o que a fábrica resolve sozinha.
 
 ### Controlador parado
 
