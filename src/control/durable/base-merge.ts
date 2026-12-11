@@ -58,16 +58,11 @@ export type BaseCompletion = {
 export async function completeBaseMerges(input: BaseCompletion): Promise<number> {
   const read = input.access.repository.readOwnMerge;
   if (!read) return 0;
+  const bases = unreadBaseMerges(input.works)
+    .slice(0, input.limit)
+    .map(work_id => input.works.find(item => item.work_id === work_id));
   let completed = 0;
-  for (const work_id of unreadBaseMerges(input.works).slice(0, input.limit))
-    if (
-      await completeBase(
-        input,
-        read,
-        input.works.find(item => item.work_id === work_id),
-      )
-    )
-      completed++;
+  for (const base of bases) if (await completeBase(input, read, base)) completed++;
   return completed;
 }
 
