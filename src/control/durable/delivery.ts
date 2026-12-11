@@ -1,3 +1,4 @@
+import type { MergeCommitOrigin } from '../../code-repository/index.js';
 import { impediment } from '../rules/impediment-owner.js';
 import type {
   CleanupOutcome,
@@ -139,6 +140,28 @@ export async function recordMergeObservation(
       : { kind: 'observed' as const, outcome: decision.outcome };
   });
   return recorded === 'stale' ? { kind: 'stale' } : recorded;
+}
+
+/**
+ * Completes the merge commit of a Work already Delivered whose merge was recorded without it: the commit a later read of that Work's own
+ * pull request brings, where it came from, and the event in the Work's history. Only the commit is written; the delivery itself (its
+ * instant, its head, the result of the Work) is a fact and never changes, and a Work whose commit is already known is left as it is.
+ */
+export async function recordMergeCommitCompleted(
+  session: Session,
+  work_id: string,
+  input: { number: number; commit: string; origin: MergeCommitOrigin | null; reported: 'value' | 'null' | 'absent' },
+): Promise<'completed' | 'unchanged' | 'stale'> {
+  return guardedChange(session, work_id, workExists, (work): 'completed' | 'unchanged' | 'stale' => {
+    const merge = work.delivery?.merge;
+    if (work.result !== 'delivered' || !merge || merge.number !== input.number) return 'stale';
+    if (merge.mergeCommitSha) return 'unchanged';
+    merge.mergeCommitSha = input.commit;
+    if (input.origin) merge.mergeCommitOrigin = input.origin;
+    merge.mergeCommitShaReport = input.reported;
+    history(work, 'delivery-merge-completed', `#${input.number}:${input.commit}:${input.origin?.from ?? 'unknown'}`);
+    return 'completed';
+  });
 }
 
 /** A delivered Work, or a cancelled Work under an operator-confirmed explicit cleanup not yet swept. */

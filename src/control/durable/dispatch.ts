@@ -47,7 +47,7 @@ import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-conti
 import type { Session } from './store.js';
 import { feedbackPublicationDue, fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
-import { deliveredBaseRefs } from '../rules/base-merge.js';
+import { baseMergeCommitUnread, deliveredBaseRefs } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
@@ -55,7 +55,7 @@ import type { ObservedStackStop, StackStop } from '../types.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { checksTarget, recordChecks } from './checks.js';
-import { observeBaseMerge } from './base-merge.js';
+import { completeBaseMerges, observeBaseMerge, recordBaseMergeWait } from './base-merge.js';
 import { evaluateChecks } from '../rules/checks.js';
 import { visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
@@ -200,15 +200,22 @@ export function createDispatcher(deps: {
   const appIdentity = async () => (factoryApp ??= (await deps.access.factoryApp?.().catch(() => null)) ?? null);
   /** At most this many discovery reads (each a few GitHub requests) per tick; the rest wait for a later cycle. */
   const discoveriesPerTick = 4;
+  /** At most this many deliveries read again per tick to complete a Base's merge commit (one GitHub request each). */
+  const completionsPerPass = 4;
   /** The discovery pass, its GitHub requests counted as the publication's. */
   const attributedPublications = () => attributed(deps.access.github, 'publication', reconcilePublications);
   /** Per Work: a Work whose discoveries keep ending the same waits for a person or an external event, and is read less and less often. */
   const discoverySpacing = readSpacing();
-  /** Nothing is discovered nor requested against the branch of a delivered Base: the Repair onto the trunk takes the publication's place. */
+  /**
+   * Nothing is discovered nor requested against the branch of a delivered Base: the Repair onto the trunk takes the publication's place, and
+   * while that Base's merge commit is not read yet nothing at all is done against its branch, the Work waiting for the read that brings it.
+   */
   const overDeliveredBase = (work: WorkRecord, listing: readonly WorkRecord[]) => {
+    const unread = baseMergeCommitUnread(work, listing);
+    if (unread) observe(work.work_id, 'publication-base-merge-unread', [unread.branch]);
     const due = ontoTrunkDue(work, listing);
     if (due) observe(work.work_id, 'publication-base-delivered', [work.publication!.base]);
-    return due;
+    return due || unread !== null;
   };
   /** Whether the Work's own publication is read in this pass (an explicit reevaluation is never held back); a Work with nothing to
    * discover forgets its spacing. */
@@ -226,19 +233,33 @@ export function createDispatcher(deps: {
     discoverySpacing.read(work_id, `${decision.outcome}:${decision.reasons.join(',')}`);
   async function reconcilePublications() {
     let reads = 0;
-    const listing = await deps.readWorks();
+    let listing = await deps.readWorks();
+    // The merge commit of a Delivered Base an open Stacked Work depends on is completed on demand, before anything is decided from it.
+    if ((await completeBaseMerges({ session, access: deps.access, works: listing, limit: completionsPerPass })) > 0) listing = await deps.readWorks();
     for (const listed of listing) {
       if (ownerStop.signal.aborted || reads >= discoveriesPerTick) return;
       if (handles.has(listed.work_id)) continue;
       // One Work's failure is recorded and never stops the others (review LOW).
       try {
         if (await superviseBaseAbsent(listed)) reads++;
+        await settleBaseMergeWait(listed, listing);
         if (await superviseStack(listed, listing)) reads++;
         if (await reconcileOne(listed, listing)) reads++;
       } catch (error) {
         observe(listed.work_id, 'publication-reconcile-failed', [codeOf(error, 'PUBLICATION_RECONCILE_FAILED')]);
       }
     }
+  }
+  /**
+   * Records the wait of a Work whose publication targets the branch of a Delivered Base without a known merge commit, and lifts it once the
+   * commit is known: written only when it changes, so a repeated pass commits nothing.
+   */
+  async function settleBaseMergeWait(work: WorkRecord, listing: readonly WorkRecord[]) {
+    const unread = work.result === 'open' ? baseMergeCommitUnread(work, listing) : null;
+    const current = work.baseMergeUnread ?? null;
+    if (unread ? current?.base === unread.work_id && current.branch === unread.branch : !current) return;
+    const recorded = await recordBaseMergeWait(session, work.work_id, unread);
+    if (recorded === 'waiting' || recorded === 'lifted') observe(work.work_id, `base-merge-unread-${recorded}`, unread ? [unread.branch] : []);
   }
   /** The single attempt of the verified head pushed (expected the branch absent): one PR-only continuation is still possible. */
   const prOnlyRecovery = (publication: NonNullable<WorkRecord['publication']>) => {
@@ -658,10 +679,15 @@ export function createDispatcher(deps: {
   }
   /**
    * Never a publication activation against the branch of a delivered Base: until the Repair onto the trunk is opened (it takes the
-   * requested publication's place), the Work waits with `BASE_DELIVERED`.
+   * requested publication's place), the Work waits with `BASE_DELIVERED`; while that Base's merge commit is not read yet, with
+   * `BASE_MERGE_COMMIT_UNREAD`.
    */
-  const publicationOverDeliveredBase = (work: WorkRecord, listing: readonly WorkRecord[]): string[] =>
-    !work.correction && ontoTrunkDue(work, listing) ? ['BASE_DELIVERED'] : [];
+  const publicationOverDeliveredBase = (work: WorkRecord, listing: readonly WorkRecord[]): string[] => {
+    if (work.correction) return [];
+    const unread = baseMergeCommitUnread(work, listing);
+    if (unread) return [`BASE_MERGE_COMMIT_UNREAD:${unread.branch}`];
+    return ontoTrunkDue(work, listing) ? ['BASE_DELIVERED'] : [];
+  };
   /** The fresh revalidation of an open correction before its admission: without an own pull request to read for a Repair onto the trunk. */
   const revalidate = (work: WorkRecord, continuation: boolean) =>
     ontoTrunkOnly(work.correction?.reasons) ? revalidateOntoTrunk(work) : revalidateRepair(work, continuation);

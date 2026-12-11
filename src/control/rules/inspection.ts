@@ -266,17 +266,29 @@ function occupiedPhase(work: Work): ChainView['phase'] | null {
   return { code: reviewing ? 'reviewing' : 'executing', waitingFor: null, nextStep: null };
 }
 
+/** Phase/wait of a Work already Delivered: its cleanup while it is not complete. */
+function deliveredPhase(work: Work): ChainView['phase'] {
+  const cleanup = work.cleanup;
+  if (!cleanup || cleanup.state === 'complete') return { code: 'delivered', waitingFor: null, nextStep: null };
+  return {
+    code: 'delivered-cleanup-' + cleanup.state,
+    waitingFor: cleanup.state === 'waiting' ? 'cleanup-eligibility' : 'cleanup',
+    nextStep: cleanup.nextStep,
+  };
+}
+
+/** The wait of an open Work for the merge commit of a Delivered Base it publishes over, with the next step; null when it does not wait. */
+function baseMergeWait(work: Work): ChainView['phase'] | null {
+  const unread = work.result === 'open' ? (work.baseMergeUnread ?? null) : null;
+  return unread ? { code: unread.code, waitingFor: 'base-merge-commit:' + unread.base, nextStep: unread.nextStep } : null;
+}
+
 /** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
 export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
   // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
   const first = work.impediments.find(item => !(work.queue.pending && item.code === notPublishableImpediment));
   const open = questions.find(question => awaitsAnswer(question, work));
-  if (work.result === 'delivered') {
-    const cleanup = work.cleanup;
-    return cleanup && cleanup.state !== 'complete'
-      ? { code: 'delivered-cleanup-' + cleanup.state, waitingFor: cleanup.state === 'waiting' ? 'cleanup-eligibility' : 'cleanup', nextStep: cleanup.nextStep }
-      : { code: 'delivered', waitingFor: null, nextStep: null };
-  }
+  if (work.result === 'delivered') return deliveredPhase(work);
   const occupied = occupiedPhase(work);
   if (occupied) return occupied;
   if (open)
@@ -286,6 +298,9 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
       nextStep: `Answer with \`factory answer ${open.questionId} <text>\` or on the Ticket.`,
     };
   if (first) return { code: 'blocked', waitingFor: 'impediment:' + first.code, nextStep: first.nextStep };
+  // A Delivered Base whose merge commit was not read yet: the Work waits for the read that brings it, publishing nothing over that branch.
+  const waiting = baseMergeWait(work);
+  if (waiting) return waiting;
   if (work.queue.pending) return { code: work.queue.category === 'repair' ? 'queued-repair' : 'queued', waitingFor: 'slot-or-dependencies', nextStep: null };
   if (work.delivery?.state === 'watching' && work.readiness) {
     // The CLI, the Painel and the E2E terms read Pronto para revisão humana from this phase only.

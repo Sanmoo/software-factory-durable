@@ -1101,6 +1101,23 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       { code: 'idle', waitingFor: null, nextStep: null },
     ],
     [{ publication: { state: 'linked', nextStep: 'pub-step' } as never }, [], { code: 'publication-linked', waitingFor: null, nextStep: 'pub-step' }],
+    // A Delivered Base whose merge commit was not read yet: the Work waits with that code, before its queue or its publication.
+    [
+      {
+        baseMergeUnread: { code: 'BASE_MERGE_COMMIT_UNREAD', base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: 'unread-step' },
+        queue: { category: 'normal', sequence: 1, pending: true },
+      },
+      [],
+      { code: 'BASE_MERGE_COMMIT_UNREAD', waitingFor: 'base-merge-commit:w-base', nextStep: 'unread-step' },
+    ],
+    [
+      {
+        result: 'cancelled',
+        baseMergeUnread: { code: 'BASE_MERGE_COMMIT_UNREAD', base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: 'unread-step' },
+      },
+      [],
+      { code: 'idle', waitingFor: null, nextStep: null },
+    ],
   ];
   assert.deepEqual(
     cases.map(([overrides, questions]) => phaseOf(work(overrides), questions)),
