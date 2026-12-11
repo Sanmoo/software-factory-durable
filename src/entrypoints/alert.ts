@@ -19,10 +19,9 @@ type Webhook = { state: 'declared'; url: string } | { state: 'missing' } | { sta
 /** The reason the unit failed, as its last journal line with a code states it. */
 type Reason = { code: string | null; message: string | null };
 
-/** The one JSON line a failed alert writes: its reason, never the webhook URL. The command still ends 0. */
-function reasonLine(code: string, unit: string, message: string): number {
+/** The one JSON line a failed alert writes: its reason, never the webhook URL. */
+function reasonLine(code: string, unit: string, message: string): void {
   console.error(JSON.stringify({ code, unit, message }));
-  return 0;
 }
 
 /** Whether the credential file holds an http(s) URL and nothing else: a blank would make it a header or a second line. */
@@ -113,17 +112,18 @@ export async function alert(root: string, unit: string): Promise<number> {
   try {
     const webhook = await webhookOf(root);
     if (webhook.state === 'missing')
-      return reasonLine('ALERT_WEBHOOK_MISSING', unit, 'config.yaml declares no alerts.webhookFile under credentials/, so the alert has nowhere to go.');
-    if (webhook.state === 'unreadable')
-      return reasonLine(
-        'ALERT_WEBHOOK_UNREADABLE',
-        unit,
-        'The alerts webhook file under credentials/ is unreadable or holds no http(s) URL, so nothing was sent.',
-      );
-    const reason = await reasonOf(unit);
-    const delivered = await post(webhook.url, { text: alertText(unit, reason), unit, code: reason.code, message: reason.message });
-    return delivered ? 0 : reasonLine('ALERT_POST_FAILED', unit, 'The POST to the webhook failed or passed its timeout, so the alert was not delivered.');
+      reasonLine('ALERT_WEBHOOK_MISSING', unit, 'config.yaml declares no alerts.webhookFile under credentials/, so the alert has nowhere to go.');
+    else if (webhook.state === 'unreadable')
+      reasonLine('ALERT_WEBHOOK_UNREADABLE', unit, 'The alerts webhook file under credentials/ is unreadable or holds no http(s) URL, so nothing was sent.');
+    else {
+      const reason = await reasonOf(unit);
+      const delivered = await post(webhook.url, { text: alertText(unit, reason), unit, code: reason.code, message: reason.message });
+      if (!delivered) reasonLine('ALERT_POST_FAILED', unit, 'The POST to the webhook failed or passed its timeout, so the alert was not delivered.');
+    }
   } catch {
-    return reasonLine('ALERT_FAILED', unit, 'The alert could not be prepared, so nothing was sent.');
+    reasonLine('ALERT_FAILED', unit, 'The alert could not be prepared, so nothing was sent.');
   }
+  // The one exit of the command, whatever it met: the alert unit is a oneshot systemd waits for, and an alert that failed its own unit
+  // would hide the failure it reports. What it could not do is the JSON line above.
+  return 0;
 }
