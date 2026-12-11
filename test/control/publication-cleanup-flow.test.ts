@@ -7,9 +7,9 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
-import type { BranchCleanupResult, BranchCleanupSelection } from '../../src/code-repository/index.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { branchCleanupDouble } from './delivery-fixture.js';
 import { app, executionDoubles, facts, ownPull, publishOwn, type Activation } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -24,25 +24,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   // The own branch cleanup of a Delivered Work, as GitHub performs it: the branch goes only while its tip is exactly the merged own PR head.
-  const repository = {
-    ...github.repository,
-    async cleanupBranch(selection: BranchCleanupSelection, effect: { effectId: string }): Promise<BranchCleanupResult> {
-      const result = (outcome: BranchCleanupResult['outcome'], code: string, tip: string | null): BranchCleanupResult => ({
-        outcome,
-        code,
-        observedAt: new Date().toISOString(),
-        tip,
-        revocation: 'revoked',
-        nextStep: 'synthetic',
-        effectId: effect.effectId,
-      });
-      const tip = remote.refs?.[selection.branch];
-      if (tip === undefined) return result('absent', 'BRANCH_ABSENT', null);
-      if (tip !== selection.expectedTip) return result('refused', 'BRANCH_TIP_CHANGED', tip);
-      delete remote.refs![selection.branch];
-      return result('removed', 'BRANCH_DELETED', tip);
-    },
-  };
+  const repository = { ...github.repository, cleanupBranch: branchCleanupDouble((remote.refs ??= {})) };
   // Work 3 publishes first; Work 4 (labelled after it) publishes second, its own branch at its own merged-own-PR head.
   const publish4 = (target: Remote, activation: Activation) => {
     const { workId, branch, head } = facts(activation.prompt);
