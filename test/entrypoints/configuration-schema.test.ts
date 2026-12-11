@@ -69,6 +69,7 @@ test('a complete document takes only the approved defaults and the explicit role
       label: 'ready-for-agent',
       correctionLimit: 3,
       recoveryLimit: 3,
+      costLimitUsd: 10,
       timeoutSeconds: 14400,
       mcpProfiles: [],
       stackedPullRequests: false,
@@ -164,6 +165,7 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     label: implement-approved
     correctionLimit: 0
     recoveryLimit: 4
+    costLimitUsd: 25
     timeoutSeconds: 300`,
     ) + 'pollingSeconds: 90\nretentionDays: 10\n',
   );
@@ -177,6 +179,7 @@ test('explicit overrides include the Workflows permission, the limits and the ti
     label: 'implement-approved',
     correctionLimit: 0,
     recoveryLimit: 4,
+    costLimitUsd: 25,
     timeoutSeconds: 300,
     mcpProfiles: [],
     stackedPullRequests: false,
@@ -636,4 +639,15 @@ test('config.yaml may declare the alert webhook as a credential file, and only u
     path: 'alerts',
     message: 'alerts belongs in config.yaml.',
   });
+});
+
+test('a repository sets the cost ceiling of a Work in whole dollars, ten by default; a fraction or a value that is not positive is refused', () => {
+  const set = (value: string) => configuration.replace('workflows: false', `workflows: false\n    costLimitUsd: ${value}`);
+  assert.equal(effectiveOf(configuration).repositories[0]?.costLimitUsd, 10);
+  assert.equal(effectiveOf(set('25')).repositories[0]?.costLimitUsd, 25);
+  for (const value of ['0', '-1', '1.5', '"10"', 'null', '{}'])
+    assert.ok(
+      errorsOf(set(value)).some(error => JSON.stringify(error).includes('costLimitUsd')),
+      value,
+    );
 });

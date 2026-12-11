@@ -105,6 +105,8 @@ export type ConfiguredRepository = GitHubScope & {
   label: string;
   correctionLimit?: number | undefined;
   recoveryLimit?: number | undefined;
+  /** Whole dollars of the SDK's catalog estimate a Work of this repository may spend; the cost ceiling it records at admission. */
+  costLimitUsd?: number | undefined;
   timeoutSeconds?: number | undefined;
   /** The repository's Builder budget adjustment (validated by the configuration: at most 8x the release values). */
   builderBudget?: BuilderBudgetConfiguration | undefined;
@@ -648,12 +650,44 @@ export type BudgetGrant = {
   before: BudgetCounter;
   after: BudgetCounter;
 };
+/**
+ * The cost ceiling of a Work, in whole dollars of the SDK's catalog estimate, fixed at admission with the rest of the Budget: the limit the
+ * repository configuration gave, plus every whole ceiling a `continue` granted, with the history of each grant. What was spent is never
+ * stored here: it is summed from the activities the Work already observed, so a grant can never reset it.
+ */
+export type BudgetCost = {
+  limitUsd: number;
+  grantedUsd: number;
+  grants: BudgetCostGrant[];
+};
+/** One granted ceiling; the spent figure is the measurement of that moment, kept for the audit. */
+export type BudgetCostGrant = {
+  at: string;
+  request_id: string;
+  origin: 'local-cli' | 'github-comment' | 'jira-comment';
+  answer?: { questionId: string; author: NonNullable<QuestionView['answer']>['author'] };
+  amountUsd: number;
+  spentUsd: number;
+};
+/**
+ * What the ceiling refused: the measurement taken in the admission commit that did not charge the next Execution. `measurement` is
+ * `unavailable` when no activity of the Work could be measured, and `partial` when at least one could not: the figure is then a lower bound.
+ */
+export type CostMeasurement = {
+  at: string;
+  usd: number;
+  ceilingUsd: number;
+  measurement: 'complete' | 'partial' | 'unavailable';
+  unmeasured: number;
+};
 /** Corrections and operational recoveries, separate (spec §4.4). Changing the YAML later neither erases exhaustion nor replaces a grant. */
 export type WorkBudget = {
   corrections: BudgetCounter;
   recoveries: BudgetCounter;
   /** Ticket 48: continuations after a Builder budget end WITH Host-observed progress (5 per Work, grantable); absent on earlier records. */
   continuations?: BudgetCounter;
+  /** The cost ceiling; absent on a Budget recorded before it existed, which therefore never exhausts it. */
+  cost?: BudgetCost;
   source: { kind: 'repository-configuration'; repository: string; recordedAt: string };
   grants: BudgetGrant[];
 };
@@ -1439,6 +1473,8 @@ export type QuestionView = {
   recordedFrom: 'worker-notification' | 'worker-completion' | 'controller-divergence' | 'records-recovery' | 'controller-budget';
   /** A `controller-budget` Question: the exhausted counter, and what its accepted answer decided once Control applied it (`null` until then). */
   budget?: { counter: 'corrections' | 'recoveries' | 'continuations'; decision: 'continue' | 'end' | 'none' | null };
+  /** A `controller-budget` Question about the cost ceiling of the Work: what its accepted answer decided (`null` until then). */
+  cost?: { decision: 'continue' | 'end' | 'none' | null };
   /** A `controller-budget` Question about a stop where trying again by itself is not safe: its Impediment code, and what the answer decided. */
   stop?: {
     code:
@@ -2137,6 +2173,8 @@ export type WorkView = {
   inputs: { cursor: InputCursor | null };
   /** Ticket 19: budget snapshot (null on Works admitted before it, until their next budget commit). */
   budget: WorkBudget | null;
+  /** The measurement that refused the next Execution at the cost ceiling (absent until then), kept so the Question says what was spent. */
+  costMeasurement?: CostMeasurement | null;
   /** The correction under way (identity kept across its activations); opened by the repair flows (tickets 22/23). */
   correction: WorkCorrection | null;
   /** Ticket 22: closed corrections of this Work, oldest first (bounded): what each treated, how it closed. A repeated event is never charged again. */

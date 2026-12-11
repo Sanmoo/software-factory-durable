@@ -157,8 +157,10 @@ export class FactoryWorld {
   private onDaytona = false;
   /** The installation combines the `lambda` and `daytona` adapters, one Slot each, instead of the `lambda` one alone. */
   private combined = false;
-  /** What the scenario's repository changes from the default world's: its correction limit, its Execution timeout. */
+  /** What the scenario's repository changes from the default world's: its correction limit, its cost ceiling, its Execution timeout. */
   private readonly repository: RepositoryChange = {};
+  /** The cost every narrated activity reports, in dollars of the SDK's catalog estimate: a scenario that watches the ceiling raises it. */
+  private costPerActivity = 0.01;
   /**
    * The local monotonic clock of the Executions (their timeout, the clock of each boot, a Reviewer's retry): it runs when a step says time
    * passes, and each polling cycle ends the waits due within it. It holds many waits at once, unlike the polling clock.
@@ -231,10 +233,16 @@ export class FactoryWorld {
     this.claudeCodeReviewers = true;
   }
 
-  /** The repository's correction limit and Execution timeout, before the factory starts. */
+  /** The repository's correction limit, cost ceiling and Execution timeout, before the factory starts. */
   configureRepository(change: RepositoryChange) {
     if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
     Object.assign(this.repository, change);
+  }
+
+  /** What each narrated activity costs, before the factory starts: the prices the providers report are the world's, not a step's. */
+  costsEveryActivity(usd: number) {
+    if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
+    this.costPerActivity = usd;
   }
 
   /** The installation's one Sandbox adapter is `daytona`, before the factory starts. */
@@ -373,6 +381,7 @@ export class FactoryWorld {
           change((state.refs ??= {}));
           this.follow(state);
         }),
+      costPerActivity: () => this.costPerActivity,
     });
     const triage = await this.triagePorts(sandboxed, agents);
     const definition = await this.definitionRepository(sandboxed);

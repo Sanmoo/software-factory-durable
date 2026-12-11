@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount } from '../../src/control/rules/budget-question.js';
+import {
+  budgetAnswer,
+  budgetAnswerKeywords,
+  budgetQuestion,
+  continueAmount,
+  continueCostAmount,
+  costQuestion,
+} from '../../src/control/rules/budget-question.js';
 import { validateQuestionRequest } from '../../src/control/rules/questions.js';
 
 const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
@@ -68,4 +75,32 @@ test('the Question names one unit in the singular and several in the plural, for
       '  grants 3 more continuations and the Work continues.',
     ],
   );
+});
+
+test('AC4/AC5: continue at the cost ceiling grants another whole ceiling, the one fixed at admission', () => {
+  assert.equal(continueCostAmount({ limitUsd: 10 }), 10);
+  assert.equal(continueCostAmount({ limitUsd: 1 }), 1);
+  assert.equal(continueCostAmount({ limitUsd: 0 }), 1, 'a ceiling of zero is still one whole ceiling per answer');
+});
+
+test('AC4: the cost Question says the spend and the ceiling and carries the exact comment for each answer', () => {
+  const cost = costQuestion({ questionId, workId: 'w1', spent: { usd: 12.345, unmeasured: 0 }, cost: { limitUsd: 10, grantedUsd: 0 } });
+  assert.equal(
+    cost.question,
+    "Work w1 stopped: its cost budget is exhausted (US$ 12.35 of US$ 10.00 spent). Every Execution of the Work is summed from the SDK's estimated cost of the " +
+      'activities it observed. Nothing runs until you decide.\n' +
+      'Reply with a new comment, exactly one of:\n' +
+      `/factory answer ${questionId} continue\n` +
+      '  grants US$ 10.00 more, one whole ceiling, and the Work continues.\n' +
+      `/factory answer ${questionId} end\n` +
+      '  ends the Work (it is cancelled; nothing on GitHub is undone).\n' +
+      'Any other reply decides nothing, and this question is asked again.',
+  );
+  assert.equal(cost.context, 'Cost budget of this Work: ceiling US$ 10.00 fixed at admission, granted US$ 0.00, spent US$ 12.35 of US$ 10.00.');
+  assert.ok(validateQuestionRequest({ questionId, ...cost }).valid);
+  const raised = costQuestion({ questionId, workId: 'w1', spent: { usd: 20, unmeasured: 2 }, cost: { limitUsd: 10, grantedUsd: 10 } });
+  assert.match(raised.question, /\(US\$ 20\.00 of US\$ 20\.00 spent, a lower bound: 2 activities have no cost measurement\)/);
+  assert.match(raised.question, /grants US\$ 10\.00 more, one whole ceiling/, 'an earlier grant never grows what one answer grants');
+  assert.equal(raised.context, 'Cost budget of this Work: ceiling US$ 10.00 fixed at admission, granted US$ 10.00, spent US$ 20.00 of US$ 20.00.');
+  for (const text of [cost, raised]) assert.doesNotMatch(text.question, /factory (grant|cancel)/);
 });

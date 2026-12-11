@@ -43,7 +43,7 @@ Execution motivada por conflito, check obrigatório, review humano ou comando au
 _Avoid_: hotfix
 
 **Budget** (Orçamento):
-Limites de um Work, fixados na sua admissão: correções, recuperações e continuações. Quando um deles acaba, o Work espera a decisão de um desenvolvedor.
+Limites de um Work, fixados na sua admissão: correções, recuperações, continuações e o custo, a estimativa do SDK das atividades já observadas do Work (a Triage fica de fora). Quando um deles acaba, o Work espera a decisão de um desenvolvedor.
 
 **Execution timeout** (Tempo limite):
 Duração máxima de uma Execution, configurada por repositório: 4 h quando ele não declara outro valor. Uma Execution que a ultrapassa é interrompida.

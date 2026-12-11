@@ -4,8 +4,11 @@ import {
   availableOf,
   chargeDecision,
   classifyOverrun,
+  costLimitImpediment,
+  costSpent,
   counterOf,
   counterView,
+  defaultLimits,
   durationView,
   executionTimeoutSeconds,
   exhaustionImpediment,
@@ -15,6 +18,7 @@ import {
   timeoutImpediment,
   timeoutReached,
 } from '../../src/control/rules/budget.js';
+import { impedimentOwner } from '../../src/control/rules/impediment-owner.js';
 import type { WorkBudget } from '../../src/control/types.js';
 
 // Rules level (Q11): deterministic functions over canonical inputs; no SQLite, GitHub or clock (callers pass every instant/elapsed value).
@@ -309,4 +313,96 @@ test('every duration state carries its evidence and its explanation', () => {
     elapsedMs: null,
     note: `Not measured by this controller process: the duration is unknown (never zero) until reconciled. ${silence}`,
   });
+});
+
+test('AC1: the cost ceiling is fixed at admission from the repository configuration and defaults to ten dollars', () => {
+  assert.deepEqual(initialBudget({}, 'acme/project', at).cost, { limitUsd: 10, grantedUsd: 0, grants: [] });
+  assert.deepEqual(initialBudget({ costLimitUsd: 25 }, 'acme/project', at).cost, { limitUsd: 25, grantedUsd: 0, grants: [] });
+  assert.equal(defaultLimits.costUsd, 10);
+});
+
+const measured = (total: number, measurement: 'complete' | 'partial' = 'complete') => ({ measurement, cost: { total } });
+
+test('AC6: the spend sums what the activities measured, counts a partial measurement and never counts an unavailable one', () => {
+  assert.deepEqual(costSpent([]), { usd: 0, measurement: 'unavailable', measured: 0, unmeasured: 0 }, 'a Work with no activity has spent nothing measurable');
+  assert.deepEqual(costSpent([measured(0.5), measured(0.25)]), { usd: 0.75, measurement: 'complete', measured: 2, unmeasured: 0 });
+  assert.deepEqual(
+    costSpent([measured(0.5), measured(0.25, 'partial')]),
+    { usd: 0.75, measurement: 'partial', measured: 2, unmeasured: 0 },
+    'the known part of a partial measurement counts and makes the sum partial',
+  );
+  assert.deepEqual(
+    costSpent([measured(0.5), { measurement: 'unavailable', cost: null }, { measurement: 'complete', cost: null }]),
+    { usd: 0.5, measurement: 'partial', measured: 1, unmeasured: 2 },
+    'an activity without a cost measurement counts nothing and does not hide the one that has a cost',
+  );
+  assert.deepEqual(costSpent([{ measurement: 'unavailable', cost: null }]), { usd: 0, measurement: 'unavailable', measured: 0, unmeasured: 1 });
+  assert.deepEqual(
+    costSpent([{ measurement: 'unavailable', cost: { total: 99 } }]),
+    { usd: 0, measurement: 'unavailable', measured: 0, unmeasured: 1 },
+    'an activity whose measurement is unavailable spends nothing, whatever it reports',
+  );
+  assert.equal(costSpent([measured(0.1), measured(0.2)]).usd, 0.3, 'the sum carries no floating noise');
+});
+
+test('AC3: with the spend equal to or above the ceiling the next Execution is not charged; a Budget without a ceiling never exhausts it', () => {
+  const cost = (limitUsd: number, grantedUsd = 0): WorkBudget => ({ ...budget(), cost: { limitUsd, grantedUsd, grants: [] } });
+  const spent = (usd: number) => costSpent([measured(usd)]);
+  const correction = { kind: 'correction', correctionId: 'c1', consumed: false } as const;
+  assert.deepEqual(chargeDecision(cost(10), correction, spent(9.99)), { kind: 'reserve', counter: 'corrections', correctionId: 'c1' });
+  assert.deepEqual(
+    chargeDecision(cost(10), correction, spent(10)),
+    { kind: 'cost-exhausted', code: 'COST_LIMIT_REACHED' },
+    'equal to the ceiling is exhausted',
+  );
+  assert.deepEqual(chargeDecision(cost(1), correction, spent(3.5)), { kind: 'cost-exhausted', code: 'COST_LIMIT_REACHED' });
+  assert.deepEqual(
+    chargeDecision(cost(10, 10), correction, spent(19.5)),
+    { kind: 'reserve', counter: 'corrections', correctionId: 'c1' },
+    'a granted ceiling raises it',
+  );
+  assert.deepEqual(chargeDecision(cost(10, 10), correction, spent(20)), { kind: 'cost-exhausted', code: 'COST_LIMIT_REACHED' });
+  const recorded = budget();
+  delete recorded.cost;
+  assert.deepEqual(
+    chargeDecision(recorded, correction, spent(1000)),
+    { kind: 'reserve', counter: 'corrections', correctionId: 'c1' },
+    'a Budget recorded before the ceiling has none',
+  );
+  assert.deepEqual(
+    chargeDecision(cost(10), { kind: 'none' }, spent(12)),
+    { kind: 'cost-exhausted', code: 'COST_LIMIT_REACHED' },
+    'the ceiling comes first, whatever the motive',
+  );
+  assert.deepEqual(
+    chargeDecision(cost(10), correction, costSpent([{ measurement: 'unavailable', cost: null }])),
+    {
+      kind: 'reserve',
+      counter: 'corrections',
+      correctionId: 'c1',
+    },
+    'an activity with no measurement spends nothing and never refuses the admission',
+  );
+});
+
+test('AC3/AC4: the Impediment of the cost ceiling belongs to the developer and says the spend, the ceiling and its exit', () => {
+  assert.equal(impedimentOwner('COST_LIMIT_REACHED'), 'developer');
+  assert.deepEqual(costLimitImpediment('w1', at, costSpent([measured(12.345)]), 10), {
+    code: 'COST_LIMIT_REACHED',
+    scope: 'work',
+    since: at,
+    owner: 'developer',
+    nextStep:
+      'The estimated cost of this Work reached its ceiling (US$ 12.35 of US$ 10.00). Nothing runs until a developer decides: the Factory asks on the Ticket ' +
+      'whether to continue, with another whole ceiling, or to end the Work. Inspect with `factory show w1`.',
+  });
+  assert.match(
+    costLimitImpediment('w1', at, costSpent([measured(12), { measurement: 'unavailable', cost: null }]), 10).nextStep,
+    /\(US\$ 12\.00 of US\$ 10\.00, a lower bound: 1 activity has no cost measurement\)/,
+  );
+  assert.match(
+    costLimitImpediment('w1', at, costSpent([measured(12), { measurement: 'unavailable', cost: null }, { measurement: 'unavailable', cost: null }]), 10)
+      .nextStep,
+    /a lower bound: 2 activities have no cost measurement/,
+  );
 });

@@ -1,5 +1,5 @@
-import type { BudgetCounter } from '../types.js';
-import type { BudgetCounterName } from './budget.js';
+import type { BudgetCost, BudgetCounter } from '../types.js';
+import { costCeiling, costGap, usd, type BudgetCounterName, type CostSpent } from './budget.js';
 
 // The Question the Factory asks on the Ticket when a budget counter of a Work is exhausted: `continue` grants the counter's initial
 // limit again, `end` cancels the Work, anything else decides nothing. No I/O, clock or randomness.
@@ -56,4 +56,40 @@ export function budgetQuestion(input: { questionId: string; workId: string; coun
   ].join('\n');
   const label = text.budget[0]!.toUpperCase() + text.budget.slice(1);
   return { question, context: `${label} budget of this Work: initial limit ${limit}, granted ${granted}, used ${consumed}.` };
+}
+
+/**
+ * What one `continue` grants at the cost ceiling: another whole ceiling, the limit the Work recorded at admission — never the spend and
+ * never the earlier grants.
+ */
+export const continueCostAmount = (cost: Pick<BudgetCost, 'limitUsd'>) => Math.max(cost.limitUsd, 1);
+
+/**
+ * The Question the Factory asks when the Work's spend reached its cost ceiling: it says how much was spent and against which ceiling, and
+ * carries the exact comment for each answer, as the counter Questions do.
+ */
+export function costQuestion(input: {
+  questionId: string;
+  workId: string;
+  spent: Pick<CostSpent, 'usd' | 'unmeasured'>;
+  cost: Pick<BudgetCost, 'limitUsd' | 'grantedUsd'>;
+}): { question: string; context: string } {
+  const ceiling = costCeiling(input.cost);
+  const amount = continueCostAmount(input.cost);
+  const command = (word: string) => `/factory answer ${input.questionId} ${word}`;
+  const question = [
+    `Work ${input.workId} stopped: its cost budget is exhausted (${usd(input.spent.usd)} of ${usd(ceiling)} spent` +
+      `${costGap(input.spent.unmeasured)}). Every Execution of the Work is summed from the SDK's estimated cost of the activities it ` +
+      'observed. Nothing runs until you decide.',
+    'Reply with a new comment, exactly one of:',
+    command(budgetAnswerKeywords.continue),
+    `  grants ${usd(amount)} more, one whole ceiling, and the Work continues.`,
+    command(budgetAnswerKeywords.end),
+    '  ends the Work (it is cancelled; nothing on GitHub is undone).',
+    'Any other reply decides nothing, and this question is asked again.',
+  ].join('\n');
+  return {
+    question,
+    context: `Cost budget of this Work: ceiling ${usd(input.cost.limitUsd)} fixed at admission, granted ${usd(input.cost.grantedUsd)}, spent ${usd(input.spent.usd)} of ${usd(ceiling)}.`,
+  };
 }

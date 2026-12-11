@@ -39,7 +39,7 @@ import {
   usageSubjects,
 } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
-import { counterView, defaultLimits } from '../rules/budget.js';
+import { costSpent, counterView, defaultLimits, type CostSpent } from '../rules/budget.js';
 import type { WorkRecord } from './work-record.js';
 import { unrecordedUsage } from './adapters.js';
 import { ticketLabel } from '../rules/admission.js';
@@ -245,34 +245,68 @@ function executionDurations(executions: ReturnType<typeof executionsOf>) {
   return { measuredMs, lowerBoundMs, unknown };
 }
 
-export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts | undefined): Promise<WorkUsageView> {
+/**
+ * The activities of the Work whose usage is measured, oldest first: each Builder Execution and each reviewer attempt, read from its
+ * preserved session (never from the Triage, which happens before a Work exists). Shared by the inspection views and by the cost ceiling.
+ */
+export async function workActivities(work: WorkRecord, ports: AdapterExecutionPorts | undefined): Promise<UsageActivityView[]> {
   const counted = new Set<string>();
-  const activities: UsageActivityView[] = [];
   const executions = executionsOf(work);
+  const activities: UsageActivityView[] = [];
   for (const subject of usageSubjects(work)) {
-    const locator = sessionLocator(work, subject);
-    const environment = executions.find(item => item.executionId === subject.executionId)?.dispatch.environment ?? null;
-    let observation: UsageObservation | null = null;
-    let removal: 'expired' | 'removed' | null = null;
-    if (locator && ports?.workers.observeUsage) {
-      // The Workers facet reads each unchanged hash-verified session once (its own bounded cache keyed by the file identity).
-      // Finding A7: the session of a lost Execution is looked up in the boot that was lost.
-      const boot = subject.lost?.boot ?? executions.find(item => item.executionId === subject.executionId)?.dispatch.boot ?? null;
-      const observe = async (session: Parameters<NonNullable<ExecutionPorts['workers']['observeUsage']>>[0]['session']): Promise<UsageObservation> => {
-        try {
-          return await ports.workers.observeUsage!({ workId: work.work_id, boot, session });
-        } catch {
-          return { state: 'unavailable' as const, code: 'USAGE_OBSERVATION_FAILED' };
-        }
-      };
-      observation = await observe(locator);
-      // Ticket 30: once the environment is removed, the session is read from its Records copy (hash-verified), if it was preserved and kept.
-      const preserved = sessionCopy(work, subject, locator);
-      if (observation.state === 'lost' && preserved.copy) observation = await observe({ copy: { workId: work.work_id, ...preserved.copy } });
-      if (observation.state === 'lost' && preserved.removal) removal = preserved.removal;
-    }
-    activities.push(usageActivity(subject, observation, counted, removal ?? removedEnvironment(work, environment)));
+    const execution = executions.find(item => item.executionId === subject.executionId);
+    const observed = await observedActivity(work, subject, execution, ports);
+    if (observed.removal) activities.push(usageActivity(subject, observed.observation, counted, observed.removal));
+    else activities.push(usageActivity(subject, observed.observation, counted, removedEnvironment(work, execution?.dispatch.environment ?? null)));
   }
+  return activities;
+}
+
+/** What the Workers facet measured of one activity's session, and whether the Work's own cleanup removed it meanwhile. */
+async function observedActivity(
+  work: WorkRecord,
+  subject: Parameters<typeof usageActivity>[0],
+  execution: ExecutionView | undefined,
+  ports: AdapterExecutionPorts | undefined,
+): Promise<{ observation: UsageObservation | null; removal: 'expired' | 'removed' | null }> {
+  const locator = sessionLocator(work, subject);
+  if (!locator || !ports?.workers.observeUsage) return { observation: null, removal: null };
+  // The Workers facet reads each unchanged hash-verified session once (its own bounded cache keyed by the file identity), and the
+  // session of a lost Execution is looked up in the boot that was lost.
+  const boot = subject.lost?.boot ?? execution?.dispatch.boot ?? null;
+  const observe = async (session: Parameters<NonNullable<ExecutionPorts['workers']['observeUsage']>>[0]['session']): Promise<UsageObservation> => {
+    try {
+      return await ports.workers.observeUsage!({ workId: work.work_id, boot, session });
+    } catch {
+      return { state: 'unavailable' as const, code: 'USAGE_OBSERVATION_FAILED' };
+    }
+  };
+  const observation = await observedSession(work, subject, locator, observe);
+  // Once the environment is removed, the session is read from its Records copy (hash-verified), if it was preserved and kept.
+  return { observation, removal: observation.state === 'lost' ? sessionCopy(work, subject, locator).removal : null };
+}
+
+/** The session as the Workers facet measures it: where it should be, or in its Records copy once the environment is gone. */
+async function observedSession(
+  work: WorkRecord,
+  subject: Parameters<typeof usageActivity>[0],
+  locator: { ref: string; sha256: string } | { file: string } | { invocation: { executionId: string; invocationId: string } },
+  observe: (session: Parameters<NonNullable<ExecutionPorts['workers']['observeUsage']>>[0]['session']) => Promise<UsageObservation>,
+): Promise<UsageObservation> {
+  const observation = await observe(locator);
+  const preserved = sessionCopy(work, subject, locator);
+  if (observation.state !== 'lost' || !preserved.copy) return observation;
+  return observe({ copy: { workId: work.work_id, ...preserved.copy } });
+}
+
+/** The Work's spend so far: what its observed activities measured of the SDK's catalog estimate, as the Budget rules sum it. */
+export async function workSpend(work: WorkRecord, ports: AdapterExecutionPorts | undefined): Promise<CostSpent> {
+  return costSpent(await workActivities(work, ports));
+}
+
+export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts | undefined): Promise<WorkUsageView> {
+  const activities = await workActivities(work, ports);
+  const executions = executionsOf(work);
   const byRole = {
     builder: aggregateUsage(activities.filter(item => item.role === 'builder')),
     standards: aggregateUsage(activities.filter(item => item.role === 'standards')),

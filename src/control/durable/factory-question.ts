@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ConfiguredRepository, QuestionView } from '../types.js';
-import { counterOf, exhaustionCodes, type BudgetCounterName } from '../rules/budget.js';
-import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount } from '../rules/budget-question.js';
+import { costCeiling, costLimitCode, counterOf, defaultLimits, exhaustionCodes, usd, type BudgetCounterName } from '../rules/budget.js';
+import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount, continueCostAmount, costQuestion } from '../rules/budget-question.js';
 import { occupying } from '../rules/cycles.js';
 import { impediment } from '../rules/impediment-owner.js';
 import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons } from '../rules/publication.js';
@@ -10,7 +10,7 @@ import { readinessAction } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
 import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
 import { openCurrentWork, loadWork, type WorkRecord } from './work-record.js';
-import { applyGrant, ensureBudget } from './budget.js';
+import { applyCostGrant, applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
 import { liftLiveBlock } from './publication.js';
 import { questions, questionSha256, readQuestions, withdrawFactoryQuestion, type FactorySubject } from './questions.js';
@@ -23,11 +23,12 @@ import type { Session } from './store.js';
 // decides nothing), then asks for each exhaustion or stop without an open Question and withdraws the Question of one that was resolved
 // another way (a `factory grant`, `resume`, `reevaluate-publication` or `authorize-readiness`).
 
-type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
+type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit' | 'costLimitUsd'>;
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 type Subject = FactorySubject;
 const counters: readonly BudgetCounterName[] = ['corrections', 'recoveries', 'continuations'];
 const exhausted = (work: WorkRecord, counter: BudgetCounterName) => work.impediments.some(item => item.code === exhaustionCodes[counter]);
+const costExhausted = (work: WorkRecord) => work.impediments.some(item => item.code === costLimitCode);
 /** Nothing of the Work runs: its Execution, if any, ended and released its Slot. */
 const idle = (work: WorkRecord) => !(work.execution && occupying(work.execution));
 /** The blocked publication, as the publication stops see it. */
@@ -53,12 +54,13 @@ const stopsOfWork = (work: WorkRecord) =>
 /** What the Work needs a decision on now. */
 const subjects = (work: WorkRecord): Subject[] => [
   ...counters.filter(counter => exhausted(work, counter)).map(budget => ({ budget })),
+  ...(costExhausted(work) ? [{ cost: true } as const] : []),
   ...stopsOfWork(work).map(stop => ({ stop })),
 ];
 const subjectOf = (question: QuestionView): Subject | null =>
-  question.budget ? { budget: question.budget.counter } : question.stop ? { stop: question.stop.code } : null;
-const key = (subject: Subject) => ('budget' in subject ? `budget:${subject.budget}` : `stop:${subject.stop}`);
-const decided = (question: QuestionView) => (question.budget ?? question.stop)!;
+  question.budget ? { budget: question.budget.counter } : question.cost ? { cost: true } : question.stop ? { stop: question.stop.code } : null;
+const key = (subject: Subject) => ('budget' in subject ? `budget:${subject.budget}` : 'cost' in subject ? 'cost:cost' : `stop:${subject.stop}`);
+const decided = (question: QuestionView) => (question.budget ?? question.cost ?? question.stop)!;
 
 /** `cancelled`: a Work an `end` answer cancelled; its activity, if any, is interrupted by the caller like any cancellation. */
 export async function settleFactoryQuestions(
@@ -75,7 +77,7 @@ export async function settleFactoryQuestions(
   }
 }
 
-const unapplied = (question: QuestionView) => question.state === 'answered' && (question.budget ?? question.stop)?.decision === null;
+const unapplied = (question: QuestionView) => question.state === 'answered' && (question.budget ?? question.cost ?? question.stop)?.decision === null;
 
 async function settle(tx: Tx, work_id: string, limits: (repository: string) => Limits | undefined) {
   const work = await currentWork(tx, work_id);
@@ -86,7 +88,7 @@ async function settle(tx: Tx, work_id: string, limits: (repository: string) => L
   const now = subjects(work);
   // A stop is asked about only once nothing of the Work runs: its Execution ended and released its Slot.
   const settled = idle(work);
-  for (const subject of now) if (!open.has(key(subject)) && ('budget' in subject || settled)) await ask(tx, work, subject, limits, at);
+  for (const subject of now) if (!open.has(key(subject)) && ('stop' in subject ? settled : true)) await ask(tx, work, subject, limits, at);
   const current = new Set(now.map(key));
   for (const subject of open.values()) if (!current.has(key(subject))) await withdrawFactoryQuestion(tx, work, subject, 'controller-dispatch', at);
   return 'settled' as const;
@@ -117,7 +119,7 @@ async function currentWork(tx: Tx, work_id: string) {
  */
 async function apply(tx: Tx, work: WorkRecord, question: QuestionView, subject: Subject, limits: (repository: string) => Limits | undefined, at: string) {
   const { questionId, answer } = question;
-  const live = 'budget' in subject || (stopsOfWork(work).includes(subject.stop) && idle(work));
+  const live = 'budget' in subject || 'cost' in subject || (stopsOfWork(work).includes(subject.stop) && idle(work));
   const decision = live ? budgetAnswer(answer!.text) : 'none';
   decided(question).decision = decision;
   const request_id = `factory-question-${questionId}`;
@@ -131,8 +133,26 @@ async function apply(tx: Tx, work: WorkRecord, question: QuestionView, subject: 
   const grant = (counter: BudgetCounterName, amount: number) =>
     applyGrant(work, configured, { request_id, origin: answer!.origin.kind, answer: { questionId, author: answer!.author }, counter, amount }, at);
   if ('budget' in subject) grant(subject.budget, continueAmount(counterOf(budget, subject.budget)));
+  else if ('cost' in subject) continueCost(work, configured, question, at);
   else continueOn(work, subject.stop, budget.recoveries, grant, request_id, at);
   return decision;
+}
+
+/** `continue` at the cost ceiling: one whole ceiling more, with the answer's author and origin in the ceiling's history. */
+function continueCost(work: WorkRecord, configured: Limits | undefined, question: QuestionView, at: string) {
+  const { questionId, answer } = question;
+  applyCostGrant(
+    work,
+    configured,
+    {
+      request_id: `factory-question-${questionId}`,
+      origin: answer!.origin.kind,
+      answer: { questionId, author: answer!.author },
+      amountUsd: continueCostAmount({ limitUsd: ensureBudget(work, configured, at).cost?.limitUsd ?? defaultLimits.costUsd }),
+      spentUsd: work.costMeasurement?.usd ?? 0,
+    },
+    at,
+  );
 }
 
 /** `continue` on a stop, as the rule plans it. */
@@ -204,6 +224,18 @@ const detailOf: Partial<Record<StopCode, (work: WorkRecord) => string | null>> =
   CONVERSION_NOT_APPLIED: work => (awaitingConversion(work)?.action === 'convert-to-draft' ? 'back to draft' : 'to ready for review'),
 };
 
+/** The Question about the Work's cost ceiling: what it spent, against which ceiling, and the two answers. */
+function costQuestionOf(work: WorkRecord, questionId: string, limits: (repository: string) => Limits | undefined, at: string, answers: string) {
+  const cost = ensureBudget(work, limits(work.repository.repository), at).cost ?? { limitUsd: defaultLimits.costUsd, grantedUsd: 0, grants: [] };
+  const spent = { usd: work.costMeasurement?.usd ?? 0, unmeasured: work.costMeasurement?.unmeasured ?? 0 };
+  return {
+    text: costQuestion({ questionId, workId: work.work_id, spent, cost }),
+    nextStep: `The cost ceiling of this Work is exhausted (${usd(spent.usd)} of ${usd(costCeiling(cost))}). ${answers}.`,
+    detail: 'budget-exhausted:cost',
+    about: { cost: { decision: null } },
+  };
+}
+
 /** The Question about a budget counter or a stop, and the next step its pending Impediment shows. */
 function questionOf(work: WorkRecord, subject: Subject, questionId: string, limits: (repository: string) => Limits | undefined, at: string) {
   const { continue: proceed, end } = budgetAnswerKeywords;
@@ -217,6 +249,7 @@ function questionOf(work: WorkRecord, subject: Subject, questionId: string, limi
       about: { budget: { counter: subject.budget, decision: null } },
     };
   }
+  if ('cost' in subject) return costQuestionOf(work, questionId, limits, at, answers);
   const detail = detailOf[subject.stop]?.(work) ?? null;
   return {
     text: stopQuestion({

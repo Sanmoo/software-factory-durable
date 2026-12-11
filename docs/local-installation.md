@@ -225,21 +225,22 @@ fixo, sem token do GitHub nem identidade de commit, e serve para busca, listagem
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 
-| Campo                                                             | Default                                         |
-| ----------------------------------------------------------------- | ----------------------------------------------- |
-| `pollingSeconds`                                                  | 60                                              |
-| `retentionDays`                                                   | 30                                              |
-| `repositories[].label`                                            | `ready-for-agent`                               |
-| `repositories[].correctionLimit`, `recoveryLimit`                 | 3 / 3 (inteiros >= 0)                           |
-| `repositories[].timeoutSeconds`                                   | 14400 (4 h); se presente, inteiro positivo      |
-| `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
-| `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
-| `repositories[].repairUpdate`                                     | `rebase` (ou `merge`; método do Reparo)         |
-| `repositories[].requireBaseProtection`                            | `true` (booleano; `false` aceita o risco)       |
-| `repositories[].visualEvidence`                                   | `true` (booleano; `false` desliga)              |
-| `repositories[].builderBudget`                                    | release: 150 / 300 / 60 min; até 8x             |
-| `repositories[].reviewerBudget`                                   | release: 48 / 160 / 30 min; até 8x              |
-| `recoveryBackoffSeconds`                                          | saída fixa `[5,15,45]`, não override arbitrário |
+| Campo                                             | Default                                         |
+| ------------------------------------------------- | ----------------------------------------------- |
+| `pollingSeconds`                                  | 60                                              |
+| `retentionDays`                                   | 30                                              |
+| `repositories[].label`                            | `ready-for-agent`                               |
+| `repositories[].correctionLimit`, `recoveryLimit` | 3 / 3 (inteiros >= 0)                           |
+| `repositories[].costLimitUsd`                     | 10 (inteiro positivo; teto de custo por Work)   |
+| `repositories[].timeoutSeconds`                   | 14400 (4 h); se presente, inteiro positivo      |
+| `repositories[].mcpProfiles`                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
+| `repositories[].stackedPullRequests`              | `false` (booleano; ver Stacked Work, #273)      |
+| `repositories[].repairUpdate`                     | `rebase` (ou `merge`; método do Reparo)         |
+| `repositories[].requireBaseProtection`            | `true` (booleano; `false` aceita o risco)       |
+| `repositories[].visualEvidence`                   | `true` (booleano; `false` desliga)              |
+| `repositories[].builderBudget`                    | release: 150 / 300 / 60 min; até 8x             |
+| `repositories[].reviewerBudget`                   | release: 48 / 160 / 30 min; até 8x              |
+| `recoveryBackoffSeconds`                          | saída fixa `[5,15,45]`, não override arbitrário |
 
 Os defaults do perfil `lambda` estão na [instalação Lambda](lambda-installation.md#3-configyaml).
 
@@ -415,8 +416,7 @@ modelo da release. Cada papel escolhe o seu provedor: o Builder no `opencode-go`
 
 ```yaml
 models:
-  builder:
-    { provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high }
+  builder: { provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high }
   standards: { provider: opencode-go, model: deepseek-v4.1-flash, credentialFile: credentials/opencode-go.json } # sem nível: max
   spec: { provider: openai, model: gpt-6-luna } # este Revisor continua no login OAuth
 ```
@@ -918,7 +918,7 @@ Ticket porque quem publica nele é o próprio controlador.
   (`factory run`, ou o serviço), cujo boot observa a cessação de novo e libera o Slot. Sai um Aviso por motivo; na
   cessação não confirmada, o motivo é a evidência que o host deu.
 - **O que não vira Aviso.** A Pausa global, que é um ato do próprio Operador, aparece só em `factory status`, `factory
-  show` e no Painel. O mesmo vale para o que a fábrica resolve sozinha.
+show` e no Painel. O mesmo vale para o que a fábrica resolve sozinha.
 
 ### Controlador parado
 

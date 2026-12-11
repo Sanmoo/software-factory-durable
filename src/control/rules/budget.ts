@@ -1,10 +1,10 @@
 // Pure budget/timeout rules (spec §4.4/§5.7). No I/O, clock or randomness: callers pass the configuration, instants and elapsed values.
 import { impediment } from './impediment-owner.js';
-import type { BudgetCounter, CounterView, DurationView, ExecutionTiming, Impediment, WorkBudget } from '../types.js';
+import type { BudgetCost, BudgetCounter, CounterView, DurationView, ExecutionTiming, Impediment, WorkBudget } from '../types.js';
 import { continuationsPerWork, defaultExecutionTimeoutSeconds } from '../../contracts/index.js';
 
 /** Ticket 48: `continuations` (budget ends with progress) is fixed per Work by the release (5), not configured; only grants add to it. */
-export const defaultLimits = { corrections: 3, recoveries: 3, continuations: continuationsPerWork } as const;
+export const defaultLimits = { corrections: 3, recoveries: 3, continuations: continuationsPerWork, costUsd: 10 } as const;
 /** how long a Harness quota wait lasts when the Harness gave no reset (an API key's quota limit). */
 export const harnessQuotaWaitSeconds = 3600;
 /** Upper bound of ONE grant command (typo guard); successive grants accumulate with history. */
@@ -18,7 +18,7 @@ export const exhaustionCodes = {
 
 /** Snapshot at admission of the repository configuration (defaults three/three). Later YAML changes never alter it. */
 export function initialBudget(
-  limits: { correctionLimit?: number | undefined; recoveryLimit?: number | undefined },
+  limits: { correctionLimit?: number | undefined; recoveryLimit?: number | undefined; costLimitUsd?: number | undefined },
   repository: string,
   recordedAt: string,
 ): WorkBudget {
@@ -27,9 +27,35 @@ export function initialBudget(
     corrections: counter(limits.correctionLimit ?? defaultLimits.corrections),
     recoveries: counter(limits.recoveryLimit ?? defaultLimits.recoveries),
     continuations: counter(defaultLimits.continuations),
+    cost: { limitUsd: limits.costLimitUsd ?? defaultLimits.costUsd, grantedUsd: 0, grants: [] },
     source: { kind: 'repository-configuration', repository, recordedAt },
     grants: [],
   };
+}
+
+const round = (value: number) => Math.round(value * 1e9) / 1e9;
+/** The code of the cost ceiling, which is not a counter: nothing is reserved for it and its spent figure is measured, never stored. */
+export const costLimitCode = 'COST_LIMIT_REACHED' as const;
+/** The ceiling in force: the limit fixed at admission plus every whole ceiling a `continue` granted. */
+export const costCeiling = (cost: Pick<BudgetCost, 'limitUsd' | 'grantedUsd'>) => cost.limitUsd + cost.grantedUsd;
+/** What one activity of the Work says about money: how complete its measurement is, and its cost when it is known. */
+export type CostObservation = { measurement: 'complete' | 'partial' | 'unavailable'; cost: { total: number } | null };
+/** The Work's spend so far, summed from the activities it already observed; an activity without a cost measurement counts nothing. */
+export type CostSpent = { usd: number; measurement: 'complete' | 'partial' | 'unavailable'; measured: number; unmeasured: number };
+/**
+ * `complete` only when every activity is measured and none lacks its cost; `partial` when what is known is summed over a gap; `unavailable`
+ * when nothing of the Work could be measured (spending nothing, so one unreadable session never refuses an admission by itself).
+ */
+export function costSpent(activities: readonly CostObservation[]): CostSpent {
+  const measured = activities.filter(item => item.measurement !== 'unavailable' && item.cost !== null);
+  const unmeasured = activities.length - measured.length;
+  const total = round(measured.reduce((sum, item) => sum + item.cost!.total, 0));
+  const measurement = !measured.length ? 'unavailable' : unmeasured > 0 || measured.some(item => item.measurement === 'partial') ? 'partial' : 'complete';
+  return { usd: total, measurement, measured: measured.length, unmeasured };
+}
+/** The ceiling of a Budget with one: equal to or above it the next Execution is not charged; a Budget without one never exhausts it. */
+export function costExhausted(budget: WorkBudget, spent: CostSpent): boolean {
+  return budget.cost !== undefined && spent.usd >= costCeiling(budget.cost);
 }
 
 /** Ticket 48: the counter as stored; a budget recorded before ticket 48 gets its `continuations` counter (release value) on first use. */
@@ -75,7 +101,9 @@ export type ChargeDecision =
   /** Runs as a correction without reserving any counter. */
   | { kind: 'free'; correctionId: string }
   | { kind: 'reserve'; counter: BudgetCounterName; correctionId: string | null }
-  | { kind: 'exhausted'; counter: BudgetCounterName; code: (typeof exhaustionCodes)[BudgetCounterName] };
+  | { kind: 'exhausted'; counter: BudgetCounterName; code: (typeof exhaustionCodes)[BudgetCounterName] }
+  /** The Work's spend reached its cost ceiling: the next Execution is not charged at all. */
+  | { kind: 'cost-exhausted'; code: typeof costLimitCode };
 
 /** The counter each charged motive draws on. */
 const counterOfMotive: Record<Exclude<Motive['kind'], 'none'>, BudgetCounterName> = {
@@ -84,14 +112,38 @@ const counterOfMotive: Record<Exclude<Motive['kind'], 'none'>, BudgetCounterName
   recovery: 'recoveries',
   continuation: 'continuations',
 };
-/** Charge of the next Execution. A correction already consumed is preserved (question/continuation), even with no budget left. */
-export function chargeDecision(budget: WorkBudget, motive: Motive): ChargeDecision {
+/**
+ * Charge of the next Execution. A correction already consumed is preserved (question/continuation), even with no budget left. The cost
+ * ceiling comes first and applies to every motive: money already spent stops the next Execution whatever it would have charged.
+ */
+export function chargeDecision(budget: WorkBudget, motive: Motive, spent?: CostSpent): ChargeDecision {
+  if (spent && costExhausted(budget, spent)) return { kind: 'cost-exhausted', code: costLimitCode };
   if (motive.kind === 'none') return { kind: 'none' };
   if (motive.kind === 'correction' && motive.consumed) return { kind: 'preserve', correctionId: motive.correctionId };
   if (motive.kind === 'correction' && motive.free) return { kind: 'free', correctionId: motive.correctionId };
   const counter = counterOfMotive[motive.kind];
   if (availableOf(counterOf(budget, counter)) === 0) return { kind: 'exhausted', counter, code: exhaustionCodes[counter] };
   return { kind: 'reserve', counter, correctionId: motive.kind === 'reconciliation' ? null : motive.correctionId };
+}
+
+/** Whole cents: a ceiling and a spend as the person who pays them reads them. */
+export const usd = (value: number) => `US$ ${(Math.round(value * 100) / 100).toFixed(2)}`;
+
+/** An activity without a cost measurement never hides the ones that have one: the shown figure says when it is a lower bound. */
+export const costGap = (unmeasured: number) =>
+  unmeasured === 0 ? '' : `, a lower bound: ${unmeasured} ${unmeasured === 1 ? 'activity has' : 'activities have'} no cost measurement`;
+
+/** The Work stopped at its cost ceiling: the developer resolves it through the Question on the Ticket, never by a counter grant. */
+export function costLimitImpediment(work_id: string, since: string, spent: CostSpent, ceiling: number): Impediment {
+  return impediment({
+    code: costLimitCode,
+    scope: 'work',
+    since,
+    nextStep:
+      `The estimated cost of this Work reached its ceiling (${usd(spent.usd)} of ${usd(ceiling)}${costGap(spent.unmeasured)}). ` +
+      'Nothing runs until a developer decides: the Factory asks on the Ticket whether to continue, with another whole ceiling, or to end the Work. ' +
+      `Inspect with \`factory show ${work_id}\`.`,
+  });
 }
 
 export function exhaustionImpediment(counter: BudgetCounterName, work_id: string, since: string): Impediment {
