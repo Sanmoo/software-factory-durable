@@ -1,6 +1,7 @@
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { constants } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { workerLaunchSchema, type WorkerLaunch } from './worker-bootstrap.js';
@@ -21,6 +22,8 @@ import {
   interruptionCauseField,
   mcpCallsSchema,
   overageSchema,
+  reviewContextResultSchema,
+  reviewContextWriteSchema,
   secretSyncLimit,
   type SecretChannelFailure,
 } from './worker-secret-ipc.js';
@@ -582,5 +585,31 @@ function superviseWorker(
       }
       child.send({ kind: 'deliver', directive }, error => resolve(!error));
     });
-  return { started, completed, deliver };
+  // Spec #857: the review context reaches only a started Builder with a handoff policy; its host answers with what it wrote, or why not.
+  const writeReviewContext = (input: { round: number; attempt: number; content: string }) =>
+    new Promise<z.infer<typeof reviewContextWriteSchema>>(resolve => {
+      if (!child.connected || signal.aborted || !startReference || request.context.role !== 'builder' || !request.handoff) {
+        resolve({ status: 'failure', code: 'REVIEW_CONTEXT_NOT_APPLICABLE' });
+        return;
+      }
+      const id = randomUUID();
+      const done = (result: z.infer<typeof reviewContextWriteSchema>) => {
+        clearTimeout(timer);
+        child.removeListener('message', answer);
+        signal.removeEventListener('abort', aborted);
+        resolve(result);
+      };
+      const answer = (message: unknown) => {
+        const parsed = reviewContextResultSchema.safeParse(message);
+        if (parsed.success && parsed.data.id === id) done(parsed.data.result);
+      };
+      const aborted = () => done({ status: 'failure', code: 'REVIEW_CONTEXT_WRITE_UNCONFIRMED' });
+      const timer = setTimeout(aborted, 120000);
+      child.on('message', answer);
+      signal.addEventListener('abort', aborted, { once: true });
+      child.send({ kind: 'write-review-context', id, ...input }, error => {
+        if (error) aborted();
+      });
+    });
+  return { started, completed, deliver, writeReviewContext };
 }

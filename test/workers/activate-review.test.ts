@@ -87,6 +87,15 @@ async function owner(t: { after(fn: () => Promise<void>): void }, completion: (l
           });
           if ((request.payload.context as { role: string }).role === 'builder') await send('worker-handoff', { round: 1, status: 'captured', summary });
           else await send('worker-completed', completion(request));
+        } else if (request.kind === 'write-review-context') {
+          await channel.send({
+            protocol_version: protocolVersion,
+            controller_run_id: null,
+            message_id: request.message_id,
+            reply_to: request.message_id,
+            kind: 'review-context-result',
+            payload: { status: 'written', path: '/artifacts/review/r1/context-a1.md', sha256: 'c'.repeat(64) },
+          });
         } else if (request.kind === 'deliver-directive') {
           await channel.send({
             protocol_version: protocolVersion,
@@ -128,6 +137,12 @@ test('AC3: activate exposes the Builder handoff and delivers the review results 
   t.after(() => handle.close());
   await handle.started;
   assert.deepEqual(await handle.handoffs.next(), { round: 1, status: 'captured', summary });
+  // Spec #857: the review context goes to the same suspended launch, and what its host wrote comes back.
+  assert.deepEqual(await facade.writeReviewContext(handle.worker, { round: 1, attempt: 1, content: 'context' }), {
+    status: 'written',
+    path: '/artifacts/review/r1/context-a1.md',
+    sha256: 'c'.repeat(64),
+  });
   assert.deepEqual(await facade.deliver(handle.worker, { kind: 'review-results', round: 1, prompt: 'results', findings: { standards: [], spec: ['S1'] } }), {
     status: 'delivered',
   });
@@ -135,6 +150,8 @@ test('AC3: activate exposes the Builder handoff and delivers the review results 
   assert.equal(await handle.handoffs.next(), null, 'no handoff after completion');
   const launch = o.received.find(message => message.kind === 'launch-worker')!;
   assert.deepEqual(launch.payload.handoff, { baseCommit: 'a'.repeat(40) });
+  const write = o.received.find(message => message.kind === 'write-review-context')!;
+  assert.deepEqual([write.reply_to, write.payload], [launch.message_id, { round: 1, attempt: 1, content: 'context' }]);
   const deliver = o.received.find(message => message.kind === 'deliver-directive')!;
   assert.deepEqual(
     [deliver.reply_to, deliver.payload],

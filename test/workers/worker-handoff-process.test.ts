@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -20,6 +21,8 @@ const context: ToolContext = {
   bootRef: 'boot-12',
   phaseId: 'builder-initial',
 };
+const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+const contextId = '11111111-2222-4333-8444-555555555555';
 const summary = {
   version: 1,
   round: 1,
@@ -47,9 +50,11 @@ test(
     const f = await nativeOwner(context, {
       exec(argv) {
         commands.push(argv[argv.length - 1]!);
+        // The review context write answers the receipt of what it wrote; the handoff capture, its summary.
+        const written = argv[argv.length - 1]!.includes('FACTORY_CONTEXT_EOF');
         return {
           async *output() {
-            yield { stream: 'stdout' as const, data: Buffer.from(JSON.stringify(summary)) };
+            yield { stream: 'stdout' as const, data: Buffer.from(JSON.stringify(written ? { bytes: 7, sha256: sha('context') } : summary)) };
           },
           result: Promise.resolve({ exitCode: 0 }),
         };
@@ -77,7 +82,10 @@ test(
     const messages: Record<string, unknown>[] = [];
     child.on('message', message => {
       messages.push(message as Record<string, unknown>);
+      // Spec #857: while suspended, the Builder's host writes the review context through its own binding before the directive comes.
       if ((message as { kind: string }).kind === 'worker-handoff')
+        child.send({ kind: 'write-review-context', id: contextId, round: 1, attempt: 1, content: 'context' });
+      if ((message as { kind: string }).kind === 'review-context-result')
         setTimeout(() => {
           assert.equal(messages.filter(item => item.kind === 'provider-request').length, 1, 'suspended: no provider turn before the directive');
           child.send({ kind: 'deliver', directive: { kind: 'review-results', round: 1, prompt: 'FACTORY REVIEW RESULTS round 1: no findings.' } });
@@ -119,10 +127,16 @@ test(
     const [code] = await exited;
     assert.equal(code, 0, output);
     const kinds = messages.map(message => message.kind).filter(kind => kind !== 'worker-secret-register');
-    assert.deepEqual(kinds, ['worker-started', 'provider-request', 'worker-handoff', 'provider-request', 'worker-result']);
+    assert.deepEqual(kinds, ['worker-started', 'provider-request', 'worker-handoff', 'review-context-result', 'provider-request', 'worker-result']);
+    assert.deepEqual(messages.find(message => message.kind === 'review-context-result'), {
+      kind: 'review-context-result',
+      id: contextId,
+      result: { status: 'written', path: '/artifacts/review/r1/context-a1.md', sha256: sha('context') },
+    });
     assert.deepEqual(messages.find(message => message.kind === 'worker-handoff')!.event, { round: 1, status: 'captured', summary });
     assert.equal(messages.find(message => message.kind === 'worker-result')!.status, 'completed');
-    assert.equal(commands.length, 1);
+    assert.equal(commands.length, 2);
     assert.match(commands[0]!, /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts 1 a{40} /);
+    assert.match(commands[1]!, /^exec \/usr\/bin\/python3 -I -S -c '[^']+' \/artifacts 1 1 0 last 7 /);
   },
 );

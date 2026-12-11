@@ -134,6 +134,28 @@ export const deliverSchema = z.strictObject({
   ]),
 });
 
+/**
+ * Spec #857: the Host's review context of one attempt of a round, for the suspended Builder's host to write through its own binding. The
+ * frame of the owner channel bounds the content; the write itself has no bound of its own.
+ */
+export const reviewContextRequestSchema = z.strictObject({
+  kind: z.literal('write-review-context'),
+  id: z.uuid(),
+  round: z.number().int().min(1).max(99),
+  attempt: z.number().int().min(1).max(9),
+  content: z.string().min(1).max(65536),
+});
+/** What the Builder's host answers: the path and sha256 of the file it wrote, or why it wrote none. */
+export const reviewContextWriteSchema = z.discriminatedUnion('status', [
+  z.strictObject({
+    status: z.literal('written'),
+    path: z.string().regex(/^\/artifacts\/review\/r[1-9][0-9]?\/context-a[1-9]\.md$/),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
+  z.strictObject({ status: z.literal('failure'), code: z.string().regex(/^[A-Z_]{1,64}$/) }),
+]);
+export const reviewContextResultSchema = z.strictObject({ kind: z.literal('review-context-result'), id: z.uuid(), result: reviewContextWriteSchema });
+
 /** Pure construction is allowed before durable start; publication is not. The
  * callback is usable by the future OAuth observer, but no producer is activated. */
 export function createSecretPublisher(wire: Wire, input: Context, signal: AbortSignal, timeoutMs = 5000, revoke: () => void = () => {}) {
@@ -179,7 +201,13 @@ export function createSecretPublisher(wire: Wire, input: Context, signal: AbortS
   }
   function message(value: unknown) {
     // Keep the fixed entrypoint's abort/lifecycle and the question seam's demultiplexers independent.
-    if (abortSchema.safeParse(value).success || isQuestionMessage(value) || deliverSchema.safeParse(value).success) return;
+    if (
+      abortSchema.safeParse(value).success ||
+      isQuestionMessage(value) ||
+      deliverSchema.safeParse(value).success ||
+      reviewContextRequestSchema.safeParse(value).success
+    )
+      return;
     try {
       const parsed = responseSchema.safeParse(value);
       if (
@@ -334,7 +362,7 @@ export function createOwnerSecretReceiver(
     return null;
   }
   function message(value: unknown) {
-    if (ownerLifecycleSchema.safeParse(value).success || isQuestionMessage(value)) return;
+    if (ownerLifecycleSchema.safeParse(value).success || isQuestionMessage(value) || reviewContextResultSchema.safeParse(value).success) return;
     try {
       const refused = refusal(value);
       if (refused) {

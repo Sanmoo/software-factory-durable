@@ -7,9 +7,16 @@ import { createRecords } from '../records/index.js';
 import type { ReadResult, ToolContext, ToolProjection } from '../sandbox/index.js';
 import { startWorker } from './worker-start.js';
 import * as harness from './harness/index.js';
-import { createQuestionSender, createSecretPublisher, deliverSchema, profileSessionsDirectory, workerBootstrapSchema } from '../platform/host/index.js';
+import {
+  createQuestionSender,
+  createSecretPublisher,
+  deliverSchema,
+  profileSessionsDirectory,
+  reviewContextRequestSchema,
+  workerBootstrapSchema,
+} from '../platform/host/index.js';
 import { containsSecret } from './secret-scan.js';
-import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
+import { writeReviewContext, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
 
 /** The fixed entrypoint's own IPC (no new channel): the suspended Builder's handoff notice out, the Host directive in. */
 export type WorkerIpc = { send(message: Record<string, unknown>): Promise<void>; onMessage(listener: (value: unknown) => void): () => void };
@@ -202,6 +209,8 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
     ...(bootstrap.review === undefined ? {} : { review: bootstrap.review }),
     ...(bootstrap.continuedSession === undefined ? {} : { continuedSession: bootstrap.continuedSession }),
   };
+  // The Builder's own binding, once projected: the handoff waits below only happen after it.
+  let projection: ToolProjection | undefined;
   // One directive per handoff, awaited only while suspended; the abort lifetime ends the wait (no Promise waiting on a human here).
   const onHandoff =
     ipc && bootstrap.handoff
@@ -209,6 +218,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
           new Promise<BuilderDirective>((resolve, reject) => {
             const done = () => {
               stop();
+              stopWrites();
               signal.removeEventListener('abort', aborted);
             };
             const aborted = () => {
@@ -221,6 +231,15 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
                 done();
                 resolve(parsed.data.directive);
               }
+            });
+            // Spec #857: only while suspended at this round, the Host's review context is written through this Builder's own binding.
+            const stopWrites = ipc.onMessage(value => {
+              const parsed = reviewContextRequestSchema.safeParse(value);
+              if (!parsed.success || parsed.data.round !== event.round || !projection) return;
+              const { id, round, attempt, content } = parsed.data;
+              void writeReviewContext(bootstrap.context, projection, { round, attempt, content }, signal)
+                .then(result => ipc.send({ kind: 'review-context-result', id, result }))
+                .catch(() => {});
             });
             signal.addEventListener('abort', aborted, { once: true });
             if (signal.aborted) {
@@ -256,6 +275,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
     secretPublisher.protectedStarted();
 
     const tools = await toolProjection(bootstrap.endpoint, bootstrap.context, signal);
+    projection = tools.sandbox;
     try {
       const oauth = {
         factoryRoot: bootstrap.recordsRoot,

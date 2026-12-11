@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { deliverSchema, workerLaunchSchema, launchWorker } from '../platform/host/index.js';
+import { deliverSchema, reviewContextRequestSchema, reviewContextWriteSchema, workerLaunchSchema, launchWorker } from '../platform/host/index.js';
 import { z } from 'zod';
 import { listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import { createRecords } from '../records/index.js';
@@ -23,6 +23,9 @@ function frame(id: string, kind: string, payload: Envelope['payload'], replyTo: 
   return { protocol_version: protocolVersion, controller_run_id: null, message_id: id, reply_to: replyTo, kind, payload };
 }
 
+type Launched = Awaited<ReturnType<typeof launchWorker>>;
+/** A launched worker; one that cannot write a review context (a reviewer's, or a launcher without it) is refused the write. */
+type LaunchedWorker = Omit<Launched, 'writeReviewContext'> & Partial<Pick<Launched, 'writeReviewContext'>>;
 /** What one invocation's tool binding states (the adapter adds its own qualification and guest conventions). */
 export type OwnerBinding = Omit<ReadBinding, 'profileOrigin' | 'guestConventions'>;
 /**
@@ -49,7 +52,7 @@ export type BootOwnerParts = {
     secrets: Parameters<typeof launchWorker>[5],
     relay?: Parameters<typeof launchWorker>[6],
     onHandoff?: Parameters<typeof launchWorker>[7],
-  ): ReturnType<typeof launchWorker>;
+  ): Promise<LaunchedWorker>;
 };
 
 /** The boot owner endpoint over an adapter's parts. Only this endpoint accepts registration and worker launches of the boot. */
@@ -65,7 +68,15 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
   // ask_user relays awaiting the Control's ACK on the SAME host-boot channel that launched the worker (bounded wait, no retry).
   const questionAcks = new Map<string, { channel: Channel; resolve(ack: z.infer<typeof questionAckSchema>): void; reject(error: Error): void }>();
   // Ticket 12: the launched worker of each host-boot channel, for Host directives to a suspended Builder (Q6 deliver).
-  const launched = new Map<Channel, { launchId: string; deliver(directive: Record<string, unknown>): Promise<boolean> }>();
+  const launched = new Map<
+    Channel,
+    {
+      launchId: string;
+      deliver(directive: Record<string, unknown>): Promise<boolean>;
+      /** Spec #857: the review context of one attempt, written by the suspended Builder's host through its own binding. */
+      writeReviewContext?(input: { round: number; attempt: number; content: string }): Promise<z.infer<typeof reviewContextWriteSchema>>;
+    }
+  >();
   let sequence = 0;
   const server = await listen(
     join(directory, 'owner'),
@@ -86,6 +97,18 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
               request.message_id,
             ),
           );
+          return;
+        }
+        if (request.kind === 'write-review-context') {
+          const worker = launched.get(channel);
+          const parsed = reviewContextRequestSchema
+            .omit({ kind: true, id: true })
+            .safeParse(request.payload);
+          const result =
+            worker?.writeReviewContext && parsed.success && request.reply_to === worker.launchId
+              ? await worker.writeReviewContext(parsed.data)
+              : { status: 'failure' as const, code: 'REVIEW_CONTEXT_NOT_APPLICABLE' };
+          await channel.send(frame(request.message_id, 'review-context-result', result, request.message_id));
           return;
         }
         if (request.kind === 'question-ack') {
@@ -239,7 +262,11 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
                 });
               },
             );
-            launched.set(channel, { launchId: request.message_id, deliver: typeof worker.deliver === 'function' ? worker.deliver : async () => false });
+            launched.set(channel, {
+              launchId: request.message_id,
+              deliver: typeof worker.deliver === 'function' ? worker.deliver : async () => false,
+              ...(typeof worker.writeReviewContext === 'function' ? { writeReviewContext: worker.writeReviewContext } : {}),
+            });
             await channel.send(frame(request.message_id, 'worker-launch-result', { status: 'requested', worker: context.invocationId }, request.message_id));
             // Request, durable start and completion are distinct observations.
             void (async () => {
