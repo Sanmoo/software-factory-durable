@@ -1,4 +1,5 @@
-// The tolerance part of the Mutation quality gate: every mutant of src/control/rules/** that the unit level does not kill
+// The tolerance part of the Mutation quality gate: every mutant of the mutated pure rules (src/control/rules/**,
+// scripts/release/rules/**) that the unit level does not kill
 // (Stryker's Survived and NoCoverage) is a finding, tolerated one by one in scripts/test-runner/mutation-tolerated.json. A
 // mutant is identified by file, the function that holds it (complexity.ts's identities), its mutator and its normalized code
 // before and after, never by line: an edit elsewhere in the file never moves an identity. Pure: the caller runs Stryker and

@@ -3,6 +3,8 @@
 /.agent-check-tmp/
 /node_modules/
 /dist/
+# The release a publication builds and attaches; deterministic, so it is built again rather than kept.
+/.release-publish/
 
 # A local development SDK profile of any version (a copy prepared for a Work), and a preparation of
 # the profile in progress or one killed before it was published (the same name with a .tmp- suffix).
