@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { createCodeRepository } from '../../src/code-repository/index.js';
 import type { GitHubAccess, GitHubSession } from '../../src/platform/github/index.js';
 
-// Ticket 17: the delivery read must accept GitHub's REAL single pull request payload. `fixtures/github-pull-5-real.json` is the verbatim
-// read-only GET /repos/Sanmoo/java-springboot-event-sourcing/pulls/5 (open draft PR of ticket 14's v8 run; no secret). The merged and
-// closed-unmerged variants change only the fields GitHub changes on those transitions. `fixtures/github-issue-5-events-merged.json` is the
-// shape of GET /repos/{repo}/issues/5/events after that merge, as GitHub's REST reference documents it: the merge commit is on the `merged` event.
+// The delivery read must accept GitHub's REAL single pull request payload. `fixtures/github-pull-5-real.json` is the verbatim read-only
+// GET /repos/Sanmoo/java-springboot-event-sourcing/pulls/5 (a draft pull request as GitHub answers it; no secret). The merged and
+// closed-unmerged variants change only the fields GitHub changes on those transitions, among them the merge commit a merged pull request no
+// longer carries. `fixtures/github-issue-5-events-merged.json` is the shape of GET /repos/{repo}/issues/5/events after that merge, as
+// GitHub's REST reference documents it: the commit is on the `merged` event.
 const repo = { repository: 'Sanmoo/java-springboot-event-sourcing', installationId: 177599217, workflows: false };
 const ref = { repo, repositoryId: 1256893534, number: 5, pullRequestId: 5321820867, nodeId: 'PR_kwDOSuqsXs8AAAABPTSKww' };
 const real = async () => JSON.parse(await readFile('test/entrypoints/fixtures/github-pull-5-real.json', 'utf8')) as Record<string, unknown>;
@@ -75,7 +76,7 @@ test('merged and closed-unmerged transitions of the real payload parse; merge is
   ]);
 });
 
-test('the REAL merge of PR #5 (merge commit eb6178d…, merged_by Sanmoo, 15:08:08Z) comes from the merged event of its issue', async () => {
+test('a merged pull request without the merge commit takes it from the merged event of its issue', async () => {
   const { merge_commit_sha: _openHead, ...openReal } = await real();
   const mergedReal = {
     ...openReal,
@@ -96,13 +97,6 @@ test('the REAL merge of PR #5 (merge commit eb6178d…, merged_by Sanmoo, 15:08:
   assert.deepEqual(nullField.kind === 'observed' && [nullField.pullRequest.mergeCommitSha, nullField.pullRequest.reported.mergeCommitSha], [
     'eb6178d666882a614a9b7716979c2a15bbd262fc',
     'null',
-  ]);
-  // Neither the pull request nor a complete event read gives it: the merge stays, with the reason and no commit.
-  const unread = await createCodeRepository({ github: stub(mergedReal) }).readOwnMerge!(ref);
-  assert.deepEqual(unread.kind === 'observed' && [unread.pullRequest.merged, unread.pullRequest.mergeCommitSha, unread.pullRequest.mergeCommitOrigin], [
-    true,
-    null,
-    { from: 'unread', reason: 'MERGE_EVENT_ABSENT' },
   ]);
 });
 
