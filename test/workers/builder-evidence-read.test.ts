@@ -5,8 +5,7 @@ import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from './pi-session.fixture.js';
-import { piProfileId } from '../../src/contracts/index.js';
-import { visualEvidenceDirectory } from '../../src/contracts/index.js';
+import { piProfileId, visualEvidenceDirectory } from '../../src/contracts/index.js';
 import { gif, jpeg, png, webp, withMetadata } from './fixtures/images.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -53,7 +52,11 @@ async function builder(
   options: { imageSourceMaxBytes?: number; input?: ('text' | 'image')[] } = {},
 ) {
   const guest = evidenceGuest(entries);
-  const f = await nativeOwner(context, guest.vm, { copyOutput: true, profileOrigin: 'factory-lambda-ssh-channel-v1', ...options });
+  const f = await nativeOwner(context, guest.vm, {
+    copyOutput: true,
+    profileOrigin: 'factory-lambda-ssh-channel-v1',
+    ...(options.imageSourceMaxBytes === undefined ? {} : { imageSourceMaxBytes: options.imageSourceMaxBytes }),
+  });
   t.after(() => f.close());
   await mkdir(join(f.root, 'profile', 'sessions'), { recursive: true, mode: 0o700 });
   const bodies: string[] = [];
