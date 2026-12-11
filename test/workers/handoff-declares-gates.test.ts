@@ -60,7 +60,7 @@ test('the handoff reports no gate reason of its own: no not-documented, not-run 
   assert.equal(anySource.terminate, true);
 });
 
-test('the declared gates travel with the capture exactly as the Builder gave them, and an invalid declaration still uses no round', async () => {
+test('an invalid declaration still uses no round, and the corrected one is accepted', async () => {
   const gate = builderHandoff({ first: 1, max: 4 });
   const invalid = await call(gate, { gates: [{ ...declaration(), status: 'failed' }] });
   assert.match(text(invalid), /^HANDOFF_DECLARATIONS_INVALID: no handoff happened/);
