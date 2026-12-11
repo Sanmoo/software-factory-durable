@@ -201,6 +201,7 @@ sessions('pi', {
 
 sessions('claude-code', {
   build: async t => (await buildInProcess(t, [{ text: 'Done.' }])).result,
-  review: async t => (await reviewInProcess(t, [{ text: '' }], { review })).result,
+  // The model answers no verdict, to the first turn and to each resubmission request, as the Pi's offline provider does.
+  review: async t => (await reviewInProcess(t, [{ text: '' }, { text: '' }, { text: '' }], { review })).result,
   triage: async t => (await triageInProcess(t, [{ text: 'No verdict.' }])).completion,
 });
