@@ -432,6 +432,9 @@ Given('um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçame
 Given('um repositório com tempo limite de {int} minutos por Execução', function (this: FactoryWorld, minutes: number) {
   this.configureRepository({ timeoutSeconds: minutes * 60 });
 });
+Given('um repositório sem tempo limite declarado', function (this: FactoryWorld) {
+  this.withoutRepositoryTimeout();
+});
 Given('um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket', function (this: FactoryWorld) {
   return replay(this, toCancelledByLabel);
 });
@@ -622,6 +625,9 @@ When('o operador cancela o Trabalho pela CLI', function (this: FactoryWorld) {
 });
 When('passam {int} minutos', function (this: FactoryWorld, minutes: number) {
   return this.timePasses(minutes);
+});
+When('passam {int} horas', function (this: FactoryWorld, hours: number) {
+  return this.timePasses(hours * 60);
 });
 When('o check {string} começa a rodar', function (this: FactoryWorld, check: string) {
   return this.checkReports(check, { status: 'in_progress', conclusion: null });

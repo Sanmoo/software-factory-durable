@@ -206,7 +206,7 @@ Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 | `retentionDays`                                                   | 30                                              |
 | `repositories[].label`                                            | `ready-for-agent`                               |
 | `repositories[].correctionLimit`, `recoveryLimit`                 | 3 / 3 (inteiros >= 0)                           |
-| `repositories[].timeoutSeconds`                                   | ausente; se presente, inteiro positivo          |
+| `repositories[].timeoutSeconds`                                   | 14400 (4 h); se presente, inteiro positivo      |
 | `repositories[].mcpProfiles`                                      | `[]` (nenhum Perfil MCP ativo para o Builder)   |
 | `repositories[].stackedPullRequests`                              | `false` (booleano; ver Stacked Work, #273)      |
 | `repositories[].repairUpdate`                                     | `rebase` (ou `merge`; método do Reparo)         |
@@ -952,9 +952,10 @@ reconcilia o que ficou.
 
 ### Execução longa
 
-Uma Execução que se arrasta não gera nada quando o repositório não configura o
-[Tempo limite](../GLOSSARY.md): `repositories[].timeoutSeconds` vem **ausente** por padrão (ver
-[`config.yaml`](#configyaml)), e sem ele não há corte implícito. Configure-o de propósito em cada repositório:
+O [Tempo limite](../GLOSSARY.md) vale **4 h (14400 s) por Execução** quando o repositório não declara outro valor:
+`repositories[].timeoutSeconds` é opcional, e sem ele a Execução roda sob esse padrão (ver
+[`config.yaml`](#configyaml)). Uma Execução que se arrasta deixa de ocupar um Slot em silêncio, e o valor efetivo
+aparece na configuração da Execução (`factory show`). Um repositório pode declarar outro valor de propósito:
 
 ```yaml
 repositories:
