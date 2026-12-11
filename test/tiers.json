@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "files": {
+    "test/entrypoints/alert-cli.test.ts": {
+      "slow": true,
+      "reason": "Starts the built CLI once per case (six processes) against a local HTTP server and a journalctl stand-in, and one case waits the command's 3 s POST timeout before asserting the delivery failure: 4.4 s in the ci lane (2026-12-11). Left out of fast so the TDD cycle keeps the seconds; validation by change still runs it."
+    },
     "test/entrypoints/dashboard-web.test.ts": {
       "slow": true,
       "reason": "Starts the real factory web seven times (four refusals, two release guards, one SIGTERM) over real HTTP; the refresh period runs on a clock the test advances (dashboard-refresh-clock), never waited. 6.4 s alone at load ~2 (2026-12-02)."

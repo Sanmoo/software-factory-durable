@@ -1,7 +1,8 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { configurationDocument, declaredWebhookFile } from './configuration-schema.js';
+import { declaredWebhookFile } from './configuration-schema.js';
+import { tolerantDocument } from './configuration-document.js';
 
 // `factory alert <unit>`, run by the alert unit `setup --service` writes when the controller's unit enters `failed`: it reads the reason
 // from that unit's own journal and posts it to the webhook the installation declares. Nothing it meets is a failure of its own, because
@@ -24,22 +25,6 @@ function reasonLine(code: string, unit: string, message: string): number {
   return 0;
 }
 
-/**
- * A YAML file of the installation root as a document, or undefined when it is missing, not a regular file or not plain YAML. It is the
- * same tolerance as the installation's own reader, kept here beside the schema: this command runs while the controller is down, and
- * loading the Sandbox and the definition validator to read one field of config.yaml is what it must not do.
- */
-async function tolerantDocument(path: string): Promise<unknown> {
-  try {
-    const info = await lstat(path);
-    if (!info.isFile() || info.isSymbolicLink()) return undefined;
-    return configurationDocument(await readFile(path, 'utf8'));
-  } catch {
-    // A parser message can quote the offending scalar: nothing of the document is shown.
-    return undefined;
-  }
-}
-
 /** Whether the credential file holds an http(s) URL and nothing else: a blank would make it a header or a second line. */
 function isWebhookUrl(value: string): boolean {
   if (value.length > 2048 || /[\s\x00-\x1f]/.test(value)) return false;
@@ -56,7 +41,7 @@ function isWebhookUrl(value: string): boolean {
  * document may itself be why the controller is down, and the URL from the credential file it names.
  */
 async function webhookOf(root: string): Promise<Webhook> {
-  const declared = declaredWebhookFile(await tolerantDocument(join(root, 'config.yaml')));
+  const declared = declaredWebhookFile((await tolerantDocument(join(root, 'config.yaml')))?.document);
   if (declared === undefined) return { state: 'missing' };
   const value = await readFile(join(root, declared), 'utf8').catch(() => undefined);
   const url = value?.trim();

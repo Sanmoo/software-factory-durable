@@ -1,4 +1,3 @@
-import { lstat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   createInvestigationHostProbe,
@@ -13,7 +12,8 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import { configurationDocument, parseInstallationConfiguration } from './configuration-schema.js';
+import { parseInstallationConfiguration } from './configuration-schema.js';
+import { tolerantDocument } from './configuration-document.js';
 import { repositoryFactoryDefinition, validateFactoryDefinition, type FactoryDefinitionReport, type FactoryDefinitionTipReader } from './factory-definition.js';
 
 export {
@@ -100,24 +100,12 @@ function listedAdapters(input: unknown): { adapter: SandboxAdapter; configuratio
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** A YAML file of the installation root as a document, or undefined when it is missing, not a regular file or not plain YAML. */
-async function readDocument(path: string): Promise<{ document: unknown } | undefined> {
-  try {
-    const info = await lstat(path);
-    if (!info.isFile() || info.isSymbolicLink()) return undefined;
-    return { document: configurationDocument(await readFile(path, 'utf8')) };
-  } catch {
-    // Parser diagnostics can contain the offending scalar (including a secret).
-    return undefined;
-  }
-}
-
 /**
  * A factory.yaml validated against the installation under `root`: the Factory definition, or its errors, each naming `file`. By default the
  * installation's own; `factory definition validate` passes another file, as the Operator named it.
  */
 export async function readFactoryDefinition(root: string, file = 'factory.yaml') {
-  const read = await readDocument(resolve(root, file));
+  const read = await tolerantDocument(resolve(root, file));
   if (!read) return { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: file }] };
   const definition = await validateFactoryDefinition(root, read.document);
   return definition.valid ? definition : { valid: false as const, errors: definition.errors.map(error => ({ file, ...error })) };
@@ -173,7 +161,7 @@ export async function readConfiguration(
       ...(hostTool ? { hostTool } : {}),
       ...(daytonaService ? { daytonaService } : {}),
     });
-  const read = await readDocument(join(root, 'config.yaml'));
+  const read = await tolerantDocument(join(root, 'config.yaml'));
   if (!read) {
     // No adapter is named, so no adapter's checks run.
     return {
