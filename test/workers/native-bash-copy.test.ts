@@ -1,35 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { test, type TestContext } from 'node:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { builderBash, hostlessText, reviewerBash } from '../../src/workers/bash.js';
 import { probeContent } from '../../src/workers/builder-handoff.js';
 import type { BashObservation } from '../../src/workers/gates.js';
 import { createBashTool } from '#factory-pi';
-import { createSandbox, type ToolContext, type ToolProjection, type ReadResult } from '../../src/sandbox/index.js';
+import { createSandbox, type ToolProjection, type ReadResult } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import { context, privateTemporary, qualified } from './native-bash.fixture.js';
 
-const context: ToolContext = {
-  workId: 'copy-work',
-  executionId: 'copy-exec',
-  invocationId: 'copy-inv',
-  role: 'builder',
-  environmentRef: 'copy-env',
-  bootRef: 'copy-boot',
-  phaseId: 'copy-phase',
-};
-async function privateTemporary(t: TestContext) {
-  const root = await mkdtemp('/tmp/n145-');
-  const previous = process.env.TMPDIR;
-  process.env.TMPDIR = root;
-  t.after(async () => {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
-    await rm(root, { recursive: true, force: true });
-  });
-}
-const qualified = { copyOutput: true, profileOrigin: 'factory-lambda-ssh-channel-v1' as const };
 const path = `/artifacts/factory-output-${randomUUID()}.txt`;
 function metadata(text = JSON.stringify({ path, bytes: 400000, sha256: 'a'.repeat(64) })): ReadResult {
   const data = Buffer.from(text);

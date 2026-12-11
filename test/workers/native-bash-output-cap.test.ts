@@ -1,36 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { test, type TestContext } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { test } from 'node:test';
 import { bashOutputCapBytes, builderBash, reviewerBash } from '../../src/workers/bash.js';
-import { createSandbox, type ReadResult, type ToolContext, type ToolProjection } from '../../src/sandbox/index.js';
+import { createSandbox, type ReadResult, type ToolProjection } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
+import { context, privateTemporary, qualified } from './native-bash.fixture.js';
 
 /**
  * What one command may pass to the model (bashOutputCapBytes) through the real owner: the output past the cap is cut in the result while
  * the guest copy and the Records keep the whole output. Both cases push more than the cap through the real transport, so they belong to the
  * integral validation (test/tiers.json); validation by change proves the cut itself with a plain projection (bash-output-cap.test.ts).
  */
-const context: ToolContext = {
-  workId: 'copy-work',
-  executionId: 'copy-exec',
-  invocationId: 'copy-inv',
-  role: 'builder',
-  environmentRef: 'copy-env',
-  bootRef: 'copy-boot',
-  phaseId: 'copy-phase',
-};
-const qualified = { copyOutput: true, profileOrigin: 'factory-lambda-ssh-channel-v1' as const };
-async function privateTemporary(t: TestContext) {
-  const root = await mkdtemp('/tmp/n145-');
-  const previous = process.env.TMPDIR;
-  process.env.TMPDIR = root;
-  t.after(async () => {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
-    await rm(root, { recursive: true, force: true });
-  });
-}
 
 test('output past the cap ends the command normally, says so to the model, and the guest copy keeps the WHOLE Records output', async t => {
   await privateTemporary(t);
