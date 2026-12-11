@@ -31,7 +31,7 @@ Setup retorna `SETUP_PREPARED` quando preparou/preservou recursos próprios e in
 A configuração fica em dois arquivos na raiz da instalação, lidos na partida:
 
 - `config.yaml`, a **Installation configuration** (`schemaVersion: 5`): o que depende do host, das contas e do custo:
-  `githubApp`, `sandboxes`, `dashboard`, `pollingSeconds`, `retentionDays` e, opcional, `definition`
+  `githubApp`, `sandboxes`, `dashboard`, `alerts`, `pollingSeconds`, `retentionDays` e, opcional, `definition`
   (ver [Factory definition num repositório](#factory-definition-num-repositório)).
 - `factory.yaml`, a **Factory definition** (`schemaVersion: 1`): o comportamento da fábrica: `models`, `repositories`,
   `dependencyRepositories`, `ticketSources`, `mcpServers`, `mcpProfiles` e `triager`.
@@ -46,6 +46,31 @@ Para aplicar uma mudança em qualquer dos dois, o Operator reinicia a fábrica. 
 - A Factory definition cita arquivos de credencial (`credentialFile` dos models, `tokenFile` das fontes Jira e dos MCP
   servers) só pelo caminho `credentials/...`; o arquivo fica na instalação. Um arquivo citado que não existe torna a
   definição inválida, com `CREDENTIAL_FILE_MISSING` no caminho que o cita.
+
+### Webhook de alerta
+
+A seção opcional `alerts` declara para onde vai o motivo de o controlador ter ficado `failed`:
+
+```yaml
+alerts:
+  webhookFile: credentials/webhook
+```
+
+`webhookFile` é o caminho de um arquivo sob `credentials/`, como toda credencial citada na configuração: outro valor
+— `data/webhook`, `credentials/../webhook`, ou a própria URL — é recusado pela validação do `config.yaml`
+(`CONFIGURATION_INVALID` em `alerts.webhookFile`). O arquivo guarda a URL e nada mais, com o modo `0600`, como as outras
+credenciais da instalação:
+
+```sh
+printf '%s\n' 'https://hooks.example.com/services/<canal>/<segredo>' > <raiz>/credentials/webhook
+chmod 600 <raiz>/credentials/webhook
+```
+
+A URL é um segredo: ela mora só nesse arquivo, nunca no `config.yaml`, e o `factory alert` não a escreve em stdout, em
+stderr nem no journal. Um incoming webhook do Slack serve como está — o corpo do POST traz `text`, `unit`, `code` e
+`message`, e o `text` é a linha que o canal mostra. Sem a seção, nada é enviado: o motivo da falha do controlador fica
+só no journal, e o comando do alerta escreve no stderr dele, em uma linha JSON, por que não alertou. A
+[seção de alertas](#avisos-e-alertas-quem-fica-sabendo-do-quê) descreve o resto.
 
 ### Validar um `factory.yaml` antes de aplicá-lo
 
@@ -686,7 +711,8 @@ tar -xpkf software-factory-<id>.tar -C <raiz>
 <raiz>/factory setup --service --json  # opcional e explícito: grava a unit de usuário, NÃO inicia/habilita
 # A unit grava Environment=PATH= com o diretório do Node que rodou o setup; trocar o Node de lugar pede o setup de novo.
 # A unit do controlador reinicia depois de uma queda, não numa recusa de partida, e o systemd a vigia: o WatchdogSec
-# sai do pollingSeconds do config.yaml (três intervalos, mínimo de 5 min).
+# sai do pollingSeconds do config.yaml (três intervalos, mínimo de 5 min). O OnFailure= dela liga a unit de alerta, que
+# roda `factory alert <unit>` e publica o motivo no webhook de alerts.webhookFile.
 # A unit vai para ~/.config/systemd/user da conta (home do passwd; HOME/XDG_CONFIG_HOME são ignorados),
 # ou para um diretório absoluto canônico explícito: setup --service --service-directory <dir>
 <raiz>/factory doctor --json
@@ -863,12 +889,17 @@ recusa a partida, não imprime o aviso e o `doctor` não reporta. Ligar `auth` n
 5. Com a unidade de pé, mesmo sem nenhuma aba aberta, fazer `upgrade` para outra release: em até 10 s o Painel registra
    `RELEASE_REPLACED`, e
    `journalctl --user -u software-factory-web-<hash>.service` mostra o reinício pela release nova.
+6. Com o webhook declarado e as unidades registradas, derrubar o controlador até as quedas esgotarem
+   (`StartLimitBurst=5`): a unidade fica `failed` e o canal do webhook mostra a linha com a unidade, o `code` e a `message`
+   da última linha JSON do journal. Sem webhook declarado, o mesmo caso deixa a linha JSON do motivo no journal da
+   unidade de alerta (`journalctl --user -u software-factory-alert-<hash>.service`).
 
 ## Avisos e alertas: quem fica sabendo do quê
 
-A fábrica não tem canal de alertas próprio (Slack, e-mail, webhook). Ela fala com as pessoas pelo Ticket, e quem
-acompanha o tracker é notificado por ele: o time é o próprio Operador ou fala com ele. O alerta sobre a máquina, como um
-controlador parado, fica na ferramenta de observabilidade do Operador.
+A fábrica fala com as pessoas pelo Ticket, e quem acompanha o tracker é notificado por ele: o time é o próprio
+Operador ou fala com ele. O único canal próprio da fábrica é o webhook que a instalação declara em
+[`alerts.webhookFile`](#webhook-de-alerta), e ele existe para um caso só: o controlador parado, que não publica nada no
+Ticket porque quem publica nele é o próprio controlador.
 
 ### O que chega pelo Ticket
 
@@ -889,7 +920,8 @@ controlador parado, fica na ferramenta de observabilidade do Operador.
 
 O controlador parado ou recusando partir **não gera Aviso**: sem ele, nenhum Trabalho avança e ninguém publica nada no
 Ticket. O Painel mostra "Controlador indisponível" (ver [Estados do controlador](#estados-do-controlador)) só para quem
-abre a página. Por isso o alerta sobre o controlador mora fora da fábrica.
+abre a página. Por isso o alerta sobre o controlador sai por um canal fora do Ticket: o webhook que a instalação declara,
+chamado pelo systemd quando a unidade do controlador fica `failed`.
 
 A unidade do controlador que o `setup --service` grava (`software-factory-<hash>.service`) **reinicia sozinha** depois de
 uma queda: `Restart=on-failure` com `RestartSec=5`. Ela também é vigiada: `Type=notify` com `NotifyAccess=all`, o
@@ -906,8 +938,10 @@ lê o GitHub) não ser morta pelo prazo padrão de 90 s do systemd.
 **O que não reinicia.** Uma recusa de partida sai com 2 ou 3, e um segundo controlador sobre a mesma raiz sai com 73:
 `RestartPreventExitStatus=2 3 73` manda a unidade direto para **`failed`**, sem laço, e o motivo fica no journal uma vez
 só. Uma queda depois da partida sai com 1 e reinicia; com `StartLimitIntervalSec=600` e `StartLimitBurst=5`, cinco
-quedas em 10 min terminam em **`failed`** em vez de um laço. A do Painel (`software-factory-web-<hash>.service`) tem
-`Restart=on-failure` com `RestartSec=5` e `StartLimitIntervalSec=0`, sem laço limitado e sem watchdog.
+quedas em 10 min terminam em **`failed`** em vez de um laço. A de alerta (`software-factory-alert-<hash>.service`) é
+`Type=oneshot`, sem `Restart=` e sem watchdog: roda uma vez por falha e termina. A do Painel
+(`software-factory-web-<hash>.service`) tem `Restart=on-failure` com `RestartSec=5` e `StartLimitIntervalSec=0`, sem
+laço limitado e sem watchdog.
 
 Quando a unidade entra em **`failed`** — recusa de partida ou reinícios esgotados — o processo saiu com código diferente
 de 0:
@@ -926,39 +960,29 @@ journalctl --user -u software-factory-<hash>.service -n 20 -o cat
 # {"code":"CONFIGURATION_INVALID","errors":[...],"message":"Complete the explicit configuration before starting the controller; storage was not opened."}
 ```
 
-Três formas de alertar, da mais simples à mais completa:
+**O alerta.** Quando a unidade entra em **`failed`**, o `OnFailure=` dela inicia a unidade de alerta
+`software-factory-alert-<hash>.service`, que o `setup --service` grava ao lado e que roda
+`factory alert software-factory-<hash>.service`. O comando lê do `config.yaml` só `alerts.webhookFile`, de forma
+tolerante: o resto do documento pode estar inválido, inclusive ser a causa da recusa. Ele pega do journal da unidade a
+última linha JSON com `code` e faz um POST JSON com `text`, `unit`, `code` e `message` no webhook declarado, com timeout
+curto; o `text` é a linha que o canal mostra. A linha escolhida é a última com `code`, que é a que encerrou a unidade:
+nem toda linha com `code` é recusa (`RUNTIME_INVENTORY_UNKNOWN` avisa que um adapter não pôde ser listado), mas na unidade
+que ficou `failed` a última é a que diz o motivo. Sem webhook declarado, com o arquivo ilegível ou com um POST que não
+completa, o comando escreve no stderr dele uma linha JSON com o motivo e sai com 0: a unidade de alerta não falha, porque
+uma falha ali esconderia a falha que ela relata. A URL do webhook nunca aparece em stdout, em stderr nem no journal.
 
-1. **`OnFailure=` numa unidade drop-in.** O systemd inicia outra unidade quando a do controlador entra em `failed`. A
-   drop-in é do Operador: o `setup --service` não a grava nem a sobrescreve. Troque o comando do exemplo pelo seu
-   (e-mail, `curl` para um webhook, ntfy):
+O webhook é declarado no [`config.yaml`](#webhook-de-alerta), e a unidade de alerta nasce com o `setup --service`, que
+também liga o `OnFailure=` na unidade do controlador:
 
-   ```ini
-   # ~/.config/systemd/user/software-factory-<hash>.service.d/alerta.conf
-   [Unit]
-   OnFailure=alerta-unidade@%n.service
-   ```
+```sh
+<raiz>/factory setup --service --json   # grava as unidades; nada é iniciado nem habilitado
+systemctl --user daemon-reload
+systemctl --user start software-factory-<hash>.service
+```
 
-   ```ini
-   # ~/.config/systemd/user/alerta-unidade@.service
-   [Unit]
-   Description=Alerta: %i falhou
-
-   [Service]
-   Type=oneshot
-   ExecStart=/bin/sh -c 'journalctl --user -u "$1" -n 20 -o cat | /usr/local/bin/meu-alerta "$1 falhou"' _ %i
-   ```
-
-   Depois, `systemctl --user daemon-reload`. O alerta leva as últimas linhas do journal, inclusive a linha JSON da
-   recusa, que diz o motivo.
-
-2. **Estado `failed` numa ferramenta que lê o systemd.** Aponte a ferramenta para o gerenciador de usuário da conta da
-   instalação (a unidade é `--user`) e alerte quando `software-factory-<hash>.service` estiver `failed`. Na linha de
-   comando, `systemctl --user is-failed software-factory-<hash>.service` responde `failed` e sai com 0 nesse caso.
-
-3. **Busca pelo `code` no journal.** Uma ferramenta que lê o journal alerta pelas linhas JSON da unidade com `code`
-   (`CONTROLLER_START_FAILED`, `CONFIGURATION_INVALID`, `RELEASE_INVALID` e as demais recusas acima) e usa a `message`
-   no texto do alerta. Nem toda linha com `code` é recusa: `RUNTIME_INVENTORY_UNKNOWN` avisa que um adapter não pôde
-   ser listado, e o controlador segue de pé.
+Uma unidade existente nunca é sobrescrita (`SERVICE_UNIT_CONFLICT`); por isso a mudança do webhook não pede um `setup`
+novo: o arquivo de credencial é lido a cada alerta. O `factory alert <unidade>` também roda à mão, para conferir o
+caminho sem esperar uma falha.
 
 **O que não é falha.** `systemctl --user stop` manda `SIGTERM` (`KillSignal=SIGTERM`, `KillMode=mixed`) ao
 `factory run`, que repassa a parada ao controlador. A parada administrativa espera a cessação confirmada de tudo o que
