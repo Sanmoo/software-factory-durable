@@ -134,7 +134,7 @@ export function grantDecision(input: {
  * on never occupies a Slot for an unbounded time. The Execution records the value it runs under, so a later configuration change never
  * rewrites the evidence of one already admitted.
  */
-export function executionTimeoutSeconds(declared: number | null | undefined): number {
+export function executionTimeoutSeconds(declared: number | undefined): number {
   return declared ?? defaultExecutionTimeoutSeconds;
 }
 

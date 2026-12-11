@@ -109,7 +109,6 @@ test('AC3: a grant applies only through an open current Work with a positive bou
 
 test('the Tempo limite of an Execution is the value its repository declares, or the release default of 4 h when it declares none', () => {
   assert.equal(executionTimeoutSeconds(undefined), 14400, 'a repository that declares no timeoutSeconds');
-  assert.equal(executionTimeoutSeconds(null), 14400, 'an Execution admitted when no value was known');
   assert.equal(executionTimeoutSeconds(300), 300, 'a declared value still wins');
 });
 
