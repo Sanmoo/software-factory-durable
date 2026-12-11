@@ -557,7 +557,7 @@ test(
   'a final message whose JSON does not open is sent back on the SAME session: a valid resubmission is the attempt opinion, with 1 request',
   { timeout: remainingMs() },
   async t => {
-    // The a1 of the real run: the object lost its closing brace.
+    // A final message whose object lost its closing brace: the JSON never opens.
     const broken = verdict(clean('spec')).replace(/}\n```$/, '\n```');
     const bodies = provider(t, [{ text: broken }, { text: verdict(clean('spec')) }]);
     const { f, session } = await reviewerSession(t, 'spec');
@@ -576,26 +576,22 @@ test(
   },
 );
 
-test(
-  'unescaped quotes inside coverage.justification (a2/a3 of the real run) are refused and a resubmission fixes only the format',
-  { timeout: remainingMs() },
-  async t => {
-    for (const quote of ['skill section "Observações dos Revisores"', 'the publication "Reviewer notes" fact']) {
-      const broken = `\`\`\`json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"${quote}","examined":["/workspace/checkout/src/a.ts"]},"findings":[],"limitations":[]}\n\`\`\``;
-      const bodies = provider(t, [{ text: broken }, { text: verdict(clean('spec')) }]);
-      const { f, session } = await reviewerSession(t, 'spec');
-      const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
-      t.mock.restoreAll();
-      assert.equal(bodies.length, 2);
-      assert.ok('opinion' in result && result.opinion);
-      assert.deepEqual([result.opinion.conclusion, result.opinion.code], ['clean', null]);
-      assert.deepEqual(result.opinion.resubmissions, [{ code: 'parse', messageSha256: sha256(broken) }]);
-      const [, prompt] = lastTurn(bodies[1]!);
-      assert.match(prompt, /not an Opinion in the required format \(parse\)/);
-      assert.doesNotMatch(prompt, /Observações dos Revisores|Reviewer notes/, 'the request never repeats the refused text');
-    }
-  },
-);
+test('unescaped quotes inside coverage.justification are refused, and a resubmission fixes only the format', { timeout: remainingMs() }, async t => {
+  for (const quote of ['skill section "Observações dos Revisores"', 'the publication "Reviewer notes" fact']) {
+    const broken = `\`\`\`json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"${quote}","examined":["/workspace/checkout/src/a.ts"]},"findings":[],"limitations":[]}\n\`\`\``;
+    const bodies = provider(t, [{ text: broken }, { text: verdict(clean('spec')) }]);
+    const { f, session } = await reviewerSession(t, 'spec');
+    const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+    t.mock.restoreAll();
+    assert.equal(bodies.length, 2);
+    assert.ok('opinion' in result && result.opinion);
+    assert.deepEqual([result.opinion.conclusion, result.opinion.code], ['clean', null]);
+    assert.deepEqual(result.opinion.resubmissions, [{ code: 'parse', messageSha256: sha256(broken) }]);
+    const [, prompt] = lastTurn(bodies[1]!);
+    assert.match(prompt, /not an Opinion in the required format \(parse\)/);
+    assert.doesNotMatch(prompt, /Observações dos Revisores|Reviewer notes/, 'the request never repeats the refused text');
+  }
+});
 
 test(
   'a coverage.justification over its limit returns a request that names the field, the limit and the size received; the resubmission is the opinion',

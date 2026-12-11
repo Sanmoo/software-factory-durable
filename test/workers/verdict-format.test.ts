@@ -252,6 +252,10 @@ test('the resubmission request carries the error and asks only for the whole Opi
   assert.match(request, /do not redo the review/);
   assert.match(request, /ONLY the whole Opinion again/);
   assert.doesNotMatch(request, /```/, 'the request never repeats the whole refused block');
+  // The engine quotes a fragment of the input back in some of its messages (`Unexpected token 'c', ..."nclusion":clean}" is not valid JSON`).
+  const excerpt = checkVerdict('{"role":"spec","conclusion":clean}');
+  assert.ok(!excerpt.success);
+  assert.doesNotMatch(resubmissionRequest(excerpt.refusal), /nclusion|conclusion|"role"/, 'no fragment of the refused text reaches the request');
 });
 
 test('an Opinion records the resubmission requests of its attempt, and one without them stays exactly as today', () => {
