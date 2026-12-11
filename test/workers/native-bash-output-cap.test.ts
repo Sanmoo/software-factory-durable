@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { bashOutputCapBytes, builderBash, reviewerBash } from '../../src/workers/bash.js';
 import { createSandbox, type ReadResult, type ToolContext, type ToolProjection } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
