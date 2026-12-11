@@ -101,8 +101,10 @@ async function facts(version: string): Promise<ReleasePublicationFacts> {
 interface Built {
   output: string;
   archive: string;
-  sha256: string;
+  /** The path of the archive's `.sha256` file, attached to the release as it is. */
+  sha256File: string;
   report: string;
+  /** The digest the build report states for the archive. */
   archiveSha256: string;
 }
 
@@ -120,7 +122,7 @@ async function buildRelease(version: string): Promise<Built> {
   const archive = join(output, parsed.archive);
   if (!existsSync(archive) || !existsSync(`${archive}.sha256`))
     throw publicationFailure('RELEASE_PUBLISH_BUILD_FAILED', `the build of ${version} wrote no ${parsed.archive} with its .sha256`);
-  return { output, archive, sha256: `${archive}.sha256`, report, archiveSha256: parsed.archiveSha256 };
+  return { output, archive, sha256File: `${archive}.sha256`, report, archiveSha256: parsed.archiveSha256 };
 }
 
 /** The publication itself, in the order a release is published: build, annotated tag, that tag alone, then the draft pre-release. */
@@ -131,7 +133,7 @@ async function publish(version: string) {
   await required('RELEASE_PUBLISH_TAG_FAILED', `creating the annotated tag ${tag}`, 'git', annotate);
   const sendTag = ['push', 'origin', `refs/tags/${tag}`];
   await required('RELEASE_PUBLISH_TAG_SEND_FAILED', `sending the tag ${tag}`, 'git', sendTag);
-  const release = ['release', 'create', tag, '--draft', '--prerelease', '--title', tag, '--generate-notes', built.archive, built.sha256, built.report];
+  const release = ['release', 'create', tag, '--draft', '--prerelease', '--title', tag, '--generate-notes', built.archive, built.sha256File, built.report];
   await required('RELEASE_PUBLISH_RELEASE_FAILED', `creating the draft GitHub Release ${tag}`, 'gh', release);
   return {
     code: 'RELEASE_PUBLISHED',
