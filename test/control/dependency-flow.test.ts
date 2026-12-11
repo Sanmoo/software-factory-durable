@@ -1908,7 +1908,12 @@ const trunkHead = 'e'.repeat(40);
  * developer merges #7 at `mergeCommitSha` (how, as GitHub reports it) and the Factory sees #1 Delivered; then the Builder hands off.
  * `scripts`: what the Builder does afterwards. Cycles until #2 is published.
  */
-async function mergedDuringExecution(t: { after(fn: () => Promise<void>): void }, mergeCommitSha: string, scripts: Script[]) {
+async function mergedDuringExecution(
+  t: { after(fn: () => Promise<void>): void },
+  mergeCommitSha: string,
+  scripts: Script[],
+  options: { unread?: boolean } = {},
+) {
   const remote: Remote = {
     pulls: {},
     issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
@@ -1938,7 +1943,8 @@ async function mergedDuringExecution(t: { after(fn: () => Promise<void>): void }
   assert.ok(activated(), "#2's Execution started over #1's branch");
   mergePullRequest(remote, 7, 'merge');
   const merged = remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>;
-  merged.pullRequest = { ...merged.pullRequest, mergeCommitSha };
+  // With `unread`, GitHub confirms the merge without giving its commit: the delivery is recorded without it.
+  merged.pullRequest = { ...merged.pullRequest, mergeCommitSha: options.unread ? null : mergeCommitSha };
   Object.assign(remote.issues[0]!, { state: 'closed', stateReason: 'completed' });
   for (let round = 0; round < 10 && (await h.byNumber())[1]!.result !== 'delivered'; round++) await h.cycle();
   assert.equal((await h.byNumber())[1]!.result, 'delivered', '#1 Delivered while #2 runs');
@@ -2126,6 +2132,47 @@ test("the real sequence of a published stacked pull request against the Base's d
     ['factory/1-a->main'],
     'the Work left the stack onto the trunk',
   );
+});
+
+test("a Base merged during the Work's own boot, Delivered without its merge commit, is never published against its branch: the Work waits and the Repair onto the trunk follows the commit", async t => {
+  // The boot verifies the content and pushes its branch; the Base is merged meanwhile and GitHub gives no commit. Nothing is published
+  // over the Base's branch in that boot: the next steps of the script belong to the Repair onto the trunk after the commit arrives.
+  const flow = await mergedDuringExecution(
+    t,
+    '6'.repeat(40),
+    [
+      { kind: 'implement', head: trunkHead, patchId: reviewedPatch },
+      { kind: 'publish', publish: publishOver, end: 'success' },
+    ],
+    { unread: true },
+  );
+  const { h, remote } = flow;
+  const show = () => showOf(h, flow.work.work_id);
+  assert.deepEqual(
+    flow.activations.filter(item => /--base factory\/1-a/.test(item.prompt)),
+    [],
+    'no publication nor activation against the branch of the delivered Base',
+  );
+  assert.deepEqual(remote.pulls[2] ?? [], [], 'no pull request was created against it');
+  const waiting = await show();
+  assert.deepEqual([waiting.questions, waiting.impediments], [[], []], 'no Question, no block');
+  const phase = (await h.list()).works.find(item => item.ticket.number === 2)!.phase;
+  assert.equal(phase.code, 'BASE_MERGE_COMMIT_UNREAD', 'status shows the wait');
+  // The read that brings the merge commit completes the Base's delivery; the Repair onto the trunk publishes the Work there.
+  const pull = remote.pullRequests![7]!;
+  if (pull.kind === 'observed') pull.pullRequest = { ...pull.pullRequest, mergeCommitSha: '6'.repeat(40) };
+  for (let round = 0; round < 30 && (await show()).publication?.state !== 'published'; round++) await h.cycle();
+  const work = await show();
+  assert.deepEqual([work.publication?.state, work.publication?.base], ['published', 'main'], 'published over the trunk');
+  assert.deepEqual(
+    remote.pulls[2]!.map(item => [item.baseRef, item.headSha]),
+    [['main', trunkHead]],
+    'one pull request, against the trunk, at the rebased head',
+  );
+  assert.equal((await h.byNumber())[1]!.delivery?.merge?.mergeCommitSha, '6'.repeat(40), "the Base's delivery was completed");
+  assert.deepEqual([work.questions, work.impediments], [[], []], 'no Question, no block');
+  assert.deepEqual(remote.comments?.[2] ?? [], [], 'nothing said on the Ticket');
+  assert.equal(work.budget?.corrections.consumed, 0, 'nothing charged');
 });
 
 test("a publication activation that fails because the Base's merge deleted its branch meanwhile is not blocked: the Repair onto the trunk publishes there", async t => {

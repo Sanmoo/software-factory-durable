@@ -279,7 +279,7 @@ function deliveredPhase(work: Work): ChainView['phase'] {
 
 /** The wait of an open Work for the merge commit of a Delivered Base it publishes over, with the next step; null when it does not wait. */
 function baseMergeWait(work: Work): ChainView['phase'] | null {
-  const unread = work.result === 'open' ? (work.baseMergeUnread ?? null) : null;
+  const unread = work.result === 'open' ? (work.baseMergeCommitUnread ?? null) : null;
   return unread ? { code: unread.code, waitingFor: 'base-merge-commit:' + unread.base, nextStep: unread.nextStep } : null;
 }
 

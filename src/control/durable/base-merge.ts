@@ -6,6 +6,7 @@ import {
   baseMergeCommitUnreadStep,
   baseMergeQuery,
   baseMergeReasons,
+  sameBaseMergeCommitUnread,
   unreadBaseMerges,
   type BaseMergeFacts,
   type DeliveredBaseUnread,
@@ -58,11 +59,8 @@ export type BaseCompletion = {
 export async function completeBaseMerges(input: BaseCompletion): Promise<number> {
   const read = input.access.repository.readOwnMerge;
   if (!read) return 0;
-  const bases = unreadBaseMerges(input.works)
-    .slice(0, input.limit)
-    .map(work_id => input.works.find(item => item.work_id === work_id));
   let completed = 0;
-  for (const base of bases) if (await completeBase(input, read, base)) completed++;
+  for (const base of unreadBaseMerges(input.works).slice(0, input.limit)) if (await completeBase(input, read, base)) completed++;
   return completed;
 }
 
@@ -93,13 +91,9 @@ async function readMergeCommit(
 }
 
 /** One read of the Delivered Base's own pull request, recording the merge commit it brings: whether it completed the delivery. */
-async function completeBase(
-  input: BaseCompletion,
-  read: NonNullable<AccessDependencies['repository']['readOwnMerge']>,
-  base: WorkRecord | undefined,
-): Promise<boolean> {
-  const scope = base ? input.access.repositories.find(item => item.repository.toLowerCase() === base.repository.repository.toLowerCase()) : undefined;
-  if (!base || !scope) return false;
+async function completeBase(input: BaseCompletion, read: NonNullable<AccessDependencies['repository']['readOwnMerge']>, base: WorkRecord): Promise<boolean> {
+  const scope = input.access.repositories.find(item => item.repository.toLowerCase() === base.repository.repository.toLowerCase());
+  if (!scope) return false;
   const found = await readMergeCommit(input, read, base, scope);
   if (!found) return false;
   const recorded = await recordMergeCommitCompleted(input.session, base.work_id, found);
@@ -119,21 +113,21 @@ export async function recordBaseMergeWait(
   // A wait is only recorded on an open Work of its Ticket's current cycle; lifting one is safe on any Work that still exists (an ended
   // Work with a wait left behind would otherwise say it waits for something no rule of it waits for).
   return guardedChange(session, work_id, unread ? openCurrentWork : workExists, (work): 'waiting' | 'lifted' | 'unchanged' => {
-    const current = work.baseMergeUnread ?? null;
+    const current = work.baseMergeCommitUnread ?? null;
     if (!unread) {
       if (!current) return 'unchanged';
-      work.baseMergeUnread = null;
+      work.baseMergeCommitUnread = null;
       return 'lifted';
     }
-    const same = current?.base === unread.work_id && current.branch === unread.branch;
-    const nextStep = baseMergeCommitUnreadStep(unread.work_id, unread.branch);
-    if (same && current?.nextStep === nextStep) return 'unchanged';
-    work.baseMergeUnread = {
+    if (sameBaseMergeCommitUnread(unread, current)) return 'unchanged';
+    // The same Base and branch keep the instant the wait began; a next step that changed is rewritten.
+    const continues = current !== null && current.base === unread.work_id && current.branch === unread.branch;
+    work.baseMergeCommitUnread = {
       code: 'BASE_MERGE_COMMIT_UNREAD',
       base: unread.work_id,
       branch: unread.branch,
-      since: same ? current!.since : new Date().toISOString(),
-      nextStep,
+      since: continues ? current.since : new Date().toISOString(),
+      nextStep: baseMergeCommitUnreadStep(unread.work_id, unread.branch),
     };
     return 'waiting';
   });

@@ -193,10 +193,10 @@ export const baseMergeCommitUnreadStep = (base: string, branch: string) =>
 
 /**
  * The Bases Delivered without a known merge commit that an open Stacked Work depends on — its `stack.base`, or the Base whose branch its
- * publication targets ({@link baseMergeCommitUnread}): the only deliveries a read completes. One no open Stacked Work depends on is never
- * read again.
+ * publication targets ({@link baseMergeCommitUnread}): the only deliveries a read completes, as the records themselves. One no open Stacked
+ * Work depends on is never read again.
  */
-export function unreadBaseMerges(works: readonly OpenDependent[]): string[] {
+export function unreadBaseMerges<T extends OpenDependent>(works: readonly T[]): T[] {
   const depended = new Set<string>();
   for (const work of works) {
     if (work.result !== 'open') continue;
@@ -204,9 +204,17 @@ export function unreadBaseMerges(works: readonly OpenDependent[]): string[] {
     const overBase = baseMergeCommitUnread(work, works);
     if (overBase) depended.add(overBase.work_id);
   }
-  return works
-    .filter(work => depended.has(work.work_id) && work.result === 'delivered' && work.delivery?.merge && !work.delivery.merge.mergeCommitSha)
-    .map(work => work.work_id);
+  return works.filter(work => depended.has(work.work_id) && work.result === 'delivered' && work.delivery?.merge && !work.delivery.merge.mergeCommitSha);
+}
+
+/**
+ * Whether the wait a pass observed ({@link baseMergeCommitUnread}) is the one the Work already records, next step included: nothing is written.
+ * No wait on both sides is the same wait too.
+ */
+export function sameBaseMergeCommitUnread(observed: DeliveredBaseUnread | null, recorded: { base: string; branch: string; nextStep: string } | null): boolean {
+  if (!observed) return !recorded;
+  const step = baseMergeCommitUnreadStep(observed.work_id, observed.branch);
+  return recorded?.base === observed.work_id && recorded.branch === observed.branch && recorded.nextStep === step;
 }
 
 /**

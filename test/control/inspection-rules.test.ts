@@ -1104,7 +1104,7 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
     // A Delivered Base whose merge commit was not read yet: the Work waits with that code, before its queue or its publication.
     [
       {
-        baseMergeUnread: { code: 'BASE_MERGE_COMMIT_UNREAD', base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: 'unread-step' },
+        baseMergeCommitUnread: { code: 'BASE_MERGE_COMMIT_UNREAD', base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: 'unread-step' },
         queue: { category: 'normal', sequence: 1, pending: true },
       },
       [],
@@ -1113,7 +1113,7 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
     [
       {
         result: 'cancelled',
-        baseMergeUnread: { code: 'BASE_MERGE_COMMIT_UNREAD', base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: 'unread-step' },
+        baseMergeCommitUnread: { code: 'BASE_MERGE_COMMIT_UNREAD', base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: 'unread-step' },
       },
       [],
       { code: 'idle', waitingFor: null, nextStep: null },

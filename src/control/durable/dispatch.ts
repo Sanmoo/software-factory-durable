@@ -47,7 +47,7 @@ import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-conti
 import type { Session } from './store.js';
 import { feedbackPublicationDue, fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
-import { baseMergeCommitUnread, deliveredBaseRefs, type DeliveredBaseUnread } from '../rules/base-merge.js';
+import { baseMergeCommitUnread, deliveredBaseRefs, sameBaseMergeCommitUnread } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
@@ -102,10 +102,6 @@ function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'
   if (issue.completeness === 'incomplete') return { kind: 'incomplete', code: issue.code };
   return { kind: 'observed', repositoryId: read.repositoryId, candidates: issue.candidates, ...observedRemoteFacts(read, branch) };
 }
-
-/** Whether the wait a pass observed is the one the Work already records (nothing to write): none of both counts as the same. */
-const sameBaseMergeWait = (observed: DeliveredBaseUnread | null, recorded: { base: string; branch: string } | null) =>
-  observed ? recorded?.base === observed.work_id && recorded.branch === observed.branch : !recorded;
 
 /** The base whose protection a discovery reads: none where the Operator turned the requirement off (no call, no denied read on each pass). */
 const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiredBaseProtection(configured) ? { base } : {});
@@ -260,7 +256,7 @@ export function createDispatcher(deps: {
    */
   async function settleBaseMergeWait(work: WorkRecord, listing: readonly WorkRecord[]) {
     const unread = work.result === 'open' ? baseMergeCommitUnread(work, listing) : null;
-    if (sameBaseMergeWait(unread, work.baseMergeUnread ?? null)) return;
+    if (sameBaseMergeCommitUnread(unread, work.baseMergeCommitUnread ?? null)) return;
     const recorded = await recordBaseMergeWait(session, work.work_id, unread);
     if (recorded === 'waiting' || recorded === 'lifted') observe(work.work_id, `base-merge-unread-${recorded}`, unread ? [unread.branch] : []);
   }

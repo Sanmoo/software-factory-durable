@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   baseMergeCandidate,
   baseMergeCommitUnread,
+  baseMergeCommitUnreadStep,
   baseMergeQuery,
   baseMergeReasons,
   baseMergedReason,
@@ -10,6 +11,7 @@ import {
   deliveredBaseOf,
   deliveredBaseUnreadOf,
   leftStack,
+  sameBaseMergeCommitUnread,
   trunkMove,
   unreadBaseMerges,
   type BaseMergeFacts,
@@ -315,17 +317,24 @@ test('only the Bases Delivered without a commit that an open Stacked Work depend
     publication: null,
     stack: over ? { base: over } : null,
   });
+  const ids = (works: Parameters<typeof unreadBaseMerges>[0]) => unreadBaseMerges(works).map(work => work.work_id);
   assert.deepEqual(
-    unreadBaseMerges([
-      base('w-base', null),
-      base('w-known', mergeCommit),
-      base('w-old', null),
-      stacked('w-1', 'open', 'w-base'),
-      stacked('w-2', 'delivered', 'w-old'),
-    ]),
+    ids([base('w-base', null), base('w-known', mergeCommit), base('w-old', null), stacked('w-1', 'open', 'w-base'), stacked('w-2', 'delivered', 'w-old')]),
     ['w-base'],
     'the old delivery no open Stacked Work depends on is never re-read',
   );
-  assert.deepEqual(unreadBaseMerges([base('w-base', null), stacked('w-1', 'cancelled', 'w-base')]), [], 'a cancelled dependent reads nothing');
-  assert.deepEqual(unreadBaseMerges([base('w-base', null), stacked('w-1', 'open', null)]), [], 'a Work off the stack depends on no Base');
+  assert.deepEqual(ids([base('w-base', null), stacked('w-1', 'cancelled', 'w-base')]), [], 'a cancelled dependent reads nothing');
+  assert.deepEqual(ids([base('w-base', null), stacked('w-1', 'open', null)]), [], 'a Work off the stack depends on no Base');
+});
+
+test('the wait a pass observed is written only when it differs from the one the Work records, next step included', () => {
+  const seen = { work_id: 'w-base', branch: 'factory/1-a' };
+  const step = baseMergeCommitUnreadStep(seen.work_id, seen.branch);
+  const recorded = { base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: step };
+  assert.equal(sameBaseMergeCommitUnread(seen, recorded), true, 'the same wait: nothing to write');
+  assert.equal(sameBaseMergeCommitUnread(null, null), true, 'no wait on both sides');
+  assert.equal(sameBaseMergeCommitUnread(seen, null), false, 'a wait to record');
+  assert.equal(sameBaseMergeCommitUnread(null, recorded), false, 'a wait to lift');
+  assert.equal(sameBaseMergeCommitUnread(seen, { ...recorded, nextStep: 'older wording' }), false, 'a next step that changed is rewritten');
+  assert.equal(sameBaseMergeCommitUnread(seen, { ...recorded, branch: 'factory/2-b' }), false, 'another branch of the Base');
 });
