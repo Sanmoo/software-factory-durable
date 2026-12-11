@@ -5,6 +5,7 @@ import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons, unfetchableCommits } from './publication.js';
 import { ticketWithdrawnRequest } from './cycles.js';
+import { cessationUnconfirmedAct } from './recovery.js';
 
 // Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
 // for the operator, the identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
@@ -277,9 +278,7 @@ function cessationUnconfirmed(_work: NoticeFacts, impediment: Impediment): Told 
       `The host did not confirm that the processes of this Work's Execution ceased${evidence ? ` (${quoted(evidence)})` : ''}; its Slot is kept and ` +
         'no substitute starts.',
     ],
-    act:
-      `Inspect the environment (${quoted('factory show')}) and stop what still runs on the host; then restart the controller (${quoted('factory run')}, ` +
-      'or its service): its boot observes the cessation again and releases the Slot.',
+    act: cessationUnconfirmedAct,
   };
 }
 
