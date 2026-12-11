@@ -5,12 +5,16 @@ import type { ToolDefinition } from '#factory-pi';
 import {
   effectDescriptionLimit,
   reviewVerdictLimits as limits,
+  reviewerResubmissionsPerAttempt,
+  verdictRefusalCodes,
   type InterruptionCause,
   type ReviewerRole,
   type ReviewLimitation,
   type ReviewerNote,
   type ReviewOpinion,
+  type ReviewResubmission,
   type VerdictFieldOverLimit,
+  type VerdictRefusalCode,
 } from '../contracts/index.js';
 import type { createRecords } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
@@ -78,33 +82,100 @@ const verdictSchema = z.strictObject({
     .optional(),
 });
 const overLimitMax = 8;
-/** The verdict fields the schema refused for passing their limit, as `findings[0].summary`, with the size received; never their content. */
-function overLimit(issues: readonly z.core.$ZodIssue[]): { overLimit?: VerdictFieldOverLimit[] } {
-  const fields = issues.flatMap(issue => {
+/** The path of a schema issue as the limits name it (`findings[0].summary`). */
+const issuePath = (issue: z.core.$ZodIssue) =>
+  issue.path.map((key, at) => (typeof key === 'number' ? `[${key}]` : at ? `.${String(key)}` : String(key))).join('');
+/** The verdict fields the schema refused for passing their limit, with the size received; never their content. */
+function overLimitOf(issues: readonly z.core.$ZodIssue[]): VerdictFieldOverLimit[] {
+  return issues.flatMap(issue => {
     if (issue.code !== 'too_big' || typeof issue.maximum !== 'number') return [];
     const size = typeof issue.input === 'string' || Array.isArray(issue.input) ? issue.input.length : null;
     if (size === null) return [];
-    const path = issue.path.map((key, at) => (typeof key === 'number' ? `[${key}]` : at ? `.${String(key)}` : String(key))).join('');
-    return [{ path, limit: issue.maximum, size, unit: typeof issue.input === 'string' ? ('characters' as const) : ('items' as const) }];
+    return [{ path: issuePath(issue), limit: issue.maximum, size, unit: typeof issue.input === 'string' ? ('characters' as const) : ('items' as const) }];
   });
+}
+/** The refused fields of an opinion, as the record keeps them: the first few, never their content. */
+function overLimit(issues: readonly z.core.$ZodIssue[]): { overLimit?: VerdictFieldOverLimit[] } {
+  const fields = overLimitOf(issues);
   return fields.length ? { overLimit: fields.slice(0, overLimitMax) } : {};
 }
-/** The verdict of the WHOLE final message: a bare JSON object, or exactly one fenced block holding it; never extracted from prose. */
-function parseVerdict(
-  finalText: string | null,
-): { success: true; data: z.infer<typeof verdictSchema> } | { success: false; issues: readonly z.core.$ZodIssue[] } {
+/** Why a final message was not an Opinion, in words the reviewer can act on: the error and nothing of the refused text. */
+export type VerdictRefusal = { code: VerdictRefusalCode; description: string };
+/** The Host's check of a final message: the verdict it holds, or the refusal a resubmission request carries back to the session. */
+export type VerdictCheck =
+  { success: true; verdict: z.infer<typeof verdictSchema> } | { success: false; refusal: VerdictRefusal; issues: readonly z.core.$ZodIssue[] };
+/** The fixed description of a message that is not one JSON object at all. */
+const notJson = 'the message is not one JSON object (the bare object, or exactly one fenced block holding it, with nothing else around it)';
+/** The parse error of the candidate JSON with its position; the engine sometimes quotes a fragment of the input back, which is dropped. */
+function parseRefusal(error: unknown, candidate: string): string {
+  const raw = error instanceof Error ? error.message : 'the JSON does not open';
+  const reason = raw
+    .replace(/,\s*"[\s\S]*$/, '')
+    .replace(/ is not valid JSON$/, '')
+    .trim();
+  const position = /at position (\d+)/.exec(reason)?.[1];
+  const why = reason.replace(/ in JSON at position \d+( \(line \d+ column \d+\))?$/, '').trim();
+  if (position) return `the JSON does not open: ${why} at position ${position}`;
+  if (/unexpected end of json input/i.test(why)) return `the JSON does not open: it ends too early, at position ${candidate.length}`;
+  return `the JSON does not open: ${why}`;
+}
+/** The schema rules the JSON broke, each with its path. */
+function schemaRefusal(issues: readonly z.core.$ZodIssue[]): string {
+  const listed = issues.slice(0, overLimitMax).map(issue => `${issuePath(issue) || '(the object)'}: ${issue.code}`);
+  const more = issues.length > overLimitMax ? `, and ${issues.length - overLimitMax} more` : '';
+  return `the JSON does not match the schema: ${listed.join('; ')}${more}`;
+}
+/** The fields over their limit, with the size received and the limit, in the unit of each. */
+const limitRefusal = (fields: readonly VerdictFieldOverLimit[]) =>
+  `fields over their limit: ${fields
+    .slice(0, overLimitMax)
+    .map(field => `${field.path}: ${field.size} ${field.unit} (limit ${field.limit} ${field.unit})`)
+    .join('; ')}`;
+
+/** The JSON object the message holds: the bare object, or the content of its single fenced block; null when it holds none. */
+function verdictCandidate(finalText: string | null): string | null {
   const message = (finalText ?? '').trim();
   const fenced = /^```(?:json)?[ \t]*\n([\s\S]*?)\n[ \t]*```$/.exec(message);
   const candidate = message.startsWith('{') ? message : fenced && !fenced[1]!.includes('```') ? fenced[1]!.trim() : null;
-  if (candidate === null || !candidate.startsWith('{')) return { success: false, issues: [] };
+  return candidate !== null && candidate.startsWith('{') ? candidate : null;
+}
+/** The refusal of a JSON object the schema does not accept: the fields over their limit first, then every other rule it broke. */
+function schemaCheck(issues: readonly z.core.$ZodIssue[]): { refusal: VerdictRefusal; issues: readonly z.core.$ZodIssue[] } {
+  const over = overLimitOf(issues);
+  const overPaths = new Set(over.map(field => field.path));
+  const rest = issues.filter(issue => !(issue.code === 'too_big' && overPaths.has(issuePath(issue))));
+  const description = [over.length ? limitRefusal(over) : '', rest.length ? schemaRefusal(rest) : ''].filter(Boolean).join('; ');
+  return { refusal: { code: over.length ? 'limit' : 'schema', description }, issues };
+}
+
+/**
+ * The check of the WHOLE final message: a bare JSON object, or exactly one fenced block holding it, that the opinion schema accepts; never
+ * extracted from prose. A refusal names the error class and describes it, so the session can ask for the whole Opinion again.
+ */
+export function checkVerdict(finalText: string | null): VerdictCheck {
+  const candidate = verdictCandidate(finalText);
+  if (candidate === null) return { success: false, refusal: { code: 'format', description: notJson }, issues: [] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(candidate);
-  } catch {
-    return { success: false, issues: [] };
+  } catch (error) {
+    return { success: false, refusal: { code: 'parse', description: parseRefusal(error, candidate) }, issues: [] };
   }
   const checked = verdictSchema.safeParse(parsed, { reportInput: true });
-  return checked.success ? checked : { success: false, issues: checked.error.issues };
+  return checked.success ? { success: true, verdict: checked.data } : { success: false, ...schemaCheck(checked.error.issues) };
+}
+
+/**
+ * The fixed resubmission request of a refused final message: the error it names, and only the whole Opinion again in the format the reviewer
+ * already has. It never repeats the refused text and never asks for the review to be redone.
+ */
+export function resubmissionRequest(refusal: VerdictRefusal): string {
+  return (
+    `Your final message was not an Opinion in the required format (${refusal.code}): ${refusal.description}. ` +
+    'Send ONLY the whole Opinion again, as the JSON object of the format you were given: do not redo the review, do not read the inputs ' +
+    'again, and do not repeat, quote or repair the refused message. Your tools stay available if one detail is needed, and the review you ' +
+    'already did is what the new Opinion states.'
+  );
 }
 /** Bounded so the complete opinion fits one protected record and one protocol frame. */
 export const opinionMaxBytes = 20 * 1024;
@@ -281,6 +352,9 @@ const refusal = ({ closedBy, providerRefusal }: { closedBy?: string | undefined;
     ? { providerRefusal: { status: providerRefusal.status, message: providerRefusal.message } }
     : {};
 
+/** The resubmission requests as the record keeps them (absent: the attempt's final messages were all Opinions). */
+const recordedResubmissions = (resubmissions: readonly ReviewResubmission[] | undefined) =>
+  resubmissions?.length ? { resubmissions: [...resubmissions] } : {};
 export function composeOpinion(input: {
   role: ReviewerRole;
   invocationId: string;
@@ -298,6 +372,8 @@ export function composeOpinion(input: {
   quotaResetsAt?: string | undefined;
   /** The refusal of the model's provider that closed it, with its own message. */
   providerRefusal?: InterruptionCause | undefined;
+  /** The resubmission requests this attempt made, oldest first (empty or absent: all its final messages were Opinions). */
+  resubmissions?: readonly ReviewResubmission[] | undefined;
 }): Omit<ReviewOpinion, 'reference' | 'recordedAt'> {
   const base = {
     version: 1 as const,
@@ -310,6 +386,7 @@ export function composeOpinion(input: {
     profile: input.profile,
     input: { handoffIndexSha256: input.review.handoffIndexSha256, required: [...input.review.required], missing: [...input.review.missing] },
     finalMessageSha256: input.finalText === null ? null : createHash('sha256').update(input.finalText).digest('hex'),
+    ...recordedResubmissions(input.resubmissions),
   };
   const hostChecks = { ...input.host, downgraded: [] as string[] };
   const failed = (conclusion: 'failure' | 'cancelled', code: string) => ({
@@ -325,16 +402,16 @@ export function composeOpinion(input: {
     const [conclusion, code] = closedOpinion(input.closedBy);
     return { ...failed(conclusion, code), ...quotaReset(input), ...refusal(input) };
   }
-  const verdict = parseVerdict(input.finalText);
-  if (!verdict.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(verdict.issues) };
-  if (verdict.data.role !== input.role) return failed('failure', 'REVIEW_VERDICT_ROLE_MISMATCH');
+  const check = checkVerdict(input.finalText);
+  if (!check.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(check.issues) };
+  if (check.verdict.role !== input.role) return failed('failure', 'REVIEW_VERDICT_ROLE_MISMATCH');
   // Spec judges the preserved request; Standards judges preserved instructions and must keep heuristics distinct from documented rules.
-  if (verdict.data.findings.some(item => (input.role === 'spec' ? item.basis !== 'requirement' : item.basis === 'requirement')))
+  if (check.verdict.findings.some(item => (input.role === 'spec' ? item.basis !== 'requirement' : item.basis === 'requirement')))
     return failed('failure', 'REVIEW_VERDICT_BASIS_INVALID');
-  let conclusion: ReviewOpinion['conclusion'] = verdict.data.conclusion;
-  if (conclusion === 'clean' && verdict.data.findings.length) conclusion = 'findings';
-  const limitations = realLimitations(verdict.data.limitations);
-  const notes = reviewerNotes(verdict.data.limitations, verdict.data.notes ?? []);
+  let conclusion: ReviewOpinion['conclusion'] = check.verdict.conclusion;
+  if (conclusion === 'clean' && check.verdict.findings.length) conclusion = 'findings';
+  const limitations = realLimitations(check.verdict.limitations);
+  const notes = reviewerNotes(check.verdict.limitations, check.verdict.notes ?? []);
   const overLimitNotes = reviewerNotesOverLimit(notes);
   if (overLimitNotes) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), overLimit: [overLimitNotes] };
   const reasons = downgradeReasons({ declared: limitations.length > 0, host: hostChecks, missing: input.review.missing.length > 0 });
@@ -345,8 +422,8 @@ export function composeOpinion(input: {
     ...base,
     conclusion,
     code: null,
-    coverage: verdict.data.coverage,
-    findings: verdict.data.findings.map(item => ({
+    coverage: check.verdict.coverage,
+    findings: check.verdict.findings.map(item => ({
       ...item,
       location: item.location.line === undefined ? { path: item.location.path } : { path: item.location.path, line: item.location.line },
     })),
@@ -437,6 +514,10 @@ export const opinionSchema = z.strictObject({
       }),
     )
     .max(overLimitMax)
+    .optional(),
+  resubmissions: z
+    .array(z.strictObject({ code: z.enum(verdictRefusalCodes), messageSha256: z.string().regex(/^[0-9a-f]{64}$/) }))
+    .max(reviewerResubmissionsPerAttempt)
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
   providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),

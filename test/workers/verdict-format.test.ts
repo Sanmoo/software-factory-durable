@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { composeOpinion, opinionSchema } from '../../src/workers/review.js';
+import { checkVerdict, composeOpinion, opinionSchema, resubmissionRequest } from '../../src/workers/review.js';
 import { reviewVerdictFormat, reviewVerdictLimits } from '../../src/contracts/index.js';
 
 // Rules over the reviewer's FINAL message. Fixtures are the two real final assistant texts of the q12-review-v2 run (no secrets).
@@ -208,4 +208,80 @@ test('a summary over its limit refuses the verdict with the field, its limit and
   const refused = input('spec', sized('findings[].summary', 1302));
   assert.deepEqual(refused.overLimit, [{ path: 'findings[0].summary', limit: 800, size: 1302, unit: 'characters' }]);
   assert.doesNotMatch(JSON.stringify(refused), /xxxx/);
+});
+
+test('the check of the final message names each refusal: format, parse with its position, schema with path and rule, limit with field, size and unit', () => {
+  const accepted = checkVerdict(JSON.stringify(clean));
+  assert.equal(accepted.success, true);
+  assert.deepEqual(accepted.success && accepted.verdict.conclusion, 'clean');
+
+  const notJson = checkVerdict('All good, no findings.');
+  assert.deepEqual(!notJson.success && notJson.refusal.code, 'format');
+  assert.match(!notJson.success ? notJson.refusal.description : '', /is not one JSON object/);
+
+  const truncated = checkVerdict(
+    `{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"j","examined":["/workspace/checkout/a.md"]},"findings":[],"limitations":[]`,
+  );
+  assert.deepEqual(!truncated.success && truncated.refusal.code, 'parse');
+  assert.match(!truncated.success ? truncated.refusal.description : '', /does not open: .*at position \d+/);
+
+  const unescaped = checkVerdict(
+    '```json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"the "Reviewer notes" fact","examined":["/workspace/checkout/a.md"]},"findings":[],"limitations":[]}\n```',
+  );
+  assert.deepEqual(!unescaped.success && unescaped.refusal.code, 'parse');
+  assert.match(!unescaped.success ? unescaped.refusal.description : '', /at position \d+/);
+
+  const schema = checkVerdict(JSON.stringify({ ...clean, coverage: { ...clean.coverage, scope: 'partial' } }));
+  assert.deepEqual(!schema.success && schema.refusal.code, 'schema');
+  assert.match(!schema.success ? schema.refusal.description : '', /coverage\.scope: invalid_value/);
+
+  const limited = checkVerdict(JSON.stringify({ ...clean, coverage: { ...clean.coverage, justification: 'x'.repeat(1549) } }));
+  assert.deepEqual(!limited.success && limited.refusal.code, 'limit');
+  assert.match(!limited.success ? limited.refusal.description : '', /coverage\.justification: 1549 characters \(limit 1500 characters\)/);
+});
+
+test('the resubmission request carries the error and asks only for the whole Opinion again, never the refused text', () => {
+  const marker = 'REFUSED-MESSAGE-MARKER';
+  const broken = '```json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"' + marker + '\n```';
+  const check = checkVerdict(broken);
+  assert.ok(!check.success);
+  const request = resubmissionRequest(check.refusal);
+  assert.match(request, /not an Opinion in the required format \(parse\)/, 'the error class travels with the request');
+  assert.match(request, /at position \d+/, 'so does the position of the parse error');
+  assert.doesNotMatch(request, new RegExp(marker), 'never the refused text');
+  assert.match(request, /do not redo the review/);
+  assert.match(request, /ONLY the whole Opinion again/);
+  assert.doesNotMatch(request, /```/, 'the request never repeats the whole refused block');
+});
+
+test('an Opinion records the resubmission requests of its attempt, and one without them stays exactly as today', () => {
+  const message = (text: string) => `\`\`\`json\n${text}\n\`\`\``;
+  const resubmissions = [{ code: 'parse' as const, messageSha256: 'a'.repeat(64) }];
+  const composed = composeOpinion({
+    role: 'spec',
+    invocationId: 'spec-x',
+    status: 'completed',
+    finalText: message(JSON.stringify(clean)),
+    sessionFile: null,
+    review: { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: [], missing: [] },
+    model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+    profile: { id: 'p', modelBudget: 'reviewer-v1' },
+    host: { reads: 1, failedReads: [], requiredNotFullyRead: [] },
+    resubmissions,
+  });
+  assert.deepEqual([composed.conclusion, composed.code, composed.resubmissions], ['clean', null, resubmissions]);
+  assert.equal('resubmissions' in input('spec', message(JSON.stringify(clean))), false, 'no resubmission, no field');
+  const failed = composeOpinion({
+    role: 'spec',
+    invocationId: 'spec-x',
+    status: 'completed',
+    finalText: 'no verdict at all',
+    sessionFile: null,
+    review: { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: [], missing: [] },
+    model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+    profile: { id: 'p', modelBudget: 'reviewer-v1' },
+    host: { reads: 1, failedReads: [], requiredNotFullyRead: [] },
+    resubmissions,
+  });
+  assert.deepEqual([failed.conclusion, failed.code, failed.resubmissions], ['failure', 'REVIEW_VERDICT_INVALID', resubmissions]);
 });

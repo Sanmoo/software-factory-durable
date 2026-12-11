@@ -2251,6 +2251,7 @@ export type WorkView = {
           /* ticket 28 */
           | 'reviewer-retried'
           | 'reviewer-not-retried'
+          | 'reviewer-resubmission-requested'
           | 'opinion-discovered'
           | 'opinion-carried'
           /* v2 ticket 07 */

@@ -163,6 +163,11 @@ export const continuationsPerWork = 5;
  * is the last). They charge nothing to the Work's `recoveries`; the next failure stops the Execution `REVIEWER_RETRY_LIMIT` (ticket 51).
  */
 export const reviewerRetriesPerRound = 2;
+/**
+ * How many times ONE attempt of a Reviewer is asked to send its Opinion again, in the same session, when its final message is out of format.
+ * The worker enforcing it and the release registry read this one constant; the resubmission turns charge the attempt's own model budget.
+ */
+export const reviewerResubmissionsPerAttempt = 2;
 /** The longest prompt a worker launch accepts, in characters: a longer one is refused before anything runs. */
 export const workerPromptMaxCharacters = 16384;
 /**
@@ -230,6 +235,8 @@ export type ReviewOpinion = {
   finalMessageSha256: string | null;
   /** `REVIEW_VERDICT_INVALID` for fields over their limit: which ones, so the next attempt is told what to shorten. */
   overLimit?: VerdictFieldOverLimit[];
+  /** The resubmission requests of this attempt, oldest first (absent: its first final message was an Opinion). */
+  resubmissions?: ReviewResubmission[];
   /** `WORKER_HARNESS_QUOTA_LIMIT`: the reset the Harness gave, when it gave one. */
   quotaResetsAt?: string;
   /** A refusal of the model's provider (`WORKER_CREDENTIAL_REFUSED`, `WORKER_PROVIDER_REFUSED`): its HTTP status and its own message. */
@@ -389,6 +396,11 @@ export const reviewVerdictLimits = {
 } as const;
 /** A verdict field the worker refused for passing its limit: the field's path, its limit and the size received (never its content). */
 export type VerdictFieldOverLimit = { path: string; limit: number; size: number; unit: 'characters' | 'items' };
+/** Why a final message was not an Opinion: the message is not one JSON object, its JSON does not open, the schema refuses it, or a field is over its limit. */
+export const verdictRefusalCodes = ['format', 'parse', 'schema', 'limit'] as const;
+export type VerdictRefusalCode = (typeof verdictRefusalCodes)[number];
+/** One resubmission request of an attempt: the error class of the refusal and the sha256 of the final message it refused (never that text). */
+export type ReviewResubmission = { code: VerdictRefusalCode; messageSha256: string };
 
 /**
  * The exact reviewer output contract of one role (the prompt is Control's; the parser is the reviewer worker's). Each role is

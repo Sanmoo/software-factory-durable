@@ -13,6 +13,7 @@ import {
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
   reviewerRetriesPerRound,
+  reviewerResubmissionsPerAttempt,
   defaultWorkerThinkingLevel,
   workerThinkingLevels,
   chooseHarness,
@@ -88,8 +89,10 @@ export const productionProfile = Object.freeze({
       }),
     }),
     // Ticket 57: automatic retries of one reviewer role per review round, the reviewers' OWN limit (never the Work's recoveries); the next
-    // failure stops the Execution REVIEWER_RETRY_LIMIT for the operator (ticket 51). No retry happens inside a session (below).
+    // failure stops the Execution REVIEWER_RETRY_LIMIT for the operator (ticket 51). A resubmission request is not a retry: it keeps the
+    // attempt's session and charges only its budget, and it is bounded by its own constant.
     reviewerRetriesPerRound,
+    reviewerResubmissionsPerAttempt,
     providerRetries: 0,
     sdkRetries: 0,
     // Spec §4.4: the production composition sets NO worker clock deadline. Without a configured repository timeout there is no cut; the

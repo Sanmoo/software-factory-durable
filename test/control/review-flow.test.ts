@@ -42,7 +42,7 @@ const identity = (sha: string): ProposalIdentity => ({
   consistent: true,
   observedAt: new Date().toISOString(),
 });
-const opinion = (invocation: Invocation, conclusion: ReviewOpinion['conclusion'] = 'clean'): ReviewOpinion => ({
+const opinion = (invocation: Invocation, conclusion: ReviewOpinion['conclusion'] = 'clean', resubmissions?: ReviewOpinion['resubmissions']): ReviewOpinion => ({
   version: 1,
   role: invocation.context.role as 'spec',
   round: 1,
@@ -71,12 +71,13 @@ const opinion = (invocation: Invocation, conclusion: ReviewOpinion['conclusion']
   limitations: [],
   hostChecks: { reads: 3, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
   finalMessageSha256: 'f'.repeat(64),
+  ...(resubmissions ? { resubmissions } : {}),
   recordedAt: new Date().toISOString(),
 });
 
 type Options = {
   handoff?: HandoffEvent;
-  reviewer?: Partial<Record<'standards' | 'spec', 'clean' | 'findings' | 'fail' | 'throw' | 'uncertain' | 'reject' | 'foreign'>>;
+  reviewer?: Partial<Record<'standards' | 'spec', 'clean' | 'findings' | 'resubmitted' | 'fail' | 'throw' | 'uncertain' | 'reject' | 'foreign'>>;
   identities?: ProposalIdentity[];
   gate?: Partial<Record<'standards' | 'spec', Promise<void>>>;
   delivery?: { status: 'failure'; code: string };
@@ -220,7 +221,9 @@ function doubles(world: Remote, control: () => Control, options: Options = {}) {
         const completed = (options.gate?.[role as 'spec'] ?? Promise.resolve()).then(() => {
           calls.push({ kind: `completed-${role}`, at: calls.length });
           if (behaviour === 'fail') return { status: 'failure' as const, code: 'WORKER_INTERRUPTED' };
-          const value = opinion(invocation, behaviour === 'findings' ? 'findings' : 'clean');
+          // An attempt whose final messages were refused by format records the resubmission requests it made; the Opinion itself is valid.
+          const resubmissions = behaviour === 'resubmitted' ? [{ code: 'parse' as const, messageSha256: 'a'.repeat(64) }] : undefined;
+          const value = opinion(invocation, behaviour === 'findings' ? 'findings' : 'clean', resubmissions);
           return {
             status: 'success' as const,
             receipt: receipt(invocation).receipt,
@@ -518,4 +521,22 @@ test('review fix 9: an unconfirmed delivery is recorded as uncertain (not failed
   const refused = await harness(t, { delivery: { status: 'failure', code: 'DELIVERY_DENIED' } });
   const second = await refused.until(ended);
   assert.deepEqual([second.execution!.held!.code, second.execution!.review!.rounds[0]!.delivery!.outcome], ['REVIEW_DELIVERY_FAILED', 'failed']);
+});
+
+test('an Opinion of an attempt with resubmission requests leaves its history line against the limit, and the round concludes as any other', async t => {
+  const h = await harness(t, { reviewer: { spec: 'resubmitted' } });
+  const work = await h.until(ended);
+  const dispatch = work.history.filter(item => item.origin === 'controller-dispatch').map(item => [item.event, (item as { detail?: string }).detail]);
+  assert.deepEqual(
+    dispatch.filter(([event]) => event === 'reviewer-resubmission-requested'),
+    [['reviewer-resubmission-requested', 'r1:spec:a1:1/2']],
+  );
+  const events = dispatch.map(([event]) => event);
+  assert.equal(
+    events[events.indexOf('reviewer-resubmission-requested') + 1],
+    'reviewer-ended',
+    'the line is recorded when the Opinion is registered, right before that reviewer end',
+  );
+  const round = work.execution!.review!.rounds[0]!;
+  assert.deepEqual([round.reviewers.spec.opinion!.resubmissions, round.conclusion], [[{ code: 'parse', messageSha256: 'a'.repeat(64) }], 'clean']);
 });
