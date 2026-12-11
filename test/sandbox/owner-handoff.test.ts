@@ -8,6 +8,7 @@ import type { BootRef } from '../../src/sandbox/lifecycle.js';
 // Real owner registration + Protocol; only the worker spawn (launchWorker) and the VM are doubled.
 const actual = await import('../../src/platform/host/index.js');
 const delivered: unknown[] = [];
+const written: unknown[] = [];
 let notify: ((event: Record<string, unknown>) => void) | undefined;
 let complete: ((value: unknown) => void) | undefined;
 mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
@@ -26,6 +27,10 @@ mock.module(new URL('../../src/platform/host/index.js', import.meta.url).href, {
         async deliver(directive: unknown) {
           delivered.push(directive);
           return true;
+        },
+        async writeReviewContext(input: unknown) {
+          written.push(input);
+          return { status: 'written', path: '/artifacts/review/r1/context-a1.md', sha256: 'c'.repeat(64) };
         },
       };
     },
@@ -94,6 +99,16 @@ test('AC3: the owner forwards the suspended Builder handoff to the host-boot cha
     [handoff.kind, handoff.reply_to, handoff.payload],
     ['worker-handoff', 'l1', { round: 1, status: 'failure', code: 'HANDOFF_CAPTURE_FAILED' }],
   );
+  // Spec #857: the review context reaches only this launch's worker, and what it wrote comes back on the channel.
+  await send('w0', 'write-review-context', { round: 1, attempt: 1, content: 'context' }, 'other-launch');
+  assert.deepEqual((await messages.next()).value!.payload, { status: 'failure', code: 'REVIEW_CONTEXT_NOT_APPLICABLE' }, 'not correlated to this launch');
+  await send('w1', 'write-review-context', { round: 1, attempt: 1, content: 'context' }, 'l1');
+  const answer = (await messages.next()).value!;
+  assert.deepEqual(
+    [answer.kind, answer.reply_to, answer.payload],
+    ['review-context-result', 'w1', { status: 'written', path: '/artifacts/review/r1/context-a1.md', sha256: 'c'.repeat(64) }],
+  );
+  assert.deepEqual(written, [{ round: 1, attempt: 1, content: 'context' }]);
   const directive = { kind: 'review-results', round: 1, prompt: 'results' };
   await send('d0', 'deliver-directive', { directive }, 'other-launch');
   assert.deepEqual((await messages.next()).value!.payload, { status: 'failure', code: 'DELIVERY_DENIED' }, 'not correlated to this launch');

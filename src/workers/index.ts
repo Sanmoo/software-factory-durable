@@ -10,6 +10,7 @@ import {
   mcpCallsSchema,
   overageSchema,
   readPreservedSession,
+  reviewContextWriteSchema,
   sessionRefSchema,
   sessionRefusalSchema,
   workerLaunchSchema,
@@ -44,11 +45,11 @@ import {
   type ReviewOpinion,
   type StartProfile,
 } from '../contracts/index.js';
-import type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
+import type { BuilderDirective, HandoffEvent, ReviewContextWrite } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
 /** The Harness module: each Harness's adapter, and the module that picks the adapter of a profile. */
 export * as harness from './harness/index.js';
-export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
+export type { BuilderDirective, HandoffEvent, ReviewContextWrite } from './builder-handoff.js';
 export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
 export { saveOpencodeGoCredential } from './opencode-go.js';
 export { builderSkillPack, builderSkillPacks, skillPackContinues, skillPacks, type SkillPackId } from './skill-pack.js';
@@ -552,6 +553,35 @@ export function createWorkers(configuration?: Configuration) {
       if (reply.kind !== 'credential-result' || JSON.stringify(reply.payload) !== expected)
         return { status: 'failure', code: directive.kind === 'credential' ? 'CREDENTIAL_DELIVERY_DENIED' : 'CREDENTIAL_WITHDRAWAL_DENIED' };
       return { status: directive.kind === 'credential' ? 'delivered' : 'withdrawn' };
+    },
+    /**
+     * Spec #857: the review context of one attempt of a round, written by the host of the CURRENT Builder (suspended for review) through
+     * its own binding, with a constant program and no model input. Answers the path and sha256 of the file, or why none was written.
+     */
+    async writeReviewContext(worker: string, input: { round: number; attempt: number; content: string }): Promise<ReviewContextWrite> {
+      const entry = live.get(worker);
+      if (!entry || entry.inbox.ended) return { status: 'failure', code: 'WORKER_NOT_CURRENT' };
+      if (entry.context.role !== 'builder' || !entry.handoff) return { status: 'failure', code: 'REVIEW_CONTEXT_NOT_APPLICABLE' };
+      const id = randomUUID();
+      entry.inbox.expect(id);
+      try {
+        await entry.channel.send({
+          protocol_version: protocolVersion,
+          controller_run_id: null,
+          message_id: id,
+          reply_to: entry.launchId,
+          kind: 'write-review-context',
+          payload: { round: input.round, attempt: input.attempt, content: input.content },
+        });
+      } catch {
+        // shortcut: a context beyond the owner channel's frame (64 KiB) is a failed write; chunk the frame if real contexts reach it.
+        entry.inbox.release(id);
+        return { status: 'failure', code: 'REVIEW_CONTEXT_WRITE_FAILED' };
+      }
+      const reply = await entry.inbox.next(message => message.reply_to === id, 150000);
+      entry.inbox.release(id);
+      const parsed = reply?.kind === 'review-context-result' ? reviewContextWriteSchema.safeParse(reply.payload) : undefined;
+      return parsed?.success ? parsed.data : { status: 'failure', code: 'REVIEW_CONTEXT_WRITE_UNCONFIRMED' };
     },
     async activate(invocation: Invocation, delivery?: ActivationDelivery, events?: ActivationEvents) {
       if (!configuration) throw new Error('WORKER_EXECUTION_NOT_ENABLED');
