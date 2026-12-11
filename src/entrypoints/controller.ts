@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
 
 /**
- * The owner's environment: PATH and the C locale, plus ONLY the user-manager bus (real run qcand34-v1: without it `systemd-run --user` /
- * `systemctl --user` in the owner cannot reach the user manager, so no environment ever starts) and the unit's notification socket (the
- * owner completes the polling cycles, so it is the process that signals them). Taken from the caller when present, else the account's
- * standard user bus (`/run/user/<uid>`, as the Sandbox adapter's own unit gets). Never credentials, HOME or Node options.
+ * The owner's environment: PATH and the C locale, plus ONLY the user-manager bus (without it `systemd-run --user` / `systemctl --user` in
+ * the owner cannot reach the user manager, so no environment ever starts) and the unit's notification socket (the owner completes the
+ * polling cycles, so it is the process that signals them). Taken from the caller when present, else the account's standard user bus
+ * (`/run/user/<uid>`, as the Sandbox adapter's own unit gets). Never credentials, HOME or Node options.
  */
 function ownerEnvironment(env: NodeJS.ProcessEnv, uid: number | undefined): Record<string, string> {
   const runtime = env.XDG_RUNTIME_DIR || (uid === undefined ? undefined : `/run/user/${uid}`);
