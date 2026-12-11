@@ -598,6 +598,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     workers: {
       activate: (invocation, delivery, events) => workers.activate(invocation, delivery, events),
       deliver: (worker, directive) => workers.deliver(worker, directive),
+      writeReviewContext: (worker, input) => workers.writeReviewContext(worker, input),
       observe: input => workers.observe(input),
       // Ticket 26: protected start receipt of an invocation, discovered without its notification.
       observeStart: input => workers.observeStart(input),

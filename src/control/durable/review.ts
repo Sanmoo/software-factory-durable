@@ -117,7 +117,11 @@ export function recordHandoff(
           opinion: null,
           failure: input.failure ? { code: input.failure } : null,
           cessation: input.failure || exemption ? ('never-started' as const) : null,
-          input: { required: plan ? [...plan.review.required] : [], missing: plan ? [...plan.review.missing] : [] },
+          input: {
+            required: plan ? [...plan.review.required] : [],
+            missing: plan ? [...plan.review.missing] : [],
+            ...(plan?.review.contextSha256 ? { contextSha256: plan.review.contextSha256 } : {}),
+          },
         };
         return [role, view];
       }),

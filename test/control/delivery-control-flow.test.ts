@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import type { CleanupPorts, Control, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/work-record.js';
-import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { deliveryRepository, headSha, merged, ownFacts, ownPublication } from './delivery-fixture.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -99,6 +99,7 @@ function ports(world: Remote, calls: string[]): AdapterExecutionPorts & { cleanu
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         calls.push(`deliver-${directive.kind}`);
         return { status: directive.kind === 'credential' ? 'delivered' : 'withdrawn' };

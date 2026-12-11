@@ -39,7 +39,7 @@ import {
   reconciliationTip,
 } from '../../src/control/rules/divergence.js';
 import { preservationCheck } from '../../src/control/rules/publication.js';
-import { planReviews } from '../../src/control/rules/review.js';
+import { planReviews, reviewContext } from '../../src/control/rules/review.js';
 import { questionDestination } from '../../src/control/rules/questions.js';
 import type { DivergenceComparison, DivergenceView, ExecutionView, PublicationView, ReconciliationView, WorkView } from '../../src/control/types.js';
 
@@ -623,16 +623,12 @@ test('reviewers of a reconciliation get the incorporated human commits and files
     changedTruncated: false,
   } as never;
   const incorporated = { commits: [human], files: ['docs/FACTORY_HUMAN_NOTE.md'] };
-  const plans = planReviews({ executionId: 'r1', round: 7, attempt: 1, handoff, incorporatedChanges: incorporated });
-  for (const plan of plans) {
-    assert.ok(plan.prompt.includes(`Incorporated human changes: commits ${human}; files docs/FACTORY_HUMAN_NOTE.md.`), plan.role);
-    assert.match(plan.prompt, /A finding about them is reported like any other: the Builder fixes it in a new commit of its own, never by rewriting them\./);
-    assert.doesNotMatch(plan.prompt, /Operator-authorized|not a finding/);
-  }
-  assert.ok(
-    !planReviews({ executionId: 'r1', round: 7, attempt: 1, handoff }).some(plan => plan.prompt.includes('Incorporated human changes')),
-    'absent outside a reconciliation',
-  );
+  // Spec #857: both reviewers read them in the review context of the attempt, the same file for both.
+  const context = reviewContext({ round: 7, attempt: 1, handoff, incorporatedChanges: incorporated });
+  assert.ok(context.includes(`Incorporated human changes: commits ${human}; files docs/FACTORY_HUMAN_NOTE.md.`));
+  assert.match(context, /A finding about them is reported like any other: the Builder fixes it in a new commit of its own, never by rewriting them\./);
+  assert.doesNotMatch(context, /Operator-authorized|not a finding/);
+  assert.ok(!reviewContext({ round: 7, attempt: 1, handoff }).includes('Incorporated human changes'), 'absent outside a reconciliation');
 });
 
 test("a reconciliation review judges the Builder's OWN patch; the incorporated human file is never offered as a change to judge", () => {
@@ -660,7 +656,7 @@ test("a reconciliation review judges the Builder's OWN patch; the incorporated h
   for (const plan of planReviews({ executionId: 'r1', round: 7, attempt: 1, handoff, incorporatedChanges: incorporated })) {
     assert.ok(plan.review.required.includes('/artifacts/review/r7/own.patch'), `${plan.role}: the own patch is required`);
     assert.ok(!plan.review.required.includes('/workspace/checkout/docs/FACTORY_ADVERSE.md'), `${plan.role}: a changed file is context, not required`);
-    assert.match(plan.prompt, /Changed files \(context, not required inputs\): \/workspace\/checkout\/docs\/FACTORY_ADVERSE\.md\./, plan.role);
+
     assert.ok(!plan.review.required.includes('/workspace/checkout/docs/FACTORY_ADVERSE_HUMAN.md'), `${plan.role}: the human file is never a required change`);
     assert.ok(!plan.review.required.includes('/artifacts/review/r7/committed.patch'), `${plan.role}: the base-relative patch is context, not the subject`);
     const required = plan.prompt.split('\n').find(line => line.startsWith('Required inputs'))!;
@@ -671,6 +667,10 @@ test("a reconciliation review judges the Builder's OWN patch; the incorporated h
     );
     assert.match(plan.prompt, /committed\.patch .*CONTEXT ONLY/);
   }
+  assert.match(
+    reviewContext({ round: 7, attempt: 1, handoff, incorporatedChanges: incorporated }),
+    /Changed files \(context, not required inputs\): \/workspace\/checkout\/docs\/FACTORY_ADVERSE\.md\./,
+  );
   // Without an own patch (an older capture, or no reconciliation) the plan is unchanged.
   const plain = {
     ...(handoff as object),

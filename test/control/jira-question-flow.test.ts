@@ -8,7 +8,7 @@ import { openControl } from '../../src/control/index.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
 import type { Control, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
-import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
+import { lambdaConfiguration, lambdaSandbox, githubDoubles, manualClock, scope, type Remote, writtenContext } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -113,6 +113,7 @@ function ports(world: Remote, calls: Call[], asks: number): AdapterExecutionPort
           },
         };
       },
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         calls.push({ kind: `deliver-${directive.kind}` });
         return { status: directive.kind === 'credential' ? 'delivered' : 'withdrawn' };

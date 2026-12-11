@@ -7,7 +7,7 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { GateEvidence, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation } from '../../src/workers/index.js';
-import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock, Sandbox lifecycle/identity, Workers (a scripted
@@ -158,6 +158,7 @@ function doubles(
       },
     },
     workers: {
+      writeReviewContext: writtenContext,
       async deliver(_worker, directive) {
         if (directive.kind !== 'review-results') return { status: 'failure', code: 'DELIVERY_NOT_APPLICABLE' };
         kinds.push(`deliver-r${directive.round}${directive.end ? '-end' : ''}`);
@@ -307,10 +308,14 @@ const fixed = (findingId: string, role: 'spec' | 'standards' = 'spec') => ({
 });
 
 test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the changed content (preferring their sessions); an identical commit needs no round; verified', async t => {
+  const fix = capture(2, '2', { declarations: { treatments: [fixed('S1')], gates: [gate('docs', 'passed')] } });
+  // The fix brings a longer history: its commits go to the review context, never to the prompt.
+  if (fix.status === 'captured')
+    fix.summary.commits = Array.from({ length: 20 }, (_, i) => ({ sha: `${i % 10}`.repeat(40), subject: `fix ${i}`, author: 'Ana' }));
   const h = await harness(t, {
     captures: [
       capture(1, '1', { declarations: { gates: [gate('docs', 'failed', { exitCode: 1 })] } }),
-      capture(2, '2', { declarations: { treatments: [fixed('S1')], gates: [gate('docs', 'passed')] } }),
+      fix,
       capture(3, '2', { head: 'd', clean: true, closing: true }),
     ],
     verdicts: (role, round) => (role === 'spec' && round === 1 ? ['S1'] : 'clean'),
@@ -351,6 +356,11 @@ test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the
       ['spec', '/run/w-spec1/profile/sessions/s.jsonl'],
     ],
   );
+  // Spec #857: the context of each round goes to its own file, so a later round's prompt grows neither with the rounds nor with the history.
+  for (const role of ['standards', 'spec'] as const) {
+    const [first, later] = h.execution.invocations.filter(item => item.context.role === role).map(item => item.prompt.length);
+    assert.equal(later, first, role);
+  }
   assert.deepEqual(rounds[1]!.reviewers.spec.opinion!.session.mode, 'continued');
   assert.equal(rounds[1]!.reviewers.spec.opinion!.round, 2, 'the round 1 approval/opinion is never reused for round 2');
   // Delivery: results for 1 and 2 (the Builder continues and hands off again), the closing exemption ends the activation.

@@ -1,5 +1,6 @@
 // Test doubles for the IssueTracker/CodeRepository contracts and the polling clock.
 // They replace GitHub only; Control, Pi Durable and SQLite stay real in every flow test.
+import { createHash } from 'node:crypto';
 import { githubDependencyObservation } from '../../src/issue-tracker/index.js';
 import type {
   DependencyReads,
@@ -177,8 +178,6 @@ export type Remote = {
   unserved?: string[];
   /** Visual evidence: the hidden refs `refs/factory/evidence/<work>/<head>` → commit, with the file names of each commit. */
   visualEvidence?: Record<string, { commit: string; files: string[]; entries?: { name: string; size: number; regular: boolean }[] }>;
-  /** The description of a pull request as `readPullRequestBody` reports it (absent: an empty one; `unavailable`: the read fails; `throws`: it throws). */
-  pullBodies?: Record<number, string | null | 'unavailable' | 'throws'>;
   /** Human feedback of own PRs by number (absent = empty complete listings); `unavailable` = the read fails. */
   feedback?: Record<
     number,
@@ -920,25 +919,6 @@ export function githubDoubles(remote: Remote) {
         },
         selection,
       ),
-    readPullRequestBody: query =>
-      track(
-        'readPullRequestBody',
-        () => {
-          const body = remote.pullBodies?.[query.number] ?? null;
-          if (body === 'throws') throw new Error('GITHUB_BODY_THROWN');
-          if (body === 'unavailable')
-            return { kind: 'unavailable' as const, source: 'github-rest' as const, observedAt: observedAt(), code: 'GITHUB_QUERY_FAILED' };
-          return {
-            kind: 'observed' as const,
-            source: 'github-rest' as const,
-            observedAt: observedAt(),
-            number: query.number,
-            url: `https://github.com/${query.repo.repository}/pull/${query.number}`,
-            body,
-          };
-        },
-        query,
-      ),
     readFeedback: query =>
       track(
         'readFeedback',
@@ -1261,3 +1241,10 @@ export function githubConsumption(quota?: GitHubQuota) {
   };
   return { port, usage, state };
 }
+
+/** Spec #857: the Builder host's write of a review context, as the Workers answer it: the file of the attempt and the sha256 of its content. */
+export const writtenContext = async (_worker: string, input: { round: number; attempt: number; content: string }) => ({
+  status: 'written' as const,
+  path: `/artifacts/review/r${input.round}/context-a${input.attempt}.md`,
+  sha256: createHash('sha256').update(input.content).digest('hex'),
+});
