@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ConcreteAuthorization, DeclaredGate, FindingTreatment, HandoffDeclarations } from '../contracts/index.js';
+import type { DeclaredGate, FindingTreatment, HandoffDeclarations } from '../contracts/index.js';
 
 const text = (max: number) => z.string().min(1).max(max);
 const authorization = z.union([
@@ -113,7 +113,7 @@ export function declaredHandoff(input: Declarations): HandoffDeclarations {
     outcome: item.outcome,
     justification: item.justification,
     evidence: item.evidence ?? null,
-    authorization: (item.authorization ?? null) as ConcreteAuthorization | null,
+    authorization: item.authorization ?? null,
   }));
   return { treatments, gates, ...(input.incorporation ? { incorporation: input.incorporation } : {}) };
 }
