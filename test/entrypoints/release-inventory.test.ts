@@ -384,6 +384,13 @@ test('service unit: the controller restarts after a crash, never after a refused
       assert.match(unit, /^WatchdogSec=300$/m);
       assert.match(unit, /^TimeoutStartSec=300$/m);
     }
+    // A config.yaml that is not a regular file of the installation is no document at all, exactly as the installation reads it: the
+    // interval of the file it points at is never taken. `setup` refuses that path too, so the service never disagrees with it.
+    await rm(join(root, 'config.yaml'), { force: true });
+    await writeFile(join(units, 'elsewhere.yaml'), 'schemaVersion: 5\npollingSeconds: 600\n');
+    await symlink(join(units, 'elsewhere.yaml'), join(root, 'config.yaml'));
+    const linked = await readFile((await setupService(root, await mkdtemp(join(units, 'units-')))).path, 'utf8');
+    assert.match(linked, /^WatchdogSec=300$/m);
   });
 });
 

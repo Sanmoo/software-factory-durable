@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { configurationDocument, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
+import { productionProfile, releaseManifestName } from '../../src/entrypoints/release.js';
 import { ended } from '../runner/budget.js';
 
 // `factory alert <unit>`, the command the alert unit `setup --service` writes runs when the controller's unit enters `failed`: it reads
@@ -214,4 +215,62 @@ test('a POST that fails, that is refused or that the webhook never answers is a 
     assert.equal(run.stdout, '');
     assert.doesNotMatch(run.stdout + run.stderr, new RegExp(canary), 'the webhook URL never reaches stdout, stderr or the journal');
   }
+});
+
+/**
+ * An installation whose release declares a Node range the running Node is outside of: the release tree is the compiled CLI under
+ * `releases/<id>/dist/src`, with a manifest, and the module of modules is the checkout's own at the installation root. The command runs
+ * as the release launcher runs it, so the release's entry gate is the one that decides.
+ */
+async function refusedNode(t: TestContext, { config, webhook: file }: { config: string; webhook?: string | undefined }) {
+  const root = await installation(t, { config, webhook: file });
+  const release = join(root, 'releases', 'r-alert');
+  await cp(resolve('dist', 'src'), join(release, 'dist', 'src'), { recursive: true });
+  await writeFile(join(release, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
+  const manifest = releaseManifestName;
+  await writeFile(
+    join(release, manifest),
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'software-factory-release',
+      release: 'r-alert',
+      builtAt: '2026-12-11T00:00:00.000Z',
+      node: { version: '99.0.0', major: 99, minimum: '99.0.0' },
+      launcher: { path: 'factory', sha256: '0'.repeat(64) },
+      production: { id: productionProfile.id },
+      qualification: { status: 'unqualified', statement: 'Synthetic release, never qualified.' },
+      metadata: {},
+    }),
+  );
+  await symlink(resolve('node_modules'), join(root, 'node_modules'));
+  return { root, release: join(release, 'dist', 'src', 'entrypoints', 'cli.js') };
+}
+
+test('the alert runs and posts even when the release declares a Node the running one is outside of, where no other command runs', async t => {
+  const server = await webhook(t);
+  const refused = await refusedNode(t, { config: complete('alerts: {webhookFile: credentials/webhook}\n'), webhook: server.url });
+  const lines = await journal(t, ['{"code":"RELEASE_NODE_UNSUPPORTED","message":"Node 24.21.0 is running; the release requires another one."}']);
+
+  const child = spawn(process.execPath, [refused.release, 'alert', unit], {
+    cwd: refused.root,
+    env: { ...process.env, PATH: lines.path },
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stderr: string[] = [];
+  child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk.toString('utf8')));
+  const exit = await ended(child, () => 'the alert command of a refused Node');
+  assert.equal(exit.code, 0, stderr.join(''));
+  assert.doesNotMatch(stderr.join(''), /RELEASE_NODE_UNSUPPORTED[^"]*"code"|"code":"RELEASE_NODE_UNSUPPORTED"/, 'the entry gate did not refuse it');
+  assert.deepEqual(
+    server.requests.map(request => JSON.parse(request.body)),
+    [
+      {
+        text: `${unit} failed: RELEASE_NODE_UNSUPPORTED: Node 24.21.0 is running; the release requires another one.`,
+        unit,
+        code: 'RELEASE_NODE_UNSUPPORTED',
+        message: 'Node 24.21.0 is running; the release requires another one.',
+      },
+    ],
+  );
 });

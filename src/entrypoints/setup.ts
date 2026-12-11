@@ -5,7 +5,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { openSync, closeSync, writeSync, constants } from 'node:fs';
 import { isatty } from 'node:tty';
 import { createRecords } from '../records/index.js';
-import { configurationDocument, declaredPollingSeconds, defaultPollingSeconds } from './configuration-schema.js';
+import { declaredPollingSeconds, defaultPollingSeconds } from './configuration-schema.js';
+import { tolerantDocument } from './configuration-document.js';
 import { spawn } from 'node:child_process';
 import {
   claudeCodeEnvironment,
@@ -220,13 +221,14 @@ export function standardServiceDirectory(): string {
 
 type WrittenUnit = { unit: string; path: string; state: 'created' | 'preserved' };
 
-/** The polling interval the installation declares now; `setup --service` runs beside an incomplete or invalid document, and keeps the default. */
+/**
+ * The polling interval the installation declares now; `setup --service` runs beside an incomplete or invalid document, and keeps the
+ * default. It reads the document exactly as the rest of the installation does, so a `config.yaml` that is not a regular file of the root
+ * is no document at all here either.
+ */
 async function installedPollingSeconds(root: string): Promise<number> {
-  try {
-    return declaredPollingSeconds(configurationDocument(await readFile(join(root, 'config.yaml'), 'utf8')));
-  } catch {
-    return defaultPollingSeconds;
-  }
+  const read = await tolerantDocument(join(root, 'config.yaml'));
+  return read === undefined ? defaultPollingSeconds : declaredPollingSeconds(read.document);
 }
 
 /** Writes the controller unit, the alert unit it starts on failure and then the Painel's; each one an installation already has is preserved. */
