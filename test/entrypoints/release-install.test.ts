@@ -56,7 +56,7 @@ test('extracted release: repeated setup and offline doctor recognize the release
   );
   assert.equal(prepared.diagnostics.release.release, id);
   assert.equal(prepared.diagnostics.release.manifestSha256, report.manifestSha256);
-  // Ticket 835: the doctor of the installed release shows the real version the manifest carries, never a placeholder.
+  // The doctor of the installed release shows the real version the manifest carries, never a placeholder.
   assert.equal(prepared.diagnostics.release.metadata.source.version, '0.1.0');
   assert.equal(prepared.diagnostics.versions.node, process.versions.node);
   // Complete configuration with the release's single supported worker profile, then setup again: nothing created or overwritten.
