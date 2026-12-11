@@ -20,6 +20,7 @@ import { consumeExplicitCleanup, recordCleanupIntent, recordCleanupResult, recor
 import { dropExplicitResources, preserveSessions } from './retention.js';
 import { retentionProtections } from '../rules/retention.js';
 import { readForgotten } from './admission.js';
+import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import { type WorkRecord } from './work-record.js';
 import { recordForgottenMerge } from './forget.js';
 import type { Session } from './store.js';
@@ -78,14 +79,10 @@ export function createDeliveryDesk(deps: {
   }
   async function observeOne(work: WorkRecord) {
     const own = ownPullRequestOf(work)!;
-    const scope = configured(work.repository.repository)!;
-    const observation = await deps.repository.readOwnMerge!({
-      repo: scope,
-      repositoryId: work.repository.repositoryId,
-      number: own.number,
-      pullRequestId: own.pullRequestId,
-      nodeId: own.nodeId,
-    }).catch(() => ({ kind: 'unavailable' as const, code: 'DELIVERY_READ_FAILED', observedAt: null }));
+    const target = ownMergeTarget(work, deps.repositories);
+    const observation =
+      (target ? await readOwnMergeOf(deps.repository, target) : null) ??
+      ({ kind: 'unavailable' as const, code: 'DELIVERY_READ_FAILED', observedAt: null } satisfies { kind: 'unavailable'; code: string; observedAt: null });
     const decision =
       observation.kind === 'observed'
         ? decideMerge(own, mergeExpectation(work), observation.pullRequest)
