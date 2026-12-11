@@ -1112,8 +1112,13 @@ const cessationOf = (stop: { cessationConfirmed: boolean } | undefined) => (stop
 /** Releases the Slot after the stop of the own boot (cleanup waits for a confirmed cessation). */
 const releaseAfterStop = (ports: PhasePorts, stop: { cessationConfirmed: boolean } | undefined) =>
   releaseAfterCessation(ports.session, ports.work.work_id, ports.execution.executionId, cessationOf(stop)).catch(() => {});
-/** The interrupted activity settles first: the timeout clock and the review loop (a reviewer retry never launched releases its reservation). */
-async function activitySettled(state: ExecutionState) {
+/**
+ * The interrupted activity settles first: its timeout clock and the review loop (a reviewer retry never launched releases its reservation).
+ * The clock is STOPPED here, never awaited as it runs: an Execution interrupted by the cancellation of its Work, or by the end of its
+ * environment, has no duration left to reach, and waiting for the limit would hold the end (and its Slot) for the whole remainder.
+ */
+async function activitySettled(state: ExecutionState, ports: PhasePorts) {
+  ports.stopTimer();
   await state.timer?.catch(() => {});
   await state.reviewTask?.catch(() => {});
 }
@@ -1124,7 +1129,7 @@ async function activitySettled(state: ExecutionState) {
  */
 const endCancelled: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
-  await activitySettled(state);
+  await activitySettled(state, ports);
   await state.lifecycle?.withdraw('cancelled', { notifyWorker: true }).catch(() => {});
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'stopped', 'WORK_CANCELLED', null, ports.elapsed()).catch(() => ({
     kind: 'stale' as const,
@@ -1163,7 +1168,7 @@ const endDelivered: PhaseEnding = async (state, ports) => {
 const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
   const observed = state.environmentEnd as { reason: string | null; terminatedAt: string | null } | null;
-  await activitySettled(state);
+  await activitySettled(state, ports);
   await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
   if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, execution.executionId, state.boot, observed).catch(() => {});
   // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
@@ -1207,7 +1212,7 @@ async function environmentLoss(
  */
 const endByTimeout: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
-  await activitySettled(state);
+  await activitySettled(state, ports);
   await ports.checkBeforeStop('the Execution reached its timeout').catch(() => {});
   if (!state.unpublished) await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
   await recordEnd(session, work.work_id, execution.executionId, 'timeout', 'EXECUTION_TIMEOUT', null, ports.elapsed()).catch(() => {});
