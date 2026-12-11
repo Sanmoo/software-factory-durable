@@ -87,16 +87,16 @@ export function commitIdentityEnv(identity: Readonly<{ name: string; email: stri
   ];
 }
 
-/** How long the command's own output may still arrive after its main process exited (a background process may hold the capture). */
+/** How long the output of the command itself may still arrive after its main process exited through a channel that reports it. */
 const exitGraceMs = 1000;
 const graceAfterExit = () =>
   new Promise<'grace'>(resolve => {
     setTimeout(() => resolve('grace'), exitGraceMs).unref();
   });
 /**
- * Consumes the command's output while `write` records it. An owner that reports the end of a command with its main process lets a command
- * that left a process in the background return there, and only a bounded grace lets the tail of the command's own output arrive. An owner
- * that reports the end only when every holder of the capture closes still waits for it.
+ * Consumes the command's output while `write` records it. The owner reports the end of a command with its MAIN process, so a command that
+ * left a process in the background returns there and a bounded grace lets the tail of its own output arrive; that process is never ended
+ * and never waited for. What it writes after the result belongs to no call and is not recorded.
  */
 async function drainOutput(process: ReturnType<GuestOwner['exec']>, write: (chunk: { data: Buffer }) => Promise<void>) {
   const chunks = process.output()[Symbol.asyncIterator]();
@@ -158,8 +158,10 @@ function commandArgv(channel: boolean, reviewer: boolean, credential: string | u
 }
 
 /**
- * The timeout of one command. When it expires, an adapter that can end the program ends its process group; without that, or when the end
- * is not confirmed, only the host side of the command is abandoned (`lifetime`) and its effects stay unknown.
+ * The timeout a command DECLARES. When it expires, an adapter that can end the program ends its process group; without that, or when the
+ * end is not confirmed, only the host side of the command is abandoned (`lifetime`) and its effects stay unknown. A command that declares
+ * no timeout gets no deadline at all: the only ceiling of a command is the life of the environment it runs in, which the boot's clock
+ * interrupts with an uncertain effect, and a value longer than what is left of it is neither refused nor shortened.
  */
 function commandDeadline(seconds: number | undefined, lifetime: ReturnType<typeof commandLifetime>) {
   let timer: ReturnType<typeof setTimeout> | undefined;

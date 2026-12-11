@@ -35,15 +35,27 @@ export const guestUserOfRole = (role: ToolContext['role']): GuestUser => (role =
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 /** Where a tool call registers its process in the guest (v2 ticket 11). `call` is a host-generated UUID: nothing in the guest can guess it. */
 export const callMarker = (call: string) => `/tmp/factory-call-${call}`;
+/** The byte that opens and closes a trailer: no command of the Builder produces it, so the channel tells it apart from output. */
+const trailerEdge = 0x1e;
+/** The one-write trailer that carries the end of a call's MAIN process over the capture: the call and its exit status, between edges. */
+export const callEndTrailer = (call: string, exitCode: number) => `\u001e${call} ${exitCode}\u001e`;
+/** The trailer as a shell writes it: one write, small enough to stay atomic on the capture while a background process writes to it too. */
+const trailerProgram = (call: string) => `printf '\\036%s %s\\036' ${quote(call)} "$status"`;
 /**
  * The bash text of one tool program: the fixed argument vector of the tool backends, every word single-quoted. It carries no secret.
  *
- * `call` (v2 ticket 11): the program first writes its own PID to the call's marker. `sshd` runs each command as the leader of a new
- * session, and `exec` keeps that PID, so the PID is the process GROUP of everything the call starts; it is what `endCallProgram` kills
- * after a reconnection. Observed with OpenSSH 10.2 and bash 5.3 in a local container on 2026-11-22.
+ * `call`: the program first writes its own PID to the call's marker. `sshd` runs each command as the leader of a new session, so the PID
+ * is the process GROUP of everything the call starts; it is what `endCallProgram` kills after a reconnection.
+ *
+ * The shell does not replace itself with the program: it waits for it, writes the trailer with the exit status it got and exits. A process
+ * the command left in the background keeps running and keeps the capture descriptors it inherited, and the trailer is what the channel
+ * reads to know that the MAIN process ended, without waiting for that process. The redirection a command may do applies to its own
+ * program only, never to the subshell `&` creates, which is why the end of the main process travels inside the capture.
  */
-export const toolScript = (argv: readonly string[], cwd = '/', call?: string) =>
-  `${call === undefined ? '' : `echo $$ > ${quote(callMarker(call))} && `}cd ${quote(cwd)} && exec ${argv.map(quote).join(' ')}`;
+export const toolScript = (argv: readonly string[], cwd = '/', call?: string) => {
+  const program = `${argv.map(quote).join(' ')}; status=$?;${call === undefined ? '' : ` ${trailerProgram(call)};`} exit $status`;
+  return `${call === undefined ? '' : `echo $$ > ${quote(callMarker(call))} && `}cd ${quote(cwd)} && ${program}`;
+};
 /**
  * v2 ticket 11 (V2-21): ends the process group of a call whose connection dropped, over a NEW connection as the same guest user (the
  * proof showed a closed connection does not end the process). The group gets TERM, up to two seconds to stop, then KILL; a process the
@@ -85,6 +97,73 @@ export const endCallProgram = (call: string): GuestExecRequest => ({
 });
 /** The one-line answer of `endCallProgram`, when it is one of its own fixed words (nothing else of a guest's output is ever recorded). */
 export const endCallOutcome = (stdout: string): string | undefined => /^call-[a-z-]{1,40}$/.exec(stdout.split('\n', 1)[0] ?? '')?.[0];
+
+/** Whether the byte at `index` is one of the digits of an exit status. */
+const isDigit = (byte: number | undefined) => byte !== undefined && byte >= 0x30 && byte <= 0x39;
+/** An exit status of the guest is at most three digits; more of them are the command's own output. */
+const maxStatusDigits = 3;
+/** What one edge byte of the capture turned out to be. */
+type TrailerRead = { kind: 'output' } | { kind: 'incomplete' } | { kind: 'trailer'; exitCode: number };
+/** Reads the trailer of `call` that would start at `at`, an edge byte of `stream`, with as much of it as has arrived. */
+function readTrailerAt(stream: Buffer, at: number, head: Buffer): TrailerRead {
+  const seen = Math.min(stream.length - at, head.length);
+  if (!stream.subarray(at, at + seen).equals(head.subarray(0, seen))) return { kind: 'output' };
+  if (seen < head.length) return { kind: 'incomplete' };
+  const first = at + head.length;
+  let end = first;
+  while (end - first < maxStatusDigits && isDigit(stream[end])) end += 1;
+  if (end === first || end === stream.length) return end === first ? { kind: 'output' } : { kind: 'incomplete' };
+  if (stream[end] !== trailerEdge) return { kind: 'output' };
+  return { kind: 'trailer', exitCode: Number(stream.subarray(first, end).toString('utf8')) };
+}
+
+/**
+ * The capture of one call as the caller reads it: the trailer is taken out of the stream and the bytes before it are released in order, so
+ * neither the record nor the output the model reads ever holds the bytes of the mechanism. The trailer can arrive in pieces between two
+ * reads, so the part that only looks like its beginning is held back; a byte that looks like it and then does not match is released like
+ * any other. After the trailer the capture is not read again: what a process this call left in the background still writes belongs to no
+ * call, and a result that already exists does not change with it.
+ */
+export function callEndFilter(call: string) {
+  const head: Buffer = Buffer.from(`\u001e${call} `, 'utf8');
+  let held: Buffer = Buffer.alloc(0);
+  let exitCode: number | undefined;
+  /** The bytes held back as a possible beginning of the trailer, released when nothing follows them (the capture ended). */
+  const flush = () => {
+    const rest = held;
+    held = Buffer.alloc(0);
+    return rest;
+  };
+  const push = (chunk: Buffer): { data: Buffer; exitCode?: number } => {
+    if (exitCode !== undefined) return { data: Buffer.alloc(0) };
+    const stream = held.length === 0 ? chunk : Buffer.concat([held, chunk]);
+    held = Buffer.alloc(0);
+    const released: Buffer[] = [];
+    let offset = 0;
+    while (offset < stream.length) {
+      const at = stream.indexOf(trailerEdge, offset);
+      if (at < 0) {
+        released.push(stream.subarray(offset));
+        break;
+      }
+      const read = readTrailerAt(stream, at, head);
+      if (read.kind === 'incomplete') {
+        held = stream.subarray(at);
+        break;
+      }
+      if (read.kind === 'trailer') {
+        released.push(stream.subarray(offset, at));
+        exitCode = read.exitCode;
+        break;
+      }
+      released.push(stream.subarray(offset, at + 1));
+      offset = at + 1;
+    }
+    const data = Buffer.concat(released);
+    return exitCode === undefined ? { data } : { data, exitCode };
+  };
+  return { push, flush };
+}
 
 /** Reconnection of a dropped channel with the environment alive (V2-21): bounded, then the boot serves no more calls. Never a loop. */
 export const channelReconnect = Object.freeze({ attempts: 5, intervalSeconds: 5 });
@@ -172,6 +251,38 @@ async function gather(stdin: string | AsyncIterable<Buffer> | undefined): Promis
 }
 
 /**
+ * The result of a call that arrives before its connection ends, and whether it did: the trailer of the guest program is what a call whose
+ * output is still held by a background process reports as its end.
+ */
+function callEnd() {
+  let settle!: (result: GuestExecResult) => void;
+  const result = new Promise<GuestExecResult>(resolve => {
+    settle = resolve;
+  });
+  let ended = false;
+  return {
+    result,
+    settle(value: GuestExecResult) {
+      ended = true;
+      settle(value);
+    },
+    ended: () => ended,
+  };
+}
+
+/**
+ * The connection of a call, held to the life of the call only until the call has its result: a process the call left in the background
+ * keeps writing to the capture of a call that already returned, and closing the connection under it would end it.
+ */
+function connectionLife(signal: AbortSignal) {
+  const life = new AbortController();
+  const end = () => life.abort();
+  signal.addEventListener('abort', end, { once: true });
+  if (signal.aborted) end();
+  return { signal: life.signal as AbortSignal, release: () => signal.removeEventListener('abort', end) };
+}
+
+/**
  * What a channel outcome means to the tool backends. ONLY an exit status of the program is a result; a connection that was refused, lost
  * or closed gives none, and the backends then answer with their own "effects unknown" codes, as for an exec that did not settle.
  * A drop under a program that STARTED carries how the adapter left it (v2 ticket 11): the backends report the uncertain effect and, when
@@ -201,6 +312,17 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
       let wake: (() => void) | null = null;
       let finished = false;
       const cut = new AbortController();
+      // The call's own end, which the guest program reports inside the capture (its trailer) before the connection closes.
+      const call = randomUUID();
+      const end = callEnd();
+      // The capture of the connection in flight. Bytes that only look like the beginning of the trailer are held back until the next read.
+      let capture = callEndFilter(call);
+      const releaseHeld = () => {
+        const rest = capture.flush();
+        if (rest.length === 0) return;
+        pending.push(rest);
+        wake?.();
+      };
       // Why the adapter cut the call, and whether end-call then confirmed the end of its group.
       let cause: 'interrupt' | 'timeout' = 'interrupt';
       let groupEnded = false;
@@ -208,20 +330,33 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
         const stdin = await gather(options.stdin);
         if (options.signal.aborted) return { status: 'lost' };
         if (gone?.aborted) return { status: 'dropped', outcome: 'environment-ended', started: false };
-        const call = randomUUID();
         const interrupt = () => cut.abort();
-        const signal = AbortSignal.any([options.signal, cut.signal, ...(gone ? [gone] : [])]);
-        const run = () =>
-          channel.exec(
+        const life = connectionLife(options.signal);
+        const signal = AbortSignal.any([life.signal, cut.signal, ...(gone ? [gone] : [])]);
+        const run = () => {
+          releaseHeld();
+          capture = callEndFilter(call);
+          const connection = channel.exec(
             { program: 'tool', script: toolScript(argv, options.cwd, call), environment: options.env ?? {}, ...(stdin.length > 0 ? { stdin } : {}) },
             {
               signal,
               onData: data => {
-                pending.push(data);
-                wake?.();
+                if (end.ended()) return;
+                const filtered = capture.push(data);
+                if (filtered.data.length > 0) {
+                  pending.push(filtered.data);
+                  wake?.();
+                }
+                if (filtered.exitCode === undefined) return;
+                life.release();
+                end.settle({ status: 'exited', exitCode: filtered.exitCode, stdout: '', stderr: '' });
               },
             },
           );
+          // The connection outlives the call when a background process holds the capture; its own result is then never awaited.
+          void connection.catch(() => {});
+          return Promise.race([connection, end.result]);
+        };
         interrupts?.add(interrupt);
         let first: GuestExecResult;
         try {
@@ -250,11 +385,10 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
           finished = true;
           wake?.();
         });
-      // shortcut: the channel reports the end of a command only when the connection closes, so a background process that kept the capture
-      // descriptors makes the result wait for it; only the guest program can report the main process's exit. Upgrade here when a background
-      // command must return at the main process on this adapter.
       return {
         async terminate() {
+          // A call that already has its result is not cut: its connection stays with the processes it left behind.
+          if (end.ended()) return false;
           cause = 'timeout';
           cut.abort();
           await outcome;
@@ -270,9 +404,11 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
             });
             wake = null;
           }
-          const end = await outcome;
-          if (options.stderr === 'pipe' && end.status === 'exited' && end.stderr.length > 0)
-            yield { stream: 'stderr' as const, data: Buffer.from(end.stderr, 'utf8') };
+          const done = await outcome;
+          releaseHeld();
+          while (pending.length > 0) yield { stream: 'stdout' as const, data: pending.shift()! };
+          if (options.stderr === 'pipe' && done.status === 'exited' && done.stderr.length > 0)
+            yield { stream: 'stderr' as const, data: Buffer.from(done.stderr, 'utf8') };
         },
       };
     },

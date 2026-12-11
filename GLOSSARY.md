@@ -159,6 +159,9 @@ Dono dos ambientes isolados em que os agentes trabalham.
 **Sandbox**:
 Ambiente isolado em que um Builder executa código e testes de um Work.
 
+**Environment** (Ambiente):
+O ambiente de uma vida do Sandbox: o que um Sandbox adapter prepara a partir da Declaração de ambiente e de que cada boot nasce. A vida do ambiente é o teto de um comando que não declara `timeout`: quando o Sandbox chega na rotação planejada, a chamada em curso é interrompida e recebe um Efeito incerto, e a invocação continua.
+
 **Indeterminate effect** (Efeito incerto):
 Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o Sandbox acabou durante ela.
 
