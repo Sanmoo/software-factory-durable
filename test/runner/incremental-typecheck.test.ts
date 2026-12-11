@@ -7,13 +7,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeOrphanOutput, tscArguments, tscFindings } from '../../scripts/test-runner/steps.ts';
 
-/** A two-file tree laid out like the repository (tsconfig.json, outDir dist), where b.ts depends on a type of a.ts. */
+/**
+ * A two-file tree laid out like the repository (tsconfig.json with its own compiler options, outDir dist), where b.ts depends on a type of
+ * a.ts. `skipLibCheck` is the repository's setting: without it every compile also checks the standard library declarations, which tripled
+ * the cost of each one and made this file the most expensive of the validation by change without adding a case.
+ */
 async function tree(): Promise<{ root: string; tsc: (tier: 'ci' | 'full') => { ok: boolean; output: string }; [Symbol.asyncDispose]: () => Promise<void> }> {
   const root = await mkdtemp(join(tmpdir(), 'sf-tsc-'));
   await symlink(resolve('node_modules'), join(root, 'node_modules'));
   await writeFile(
     join(root, 'tsconfig.json'),
-    JSON.stringify({ compilerOptions: { strict: true, module: 'NodeNext', rootDir: '.', outDir: 'dist', types: [] }, include: ['*.ts'] }),
+    JSON.stringify({ compilerOptions: { strict: true, module: 'NodeNext', skipLibCheck: true, rootDir: '.', outDir: 'dist', types: [] }, include: ['*.ts'] }),
   );
   await writeFile(join(root, 'a.ts'), 'export type Price = { cents: number };\n');
   await writeFile(join(root, 'b.ts'), "import type { Price } from './a.js';\nexport const total = (p: Price): number => p.cents;\n");
