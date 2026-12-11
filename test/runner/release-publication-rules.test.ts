@@ -6,6 +6,14 @@ const commit = 'a'.repeat(40);
 const otherCommit = 'b'.repeat(40);
 const validatedAt = '2026-12-11T03:30:00.000Z';
 
+/** The record `npm run test:full` writes for a commit, with the outcome of each check. */
+const validation = (covered: string, checks: Record<string, 'passed' | 'failed' | 'not run'>) => ({
+  policyVersion: 'v16',
+  commit: covered,
+  finishedAt: validatedAt,
+  checks,
+});
+
 const facts = (overrides: Partial<ReleasePublicationFacts> = {}): ReleasePublicationFacts => ({
   version: '0.1.0',
   packageVersion: '0.1.0',
@@ -15,7 +23,7 @@ const facts = (overrides: Partial<ReleasePublicationFacts> = {}): ReleasePublica
   tag: { local: false, remote: false },
   githubRelease: false,
   host: { platform: 'linux', arch: 'x64' },
-  integralValidation: { commit, finishedAt: validatedAt, checks: { types: 'passed', 'integral-pass': 'passed', 'e2e-release': 'passed' } },
+  integralValidation: validation(commit, { types: 'passed', 'integral-pass': 'passed', 'e2e-release': 'passed' }),
   ...overrides,
 });
 
@@ -107,35 +115,31 @@ const refusals: { name: string; facts: Partial<ReleasePublicationFacts>; code: s
   },
   {
     name: 'an integral validation record that covers no check',
-    facts: { integralValidation: { commit, finishedAt: validatedAt, checks: {} } },
+    facts: { integralValidation: validation(commit, {}) },
     code: 'RELEASE_PUBLISH_VALIDATION_MISSING',
     message: /covers no check/,
   },
   {
     name: 'an integral validation of another commit',
-    facts: { integralValidation: { commit: otherCommit, finishedAt: validatedAt, checks: { types: 'passed' } } },
+    facts: { integralValidation: validation(otherCommit, { types: 'passed' }) },
     code: 'RELEASE_PUBLISH_VALIDATION_OTHER_COMMIT',
     message: new RegExp(`covers ${otherCommit}, not HEAD ${commit}`),
   },
   {
     name: 'an integral validation with a failed check',
-    facts: {
-      integralValidation: { commit, finishedAt: validatedAt, checks: { types: 'passed', 'e2e-release': 'failed', 'random-order': 'failed' } },
-    },
+    facts: { integralValidation: validation(commit, { types: 'passed', 'e2e-release': 'failed', 'random-order': 'failed' }) },
     code: 'RELEASE_PUBLISH_VALIDATION_FAILED',
     message: new RegExp(`The integral validation of ${commit} has checks that did not pass: e2e-release, random-order`),
   },
   {
     name: "an integral validation whose failing checks are named in the record's order",
-    facts: {
-      integralValidation: { commit, finishedAt: validatedAt, checks: { 'random-order': 'failed', types: 'passed', 'e2e-release': 'failed' } },
-    },
+    facts: { integralValidation: validation(commit, { 'random-order': 'failed', types: 'passed', 'e2e-release': 'failed' }) },
     code: 'RELEASE_PUBLISH_VALIDATION_FAILED',
     message: /did not pass: e2e-release, random-order/,
   },
   {
     name: 'an integral validation with a check that did not run',
-    facts: { integralValidation: { commit, finishedAt: validatedAt, checks: { types: 'passed', 'go-tests': 'not run' } } },
+    facts: { integralValidation: validation(commit, { types: 'passed', 'go-tests': 'not run' }) },
     code: 'RELEASE_PUBLISH_VALIDATION_FAILED',
     message: /did not pass: go-tests/,
   },
