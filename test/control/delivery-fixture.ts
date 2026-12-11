@@ -117,6 +117,7 @@ export function ownFacts(overrides: Partial<OwnPullRequestFacts> = {}): OwnPullR
     merged: false,
     mergedAt: null,
     mergeCommitSha: null,
+    mergeCommitOrigin: null,
     headRef: 'factory/3-own',
     headSha,
     headRepositoryId: 3,
@@ -132,6 +133,7 @@ export const merged = (overrides: Partial<OwnPullRequestFacts> = {}) =>
     merged: true,
     mergedAt: '2026-11-14T12:00:00Z',
     mergeCommitSha: 'b'.repeat(40),
+    mergeCommitOrigin: { from: 'pull-request' },
     reported: { mergeCommitSha: 'value', merged: 'value' },
     ...overrides,
   });

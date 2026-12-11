@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { GitHubScope } from '../contracts/index.js';
 import { cleanupRefusal, type BranchCleanupSelection, type CleanupFacts } from './ref-facts.js';
-import { InvalidGitHubObservation, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
+import { AccessFailure, InvalidGitHubObservation, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 
 // Ticket 17 operations of the approved CodeRepository contract (Q4B): `readOwnMerge` (facts of a KNOWN own pull request, never a
 // decision) and `cleanupBranch` (deletion of the selected own branch under its own cleanup grant, with ownership/concurrency checks).
@@ -19,6 +19,8 @@ export type OwnPullRequestFacts = {
   merged: boolean;
   mergedAt: string | null;
   mergeCommitSha: string | null;
+  /** Where `mergeCommitSha` came from; null while the pull request is not merged, so no merge commit is recorded. */
+  mergeCommitOrigin: MergeCommitOrigin | null;
   headRef: string;
   headSha: string;
   headRepositoryId: number | null;
@@ -27,6 +29,11 @@ export type OwnPullRequestFacts = {
   /** What GitHub actually sent for the optional fields (`absent` = no key in the response): a null merge commit is explained, never guessed. */
   reported: { mergeCommitSha: 'value' | 'null' | 'absent'; merged: 'value' | 'absent' };
 };
+/**
+ * Where the commit recorded beside a merge came from: the pull request itself, the `merged` event of its issue (the API version in use no
+ * longer sends `merge_commit_sha` on a merged pull request), or a read that did not give it (`unread`, with the reason it is missing).
+ */
+export type MergeCommitOrigin = { from: 'pull-request' } | { from: 'merged-event' } | { from: 'unread'; reason: string };
 /** An unavailable read never proves a merge, a closure or its absence. */
 export type OwnPullRequestObservation =
   | { kind: 'observed'; source: 'github-rest'; observedAt: string; repositoryId: number; pullRequest: OwnPullRequestFacts }
@@ -75,12 +82,63 @@ const pullSchema = z.object({
   head: z.object({ ref: z.string().min(1).max(512), sha, repo: z.object({ id: z.number().int().positive().safe() }).nullable() }),
   base: z.object({ ref: z.string().min(1).max(512), repo: z.object({ id: z.number().int().positive().safe() }).nullable().optional() }),
 });
+/**
+ * Issue events of a pull request: only `merged` matters here, and only its `commit_id`; any other event is ignored. A listing that is not
+ * complete within `eventPages` is a failure of the read, never a truncated history.
+ */
+const eventsSchema = z.array(z.object({ event: z.string().min(1).max(64), commit_id: sha.nullish() }));
+const eventPages = 10;
 /** Field paths of a schema failure (never values): diagnosable without copying payload content into records. */
 const paths = (error: z.ZodError) => [...new Set(error.issues.map(issue => issue.path.join('.') || '(root)'))].slice(0, 12).join(', ');
 /** `merged` (when GitHub sends it) must agree with `merged_at`; a contradiction is never resolved by guessing. */
 const mergedOf = (pull: z.infer<typeof pullSchema>) =>
   pull.merged === undefined || pull.merged === (pull.merged_at !== null) ? pull.merged_at !== null : null;
 const encode = (branch: string) => branch.split('/').map(encodeURIComponent).join('/');
+
+/** The `commit_id` of the last `merged` event that carries one (GitHub reports the merge commit there); null when none does. */
+function lastMergedCommit(events: readonly { event: string; commit_id?: string | null | undefined }[]): string | null {
+  let commit: string | null = null;
+  for (const event of events) if (event.event === 'merged' && event.commit_id) commit = event.commit_id;
+  return commit;
+}
+
+/** The commit of the issue's last `merged` event, or the reason the read did not give it (failed, incomplete or without that event). */
+async function mergedEventCommit(
+  session: GitHubSession,
+  repository: string,
+  number: number,
+): Promise<{ commit: string; reason: null } | { commit: null; reason: string }> {
+  let events: unknown[];
+  try {
+    events = await session.list(`/repos/${repository}/issues/${number}/events`, { maxPages: eventPages });
+  } catch (error) {
+    // A read that failed or came incomplete is a missing commit with that reason, never a failed delivery read.
+    if (!(error instanceof AccessFailure || error instanceof InvalidGitHubObservation)) throw error;
+    return { commit: null, reason: `MERGE_EVENT_READ_FAILED:${error instanceof AccessFailure ? error.code : 'INVALID_GITHUB_PAYLOAD'}` };
+  }
+  const parsed = eventsSchema.safeParse(events);
+  if (!parsed.success) return { commit: null, reason: 'MERGE_EVENT_READ_FAILED:INVALID_GITHUB_PAYLOAD' };
+  const commit = lastMergedCommit(parsed.data);
+  return commit === null ? { commit: null, reason: 'MERGE_EVENT_ABSENT' } : { commit, reason: null };
+}
+
+/**
+ * The merge commit of a merged pull request and where it came from. The API version in use no longer sends `merge_commit_sha` on a merged
+ * pull request: the last `merged` event of its issue carries it, read in the same session and grant. A failed or incomplete read of those
+ * events, or a complete one without that event, records no commit and its reason: the merge itself stands.
+ */
+async function mergeCommitOf(
+  session: GitHubSession,
+  repository: string,
+  number: number,
+  reported: string | null | undefined,
+  merged: boolean,
+): Promise<{ sha: string | null; origin: MergeCommitOrigin | null }> {
+  if (!merged) return { sha: reported ?? null, origin: null };
+  if (reported) return { sha: reported, origin: { from: 'pull-request' } };
+  const read = await mergedEventCommit(session, repository, number);
+  return read.commit === null ? { sha: null, origin: { from: 'unread', reason: read.reason } } : { sha: read.commit, origin: { from: 'merged-event' } };
+}
 
 /** Tip of one exact branch from a complete matching-refs listing: null = absent. */
 async function branchTip(session: GitHubSession, repository: string, branch: string): Promise<string | null> {
@@ -115,7 +173,9 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
     },
     async readOwnMerge(pr: PullRequestRef): Promise<OwnPullRequestObservation> {
       if (!Number.isSafeInteger(pr.number) || pr.number <= 0) throw new Error('INVALID_PULL_REQUEST_REF');
-      type Checked = { ok: true; pull: z.infer<typeof pullSchema>; merged: boolean } | { ok: false; code: string; detail: string };
+      type Checked =
+        | { ok: true; pull: z.infer<typeof pullSchema>; merged: boolean; commit: { sha: string | null; origin: MergeCommitOrigin | null } }
+        | { ok: false; code: string; detail: string };
       // Each check is reported by its own code (never one generic invalid payload), so a real-run hold names exactly what failed.
       const read = await options.github.read(pr.repo, 'delivery-read', async (session): Promise<Checked> => {
         if (session.repositoryId !== pr.repositoryId)
@@ -130,7 +190,8 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
         }
         const merged = mergedOf(parsed.data);
         if (merged === null) return { ok: false, code: 'PULL_REQUEST_MERGE_FACTS_INCONSISTENT', detail: '`merged` contradicts `merged_at`.' };
-        return { ok: true, pull: parsed.data, merged };
+        const commit = await mergeCommitOf(session, pr.repo.repository, pr.number, parsed.data.merge_commit_sha, merged);
+        return { ok: true, pull: parsed.data, merged, commit };
       });
       if (!read.ok)
         return {
@@ -149,7 +210,7 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
           code: read.value.code,
           nextStep: `Pull request state unknown (no merge, closure or absence concluded). ${read.value.detail}`,
         };
-      const { pull, merged } = read.value;
+      const { pull, merged, commit } = read.value;
       return {
         kind: 'observed',
         source: 'github-rest',
@@ -164,7 +225,8 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
           draft: pull.draft,
           merged,
           mergedAt: pull.merged_at,
-          mergeCommitSha: pull.merge_commit_sha ?? null,
+          mergeCommitSha: commit.sha,
+          mergeCommitOrigin: commit.origin,
           headRef: pull.head.ref,
           headSha: pull.head.sha,
           headRepositoryId: pull.head.repo?.id ?? null,

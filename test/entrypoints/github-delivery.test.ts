@@ -31,14 +31,21 @@ test('readOwnMerge reports merge facts of the known own pull request under a rea
     merged: true,
     mergedAt: '2026-11-14T12:00:00Z',
     mergeCommitSha: mergeSha,
+    mergeCommitOrigin: { from: 'merged-event' },
     headRef: 'factory/3-abcdef12',
     headSha: ownSha,
     headRepositoryId: 3,
     baseRef: 'main',
     baseRepositoryId: 3,
-    reported: { mergeCommitSha: 'value', merged: 'value' },
+    reported: { mergeCommitSha: 'absent', merged: 'value' },
   });
-  const grants = (await world.trace()).filter(entry => entry.permissions);
+  const trace = await world.trace();
+  assert.deepEqual(
+    trace.filter(entry => entry.endpoint.includes('/issues/42/events')).map(entry => [entry.method, entry.endpoint]),
+    [['GET', '/repos/acme/project/issues/42/events?per_page=100&page=1']],
+    'the merged event of the issue was read in the same session',
+  );
+  const grants = trace.filter(entry => entry.permissions);
   assert.deepEqual(
     grants.map(entry => entry.permissions),
     [{ metadata: 'read', contents: 'read', pull_requests: 'read' }],
@@ -50,6 +57,69 @@ test('readOwnMerge reports merge facts of the known own pull request under a rea
   const failed = await adapter(world.root, world.executable).readOwnMerge!(ref);
   assert.equal(failed.kind, 'unavailable', 'a failed read is never a merge or a closure');
   assert.doesNotMatch(JSON.stringify(failed), /synthetic-installation-secret/);
+});
+
+test('a merge_commit_sha the pull request still carries is used as is, without reading the issue events', async t => {
+  const world = await deliveryWorld(t, { pulls: [ownPull({ merge_commit_sha: mergeSha })], refs: { 'factory/3-abcdef12': ownSha } });
+  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.deepEqual(
+    observation.kind === 'observed' && [
+      observation.pullRequest.mergeCommitSha,
+      observation.pullRequest.mergeCommitOrigin,
+      observation.pullRequest.reported.mergeCommitSha,
+    ],
+    [mergeSha, { from: 'pull-request' }, 'value'],
+  );
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/issues/')),
+    [],
+    'no event read when the pull request answers',
+  );
+});
+
+test('a failed read of the issue events keeps the merge, with no commit and the reason', async t => {
+  const world = await deliveryWorld(t, { pulls: [ownPull()], refs: { 'factory/3-abcdef12': ownSha } });
+  await world.update(state => {
+    state.faults = { '/events': 502 };
+  });
+  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.equal(observation.kind, 'observed', 'the delivery never becomes unavailable because of the merge commit');
+  assert.deepEqual(
+    observation.kind === 'observed' && [observation.pullRequest.merged, observation.pullRequest.mergeCommitSha, observation.pullRequest.mergeCommitOrigin],
+    [true, null, { from: 'unread', reason: 'MERGE_EVENT_READ_FAILED:GITHUB_QUERY_FAILED' }],
+  );
+});
+
+test('a complete read of the issue events without a merged commit records no commit and the reason', async t => {
+  const world = await deliveryWorld(t, {
+    pulls: [ownPull()],
+    refs: { 'factory/3-abcdef12': ownSha },
+    issueEvents: { 42: [{ id: 76001, node_id: 'MEE_1', event: 'closed', commit_id: null, created_at: '2026-11-14T12:00:00Z' }] },
+  });
+  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.deepEqual(observation.kind === 'observed' && [observation.pullRequest.mergeCommitSha, observation.pullRequest.mergeCommitOrigin], [
+    null,
+    { from: 'unread', reason: 'MERGE_EVENT_ABSENT' },
+  ]);
+});
+
+test('the LAST merged event of the issue names the merge commit', async t => {
+  const world = await deliveryWorld(t, {
+    pulls: [ownPull()],
+    refs: { 'factory/3-abcdef12': ownSha },
+    issueEvents: {
+      42: [
+        { id: 76001, node_id: 'MEE_1', event: 'merged', commit_id: 'c'.repeat(40), created_at: '2026-11-14T11:00:00Z' },
+        { id: 76002, node_id: 'MEE_2', event: 'labeled', commit_id: null, created_at: '2026-11-14T11:30:00Z' },
+        { id: 76003, node_id: 'MEE_3', event: 'merged', commit_id: mergeSha, created_at: '2026-11-14T12:00:00Z' },
+      ],
+    },
+  });
+  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.deepEqual(observation.kind === 'observed' && [observation.pullRequest.mergeCommitSha, observation.pullRequest.mergeCommitOrigin], [
+    mergeSha,
+    { from: 'merged-event' },
+  ]);
 });
 
 const restDeletes = (trace: { method: string; endpoint: string }[]) =>

@@ -1194,6 +1194,7 @@ function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
       merged: pull.merged,
       mergedAt,
       mergeCommitSha: pull.mergeCommitSha,
+      mergeCommitOrigin: pull.mergeCommitSha ? { from: 'pull-request' } : null,
       headRef: pull.headRef,
       headSha: pull.headSha,
       headRepositoryId: pull.headRepositoryId,

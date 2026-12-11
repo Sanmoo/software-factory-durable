@@ -35,7 +35,7 @@ import {
   type Grant,
 } from './responses.js';
 import { createUsageLedger } from './usage.js';
-export { InvalidGitHubObservation, planUnavailable };
+export { AccessFailure, InvalidGitHubObservation, planUnavailable };
 
 const permissions = {
   tracker: { metadata: 'read', issues: 'write' },

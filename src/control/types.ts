@@ -81,8 +81,8 @@ import type {
   JiraTicketRef,
   TicketRef,
 } from '../issue-tracker/index.js';
-import type { CodeRepository, VisualEvidenceObservation } from '../code-repository/index.js';
-export type { BranchCleanupResult, OwnPullRequestFacts } from '../code-repository/index.js';
+import type { CodeRepository, MergeCommitOrigin, VisualEvidenceObservation } from '../code-repository/index.js';
+export type { BranchCleanupResult, MergeCommitOrigin, OwnPullRequestFacts } from '../code-repository/index.js';
 export type { ConversationCommentFact, FeedbackObservation, ReviewCommentFact, ReviewFact } from '../code-repository/index.js';
 import type { Hold, HoldCode } from './rules/admission.js';
 import type { BoundedComments } from './rules/ticket-comments.js';
@@ -2764,6 +2764,8 @@ export type MergeObservation = {
 export type MergeFacts = {
   mergedAt: string;
   mergeCommitSha: string | null;
+  /** Where `mergeCommitSha` came from, and why it is missing when it is (absent on records written before this field). */
+  mergeCommitOrigin?: MergeCommitOrigin;
   headSha: string;
   pullRequestId: number;
   number: number;

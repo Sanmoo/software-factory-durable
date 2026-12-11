@@ -63,6 +63,7 @@ test('a failed read concludes nothing; a confirmed merge of the own PR delivers 
   assert.deepEqual(work.delivery?.merge && { ...work.delivery.merge, confirmedAt: 'x', observedAt: 'x' }, {
     mergedAt: '2026-11-14T12:00:00Z',
     mergeCommitSha: 'b'.repeat(40),
+    mergeCommitOrigin: { from: 'pull-request' },
     headSha,
     pullRequestId: 9042,
     number: 42,
