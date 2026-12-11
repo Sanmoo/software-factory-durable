@@ -248,7 +248,9 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 /** Host parse of a probe's stdout; anything else is an unavailable snapshot (never a guessed identity). */
 export const contentProbeSchema = z.strictObject({ sha256, clean: z.boolean(), headMatches: z.boolean() });
 const count = z.number().int().nonnegative().max(1_000_000);
-const patch = z.strictObject({ path: guestPath('/artifacts/review/r'), bytes: count.max(Number.MAX_SAFE_INTEGER), sha256 });
+/** A patch is a file of the guest and only its size travels in the summary: no counter bound holds it, a safe integer does. */
+const patchBytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const patch = z.strictObject({ path: guestPath('/artifacts/review/r'), bytes: patchBytes, sha256 });
 const version = z.strictObject({ version: z.string().regex(/^v[1-9][0-9]{0,3}$/), sources: guestPath('/artifacts/'), sha256 }).nullable();
 export const handoffSummarySchema = z.strictObject({
   version: z.literal(1),
@@ -277,6 +279,22 @@ export const handoffSummarySchema = z.strictObject({
   content: z.strictObject({ sha256, clean: z.boolean(), headMatches: z.boolean() }).optional(),
   preserved: z.strictObject({ commit: z.string().regex(hex40), ancestor: z.boolean() }).optional(),
 });
+const fieldSegment = (segment: PropertyKey) =>
+  typeof segment === 'number' ? String(segment) : typeof segment === 'string' && /^[A-Za-z0-9_$-]{1,32}$/.test(segment) ? segment : '?';
+/**
+ * What a failed capture tells Control: the code and the stage of the program's own failure (`GIT_FAILED:git-head`), or the field path and
+ * the problem code of a refused summary (`patches.committed.bytes:too_big`). Bounded, and never a value or text the guest chose.
+ */
+export const handoffFailureDetailSchema = z.string().regex(/^[A-Za-z0-9_$?.-]{1,200}:[a-z_-]{1,32}$/);
+
+/** Why a summary was refused, in the form `handoffFailureDetailSchema` carries; undefined when the failure names no field. */
+export function summaryRefusalDetail(error: unknown): string | undefined {
+  if (!(error instanceof z.ZodError) || error.issues.length === 0) return undefined;
+  const issue = error.issues[0]!;
+  const field = issue.path.slice(0, 8).map(fieldSegment).join('.').slice(0, 100) || '$';
+  return `${field}:${issue.code}`;
+}
+
 /** Strict parse of the program's stdout (already filtered by Records); anything else is a failed capture, never a guessed handoff. */
 export function parseHandoffSummary(stdout: string, round: number, baseCommit: string, preserve?: string): ProposalHandoff {
   const parsed = handoffSummarySchema.parse(JSON.parse(stdout));

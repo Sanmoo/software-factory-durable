@@ -22,7 +22,7 @@ import { recordTicketDocument, type TicketCapture } from './read-ticket.js';
 import { connect, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { Invocation } from './worker-start.js';
 import type { WorkerIpc } from './worker-process.js';
-import { handoffSummarySchema } from './handoff.js';
+import { handoffFailureDetailSchema, handoffSummarySchema } from './handoff.js';
 import { hostPushPolicy } from './push-policy.js';
 export { pushDenied, type PushPolicy } from './push-policy.js';
 import { resolvedDeclarationsSchema } from './gates.js';
@@ -279,10 +279,7 @@ const handoffEventSchema = z.union([
     round: z.number().int().min(1).max(99),
     status: z.literal('failure'),
     code: z.string().regex(/^[A-Z_]{1,64}$/),
-    detail: z
-      .string()
-      .regex(/^[A-Z_]{1,32}:[a-z-]{1,32}$/)
-      .optional(),
+    detail: handoffFailureDetailSchema.optional(),
     ...handoffExtras,
   }),
 ]);
