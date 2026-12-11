@@ -46,7 +46,7 @@ _Avoid_: hotfix
 Limites de um Work, fixados na sua admissão: correções, recuperações e continuações. Quando um deles acaba, o Work espera a decisão de um desenvolvedor.
 
 **Execution timeout** (Tempo limite):
-Duração máxima de uma Execution, configurada por repositório. Uma Execution que a ultrapassa é interrompida.
+Duração máxima de uma Execution, configurada por repositório: 4 h quando ele não declara outro valor. Uma Execution que a ultrapassa é interrompida.
 
 **Preservation gate** (Gate de preservação):
 Checagem que a fábrica faz antes de um Sandbox acabar, para confirmar no repositório todo o trabalho do Builder; o que ela recusa volta ao Builder para correção, ou vira Checkpoint quando já não há sessão do Builder, e três recusas seguidas são uma Perda.
