@@ -1,4 +1,4 @@
-import type { CheckpointOutcome } from '../../contracts/index.js';
+import { checkpointCommitLimit, type CheckpointOutcome } from '../../contracts/index.js';
 import type { Session } from './store.js';
 import { allOf, currentExecution, guardedChange, type WorkRecord } from './work-record.js';
 import { liftLiveBlock } from './publication.js';
@@ -29,7 +29,8 @@ function noteDiscarded(
 /** What marks the confirmed commit of an acceptance as the Factory's own checkpoint. */
 const checkpointMark = (made: boolean | undefined) => (made ? { checkpoint: true as const } : {});
 /** The commits a checkpoint published that no review round approved: kept within the bound of the guest's answer, the oldest ones it names. */
-const unreviewedMark = (commits: readonly string[] | undefined) => (commits?.length ? { unreviewed: [...new Set(commits)].slice(0, 32) } : {});
+const unreviewedMark = (commits: readonly string[] | undefined) =>
+  commits?.length ? { unreviewed: [...new Set(commits)].slice(0, checkpointCommitLimit) } : {};
 
 /** One check of the gate. An acceptance is the Work's new confirmed commit, in the same commit. */
 export async function recordGateCheck(

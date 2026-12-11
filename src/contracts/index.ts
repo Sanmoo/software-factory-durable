@@ -364,6 +364,11 @@ export type PreservationObservation =
   | { status: 'unavailable'; code: string };
 /** The subject of every commit the Factory makes itself to save the work of an environment that is still alive: it marks the commit as an automatic checkpoint. */
 export const checkpointCommitSubject = 'WIP: automatic Factory checkpoint';
+/**
+ * How many commits of the Builder a checkpoint names: the guest's fixed program lists at most this many (the oldest ones the push
+ * published, the rest staying in the history it points at), and Control and the doubles keep the same bound so they never disagree.
+ */
+export const checkpointCommitLimit = 32;
 /** Why the Factory's checkpoint was refused by the guest: a secret in what would be versioned, a stash that does not apply when nothing else was committed, or a push the Work branch did not take. */
 export const checkpointRefusalCodes = ['SECRET_FOUND', 'STASH_CONFLICT', 'COMMIT_FAILED', 'PUSH_REJECTED'] as const;
 export type CheckpointRefusalCode = (typeof checkpointRefusalCodes)[number];
