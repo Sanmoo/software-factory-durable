@@ -105,7 +105,7 @@ export type VerdictRefusal = { code: VerdictRefusalCode; description: string };
 export type VerdictCheck =
   { success: true; verdict: z.infer<typeof verdictSchema> } | { success: false; refusal: VerdictRefusal; issues: readonly z.core.$ZodIssue[] };
 /** The fixed description of a message that is not one JSON object at all. */
-const notJson = 'the message is not one JSON object (the bare object, or exactly one fenced block holding it, with nothing else around it)';
+const notJson = 'it is not one JSON object (the bare object, or exactly one fenced block holding it, with nothing else around it)';
 /** The parse error of the candidate JSON with its position; the engine sometimes quotes a fragment of the input back, which is dropped. */
 function parseRefusal(error: unknown, candidate: string): string {
   const raw = error instanceof Error ? error.message : 'the JSON does not open';
