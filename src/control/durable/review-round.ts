@@ -59,6 +59,8 @@ const sessionsOf = (previous: ReviewRoundView | null | undefined) => ({
 /** The plans with the sha256 of the review context their attempt wrote (unchanged when it was not written). */
 const withContext = (plans: ReviewPlan[], written: ReviewContextWrite) =>
   written.status === 'written' ? plans.map(plan => ({ ...plan, review: { ...plan.review, contextSha256: written.sha256 } })) : plans;
+/** What a reviewer's activation receives of its plan: the sha256 of its review context stays in the Control's record. */
+const activatedReview = ({ review: { contextSha256: _recorded, ...review } }: ReviewPlan) => review;
 /** A reviewer retry continues the same session, unless it is a re-read that must start a new one (whose reads the Host counts). */
 const continuedSession = (plan: ReviewPlan, decision: { fresh?: true }) =>
   plan.review.continueFrom && !decision.fresh ? { previousSessions: { [plan.role]: plan.review.continueFrom } } : {};
@@ -288,7 +290,7 @@ export function createReviewRound(deps: {
           },
           prompt: plan.prompt,
           signal: scope.signal,
-          review: plan.review,
+          review: activatedReview(plan),
           ...reviews.reviewer,
           ...recordedReviewerBudget(execution.request),
           ...workingTicket(work, execution.request),

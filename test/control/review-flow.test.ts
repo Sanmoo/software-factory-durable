@@ -334,6 +334,7 @@ test('spec #857: the commits and the changed files go to the review context the 
     // The sha256 of the written file is in the recorded plan of each reviewer, beside the required inputs.
     const role = reviewer.context.role as 'spec' | 'standards';
     assert.deepEqual(recorded[role].input, { required: reviewer.review!.required, missing: [], contextSha256: sha(context!.content) });
+    assert.equal('contextSha256' in reviewer.review!, false, 'the record keeps it; the reviewer activation does not carry it');
   }
 });
 
@@ -427,7 +428,6 @@ test('AC1/AC3/AC4/AC5: handoff -> durable round -> Standards and Spec in paralle
         '/artifacts/review/r1/staged.patch',
         '/artifacts/review/r1/unstaged.patch',
       ],
-      contextSha256: sha(h.execution.contexts[0]!.content),
     });
     assert.match(reviewer.prompt, role === 'spec' ? /preserved request/ : /"heuristic", never presented as a violation/);
     assert.match(reviewer.prompt, /You have the read, bash and read_ticket tools/);

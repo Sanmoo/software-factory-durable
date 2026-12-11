@@ -281,8 +281,8 @@ test('a discovery of the own publication that keeps ending the same is read agai
     ['read', 'read', 'read', '-', 'read', '-', '-', '-', 'read', '-', '-', '-'],
   );
   assert.equal(publicationOf(await h.work()).state, 'awaiting-discovery');
-  // The review round's reads were counted as the Reviewers', the discoveries as the publication's.
-  assert.ok(github.state.origins.includes('reviewers') && github.state.origins.includes('publication'), JSON.stringify(github.state.origins));
+  // The discoveries were counted as the publication's; the review round reads nothing on GitHub (spec #857: no PR description).
+  assert.ok(!github.state.origins.includes('reviewers') && github.state.origins.includes('publication'), JSON.stringify(github.state.origins));
   // Once GitHub answers, the next read (at most 16 cycles later) goes on with the publication.
   delete remote.publicationFailure;
   await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published after the failures');
