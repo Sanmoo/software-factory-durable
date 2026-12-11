@@ -90,6 +90,13 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
     assert.equal(pin.sha256, sha(await readFile(join(root, 'releases', id, pin.path))), platform);
   }
   const { metadata } = manifest;
+  // Ticket 835: the release manifests the real version of the package, copied from package.json instead of a placeholder, and ships it.
+  const project = JSON.parse(await readFile('package.json', 'utf8')) as { name: string; version: string; private: boolean };
+  assert.equal(project.version, '0.1.0');
+  assert.equal(project.private, true, 'nothing is published to npm');
+  assert.deepEqual([metadata.source.project, metadata.source.version], [project.name, project.version]);
+  const shippedPackage = JSON.parse(await readFile(join(root, 'releases', id, 'package.json'), 'utf8')) as { version: string; private: boolean };
+  assert.deepEqual([shippedPackage.version, shippedPackage.private], [project.version, true]);
   // The SQLite that runs is the host Node's: the release declares none (the running storage records it).
   assert.deepEqual([metadata.sqlite, metadata.node.versions.sqlite], [undefined, undefined]);
   assert.equal(metadata.pi.durable.version, '1.5.0');
