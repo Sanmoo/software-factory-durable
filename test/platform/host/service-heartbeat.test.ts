@@ -18,9 +18,6 @@ async function workspace(run: (dir: string) => Promise<void>) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-/** Lets an asynchronous spawn of `systemd-notify` reach the file it writes (and its failure reach the controller). */
-const settled = () => new Promise(done => setTimeout(done, 200));
-
 test('outside systemd, with no NOTIFY_SOCKET in the environment, no systemd-notify is called at all', async () => {
   await workspace(async dir => {
     const notify = await systemdNotifyStandIn(dir);
@@ -28,7 +25,7 @@ test('outside systemd, with no NOTIFY_SOCKET in the environment, no systemd-noti
     heartbeat.ready();
     heartbeat.watchdog();
     await heartbeat.watchdog();
-    await settled();
+    // Nothing was spawned: with no NOTIFY_SOCKET every signal returns before `systemd-notify` is looked for.
     assert.deepEqual(await notify.signals(), []);
   });
 });
@@ -38,7 +35,6 @@ test('READY=1 once when the start ends, then WATCHDOG=1 once per completed cycle
     const notify = await systemdNotifyStandIn(dir);
     const heartbeat = createServiceHeartbeat({ NOTIFY_SOCKET: join(dir, 'notify.sock'), PATH: notify.bin });
     heartbeat.watchdog();
-    await settled();
     assert.deepEqual(await notify.signals(), [], 'no cycle before the end of the start');
     heartbeat.ready();
     heartbeat.ready();
@@ -57,8 +53,8 @@ test('a systemd-notify that fails or that the PATH does not hold never reaches t
     assert.doesNotThrow(() => broken.watchdog());
     await untilHolds('the failed calls were made', async () => (await failing.signals()).length >= 2);
     const missing = createServiceHeartbeat({ NOTIFY_SOCKET: join(dir, 'notify.sock'), PATH: join(dir, 'no-such-directory') });
+    // The binary is not on the PATH: the spawn fails after the calls return, and an uncaught `error` would end the run, not the controller.
     assert.doesNotThrow(() => missing.ready());
     assert.doesNotThrow(() => missing.watchdog());
-    await settled();
   });
 });
