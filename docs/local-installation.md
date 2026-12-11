@@ -964,9 +964,9 @@ Três formas de alertar, da mais simples à mais completa:
 `factory run`, que repassa a parada ao controlador. A parada administrativa espera a cessação confirmada de tudo o que
 ele começou; confirmada, o controlador sai com 0, `Restart=on-failure` não reinicia um exit 0 e a unidade fica
 **`inactive`**, sem disparar `OnFailure=` e sem o watchdog no meio. A unidade fica `failed` numa parada intencional só
-quando a cessação não se confirma (exit 1, que reinicia e pode esgotar as partidas) ou quando a parada passa de
-`TimeoutStopSec=120` e o systemd mata o resto com `SIGKILL`; nesses casos o alerta é legítimo, e o próximo boot
-reconcilia o que ficou.
+quando a cessação não se confirma (exit 1) ou quando a parada passa de `TimeoutStopSec=120` e o systemd mata o resto
+com `SIGKILL`; nenhum dos dois reinicia, porque o `systemctl stop` é uma parada pedida e `Restart=` não vale para ela.
+Nesses casos o alerta é legítimo, e o próximo boot reconcilia o que ficou.
 
 ### Execução longa
 
