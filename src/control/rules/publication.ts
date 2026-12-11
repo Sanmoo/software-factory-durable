@@ -355,7 +355,7 @@ export function otherPublications(works: readonly ListedWork[], self: { workId: 
   const result: OtherPublication[] = [];
   for (const work of works) {
     const branch = ownBranchOf(work);
-    if (work.work_id === self.workId || work.repository.repositoryId !== self.repositoryId || !branch) continue;
+    if (!anotherWorkInRepository(work, self) || !branch) continue;
     const heads = ownHeadsOf(work, branch);
     const live = holdsSlot(work);
     if (heads.length || live) result.push({ workId: work.work_id, branch, heads, ...(live ? { live: true as const } : {}) });
@@ -365,7 +365,7 @@ export function otherPublications(works: readonly ListedWork[], self: { workId: 
 
 /** The own branches of the other Works of this installation in the same repository, whatever their state. */
 export const otherWorkBranches = (works: readonly ListedWork[], self: { workId: string; repositoryId: number }): string[] => [
-  ...new Set(works.filter(work => work.work_id !== self.workId && work.repository.repositoryId === self.repositoryId).flatMap(work => ownBranchOf(work) ?? [])),
+  ...new Set(works.filter(work => anotherWorkInRepository(work, self)).flatMap(work => ownBranchOf(work) ?? [])),
 ];
 /**
  * The own branch of ANOTHER Work of this installation in the same repository that Control's own Cleanup deleted (or is deleting): the branch,
@@ -373,7 +373,6 @@ export const otherWorkBranches = (works: readonly ListedWork[], self: { workId: 
  * from Control state; never inferred from the remote.
  */
 export type OtherWorkCleanup = {
-  workId: string;
   branch: string;
   /** The Work is Delivered: only a Delivered Work's own branch is ever cleaned (an open or cancelled Work keeps its own). */
   delivered: boolean;
@@ -404,9 +403,7 @@ const cleanupEntryOf = (work: ListedWork, self: { workId: string; repositoryId: 
   const resource = resourceOf(work, `remote-branch:${branch}`);
   if (!resource) return [];
   const delivered = work.result === 'delivered';
-  return [
-    { workId: work.work_id, branch, delivered, headSha: delivered ? (work.delivery?.merge?.headSha ?? null) : null, outcome: cleanupOutcomeOf(resource) },
-  ];
+  return [{ branch, delivered, headSha: delivered ? (work.delivery?.merge?.headSha ?? null) : null, outcome: cleanupOutcomeOf(resource) }];
 };
 /** Whether `work` is ANOTHER Work of this installation in the repository `self` decides for. */
 const anotherWorkInRepository = (work: ListedWork, self: { workId: string; repositoryId: number }) =>

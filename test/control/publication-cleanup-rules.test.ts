@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { decideDiscovery, otherWorkCleanups, publicationMarker, type CandidateFacts, type PushActivity } from '../../src/control/rules/publication.js';
 import type { PublicationView } from '../../src/control/types.js';
 
-// Rule level (R), ticket 815: the Cleanup of a Delivered Work deletes that Work's own branch, and GitHub's push activity names the Factory App
-// for it (the App of Control and the App of the guest are the same). Another Work's publication window is not the guest's effect just because
-// of that: what Control's own Cleanup recorded explains the deletion — the resource `remote-branch:<branch>` of that Work at exactly the
-// merged own pull request head, with a `removed` attempt. No I/O: the other Works' records are plain data.
+// Rule level (R): the Cleanup of a Delivered Work deletes that Work's own branch, and GitHub's push activity names the Factory App for it (the
+// App of Control and the App of the guest are the same). Another Work's publication window is not the guest's effect just because of that:
+// what Control's own Cleanup recorded explains the deletion — the resource `remote-branch:<branch>` of that Work at exactly the merged own
+// pull request head, with a `removed` attempt. No I/O: the other Works' records are plain data.
 const app = { login: 'factory-app[bot]', id: 41898282 };
 const protectedBase = { state: 'pull-request-required' as const, sources: ['ruleset:1'] };
 const main = { 'refs/heads/main': 'b'.repeat(40) };
@@ -54,7 +54,6 @@ const appDeletion: Record<string, PushActivity> = {
 const unreadable: Record<string, PushActivity> = { [`refs/heads/${b.branch}`]: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } };
 /** Another Work's Cleanup as Control records it: its own branch resource, at the merged head of the delivery that made it Delivered. */
 const cleanupOf = (outcome: string | null, headSha: string | null = b.head) => ({
-  workId: b.workId,
   branch: b.branch,
   delivered: true,
   headSha,
@@ -75,7 +74,7 @@ const decide = (input: {
   });
 const outcome = (decision: { outcome: string; reasons: string[] }) => [decision.outcome, decision.reasons];
 
-test("ticket 815: the deletion another Work's own Cleanup recorded is not the guest's effect", () => {
+test("the deletion another Work's own Cleanup recorded is not the guest's effect", () => {
   // The `removed` result at exactly the merged own pull request head explains the deletion, although the App deleted it on GitHub's account.
   assert.deepEqual(outcome(decide({})), ['linked', []]);
   // GitHub's account of the ref is not required: the record Control wrote is the evidence.
@@ -87,7 +86,7 @@ test("ticket 815: the deletion another Work's own Cleanup recorded is not the gu
   );
 });
 
-test('ticket 815: a deletion no recorded Cleanup explains keeps blocking', () => {
+test('a deletion no recorded Cleanup explains keeps blocking', () => {
   const blocking = (input: Parameters<typeof decide>[0]) => outcome(decide(input));
   assert.deepEqual(blocking({ cleanups: [] }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]], 'no registered cleanup');
   assert.deepEqual(
@@ -128,7 +127,7 @@ test('ticket 815: a deletion no recorded Cleanup explains keeps blocking', () =>
   );
 });
 
-test('ticket 815: a Cleanup whose result is not recorded yet decides nothing, as a concurrent push whose gate has not confirmed it', () => {
+test('a Cleanup whose result is not recorded yet decides nothing, as a concurrent push whose gate has not confirmed it', () => {
   assert.deepEqual(outcome(decide({ cleanups: [cleanupOf('intended')] })), ['incomplete', [`CLEANUP_UNSETTLED:refs/heads/${b.branch}`]]);
   assert.deepEqual(
     outcome(decide({ cleanups: [cleanupOf('intended')], activity: unreadable })),
@@ -158,10 +157,10 @@ const delivered = (side: Side, mergeHead: string | null, attempts: string[]) => 
   delivery: { merge: mergeHead === null ? null : { headSha: mergeHead } },
   cleanup: { resources: [{ id: `remote-branch:${side.branch}`, kind: 'remote-branch', attempts: attempts.map(outcome => ({ outcome })) }] },
 });
-test('ticket 815: the cleaned branches are built from the listing of Works: branch, the merged head and the last recorded attempt', () => {
+test('the cleaned branches are built from the listing of Works: branch, the merged head and the last recorded attempt', () => {
   const works = [listed(a, delivered(a, a.head, ['removed'])), listed(b, delivered(b, b.head, ['removed']))];
   assert.deepEqual(otherWorkCleanups(works, { workId: a.workId, repositoryId: 3 }), [
-    { workId: b.workId, branch: b.branch, delivered: true, headSha: b.head, outcome: 'removed' },
+    { branch: b.branch, delivered: true, headSha: b.head, outcome: 'removed' },
   ]);
   const of = (items: ReturnType<typeof listed>[]) => otherWorkCleanups(items, { workId: a.workId, repositoryId: 3 });
   assert.deepEqual(of([listed(a, delivered(a, a.head, ['removed']))]), [], 'the Work itself is not "another" Work');
@@ -172,7 +171,7 @@ test('ticket 815: the cleaned branches are built from the listing of Works: bran
   assert.deepEqual(of([listed(b, delivered(b, b.head, ['removed', 'failed']))])[0]!.outcome, 'other', 'a later failed attempt explains nothing');
   assert.deepEqual(of([listed(b, delivered(b, b.head, []))])[0]!.outcome, 'other', 'no attempt yet');
   assert.deepEqual(of([listed(b, { result: 'cancelled', cleanup: delivered(b, b.head, ['removed']).cleanup })]), [
-    { workId: b.workId, branch: b.branch, delivered: false, headSha: null, outcome: 'removed' },
+    { branch: b.branch, delivered: false, headSha: null, outcome: 'removed' },
   ]);
   // The assembled facts decide the case end to end at rule level: the Work A blocked by that deletion links on the next read.
   const decision = decideDiscovery({

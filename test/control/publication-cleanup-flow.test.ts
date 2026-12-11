@@ -13,8 +13,8 @@ import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './d
 import { app, executionDoubles, facts, ownPull, publishOwn, type Activation } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Flow level (S), ticket 815: two Works of the same installation and repository. Work 4 is Delivered and its own branch is deleted by Control's
-// own Cleanup, which records `removed`; Work 3's publication window held that branch at exactly the merged head, and Work 3 is blocked with
+// Flow level (S): two Works of the same installation and repository. Work 4 is Delivered and its own branch is deleted by Control's own Cleanup,
+// which records `removed`; Work 3's publication window held that branch at exactly the merged head, and Work 3 is blocked with
 // `UNEXPECTED_REF_CHANGE` and `GUEST_EFFECT_OUT_OF_SCOPE` — the record the earlier rule left. Nothing is invented here: real Control + Pi
 // Durable + temporary SQLite, GitHub, Sandbox, Workers and credentials doubled. The next read lifts the block and both impediments with no
 // command, and the publication is never repeated. Not evidence of a real VM, worker or GitHub.
@@ -23,7 +23,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
-  // Ticket 17's own branch cleanup, as GitHub performs it: the branch is deleted only while its tip is exactly the merged own PR head.
+  // The own branch cleanup of a Delivered Work, as GitHub performs it: the branch goes only while its tip is exactly the merged own PR head.
   const repository = {
     ...github.repository,
     async cleanupBranch(selection: BranchCleanupSelection, effect: { effectId: string }): Promise<BranchCleanupResult> {
@@ -168,7 +168,7 @@ test('a branch the Cleanup of a Delivered Work removed no longer blocks another 
       lastReadAt: at,
       nextStep: '',
     };
-    // Ticket 17's Cleanup of the delivered Work, not swept yet: its own branch at exactly the merged head is what it deletes.
+    // The Cleanup of the delivered Work, not swept yet: its own branch at exactly the merged head is what it deletes.
     record.cleanup = {
       state: 'waiting',
       eligibility: { eligible: true, reasons: [], checkedAt: at },
@@ -180,7 +180,7 @@ test('a branch the Cleanup of a Delivered Work removed no longer blocks another 
       nextStep: '',
     };
   });
-  // The Cleanup of Work 4 (ticket 17) deletes its own branch and records the result Control wrote: `removed`.
+  // The Cleanup of Work 4 deletes its own branch and records the result Control wrote: `removed`.
   await h.start();
   const vanished = await h.settle(
     async () => ((await h.work(4))?.cleanup?.resources ?? []).some(item => item.id === `remote-branch:${branch}` && item.state === 'removed'),
