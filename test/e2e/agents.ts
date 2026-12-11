@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import type { TriagePorts } from '../../src/control/index.js';
 import { reviewContextPath, type ReviewOpinion } from '../../src/contracts/index.js';
+import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
@@ -15,6 +18,48 @@ import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js
 // workspace the factory asks for next when nothing was published. A call the factory interrupts
 // (its Sandbox died, the controller stopped, the operator cancelled the Triage request) is let go: it ends as an interrupted worker's does,
 // and no step acts on it any more.
+
+/**
+ * The session a narrated activity leaves on the Host, as its worker does: a Pi session in the private directory of its invocation in the
+ * boot's runtime tree, with ONE request whose usage carries the cost the provider estimates for the activity. The usage the factory reads
+ * from it is what the budget of the Work sums, so every activity of a scenario has a cost.
+ */
+async function leavePricedSession(
+  root: string,
+  context: { bootRef: string; invocationId: string },
+  costUsd: number,
+  /** What a continuation must match: a narrated session never matches the planned one, so no scenario continues it. */
+  profile: { sdkProfile: string; providerId: string; modelId: string; skillPack: string | null; tools: string[] },
+) {
+  // A launch that names no boot is no launch of the factory: nothing is written, and the activity reports no usage.
+  if (!context.bootRef) return null;
+  const directory = join(workerRuntimeDirectory(root, context.bootRef), `w-${sha(context.invocationId).slice(0, 10)}`, 'profile', 'sessions');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const file = join(directory, 's.jsonl');
+  const text = [
+    JSON.stringify({ type: 'session', version: 3, id: context.invocationId, cwd: '/workspace' }),
+    JSON.stringify({
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        provider: profile.providerId,
+        model: profile.modelId,
+        stopReason: 'stop',
+        usage: { input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150, cost: { total: costUsd } },
+      },
+    }),
+    '',
+  ].join('\n');
+  await writeFile(file, text, { mode: 0o600 });
+  return {
+    file,
+    ref: relative(root, file).split(sep).join('/'),
+    sha256: sha(text),
+    bytes: Buffer.byteLength(text),
+    sessionId: context.invocationId,
+  };
+}
 
 /** The commit of the proposal the narrated Builder delivers, and the page it holds. */
 export const proposalHead = 'd'.repeat(40);
@@ -106,8 +151,12 @@ export function narratedAgents(input: {
   guests: ReturnType<typeof lambdaGuestFake>;
   /** Changes the GitHub world as a push that replaces a branch does. */
   updateRefs: (change: (refs: Record<string, string>) => void) => Promise<void>;
+  /** The cost every narrated activity reports, in dollars of the SDK's catalog estimate; the scenario may raise it before the factory starts. */
+  costPerActivity: () => number;
 }) {
   const held: HeldCall[] = [];
+  /** The priced session each invocation leaves on the Host, by invocation: what its Reviewer's opinion names and its Builder returns. */
+  const sessions = new Map<string, Awaited<ReturnType<typeof leavePricedSession>>>();
   /** The Works whose Builder ended its turn by itself, after reviews without findings, and was not called since. */
   const endedAlone = new Set<string>();
   /** An act that failed after its step returned (the Builder's end of turn): the scenario fails at its end. */
@@ -116,6 +165,15 @@ export function narratedAgents(input: {
     const context = request.context;
     const receipt = { workId: context.workId, id: randomUUID() };
     const sandbox = createSandbox({ adapter: 'lambda', root: input.root, toolEndpoint: endpoint });
+    // The session this invocation leaves on the Host, with the cost its provider estimates: what the Work's spend is summed from.
+    const session = await leavePricedSession(input.root, context, input.costPerActivity(), {
+      sdkProfile: 'synthetic-1',
+      providerId: 'synthetic',
+      modelId: 'unused',
+      skillPack: null,
+      tools: [],
+    });
+    if (session) sessions.set(context.invocationId, session);
     let calls = 0;
     const call = (tool: Record<string, unknown>) => sandbox.executeTool(context, { callId: `call-${(calls += 1)}`, ...tool } as ToolCall, () => {}, signal);
     let delivered: ((directive: Record<string, unknown>) => void) | undefined;
@@ -174,13 +232,28 @@ export function narratedAgents(input: {
         async act(work) {
           if (held.includes(entry)) held.splice(held.indexOf(entry), 1);
           const outcome = await work(tools);
-          if (outcome !== 'waits') finish(outcome);
+          if (outcome !== 'waits') finish(await recorded(outcome));
         },
         abandon: () => finish({ status: 'success', receipt }),
       };
       held.push(entry);
       return entry;
     };
+    /** The Builder returns its session with a success, as a real worker does: without it the Host records no session and the Budget cannot price it. */
+    const recorded = async (outcome: Completion): Promise<Completion> =>
+      outcome.status === 'success' && context.role === 'builder' && !outcome.session && session
+        ? {
+            ...outcome,
+            session: {
+              ref: session.ref,
+              sessionId: session.sessionId,
+              sha256: session.sha256,
+              bytes: session.bytes,
+              format: 'pi-session-jsonl-v3',
+              profile: { sdkProfile: 'synthetic-1', providerId: 'synthetic', modelId: 'unused', skillPack: null, tools: [] },
+            },
+          }
+        : outcome;
     const own = hold();
     // The Builder's end of turn after reviews without findings includes the factory's next call when it asks to preserve the workspace,
     // because nothing was published: the environment keeps no disk.
@@ -248,7 +321,7 @@ export function narratedAgents(input: {
         attempt: reviewRequest.attempt,
         invocationId: context.invocationId,
         reference: { workId: context.workId, id: randomUUID() },
-        session: { file: `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
+        session: { file: sessions.get(context.invocationId)?.file ?? `/run/w-${context.role}/s.jsonl`, mode: 'new', from: null, code: null },
         model: { providerId: 'openai', modelId: 'gpt-6-luna' },
         profile: { id: 'p', modelBudget: 'reviewer-v1' },
         input: { handoffIndexSha256: reviewRequest.handoffIndexSha256, required: [...reviewRequest.required], missing: [...reviewRequest.missing] },

@@ -140,6 +140,7 @@ type OutcomeName = keyof typeof outcomes;
 /** The reasons of a Question of the factory as the scenarios name them, and how its text names each. */
 const stopReasons = {
   'o orçamento de correções': 'its correction budget is exhausted',
+  'o orçamento de custo': 'its cost budget is exhausted',
   'o tempo limite': 'its Execution reached its time limit',
   'a proposta que não pode ser publicada': 'nothing was published: the result of its Execution is not verified',
 } as const;
@@ -437,6 +438,10 @@ Given('um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket', fu
 });
 Given('um repositório com orçamento de uma correção', function (this: FactoryWorld) {
   this.configureRepository({ correctionLimit: 1 });
+});
+Given('um repositório com teto de custo de um dólar por Work', function (this: FactoryWorld) {
+  this.configureRepository({ costLimitUsd: 1 });
+  this.costsEveryActivity(0.4);
 });
 Given('um PR de outra pessoa, aberto, que só cita o Ticket {string}', function (this: FactoryWorld, name: string) {
   return this.otherPersonOpensPullRequest({ claims: false, merged: false }, name);
@@ -892,7 +897,7 @@ Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWor
   return ticketGetsQuestion(asked.get(this)!)(this);
 });
 Then(
-  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o tempo limite|a proposta que não pode ser publicada)$/,
+  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o orçamento de custo|o tempo limite|a proposta que não pode ser publicada)$/,
   function (this: FactoryWorld, reason: StopReason) {
     return ticketGetsFactoryQuestion(reason)(this);
   },

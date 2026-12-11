@@ -20,6 +20,7 @@ export const impedimentOwners = {
   CORRECTION_LIMIT_REACHED: 'developer',
   RECOVERY_LIMIT_REACHED: 'developer',
   CONTINUATION_LIMIT_REACHED: 'developer',
+  COST_LIMIT_REACHED: 'developer',
   NO_PROGRESS_BETWEEN_BOOTS: 'developer',
   EXECUTION_TIMEOUT: 'developer',
   PROMPT_TOO_LARGE: 'developer',

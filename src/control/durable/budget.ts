@@ -1,11 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { BudgetCounter, BudgetGrant, ClosedCorrection, ControlReceipt, ConfiguredRepository, RepairReason } from '../types.js';
+import type {
+  BudgetCost,
+  BudgetCostGrant,
+  BudgetCounter,
+  BudgetGrant,
+  ClosedCorrection,
+  ControlReceipt,
+  ConfiguredRepository,
+  RepairReason,
+} from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import {
   availableOf,
+  costLimitCode,
   counterOf,
   counterView,
+  defaultLimits,
   exhaustionCodes,
   exhaustionImpediment,
   grantDecision,
@@ -22,7 +33,7 @@ import { withdrawFactoryQuestion } from './questions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 import { freeCorrection } from '../rules/repair.js';
 
-type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit'>;
+type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit' | 'costLimitUsd'>;
 type GrantInput = { request_id: string; operation: 'grant'; work_id: string; counter: BudgetCounterName; amount: number; origin: 'local-cli' };
 /** The budget AS STORED in the document: assign first, then read it back (`??=` returns the detached value, whose later mutations are lost). */
 export function ensureBudget(work: WorkRecord, limits: Limits | undefined, at: string) {
@@ -106,6 +117,31 @@ export function applyGrant(
     detail: `${grant.counter}:+${grant.amount}:${grant.request_id}`,
   });
   return counter;
+}
+
+/**
+ * A granted ceiling in the caller's commit: one whole ceiling more, never a reset of what was spent, with its place in the ceiling's
+ * history; the Work leaves the cost Impediment at once, because the next admission measures the spend again.
+ */
+export function applyCostGrant(
+  work: WorkRecord,
+  limits: Limits | undefined,
+  grant: Pick<BudgetCostGrant, 'request_id' | 'origin' | 'answer' | 'amountUsd' | 'spentUsd'>,
+  at: string,
+): BudgetCost {
+  const budget = ensureBudget(work, limits, at);
+  const cost = (budget.cost ??= { limitUsd: limits?.costLimitUsd ?? defaultLimits.costUsd, grantedUsd: 0, grants: [] });
+  cost.grantedUsd += grant.amountUsd;
+  cost.grants.push({ at, ...grant });
+  work.impediments = work.impediments.filter(item => item.code !== costLimitCode);
+  work.history.push({
+    at,
+    event: 'budget-granted',
+    origin: grant.origin === 'local-cli' ? 'local-cli' : 'controller-budget',
+    executionId: null,
+    detail: `cost:+${grant.amountUsd}:${grant.request_id}`,
+  });
+  return cost;
 }
 
 type Opened = 'opened' | 'requested' | 'already-open' | 'refused';

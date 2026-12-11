@@ -382,11 +382,23 @@ export async function recordInputsCursor(session: Session, work_id: string, curs
   });
 }
 
-/** What a Factory Question is about: an exhausted budget counter, or a stop where trying again by itself is not safe. */
-export type FactorySubject = { budget: BudgetCounterName } | { stop: StopCode };
-/** The record of what a Factory Question is about, when it is about this budget counter or stop. */
+/** What a Factory Question is about: an exhausted budget counter, the Work's cost ceiling, or a stop where trying again by itself is not safe. */
+export type FactorySubject = { budget: BudgetCounterName } | { cost: true } | { stop: StopCode };
+/** The record of what a Factory Question is about, when it is about this budget counter, cost ceiling or stop. */
 const aboutOf = (question: QuestionView, subject: FactorySubject) =>
-  'budget' in subject ? (question.budget?.counter === subject.budget ? question.budget : null) : question.stop?.code === subject.stop ? question.stop : null;
+  'budget' in subject
+    ? question.budget?.counter === subject.budget
+      ? question.budget
+      : null
+    : 'cost' in subject
+      ? (question.cost ?? null)
+      : question.stop?.code === subject.stop
+        ? question.stop
+        : null;
+
+/** What the Work's history says resolved the Question: the counter it named, the cost ceiling or the stop. */
+const resolvedDetail = (subject: FactorySubject) =>
+  'budget' in subject ? `budget-resolved:${subject.budget}` : 'cost' in subject ? 'cost-resolved:cost' : `stop-resolved:${subject.stop}`;
 
 /**
  * In the caller's commit: the open Factory Question about this budget counter or stop is withdrawn, because the exhaustion or the stop was
@@ -402,7 +414,7 @@ export async function withdrawFactoryQuestion(tx: Tx, work: WorkRecord, subject:
     if (question.state !== 'open') continue;
     question.state = 'withdrawn';
     work.impediments = work.impediments.filter(item => !(item.code === 'QUESTION_PENDING' && item.questionId === questionId));
-    const resolved = 'budget' in subject ? `budget-resolved:${subject.budget}` : `stop-resolved:${subject.stop}`;
+    const resolved = resolvedDetail(subject);
     work.history.push({ at, event: 'question-withdrawn', origin, questionId, detail: resolved });
   }
 }

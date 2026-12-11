@@ -17,6 +17,7 @@ import { evaluateWorkDependencies } from './polling.js';
 import { recordTicketPresentation } from './admission.js';
 import { readWork, type WorkRecord } from './work-record.js';
 import { admitExecution, interruptionBasis, liftBaseAbsent, resumeBasis, awaitsAnswer } from './execution.js';
+import { workSpend } from './inspection.js';
 import { readOriginOf } from './origin-read.js';
 import { systemClock } from './polling.js';
 import { ticketOf } from './ticket-comments.js';
@@ -990,6 +991,8 @@ export function createDispatcher(deps: {
     // Without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
     // this only when the adapter it takes declares no persistent disk.
     const publishInBoot = !publication && Boolean(ports.reviews?.rounds);
+    // The money already spent by the Work, summed from the activities it observed: the cost ceiling is decided with it, in the admission commit.
+    const spent = await workSpend(work, ports);
     const admission = await admitExecution(session, {
       ...(interruption ? { interruption } : {}),
       now: (ports.calendar ?? Date).now(),
@@ -1017,6 +1020,7 @@ export function createDispatcher(deps: {
       },
       ...(resume ? { resume } : {}),
       limits: configuredScope ?? {},
+      spent,
     });
     if (admission.kind === 'refused') {
       observe(work.work_id, 'refused', admission.reasons);

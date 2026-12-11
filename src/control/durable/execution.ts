@@ -11,6 +11,9 @@ import { undeliveredHuman } from '../rules/feedback.js';
 import {
   chargeDecision,
   classifyOverrun,
+  type ChargeDecision,
+  costCeiling,
+  costLimitImpediment,
   counterOf,
   executionTimeoutSeconds,
   exhaustionImpediment,
@@ -18,6 +21,7 @@ import {
   overrunNotExcludedImpediment,
   timeoutImpediment,
   timeoutReached,
+  type CostSpent,
   type Motive,
 } from '../rules/budget.js';
 import { dispatchBlockers, notPublishableImpediment, startable } from '../rules/dependencies.js';
@@ -201,7 +205,14 @@ export async function admitExecution(
       reconciliation?: ExecutionView['request']['reconciliation'];
     };
     /** Configured limits of the repository: initialize a budget absent on an earlier Work record, and the per-Execution timeout (absent = the release default). */
-    limits?: { correctionLimit?: number | undefined; recoveryLimit?: number | undefined; timeoutSeconds?: number | undefined };
+    limits?: {
+      correctionLimit?: number | undefined;
+      recoveryLimit?: number | undefined;
+      costLimitUsd?: number | undefined;
+      timeoutSeconds?: number | undefined;
+    };
+    /** What the Work has already spent, summed from the activities it observed; absent, nothing was measured and the ceiling is never reached. */
+    spent?: CostSpent;
     /** Recovery basis after an answered Question; re-checked in this commit (the answer and the previous Execution must still match). */
     resume?: NonNullable<ExecutionView['request']['resume']>;
     /** Ticket 26: basis after an interrupted Execution (operational recovery or continuation after a clean stop); re-checked here. */
@@ -360,16 +371,8 @@ export async function admitExecution(
     const now = new Date().toISOString();
     // Budget reservation in THIS commit (spec §3.4): the correction once, each operational recovery once, the initial implementation never.
     work.budget ??= initialBudget(input.limits ?? {}, work.repository.repository, now);
-    const decision = chargeDecision(work.budget, motiveOf(work, input.resume));
-    if (decision.kind === 'exhausted') {
-      // Durable, visible exhaustion: the impediment keeps the Work out of selection (no automatic loop) until an explicit grant.
-      if (!work.impediments.some(item => item.code === decision.code)) {
-        work.impediments.push(exhaustionImpediment(decision.counter, work.work_id, now));
-        const counter = counterOf(work.budget, decision.counter);
-        budgetHistory(work, 'budget-exhausted', null, `${decision.counter}:${counter.consumed}/${counter.limit + counter.granted}`);
-      }
-      return { kind: 'refused' as const, reasons: [decision.code] };
-    }
+    const decision = chargeDecision(work.budget, motiveOf(work, input.resume), input.spent);
+    if (refuses(decision)) return { kind: 'refused' as const, reasons: [budgetRefusal(work, decision, input.spent, now)] };
     const executionId = randomUUID();
     const charge = chargeOf(decision, now);
     if (decision.kind === 'reserve') {
@@ -478,8 +481,39 @@ const requestOf = <T extends { publication?: unknown; reconciliation?: unknown; 
   const { publication: _publication, reconciliation: _reconciliation, repair: _repair, publishInBoot, ...rest } = request;
   return { ...rest, ...(publishInBoot ? { publishInBoot } : {}) };
 };
+/** Whether the decision refuses the charge: an exhausted counter or a reached cost ceiling. */
+function refuses(decision: ChargeDecision): decision is Extract<ChargeDecision, { kind: 'exhausted' | 'cost-exhausted' }> {
+  return decision.kind === 'exhausted' || decision.kind === 'cost-exhausted';
+}
+
+/**
+ * The code that keeps an exhausted Work out of selection, written once in this commit. Durable and visible: no automatic loop until an
+ * explicit grant (an exhausted counter) or an accepted `continue` (the cost ceiling).
+ */
+function budgetRefusal(
+  work: WorkRecord,
+  decision: Extract<ChargeDecision, { kind: 'exhausted' | 'cost-exhausted' }>,
+  spent: CostSpent | undefined,
+  now: string,
+): string {
+  if (decision.kind === 'cost-exhausted') {
+    // Money already spent stops the next Execution before anything is charged; the measurement is kept so the Question says what was spent.
+    const ceiling = costCeiling(work.budget!.cost!);
+    work.costMeasurement = { at: now, usd: spent!.usd, ceilingUsd: ceiling, measurement: spent!.measurement, unmeasured: spent!.unmeasured };
+    if (work.impediments.some(item => item.code === decision.code)) return decision.code;
+    work.impediments.push(costLimitImpediment(work.work_id, now, spent!, ceiling));
+    budgetHistory(work, 'budget-exhausted', null, `cost:${spent!.usd}/${ceiling}`);
+    return decision.code;
+  }
+  if (work.impediments.some(item => item.code === decision.code)) return decision.code;
+  work.impediments.push(exhaustionImpediment(decision.counter, work.work_id, now));
+  const counter = counterOf(work.budget!, decision.counter);
+  budgetHistory(work, 'budget-exhausted', null, `${decision.counter}:${counter.consumed}/${counter.limit + counter.granted}`);
+  return decision.code;
+}
+
 /** The charge an admitted Execution carries for the budget decision. */
-function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: 'exhausted' }>, now: string): ExecutionCharge {
+function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: 'exhausted' | 'cost-exhausted' }>, now: string): ExecutionCharge {
   if (decision.kind === 'reserve') {
     const kind = decision.counter === 'corrections' ? 'correction' : decision.counter === 'continuations' ? 'continuation' : 'recovery';
     return { kind, correctionId: decision.correctionId, counter: decision.counter, state: 'reserved', settledAt: null };
