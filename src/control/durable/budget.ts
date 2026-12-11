@@ -112,7 +112,7 @@ export function applyGrant(
   work.history.push({
     at,
     event: 'budget-granted',
-    origin: grant.origin === 'local-cli' && !grant.answer ? 'local-cli' : 'controller-budget',
+    origin: grantOrigin(grant),
     executionId: null,
     detail: `${grant.counter}:+${grant.amount}:${grant.request_id}`,
   });
@@ -137,12 +137,19 @@ export function applyCostGrant(
   work.history.push({
     at,
     event: 'budget-granted',
-    origin: grant.origin === 'local-cli' ? 'local-cli' : 'controller-budget',
+    origin: grantOrigin(grant),
     executionId: null,
     detail: `cost:+${grant.amountUsd}:${grant.request_id}`,
   });
   return cost;
 }
+
+/**
+ * Who the grant's history names: `local-cli` only for a bare `factory grant`, and the controller when the capacity came from an answer to
+ * a Question of the Work (a `continue`), wherever that answer was written.
+ */
+const grantOrigin = (grant: { origin: BudgetGrant['origin']; answer?: unknown }) =>
+  grant.origin === 'local-cli' && !grant.answer ? 'local-cli' : 'controller-budget';
 
 type Opened = 'opened' | 'requested' | 'already-open' | 'refused';
 /** Shared commit of the charge triggers: open, current Work without an active Execution; pending again in its SAME queue position. */

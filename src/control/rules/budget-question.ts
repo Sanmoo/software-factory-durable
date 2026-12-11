@@ -16,6 +16,19 @@ export function budgetAnswer(text: string): BudgetAnswer {
 /** What one `continue` grants: the counter's initial limit, and one unit when that limit is zero (each answer then approves exactly one). */
 export const continueAmount = (counter: Pick<BudgetCounter, 'limit'>) => Math.max(counter.limit, 1);
 
+/** The answer menu every Factory Question about a budget carries: the exact comment for each answer, and what any other reply does. */
+function answerMenu(questionId: string, grants: string): string[] {
+  const command = (word: string) => `/factory answer ${questionId} ${word}`;
+  return [
+    'Reply with a new comment, exactly one of:',
+    command(budgetAnswerKeywords.continue),
+    grants,
+    command(budgetAnswerKeywords.end),
+    '  ends the Work (it is cancelled; nothing on GitHub is undone).',
+    'Any other reply decides nothing, and this question is asked again.',
+  ];
+}
+
 const words: Record<BudgetCounterName, { budget: string; one: string; many: string; why: string }> = {
   corrections: {
     budget: 'correction',
@@ -44,15 +57,9 @@ export function budgetQuestion(input: { questionId: string; workId: string; coun
   const text = words[input.counter];
   const { limit, granted, consumed } = input.budget;
   const amount = continueAmount(input.budget);
-  const command = (word: string) => `/factory answer ${input.questionId} ${word}`;
   const question = [
     `Work ${input.workId} stopped: its ${text.budget} budget is exhausted (${consumed} of ${limit + granted} used). ${text.why} Nothing runs until you decide.`,
-    'Reply with a new comment, exactly one of:',
-    command(budgetAnswerKeywords.continue),
-    `  grants ${amount} more ${amount === 1 ? text.one : text.many} and the Work continues.`,
-    command(budgetAnswerKeywords.end),
-    '  ends the Work (it is cancelled; nothing on GitHub is undone).',
-    'Any other reply decides nothing, and this question is asked again.',
+    ...answerMenu(input.questionId, `  grants ${amount} more ${amount === 1 ? text.one : text.many} and the Work continues.`),
   ].join('\n');
   const label = text.budget[0]!.toUpperCase() + text.budget.slice(1);
   return { question, context: `${label} budget of this Work: initial limit ${limit}, granted ${granted}, used ${consumed}.` };
@@ -62,7 +69,7 @@ export function budgetQuestion(input: { questionId: string; workId: string; coun
  * What one `continue` grants at the cost ceiling: another whole ceiling, the limit the Work recorded at admission — never the spend and
  * never the earlier grants.
  */
-export const continueCostAmount = (cost: Pick<BudgetCost, 'limitUsd'>) => Math.max(cost.limitUsd, 1);
+export const continueCostAmount = (cost: Pick<BudgetCost, 'limitUsd'>) => continueAmount({ limit: cost.limitUsd });
 
 /**
  * The Question the Factory asks when the Work's spend reached its cost ceiling: it says how much was spent and against which ceiling, and
@@ -76,17 +83,11 @@ export function costQuestion(input: {
 }): { question: string; context: string } {
   const ceiling = costCeiling(input.cost);
   const amount = continueCostAmount(input.cost);
-  const command = (word: string) => `/factory answer ${input.questionId} ${word}`;
   const question = [
     `Work ${input.workId} stopped: its cost budget is exhausted (${usd(input.spent.usd)} of ${usd(ceiling)} spent` +
       `${costGap(input.spent.unmeasured)}). Every Execution of the Work is summed from the SDK's estimated cost of the activities it ` +
       'observed. Nothing runs until you decide.',
-    'Reply with a new comment, exactly one of:',
-    command(budgetAnswerKeywords.continue),
-    `  grants ${usd(amount)} more, one whole ceiling, and the Work continues.`,
-    command(budgetAnswerKeywords.end),
-    '  ends the Work (it is cancelled; nothing on GitHub is undone).',
-    'Any other reply decides nothing, and this question is asked again.',
+    ...answerMenu(input.questionId, `  grants ${usd(amount)} more, one whole ceiling, and the Work continues.`),
   ].join('\n');
   return {
     question,
