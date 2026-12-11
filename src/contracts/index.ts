@@ -195,7 +195,7 @@ export type ReviewFinding = {
 };
 export type ReviewLimitation = { code: 'SOURCE_UNREADABLE' | 'TRUNCATION_NOT_OVERCOME' | 'CONTEXT_INSUFFICIENT' | 'OTHER'; detail: string };
 /** What a Reviewer did not verify without it preventing its judgement (not running the Validations, for example): data for the Builder and the PR. */
-export type ReviewNote = { detail: string };
+export type ReviewerNote = { detail: string };
 /**
  * Complete reviewer opinion (spec §6.4), preserved durably by the reviewer worker BEFORE its completion is notified. A failure or a
  * cancellation is an opinion outcome, never zero findings. `hostChecks` are the Host's own observations (inputs actually read, read
@@ -219,7 +219,7 @@ export type ReviewOpinion = {
   findings: ReviewFinding[];
   limitations: ReviewLimitation[];
   /** What the review did not verify; absent on an opinion recorded before notes existed, which counts as no observation. */
-  notes?: ReviewNote[];
+  notes?: ReviewerNote[];
   hostChecks: {
     reads: number;
     failedReads: { path: string; code: string; offset?: number }[];
