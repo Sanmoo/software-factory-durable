@@ -531,13 +531,11 @@ export class FactoryWorld {
   }
 
   /**
-   * The Builder's Sandbox dies (of the Ticket `name`'s Work; without a name, the scenario's only Work): its MicroVM ends in the AWS account,
-   * or its Sandbox is deleted from the Daytona organization, and the factory learns it by its usual observation. The id of the Execution it ran.
+   * The Execution of the Ticket `name`'s Work (the scenario's only Work without a name) whose start the CLI shows: the Builder works once its
+   * Execution's start is confirmed, and its boot runs.
    */
-  async sandboxDies(name?: string): Promise<string> {
-    const started = await this.factory();
-    // The Builder works once the Execution's start is confirmed: its boot runs.
-    const execution = await this.until(
+  private startedExecution(name?: string) {
+    return this.until(
       () => `a CLI não mostra a Execução do Trabalho${name === undefined ? '' : ` do Ticket "${name}"`} começada`,
       async () => {
         const works = await this.works();
@@ -545,6 +543,15 @@ export class FactoryWorld {
         return work?.execution?.start ? work.execution : undefined;
       },
     );
+  }
+
+  /**
+   * The Builder's Sandbox dies (of the Ticket `name`'s Work; without a name, the scenario's only Work): its MicroVM ends in the AWS account,
+   * or its Sandbox is deleted from the Daytona organization, and the factory learns it by its usual observation. The id of the Execution it ran.
+   */
+  async sandboxDies(name?: string): Promise<string> {
+    const started = await this.factory();
+    const execution = await this.startedExecution(name);
     if (execution?.adapter === 'daytona' && 'daytona' in started) {
       const sandbox = started.daytona.account.sandboxes.find(
         item => item.labels['software-factory-boot'] === execution.dispatch.boot && item.state !== 'destroyed',
@@ -593,14 +600,7 @@ export class FactoryWorld {
    */
   async sandboxVanishes(name?: string): Promise<string> {
     const started = await this.factory();
-    const execution = await this.until(
-      () => `a CLI não mostra a Execução do Trabalho${name === undefined ? '' : ` do Ticket "${name}"`} começada`,
-      async () => {
-        const works = await this.works();
-        const work = name === undefined ? works[0] : works.find(item => item.ticket.number === this.ticketNumber(name));
-        return work?.execution?.start ? work.execution : undefined;
-      },
-    );
+    const execution = await this.startedExecution(name);
     const machine = started.liveMachine();
     if (!machine) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
     started.machineVanishes(machine);

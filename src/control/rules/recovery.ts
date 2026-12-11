@@ -320,6 +320,14 @@ export function dispatchGate(input: {
   return { reason: input.executionComposed ? null : 'EXECUTION_NOT_ENABLED', closing };
 }
 
+/**
+ * The operator's act over an unconfirmed cessation, told by the Block's own next step and by its Notice alike: inspect the host and restart
+ * the controller, whose boot observes the cessation again and releases the Slot.
+ */
+export const cessationUnconfirmedAct =
+  'Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +
+  'or its service): its boot observes the cessation again and releases the Slot.';
+
 export function recoveryImpediment(
   code: 'RECOVERY_CESSATION_UNCONFIRMED' | 'RECOVERY_START_UNCERTAIN' | 'RECOVERY_BLOCKED',
   detail: string,
@@ -328,8 +336,7 @@ export function recoveryImpediment(
   const nextStep =
     code === 'RECOVERY_CESSATION_UNCONFIRMED'
       ? `The host could not confirm the cessation of this Work's own boot/worker/subprocesses (${detail}); its Slot and reservation are kept and no ` +
-        'substitute starts. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +
-        'or its service): its boot observes the cessation again and releases the Slot.'
+        `substitute starts. ${cessationUnconfirmedAct}`
       : code === 'RECOVERY_START_UNCERTAIN'
         ? `It cannot be established whether the interrupted Execution started (${detail}); its budget reservation counts as spent, and the Factory ` +
           'resumes the Work by itself in one operational recovery once nothing of the Execution can still act.'
