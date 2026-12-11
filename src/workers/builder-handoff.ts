@@ -446,6 +446,47 @@ if last == "last":
 /** Bytes of content each guest command carries: its base64 plus the program stay within the binding's Bash command bound. */
 const reviewContextPartBytes = 9000;
 export type ReviewContextWrite = { status: 'written'; path: string; sha256: string } | { status: 'failure'; code: string };
+const contextFailure = (code = 'REVIEW_CONTEXT_WRITE_FAILED'): ReviewContextWrite => ({ status: 'failure', code });
+const contextAttemptSchema = z.strictObject({ round: z.number().int().min(1).max(99), attempt: z.number().int().min(1).max(9) });
+const contextReceiptSchema = z.strictObject({ bytes: z.number().int(), sha256: z.string() });
+/** Whether the last part's output is exactly the receipt of the content the Host sent (any other output throws or is false). */
+const receiptOf = (output: string, expected: { bytes: number; sha256: string }) =>
+  JSON.stringify(contextReceiptSchema.parse(JSON.parse(output))) === JSON.stringify(expected);
+
+/** The parts of the content, one guest command each: at least one, so an empty content still creates its file. */
+function contextParts(data: Buffer) {
+  const offsets = Array.from({ length: Math.max(1, Math.ceil(data.length / reviewContextPartBytes)) }, (_, i) => i * reviewContextPartBytes);
+  return offsets.map(offset => ({
+    offset,
+    data: data.subarray(offset, offset + reviewContextPartBytes),
+    last: offset + reviewContextPartBytes >= data.length,
+  }));
+}
+
+/** The fixed command of one part: the constant program, Host-validated numbers and hash, and the content only as base64 on a quoted heredoc. */
+function contextCommand(input: { round: number; attempt: number }, part: ReturnType<typeof contextParts>[number], bytes: number, sha256: string) {
+  return (
+    `exec /usr/bin/python3 -I -S -c '${reviewContextProgram}' /artifacts ${input.round} ${input.attempt} ${part.offset} ${part.last ? 'last' : 'more'} ${bytes} ${sha256} ` +
+    `<<'FACTORY_CONTEXT_EOF'\n${part.data.toString('base64')}\nFACTORY_CONTEXT_EOF\n`
+  );
+}
+
+/** One guest command through the Builder's binding: whether it succeeded, and its first output bytes (the program's receipt or error line). */
+async function runContextPart(context: ToolContext, sandbox: ToolProjection, command: string, signal: AbortSignal) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  const result = await sandbox.executeTool(
+    context,
+    { name: 'bash', command, timeout: 30, callId: `review-context-${randomUUID()}` },
+    chunk => {
+      bytes += chunk.length;
+      if (bytes <= 4096) chunks.push(Buffer.from(chunk));
+    },
+    signal,
+  );
+  const ok = result.status === 'success' && result.format === 'text' && result.exitCode === 0 && bytes <= 4096;
+  return { ok, output: Buffer.concat(chunks).toString('utf8') };
+}
 
 /**
  * Spec #857: the Host writes the review context of one attempt of a round through the suspended Builder's own binding, with the constant
@@ -458,39 +499,17 @@ export async function writeReviewContext(
   signal: AbortSignal,
 ): Promise<ReviewContextWrite> {
   const { round, attempt } = input;
-  const failure = (code = 'REVIEW_CONTEXT_WRITE_FAILED') => ({ status: 'failure' as const, code });
-  if (!Number.isInteger(round) || round < 1 || round > 99 || !Number.isInteger(attempt) || attempt < 1 || attempt > 9) return failure();
-  if (reviewContextProgram.includes("'") || reviewContextProgram.includes('FACTORY_CONTEXT_EOF')) return failure();
+  if (!contextAttemptSchema.safeParse({ round, attempt }).success) return contextFailure();
   const data = Buffer.from(input.content, 'utf8');
   const sha256 = createHash('sha256').update(data).digest('hex');
   try {
-    for (let offset = 0; offset === 0 || offset < data.length; offset += reviewContextPartBytes) {
-      const part = data.subarray(offset, offset + reviewContextPartBytes);
-      const last = offset + reviewContextPartBytes >= data.length;
-      const command =
-        `exec /usr/bin/python3 -I -S -c '${reviewContextProgram}' /artifacts ${round} ${attempt} ${offset} ${last ? 'last' : 'more'} ${data.length} ${sha256} ` +
-        `<<'FACTORY_CONTEXT_EOF'\n${part.toString('base64')}\nFACTORY_CONTEXT_EOF\n`;
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      const result = await sandbox.executeTool(
-        context,
-        { name: 'bash', command, timeout: 30, callId: `review-context-${randomUUID()}` },
-        chunk => {
-          bytes += chunk.length;
-          if (bytes <= 4096) chunks.push(Buffer.from(chunk));
-        },
-        signal,
-      );
-      const output = Buffer.concat(chunks).toString('utf8');
-      if (result.status !== 'success' || result.format !== 'text' || result.exitCode !== 0 || bytes > 4096)
-        return failure(/FACTORY_CONTEXT_ERROR CONTEXT_EXISTS/.test(output) ? 'REVIEW_CONTEXT_EXISTS' : undefined);
-      if (last) {
-        const receipt = z.strictObject({ bytes: z.number().int(), sha256: z.string() }).parse(JSON.parse(output));
-        if (receipt.bytes !== data.length || receipt.sha256 !== sha256) return failure();
-      }
+    for (const part of contextParts(data)) {
+      const ran = await runContextPart(context, sandbox, contextCommand(input, part, data.length, sha256), signal);
+      if (!ran.ok) return contextFailure(ran.output.includes('FACTORY_CONTEXT_ERROR CONTEXT_EXISTS') ? 'REVIEW_CONTEXT_EXISTS' : undefined);
+      if (part.last && !receiptOf(ran.output, { bytes: data.length, sha256 })) return contextFailure();
     }
     return { status: 'written', path: `/artifacts/review/r${round}/context-a${attempt}.md`, sha256 };
   } catch {
-    return failure();
+    return contextFailure();
   }
 }

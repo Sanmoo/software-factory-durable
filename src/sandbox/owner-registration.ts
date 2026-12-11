@@ -78,37 +78,48 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
     }
   >();
   let sequence = 0;
+  // Host requests to the worker launched on a channel, each answered on that channel with its result.
+  const launchedRequests = new Map<string, (request: Envelope, channel: Channel) => Promise<void>>([
+    [
+      'deliver-directive',
+      async (request, channel) => {
+        const worker = launched.get(channel);
+        const parsed = deliverSchema.safeParse({ kind: 'deliver', directive: request.payload.directive });
+        const delivered =
+          worker && parsed.success && request.reply_to === worker.launchId && Object.keys(request.payload).length === 1
+            ? await worker.deliver(parsed.data.directive)
+            : false;
+        await channel.send(
+          frame(
+            request.message_id,
+            'delivery-result',
+            delivered ? { status: 'delivered' } : { status: 'failure', code: 'DELIVERY_DENIED' },
+            request.message_id,
+          ),
+        );
+      },
+    ],
+    // Spec #857: the review context of one attempt, written by the suspended Builder's host through its own binding.
+    [
+      'write-review-context',
+      async (request, channel) => {
+        const worker = launched.get(channel);
+        const parsed = reviewContextRequestSchema.omit({ kind: true, id: true }).safeParse(request.payload);
+        const result =
+          worker?.writeReviewContext && parsed.success && request.reply_to === worker.launchId
+            ? await worker.writeReviewContext(parsed.data)
+            : { status: 'failure' as const, code: 'REVIEW_CONTEXT_NOT_APPLICABLE' };
+        await channel.send(frame(request.message_id, 'review-context-result', result, request.message_id));
+      },
+    ],
+  ]);
   const server = await listen(
     join(directory, 'owner'),
     {
       async message(request, channel, peer) {
-        if (request.kind === 'deliver-directive') {
-          const worker = launched.get(channel);
-          const parsed = deliverSchema.safeParse({ kind: 'deliver', directive: request.payload.directive });
-          const delivered =
-            worker && parsed.success && request.reply_to === worker.launchId && Object.keys(request.payload).length === 1
-              ? await worker.deliver(parsed.data.directive)
-              : false;
-          await channel.send(
-            frame(
-              request.message_id,
-              'delivery-result',
-              delivered ? { status: 'delivered' } : { status: 'failure', code: 'DELIVERY_DENIED' },
-              request.message_id,
-            ),
-          );
-          return;
-        }
-        if (request.kind === 'write-review-context') {
-          const worker = launched.get(channel);
-          const parsed = reviewContextRequestSchema
-            .omit({ kind: true, id: true })
-            .safeParse(request.payload);
-          const result =
-            worker?.writeReviewContext && parsed.success && request.reply_to === worker.launchId
-              ? await worker.writeReviewContext(parsed.data)
-              : { status: 'failure' as const, code: 'REVIEW_CONTEXT_NOT_APPLICABLE' };
-          await channel.send(frame(request.message_id, 'review-context-result', result, request.message_id));
+        const directed = launchedRequests.get(request.kind);
+        if (directed) {
+          await directed(request, channel);
           return;
         }
         if (request.kind === 'question-ack') {

@@ -3,7 +3,7 @@ import type { ReviewerRole } from '../../contracts/index.js';
 import type { ExecutionView, ReviewerAttemptView, ReviewerFailure } from '../types.js';
 import type { ReviewPlan } from '../rules/review.js';
 import { countedRetries, failureLabel, maxReviewerRetries, retryCause, reviewerFailure, type RetryDecision } from '../rules/review-recovery.js';
-import { history, settleReviewerCharge, withRound } from './review.js';
+import { history, plannedInput, settleReviewerCharge, withRound } from './review.js';
 import { currentExecution, guardedChange, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -73,11 +73,7 @@ export function recordReviewerRetry(
       failure: null,
       cessation: null,
       attempt: input.attempt,
-      input: {
-        required: [...input.plan.review.required],
-        missing: [...input.plan.review.missing],
-        ...(input.plan.review.contextSha256 ? { contextSha256: input.plan.review.contextSha256 } : {}),
-      },
+      input: plannedInput(input.plan),
       charge: null,
       retry: {
         requestedAt: at.toISOString(),

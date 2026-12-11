@@ -647,8 +647,8 @@
     {
       "file": "src/control/durable/review.ts",
       "function": "recordHandoff > arrow#1 > arrow#1",
-      "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21."
+      "complexity": 20,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21; baixada a 20 ao tirar a entrada registrada do Revisor para uma função própria (#864)."
     },
     {
       "file": "src/control/durable/review.ts",
@@ -1013,8 +1013,8 @@
     {
       "file": "src/control/rules/review.ts",
       "function": "planReviews > arrow#1",
-      "complexity": 19,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21; baixada a 19 ao tirar os arquivos alterados das entradas obrigatórias do Revisor."
+      "complexity": 15,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 21; baixada a 19 ao tirar os arquivos alterados das entradas obrigatórias do Revisor, e a 15 quando o contexto da rodada foi para o arquivo de contexto (#864)."
     },
     {
       "file": "src/control/rules/review.ts",
@@ -1307,8 +1307,8 @@
     {
       "file": "src/platform/host/worker-secret-ipc.ts",
       "function": "createSecretPublisher > message",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
+      "complexity": 12,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13; baixada a 12 ao juntar as mensagens do Host num só schema (#864)."
     },
     {
       "file": "src/platform/host/worker-session-file.ts",
@@ -1547,8 +1547,8 @@
     {
       "file": "src/sandbox/owner-registration.ts",
       "function": "serveBootOwner > message",
-      "complexity": 75,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 75."
+      "complexity": 71,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 75; baixada a 71 quando os pedidos ao worker lançado saíram para uma tabela própria (#864)."
     },
     {
       "file": "src/sandbox/read-tools.ts",
