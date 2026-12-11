@@ -114,7 +114,11 @@ test('a preserved request whose content is lost (partial record) is never invent
     'no block waits for anyone',
   );
   assert.equal(work.questions.length, 0, 'no Question invented');
-  assert.equal(work.pendingRecovery?.reason, 'self-recovery:RECOVERY_BLOCKED', 'one operational recovery continues without the lost request');
+  assert.equal(
+    work.pendingRecovery?.reason,
+    'self-recovery:RECOVERY_BLOCKED,TIMEOUT_OVERRUN_NOT_EXCLUDED',
+    'one operational recovery continues without the lost request, and the lost end of the Execution cannot exclude an overrun of its 4 h timeout',
+  );
   assert.equal(execution.blockedRequest?.override?.operator.kind, 'factory');
 });
 

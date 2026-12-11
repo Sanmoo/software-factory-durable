@@ -125,11 +125,11 @@ test('a lost Builder request is never invented: the Factory continues without it
   );
   assert.deepEqual(
     [blocked.override!.operator, blocked.override!.reference, work.pendingRecovery!.waitSeconds, work.pendingRecovery!.reason, work.queue.pending],
-    [{ kind: 'factory' }, blocked.reference, 5, 'self-recovery:RECOVERY_BLOCKED', true],
+    [{ kind: 'factory' }, blocked.reference, 5, 'self-recovery:RECOVERY_BLOCKED,TIMEOUT_OVERRUN_NOT_EXCLUDED', true],
   );
   assert.deepEqual(
     work.history.filter(item => item.event === 'internal-loss-recovered').map(item => ('detail' in item ? item.detail : null)),
-    ['RECOVERY_BLOCKED'],
+    ['RECOVERY_BLOCKED,TIMEOUT_OVERRUN_NOT_EXCLUDED'],
   );
   assert.equal(work.questions.length, 0, 'nothing of the lost request is invented');
 

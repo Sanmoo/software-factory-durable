@@ -910,7 +910,8 @@ test('an origin the preparation cannot read releases the Execution before its st
 });
 
 test('end-cancelled: a cancelled Execution records its end as stopped, then releases its Slot once its boot ceased', async t => {
-  const h = await harness(t, [working]);
+  // The Execution's timeout clock is armed, and the cancellation stops it instead of waiting for the limit.
+  const h = await harness(t, [working], { timeoutSeconds: 600 });
   const opened = await h.open();
   await walk(opened, 5);
   opened.handle.interrupt('cancelled');
@@ -939,7 +940,8 @@ test('end-delivered: a delivered Work ends its Execution, then releases its Slot
 });
 
 test('end-environment-ended: the end of the environment records the observed end and the loss, then releases the Slot', async t => {
-  const h = await harness(t, [working]);
+  // The Execution's timeout clock is armed, and the end of the environment stops it instead of waiting for the limit.
+  const h = await harness(t, [working], { timeoutSeconds: 600 });
   const opened = await h.open();
   await walk(opened, 5);
   Object.assign(opened.state, { environmentEnd: { reason: 'GUEST_TERMINATED', terminatedAt: null }, interruption: 'environment-ended' });
