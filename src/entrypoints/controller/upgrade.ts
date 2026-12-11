@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { Diagnostic } from '../../contracts/index.js';
-import { factorySkillPackIds } from '../../contracts/index.js';
+import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import {
   controlStorageMigrationPath,
   controlStorageMigrationPathId,

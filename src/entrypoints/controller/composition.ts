@@ -76,15 +76,8 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import {
-  chooseHarness,
-  opencodeGoModel,
-  factorySkillPackIds,
-  runtimeProfileOf,
-  type ConfiguredModel,
-  type GitHubScope,
-  type WorkerThinkingLevel,
-} from '../../contracts/index.js';
+import { chooseHarness, opencodeGoModel, runtimeProfileOf, type ConfiguredModel, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
+import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };

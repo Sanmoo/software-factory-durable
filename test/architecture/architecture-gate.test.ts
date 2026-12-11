@@ -100,6 +100,26 @@ test('controller composition permits only the approved shared configuration boot
   );
 });
 
+test('architecture gate admits the skill pack contract module as the one other public entry of contracts, and no other deep contracts import', async () => {
+  const admitted = await analyze({
+    'src/contracts/index.ts': 'export interface Entry { id: string }',
+    'src/contracts/skill-pack.ts': "export const factorySkillPackIds = ['factory-skills-v1'] as const;",
+    'src/workers/skill-pack.ts': "import { factorySkillPackIds } from '../contracts/skill-pack.js'; export const ids = factorySkillPackIds;",
+  });
+  assert.equal(admitted.status, 0);
+  assert.deepEqual(admitted.violations, []);
+  await rejects(
+    {
+      'src/contracts/index.ts': 'export interface Entry { id: string }',
+      'src/contracts/private.ts': 'export const secret = 1;',
+      'src/workers/skill-pack.ts': "import { secret } from '../contracts/private.js'; export const ids = secret;",
+    },
+    'public-entry:contracts',
+    'src/workers/skill-pack.ts',
+    'src/contracts/private.ts',
+  );
+});
+
 test('architecture gate rejects deep imports through relative paths', async () => {
   await rejects(
     {

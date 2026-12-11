@@ -113,11 +113,14 @@ module.exports = {
       from: { path: `^(src|test)/${zone}/` },
       to: { path: '^src/', pathNot: `^src/(${[zone, ...allowed[zone]].join('|')})/` },
     })),
+    // A zone is entered by its index.ts. Contracts also by skill-pack.ts, its one other public entry: the version list of the Factory
+    // skill packs, which only the registry's consumers import, so publishing a new version of the pack reaches them and never every
+    // module that reads the contracts barrel (scripts/test-runner/policy.json's `skill pack` scope, docs/guides/architecture.md).
     ...zones.map(zone => ({
       name: `public-entry:${zone}`,
       severity: 'error',
       from: { pathNot: `^(src|test)/${zone}/` },
-      to: { path: `^src/${zone}/`, pathNot: `^src/${zone}/index\\.ts$` },
+      to: { path: `^src/${zone}/`, pathNot: zone === 'contracts' ? '^src/contracts/(index|skill-pack)\\.ts$' : `^src/${zone}/index\\.ts$` },
     })),
     { name: 'unresolved-import', severity: 'error', from: {}, to: { couldNotResolve: true } },
   ],

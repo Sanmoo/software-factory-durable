@@ -38,7 +38,13 @@
     { "name": "lint configuration", "files": ["eslint.config.mjs"], "checks": ["lint"], "tests": [] },
     { "name": "test tiers", "files": ["test/tiers.json"], "checks": ["secrets"], "tests": "changed-entries" },
     { "name": "test levels", "files": ["test/levels.json"], "checks": ["boundaries", "secrets"], "tests": "changed-entries" },
-    { "name": "factory agent", "files": ["agent/**"], "checks": ["go-tests", "secrets", "guide-pointers"], "tests": [] }
+    { "name": "factory agent", "files": ["agent/**"], "checks": ["go-tests", "secrets", "guide-pointers"], "tests": [] },
+    {
+      "name": "skill pack",
+      "files": ["assets/skill-pack-source/**", "assets/skill-pack-versions.json"],
+      "checks": ["secrets", "format"],
+      "tests": ["test/workers/skill-pack.test.ts", "test/workers/skill-pack-source.test.ts", "test/workers/skill-pack-versions.test.ts"]
+    }
   ],
   "documentation": ["**/*.md", "docs/**", ".scratch/**"],
   "scenarios": ["features/**/*.feature"],

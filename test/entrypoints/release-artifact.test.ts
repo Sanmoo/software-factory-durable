@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
 import { productionSkillPack } from '../../src/entrypoints/controller/composition.js';
-import { factorySkillPackIds } from '../../src/contracts/index.js';
+import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { claudeCodeExecutable } from '../../src/workers/index.js';
 import { builtRelease, check, id, sha, type Check } from './release-fixture.js';
 

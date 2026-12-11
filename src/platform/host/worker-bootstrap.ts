@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   builderBudgetMaximumFactor,
   builderBudgetV1,
-  factorySkillPackIds,
   opencodeGoModel,
   piProfileId,
   reviewerBudgetMaximumFactor,
@@ -11,6 +10,7 @@ import {
   workerThinkingLevels,
   workIdPattern,
 } from '../../contracts/index.js';
+import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import { mcpSourcesSchema } from './mcp-sources.js';
 import { sessionRefSchema } from './worker-session-ref.js';
 

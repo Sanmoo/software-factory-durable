@@ -78,12 +78,19 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
     };
   };
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
+  // The controller's polling cadence, and the calendar that the persisted waits of the delivery report run on: both are jumped, never
+  // slept, so a wait for the next attempt ends at the next round instead of a real minute.
+  const pollSeconds = 60;
+  let calendar = 0;
+  const jumpCalendar = () => {
+    calendar += pollSeconds * 1000;
+  };
   async function start() {
     const time = manualClock();
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
-      execution: execution.ports,
+      execution: { ...execution.ports, calendar: { now: () => Date.now() + calendar } },
       access: {
         tracker: github.tracker,
         repository: { ...github.repository, readOwnMerge },
@@ -92,7 +99,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
         trackers: { jira: doubles.tracker },
         factoryApp: async () => app,
       },
-      polling: { intervalSeconds: 60, clock: time.clock },
+      polling: { intervalSeconds: pollSeconds, clock: time.clock },
     });
     const stop = new AbortController();
     current = { control, stop, running: control.run(stop.signal), time };
@@ -114,7 +121,10 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
       label,
       async () => {
         if (await predicate()) return true;
-        if (current!.time.isSleeping()) current!.time.advance();
+        if (current!.time.isSleeping()) {
+          current!.time.advance();
+          jumpCalendar();
+        }
         return false;
       },
       5,
@@ -123,6 +133,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partia
   const cycles = async (n: number) => {
     for (let i = 0; i < n; i++) {
       current!.time.advance();
+      jumpCalendar();
       await current!.time.sleeping();
       await new Promise(resolve => setTimeout(resolve, 10));
     }

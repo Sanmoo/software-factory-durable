@@ -14,6 +14,8 @@ const exempt: Record<string, string> = {
   'test/sandbox/lambda-tools.test.ts': 'the Bash tool `timeout` argument is the input under test (its expiry path over the Lambda channel), not a test timer',
   'test/workers/skill-pack-source.test.ts':
     'the skill text under test tells the Builder which Bash tool `timeout` argument to give (seconds), not a test timer',
+  'test/sandbox/bash-background-command.test.ts':
+    'the Bash tool `timeout` argument is the input under test (its expiry path and the rotation around a call that already returned), not a test timer',
 };
 
 function sources(directory: string, root: string): string[] {

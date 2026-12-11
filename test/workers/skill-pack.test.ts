@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { factorySkillPackIds } from '../../src/contracts/index.js';
+import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import {
   builderSkillPack,
   loadSkillPack,
