@@ -289,8 +289,15 @@ URLs, `..`, tokens ou chaves inline. O validador rejeita campos secretos e forma
 conhecidos de tokens; isso não é detector universal de segredos disfarçados de nomes.
 Doctor não lê conteúdo das credenciais nem testa autenticação/provider.
 Configuração inválida não produz `effective`, aplicação parcial, escrita de estado
-ou substituição pelo perfil pessoal. Alterações operacionais futuras entram por
-reinício, não hot reload; este incremento nunca aplica configuração ao controlador.
+ou substituição pelo perfil pessoal. Alterações operacionais entram por reinício,
+não hot reload: o controlador nunca aplica uma configuração em execução.
+
+## Pi: o login OAuth da instalação
+
+Um papel no Pi com o `provider` e o `model` da release (`openai` / `gpt-6-luna`) lê a credencial OAuth da instalação,
+`credentials/chatgpt.json`, que o Operador cria no host, num terminal humano, com `<raiz>/factory login --root <raiz>`
+([primeiro login humano](first-human-login.md)). O login não inicia nada: o `doctor` só confere que o arquivo existe e é
+privado (`factory-oauth`), sem ler nem testar a credencial, e a primeira Execução prova o acesso ao modelo.
 
 ## Claude Code no Builder, nos Revisores e no Triager
 
@@ -632,7 +639,7 @@ Não se faz boot de MicroVM, teste Docker/TLS, criação de units, alteração d
 O que só uma execução real prova permanece explicitamente `unverified` e exige integração real
 autorizada antes da operação.
 
-## Release (incremento 32)
+## Release
 
 Pré-requisito do host: Node **>= 24.21.0 e < 25** no `PATH` (a faixa que o campo `node` do manifesto declara). A release
 não traz Node ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)): o launcher executa o `node` do `PATH`, sem
@@ -690,23 +697,30 @@ trazia Node não é atualizada: `upgrade check` bloqueia em `upgrade:previous`, 
 `doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o
 `manifestSha256` do `build-report.json`, e confere a localização (`releases/<id>` desta raiz), a seleção explícita
 pelo `factory` desta raiz (sha do launcher), se o Node em execução atende à faixa da release (`release:node`) e o diretório privado
-`releases/`. `release:qualification` permanece `unverified`. Nenhuma linha afirma que os arquivos da release
-foram conferidos: um arquivo alterado depois da extração não bloqueia nada. Release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
+`releases/`. `release:qualification` sai `unverified`: o manifesto declara a identidade e a composição exata do que é
+distribuído e não afirma cobertura funcional, então boot de MicroVM, Docker/TLS, GitHub e modelos reais continuam provas
+separadas, feitas numa qualificação autorizada sobre a composição final. Para o Operador, `unverified` não é `blocked`:
+nada pede ação e o `run` parte com esse check; com os outros checks `ok`, o `doctor` sai com `RUNTIME_UNQUALIFIED`
+(exit 0), que diz que o diagnóstico não é runtime qualificado, e só um check `blocked` recusa a partida. Nenhuma linha
+afirma que os arquivos da release foram conferidos: um arquivo alterado depois da extração não bloqueia nada. No
+`doctor`, uma release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
 manifesto legível é `RELEASE_MANIFEST_MISSING` e nunca é tratada como checkout de desenvolvimento (só o
 marcador versionado `development-checkout.json`, fora de `releases/<id>`, identifica um checkout). O
 controlador faz as mesmas verificações antes de abrir o storage. Uma release executa somente a
 própria raiz (`RELEASE_ROOT_MISMATCH`); não há descoberta, troca implícita de release nem relocação por
-cópia. Configuração com provider/modelo diferente do perfil único distribuído é recusada pelo controlador
-(`CONFIGURATION_UNSUPPORTED`, antes de abrir o storage), sem fallback.
+cópia.
+
+A partida compõe a Execution e, onde a Triagem está ligada, também a Triagem, a partir da configuração: uma composição
+recusada recusa a partida inteira, antes de abrir o storage, sem fallback. A recusa é `CONFIGURATION_UNSUPPORTED`, com
+o motivo em `reason` e os papéis recusados em `roles`: `WORKER_PROFILE_UNSUPPORTED` quando um papel pede um
+`provider`/`model` que a release não distribui (os papéis da Execution — `builder`, `standards`, `spec` — ou o papel
+`triager` da Triagem) e `SANDBOX_CONFIGURATION_INVALID` quando a lista `sandboxes` não elege um adapter que esta release
+componha (`roles` vazio). A `message` da recusa diz que o storage não foi aberto e, quando o motivo é o perfil, nomeia o
+que a release aceita.
 
 O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não**
-qualificação funcional: boot de MicroVM, Docker/TLS, GitHub/modelos reais, jornada e piloto continuam provas
-separadas. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`.
-O restante da atualização
-(release nova com perguntas pendentes, migração interrompida) permanece nos tickets seguintes.
-
-`run`, status operacional e demais comandos da spec ainda não são implementados
-neste ticket: são recusados com `INVALID_ARGUMENTS`, não simulados com sucesso.
+qualificação funcional: ele não substitui as provas separadas, feitas numa qualificação autorizada sobre a composição
+final. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`.
 
 ## Painel (`factory web`)
 
@@ -948,7 +962,7 @@ Uma Execução que passa do Tempo limite é interrompida e ganha o Bloqueio `EXE
 fábrica pergunta no Ticket se tenta de novo numa Execução nova, com relógio novo (`continue`), ou encerra o Trabalho
 (`end`). O time fica sabendo pelo tracker. Nada é repetido sozinho.
 
-## Diagnóstico autenticado pelo proprietário (incremento 04)
+## Diagnóstico autenticado pelo proprietário
 
 Com o controlador disponível, `factory doctor --authenticated --root <raiz>
 --json` verifica acesso operacional pela App configurada. A CLI não lê a chave,

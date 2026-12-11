@@ -52,8 +52,8 @@ stacks; nos demais casos, o Trabalho espera o merge da Dependência.
 - **O Trabalho sobrevive a quedas.** As decisões do controlador ficam em SQLite, a conversa do agente fica no host e o
   código fica na branch remota. Antes de um Sandbox acabar, a fábrica confere que todo o trabalho chegou ao repositório;
   se o Sandbox cai, a recuperação parte da branch.
-- **Limites explícitos.** Cada Trabalho tem orçamentos de correções, recuperações e continuações e um tempo limite por
-  Execução. Quando um deles acaba, o Trabalho para e espera a decisão de uma pessoa.
+- **Limites explícitos.** Cada Trabalho tem orçamentos de correções, recuperações e continuações, e cada repositório pode
+  fixar um tempo limite por Execução. Quando um deles acaba, o Trabalho para e espera a decisão de uma pessoa.
 - **Quem resolve, resolve onde já trabalha.** O Desenvolvedor age só pelo issue tracker e pelo GitHub. O **Operador** só
   é chamado para bloqueios de infraestrutura, pela CLI `factory` ou pelo Painel.
 
