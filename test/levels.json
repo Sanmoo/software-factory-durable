@@ -118,6 +118,7 @@
     "test/workers/secret-scan.test.ts",
     "test/workers/session-closure-cause.test.ts",
     "test/workers/session-tools.test.ts",
-    "test/workers/mcp-selection.test.ts"
+    "test/workers/mcp-selection.test.ts",
+    "test/runner/release-publication-rules.test.ts"
   ]
 }

@@ -1,5 +1,5 @@
-// The Mutation quality gate: Stryker (pinned) mutates the pure Controller rules, src/control/rules/**, and only the unit level
-// (test/levels.json) may kill a mutant. It runs on the compiled tree the unit level runs on (dist/), so a mutant is the compiled
+// The Mutation quality gate: Stryker (pinned) mutates the pure rules, src/control/rules/** and scripts/release/rules/**, and only the
+// unit level (test/levels.json) may kill a mutant. It runs on the compiled tree the unit level runs on (dist/), so a mutant is the compiled
 // JavaScript of a rule; types are erased and never mutated. Every mutant the unit level does not kill is matched one by one to
 // scripts/test-runner/mutation-tolerated.json (mutants.ts). Incremental: a run reuses the results of mutants whose code and
 // covering tests did not change, from a file outside the tree that survives between nights (FACTORY_MUTATION_INCREMENTAL).
@@ -10,7 +10,8 @@ import { join, relative } from 'node:path';
 import { detected, identifySurvivors, matchSurvivors, parseTolerance, survives, type Mutant, type Survivor } from './mutants.ts';
 import { readLevels } from './steps.ts';
 
-export const scope = 'src/control/rules';
+/** The pure rules the gate mutates; no other code is mutated. */
+export const scopes = ['src/control/rules', 'scripts/release/rules'];
 const policyFile = 'scripts/test-runner/mutation-tolerated.json';
 const compiled = (source: string) => join('dist', source.replace(/\.ts$/, '.js'));
 
@@ -29,7 +30,7 @@ export async function scanMutation(root: string, env: NodeJS.ProcessEnv): Promis
       testRunner: 'tap',
       plugins: ['@stryker-mutator/tap-runner'],
       coverageAnalysis: 'perTest',
-      mutate: [compiled(`${scope}/**/*.ts`)],
+      mutate: scopes.map(scope => compiled(`${scope}/**/*.ts`)),
       tap: { testFiles: unit.map(compiled), nodeArgs: ['--experimental-test-module-mocks', '--test-reporter=tap'], forceBail: true },
       // The sandbox holds only what the unit level loads: the build (no unit test loads the Pi package: the boundaries cruise refuses it).
       ignorePatterns: ['/*', '!/dist', '!/package.json'],
@@ -53,7 +54,7 @@ export async function scanMutation(root: string, env: NodeJS.ProcessEnv): Promis
   const surviving = results.filter(result => survives(result.status)).length;
   return {
     findings: matchSurvivors(survivors, tolerated),
-    summary: `mutation: ${results.length} mutants of ${scope}/, ${killed} killed by the unit level, ${surviving} not (${tolerated.length} tolerated entries)`,
+    summary: `mutation: ${results.length} mutants of ${scopes.map(scope => `${scope}/`).join(' and ')}, ${killed} killed by the unit level, ${surviving} not (${tolerated.length} tolerated entries)`,
   };
 }
 

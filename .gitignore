@@ -3,6 +3,8 @@
 /.agent-check-tmp/
 /node_modules/
 /dist/
+# The release a publication builds and attaches; deterministic, so it is built again rather than kept.
+/.release-publish/
 
 /.scratch/factory-development-sdk/
 /.scratch/factory-development-sdk-v2/
