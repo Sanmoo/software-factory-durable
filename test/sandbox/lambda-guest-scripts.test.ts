@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { channelPrelude, guestPath } from '../../src/sandbox/bash-tools.js';
 import { remoteCommand } from '../../src/sandbox/lambda/ssh-transport.js';
-import { callMarker, endCallOutcome, endCallProgram, toolScript } from '../../src/sandbox/boot/tools.js';
+import { callEndTrailer, callMarker, endCallOutcome, endCallProgram, toolScript } from '../../src/sandbox/boot/tools.js';
 import type { GuestExecRequest } from '../../src/sandbox/lambda/transport.js';
 import { ended, killTree, remainingMs, untilHolds } from '../runner/budget.js';
 
@@ -153,4 +153,45 @@ test('end-call answers for a call that never registered and refuses a marker tha
   }
   assert.equal(endCallOutcome('call-alive\n'), 'call-alive');
   assert.equal(endCallOutcome('ghs_notAWordOfTheProgram\ncall-ended\n'), undefined);
+});
+
+test('the fixed tool script waits for its program instead of replacing itself with it, and reports the exit status after the program output', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-lambda-guest-scripts-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const call = randomUUID();
+  t.after(() => rm(callMarker(call), { force: true }));
+  const script = toolScript(['/bin/bash', '-c', 'printf "one\\ntwo\\n"; exit 3', 'factory-builder'], directory, call);
+  assert.doesNotMatch(script, /&& exec /, 'the shell stays to report the end of the main process');
+  const ran = runProgram({ program: 'tool', script });
+  assert.equal(ran.status, 3, 'the status of the script is the status of the main process');
+  assert.equal(ran.stdout, `one\ntwo\n${callEndTrailer(call, 3)}`);
+  assert.equal(ran.stderr, '');
+});
+
+test('a command that leaves a process in the background returns its trailer at the main process, and that process keeps running and writing to the capture', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'factory-lambda-guest-scripts-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const call = randomUUID();
+  t.after(() => rm(callMarker(call), { force: true }));
+  const pidFile = join(directory, 'background.pid');
+  // The form of the report: a subshell in the background that keeps the capture descriptors, then the main process ends.
+  const script = toolScript(
+    ['/bin/bash', '-c', `( sleep 1; echo late; sleep 100006 ) & echo $! > ${pidFile}; echo started`, 'factory-builder'],
+    directory,
+    call,
+  );
+  const child = spawn('/bin/bash', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => killTree(child));
+  const pieces: Buffer[] = [];
+  child.stdout.on('data', (chunk: Buffer) => pieces.push(chunk));
+  const text = () => Buffer.concat(pieces).toString();
+  await untilHolds('the trailer of the main process', () => text().includes(callEndTrailer(call, 0)));
+  // The end of the main process is known while the capture is still open, and it holds only what the command wrote before it.
+  assert.equal(child.exitCode, 0);
+  assert.equal(text(), `started\n${callEndTrailer(call, 0)}`);
+  // The process the command left behind still runs and still writes to the capture it inherited, after the result.
+  await untilHolds('the background process wrote to the capture', () => text().includes('late\n'));
+  const pid = Number(await readFile(pidFile, 'utf8'));
+  assert.ok(!['Z', 'X'].includes(processState(pid)?.state ?? 'X'), 'the process the command left in the background still runs');
+  assert.equal(text(), `started\n${callEndTrailer(call, 0)}late\n`);
 });

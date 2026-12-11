@@ -219,7 +219,8 @@ test('Builder Bash runs in the guest with progress while the command still runs,
   });
   const ran = guest.executions.at(-1)!;
   assert.deepEqual({ user: ran.user, environmentNames: ran.environmentNames }, { user: 'builder', environmentNames: [] });
-  assert.match(ran.script, /^echo \$\$ > '\/tmp\/factory-call-[0-9a-f-]{36}' && cd '\/workspace' && exec /);
+  assert.match(ran.script, /^echo \$\$ > '\/tmp\/factory-call-[0-9a-f-]{36}' && cd '\/workspace' && '\/bin\/bash' '-c' /);
+  assert.doesNotMatch(ran.script, /&& exec /, 'the shell waits for the program, so it can report the end of the main process itself');
   // The Builder is in the docker group of the guest.
   const docker = await builder.call({ name: 'bash', command: 'docker ps' }, () => {});
   assert.equal(docker.status === 'success' && 'exitCode' in docker && docker.exitCode, 0, JSON.stringify(docker));

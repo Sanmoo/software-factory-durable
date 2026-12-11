@@ -10,6 +10,7 @@ import {
   type GuestTransport,
 } from '../../src/sandbox/index.js';
 import { generateSessionKey } from '../../src/sandbox/lambda/transport.js';
+import { callEndTrailer } from '../../src/sandbox/boot/tools.js';
 import type { lambdaAccountFake } from './lambda-service-fake.js';
 
 /** Stand-in bytes for the Factory agent a MicroVM image is built with: the fake guest knows an image by its command, never runs them. */
@@ -87,6 +88,12 @@ export type FakeRun = {
   readonly connected: boolean;
   /** Resolves when the connection closes under the program. */ disconnected: Promise<void>;
   /** Resolves when the program's process group is killed (ticket 11); never for a program without a call marker. */ killed: Promise<void>;
+  /**
+   * A process this call leaves in the background (a server its command started): it kept the capture descriptors, so the connection stays
+   * open until the returned function is called, exactly as `sshd` and `ssh` behave. Bytes it emits after the main process ended still reach
+   * the client.
+   */
+  hold(): () => void;
 };
 export type FakeProgram = (guest: FakeGuest, request: GuestExecRequest, run: FakeRun) => FakeProgramResult | Promise<FakeProgramResult>;
 /** A shell command of the Builder's Bash, by exact text: its environment is what the command sees, its return the exit status. */
@@ -145,8 +152,11 @@ function quotedWords(text: string): string[] | null {
   if (open) words.push(word);
   return words;
 }
-/** A tool program as the host writes it: an optional call marker (ticket 11), the working directory and the quoted argument vector. */
-const toolScriptPattern = /^(?:echo \$\$ > '([^']*)' && )?cd '([^']*)' && exec (.*)$/s;
+/**
+ * A tool program as the host writes it: an optional call marker, the working directory, the quoted argument vector, and the trailer the
+ * script writes after it with the exit status of the MAIN process (a process the command left in the background does not delay it).
+ */
+const toolScriptPattern = /^(?:echo \$\$ > '([^']*)' && )?cd '([^']*)' && (.*?)(?:; status=\$\?; printf '[^']*' '([^']*)' "\$status"; exit \$status)?$/s;
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 /** v2 ticket 06: the parameters of a fixed observation program (every word of its script is single-quoted: interpreter, flags, program text, parameters). */
 const observationParameters = (request: GuestExecRequest): string[] => (quotedWords(request.script.replace(/^exec /, '')) ?? []).slice(5);
@@ -596,7 +606,10 @@ export function guestFake(host: FakeGuestHost) {
         });
         drops.add(cut);
         const gone = Promise.race([aborted, dropped]);
-        const marker = request.program === 'tool' ? toolScriptPattern.exec(request.script)?.[1] : undefined;
+        const toolScript = request.program === 'tool' ? toolScriptPattern.exec(request.script) : null;
+        const marker = toolScript?.[1];
+        // The call whose trailer this program's script writes after its main process ends.
+        const call = toolScript?.[4];
         const process = marker ? { marker, user: target.user, state: 'running' as 'running' | 'exited' | 'killed' } : null;
         const killed = new Promise<void>(resolve => {
           if (process) {
@@ -604,6 +617,25 @@ export function guestFake(host: FakeGuestHost) {
             kills.set(process, resolve);
           }
         });
+        const holders = new Set<() => void>();
+        let free: (() => void) | null = null;
+        const unheld = () =>
+          new Promise<void>(resolve => {
+            if (holders.size === 0) resolve();
+            else
+              free = () => {
+                free = null;
+                resolve();
+              };
+          });
+        const hold = () => {
+          const release = () => {
+            holders.delete(release);
+            if (holders.size === 0) free?.();
+          };
+          holders.add(release);
+          return release;
+        };
         const run: FakeRun = {
           user: target.user,
           emit: deliver,
@@ -614,6 +646,7 @@ export function guestFake(host: FakeGuestHost) {
             connection.open = false;
           }),
           killed,
+          hold,
         };
         const running = Promise.resolve(program ? program(guest, request, run) : { exitCode: 127, stderr: `${request.program}: not found\n` });
         // The program is a process of the guest: it ends when IT ends, whatever happened to the connection that started it.
@@ -631,6 +664,12 @@ export function guestFake(host: FakeGuestHost) {
         host.settle();
         if (!alive()) return { status: 'lost' };
         if (outcome.stdout) deliver(outcome.stdout);
+        // The fixed script writes the trailer of the call in ONE write after the main process ends: the client knows the end of the main
+        // process from it, without waiting for the connection to close.
+        if (call) deliver(callEndTrailer(call, outcome.exitCode));
+        // A process the command left in the background kept the capture descriptors: the connection stays open until it ends, and what it
+        // writes meanwhile still reaches the client.
+        if (holders.size > 0 && (await Promise.race([gone, unheld()])) === 'aborted') return { status: 'lost' };
         return { status: 'exited', exitCode: outcome.exitCode, stdout, stderr: outcome.stderr ?? '' };
       } finally {
         connection.open = false;
@@ -651,6 +690,7 @@ export function guestFake(host: FakeGuestHost) {
       connected: true,
       disconnected: new Promise(() => {}),
       killed: new Promise(() => {}),
+      hold: () => () => {},
     });
     return { exitCode: result.exitCode, output: output + (result.stdout?.toString('utf8') ?? '') };
   };
