@@ -11,6 +11,7 @@ import {
   overageSchema,
   readPreservedSession,
   reviewContextWriteSchema,
+  reviewContextWriteTimeoutMs,
   sessionRefSchema,
   sessionRefusalSchema,
   workerLaunchSchema,
@@ -245,6 +246,8 @@ const completionSchema = z.discriminatedUnion('status', [
 ]);
 
 // Ticket 13: `closing` (the Host's capture after the session ended) and the Host-resolved `declarations` (treatments, gate evidence).
+/** The Workers outwait the launcher's own review context timeout, so its UNCONFIRMED answer arrives before they give up on the reply. */
+const reviewContextReplyTimeoutMs = reviewContextWriteTimeoutMs + 30000;
 const handoffExtras = { closing: z.literal(true).optional(), declarations: resolvedDeclarationsSchema.optional() };
 /** The protected `worker-start` record (worker-start.ts): its correlation and supplied context, never its process details. */
 const startRecordSchema = z.object({
@@ -555,7 +558,7 @@ export function createWorkers(configuration?: Configuration) {
       return { status: directive.kind === 'credential' ? 'delivered' : 'withdrawn' };
     },
     /**
-     * Spec #857: the review context of one attempt of a round, written by the host of the CURRENT Builder (suspended for review) through
+     * The review context of one attempt of a round, written by the host of the CURRENT Builder (suspended for review) through
      * its own binding, with a constant program and no model input. Answers the path and sha256 of the file, or why none was written.
      */
     async writeReviewContext(worker: string, input: { round: number; attempt: number; content: string }): Promise<ReviewContextWrite> {
@@ -578,7 +581,7 @@ export function createWorkers(configuration?: Configuration) {
         entry.inbox.release(id);
         return { status: 'failure', code: 'REVIEW_CONTEXT_WRITE_FAILED' };
       }
-      const reply = await entry.inbox.next(message => message.reply_to === id, 150000);
+      const reply = await entry.inbox.next(message => message.reply_to === id, reviewContextReplyTimeoutMs);
       entry.inbox.release(id);
       const parsed = reply?.kind === 'review-context-result' ? reviewContextWriteSchema.safeParse(reply.payload) : undefined;
       return parsed?.success ? parsed.data : { status: 'failure', code: 'REVIEW_CONTEXT_WRITE_UNCONFIRMED' };

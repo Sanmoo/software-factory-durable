@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { TriagePorts } from '../../src/control/index.js';
-import type { ReviewOpinion } from '../../src/contracts/index.js';
+import { reviewContextPath, type ReviewOpinion } from '../../src/contracts/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
@@ -195,10 +195,10 @@ export function narratedAgents(input: {
     return {
       started: Promise.resolve({ receipt, invocation: { executionId: context.executionId, invocationId: context.invocationId } }),
       completed,
-      // Spec #857: the Builder host writes the review context of each attempt; the guest file itself is not part of these journeys.
+      // The Builder host writes the review context of each attempt; the guest file itself is not part of these journeys.
       writeReviewContext: async input => ({
         status: 'written' as const,
-        path: `/artifacts/review/r${input.round}/context-a${input.attempt}.md`,
+        path: reviewContextPath(input.round, input.attempt),
         sha256: sha(input.content),
       }),
       deliver: async next => {

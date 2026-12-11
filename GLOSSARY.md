@@ -125,6 +125,9 @@ Conteúdo que o Builder entrega para revisão numa Execution; um conteúdo difer
 Documento que um agente precisa ler por inteiro: para o Builder, o Ticket e o que ele cita explicitamente; para um Revisor, o que a rodada de review lista como obrigatório.
 _Avoid_: fonte necessária, entrada obrigatória, insumo obrigatório
 
+**Review context** (Contexto da revisão):
+Arquivo que a fábrica escreve em `/artifacts` a cada tentativa de uma rodada de revisão, o mesmo para os dois Revisores: os pedidos dos desenvolvedores, as mudanças incorporadas, os commits e os arquivos alterados, com o texto de terceiros citado como dado. O pedido do Revisor leva só o caminho dele, como Fonte obrigatória, e o sha256 fica registrado no plano do Revisor. Nunca é sobrescrito: uma nova tentativa tem o seu; se não pode ser escrito, o Revisor não é lançado.
+
 **Opinion** (Opinião):
 Resultado que um Revisor registra para uma tentativa de uma rodada de revisão: conclusão, cobertura, Achados e limitações. Uma Opinião fora do formato não conta.
 _Avoid_: veredito, parecer (do Revisor)

@@ -24,6 +24,7 @@ import {
   overageSchema,
   reviewContextResultSchema,
   reviewContextWriteSchema,
+  reviewContextWriteTimeoutMs,
   secretSyncLimit,
   type SecretChannelFailure,
 } from './worker-secret-ipc.js';
@@ -585,7 +586,7 @@ function superviseWorker(
       }
       child.send({ kind: 'deliver', directive }, error => resolve(!error));
     });
-  // Spec #857: the review context reaches only a started Builder with a handoff policy; its host answers with what it wrote, or why not.
+  // The review context reaches only a started Builder with a handoff policy; its host answers with what it wrote, or why not.
   const writeReviewContext = (input: { round: number; attempt: number; content: string }) =>
     new Promise<z.infer<typeof reviewContextWriteSchema>>(resolve => {
       if (!child.connected || signal.aborted || !startReference || request.context.role !== 'builder' || !request.handoff) {
@@ -604,7 +605,7 @@ function superviseWorker(
         if (parsed.success && parsed.data.id === id) done(parsed.data.result);
       };
       const aborted = () => done({ status: 'failure', code: 'REVIEW_CONTEXT_WRITE_UNCONFIRMED' });
-      const timer = setTimeout(aborted, 120000);
+      const timer = setTimeout(aborted, reviewContextWriteTimeoutMs);
       child.on('message', answer);
       signal.addEventListener('abort', aborted, { once: true });
       child.send({ kind: 'write-review-context', id, ...input }, error => {

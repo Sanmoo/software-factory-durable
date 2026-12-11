@@ -168,6 +168,10 @@ export const defaultExecutionTimeoutSeconds = 14400;
  * is the last). They charge nothing to the Work's `recoveries`; the next failure stops the Execution `REVIEWER_RETRY_LIMIT` (ticket 51).
  */
 export const reviewerRetriesPerRound = 2;
+/** Where the review context of one attempt of a review round is written: a new file per attempt, in the round's capture directory. */
+export const reviewContextPath = (round: number, attempt: number) => `/artifacts/review/r${round}/context-a${attempt}.md`;
+/** Every path `reviewContextPath` gives for a round in 1..99 and an attempt in 1..9, the bounds the Host accepts for a review context. */
+export const reviewContextPathPattern = /^\/artifacts\/review\/r[1-9][0-9]?\/context-a[1-9]\.md$/;
 /**
  * How many times ONE attempt of a Reviewer is asked to send its Opinion again, in the same session, when its final message is out of format.
  * The worker enforcing it and the release registry read this one constant; the resubmission turns charge the attempt's own model budget.

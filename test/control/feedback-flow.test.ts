@@ -187,7 +187,7 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
     'only the authorized request reaches the Builder',
   );
   // Real run q23-feedback-v2: the reviewers of the repair judge it with the operator's request as part of the authorized request (never "out of scope").
-  // Spec #857: the request reaches them in the review context the Builder host writes, which their prompt names as a required input.
+  // The request reaches them in the review context the Builder host writes, which their prompt names as a required input.
   const contexts = h.execution.calls.filter(call => call.kind === 'write-context').map(call => (call.detail as { content: string }).content);
   assert.ok(contexts.length >= 2 && !contexts[0]!.includes('Developer requests authorized in this Work'), 'the first implementation has none');
   assert.ok(

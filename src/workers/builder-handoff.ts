@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Type } from 'typebox';
 import type { ToolDefinition } from '#factory-pi';
-import type { HandoffDeclarations, ProposalHandoff } from '../contracts/index.js';
+import { reviewContextPath, reviewContextPathPattern, type HandoffDeclarations, type ProposalHandoff } from '../contracts/index.js';
+import type { reviewContextWriteSchema } from '../platform/host/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
 import { contentProbeCommand, contentProbeSchema, handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
 import { declarationsMaxBytes, declarationsSchema, gateCommandDocumented, preservedGateSource, type createToolLedger, type Declarations } from './gates.js';
@@ -393,7 +394,7 @@ export async function readGateSource(context: ToolContext, sandbox: ToolProjecti
 }
 
 /**
- * GUEST-ONLY constant program (spec #857): writes one part of the review context file `<artifacts>/review/r<N>/context-a<K>.md` of a round
+ * GUEST-ONLY constant program: writes one part of the review context file `<artifacts>/review/r<N>/context-a<K>.md` of a round
  * the capture already opened. The first part creates the file exclusively (an existing file is never overwritten); each later part appends
  * at exactly the offset the Host expects; the last part reads the whole file back and prints its size and sha256. The content arrives as
  * base64 on stdin, never as code. argv: artifacts round attempt offset more|last bytes sha256.
@@ -445,9 +446,8 @@ if last == "last":
 `;
 /** Bytes of content each guest command carries: its base64 plus the program stay within the binding's Bash command bound. */
 const reviewContextPartBytes = 9000;
-export type ReviewContextWrite = { status: 'written'; path: string; sha256: string } | { status: 'failure'; code: string };
+export type ReviewContextWrite = z.infer<typeof reviewContextWriteSchema>;
 const contextFailure = (code = 'REVIEW_CONTEXT_WRITE_FAILED'): ReviewContextWrite => ({ status: 'failure', code });
-const contextAttemptSchema = z.strictObject({ round: z.number().int().min(1).max(99), attempt: z.number().int().min(1).max(9) });
 const contextReceiptSchema = z.strictObject({ bytes: z.number().int(), sha256: z.string() });
 /** Whether the last part's output is exactly the receipt of the content the Host sent (any other output throws or is false). */
 const receiptOf = (output: string, expected: { bytes: number; sha256: string }) =>
@@ -489,7 +489,7 @@ async function runContextPart(context: ToolContext, sandbox: ToolProjection, com
 }
 
 /**
- * Spec #857: the Host writes the review context of one attempt of a round through the suspended Builder's own binding, with the constant
+ * The Host writes the review context of one attempt of a round through the suspended Builder's own binding, with the constant
  * program above (no model input), in parts the binding's Bash command bound allows. Any failure is a failed write, never a guessed one.
  */
 export async function writeReviewContext(
@@ -499,7 +499,9 @@ export async function writeReviewContext(
   signal: AbortSignal,
 ): Promise<ReviewContextWrite> {
   const { round, attempt } = input;
-  if (!contextAttemptSchema.safeParse({ round, attempt }).success) return contextFailure();
+  // Round and attempt reach the guest command line: only those whose path the Host accepts.
+  const path = reviewContextPath(round, attempt);
+  if (!reviewContextPathPattern.test(path)) return contextFailure();
   const data = Buffer.from(input.content, 'utf8');
   const sha256 = createHash('sha256').update(data).digest('hex');
   try {
@@ -508,7 +510,7 @@ export async function writeReviewContext(
       if (!ran.ok) return contextFailure(ran.output.includes('FACTORY_CONTEXT_ERROR CONTEXT_EXISTS') ? 'REVIEW_CONTEXT_EXISTS' : undefined);
       if (part.last && !receiptOf(ran.output, { bytes: data.length, sha256 })) return contextFailure();
     }
-    return { status: 'written', path: `/artifacts/review/r${round}/context-a${attempt}.md`, sha256 };
+    return { status: 'written', path, sha256 };
   } catch {
     return contextFailure();
   }

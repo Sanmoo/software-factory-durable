@@ -14,6 +14,7 @@ export {
   reviewContextRequestSchema,
   reviewContextResultSchema,
   reviewContextWriteSchema,
+  reviewContextWriteTimeoutMs,
   secretChannelFailures,
   secretSyncLimit,
   secretSyncSetupMargin,

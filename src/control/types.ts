@@ -542,7 +542,7 @@ export type ExecutionPorts = {
     /** Q6 `deliver`: renewed transient credential or its withdrawal, or (ticket 12) the review results, to the CURRENT Builder; never
      * persisted, not proof of consumption. */
     deliver(worker: string, directive: WorkerDirective): Promise<DeliveryResult>;
-    /** Spec #857: the review context of one attempt of a round, written exclusively by the CURRENT Builder's host (suspended for review)
+    /** The review context of one attempt of a round, written exclusively by the CURRENT Builder's host (suspended for review)
      * through its own binding; answers the path and sha256 of the file. Absent: no context can be written, so no reviewer launches. */
     writeReviewContext?(worker: string, input: { round: number; attempt: number; content: string }): Promise<ReviewContextWrite>;
     /** Q6 `observe` (ticket 11): whether a preserved Builder session can be continued by the planned next Builder activation. Absent: replaced. */
@@ -1339,7 +1339,7 @@ export type ReviewerView = {
   /** How the end of this reviewer's activity is known: its completion was received, it never launched, or it is unconfirmed (round held).
    * `boot-ceased` (ticket 26): the Execution was interrupted mid round; the host confirmed the cessation of the shared boot (no survivor). */
   cessation: 'completion-observed' | 'never-started' | 'unconfirmed' | 'boot-ceased' | null;
-  /** `contextSha256` (spec #857): the review context file of the attempt, written before its launch (absent on earlier records). */
+  /** `contextSha256`: the review context file of the attempt, written before its launch (absent on earlier records). */
   input: { required: string[]; missing: string[]; contextSha256?: string };
 } & ReviewerRecoveryView;
 /**

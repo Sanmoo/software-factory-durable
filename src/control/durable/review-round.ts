@@ -118,7 +118,7 @@ export function createReviewRound(deps: {
       sandbox.observeProposal
         ? sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
         : unavailable('PROPOSAL_IDENTITY_NOT_COMPOSED');
-    // Spec #857: one review context file per attempt of this round, written once by the suspended Builder's host (both roles of an attempt share it).
+    // One review context file per attempt of this round, written once by the suspended Builder's host (both roles of an attempt share it).
     const contexts = new Map<number, Promise<ReviewContextWrite>>();
     const writeContext = (attempt: number): Promise<ReviewContextWrite> => {
       const known = contexts.get(attempt);
@@ -208,7 +208,7 @@ export function createReviewRound(deps: {
           : {};
       }
     }
-    // Spec #857: the review context of the first attempt is written before any reviewer launches; its sha256 goes into the recorded plans.
+    // The review context of the first attempt is written before any reviewer launches; its sha256 goes into the recorded plans.
     plans = await firstContext(plans, failure, carried);
     const recorded = await recordHandoff(session, work.work_id, executionId, {
       event,
@@ -352,18 +352,23 @@ export function createReviewRound(deps: {
         reviewer.close();
       }
     };
-    /** A review context that was not written keeps the reviewer from launching: never a review without it, never zero findings. */
-    const attemptWithContext = async (plan: ReviewPlan) =>
-      (await contexts.get(plan.review.attempt))?.status === 'written'
-        ? attemptReviewer(plan)
-        : void (await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, {
-            failure: 'REVIEW_CONTEXT_WRITE_FAILED',
-            cessation: 'never-started',
-          }));
     /**
-     * Ticket 28: only the failed reviewer is re-obtained, alone, in the same round, while the Builder stays suspended and the other opinion
+     * A review context that was not written keeps the reviewer from launching: never a review without it, never zero findings. The Host's
+     * own code of the failed write stays as the launch's, for the operator to audit.
+     */
+    const attemptWithContext = async (plan: ReviewPlan) => {
+      const written = await contexts.get(plan.review.attempt);
+      if (written?.status === 'written') return attemptReviewer(plan);
+      await recordReviewerEnd(session, work.work_id, executionId, round, plan.role, {
+        failure: 'REVIEW_CONTEXT_WRITE_FAILED',
+        ...(written ? { launch: { code: written.code } } : {}),
+        cessation: 'never-started',
+      });
+    };
+    /**
+     * Only the failed reviewer is re-obtained, alone, in the same round, while the Builder stays suspended and the other opinion
      * stays as recorded — under a re-observed UNCHANGED proposal identity, with known cessation, a transient failure and a retry left in the
-     * round's own limit (`maxReviewerRetries`, persisted 5/15 s wait). Ticket 57: nothing is reserved from the Work's recoveries, so each
+     * round's own limit (`maxReviewerRetries`, persisted 5/15 s wait). Nothing is reserved from the Work's recoveries, so each
      * role retries on its own (no shared reservation to serialize on). Anything else stays an explicit failure in the round.
      */
     let retryLimited = false;

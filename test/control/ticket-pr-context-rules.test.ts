@@ -5,7 +5,7 @@ import type { ProposalHandoff } from '../../src/contracts/index.js';
 import { fenced } from '../../src/control/rules/continuation.js';
 import { ticketReviewLines, type ReviewTicket } from '../../src/control/rules/review-context.js';
 
-// Rules level (R): the Ticket section of the prompt of both reviewers; the pull request description never reaches them (spec #857).
+// Rules level (R): the Ticket section of the prompt of both reviewers; the pull request description never reaches them.
 const handoff = {
   version: 1,
   round: 1,
