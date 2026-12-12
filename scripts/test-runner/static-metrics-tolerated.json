@@ -1721,8 +1721,8 @@
     {
       "file": "src/workers/review.ts",
       "function": "createReadObserver > observe",
-      "complexity": 30,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32."
+      "complexity": 16,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32. Baixou para 16 com a leitura falhada fora do repositório e dos artefatos como resposta, numa função própria."
     },
     {
       "file": "src/workers/session-usage.ts",
