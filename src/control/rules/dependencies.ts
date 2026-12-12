@@ -122,6 +122,8 @@ type StackInput = {
   /** The branches, other than the trunk, any Execution of the Work started over. */
   startedOver: readonly string[];
 };
+/** Whether the Work goes on a pile whose Base is not ready: it started stacked, or it is published over the trunk. */
+const joinsUnready = (input: StackInput) => input.started || Boolean(input.published);
 /** The Works of a pile from this one down, each once. */
 const pileOf = (bases: StackInput['bases'], work_id: string) => {
   const ids: string[] = [];
@@ -149,7 +151,7 @@ export function stackBase(input: StackInput): StackPlace | null {
   if (!base?.open) return refused('BASE_NOT_OPEN');
   if (!base.pullRequest) return refused('BASE_NOT_PUBLISHED');
   if (base.repositoryId !== input.repositoryId) return refused('BASE_OTHER_REPOSITORY');
-  if (!base.ready && !input.started && !input.published) return { notStacked: { code: 'BASE_NOT_READY' } };
+  if (!base.ready && !joinsUnready(input)) return { notStacked: { code: 'BASE_NOT_READY' } };
   return {
     stackedOn: {
       work_id: blocker.work_id!,
