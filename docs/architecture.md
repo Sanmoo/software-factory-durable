@@ -149,7 +149,7 @@ stateDiagram-v2
   EsperandoPessoa --> Admitido: resposta autorizada
   EmExecucao --> EmRevisao: Proposta entregue
   EmRevisao --> EmExecucao: Achados
-  EmRevisao --> PRDraft: reviews concluídos, Validações ok
+  EmRevisao --> PRDraft: reviews concluídos, Validações declaradas
   PRDraft --> Pronto: sem conflito nem Bloqueio
   Pronto --> EmExecucao: Reparo (check falhou, conflito, feedback)
   EmExecucao --> EmExecucao: Perda → Recuperação
@@ -172,7 +172,8 @@ Os nomes dos estados no diagrama são ilustrativos; os termos oficiais estão no
    liberado. Uma resposta autorizada recoloca o Trabalho na fila, e a mesma sessão do Builder continua num boot novo
    ([ADR 0016](adr/0016-recovery-resumes-the-preserved-session.md)).
 4. **Revisar e publicar.** Os Revisores leem a Proposta em paralelo, sem editar. O Builder trata os Achados, roda as
-   Validações do repositório e publica o PR como draft.
+   Validações do repositório, declara o resultado de cada uma e publica o PR como draft
+   ([ADR 0026](adr/0026-the-factory-trusts-the-declared-gates.md)).
 5. **Acompanhar.** Esperas por CI ou por pessoas não ocupam Slot. Check obrigatório falhando, conflito ou feedback geram um
    **Reparo** no mesmo Trabalho. Mudanças humanas na branch são incorporadas sem Pergunta
    ([ADR 0018](adr/0018-human-changes-incorporated-without-question.md)).
@@ -225,7 +226,7 @@ Criar um módulo novo ou uma aresta nova entre módulos é uma decisão de arqui
 | Release e instalação | [0005](adr/0005-skill-packs-built-from-git.md), [0014](adr/0014-factory-does-not-check-installed-release-content.md), [0015](adr/0015-release-runs-on-the-host-node.md), [0024](adr/0024-the-alert-runs-outside-the-release-node-range.md) |
 | Sandbox e ambiente | [0011](adr/0011-installation-combines-sandbox-adapters.md), [0015](adr/0015-repository-environment-is-a-free-dockerfile-verified-by-contract.md), [0017](adr/0017-environment-declaration-follows-the-base-of-each-execution.md), [0017](adr/0017-gondolin-removed-lambda-only-adapter.md), [0019](adr/0019-daytona-adapter-ssh-over-preview-url.md) |
 | Harness | [0008](adr/0008-claude-code-harness-loop-on-host-tools-by-mcp.md), [0017](adr/0017-pi-runs-as-published-without-sdk-patches.md) |
-| Ciclo do Trabalho | [0007](adr/0007-developer-unblocks-works-through-the-tracker.md), [0009](adr/0009-stacked-prs-use-the-github-native-stack.md), [0010](adr/0010-stacked-works-linearize-into-one-stack.md), [0011](adr/0011-dependency-satisfied-when-done.md), [0016](adr/0016-recovery-resumes-the-preserved-session.md), [0018](adr/0018-human-changes-incorporated-without-question.md), [0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md), [0021](adr/0021-trunk-only-conflict-of-stacked-work-waits-for-base-merge.md) |
+| Ciclo do Trabalho | [0007](adr/0007-developer-unblocks-works-through-the-tracker.md), [0009](adr/0009-stacked-prs-use-the-github-native-stack.md), [0010](adr/0010-stacked-works-linearize-into-one-stack.md), [0011](adr/0011-dependency-satisfied-when-done.md), [0016](adr/0016-recovery-resumes-the-preserved-session.md), [0018](adr/0018-human-changes-incorporated-without-question.md), [0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md), [0021](adr/0021-trunk-only-conflict-of-stacked-work-waits-for-base-merge.md), [0026](adr/0026-the-factory-trusts-the-declared-gates.md) |
 | Painel | [0004](adr/0004-dashboard-server-rendered-without-javascript.md) |
 
 ## 9. Estado e evidência
