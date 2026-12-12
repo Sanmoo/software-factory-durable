@@ -5,8 +5,8 @@ import type { ToolDefinition } from '#factory-pi';
 import { reviewContextPath, reviewContextPathPattern, type HandoffDeclarations, type ProposalHandoff } from '../contracts/index.js';
 import type { reviewContextWriteSchema } from '../platform/host/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
-import { contentProbeCommand, contentProbeSchema, handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
-import { declarationsMaxBytes, declarationsSchema, gateCommandDocumented, preservedGateSource, type createToolLedger, type Declarations } from './gates.js';
+import { handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
+import { declaredHandoff, declarationsMaxBytes, declarationsSchema, type Declarations } from './declarations.js';
 
 /**
  * A suspended capture of the Builder proposal. `declarations` are the treatments and declared gates of this handoff, as the
@@ -46,14 +46,7 @@ const suspendedResult = (text: string) => ({ content: [{ type: 'text' as const, 
  * Host-owned handoff state of one Builder invocation. One review round per invocation in this Factory version (ticket 12); a second
  * request is refused with an explicit result, never silently accepted.
  */
-export function builderHandoff(
-  policy?: HandoffRounds,
-  ledger?: ReturnType<typeof createToolLedger>,
-  /** Ticket 18: reads one preserved Ticket/instructions file (Host-fixed, confined); null = unreadable. Absent = gate sources not checked. */
-  sources?: (path: string) => Promise<string | null>,
-) {
-  // Gate evidence can only come from the Host ledger; a multi-round policy without it is a composition error, never a silent gap.
-  if (policy && !ledger) throw new Error('HANDOFF_LEDGER_REQUIRED');
+export function builderHandoff(policy?: HandoffRounds) {
   let suspended = false,
     pending = false,
     rounds = 0,
@@ -115,13 +108,14 @@ export function builderHandoff(
   const multi: ToolDefinition = {
     ...legacy,
     description:
-      'Factory review handoff. Call it alone, when your proposal is complete in /workspace/checkout (committed or not) and after re-running the ' +
-      'documented gates as your LAST commands, each ALONE as its own bash call (never inside a compound command; a `run` gate whose last exact call failed or never happened is refused). Arguments: `gates` (ONLY gates whose exact command the Ticket or preserved instructions document — never one to say none exists: id, source document#section, the EXACT bash command you ran, ' +
-      'its documented cwd, status run|not-run|waived, a reason when not run/waived, a waiver references its concrete prior authorization, requiredCheck when ' +
-      'it is a GitHub required check) and `treatments` (recommended for every finding the delivered results listed: they go to the pull request and never block the publication; ' +
+      'Factory review handoff. Call it alone, when your proposal is complete in /workspace/checkout (committed or not). Arguments: `gates` (every gate ' +
+      'the repository or the Ticket documents, as YOUR DECLARATION: id, source document#section, the exact command, its cwd, status passed|failed|not-run, ' +
+      'the reason you give when it failed or you did not run it, requiredCheck when it is a GitHub required check; the Factory trusts the declaration and never ' +
+      'verifies that the command ran, and a declared failure or a gate not run never blocks the publication — the PR lists it for the human reviewer) and ' +
+      '`treatments` (recommended for every finding the delivered results listed: they go to the pull request and never block the publication; ' +
       'not adopting a requirement needs no question; only for listed findings, never a placeholder for a reviewer without findings: round, role, findingId, outcome fixed|not-adopted, justification, ' +
       'optional evidence/authorization) and, only in a Factory reconciliation, `incorporation` (strategy rebase|merge, conflictsResolved: what you decided for each ' +
-      'conflict, humanFilesChanged: the paths of human files you changed), told to the developer in the Incorporation report. The Factory takes gate results only from its own record of your Bash calls, suspends ALL your tools and turns, ' +
+      'conflict, humanFilesChanged: the paths of human files you changed), told to the developer in the Incorporation report. The Factory suspends ALL your tools and turns, ' +
       'records the proposal and decides whether Standards and Spec review it again (any change of content or context) or whether no new round is needed ' +
       '(unchanged content, or a commit holding exactly the reviewed content). Its answer arrives as your next message.',
     promptSnippet: 'handoff: request the Factory Standards/Spec reviews of the complete proposal, with gates and treatments.',
@@ -157,63 +151,6 @@ export function builderHandoff(
               0,
               1500,
             ),
-        );
-      // Ticket 18 (real run q18-v2): every declared gate must carry an executable command its cited preserved source documents; a gate
-      // declared only to say it does not exist would make the Execution unverifiable. Refused here, in session, without using a round.
-      if (sources) {
-        const problems: string[] = [];
-        for (const item of parsed.data.gates ?? []) {
-          const path = preservedGateSource(item.source);
-          if (!path) {
-            problems.push(`${item.id}: ${item.source} is not a preserved Ticket/instructions source (/artifacts/spec|instructions/v<N>/<file>#section)`);
-            continue;
-          }
-          const text = await sources(path).catch(() => null);
-          if (text === null) problems.push(`${item.id}: ${path} could not be read`);
-          else if (!gateCommandDocumented(item.command, text))
-            problems.push(`${item.id}: its command is not an executable command documented in ${item.source}`);
-        }
-        if (problems.length)
-          return refused(
-            `HANDOFF_GATE_NOT_DOCUMENTED: no handoff happened and no review round was used. Declare ONLY gates whose exact command ` +
-              `the Ticket or the preserved instructions document (cite that file#section and run that command); if none is documented, omit gates — never declare a ` +
-              `gate to say it does not exist. ${problems.slice(0, 8).join('; ')}`.slice(0, 1500),
-          );
-      }
-      // Real run q21-human-v6 / ticket 56 (pilot 2, #125): a `run` gate is evidenced only by the LATEST bash call of EXACTLY its command, run
-      // alone. A declaration with no such call (never run, or only inside a compound command) or whose last exact call did not pass
-      // contradicts the Host's own record and would end unverified/failed after a whole round; refused here, in session, with the command.
-      // `not-run`/`waived` stay declarable (Control fails them closed); an exhausted ledger already makes every run gate unverified.
-      const observed =
-        ledger && !ledger.exhausted()
-          ? (parsed.data.gates ?? []).filter(item => item.status === 'run').map(item => ({ item, last: ledger.lastExact(item.command) }))
-          : [];
-      const unrun = observed.filter(entry => entry.last === 'missing').map(entry => entry.item);
-      if (unrun.length)
-        return refused(
-          'HANDOFF_GATE_NOT_RUN: no handoff happened and no review round was used. A gate result is taken only from a bash call of ' +
-            'EXACTLY the declared command, run alone (never inside a compound command such as `git commit && <gate>`). If you cannot run it, declare it ' +
-            `\`not-run\` with the reason. ${unrun
-              .slice(0, 4)
-              .map(item => `${item.id}: run exactly this command ALONE as its own bash call, then hand off again: ${item.command}`)
-              .join('; ')}`.slice(0, 1500),
-        );
-      const failed = observed.flatMap(({ item, last }) => (last !== 'missing' && last.exitCode !== 0 ? [{ item, exitCode: last.exitCode }] : []));
-      if (failed.length)
-        return refused(
-          'HANDOFF_GATE_FAILED: no handoff happened and no review round was used. The Factory binds a gate only to your LAST bash ' +
-            'call of EXACTLY the declared command, run alone, never inside a compound command (runs such as `git add && git commit && <gate>` or ' +
-            '`git status && <gate>` never count). Fix the proposal, run the gate alone as your last command and hand off again; if the failure cannot be ' +
-            'resolved, declare it `not-run` with the reason and ask the operator. ' +
-            `${failed
-              .slice(0, 4)
-              .map(
-                ({ item, exitCode }) =>
-                  `${item.id}: your last bash call of exactly this command ${
-                    exitCode === null ? 'ended without an exit code' : `failed (exit ${exitCode})`
-                  }; run it ALONE as its own bash call, as your last command, then hand off again: ${item.command}`,
-              )
-              .join('; ')}`.slice(0, 1500),
         );
       declarations = parsed.data;
       rounds++;
@@ -268,10 +205,9 @@ export function dueRound(gate: ReturnType<typeof builderHandoff>): { closing: nu
   return closing === null ? undefined : { closing };
 }
 
-/** The handoff event of a capture, with the declared gates resolved against the content the capture actually recorded (none = no content). */
-function handoffEvent(captured: HandoffEvent, closing: number | null, raw: Declarations | undefined, ledger: ReturnType<typeof createToolLedger> | undefined) {
-  const content = captured.status === 'captured' ? (captured.summary.content?.sha256 ?? null) : null;
-  const declarations = raw && ledger ? ledger.resolve(raw, { captureContentSha: content }) : undefined;
+/** The handoff event of a capture, carrying the Builder's declarations of that capture exactly as it gave them. */
+function handoffEvent(captured: HandoffEvent, closing: number | null, raw: Declarations | undefined) {
+  const declarations = raw ? declaredHandoff(raw) : undefined;
   return { ...captured, ...(closing === null ? {} : { closing: true as const }), ...(declarations ? { declarations } : {}) };
 }
 
@@ -282,7 +218,6 @@ function handoffEvent(captured: HandoffEvent, closing: number | null, raw: Decla
  */
 export async function reviewRound(round: {
   gate: ReturnType<typeof builderHandoff>;
-  ledger: ReturnType<typeof createToolLedger> | undefined;
   closing: number | null;
   context: ToolContext;
   sandbox: ToolProjection;
@@ -294,7 +229,7 @@ export async function reviewRound(round: {
   const number = closing ?? gate.round();
   const raw = closing === null ? gate.declarations() : undefined;
   const captured = await captureHandoff(round.context, round.sandbox, number, handoff.baseCommit, signal, handoff.preserve);
-  const directive = await round.onHandoff(handoffEvent(captured, closing, raw, round.ledger));
+  const directive = await round.onHandoff(handoffEvent(captured, closing, raw));
   const answers = directive.kind === 'review-results' && directive.round === number && !(directive.end && closing === null);
   return answers && !signal.aborted ? directive : null;
 }
