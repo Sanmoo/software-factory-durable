@@ -48,8 +48,10 @@ async function harness(
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
     const time = manualClock();
+    // The scenarios of this file prove no power cut: `process-loss` keeps every acknowledged commit and pays no fsync per commit.
     const control = await openControl({
       storagePath,
+      durability: 'process-loss',
       runtimeInventory: 'empty',
       ...(execution ? { execution } : {}),
       access: {
@@ -298,8 +300,10 @@ test('AC6: access preflight covers dependency-only repositories separately from 
     },
   };
   const repository = { ...github.repository, checkAccess: async (scope: { repository: string }) => diagnostic('repository', scope.repository) };
+  // The scenarios of this file prove no power cut: `process-loss` keeps every acknowledged commit and pays no fsync per commit.
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
+    durability: 'process-loss',
     runtimeInventory: 'empty',
     access: {
       tracker,
@@ -338,8 +342,10 @@ test('with stackedPullRequests on, the access diagnosis warns where GitHub offer
     certifiesMergeSafety: false as const,
     nextStep: 'x',
   });
+  // The scenarios of this file prove no power cut: `process-loss` keeps every acknowledged commit and pays no fsync per commit.
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
+    durability: 'process-loss',
     runtimeInventory: 'empty',
     access: {
       tracker: { ...github.tracker, checkAccess: async (repo: { repository: string }) => diagnostic('tracker', repo.repository) },

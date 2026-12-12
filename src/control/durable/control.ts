@@ -25,6 +25,7 @@ import type {
   RecoveryView,
   RuntimeInventory,
   SlotsView,
+  StorageDurability,
   WorkView,
   AdapterExecutionPorts,
 } from '../types.js';
@@ -467,8 +468,16 @@ const runEnd = (kind: 'clean' | 'failed' | 'uncertain', definition: string | und
 const applicationStatus = (pause: { commit: string } | undefined, slots: SlotsView) =>
   pause ? { factoryDefinitionApplication: { commit: pause.commit, heldSlots: slots.held } } : {};
 
+/** What `openStore` is told of the durability: the caller's choice, or nothing for the installed factory's own. */
+const storeDurability = (durability: StorageDurability | undefined) => (durability === undefined ? {} : { durability });
+
 export async function openControl(input: {
   storagePath: string;
+  /**
+   * What a commit of this storage survives (default `power-loss`, the installed factory's). A flow test that proves no power cut opens its
+   * storage with `process-loss` and pays no fsync per commit: the flows that drive thousands of commits through a real Control.
+   */
+  durability?: StorageDurability;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
   runtimeInventory: 'empty' | 'unknown' | RuntimeInventory;
   access?: AccessDependencies;
@@ -497,7 +506,7 @@ export async function openControl(input: {
   // Closed before any storage open; this increment exposes no dispatch, task, or external-effect entrypoint.
   let dispatchReason: DispatchReason | null = 'RECONCILIATION_REQUIRED';
   const controller_run_id = randomUUID();
-  const store = await openStore(options.storagePath);
+  const store = await openStore(options.storagePath, storeDurability(options.durability));
   const state = store.session;
   try {
     await initialize(state);
