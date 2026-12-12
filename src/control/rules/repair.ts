@@ -1,5 +1,6 @@
 import { impediment } from './impediment-owner.js';
 import type {
+  AcceptedMergeMethods,
   BudgetCounter,
   ChecksEvaluation,
   ClosedCorrection,
@@ -27,6 +28,27 @@ import { sinceRestart } from './environment.js';
 /** `certain`: a complete, eligible read confirmed no effective impediment (the only outcome that may withdraw or lift anything). */
 export type TriggerOutcome = { kind: 'triggers'; reasons: RepairReason[] } | { kind: 'none'; why: string[]; certain: boolean };
 
+/** Whether rebase is the only merge method the repository accepts: the one fact that makes a merge update unable to help. */
+const rebaseOnly = (accepted: AcceptedMergeMethods | undefined) =>
+  accepted?.state === 'complete' && accepted.value.length === 1 && accepted.value[0] === 'rebase';
+/**
+ * Whether the confirmed conflict with the base is left to a person: rebase is the only method the repository accepts and the branch holds a
+ * commit someone else pushed, which the Factory never rewrites — and a merge would fix `mergeable` without making the branch replayable.
+ */
+const leftToAPerson = (checks: ChecksEvaluation, publication: PublicationView | null | undefined) =>
+  checks.conflict === 'conflict' && rebaseOnly(checks.acceptedMergeMethods) && humanTips(publication).length > 0;
+/** The one confirmed conflict with the base, with the fact that decided it, unless it is left to a person. */
+function mergeConflict(
+  checks: ChecksEvaluation,
+  publication: PublicationView | null | undefined,
+): { code: 'MERGE_CONFLICT'; subject: string | null; evidence: string[] } | null {
+  if (leftToAPerson(checks, publication) || checks.conflict !== 'conflict') return null;
+  return {
+    code: 'MERGE_CONFLICT',
+    subject: checks.pullRequest.baseRef,
+    evidence: [checks.conflictEvidence ?? 'mergeable:false', `base-tip:${checks.pullRequest.baseTip ?? 'unknown'}`],
+  };
+}
 const evidenceOf = (checks: ChecksEvaluation, context: string | undefined) =>
   checks.requirements
     .filter(item => item.context === context)
@@ -75,9 +97,9 @@ export function repairTriggers(input: {
     const reason = { code, subject, headSha: head, baseTip: checks.pullRequest.baseTip, observedAt: at, evidence };
     if (!reasons.some(item => fingerprint(item) === fingerprint(reason))) reasons.push(reason);
   };
-  // Confirmed (tri-state) conflict only: unknown mergeability is never a trigger.
-  if (checks.conflict === 'conflict')
-    add('MERGE_CONFLICT', checks.pullRequest.baseRef, [`mergeable:false`, `base-tip:${checks.pullRequest.baseTip ?? 'unknown'}`]);
+  // Confirmed (tri-state) conflict only: unknown mergeability is never a trigger. The evidence names the fact that decided it.
+  const conflict = mergeConflict(checks, publication);
+  if (conflict) add(conflict.code, conflict.subject, conflict.evidence);
   for (const reason of checks.reasons) {
     if (reason.category !== 'repair') continue;
     const evidence = evidenceOf(checks, reason.subject);
@@ -96,9 +118,18 @@ export function repairTriggers(input: {
   }
   // A failed requirement without a matching failed result to show is not evidence of a defect: uncertain, never a trigger nor a resolution.
   if (unevidenced) return { kind: 'none', certain: false, why: ['FAILURE_EVIDENCE_MISSING'] };
-  // Only a complete, eligible read of the own head without any effective impediment CONFIRMS that none remains.
-  if (!reasons.length) return { kind: 'none', certain: true, why: ['NO_EFFECTIVE_IMPEDIMENT'] };
+  if (!reasons.length) return noRemainingImpediment(checks, publication);
   return { kind: 'triggers', reasons: reasons.slice(0, 16) };
+}
+
+/**
+ * Nothing is left to repair: only a complete, eligible read of the own head without any effective impediment CONFIRMS that none remains; the
+ * conflict left to a person is an impediment the Factory does not repair, so it confirms nothing and the correction (if any) is kept.
+ */
+function noRemainingImpediment(checks: ChecksEvaluation, publication: PublicationView | null | undefined): TriggerOutcome {
+  return leftToAPerson(checks, publication)
+    ? { kind: 'none', certain: false, why: ['HUMAN_COMMIT_ONLY_REBASE'] }
+    : { kind: 'none', certain: true, why: ['NO_EFFECTIVE_IMPEDIMENT'] };
 }
 
 export type RepairDecision =
@@ -407,6 +438,12 @@ export const repairablePublication = (
 export const discoveryAhead = (publication: { state: string } | null | undefined, repair: { reasons: readonly RepairReason[] } | null | undefined) =>
   publication?.state === 'awaiting-discovery' && !ontoTrunkOnly(repair?.reasons);
 
+/**
+ * The update method a Repair records and follows: `rebase` when the repository accepts only rebase, whatever the configuration says — a merge
+ * would fix `mergeable` and leave the pull request unreplayable —, and otherwise the configured method (absent: `rebase` by default).
+ */
+export const recordedRepairUpdate = (configured: RepairUpdate | undefined, accepted: AcceptedMergeMethods | undefined): RepairUpdate | undefined =>
+  rebaseOnly(accepted) ? 'rebase' : configured;
 /**
  * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule; always a rebase
  * onto a Stacked Work's Base, as GitHub's native stack requires. A branch holding a commit someone else pushed (`human`) is always updated

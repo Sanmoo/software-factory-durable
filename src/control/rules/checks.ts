@@ -1,4 +1,14 @@
-import type { CheckClassification, CheckReason, CheckRequirementView, CheckResultView, ChecksEvaluation, ModalityView } from '../types.js';
+import type {
+  AcceptedMergeMethods,
+  CheckClassification,
+  CheckReason,
+  CheckRequirementView,
+  CheckResultView,
+  ChecksEvaluation,
+  ConflictEvidence,
+  MergeMethod,
+  ModalityView,
+} from '../types.js';
 
 // Pure rules of ticket 15 (spec §9.2): which checks GitHub requires for the own pull request's CURRENT head, and why each requirement is
 // satisfied, waiting, failed, operational, uncertain or indeterminate. No I/O, clock or randomness. Never readiness (ticket 16) and never a
@@ -49,6 +59,8 @@ type Rule = {
 };
 /** V-09.f: classic protection settings that can block the human merge; null = no classic protection on the base (read fact). */
 type ClassicSettings = { lockBranch: boolean; requiredSignatures: boolean; requiredLinearHistory: boolean; pushRestrictions: boolean };
+/** The merge methods the repository's own settings allow (read fact; the accepted ones also depend on its pull request rules). */
+type MergeSettings = { mergeCommit: boolean; squash: boolean; rebase: boolean };
 type Classic = ({ kind: 'none'; evidence: string } | { kind: 'required'; strict: boolean; enforcement: string; checks: Check[] }) & {
   settings: ClassicSettings | null;
 };
@@ -91,17 +103,19 @@ export type ChecksObservation =
         mergeCommitSha: string | null;
         mergeable: boolean | null;
         mergeableState: string | null;
+        rebaseable: boolean | null;
         author: { id: number; login: string; type: string };
       };
       baseTip: Known<string>;
       classic: Known<Classic>;
       rules: Known<Rule[]>;
+      mergeSettings: Known<MergeSettings>;
       checkRuns: Known<Run[]>;
       statuses: Known<Status[]>;
       comparison: Known<{ status: string; aheadBy: number; behindBy: number }> | null;
       recheck: Known<{ headSha: string; baseRef: string; state: 'open' | 'closed'; merged: boolean }>;
       /** Requirements re-read at the end of the collection (spec §9.2 step 6). */
-      final: { baseTip: Known<string>; classic: Known<Classic>; rules: Known<Rule[]> };
+      final: { baseTip: Known<string>; classic: Known<Classic>; rules: Known<Rule[]>; mergeSettings: Known<MergeSettings> };
       limitations: string[];
     };
 /** The Work's linked own PR, the heads the Factory linked, and the GitHub required checks the declared gates name. */
@@ -217,6 +231,49 @@ export function interpretBaseRules(rules: Rule[]): (ModalityView & Required<Pick
     // Required workflows, code scanning/quality, or any rule this version does not know: never a waiver.
     return view('unsupported', 'unknown', 'RULE_NOT_INTERPRETABLE');
   });
+}
+/** The methods a pull request rule allows, intersected over every rule that restricts them; null when no rule restricts them at all. */
+function allowedByRules(rules: Rule[]): string[] | null {
+  let allowed: string[] | null = null;
+  for (const rule of rules) {
+    if (rule.unparsed || rule.parameters?.kind !== 'pull_request' || rule.parameters.allowedMergeMethods === null) continue;
+    const methods: string[] = rule.parameters.allowedMergeMethods;
+    allowed = allowed === null ? [...new Set(methods)] : allowed.filter(method => methods.includes(method));
+  }
+  return allowed;
+}
+/**
+ * The merge methods the repository ACCEPTS: the ones its own settings allow and its pull request rules also allow. One source unknown makes
+ * them unknown (a method an unread source might allow never counts as accepted), and an empty list is a repository that accepts none.
+ */
+export function acceptedMergeMethods(settings: Known<MergeSettings>, rules: Known<Rule[]>): AcceptedMergeMethods {
+  if (settings.state === 'unknown') return settings;
+  if (rules.state === 'unknown') return rules;
+  const allowed = allowedByRules(rules.value);
+  const ofSettings: [MergeMethod, boolean][] = [
+    ['merge', settings.value.mergeCommit],
+    ['squash', settings.value.squash],
+    ['rebase', settings.value.rebase],
+  ];
+  return { state: 'complete', value: ofSettings.filter(([method, on]) => on && (allowed === null || allowed.includes(method))).map(([method]) => method) };
+}
+/**
+ * The conflict with the base, decided by the accepted methods: `none` when one of them integrates the pull request (a merge commit or a squash
+ * needs `mergeable`, a rebase needs `rebaseable`), `conflict` when none does and every result is confirmed, `unknown` otherwise — a method
+ * still computing, unknown accepted methods, or no accepted method at all. A confirmed conflict names the fact that decided it.
+ */
+export function conflictWithBase(input: { accepted: AcceptedMergeMethods; mergeable: boolean | null; rebaseable: boolean | null }): {
+  conflict: ChecksEvaluation['conflict'];
+  evidence: ConflictEvidence | null;
+} {
+  const { accepted, mergeable, rebaseable } = input;
+  if (accepted.state === 'unknown' || !accepted.value.length) return { conflict: 'unknown', evidence: null };
+  const integrates = (method: MergeMethod) => (method === 'rebase' ? rebaseable : mergeable);
+  const results = accepted.value.map(integrates);
+  if (results.includes(true)) return { conflict: 'none', evidence: null };
+  if (results.includes(null)) return { conflict: 'unknown', evidence: null };
+  // The field of a method that needs the merge commit decides while the repository accepts one; otherwise rebase is what cannot replay.
+  return { conflict: 'conflict', evidence: accepted.value.some(method => method !== 'rebase') ? 'mergeable:false' : 'rebaseable:false' };
 }
 const severity: Record<CheckClassification, number> = { satisfied: 0, waiting: 1, uncertain: 2, operational: 3, failed: 4 };
 const waitingRun = new Set(['queued', 'in_progress', 'waiting', 'requested', 'pending']);
@@ -341,6 +398,7 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
         draft: null,
       },
       conflict: 'unknown',
+      conflictEvidence: null,
       strict: { required: false, sources: [], state: 'unknown', behindBy: null },
       requiredSet: 'unknown',
       requirements: [],
@@ -391,13 +449,18 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
     comparison: completeness(observation.comparison),
     recheck: completeness(observation.recheck),
   };
-  const conflict: ChecksEvaluation['conflict'] = pull.mergeable === true ? 'none' : pull.mergeable === false ? 'conflict' : 'unknown';
+  // The base rules an Operator waived are no source of requirements: what is left to accept methods is the repository's own settings.
+  const acceptedMerge = acceptedMergeMethods(observation.mergeSettings, observation.rules);
+  const decided = conflictWithBase({ accepted: acceptedMerge, mergeable: pull.mergeable, rebaseable: pull.rebaseable });
+  if (acceptedMerge.state === 'complete' && !acceptedMerge.value.length) notes.push('NO_ACCEPTED_MERGE_METHOD');
   const frame = {
     observedAt: observation.observedAt,
     completedAt: observation.completedAt,
     pullRequest: shown,
     completeness: reads,
-    conflict,
+    conflict: decided.conflict,
+    conflictEvidence: decided.evidence,
+    acceptedMergeMethods: acceptedMerge,
     limitations: [...limitations, ...observation.limitations.slice(0, 8)],
   };
   // 1. Ownership and state (spec §9.2 step 1): a closed/merged PR follows its own transitions; another PR is never evaluated as the own one.

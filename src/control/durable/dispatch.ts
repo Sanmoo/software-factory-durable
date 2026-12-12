@@ -28,7 +28,16 @@ import { evaluatePublication } from './publication.js';
 import { installationCapacity } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairablePublication, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
+import {
+  fingerprint,
+  queueOrder,
+  recordedRepairUpdate,
+  repairablePublication,
+  repairHumanTip,
+  repairTriggers,
+  observationDriven,
+  ontoTrunkOnly,
+} from '../rules/repair.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
 import { baseMergeCommitUnread } from '../rules/base-merge.js';
@@ -345,6 +354,8 @@ export function createDispatcher(deps: {
       correction.correctionId,
       reasons.map(item => `${item.code}${item.subject ? `:${item.subject}` : ''}@${item.headSha}`).join(','),
     );
+    // The methods read right now decide the recorded strategy: a repository that accepts only rebase updates by rebase, whatever is configured.
+    const update = recordedRepairUpdate(configured.repairUpdate, evaluation.acceptedMergeMethods);
     return {
       kind: 'repair',
       basisExecutionId: fresh.publication!.basisExecutionId,
@@ -353,7 +364,7 @@ export function createDispatcher(deps: {
         reasons: structuredClone(reasons),
         headSha: reasons[0]!.headSha,
         baseTip: evaluation.pullRequest.baseTip,
-        ...(configured.repairUpdate ? { update: configured.repairUpdate } : {}),
+        ...(update ? { update } : {}),
         ...repairHumanTip(fresh.publication),
       },
     };

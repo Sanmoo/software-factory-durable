@@ -151,6 +151,9 @@ export type World = {
   mergeQueue?: number[];
   /** Ticket 15: required-checks world of acme/project (read-only GET endpoints). */
   checks?: ChecksWorld;
+  /** The merge methods the repository's own settings allow, served with GET /repos/{owner}/{repo} (default: all three); null = GitHub serves
+   * none of them, as it does to a token without write access. */
+  mergeSettings?: { allow_merge_commit: boolean; allow_squash_merge: boolean; allow_rebase_merge: boolean } | null;
   /** Ticket 16: POST graphql (draft mutations): answer with this status / GraphQL `errors`; `applied` decides whether the flag changed anyway;
    * `nodeId` reports another node in a success payload. */
   graphqlFault?: { status: number; errors?: object[]; applied: boolean; nodeId?: string };
@@ -172,6 +175,8 @@ export type ChecksWorld = {
       merged?: boolean;
       mergeable?: boolean | null;
       mergeable_state?: string;
+      /** Whether GitHub can replay the branch onto the base (default: mirrors `mergeable`; `null` = still computing). */
+      rebaseable?: boolean | null;
       merge_commit_sha?: string | null;
       /** From the `afterReads`-th read of this pull request on, it reports this head (a push during the collection). */
       change?: { afterReads: number; head_sha: string };
@@ -481,7 +486,8 @@ exit "\${response%%"
   // As on GitHub, an installation grant reads the issues (and their comments) of its repository only with the Issues permission.
   else if (method === 'GET' && known && !['read', 'write'].includes(known.permissions?.issues) && (rest === '/issues' || rest === '/labels' ||
     (/^\\/issues\\/\\d+(\\/.*)?$/.test(rest) && issuesOf(repo).some(i => i.number === Number(rest.split('/')[2]))))) { status = 403; body = { message: 'Resource not accessible by integration' }; }
-  else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, private: repo.private ?? false, default_branch: 'main', owner: { login: repo.name.split('/')[0] } };
+  else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, private: repo.private ?? false, default_branch: 'main', owner: { login: repo.name.split('/')[0] },
+    ...(world.mergeSettings === null ? {} : (world.mergeSettings ?? { allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true })) };
   else if (rest === '/labels' && method === 'GET') {
   body = page(repoLabels().map((l, index) => ({ id: l.id ?? 100 + index, name: l.name, color: l.color ?? 'ededed', description: null })));
   } else if (rest === '/labels' && method === 'POST') {
@@ -681,8 +687,11 @@ exit "\${response%%"
       const merged = detail.merged ?? Boolean(found.merged_at);
       // A merged pull request no longer carries the merge commit in the API version the factory reads; its issue's merged event does.
       const mergeCommit = detail.merge_commit_sha !== undefined ? { merge_commit_sha: detail.merge_commit_sha } : merged ? {} : { merge_commit_sha: 'e'.repeat(40) };
+      const mergeable = detail.mergeable === undefined ? true : detail.mergeable;
+      // A conflicting pull request is not replayable either: GitHub reports it so, and an explicit rebaseable says otherwise.
+      const rebaseable = detail.rebaseable === undefined ? (mergeable === null ? null : mergeable) : detail.rebaseable;
       body = { ...found, html_url: 'https://github.com/acme/project/pull/' + number, draft: detail.draft ?? true, merged,
-        mergeable: detail.mergeable === undefined ? true : detail.mergeable, mergeable_state: detail.mergeable_state ?? 'clean', ...mergeCommit,
+        mergeable, mergeable_state: detail.mergeable_state ?? 'clean', rebaseable, ...mergeCommit,
         head: { ...found.head, sha: head }, base: { ref: detail.base_ref ?? 'main', sha: detail.base_sha ?? 'a'.repeat(40), repo: { id: 3 } } };
     }
   } else if (/^\\/rules\\/branches\\/.+$/.test(rest)) {

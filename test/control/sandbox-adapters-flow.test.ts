@@ -482,7 +482,7 @@ function observePull(remote: Remote, sha: string, extra: Parameters<typeof obser
     url: 'https://github.com/acme/project/pull/4',
     headRef: branch,
   };
-  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules, mergeSettings: observed.mergeSettings };
   (remote.pullRequests ??= {})[4] = observed;
 }
 
