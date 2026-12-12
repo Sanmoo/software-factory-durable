@@ -569,20 +569,10 @@ test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once p
     ].join('\n'),
   );
   // Told once while it is stacked on that Base, whatever its heads; nothing without the state.
-  assert.deepEqual(noticesDue(work({ stack: { ...stack, trunkConflict: { ...trunkConflict, head: 'f'.repeat(40) } }, told: [notice!.key] })), []);
-  assert.deepEqual(noticesDue(work({ stack: { ...stack, trunkConflict: null } })), []);
-  assert.deepEqual(noticesDue(work({ result: 'closed-unmerged', stack })), []);
-  // A Jira Work is told on the same GitHub pull request, with the same text.
-  const jira = { ticket: { tracker: 'jira' as const }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never };
-  assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
-});
-
-test('a Stacked Work whose Base names no Ticket tells the trunk conflict without a Ticket in the text', () => {
-  const trunkConflict = { code: 'STACK_TRUNK_CONFLICT' as const, baseHead: 'd'.repeat(40), head: 'e'.repeat(40), since: at, nextStep: '' };
-  const [notice, ...rest] = noticesDue(work({ stack: { base: 'w-base', basePullRequest: 7, trunkConflict } }));
-  assert.deepEqual(rest, []);
+  // A Base that names no Ticket is told the same, without the parenthesis.
+  const withoutTicket = { base: stack.base, basePullRequest: stack.basePullRequest, trunkConflict: stack.trunkConflict };
   assert.equal(
-    notice!.body,
+    noticesDue(work({ stack: withoutTicket }))[0]!.body,
     [
       '**Software Factory notice**',
       '',
@@ -593,4 +583,10 @@ test('a Stacked Work whose Base names no Ticket tells the trunk conflict without
         'reviewed; GitHub keeps it from being merged while the conflict lasts.',
     ].join('\n'),
   );
+  assert.deepEqual(noticesDue(work({ stack: { ...stack, trunkConflict: { ...trunkConflict, head: 'f'.repeat(40) } }, told: [notice!.key] })), []);
+  assert.deepEqual(noticesDue(work({ stack: { ...stack, trunkConflict: null } })), []);
+  assert.deepEqual(noticesDue(work({ result: 'closed-unmerged', stack })), []);
+  // A Jira Work is told on the same GitHub pull request, with the same text.
+  const jira = { ticket: { tracker: 'jira' as const }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never };
+  assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
 });
