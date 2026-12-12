@@ -515,6 +515,30 @@ test('once a Work started stacked, the Base back to draft or not ready keeps it 
   assert.equal(stacking({ bases: { 'w-299': { ...ready, ready: false } }, started: true })?.work_id, 'w-299');
 });
 
+test('a Work published over the trunk stacks on its Dependency without waiting for the Base to be ready; every other condition holds as for a new one', () => {
+  assert.equal(stacking({ bases: { 'w-299': { ...ready, ready: false } }, published: true })?.work_id, 'w-299', 'a Base not ready');
+  const two = evaluate(observe([dependency(299), dependency(298)]), { [key(299)]: own('w-299'), [key(298)]: own('w-298') });
+  const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
+  assert.equal(stacking({ result: two, bases: { 'w-298': lower, 'w-299': { ...ready, below: 'w-298' } }, published: true })?.pullRequest, 310, 'the highest');
+  for (const [label, overrides, code] of [
+    ['two piles', { result: two, bases: { 'w-299': ready, 'w-298': ready } }, 'NOT_ONE_PILE'],
+    ['an external Dependency', { result: evaluate(observe([dependency(299)])) }, 'DEPENDENCY_NOT_LINKED'],
+    ['a Base of another repository', { bases: { 'w-299': { ...ready, repositoryId: 4 } } }, 'BASE_OTHER_REPOSITORY'],
+    ['a Base without its own pull request', { bases: { 'w-299': { ...ready, pullRequest: null } } }, 'BASE_NOT_PUBLISHED'],
+    ['a Base no longer open', { bases: { 'w-299': { ...ready, open: false } } }, 'BASE_NOT_OPEN'],
+  ] as const)
+    assert.equal(refusal({ ...overrides, published: true }), code, label);
+});
+
+test('an Execution of a Work published over the trunk and not on a stack yet starts over the trunk, whatever Base it may stack on', () => {
+  const repository = { base: 'main' };
+  const latest = { stackedOn: { work_id: 'w-299', label: '#299', url: url(299), pullRequest: 310, branch: 'factory/299-base' } };
+  assert.equal(startBranch({ repository, publication: { state: 'published', base: 'main' }, dependencies: { latest } }), 'main');
+  assert.equal(startBranch({ repository, publication: { state: 'awaiting-discovery', base: 'main' }, dependencies: { latest } }), 'factory/299-base');
+  const moved = { repository, stack: { base: 'w-299' }, publication: { state: 'published', base: 'factory/299-base' }, dependencies: { latest } };
+  assert.equal(startBranch(moved), 'factory/299-base', 'once moved, over the branch its pull request targets');
+});
+
 test('with several pending Dependencies in the same pile, a Work stacks over the highest one, which must be ready', () => {
   const result = evaluate(observe([dependency(298), dependency(299)]), { [key(298)]: own('w-298'), [key(299)]: own('w-299') });
   const lower: BaseFacts = { ...ready, pullRequest: { number: 309, branch: 'factory/298-base' }, ready: false };
@@ -575,6 +599,17 @@ test('the delivery of the Base releases the pending Dependencies of its whole pi
     assert.doesNotMatch(impediments[0]!.nextStep, /issues\/299 /, label);
     assert.equal(startable(evaluation), false, label);
   }
+});
+
+test('the delivery of the Base releases a Work moved onto its pile from the trunk once it joined the stack, though it never started over it', () => {
+  const moved = { started: false, startedOver: [], published: false };
+  assert.deepEqual(releasing({ ...moved, joined: true }), { released: { work_id: 'w-299', label: '#299', url: url(299), tickets: [key(299)] } });
+  assert.deepEqual(releasing({ ...moved, joined: false }), { notStacked: { code: 'BASE_NOT_OPEN' } }, 'only retargeted: it waits for the Done');
+  assert.deepEqual(
+    releasing({ ...moved, joined: true, bases: { 'w-299': { ...delivered, repositoryId: 4 } } }),
+    { notStacked: { code: 'BASE_NOT_OPEN' } },
+    'a Base of another repository',
+  );
 });
 
 test('a Work that did not start stacked over the delivered Base waits for its Done', () => {

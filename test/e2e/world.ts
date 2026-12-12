@@ -313,6 +313,27 @@ export class FactoryWorld {
     });
   }
 
+  /** The developer links the Ticket `dependency` as a Dependency of the Ticket `name` on GitHub. */
+  async linksDependency(name: string, dependency: string) {
+    const { world } = await this.factory();
+    const [number, blocker] = [this.ticketNumber(name), this.ticketNumber(dependency)];
+    await world.update(state => {
+      const found = state.issues.find(item => item.number === number)!;
+      found.blocked_by = [...(found.blocked_by ?? []), { number: blocker }];
+    });
+  }
+
+  /** The native stacks of the repository on GitHub, each as its pull requests' numbers from the bottom. */
+  async nativeStacks(): Promise<number[][]> {
+    const { world } = await this.factory();
+    let stacks: number[][] = [];
+    await world.update(state => {
+      const listed = (state as { stacks?: Record<string, { pull_requests: { number: number }[] }[] | null> }).stacks?.['acme/project'] ?? [];
+      stacks = listed.map(stack => stack.pull_requests.map(item => item.number));
+    });
+    return stacks;
+  }
+
   get running() {
     return this.started !== undefined;
   }

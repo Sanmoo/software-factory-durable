@@ -265,7 +265,7 @@ export function baseHeadOf(base: WorkRecord | null | undefined): BaseHead | null
   return { work_id: base.work_id, settled, ready: settled && readyAt(base, pull.headSha), branch: pull.headRef, head: pull.headSha };
 }
 /** Nothing of the Work's own under way: no correction, no pending queue entry, no active Execution. */
-const settledOf = (base: WorkRecord) => !base.correction && !base.queue.pending && !activeExecution(base.execution ?? null);
+export const settledOf = (base: WorkRecord) => !base.correction && !base.queue.pending && !activeExecution(base.execution ?? null);
 /** Out of draft and ready at the pull request's CURRENT head (a readiness of an older head says nothing). */
 const readyAt = (base: WorkRecord, head: string) => base.readiness?.latest.basis.headSha === head && readyForHumanReview(base.readiness);
 
