@@ -1,4 +1,5 @@
 import {
+  type DeclaredGateResult,
   protectionUnavailableOnPlanCode,
   publicationMarkerPrefix,
   treatmentMarks,
@@ -1066,7 +1067,7 @@ export function pushedByApp(activity: Extract<DiscoveryObservation, { kind: 'obs
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const descriptionLimits = Object.freeze({ fencedLines: 30 });
 /**
- * Spec §9.1: short Summary (change/reason/link), Validation (synthesis/limitations), Risk and the section of the declared gates that failed or
+ * The PR body: short Summary (change/reason/link), Validation (synthesis/limitations), Risk and the section of the declared gates that failed or
  * did not run; the marker first; no transcripts and no local path presented as a useful remote link. A shape check for evidence, never an
  * interpretation of the content.
  */
@@ -1179,7 +1180,7 @@ export function publicationPrompt(input: {
   expectedRemote: BranchObservation;
   pullRequest: number | null;
   /** The declared gates of the verified content (id, declared result, the reason the Builder gave) and the GitHub required checks. */
-  verified: { reviewedRound: number | null; gates: { id: string; outcome: string; reason: string | null }[]; requiredChecks: string[] };
+  verified: { reviewedRound: number | null; gates: DeclaredGateResult[]; requiredChecks: string[] };
   /** Ticket 21/18: the exact remote token of the push/ls-remote (`origin` or the configured https URL); the Builder push policy gets the SAME value. */
   remote?: string;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
@@ -1325,14 +1326,14 @@ export const publicationGateLimit = 8;
 export const publicationGateTextLimit = 200;
 
 /** A declared gate as one line of the request: its id and the reason the Builder gave, both as data. */
-const declaredGateLine = (item: { id: string; outcome: string; reason: string | null }) =>
+const declaredGateLine = (item: DeclaredGateResult) =>
   `- ${quoted(item.id, publicationGateTextLimit)} · ${item.outcome} · reason ${item.reason === null ? 'none' : quoted(item.reason, publicationGateTextLimit)}`;
 
 /**
  * The gates the Builder declared as failed or not run, as its own declaration and with the reason it gave, so the description tells the
  * human reviewer what is wrong before merging (no warning in the title and no new check).
  */
-function declaredGatesFacts(gates: readonly { id: string; outcome: string; reason: string | null }[] = []): string[] {
+function declaredGatesFacts(gates: readonly DeclaredGateResult[] = []): string[] {
   return boundedFact({
     items: gates.filter(gate => gate.outcome !== 'passed'),
     limit: publicationGateLimit,

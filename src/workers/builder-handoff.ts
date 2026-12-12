@@ -9,9 +9,9 @@ import { contentProbeCommand, contentProbeSchema, handoffCommand, parseHandoffSu
 import { declarationsMaxBytes, declarationsSchema, gateCommandDocumented, preservedGateSource, type createToolLedger, type Declarations } from './gates.js';
 
 /**
- * A suspended capture of the Builder proposal. Ticket 13: `declarations` are the treatments/gate evidence the Host resolved for this
- * handoff; `closing` marks the Host's own capture after the Builder session ended (no model request), so Control can verify the content
- * the last reviews (or exemption) apply to.
+ * A suspended capture of the Builder proposal. `declarations` are the treatments and declared gates of this handoff, as the
+ * Builder gave them; `closing` marks the Host's own capture after the Builder session ended (no model request), so Control can verify the
+ * content the last reviews (or exemption) apply to.
  */
 export type HandoffEvent = { round: number; closing?: true; declarations?: HandoffDeclarations } & (
   { status: 'captured'; summary: ProposalHandoff } | { status: 'failure'; code: string; detail?: string }
@@ -233,7 +233,7 @@ export function builderHandoff(
     suspended: () => suspended,
     pending: () => pending,
     round: () => (policy?.first ?? 1) + rounds - 1,
-    /** The raw declarations of the pending handoff (ticket 13), consumed once and resolved by the Host after the capture. */
+    /** The declarations of the pending handoff, consumed once and recorded as the Builder's word with the capture. */
     declarations() {
       const value = declarations;
       declarations = undefined;

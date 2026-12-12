@@ -75,42 +75,58 @@ const triagerEnd = (status: 'completed' | 'interrupted'): TriagerEnd => ({ statu
 const agentOf = (role: string): AgentName => (role === 'spec' ? 'o Revisor de Spec' : role === 'standards' ? 'o Revisor de Standards' : 'o Builder');
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 /**
- * The Reviewer notes a publication call lists, one line per note as the description's section copies them. Fails when the call lists none,
- * as the description could not tell the human reviewer what the review did not verify.
+ * The items one section of a publication call lists, one line each as the description's section copies them. A call without the section,
+ * or with an empty one, fails: the description could not tell the human reviewer what the Factory recorded.
+ */
+function listedSection(prompt: string, header: string, kept: (line: string) => boolean, missing: string, empty: string): string[] {
+  const lines = prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith(header));
+  if (start < 0) throw new Error(`${missing}: ${prompt}`);
+  const listed = lines.slice(start + 1).filter(kept);
+  if (!listed.length) throw new Error(`${empty}: ${prompt}`);
+  return listed;
+}
+
+/**
+ * The Reviewer notes a publication call lists. Fails when the call lists none, as the description could not tell the human reviewer what
+ * the review did not verify.
  */
 function listedReviewerNotes(prompt: string): string[] {
-  const lines = prompt.split('\n');
-  const start = lines.findIndex(line => line.startsWith('Reviewer notes ('));
-  if (start < 0) throw new Error(`a chamada de publicação não traz as Observações dos Revisores: ${prompt}`);
-  const notes = lines.slice(start + 1).filter(line => /^- (standards|spec) · /.test(line));
-  if (!notes.length) throw new Error(`a chamada de publicação não lista nenhuma Observação: ${prompt}`);
-  return notes;
+  return listedSection(
+    prompt,
+    'Reviewer notes (',
+    line => /^- (standards|spec) · /.test(line),
+    'a chamada de publicação não traz as Observações dos Revisores',
+    'a chamada de publicação não lista nenhuma Observação',
+  );
 }
 
 /**
- * The Reviewer findings a publication call lists, one line per finding as the description's section copies them. Fails when the call
- * lists none, as the description could not tell the human reviewer what the Builder did with each finding.
- */
-/**
- * The declared gates a publication call lists (failed or not run), one line per gate as the description's section copies them. Fails when
- * the call lists none, as the description could not tell the human reviewer which gate the Builder declared failed.
+ * The declared gates a publication call lists (failed or not run). Fails when the call lists none, as the description could not tell the
+ * human reviewer which gate the Builder declared failed.
  */
 function listedGates(prompt: string): string[] {
-  const lines = prompt.split('\n');
-  const start = lines.findIndex(line => line.startsWith('Declared gates ('));
-  if (start < 0) throw new Error(`a chamada de publicação não traz os Gates declarados: ${prompt}`);
-  const gates = lines.slice(start + 1).filter(line => line.startsWith('- "'));
-  if (!gates.length) throw new Error(`a chamada de publicação não lista nenhum gate declarado falho: ${prompt}`);
-  return gates;
+  return listedSection(
+    prompt,
+    'Declared gates (',
+    line => line.startsWith('- "'),
+    'a chamada de publicação não traz os Gates declarados',
+    'a chamada de publicação não lista nenhum gate declarado falho',
+  );
 }
 
+/**
+ * The Reviewer findings a publication call lists. Fails when the call lists none, as the description could not tell the human reviewer what
+ * the Builder did with each finding.
+ */
 function listedFindings(prompt: string): string[] {
-  const lines = prompt.split('\n');
-  const start = lines.findIndex(line => line.startsWith('Reviewer findings ('));
-  if (start < 0) throw new Error(`a chamada de publicação não traz os Achados dos Revisores: ${prompt}`);
-  const findings = lines.slice(start + 1).filter(line => line.startsWith('- round '));
-  if (!findings.length) throw new Error(`a chamada de publicação não lista nenhum Achado: ${prompt}`);
-  return findings;
+  return listedSection(
+    prompt,
+    'Reviewer findings (',
+    line => line.startsWith('- round '),
+    'a chamada de publicação não traz os Achados dos Revisores',
+    'a chamada de publicação não lista nenhum Achado',
+  );
 }
 
 export function narratedAgents(input: {

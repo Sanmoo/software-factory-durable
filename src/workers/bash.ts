@@ -302,7 +302,7 @@ export function builderBash(
         presented = withUnsavedNotice(presented);
         copyFailure = undefined;
         if (copyEnabled && copyable(presented)) {
-          // Ticket 60: the copy writes only a new /artifacts/factory-output-<uuid>.txt, never the checkout.
+          // The copy writes only a new /artifacts/factory-output-<uuid>.txt, never the checkout.
           copyFailure = 'BASH_COPY_UNAVAILABLE';
           if (!completed || signal?.aborted || failed) throw new Error(copyFailure);
           const reply = await sandbox.executeTool(

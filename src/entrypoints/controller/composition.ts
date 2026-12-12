@@ -613,7 +613,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     },
     // Ticket 29: read-only `Records.read(selection)` of the protected Records for `factory logs` (opened lazily; a failed open is retried).
     records: inspectionRecords(input.root),
-    // Ticket 13: multi-round reviews (treatments, the gates the Builder declares, end-of-Execution verification) with the release's bound.
+    // Multi-round reviews (treatments, the gates the Builder declares, end-of-Execution verification) with the release's bound.
     // Ticket 28: partial review recovery (only the failed reviewer re-obtained on the unchanged proposal; lost notifications from Records).
     reviews: {
       reviewer: { ...productionProfile.reviewer },

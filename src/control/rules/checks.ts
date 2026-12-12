@@ -104,7 +104,7 @@ export type ChecksObservation =
       final: { baseTip: Known<string>; classic: Known<Classic>; rules: Known<Rule[]> };
       limitations: string[];
     };
-/** The Work's linked own PR (ticket 14), the heads the Factory linked, and the GitHub required checks the declared gates name. */
+/** The Work's linked own PR, the heads the Factory linked, and the GitHub required checks the declared gates name. */
 export type ChecksExpectation = {
   own: { pullRequestId: number; nodeId: string; number: number; headRef: string; base: string; authorId: number };
   repositoryId: number;

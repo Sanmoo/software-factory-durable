@@ -119,7 +119,7 @@ function execution(
           finalRound: 2,
           contentSha256: 'f'.repeat(64),
           applicability: { kind: 'identical-commit', head, reviewedHead: 'e'.repeat(40) },
-          gates: [{ id: 't1', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }],
+          gates: [{ id: 't1', outcome: 'passed', reason: null }],
           treatments: [],
           requiredChecks: [],
         });

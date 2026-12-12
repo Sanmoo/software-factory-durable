@@ -6,6 +6,7 @@ import type {
   BootUsage,
   BootUsageReport,
   CheckpointOutcome,
+  DeclaredGateResult,
   PreservationObservation,
   ChannelReport,
   EnvironmentBuildReport,
@@ -1219,7 +1220,7 @@ export type PublicationView = {
     verifiedAt: string | null;
     reviewedRound: number | null;
     /** The declared gates of the verified content, by id and declared result, and the reason the Builder gave for a failure or a gate not run. */
-    gates: { id: string; outcome: string; reason: string | null }[];
+    gates: DeclaredGateResult[];
     requiredChecks: string[];
     /** The head the basis Execution verified, once GitHub's rebase after the Base's merge was adopted as `head` (same patch). */
     basisHead?: string;
@@ -3134,7 +3135,7 @@ export type ChainExecutionView = {
    * The gates the Builder declared, with the reason it gave (what failed or was not run and why): the Builder's own declaration,
    * information for the human review, never a condition to publish. Empty = no gate declared; null = no verification yet.
    */
-  gates: { id: string; outcome: string; reason: string | null }[] | null;
+  gates: DeclaredGateResult[] | null;
   recoveries: number;
   /** As in a Triage attempt: `active`, the Profiles of the Execution (null: none); `calls`, per MCP server (a Profile with no call was not used). */
   mcp: { active: string[] | null; calls: Record<string, number> };

@@ -50,7 +50,7 @@ const incorporation = z.strictObject({
   conflictsResolved: z.array(text(300)).max(20),
   humanFilesChanged: z.array(text(256)).max(50),
 });
-/** Model input of the `handoff` tool (ticket 13): validated by the Host before any capture, and recorded as the Builder's declaration. */
+/** Model input of the `handoff` tool: validated by the Host before any capture, and recorded as the Builder's declaration. */
 export const declarationsSchema = z
   .strictObject({ treatments: z.array(treatment).max(40).optional(), gates: z.array(gate).max(16).optional(), incorporation: incorporation.optional() })
   .refine(value => new Set((value.gates ?? []).map(item => item.id)).size === (value.gates ?? []).length, 'gate ids are unique')

@@ -295,7 +295,7 @@ export type ProposalHandoff = {
   preserved?: { commit: string; ancestor: boolean };
 };
 /**
- * Ticket 13 (spec §6.3/§6.4): a concrete PRIOR authorization referenced by a treatment of a finding: an answered Factory Question
+ * A concrete PRIOR authorization referenced by a treatment of a finding: an answered Factory Question
  * (correlated by Control to this Work) or a preserved request source (`/artifacts/spec/vN/...`, presence checked, never interpreted).
  */
 export type ConcreteAuthorization = { kind: 'question'; questionId: string } | { kind: 'preserved-source'; reference: string };
@@ -324,6 +324,12 @@ export type DeclaredGate = {
   outcome: 'passed' | 'failed' | 'not-run';
   reason: string | null;
 };
+/**
+ * What the Factory's records keep of one declared gate: its id, the result the Builder declared and the reason it gave for a failure or a
+ * gate not run. The result stays the recorded string, so a verification written by an earlier version is read as it stands; the publication
+ * request, the Work view and the dashboard carry this shape, so they agree by type.
+ */
+export type DeclaredGateResult = { id: string; outcome: string; reason: string | null };
 /** Why a Builder activation was interrupted, when its worker Host knows it (the end code stays the same). Bounded data for the recovery
  * prompt, never an instruction: the command is secret-filtered and cut at `effectDescriptionLimit`, and the call in flight carries only
  * its logical name and elapsed time. The kind says which path ended the session: the owner's signal, the invocation deadline, a model request

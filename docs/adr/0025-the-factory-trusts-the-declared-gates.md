@@ -1,6 +1,6 @@
-# 0025 — A fábrica confia nos gates que o Builder declara
+# 0025. A fábrica confia nos gates que o Builder declara
 
-**Status:** Aceita (2026-12-11, ticket 794). Substitui a parte de "prova de execução" da verificação do fim da Execution (ticket 13) e
+Status: aceita (ticket #794, 2026-12-11). Substitui a parte de "prova de execução" da verificação do fim da Execution (ticket 13) e
 completa a decisão do ticket 636 sobre gates não declarados.
 
 ## Contexto
