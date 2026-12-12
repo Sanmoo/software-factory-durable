@@ -35,6 +35,7 @@ import {
   type StackDependencies,
 } from '../rules/dependencies.js';
 import { readyForHumanReview } from '../rules/readiness.js';
+import { stackStopImpediment } from '../rules/stack-stops.js';
 import type { Session } from './store.js';
 import { installationIn, requestIn } from './documents.js';
 import {
@@ -372,6 +373,7 @@ export async function stackBaseFor(
     startedOver: stackedStarts(work),
     published: publishedOverTrunk(work),
     joined: work.stack?.stack != null,
+    pileNotMoved: work.stackStop?.cause === 'pile-not-moved',
   };
   return stackOver(session, target, result, support);
 }
@@ -386,7 +388,7 @@ async function withOwnWorks(session: Session, blockers: StackDependencies['block
 }
 async function stackOver(
   session: Session,
-  target: { repositoryId: number; started: boolean; startedOver: readonly string[]; published: boolean; joined: boolean },
+  target: { repositoryId: number; started: boolean; startedOver: readonly string[]; published: boolean; joined: boolean; pileNotMoved: boolean },
   result: StackDependencies,
   support: () => Promise<StackSupportObservation | undefined>,
 ): Promise<StackPlace | null> {
@@ -407,6 +409,14 @@ function lastCompleteOf(evaluation: DependencyEvaluation, previous: NonNullable<
   return evaluation.completeness === 'complete' && evaluation.conclusion !== 'inconclusive'
     ? { evaluationId: evaluation.evaluationId, observedAt: evaluation.observedAt, conclusion: evaluation.conclusion }
     : previous;
+}
+
+/** A pile that could not move waits for the Done of its Dependencies: once nothing is pending, its stop lifts and the Work goes on. */
+function liftUnmovedPile(work: WorkRecord, evaluation: DependencyEvaluation) {
+  if (work.stackStop?.cause !== 'pile-not-moved' || evaluation.conclusion === 'pending') return;
+  work.stackStop = null;
+  work.impediments = work.impediments.filter(item => item.code !== stackStopImpediment);
+  work.history.push({ at: evaluation.evaluatedAt, event: 'stack-resumed', origin: 'controller-publication', executionId: null, detail: 'pile-not-moved' });
 }
 
 /**
@@ -431,6 +441,7 @@ export async function recordDependencies(
       impediment({ ...item, since: known.get(item.code) ?? item.since }, owner),
     );
     work.impediments = [...work.impediments.filter(item => !(dependencyImpedimentCodes as readonly string[]).includes(item.code)), ...derived];
+    liftUnmovedPile(work, evaluation);
     // A read outside the polling round saw no listing: the summary of the last one still stands for what was read since.
     const summary = evaluation.summary ?? previous.latest?.summary;
     work.dependencies = {

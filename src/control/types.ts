@@ -1858,7 +1858,8 @@ export type BaseMergeCommitUnread = { code: 'BASE_MERGE_COMMIT_UNREAD'; base: st
 /**
  * Why a Stacked Work stopped, waiting for an act of the developer on GitHub (or the removal of its label): a Work below it in its pile closed
  * without merge or cancelled (`stopped`; `dependency`: whether it is one of the Work's Dependencies), its own pull request taken off its stack
- * by a person, or its join refused by a stack a person arranged. `since`: when this stop began.
+ * by a person, its join refused by a stack a person arranged, or the move of its own pile onto its Dependency refused or stopped midway (it
+ * then waits for the Done of its Dependencies). `since`: when this stop began.
  */
 type PileStopFacts = { stopped: { work_id: string; ticket: string; pullRequest: number | null }; dependency: boolean; since: string };
 export type StackStop =
@@ -1871,6 +1872,21 @@ export type StackStop =
       pullRequest: number;
       basePullRequest: number;
       top?: number;
+      since: string;
+    }
+  | {
+      cause: 'pile-not-moved';
+      /**
+       * `PILE_HAS_PERSON_PULL_REQUEST`: the pile's stack holds a pull request of a person (nothing written); `PILE_LOCKED`: GitHub kept pull
+       * requests of it on the stack, as it keeps those queued for merge (`left`); `PILE_MOVE_FAILED`: the move stopped at `step`.
+       */
+      code: 'PILE_HAS_PERSON_PULL_REQUEST' | 'PILE_LOCKED' | 'PILE_MOVE_FAILED';
+      pullRequest: number;
+      /** The pile's pull requests, bottom to top, and the top of the Dependency's pile they were going onto. */
+      pile: number[];
+      top: number;
+      step?: 'unstack' | 'base' | 'add';
+      left?: number[];
       since: string;
     };
 /** A stop as observed, before the instant it began is recorded. */

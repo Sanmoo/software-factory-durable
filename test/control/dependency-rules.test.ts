@@ -530,6 +530,16 @@ test('a Work published over the trunk stacks on its Dependency without waiting f
     assert.equal(refusal({ ...overrides, published: true }), code, label);
 });
 
+test('a published Work whose own pile could not be moved onto its Dependency does not stack: it waits, held by that Dependency', () => {
+  assert.equal(refusal({ published: true, pileNotMoved: true }), 'PILE_NOT_MOVED');
+  assert.equal(stacking({ published: true, pileNotMoved: false })?.work_id, 'w-299', 'moved, or never refused');
+  assert.equal(
+    refusal({ published: true, pileNotMoved: true, bases: { 'w-299': { ...ready, pullRequest: null } } }),
+    'BASE_NOT_PUBLISHED',
+    'the first condition that fails',
+  );
+});
+
 test('an Execution of a Work published over the trunk and not on a stack yet starts over the trunk, whatever Base it may stack on', () => {
   const repository = { base: 'main' };
   const latest = { stackedOn: { work_id: 'w-299', label: '#299', url: url(299), pullRequest: 310, branch: 'factory/299-base' } };

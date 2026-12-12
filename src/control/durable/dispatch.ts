@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { GitHubScope } from '../../contracts/index.js';
+import type { StackMove, StackMoveInput } from '../../code-repository/index.js';
 import { attributed } from '../../contracts/index.js';
 import type {
   AccessDependencies,
@@ -512,16 +513,17 @@ export function createDispatcher(deps: {
   /**
    * A Work published over the trunk that may stack on its Dependency goes onto the top of that Dependency's pile, between its Executions:
    * the stack is read again and the pull request retargeted to its top, as a sibling refused on it is; the stack rebase Repair and the
-   * join follow. A person's pull request on top stops the Work, as a refused join does. Returns whether GitHub was read.
+   * join follow; a Work that is the Base of others takes its whole pile there (`movePile`). A person's pull request on top stops the Work, as
+   * a refused join does. Returns whether GitHub was read.
    */
   async function joinFromTrunk(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
-    const join = trunkJoin(work, listing);
+    const join = trunkJoin(work);
     if (!join || !deps.access.repository.readStack) return false;
     const { base, pullRequest, configured } = join;
     const number = await stackTop(work, configured, base.pullRequest);
     const top = number === null ? null : ownTop(work, listing, number);
     if (top) {
-      await retargetToTop(work, configured, pullRequest, top);
+      await (isBase(work, listing) ? movePile(work, listing, configured, top) : retargetToTop(work, configured, pullRequest, top));
       await settleStackStop(work, null, ['join-refused']);
     } else if (number !== null)
       await settleStackStop(work, { cause: 'join-refused', code: 'BASE_NOT_STACK_TOP', pullRequest, basePullRequest: base.pullRequest, top: number }, []);
@@ -535,16 +537,57 @@ export function createDispatcher(deps: {
     return null;
   }
   /** The Base a Work published over the trunk may stack on, its pull request and scope, while nothing of its own is under way. */
-  const trunkJoin = (work: WorkRecord, listing: readonly WorkRecord[]) => {
+  const trunkJoin = (work: WorkRecord) => {
     const base = work.dependencies?.latest?.stackedOn;
     const pull = work.publication?.state === 'published' ? work.publication.pullRequest : null;
     const configured = configuredScope(work);
-    return base && pull && configured && movable(work, listing) ? { base, pullRequest: pull.number, configured } : null;
+    return base && pull && configured && movable(work) ? { base, pullRequest: pull.number, configured } : null;
   };
-  /** Whether the Work may leave the trunk for a pile now: published over it, settled between Executions, and no Base of another Work. */
-  const movable = (work: WorkRecord, listing: readonly WorkRecord[]) => publishedOverTrunk(work) && settledOf(work) && !isBase(work, listing);
-  /** Whether another open Work stands on this one in a pile. shortcut: such a Work stays over the trunk, until its whole pile can move. */
+  /** Whether the Work may leave the trunk for a pile now: published over it, settled between Executions, and its pile never refused a move. */
+  const movable = (work: WorkRecord) => publishedOverTrunk(work) && settledOf(work) && work.stackStop?.cause !== 'pile-not-moved';
+  /** Whether another open Work stands on this one in a pile: the whole pile moves with it. */
   const isBase = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.some(item => item.result === 'open' && stackedBase(item) === work.work_id);
+  /**
+   * A Work published over the trunk that is the Base of others moves its whole pile onto the top of its Dependency's (ADR 0024): its stack is
+   * read again, then undone, its pull request retargeted to the top's branch and the pile added there in one batch; it records that top as
+   * its Base, as a retargeted sibling does, and the Works above follow by the stack rebase cascade. Not on a stack yet, it goes alone. A pile
+   * with a pull request the Factory did not stack there, one GitHub keeps on the stack (queued for merge) or a move that stops midway stops
+   * the Work, which waits for the Done of its Dependencies: nothing tries the move again.
+   */
+  async function movePile(work: WorkRecord, listing: readonly WorkRecord[], configured: GitHubScope, top: NonNullable<ReturnType<typeof ownTop>>) {
+    const pullRequest = work.publication!.pullRequest!.number;
+    const read = await deps.access.repository.readStack!(configured, pullRequest).catch(() => null);
+    if (read?.kind !== 'observed') return observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
+    if (!read.stack) return retargetToTop(work, configured, pullRequest, top);
+    const pile = read.stack.pullRequests;
+    const stop = { cause: 'pile-not-moved' as const, pullRequest, pile, top: top.basePullRequest };
+    if (!stackedByFactory(work, listing, pile)) return settleStackStop(work, { ...stop, code: 'PILE_HAS_PERSON_PULL_REQUEST' }, []);
+    const moved = await moveStack(configured, { stack: read.stack.number, pullRequests: pile, base: top.branch, ontoPullRequest: top.basePullRequest });
+    if (moved.kind === 'moved') {
+      const recorded = await retargetStack(session, work.work_id, { ...top, pullRequest });
+      return observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-moved', [`${moved.stack}`]);
+    }
+    if (untouched(moved)) return observe(work.work_id, 'stack-not-moved', [moved.code]);
+    await settleStackStop(work, { ...stop, ...unmoved(moved) }, []);
+  }
+  /** Whether the pile on the Work's stack is the Factory's: the Work's pull request at its bottom, and only the Works' own above it. */
+  const stackedByFactory = (work: WorkRecord, listing: readonly WorkRecord[], pile: readonly number[]) =>
+    pile[0] === work.publication!.pullRequest!.number && pile.every(number => ownWorkOf(work.repository.repositoryId, listing, number));
+  /** A move refused before the stack changed (a rate limit, the access): tried again on a later pass. */
+  const untouched = (moved: Exclude<StackMove, { kind: 'moved' }>) =>
+    moved.step === 'unstack' && moved.kind === 'known-failure' && moved.code !== 'STACK_LOCKED';
+  /** The move of a pile through the repository port; a throw is an outcome not known from its first write on. */
+  const moveStack = (configured: GitHubScope, input: StackMoveInput): Promise<StackMove> =>
+    deps.access.repository.moveStack
+      ? deps.access.repository
+          .moveStack(configured, input)
+          .catch(() => ({ kind: 'unknown', observedAt: '', code: 'STACK_MOVE_FAILED', nextStep: '', step: 'unstack' }))
+      : Promise.resolve({ kind: 'known-failure', observedAt: '', code: 'STACK_MOVE_NOT_COMPOSED', nextStep: '', step: 'unstack' });
+  /** What stopped a move: GitHub kept pull requests on the pile's stack (queued for merge), or the step it stopped at. */
+  const unmoved = (moved: Exclude<StackMove, { kind: 'moved' }>) =>
+    moved.code === 'STACK_LOCKED'
+      ? { code: 'PILE_LOCKED' as const, ...(moved.left ? { left: moved.left } : {}) }
+      : { code: 'PILE_MOVE_FAILED' as const, step: moved.step };
   /** A refused join: retargeted to a top of the Factory, stopped by a stack a person arranged, or observed to be tried again. */
   async function refusedJoin(
     work: WorkRecord,
@@ -579,19 +622,22 @@ export function createDispatcher(deps: {
   }
   /** The stack's top pull request as another open Work of the Factory in the same repository; null when it is not (a person's pull request, left as it is). */
   const ownTop = (work: WorkRecord, listing: readonly WorkRecord[], number: number | undefined) => {
-    const top = listing.find(
-      item =>
-        item.work_id !== work.work_id &&
-        item.result === 'open' &&
-        item.repository.repositoryId === work.repository.repositoryId &&
-        item.publication?.state === 'published' &&
-        item.publication.pullRequest?.number === number,
-    );
+    const found = ownWorkOf(work.repository.repositoryId, listing, number);
+    const top = found?.work_id === work.work_id ? undefined : found;
     const pull = top?.publication?.pullRequest;
     if (!top || !pull) return null;
     const ticket = top.ticket.tracker === 'github' ? `#${top.ticket.number}` : top.ticket.key;
     return { base: top.work_id, ticket, basePullRequest: pull.number, branch: pull.headRef };
   };
+  /** The open Work of the Factory in the repository whose published pull request is `number`. */
+  const ownWorkOf = (repositoryId: number, listing: readonly WorkRecord[], number: number | undefined) =>
+    listing.find(
+      item =>
+        item.result === 'open' &&
+        item.repository.repositoryId === repositoryId &&
+        item.publication?.state === 'published' &&
+        item.publication.pullRequest?.number === number,
+    );
   /** A base change that is GitHub's rebase after the Base's merge is adopted, never a block: the next discovery reads on the trunk. */
   async function adoptedBaseMerge(work: WorkRecord, decision: DiscoveryDecision, listing: readonly WorkRecord[]): Promise<boolean> {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());

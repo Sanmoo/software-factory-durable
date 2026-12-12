@@ -72,7 +72,8 @@ export type StackBase = { work_id: string; label: string; url: string; pullReque
 export type StackRelease = { work_id: string; label: string; url: string; tickets: string[] };
 /**
  * Why a pending Work did not stack, the first condition that failed in the order the rule decides; `STACKS_UNSUPPORTED` and
- * `STACKS_UNOBSERVED` come from the read of GitHub's native stacks, the latter with the code of that read (`readCode`) when it has one.
+ * `STACKS_UNOBSERVED` come from the read of GitHub's native stacks, the latter with the code of that read (`readCode`) when it has one;
+ * `PILE_NOT_MOVED`, from a move of the Work's own pile that was refused or stopped (its `STACK_STOPPED` says why).
  */
 export type NotStacked = {
   code:
@@ -83,7 +84,8 @@ export type NotStacked = {
     | 'BASE_OTHER_REPOSITORY'
     | 'BASE_NOT_READY'
     | 'STACKS_UNSUPPORTED'
-    | 'STACKS_UNOBSERVED';
+    | 'STACKS_UNOBSERVED'
+    | 'PILE_NOT_MOVED';
   readCode?: string;
 };
 /**
@@ -121,6 +123,8 @@ type StackInput = {
   joined?: boolean;
   /** The branches, other than the trunk, any Execution of the Work started over. */
   startedOver: readonly string[];
+  /** Whether the move of the Work's own pile onto its Dependency was refused or stopped: it waits for the Done instead. */
+  pileNotMoved?: boolean;
 };
 /** Whether the Work goes on a pile whose Base is not ready: it started stacked, or it is published over the trunk. */
 const joinsUnready = (input: StackInput) => input.started || Boolean(input.published);
@@ -148,19 +152,25 @@ export function stackBase(input: StackInput): StackPlace | null {
   const blocker = pending.find(item => pending.every(other => pileOf(input.bases, item.work_id!).includes(other.work_id!)));
   if (!blocker) return refused('NOT_ONE_PILE');
   const base = input.bases[blocker.work_id!];
-  if (!base?.open) return refused('BASE_NOT_OPEN');
-  if (!base.pullRequest) return refused('BASE_NOT_PUBLISHED');
-  if (base.repositoryId !== input.repositoryId) return refused('BASE_OTHER_REPOSITORY');
-  if (!base.ready && !joinsUnready(input)) return { notStacked: { code: 'BASE_NOT_READY' } };
+  const unfit = baseRefusal(base, input.repositoryId);
+  if (unfit) return refused(unfit);
+  const held = !base!.ready && !joinsUnready(input) ? 'BASE_NOT_READY' : input.pileNotMoved ? 'PILE_NOT_MOVED' : null;
+  if (held) return { notStacked: { code: held } };
   return {
     stackedOn: {
       work_id: blocker.work_id!,
       label: blocker.label,
       url: blocker.url,
-      pullRequest: base.pullRequest.number,
-      branch: base.pullRequest.branch,
+      pullRequest: base!.pullRequest!.number,
+      branch: base!.pullRequest!.branch,
     },
   };
+}
+/** Why the Work of the highest Dependency is no Base to go onto, in the order the rule decides; null when it is one. */
+function baseRefusal(base: BaseFacts | undefined, repositoryId: number): NotStacked['code'] | null {
+  if (!base?.open) return 'BASE_NOT_OPEN';
+  if (!base.pullRequest) return 'BASE_NOT_PUBLISHED';
+  return base.repositoryId === repositoryId ? null : 'BASE_OTHER_REPOSITORY';
 }
 /**
  * The delivery of the Base frees the Work that started stacked over it, without satisfying the Dependency: a pending own Dependency of the
