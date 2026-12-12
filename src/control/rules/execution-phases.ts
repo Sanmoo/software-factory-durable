@@ -1,6 +1,8 @@
 // The phase machine of ONE Execution: from the current phase and an event, the named transition, the next phase and the next
 // action. Every phase change of the Execution goes through it; it holds no state, does no I/O and reads no clock.
 
+import type { ExecutionView } from '../types.js';
+
 /** The phases of an Execution. Their names are recorded: a failure in a phase is held as `<PHASE>_<code>` and an owner stop observes it. */
 export type ExecutionPhase = 'prepare' | 'start' | 'revalidate' | 'credential' | 'activate' | 'started' | 'review' | 'swap' | 'publish' | 'completed' | 'stop';
 
@@ -82,6 +84,18 @@ export type PhaseAction =
 
 export type PhaseStep = { transition: string; phase: ExecutionPhase; action: PhaseAction };
 
+/** The state of the Execution record, one of the five values it has always had. */
+export type DurableState = ExecutionView['state'];
+/** The phase the Execution record carries, one of the seven values it has always had. */
+export type DurablePhase = ExecutionView['dispatch']['phase'];
+/** The pair the record holds: its state and its recorded phase. */
+export type DurablePair = { state: DurableState; phase: DurablePhase };
+/** What a transition that writes does to the record: the pair it expects there and the pair it leaves. */
+export type DurableChange = { from: DurablePair; to: DurablePair };
+
+/** The events whose transition writes the durable pair; the rest of the machine only changes the phase in memory. */
+export type RecordingEvent = { kind: 'prepared' } | { kind: 'booted' };
+
 type Transition = {
   name: string;
   on: string;
@@ -90,11 +104,42 @@ type Transition = {
   /** null: a stop or an interruption leaves the phase as it was, which is what the end records. */
   to: ExecutionPhase | null;
   action: PhaseAction;
+  /** The pair the record holds on entry and the one it takes; absent: the transition writes no pair. */
+  durable?: DurableChange;
 };
 
+/**
+ * The durable pair each phase in memory stands for; the rows that write it declare their own pair below:
+ *
+ * | phase in memory | pair (state / recorded phase) |
+ * |---|---|
+ * | prepare | reserved / reserved |
+ * | start | reserved / prepared |
+ * | revalidate, credential | reserved / booted |
+ * | activate, started | reserved / activation-requested |
+ * | review, swap, publish, completed | started / started |
+ * | stop | ended / completed |
+ *
+ * The names that coincide are not the same pair: `started` in memory reads as `activation-requested` recorded, and `completed` in memory as
+ * `started` recorded. A hold and the release before the start change the state and keep the recorded phase.
+ */
 const transitions: readonly Transition[] = [
-  { name: 'boot', on: 'prepared', from: ['prepare'], to: 'start', action: 'start-boot' },
-  { name: 'revalidate', on: 'booted', from: ['start'], to: 'revalidate', action: 'revalidate-activation' },
+  {
+    name: 'boot',
+    on: 'prepared',
+    from: ['prepare'],
+    to: 'start',
+    action: 'start-boot',
+    durable: { from: { state: 'reserved', phase: 'reserved' }, to: { state: 'reserved', phase: 'prepared' } },
+  },
+  {
+    name: 'revalidate',
+    on: 'booted',
+    from: ['start'],
+    to: 'revalidate',
+    action: 'revalidate-activation',
+    durable: { from: { state: 'reserved', phase: 'prepared' }, to: { state: 'reserved', phase: 'booted' } },
+  },
   { name: 'issue-credential', on: 'revalidated', from: ['revalidate'], to: 'credential', action: 'issue-credential' },
   { name: 'open-session', on: 'credential-confirmed:new', from: ['credential'], to: 'activate', action: 'launch-new-session' },
   // ADR-0016: a Recovery on a preserved environment continues the session the previous Execution recorded.
@@ -138,12 +183,28 @@ const keyOf = (event: PhaseEvent): string => {
   return event.kind;
 };
 
-/** The step `event` takes from `phase`; an event the phase does not accept is refused with `PHASE_TRANSITION_REFUSED`. */
-export function advance(phase: ExecutionPhase, event: PhaseEvent): PhaseStep {
+/** The row `event` takes from `phase`; an event the phase does not accept is refused with `PHASE_TRANSITION_REFUSED`. */
+function take(phase: ExecutionPhase, event: PhaseEvent): Transition {
   const key = keyOf(event);
   const found = transitions.find(item => item.on === key && (item.from === null || item.from.includes(phase)));
   if (!found) throw new Error('PHASE_TRANSITION_REFUSED');
+  return found;
+}
+
+/** The step `event` takes from `phase`: the named transition, the phase it leaves in memory and the action it names. */
+export function advance(phase: ExecutionPhase, event: PhaseEvent): PhaseStep {
+  const found = take(phase, event);
   return { transition: found.name, phase: found.to ?? phase, action: found.action };
+}
+
+/**
+ * The durable pair `event` writes from `phase`: the pair the record must hold and the one it takes. An event the phase does not accept is
+ * refused with `PHASE_TRANSITION_REFUSED`; a recording event whose row declares no pair is a broken table, refused the same way.
+ */
+export function durableChangeOf(phase: ExecutionPhase, event: RecordingEvent): DurableChange {
+  const found = take(phase, event);
+  if (!found.durable) throw new Error('PHASE_TRANSITION_REFUSED');
+  return found.durable;
 }
 
 /** The code a failure in `phase` is held under. */
