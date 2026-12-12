@@ -128,19 +128,6 @@ export function createActivationPlan(deps: {
       }
     | { kind: 'refused'; reasons: string[] }
     | { kind: 'insufficient'; reasons: string[] };
-  /** A recovery resumes the session when it is compatible, with the new-session plan as its fallback; otherwise it starts the new session. */
-  function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumedPrompt: string | null, freshPrompt: string): Plan {
-    if (decision.mode === 'continue')
-      return {
-        kind: 'ready',
-        prompt: resumedPrompt ?? freshPrompt,
-        resume: null,
-        decision,
-        continuation: decision.previous,
-        fallback: { prompt: freshPrompt, decision: { ...decision, mode: 'replace' as const } },
-      };
-    return { kind: 'ready', prompt: freshPrompt, resume: null, decision, continuation: null };
-  }
   /**
    * Whether the next activation continues the session `previous` recorded or replaces it (`sessionDecision`). A lost environment or a branch
    * that no longer continues what that session knew replaces it before any observation; otherwise the Host observes the session.
@@ -308,23 +295,28 @@ export function createActivationPlan(deps: {
       const withReview = (text: string) => (review ? `${text}\n\n${review}` : text);
       // A preserved environment resumes the session the interrupted Execution recorded; a loss or a diverged `origin` replaces it.
       const decision = await decideSession(work, execution, previous, current, prepared, pack);
-      const resumedPrompt =
-        decision.mode === 'continue'
-          ? withReview(
-              framed(
-                interruptionResumptionPrompt({
-                  executionId: execution.executionId,
-                  previousExecutionId: basis.previousExecutionId,
-                  skillDirectory,
-                  reason: basis.reason,
-                  code: basis.code,
-                  recreated,
-                  cause: endCause(previous),
-                }),
-              ),
-            )
-          : null;
-      return recoveryPlan(decision, resumedPrompt, withReview(prompt));
+      if (decision.mode !== 'continue') return { kind: 'ready', prompt: withReview(prompt), resume: null, decision, continuation: null };
+      // The same session resumes the Work, with the new-session instruction as its fallback if the Workers refuse that session.
+      return {
+        kind: 'ready',
+        prompt: withReview(
+          framed(
+            interruptionResumptionPrompt({
+              executionId: execution.executionId,
+              previousExecutionId: basis.previousExecutionId,
+              skillDirectory,
+              reason: basis.reason,
+              code: basis.code,
+              recreated,
+              cause: endCause(previous),
+            }),
+          ),
+        ),
+        resume: null,
+        decision,
+        continuation: decision.previous,
+        fallback: { prompt: withReview(prompt), decision: { ...decision, mode: 'replace' as const } },
+      };
     }
     if (!resume) {
       // The first prompt of the Work's start: the request, every authorized scope change and the Ticket's reference and summary, whole.
