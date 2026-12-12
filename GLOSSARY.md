@@ -42,6 +42,10 @@ Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot
 Execution motivada por conflito, check obrigatório, review humano ou comando autorizado de correção.
 _Avoid_: hotfix
 
+**Correction** (Correção):
+Pedido de Reparo aberto num Work, com os seus motivos; começa com o primeiro Reparo, qualquer que seja o orçamento que ele gaste, e fecha publicada, não publicável ou retirada. Uma Correção que só move um Stacked Work para a sua nova base não gasta orçamento de correções.
+_Avoid_: Reparo aberto, Reparo não cobrado
+
 **Budget** (Orçamento):
 Limites de um Work, fixados na sua admissão: correções, recuperações, continuações e o custo, a estimativa do SDK das atividades já observadas do Work (a Triage fica de fora). Quando um deles acaba, o Work espera a decisão de um desenvolvedor.
 
