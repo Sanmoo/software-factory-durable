@@ -170,8 +170,7 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     assert.ok(prompt.includes(part), part);
   // The pack decides which section defines resumption: the Control never cites a section number (v1-v3 have no such section).
   assert.doesNotMatch(prompt, /section \d/i);
-  assert.ok(Buffer.byteLength(prompt) < 16384);
-  // Worst case (3-byte characters at every limit) still fits the Builder prompt budget: the context is then omitted, never the answer.
+  // Worst case (3-byte characters at every limit): the context and the answer both go in, whole, however large the prompt is.
   const big = recoveryPrompt({
     ticketUrl: 'u',
     repository: 'r',
@@ -184,28 +183,12 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     previousExecutionId: 'p',
     skillDirectory: '/s',
     question: { questionId: qid, question: 'é'.repeat(2000), context: '€'.repeat(4000) },
-    answer: { text: '€'.repeat(2000), author: 'a', origin: 'local-cli' },
+    answer: { text: 'ø'.repeat(2000), author: 'a', origin: 'local-cli' },
   });
   assert.equal(big.kind, 'prompt');
-  assert.ok(big.kind === 'prompt' && Buffer.byteLength(big.prompt) <= 15000);
-  assert.ok(big.kind === 'prompt' && big.prompt.includes('€'.repeat(2000)) && big.prompt.includes('context you gave is omitted'));
-  // Beyond the budget even without the context: an explicit too-large outcome (the caller blocks), never a truncated requirement.
-  const huge = recoveryPrompt({
-    ticketUrl: 'u',
-    repository: 'r',
-    base: 'b',
-    baseCommit: 'c',
-    branch: 'br',
-    checkout: '/w',
-    workId: 'w',
-    executionId: 'e',
-    previousExecutionId: 'p',
-    skillDirectory: '/s',
-    question: null,
-    answer: { text: '€'.repeat(2000), author: 'a', origin: 'local-cli' },
-    known: { previousExecutions: [], questions: [], versions: null, scopeUpdates: [1, 2, 3].map(n => ({ scopeUpdateId: `s${n}`, reason: '€'.repeat(2000) })) },
-  });
-  assert.equal(huge.kind, 'too-large');
+  const wide = big.kind === 'prompt' ? big.prompt : '';
+  assert.ok(wide.includes('€'.repeat(4000)) && wide.includes('ø'.repeat(2000)), 'the context and the answer go whole');
+  assert.ok(Buffer.byteLength(wide) > 15000, 'a recovery instruction is never cut to a size of its own');
 });
 
 test('review 2: only an unedited comment written after the Question was recorded (and after its published comment) is eligible', () => {
@@ -540,32 +523,29 @@ test('a recreated environment starts with its notice and claims no preservation;
   ]);
 });
 
-test('the size bound is inclusive: the context goes first, then the review state, and too large reports the smallest form', () => {
-  const bytes = (lines: string[]) => Buffer.byteLength(lines.join('\n'));
-  const asked = (answer: number, known?: Parameters<typeof recoveryPrompt>[0]['known']) =>
-    recoveryPrompt({
-      ...recovery,
-      question: { questionId: qid, question: 'Q', context: 'c'.repeat(500) },
-      answer: { text: 'x'.repeat(answer), author: 'a', origin: 'local-cli' },
-      ...(known ? { known } : {}),
-    });
-  const lines = (answer: number, known?: Parameters<typeof recoveryPrompt>[0]['known']) => {
-    const result = asked(answer, known);
-    return result.kind === 'prompt' ? result.prompt.split('\n') : [];
+test('a recovery instruction carries every effect, the context of the Question and the preserved review state, whatever its size', () => {
+  const known = {
+    previousExecutions: Array.from({ length: 22 }, (_, index) => ({ executionId: `e${index}`, outcome: 'failure', at: index % 2 ? null : `T${index}` })),
+    questions: Array.from({ length: 21 }, (_, index) => ({ questionId: `q${index}`, state: 'answered', comment: null })),
+    versions: null,
+    scopeUpdates: [],
+    review: 'R'.repeat(1000),
   };
-  const full = 15000 - bytes(lines(0));
-  assert.equal(bytes(lines(full)), 15000);
-  assert.ok(lines(full).includes('Context you gave:'));
-  const omitted = lines(full + 1);
-  assert.ok(bytes(omitted) < 15000);
-  assert.ok(omitted.includes('(The context you gave is omitted here for size; it is preserved with the question in the Factory.)'));
-  const reduced = full + 15000 - bytes(omitted) + 1;
-  assert.equal(bytes(lines(reduced)), 15000);
-  assert.deepEqual(asked(reduced + 1), { kind: 'too-large', bytes: 15001 });
-  const review = { ...noKnown, review: 'R'.repeat(1000) };
-  const withoutReview = 14500 - bytes(lines(0, noKnown));
-  assert.deepEqual(lines(withoutReview, review), lines(withoutReview, noKnown));
-  assert.ok(lines(0, review).includes('R'.repeat(1000)));
+  const result = recoveryPrompt({
+    ...recovery,
+    question: { questionId: qid, question: 'Q', context: `c${'o'.repeat(4000)}` },
+    answer: { text: `x${'z'.repeat(20000)}`, author: 'a', origin: 'local-cli' },
+    known,
+  });
+  assert.equal(result.kind, 'prompt');
+  const prompt = result.kind === 'prompt' ? result.prompt : '';
+  const lines = prompt.split('\n');
+  assert.ok(Buffer.byteLength(prompt) > 15000, 'the prompt is over the removed budget and still goes out whole');
+  assert.ok(lines.includes('Context you gave:') && lines.includes(`c${'o'.repeat(4000)}`), 'the context the Builder gave is always there');
+  assert.ok(lines.includes('R'.repeat(1000)), 'the preserved review state is always there');
+  assert.ok(lines.includes(`x${'z'.repeat(20000)}`), 'the whole answer is there');
+  assert.ok(lines.some(line => line.startsWith('- Earlier Execution e21: failure')), 'every earlier Execution is listed');
+  assert.ok(lines.some(line => line.startsWith('- Question q20: answered')), 'every Question is listed');
 });
 
 test('the short form `/factory q<n>: <answer>` names a Question by its reference; without a reference nothing answers', () => {

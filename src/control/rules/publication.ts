@@ -1219,7 +1219,6 @@ function longestFence(lines: readonly string[]): number {
   return Math.max(longest, inFence ? fence : 0);
 }
 
-export const publicationPromptBudgetBytes = 15000;
 /**
  * The publication request to the Builder (spec §9.1: "se ausente solicita publicação ao Builder"): a self-contained, PUBLISH-ONLY
  * instruction for a new session without the handoff/edit tools. Control states the facts (exact verified commit, own branch/base, lease
@@ -1254,7 +1253,7 @@ export function publicationPrompt(input: {
   notes?: readonly VerificationReviewerNote[];
   /** The repository has Visual evidence on (ADR 0021): the request carries the evidence step and its exact command; absent: off. */
   visualEvidence?: boolean;
-}): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
+}): { kind: 'prompt'; prompt: string } {
   const lease = input.expectedRemote.state === 'absent' ? '' : input.expectedRemote.sha;
   // Ticket 18 (real run q18-v3): the remote is the CONFIGURED repository's URL, never the guest-writable checkout's `origin` (it may be
   // missing or point elsewhere); the delivered publish grant authenticates github.com HTTPS for this command only.
@@ -1309,8 +1308,7 @@ export function publicationPrompt(input: {
     ...facts,
     ...steps,
   ]).join('\n');
-  const bytes = new TextEncoder().encode(prompt).length;
-  return bytes <= publicationPromptBudgetBytes ? { kind: 'prompt', prompt } : { kind: 'too-large', bytes };
+  return { kind: 'prompt', prompt };
 }
 
 /** At most this many findings in the publication request, so that the section of the description stays well inside its size limit. */

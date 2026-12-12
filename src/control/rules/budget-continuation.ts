@@ -76,7 +76,7 @@ export const builderBudgetPolicy = (configured: BuilderBudgetConfiguration | nul
 export const reviewerBudgetPolicy = (configured: ReviewerBudgetConfiguration | null | undefined) =>
   budgetPolicy(configured, reviewerBudgetV1, reviewerBudgetMaximumFactor, 'REVIEWER_BUDGET_ABOVE_MAXIMUM');
 
-/** Bounds of the summary in UTF-8 bytes: it must always fit next to the recovery instruction inside the prompt budget. Gates get at most
+/** Bounds of the summary in UTF-8 bytes, so that a new session reads the state of the Work and not a transcript of it. Gates get at most
  * `gatesBytes` so the answered Questions (what must never be asked again) keep the larger share. */
 export const summaryLimits = Object.freeze({ bytes: 4000, gatesBytes: 1200, question: 400, answer: 900, command: 160, gates: 6, questions: 8 });
 const bytes = (text: string) => new TextEncoder().encode(text).length;

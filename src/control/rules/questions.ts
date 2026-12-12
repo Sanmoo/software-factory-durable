@@ -8,10 +8,9 @@ import { isDeveloperAssociation } from './ticket-comments.js';
 // published text and the explicit recovery instruction. No I/O, clock or randomness: callers supply every fact.
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** Characters. Bounded so the recovery instruction (question + answer, context when it fits) stays within the Builder prompt budget. */
+/** Characters. Bounded as the content of a Question about the Work that a person reads and answers, never to fit a prompt of its own. */
 const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 export const questionLimits = Object.freeze({ question: 2000, context: 4000, answer: 2000 });
-const promptBudgetBytes = 15000;
 
 export type FactoryCommand =
   | { kind: 'answer'; questionId: string; text: string }
@@ -56,6 +55,11 @@ function answerTextInvalid(text: string): string | null {
 }
 /** The short reference of a Question (`Q-17`), from the installation-wide sequence the Jira Questions also take theirs from. */
 export const questionRef = (n: number) => `Q-${n}`;
+/**
+ * How many earlier Executions and Questions the recoverable context lists, the latest: a summary of the Work's history, never its whole
+ * record. It bound the prompt only while the prompt had a budget of its own.
+ */
+export const knownEffects = 20;
 
 export type CommentAuthor = { id: number; login: string; type: string };
 /** A developer's human account (see `isDeveloperAssociation`). Bots and App-performed comments never authorize, whatever their association. */
@@ -266,8 +270,8 @@ const commitId = /^[0-9a-f]{40}$/;
 /**
  * Explicit replacement instruction for a resumed activation whose session is NOT continued (new boot, new session; spec §5.5/§6.1): the
  * reason of the replacement and the recoverable context — Work, preserved request/instructions, Git, artifacts, known effects — plus what
- * authorizes the resumption (the accepted answer and/or concrete scope changes). Never a bare `continue`. Bounded: if even the smallest
- * form exceeds the Builder prompt budget the caller must BLOCK, never truncate a requirement.
+ * authorizes the resumption (the accepted answer and/or concrete scope changes). Never a bare `continue`, and never a reduction: the whole
+ * context goes in it, its parts keeping the bounds they have of their own.
  */
 export function recoveryPrompt(input: {
   ticketUrl: string;
@@ -288,15 +292,15 @@ export function recoveryPrompt(input: {
   known?: KnownContext;
   /** Ticket 13: the recovered Builder keeps the multi-round review handoff (its rounds continue the Work's numbering). */
   reviewRounds?: boolean;
-  /** Ticket 22: the repair section (effective impediments of the own PR), never dropped under the size bound. */
+  /** Ticket 22: the repair section (effective impediments of the own PR). */
   repair?: readonly string[];
-  /** Ticket 53: ticket 48's bounded state summary with EVERY answered Question of the Work (never dropped under the size bound). */
+  /** Ticket 53: ticket 48's bounded state summary with EVERY answered Question of the Work. */
   summary?: string | null;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
   /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
   ticket?: TicketBrief | null;
-}): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
+}): { kind: 'prompt'; prompt: string } {
   const known = input.known;
   // Identities the Factory observed are quoted only in their exact canonical form (otherwise omitted, never interpreted).
   const versions = known?.versions
@@ -306,7 +310,7 @@ export function recoveryPrompt(input: {
         head: known.versions.head && commitId.test(known.versions.head) ? known.versions.head : null,
       }
     : null;
-  const build = (withContext: boolean, effects: number) =>
+  const build = () =>
     withNotice(input.recreated, [
       `Factory recovery instruction for Ticket ${input.ticketUrl}.`,
       `Execution context (from the Factory, authoritative): repository=${input.repository} base=${input.base} base-commit=${input.baseCommit} branch=${input.branch} ` +
@@ -348,13 +352,13 @@ export function recoveryPrompt(input: {
             ),
             '- Known effects: no push or pull request was made by the Factory in this version; credentials of earlier Executions were withdrawn.',
             ...known.previousExecutions
-              .slice(-effects)
+              .slice(-knownEffects)
               .map(item => `- Earlier Execution ${item.executionId}: ${item.outcome}${item.at ? ` at ${item.at}` : ''}.`),
             ...known.questions
-              .slice(-effects)
+              .slice(-knownEffects)
               .map(item => `- Question ${item.questionId}: ${item.state}${item.comment ? ` (published ${item.comment})` : ''}.`),
-            // Dropped first under the size bound (with the earlier effects): it is context, never a requirement.
-            ...(known.review && effects > 0 ? ['', known.review] : []),
+            // Context, never a requirement: it comes after the effects of the Work.
+            ...(known.review ? ['', known.review] : []),
           ]
         : []),
       ...(input.question
@@ -362,11 +366,7 @@ export function recoveryPrompt(input: {
             '',
             `Question ${input.question.questionId}:`,
             fenced(input.question.question),
-            ...(input.question.context
-              ? withContext
-                ? ['Context you gave:', fenced(input.question.context)]
-                : ['(The context you gave is omitted here for size; it is preserved with the question in the Factory.)']
-              : []),
+            ...(input.question.context ? ['Context you gave:', fenced(input.question.context)] : []),
           ]
         : []),
       ...(input.answer ? ['', `Accepted answer (by ${input.answer.author}, via ${input.answer.origin}):`, fenced(input.answer.text)] : []),
@@ -380,13 +380,5 @@ export function recoveryPrompt(input: {
         : []),
       ...(input.repair ?? []),
     ]).join('\n');
-  for (const effects of [20, 5, 1, 0]) {
-    const full = build(true, effects);
-    if (new TextEncoder().encode(full).length <= promptBudgetBytes) return { kind: 'prompt', prompt: full };
-  }
-  for (const effects of [5, 1, 0]) {
-    const reduced = build(false, effects);
-    if (new TextEncoder().encode(reduced).length <= promptBudgetBytes) return { kind: 'prompt', prompt: reduced };
-  }
-  return { kind: 'too-large', bytes: new TextEncoder().encode(build(false, 0)).length };
+  return { kind: 'prompt', prompt: build() };
 }

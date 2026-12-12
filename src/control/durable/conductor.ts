@@ -1969,8 +1969,8 @@ function conductorOf(deps: ConductorDependencies) {
         visualEvidence: visualEvidenceOf(configuredScope(work)),
       });
       const grant = state.lifecycle?.current;
-      if (prompt.kind === 'too-large' || !grant) {
-        await blockLivePublication(session, work.work_id, executionId, [prompt.kind === 'too-large' ? 'PROMPT_TOO_LARGE' : 'CREDENTIALS_WITHDRAWN']);
+      if (!grant) {
+        await blockLivePublication(session, work.work_id, executionId, ['CREDENTIALS_WITHDRAWN']);
         return;
       }
       ownerStop.check();
