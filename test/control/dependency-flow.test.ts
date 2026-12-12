@@ -15,6 +15,7 @@ import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from './publication-doubles.js';
 import {
+  closeIssue,
   countedConsumption,
   githubDoubles,
   manualClock,
@@ -24,6 +25,7 @@ import {
   removeLabel,
   scope,
   setPullState,
+  ticket,
   unstack,
   type Remote,
 } from './doubles.js';
@@ -2749,6 +2751,32 @@ test('a published Work whose Dependencies are in different piles, or which stack
     assert.equal(remote.nativeStacks, undefined, label);
     await h.stop();
   }
+});
+
+test("a published Work whose Dependency is another repository's issue waits for its Done over the trunk, and is not rebased onto it after", async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  const other = ticket(9, { repository: 'acme/other', repositoryId: 4, url: 'https://github.com/acme/other/issues/9' });
+  const external = remoteIssue(9, { ref: other, labels: [] });
+  remote.issues.push(external);
+  remote.issues[1]!.blockedBy = [9];
+  for (let round = 0; round < 4; round++) await h.cycle();
+  const waiting = (await h.byNumber())[2]!;
+  assert.deepEqual(
+    [waiting.dependencies.latest?.conclusion, waiting.impediments.map(item => item.code), waiting.readiness?.flag.observed],
+    ['pending', ['DEPENDENCY_PENDING'], 'draft'],
+  );
+  assert.equal(waiting.dependencies.latest?.stackedOn, undefined, 'never stacked');
+  closeIssue(external);
+  await until(h, works => works[2]!.dependencies.latest?.conclusion === 'satisfied', 'the Done releases it');
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const released = (await h.byNumber())[2]!;
+  assert.deepEqual([released.impediments, released.readiness?.flag.observed], [[], 'ready']);
+  assert.equal(await correctionOf(h, released.work_id), null, 'no Repair onto the trunk');
+  assert.deepEqual(
+    [targets(remote, 8), remote.nativeStacks, h.github.calls.filter(call => ['changePullBase', 'moveStack', 'joinStack'].includes(call.method))],
+    ['main', undefined, []],
+    'its pull request stays over the trunk, untouched',
+  );
 });
 
 test('a published Work with its own work under way is moved only once that work is over', async t => {
