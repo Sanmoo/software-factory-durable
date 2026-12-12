@@ -13,10 +13,11 @@ import {
   confirmActivation,
   confirmStart,
   heldSlots,
+  holdExecution,
   reconcileDurations,
-  recordPhase,
   recordTimeout,
 } from '../../src/control/durable/execution.js';
+import { applyPhaseTransition, recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
 
@@ -154,8 +155,8 @@ test('AC1: start receipt is consumed exactly once, only after the activation int
     invocationId: reserved.execution.invocationId,
   };
   assert.equal(await confirmStart(session, a, id, receipt), 'stale', 'no start before the activation intent');
-  assert.equal((await recordPhase(session, a, id, 'reserved', 'prepared', 'execution-prepared', () => {})).kind, 'advanced');
-  assert.equal((await recordPhase(session, a, id, 'prepared', 'booted', 'execution-booted', () => {})).kind, 'advanced');
+  assert.equal((await recordPhaseEvent(session, a, id, { phase: 'prepare', event: { kind: 'prepared' } })).kind, 'recorded');
+  assert.equal((await recordPhaseEvent(session, a, id, { phase: 'start', event: { kind: 'booted' } })).kind, 'recorded');
   assert.deepEqual(await confirmActivation(session, a, id, 'other-attempt', grant, 'sha'), { kind: 'refused', reasons: ['DEPENDENCIES_NOT_CURRENT'] });
   await recordDependencies(session, a, evaluation('activation-1'));
   assert.equal((await confirmActivation(session, a, id, 'activation-1', grant, 'sha')).kind, 'advanced');
@@ -188,8 +189,8 @@ test('review 1: Admitir Execução refuses a recovery basis whose Question belon
     });
     assert.equal(admitted.kind, 'reserved');
     const execution = (admitted as { execution: { executionId: string; invocationId: string } }).execution;
-    await recordPhase(session, work_id, execution.executionId, 'reserved', 'prepared', 'execution-prepared', () => {});
-    await recordPhase(session, work_id, execution.executionId, 'prepared', 'booted', 'execution-booted', () => {});
+    await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+    await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } });
     await recordDependencies(session, work_id, evaluation(`a${n}`));
     assert.equal((await confirmActivation(session, work_id, execution.executionId, `a${n}`, grant, 'sha')).kind, 'advanced');
     assert.equal(
@@ -254,8 +255,8 @@ test('AC5/AC6: a durable timeout is the last activity of its origin, and crash r
   });
   assert.ok(reserved.kind === 'reserved');
   const execution = reserved.execution;
-  await recordPhase(session, work_id, execution.executionId, 'reserved', 'prepared', 'execution-prepared', () => {});
-  await recordPhase(session, work_id, execution.executionId, 'prepared', 'booted', 'execution-booted', () => {});
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } });
   await recordDependencies(session, work_id, evaluation('a1'));
   assert.equal((await confirmActivation(session, work_id, execution.executionId, 'a1', grant, 'sha')).kind, 'advanced');
   assert.equal(
@@ -294,4 +295,90 @@ test('AC5/AC6: a durable timeout is the last activity of its origin, and crash r
   assert.equal(work!.history.filter(item => item.event === 'duration-reconciled').length, 1);
   // Reconciliation is single-shot: a second boot never rewrites the evidence of the lost origin.
   assert.equal(await reconcileDurations(session, () => false), 0);
+});
+
+/** A reserved Execution of `work_id`, as the dispatcher admits it. */
+async function reserve(session: Awaited<ReturnType<typeof store>>['session'], work_id: string, attemptId = 'd1') {
+  await recordDependencies(session, work_id, evaluation(attemptId));
+  const reserved = await admitExecution(session, {
+    work_id,
+    attemptId,
+    adapters: [{ adapter: 'test', capacity: 1 }],
+    authorizationObservedAt: 'now',
+    request,
+  });
+  assert.ok(reserved.kind === 'reserved');
+  return reserved.execution;
+}
+
+test('the phase table records the pair of the preparation and of the boot, with the facts and the history of each event', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  assert.deepEqual([execution.state, execution.dispatch.phase], ['reserved', 'reserved']);
+  assert.deepEqual(
+    await recordPhaseEvent(session, work_id, execution.executionId, {
+      phase: 'prepare',
+      event: { kind: 'prepared' },
+      execution: current => {
+        current.dispatch.environment = 'env-1';
+      },
+    }),
+    { kind: 'recorded', step: { transition: 'boot', phase: 'start', action: 'start-boot' } },
+  );
+  let work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.dispatch.environment], ['reserved', 'prepared', 'env-1']);
+  assert.equal(work.history.filter(item => item.event === 'execution-prepared').length, 1);
+  assert.deepEqual(
+    await recordPhaseEvent(session, work_id, execution.executionId, {
+      phase: 'start',
+      event: { kind: 'booted' },
+      execution: current => {
+        current.dispatch.boot = 'boot-1';
+      },
+    }),
+    { kind: 'recorded', step: { transition: 'revalidate', phase: 'revalidate', action: 'revalidate-activation' } },
+  );
+  work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.dispatch.boot], ['reserved', 'booted', 'boot-1']);
+  assert.deepEqual(
+    work.history.filter(item => item.event === 'execution-prepared' || item.event === 'execution-booted').map(item => item.event),
+    ['execution-prepared', 'execution-booted'],
+  );
+});
+
+test('the phase writer leaves a record another process changed: stale, with nothing written', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  // Another process holds the Execution meanwhile: the record is no longer in the pair the boot expects.
+  await holdExecution(session, work_id, execution.executionId, 'HELD_ELSEWHERE', 'Held outside this writer.');
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.deepEqual(await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } }), { kind: 'stale' });
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a stale write changes nothing, history included');
+  // A write of an Execution that is no longer the Work's current one is stale too.
+  assert.deepEqual(await recordPhaseEvent(session, work_id, 'another-execution', { phase: 'start', event: { kind: 'booted' } }), { kind: 'stale' });
+});
+
+test('the transition applies to the record inside a commit the caller already holds', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  await reserve(session, work_id);
+  const applied = await session.commit(async tx => {
+    const record = (await tx.doc(works, work_id, null)).work!;
+    const prepared = applyPhaseTransition(record.execution!, { phase: 'prepare', event: { kind: 'prepared' } }, 'at-1');
+    const booted = applyPhaseTransition(record.execution!, { phase: 'start', event: { kind: 'booted' } }, 'at-2');
+    // The same pair again: the record is no longer in the reservation the boot expects.
+    const again = applyPhaseTransition(record.execution!, { phase: 'start', event: { kind: 'booted' } }, 'at-3');
+    return [prepared, booted, again];
+  }, BACKGROUND_CONTEXT);
+  assert.deepEqual(applied, ['applied', 'applied', 'stale']);
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.dispatch.updatedAt], ['reserved', 'booted', 'at-2']);
+  assert.deepEqual(
+    work.history.filter(item => item.event === 'execution-prepared' || item.event === 'execution-booted'),
+    [],
+    'the application writes the record alone, never the history',
+  );
 });

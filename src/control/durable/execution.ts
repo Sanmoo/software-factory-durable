@@ -621,26 +621,6 @@ export async function advance(
   return advanced === 'stale' ? { kind: 'stale' as const } : advanced;
 }
 
-export const recordPhase = (
-  session: Session,
-  work_id: string,
-  executionId: string,
-  from: ExecutionView['dispatch']['phase'],
-  to: ExecutionView['dispatch']['phase'],
-  event: 'execution-prepared' | 'execution-booted',
-  patch: (execution: ExecutionView) => void,
-  /** Ticket 50: Work facts settled by the same phase commit (an applied operator remedy). */
-  patchWork?: (work: WorkRecord) => void,
-) =>
-  advance(session, work_id, executionId, { state: 'reserved', phases: [from] }, (execution, work) => {
-    patch(execution);
-    patchWork?.(work);
-    execution.dispatch.phase = to;
-    // Ticket 50: an operational boot ends a run of capacity refusals (the next one starts again at the first wait).
-    if (to === 'booted' && work.bootDeferral) work.bootDeferral = null;
-    history(work, event, executionId);
-  });
-
 /**
  * Revalidation commit immediately before activation: still current, Slot held, no impediment and an evaluation of THIS activation attempt
  * that is satisfied. Records the token-free grant metadata with the activation intent.
