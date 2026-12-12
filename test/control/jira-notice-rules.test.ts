@@ -4,9 +4,12 @@ import {
   claimComment,
   deliveryReportBody,
   deliveryReportComment,
+  headedBody,
+  headedComment,
   impedimentComment,
   impedimentNotice,
   incorporationReportComment,
+  ledBy,
   workNoticeComment,
 } from '../../src/control/rules/jira-notices.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
@@ -162,4 +165,33 @@ test('the entry label back on a Card whose ended cycle keeps it from another is 
   const again = refused(['PREDECESSOR_CESSATION_UNCONFIRMED', 'PREDECESSOR_PULL_REQUEST_OPEN']);
   assert.equal(impedimentNotice({ evaluation: again, cardReread: true, notified: both.reasonKey }).kind, 'already-notified');
   assert.equal(impedimentNotice({ evaluation: refused(['PREDECESSOR_PULL_REQUEST_OPEN']), cardReread: true, notified: both.reasonKey }).kind, 'notify');
+});
+
+test('a comment the adapter heads itself is the reserved header of its kind, then each line of its text', () => {
+  assert.deepEqual(headedComment('Aviso', { ref: 'N-9', body: 'What happened.\n\nWhat to do.' }), {
+    header: '[Software Factory · Aviso N-9]',
+    lines: ['[Software Factory · Aviso N-9]', 'What happened.', '', 'What to do.'],
+  });
+  assert.deepEqual(headedComment('Orientação', { ref: 'R-1', body: 'Only the first line.' }), {
+    header: '[Software Factory · Orientação R-1]',
+    lines: ['[Software Factory · Orientação R-1]', 'Only the first line.'],
+  });
+});
+
+test('the body of a headed comment is every line after its header, joined again by newlines, empty when it has no text', () => {
+  assert.equal(headedBody({ header: 'h', lines: ['h', 'What happened.', '', 'What to do.'] }), 'What happened.\n\nWhat to do.');
+  assert.equal(headedBody({ header: 'h', lines: ['h'] }), '');
+});
+
+test('a comment is led by a header alone or by the header and the rest of its line, on its first line, never by a header elsewhere', () => {
+  const header = '[Software Factory · Aviso N-9]';
+  assert.equal(ledBy(header, header), true, 'the header alone');
+  assert.equal(ledBy(`${header} rest of the line`, header), true, 'the header and the rest of the line');
+  assert.equal(ledBy(`  ${header}  `, header), true, 'the first line is read trimmed');
+  assert.equal(ledBy(`${header}\nplain text`, header), true, 'only the first line is read');
+  assert.equal(ledBy('A developer answered the question.', header), false, 'other text');
+  assert.equal(ledBy('', header), false, 'no text');
+  assert.equal(ledBy(`${header}suffix`, header), false, 'another header glued to it');
+  assert.equal(ledBy(`Text before ${header}`, header), false, 'a header further in the line');
+  assert.equal(ledBy(`[Software Factory · Impedimento N-9]`, header), false, 'another kind of the same reference');
 });

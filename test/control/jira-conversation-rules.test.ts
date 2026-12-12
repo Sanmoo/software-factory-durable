@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cardStep,
   jiraCancelComment,
   jiraCommentDecision,
   jiraGuidanceComment,
@@ -326,4 +327,21 @@ test('the cancellation reply says what was recorded, that it was already cancell
   assert.deepEqual(lines('already-satisfied', 'ALREADY_CANCELLED'), [...opening, 'The Work of this Card was already cancelled; nothing changed.']);
   assert.deepEqual(lines('not-applied', 'WORK_DELIVERED'), [...opening, 'The Work of this Card could not be cancelled (WORK_DELIVERED); nothing changed.']);
   assert.deepEqual(lines('not-applied', null), [...opening, 'The Work of this Card could not be cancelled (NOT_APPLIED); nothing changed.']);
+});
+
+test("a step on the Card answers there: the Ticket is named the Jira Card, and the Question's long command reads in its short form", () => {
+  const questionId = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+  const nextStep =
+    `Answer with a comment \`/factory answer ${questionId} <text>\` by a developer of the repository on the Ticket, or locally with ` +
+    `\`factory answer ${questionId} <text>\`. The Work then returns to its queue position; nothing starts directly.`;
+  assert.equal(
+    cardStep(nextStep, questionId, 'Q-17'),
+    'Answer with a comment `/factory q17: <text>` on the Jira Card (any account allowed to comment), or locally with ' +
+      `\`factory answer ${questionId} <text>\`. The Work then returns to its queue position; nothing starts directly.`,
+  );
+  assert.equal(
+    cardStep('Ask and read the answer on the Ticket, later.', questionId, 'Q-17'),
+    'Ask and read the answer on the Jira Card, later.',
+    'a step that names the Ticket in prose is moved to the Card too',
+  );
 });
