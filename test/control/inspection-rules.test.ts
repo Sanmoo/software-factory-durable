@@ -1476,7 +1476,7 @@ test('the Records copy of a session is the preserved one of that Execution and r
       sessionCopy(owner([]), builder, { ref: 'r', sha256: 'sha-1' }),
       sessionCopy(owner([]), builder, { ref: 'r', sha256: 'sha-9' }),
       sessionCopy(owner([]), builder, null),
-      sessionCopy(owner([]), builder, { invocation: {} }),
+      sessionCopy(owner([]), builder, { invocation: { executionId: 'e-other', invocationId: 'i-other' } }),
       sessionCopy(owner([]), standards, file),
       sessionCopy(owner([]), standards, { file: '/root/e/profile/xsessions/r.jsonl' }),
       sessionCopy(owner([]), standards, { file: '/root/e/profile/sessions/s.jsonl' }),

@@ -37,6 +37,8 @@ import {
   captureRemoval,
   usageActivity,
   usageSubjects,
+  type SessionLocator,
+  type UsageSubject,
 } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
 import { costSpent, counterView, defaultLimits, type CostSpent } from '../rules/budget.js';
@@ -265,7 +267,7 @@ export async function workActivities(work: WorkRecord, ports: AdapterExecutionPo
 /** What the Workers facet measured of one activity's session, and whether the Work's own cleanup removed it meanwhile. */
 async function observedActivity(
   work: WorkRecord,
-  subject: Parameters<typeof usageActivity>[0],
+  subject: UsageSubject,
   execution: ExecutionView | undefined,
   ports: AdapterExecutionPorts | undefined,
 ): Promise<{ observation: UsageObservation | null; removal: 'expired' | 'removed' | null }> {
@@ -289,8 +291,8 @@ async function observedActivity(
 /** The session as the Workers facet measures it: where it should be, or in its Records copy once the environment is gone. */
 async function observedSession(
   work: WorkRecord,
-  subject: Parameters<typeof usageActivity>[0],
-  locator: { ref: string; sha256: string } | { file: string } | { invocation: { executionId: string; invocationId: string } },
+  subject: UsageSubject,
+  locator: SessionLocator,
   observe: (session: Parameters<NonNullable<ExecutionPorts['workers']['observeUsage']>>[0]['session']) => Promise<UsageObservation>,
 ): Promise<UsageObservation> {
   const observation = await observe(locator);
