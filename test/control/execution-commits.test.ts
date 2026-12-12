@@ -681,12 +681,26 @@ test('the release before the start frees an unstarted reservation only, in its p
   assert.equal(work.history.filter(item => item.event === 'execution-released').length, 1);
 });
 
+test('the block before the start releases the same reservation, with its impediment and the phase the record carries', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  assert.equal(await blockBeforeStart(session, work_id, execution.executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', 'The context is insufficient.'), 'blocked');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.held!.phase], ['released', 'prepared', 'prepared']);
+  assert.deepEqual([work.execution!.held!.code, work.execution!.held!.nextStep], ['RECOVERY_CONTEXT_INSUFFICIENT', 'The context is insufficient.']);
+  assert.ok(work.impediments.some(item => item.code === 'RECOVERY_CONTEXT_INSUFFICIENT'));
+  assert.deepEqual([work.execution!.slot.held, work.queue.pending], [false, true]);
+});
+
 test('a started Execution is never released before a start it already had', async t => {
   const { session, admit } = await store(t);
   const work_id = await admit(1);
   const execution = await startedExecution(session, work_id);
   const before = JSON.stringify(await readWork(session, work_id));
   assert.equal(await releaseBeforeStart(session, work_id, execution.executionId, ['GLOBAL_PAUSE']), 'stale');
+  assert.equal(await blockBeforeStart(session, work_id, execution.executionId, 'RECOVERY_CONTEXT_INSUFFICIENT', 'The context is insufficient.'), 'stale');
   assert.equal(JSON.stringify(await readWork(session, work_id)), before);
 });
 
