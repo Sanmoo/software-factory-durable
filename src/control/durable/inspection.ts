@@ -2,7 +2,6 @@
 // Records/Workers observation ports. Nothing here writes: no commit, no Records capture, no external read.
 import type { BootUsageReport } from '../../contracts/index.js';
 import type {
-  CounterView,
   EnvironmentBuildsView,
   EvidenceState,
   ExecutionPorts,
@@ -41,7 +40,7 @@ import {
   type UsageSubject,
 } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
-import { costSpent, counterView, defaultLimits, type CostSpent } from '../rules/budget.js';
+import { budgetCounters, costCeilingView, costSpent, type CostSpent } from '../rules/budget.js';
 import type { WorkRecord } from './work-record.js';
 import { unrecordedUsage } from './adapters.js';
 import { ticketLabel } from '../rules/admission.js';
@@ -315,7 +314,6 @@ export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts |
     spec: aggregateUsage(activities.filter(item => item.role === 'spec')),
   };
   const { measuredMs, lowerBoundMs, unknown } = executionDurations(executions);
-  const counter = (key: 'corrections' | 'recoveries'): CounterView | null => (work.budget ? counterView(work.budget[key]) : null);
   // The sandbox's own report for each environment of the Work, covering the boots of every Execution. A report
   // that cannot be obtained is `null` (unavailable), never an empty list. One consumption per adapter that reports it.
   const boots: NonNullable<WorkUsageView['boots']> = [];
@@ -337,12 +335,9 @@ export async function workUsage(work: WorkRecord, ports: AdapterExecutionPorts |
     byRole,
     total: aggregateUsage(activities),
     budget: {
-      corrections: counter('corrections'),
-      recoveries: counter('recoveries'),
-      continuations: work.budget
-        ? counterView(work.budget.continuations ?? { limit: defaultLimits.continuations, granted: 0, consumed: 0, reserved: null })
-        : null,
-      grants: work.budget?.grants.length ?? 0,
+      ...budgetCounters(work.budget),
+      // The spend is summed from the very activities below, so the counter and the table never disagree.
+      cost: work.budget?.cost ? costCeilingView(work.budget.cost, costSpent(activities)) : null,
     },
     time: {
       executions: executions.length,

@@ -34,6 +34,15 @@ const aggregate = (measurement: 'complete' | 'partial' | 'unavailable', total: n
   cost: total === null ? null : cost(total / 1000),
 });
 const counter = { limit: 3, granted: 1, effectiveLimit: 4, consumed: 2, reserved: 0 as const, reservedBy: null, available: 2, exhausted: false };
+const ceiling = {
+  limitUsd: 10,
+  grantedUsd: 4,
+  ceilingUsd: 14,
+  spentUsd: 12.5,
+  availableUsd: 1.5,
+  measurement: 'partial' as const,
+  ceilingWithoutMeasurement: true,
+};
 
 function usageView(scope: 'installation' | 'work'): UsageView {
   return {
@@ -47,7 +56,7 @@ function usageView(scope: 'installation' | 'work'): UsageView {
         activities: [activity('exec-a', 'complete', 1234), activity('exec-b', 'partial', 5678), activity('exec-c', 'unavailable', null)],
         byRole: { builder: aggregate('partial', 6912), standards: aggregate('unavailable', null), spec: aggregate('complete', 400) },
         total: aggregate('partial', 7312),
-        budget: { corrections: counter, recoveries: counter, continuations: null, grants: 1 },
+        budget: { corrections: counter, recoveries: counter, continuations: null, cost: ceiling, grants: 1 },
         time: { executions: 3, measuredMs: 125000, lowerBoundMs: 4000, unknown: 1, measurement: 'partial' },
         boots: [
           {
@@ -148,6 +157,29 @@ test('complete, partial and unavailable usage are told apart, and unavailable is
 test('the cost is labelled as the SDK estimate, not an invoice', async () => {
   const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
   assert.ok(text.includes('estimativa do SDK, não fatura'));
+});
+
+test('the budget block shows the cost ceiling with what it covers and the mark of the ceiling without measurement', async () => {
+  const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
+  const budget = text.slice(text.indexOf('Teto de custo'), text.indexOf('Concessões'));
+  for (const shown of ['US$ 12.50 de US$ 14.00 consumido', 'concedido US$ 4.00', 'disponível US$ 1.50', 'limite US$ 10.00', 'parcial', 'teto sem medição'])
+    assert.ok(budget.includes(shown), shown);
+});
+
+test('a Work whose Budget has no ceiling says it has none', async () => {
+  const withoutCeiling = usageView('work');
+  withoutCeiling.works[0]!.budget.cost = null;
+  const { text } = await render(workUsage, '/works/work-1/usage', withoutCeiling);
+  const budget = text.slice(text.indexOf('Teto de custo'), text.indexOf('Concessões'));
+  assert.ok(budget.includes('sem teto'), budget);
+  assert.ok(!budget.includes('teto sem medição'), 'a Work with no ceiling has nothing to protect');
+});
+
+test('a complete measurement draws no mark of an unmeasured ceiling', async () => {
+  const complete = usageView('work');
+  complete.works[0]!.budget.cost = { ...ceiling, measurement: 'complete', ceilingWithoutMeasurement: false };
+  const { text } = await render(workUsage, '/works/work-1/usage', complete);
+  assert.ok(!text.includes('teto sem medição'));
 });
 
 test('the sandbox compute shows the sandboxes, a readable boot time and a table per boot, with no monetary value', async () => {

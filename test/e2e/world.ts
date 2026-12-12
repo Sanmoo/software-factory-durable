@@ -159,8 +159,11 @@ export class FactoryWorld {
   private combined = false;
   /** What the scenario's repository changes from the default world's: its correction limit, its cost ceiling, its Execution timeout. */
   private readonly repository: RepositoryChange = {};
-  /** The cost every narrated activity reports, in dollars of the SDK's catalog estimate: a scenario that watches the ceiling raises it. */
-  private costPerActivity = 0.01;
+  /**
+   * The cost every narrated activity reports, in dollars of the SDK's catalog estimate: a scenario that watches the ceiling raises it, and
+   * a scenario about a ceiling that does not protect the Work makes the sessions carry no cost estimate at all.
+   */
+  private costPerActivity: number | null = 0.01;
   /**
    * The local monotonic clock of the Executions (their timeout, the clock of each boot, a Reviewer's retry): it runs when a step says time
    * passes, and each polling cycle ends the waits due within it. It holds many waits at once, unlike the polling clock.
@@ -240,8 +243,8 @@ export class FactoryWorld {
   }
 
   /** What each narrated activity costs, before the factory starts: the prices the providers report are the world's, not a step's. */
-  costsEveryActivity(usd: number) {
-    if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
+  costsEveryActivity(usd: number | null) {
+    if (this.started) throw new Error('o custo muda antes de a fábrica começar');
     this.costPerActivity = usd;
   }
 
@@ -863,6 +866,16 @@ export class FactoryWorld {
     const question = await this.publishedQuestion();
     const result = await cli('answer', question.questionId, text);
     if (result.code !== 0) throw new Error(`factory answer saiu com ${result.code}: ${result.stderr}`);
+  }
+
+  /** `factory grant`: the operator adds capacity to ONE counter of the Work, or whole dollars to its cost ceiling. */
+  async operatorGrants(counter: 'corrections' | 'recoveries' | 'continuations' | 'cost', amount: number) {
+    const { cli } = await this.factory();
+    const [work] = await this.works();
+    if (!work) throw new Error('a CLI não lista Trabalho');
+    const result = await cli('grant', work.work_id, `--${counter}`, String(amount));
+    if (result.code !== 0) throw new Error(`factory grant saiu com ${result.code}: ${result.stdout}${result.stderr}`);
+    if ((result.json as { outcome?: string }).outcome !== 'accepted') throw new Error(`factory grant não aplicou: ${result.stdout}`);
   }
 
   /** `factory cancel`: the operator cancels the Work. */

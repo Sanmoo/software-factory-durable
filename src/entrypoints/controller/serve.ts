@@ -21,7 +21,7 @@ const command = z.union([
     request_id: requestId,
     operation: z.literal('grant'),
     work_id: z.uuid(),
-    counter: z.enum(['corrections', 'recoveries', 'continuations']),
+    counter: z.enum(['corrections', 'recoveries', 'continuations', 'cost']),
     amount: z.number().int().min(1).max(100),
     origin: z.literal('local-cli'),
   }),

@@ -109,11 +109,13 @@ const identified: { args: string[]; conflicting: string[]; receipt: Record<strin
     [
       ['recoveries', 2],
       ['continuations', 3],
+      ['cost', 4],
     ] as const
   ).map(([counter, amount]) => ({
     args: ['grant', absent, `--${counter}`, String(amount)],
-    conflicting: ['grant', absent, '--corrections', String(amount)],
-    receipt: { operation: 'grant', ...noWork, counter, amount, budget: null },
+    // The same request identity with another counter is a conflict, never a second grant of the same one.
+    conflicting: ['grant', absent, counter === 'cost' ? '--corrections' : '--cost', String(amount)],
+    receipt: { operation: 'grant', ...noWork, counter, amount, budget: null, cost: null },
   })),
   {
     args: ['cleanup', absent, '--select', 'logs,sessions'],
@@ -232,10 +234,14 @@ test(
     );
     for (const listedWork of (await cli('list')).json.works) {
       const shown = (await cli('show', listedWork.work_id, '--limit', '200')).json;
-      const { phase, heldExecution, ...rest } = listedWork;
+      const { phase, heldExecution, limits, ...rest } = listedWork;
+      const { cost, ...shownLimits } = shown.work.limits;
       assert.deepEqual(phase, shown.chain.phase, 'list gives each Work the phase show computes');
       assert.equal(heldExecution, null, 'no Execution of this Work is held');
-      assert.deepEqual(rest, shown.work, 'list only adds the phase and the held Execution to the fields it already had');
+      assert.deepEqual({ ...rest, limits }, { ...shown.work, limits: shownLimits }, 'list adds the phase and the held Execution to the fields it already had');
+      // The cost ceiling needs the spend measured from the Work's sessions: only the views that measure it present it.
+      assert.equal(listedWork.limits.cost, undefined, 'the list measures no spend');
+      assert.equal(cost.ceilingUsd, 10, 'show presents the cost counter of the Work');
     }
     const missing = await cli('history', '00000000-0000-4000-8000-000000000000');
     assert.deepEqual([missing.code, missing.json.kind], [2, 'work-not-found']);

@@ -21,13 +21,13 @@ import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js
 
 /**
  * The session a narrated activity leaves on the Host, as its worker does: a Pi session in the private directory of its invocation in the
- * boot's runtime tree, with ONE request whose usage carries the cost the provider estimates for the activity. The usage the factory reads
- * from it is what the budget of the Work sums, so every activity of a scenario has a cost.
+ * boot's runtime tree, with ONE request whose usage carries the cost the provider estimates for the activity — or no cost at all, for the
+ * scenario that watches a ceiling which does not protect the Work. The usage the factory reads from it is what the budget sums.
  */
 async function leavePricedSession(
   root: string,
   context: { bootRef: string; invocationId: string },
-  costUsd: number,
+  costUsd: number | null,
   /** What a continuation must match: a narrated session never matches the planned one, so no scenario continues it. */
   profile: { sdkProfile: string; providerId: string; modelId: string; skillPack: string | null; tools: string[] },
 ) {
@@ -46,7 +46,7 @@ async function leavePricedSession(
         provider: profile.providerId,
         model: profile.modelId,
         stopReason: 'stop',
-        usage: { input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150, cost: { total: costUsd } },
+        usage: { input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150, ...(costUsd === null ? {} : { cost: { total: costUsd } }) },
       },
     }),
     '',
@@ -151,8 +151,8 @@ export function narratedAgents(input: {
   guests: ReturnType<typeof lambdaGuestFake>;
   /** Changes the GitHub world as a push that replaces a branch does. */
   updateRefs: (change: (refs: Record<string, string>) => void) => Promise<void>;
-  /** The cost every narrated activity reports, in dollars of the SDK's catalog estimate; the scenario may raise it before the factory starts. */
-  costPerActivity: () => number;
+  /** The cost every narrated activity reports, in dollars of the SDK's catalog estimate (null: no cost estimate at all). */
+  costPerActivity: () => number | null;
 }) {
   const held: HeldCall[] = [];
   /** The priced session each invocation leaves on the Host, by invocation: what its Reviewer's opinion names and its Builder returns. */

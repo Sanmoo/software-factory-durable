@@ -189,7 +189,8 @@ test('the usage of a Work shows every boot the sandbox reports and their accumul
   // The existing consumption stays where it was.
   assert.equal(usage.time.executions, 1);
   assert.ok(usage.budget.recoveries);
-  assert.doesNotMatch(JSON.stringify(view), /dollar|usd|\$/i);
+  // Boot seconds are not a monetary value: the sandbox's own unit never turns into a price or a ceiling.
+  assert.doesNotMatch(JSON.stringify(usage.boots), /dollar|usd|\$/i);
 });
 
 test('a boot with unknown seconds makes the Work total a lower bound: unknown is counted, never summed as zero', async t => {

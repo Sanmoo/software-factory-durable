@@ -85,12 +85,31 @@ function tokensOf(work: WorkUsage): Html {
     </table>`;
 }
 
+/** Whole cents, as the operator who pays them reads them. */
+const dollars = (value: number) => `US$ ${(Math.round(value * 100) / 100).toFixed(2)}`;
+
+/** The cost ceiling of a Work, with what it covers and the mark of the ceiling that does not protect it. */
+function costCeiling(item: WorkUsage['budget']['cost']): Html {
+  if (!item) return html`sem teto`;
+  const shown: Html[] = [
+    html`${dollars(item.spentUsd)} de ${dollars(item.ceilingUsd)} consumido`,
+    html`concedido ${dollars(item.grantedUsd)}`,
+    html`disponível ${dollars(item.availableUsd)}`,
+    html`limite ${dollars(item.limitUsd)}`,
+    html`${measurements[item.measurement] ?? item.measurement}`,
+  ];
+  if (item.ceilingWithoutMeasurement) shown.push(html`<b>teto sem medição</b>`);
+  return html`${shown.map((part, at) => (at ? html` · ${part}` : part))}`;
+}
+
 function budgetOf({ budget, time }: WorkUsage): Html {
   const counter = (name: string, item: WorkUsage['budget']['corrections'] | undefined) =>
     html`<dt>${name}</dt>
       <dd>${item ? html`${item.consumed} de ${item.effectiveLimit}` : 'sem orçamento'}</dd>`;
   return html`<dl class="kv">
     ${counter('Correções', budget.corrections)}${counter('Recuperações', budget.recoveries)}${counter('Continuações', budget.continuations)}
+    <dt>Teto de custo</dt>
+    <dd>${costCeiling(budget.cost)}</dd>
     <dt>Concessões</dt>
     <dd>${budget.grants}</dd>
     <dt>Execuções</dt>
@@ -214,6 +233,8 @@ const placed = new Set([
     'time',
     'boots',
     'budget.grants',
+    // The cost ceiling is drawn whole by the budget block above (its spend, its ceiling, its grant and its mark).
+    'budget.cost',
     ...['executionId', 'role', 'round', 'attempt', 'measurement', 'tokens', 'cost'].map(key => `activities.*.${key}`),
   ].map(key => `works.*.${key}`),
   ...counters,

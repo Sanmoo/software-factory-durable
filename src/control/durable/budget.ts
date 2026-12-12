@@ -8,11 +8,13 @@ import type {
   ClosedCorrection,
   ControlReceipt,
   ConfiguredRepository,
+  GrantCounter,
   RepairReason,
 } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import {
   availableOf,
+  costCeilingView,
   costLimitCode,
   counterOf,
   counterView,
@@ -22,6 +24,7 @@ import {
   initialBudget,
   initialCost,
   type BudgetCounterName,
+  type CostSpent,
 } from '../rules/budget.js';
 import { allOf, guardedChange, openCurrentWork, ticketIndexIn, loadWork, type TicketIndex, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
@@ -33,8 +36,11 @@ import { withdrawFactoryQuestion } from './questions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
 import { freeCorrection } from '../rules/repair.js';
 
+type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 type Limits = Pick<ConfiguredRepository, 'correctionLimit' | 'recoveryLimit' | 'costLimitUsd'>;
-type GrantInput = { request_id: string; operation: 'grant'; work_id: string; counter: BudgetCounterName; amount: number; origin: 'local-cli' };
+type GrantInput = { request_id: string; operation: 'grant'; work_id: string; counter: GrantCounter; amount: number; origin: 'local-cli' };
+/** The spend of a Work, measured by the caller from the activities it observed: what the cost grant is granted against. */
+type Measure = (work: WorkRecord) => Promise<CostSpent>;
 /** The budget AS STORED in the document: assign first, then read it back (`??=` returns the detached value, whose later mutations are lost). */
 export function ensureBudget(work: WorkRecord, limits: Limits | undefined, at: string) {
   if (!work.budget) work.budget = initialBudget(limits ?? {}, work.repository.repository, at);
@@ -51,6 +57,7 @@ export async function grantBudget(
   session: Session,
   input: GrantInput,
   limits: (repository: string) => Limits | undefined,
+  measure: Measure,
 ): Promise<Extract<ControlReceipt, { operation: 'grant' }> | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
   return session.commit(async tx => {
     const request = await requestIn(tx, input.request_id);
@@ -74,23 +81,42 @@ export async function grantBudget(
     };
     let receipt: Extract<ControlReceipt, { operation: 'grant' }>;
     if (decision.kind === 'refuse' || !work)
-      receipt = { ...base, outcome: 'not-applied', reason: decision.kind === 'refuse' ? decision.code : 'WORK_NOT_FOUND', budget: null };
+      receipt = { ...base, outcome: 'not-applied', reason: decision.kind === 'refuse' ? decision.code : 'WORK_NOT_FOUND', budget: null, cost: null };
     else {
       const now = new Date().toISOString();
-      const counter = applyGrant(
-        work,
-        limits(work.repository.repository),
-        { request_id: input.request_id, origin: 'local-cli', counter: input.counter, amount: input.amount },
-        now,
-      );
-      // The block left through `factory grant`: the budget Question still waiting for it is withdrawn.
-      if (availableOf(counter) > 0) await withdrawFactoryQuestion(tx, work, { budget: input.counter }, 'local-cli', now);
-      receipt = { ...base, outcome: 'accepted', reason: null, budget: counterView(counter) };
+      const granted = await grantIn(tx, work, input, limits(work.repository.repository), measure, now);
+      receipt = { ...base, outcome: 'accepted', reason: null, ...granted };
     }
     request.input = input;
     request.receipt = receipt;
     return JSON.parse(JSON.stringify(receipt)) as typeof receipt;
   }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The grant itself, in the request's commit: the counter (its before/after history) or the cost ceiling (measured against the Work's
+ * spend right now), and the withdrawal of the budget Question the new capacity makes moot. Nothing is launched: a pending correction or
+ * recovery proceeds through the normal queue and revalidation.
+ */
+async function grantIn(
+  tx: Tx,
+  work: WorkRecord,
+  input: GrantInput,
+  limits: Limits | undefined,
+  measure: Measure,
+  now: string,
+): Promise<Pick<Extract<ControlReceipt, { operation: 'grant' }>, 'budget' | 'cost'>> {
+  if (input.counter === 'cost') {
+    const spent = await measure(work);
+    const cost = applyCostGrant(work, limits, { request_id: input.request_id, origin: 'local-cli', amountUsd: input.amount, spentUsd: spent.usd }, now);
+    // A granted ceiling always leaves the cost Impediment: the Question waiting for that decision is withdrawn with it.
+    await withdrawFactoryQuestion(tx, work, { cost: true }, 'local-cli', now);
+    return { budget: null, cost: costCeilingView(cost, spent) };
+  }
+  const counter = applyGrant(work, limits, { request_id: input.request_id, origin: 'local-cli', counter: input.counter, amount: input.amount }, now);
+  // The block left through `factory grant`: the budget Question still waiting for it is withdrawn.
+  if (availableOf(counter) > 0) await withdrawFactoryQuestion(tx, work, { budget: input.counter }, 'local-cli', now);
+  return { budget: counterView(counter), cost: null };
 }
 
 /**
@@ -124,7 +150,8 @@ export function applyCostGrant(
   at: string,
 ): BudgetCost {
   const budget = ensureBudget(work, limits, at);
-  const cost = (budget.cost ??= initialCost());
+  // A Budget recorded before the ceiling existed gets one with the limit its admission would have fixed, never a silent release default.
+  const cost = (budget.cost ??= initialCost(limits?.costLimitUsd));
   cost.grantedUsd += grant.amountUsd;
   cost.grants.push({ at, ...grant });
   work.impediments = work.impediments.filter(item => item.code !== costLimitCode);

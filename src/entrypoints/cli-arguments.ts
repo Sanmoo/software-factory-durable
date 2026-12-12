@@ -98,7 +98,7 @@ export type ParsedCommand = {
   json: boolean;
   /** The answer text or the `--reason`. */
   text: string | undefined;
-  grant: { counter: 'corrections' | 'recoveries' | 'continuations'; amount: number } | undefined;
+  grant: { counter: 'corrections' | 'recoveries' | 'continuations' | 'cost'; amount: number } | undefined;
   cycle: { repository: string; number: number; keep: boolean } | undefined;
   cleanup: { select?: string[]; yes?: boolean; plan?: string } | undefined;
   inspection: Inspection;
@@ -136,8 +136,9 @@ const workOperand = (args: string[]): Operands | null => (isUuid(args[1]) ? name
 // `repair <work> --reason <text>` has the same shape (the controller decides concreteness and the phase answer).
 const validText = (text: string | undefined): text is string => !!text && text === text.trim() && text.length <= 2000 && !text.startsWith('--');
 const textOperands = (args: string[], text: string | undefined, start: number) => (isUuid(args[1]) && validText(text) ? named(args, start, { text }) : null);
-// `grant <work> --corrections <n>`, `--recoveries <n>` or `--continuations <n>`: exactly one counter, a plain positive integer up to 100.
-const counters = { '--corrections': 'corrections', '--recoveries': 'recoveries', '--continuations': 'continuations' } as const;
+// `grant <work> --corrections <n>`, `--recoveries <n>`, `--continuations <n>` or `--cost <usd>`: exactly one of them, a plain positive
+// integer up to 100 (`--cost` in whole dollars of the Work's cost ceiling).
+const counters = { '--corrections': 'corrections', '--recoveries': 'recoveries', '--continuations': 'continuations', '--cost': 'cost' } as const;
 function grantOperands(args: string[]): Operands | null {
   const flag = args[2],
     amount = args[3];
