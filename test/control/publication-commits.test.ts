@@ -138,16 +138,7 @@ test('AC1/AC5: only the requested publication is admitted, with exactly its comm
   const first = await run('d1');
   assert.ok('activation' in first && first.activation.kind === 'recorded', 'implementation activation with the start grant');
   const basis = (first as { id: string }).id;
-  assert.equal(
-    (
-      await recordPhaseEvent(session, work_id, basis, {
-        phase: 'activate',
-        event: { kind: 'activated' },
-        start: { receipt: { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` }, origin: null },
-      })
-    ).kind,
-    'recorded',
-  );
+  assert.equal((await startOfExecution(session, work_id, basis, { id: 'r1', invocationId: `builder-${basis}` })).kind, 'recorded');
   await recordEnd(session, work_id, basis, 'completed', null);
   await releaseAfterCessation(session, work_id, basis, 'confirmed');
   const publication = {
@@ -307,16 +298,7 @@ test('#124: a live-basis block whose read never saw the own branch is read again
   const { session, work_id, branch, run } = await ready(t);
   const first = await run('d1');
   const basis = (first as { id: string }).id;
-  assert.equal(
-    (
-      await recordPhaseEvent(session, work_id, basis, {
-        phase: 'activate',
-        event: { kind: 'activated' },
-        start: { receipt: { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` }, origin: null },
-      })
-    ).kind,
-    'recorded',
-  );
+  assert.equal((await startOfExecution(session, work_id, basis, { id: 'r1', invocationId: `builder-${basis}` })).kind, 'recorded');
   await recordEnd(session, work_id, basis, 'failure', 'PRESERVATION_GATE_REFUSED');
   await releaseAfterCessation(session, work_id, basis, 'confirmed');
   const reasons = ['VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP', 'GITHUB_RATE_LIMITED'];

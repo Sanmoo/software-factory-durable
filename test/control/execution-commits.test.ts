@@ -486,6 +486,18 @@ test('the writer refuses the activation with the reasons of today, and a refused
   assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a refused activation writes nothing, history included');
 });
 
+test('the writer never refuses an activation whose record another process changed: stale, with nothing written', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  // The record another process moved already, and facts that would refuse the activation if it were asked at all.
+  await holdExecution(session, work_id, execution.executionId, 'HELD_ELSEWHERE', 'Held outside this writer.');
+  await recordDependencies(session, work_id, evaluation('a2'));
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.deepEqual(await confirmedActivation(session, work_id, execution.executionId, { purpose: 'builder-publish' }), { kind: 'stale' });
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a stale write changes nothing, history included');
+});
+
 test('the writer starts the Execution: the receipt, the reservation and the clock of the start in the same commit, once', async t => {
   const { session, admit } = await store(t);
   const work_id = await admit(1);

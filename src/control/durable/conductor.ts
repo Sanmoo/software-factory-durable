@@ -194,7 +194,7 @@ type ExecutionState = {
    * The phase the machine was in when it delivered the event being handled: the record of a transition the action completes (the start its
    * receipt confirms) is written from it.
    */
-  delivered: ExecutionPhase;
+  from: ExecutionPhase;
   environment: EnvironmentRef | undefined;
   boot: BootRef | undefined;
   lifecycle: ReturnType<typeof credentialLifecycle> | undefined;
@@ -784,7 +784,7 @@ async function confirmStartReceipt(state: ExecutionState, ports: PhasePorts): Pr
   let consumed: Awaited<ReturnType<typeof recordPhaseEvent>> | undefined;
   try {
     consumed = await recordPhaseEvent(session, work.work_id, execution.executionId, {
-      phase: state.delivered,
+      phase: state.from,
       event: { kind: 'activated' },
       start: { receipt: { ...start.receipt, ...start.invocation, harness: start.harness, profile: start.profile }, origin: ports.controllerRunId ?? null },
     });
@@ -1553,7 +1553,7 @@ function conductorOf(deps: ConductorDependencies) {
     const earlier = earlierExecutions(work, executionId);
     const state: ExecutionState = {
       phase: 'prepare',
-      delivered: 'prepare',
+      from: 'prepare',
       environment: undefined,
       boot: undefined,
       lifecycle: undefined,
@@ -2547,7 +2547,7 @@ function conductorOf(deps: ConductorDependencies) {
     /** One step of the phase machine: the phase change, then the action it names. Null once a terminal action ended the Execution. */
     const step = async (event: PhaseEvent): Promise<PhaseEvent | null> => {
       const next = advance(state.phase, event);
-      state.delivered = state.phase;
+      state.from = state.phase;
       state.phase = next.phase;
       if (endsExecution(next.action)) {
         await phaseEndings[next.action](state, phasePorts, event);

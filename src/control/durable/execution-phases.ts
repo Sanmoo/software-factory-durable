@@ -1,7 +1,15 @@
 import { harnessOf, type BuilderGrantMetadata, type Harness, type StartProfile } from '../../contracts/index.js';
 import { installationPaused } from '../rules/admission.js';
 import { dispatchBlockers, startable } from '../rules/dependencies.js';
-import { advance, durableChangeOf, type DurablePair, type ExecutionPhase, type PhaseStep, type RecordingEvent } from '../rules/execution-phases.js';
+import {
+  advance,
+  durableChangeOf,
+  type DurableChange,
+  type DurablePair,
+  type ExecutionPhase,
+  type PhaseStep,
+  type RecordingEvent,
+} from '../rules/execution-phases.js';
 import type { ExecutionView } from '../types.js';
 import { installationIn } from './documents.js';
 import { consumeReservation, purposeOf } from './execution.js';
@@ -84,13 +92,22 @@ const note = (work: WorkRecord, event: DispatchEvent, executionId: string, at: s
   work.history.push({ at, event, origin: 'controller-dispatch', executionId, ...(detail ? { detail } : {}) });
 
 /**
+ * The pair change `event` applies to the record, or null when the record holds another pair: another process changed it, and nothing of it
+ * is written.
+ */
+function pairChangeOf(execution: ExecutionView, transition: Pick<PhaseEventWrite, 'phase' | 'event'>): DurableChange | null {
+  const change = durableChangeOf(transition.phase, transition.event);
+  const pair = pairOf(execution);
+  return pair.state === change.from.state && pair.phase === change.from.phase ? change : null;
+}
+
+/**
  * The transition applied to the record inside a commit the caller already holds: the pair the table expects must be the record's own, which
  * then takes the destination pair at `at`. `stale` writes nothing: another process changed the record.
  */
 export function applyPhaseTransition(execution: ExecutionView, transition: Pick<PhaseEventWrite, 'phase' | 'event'>, at: string): 'applied' | 'stale' {
-  const change = durableChangeOf(transition.phase, transition.event);
-  const pair = pairOf(execution);
-  if (pair.state !== change.from.state || pair.phase !== change.from.phase) return 'stale';
+  const change = pairChangeOf(execution, transition);
+  if (!change) return 'stale';
   execution.state = change.to.state;
   execution.dispatch.phase = change.to.phase;
   execution.dispatch.updatedAt = at;
@@ -157,10 +174,12 @@ function confirmActivation(
   paused: boolean,
 ): PhaseEventRecord {
   const { attemptId, credential, promptSha256, session, bootNotice } = write.activation;
+  // A record another process changed is never refused for reasons: nothing of it is written.
+  if (!pairChangeOf(execution, write)) return { kind: 'stale' };
   const reasons = activationRefusals(execution, work, attemptId, credential, paused);
   // A refused activation writes nothing: its grant is withdrawn and the Execution released before any launch.
   if (reasons.length) return { kind: 'refused', reasons };
-  if (applyPhaseTransition(execution, write, at) === 'stale') return { kind: 'stale' };
+  applyPhaseTransition(execution, write, at);
   execution.admission.activationAttemptId = attemptId;
   execution.admission.activationEvaluationId = work.dependencies!.latest!.evaluationId;
   execution.credential = credential;
@@ -169,7 +188,7 @@ function confirmActivation(
   // The boot this Builder session is activated in is the last one it saw.
   if (execution.dispatch.boot) execution.sessionBoot = execution.dispatch.boot;
   if (bootNotice) execution.bootNotice = bootNotice;
-  note(work, 'activation-requested', execution.executionId, at);
+  note(work, historyEvent[write.event.kind], execution.executionId, at);
   // The attempt is durable BEFORE any launch: a lost receipt or crash can never lead to a blind second publication.
   markPublicationAttempt(work, execution, at);
   return { kind: 'recorded', step };
@@ -188,7 +207,7 @@ function confirmStart(
   if (execution.start) return { kind: 'held', receipt: execution.start.receiptId === receipt.id ? 'already-confirmed' : 'conflict' };
   if (applyPhaseTransition(execution, write, at) === 'stale') return { kind: 'stale' };
   execution.start = { receiptId: receipt.id, confirmedAt: at, harness: harnessOf(receipt.harness), ...(receipt.profile ? { profile: receipt.profile } : {}) };
-  note(work, 'execution-started', execution.executionId, at, receipt.id);
+  note(work, historyEvent[write.event.kind], execution.executionId, at, receipt.id);
   // The single consumption of the reservation, in the commit of the confirmed start.
   consumeReservation(work, execution, at);
   if (execution.timing) Object.assign(execution.timing, { origin, startedAt: at, lastActivity: { at, elapsedMs: 0, event: 'started' } });
@@ -225,6 +244,6 @@ function refuseSession(
   if (applyPhaseTransition(execution, write, at) === 'stale') return { kind: 'stale' };
   execution.request.session = write.refusal.session;
   execution.request.promptSha256 = write.refusal.promptSha256;
-  note(work, 'session-resumption-refused', execution.executionId, at, write.refusal.session.reason);
+  note(work, historyEvent[write.event.kind], execution.executionId, at, write.refusal.session.reason);
   return { kind: 'recorded', step };
 }
