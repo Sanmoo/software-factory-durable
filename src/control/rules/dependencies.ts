@@ -341,7 +341,7 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 
 /**
  * Whether the Dependencies of a published Work must be read again: the listing's summary differs from the one its last evaluation saw, one
- * of them is unreadable, or none was seen. Absent twice is equal: GitHub omits it for a Ticket that never had a Dependency (#869). A summary
+ * of them is unreadable, or none was seen. Absent twice is equal: GitHub omits it for a Ticket that never had a Dependency. A summary
  * only asks for the full read; it never releases or stacks anything on its own.
  */
 export const dependenciesMayHaveChanged = (listed: DependencySummary, seen: DependencySummary | undefined) =>
