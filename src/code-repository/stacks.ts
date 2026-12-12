@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { GitHubScope } from '../contracts/index.js';
-import { InvalidGitHubObservation, type GitHubAccess } from '../platform/github/index.js';
+import { InvalidGitHubObservation, type GitHubAccess, type GitHubWrite } from '../platform/github/index.js';
 
 /** The outcome of putting a Stacked Work's pull request on its Base's native stack; `unknown` means the stack may have changed. */
 export type StackJoin =
@@ -125,6 +125,19 @@ const lockedOn = (stack: number, left: number[], observedAt: string) => ({
   observedAt,
   nextStep: `GitHub kept pull requests ${left.map(number => `#${number}`).join(', ')} on stack ${stack}, as it does with those queued for merge.`,
 });
+/** Where the unstack of a pile's stack leaves its move: null once the stack is dissolved (204), else the failure that ends it. */
+function unstackOutcome(input: StackMoveInput, unstacked: GitHubWrite): Extract<StackMove, { kind: 'known-failure' | 'unknown' }> | null {
+  if (!unstacked.ok) {
+    // shortcut: GitHub's REST API does not show a pull request queued for merge, so a 4xx of the unstack (422: none can leave) is read as one; read the queue once the API shows it.
+    const locked = unstacked.outcome === 'known-failure' && unstacked.code === 'GITHUB_QUERY_FAILED';
+    return { ...failed(unstacked.outcome, unstacked), step: 'unstack', ...(locked ? lockedOn(input.stack, input.pullRequests, unstacked.observedAt) : {}) };
+  }
+  if (unstacked.value === null) return null;
+  const kept = stackSchema.safeParse(unstacked.value);
+  if (!kept.success) return { ...invalidPayload(unstacked.observedAt), step: 'unstack' };
+  const left = kept.data.pull_requests.map(item => item.number);
+  return { ...failed('known-failure', lockedOn(input.stack, left, unstacked.observedAt)), step: 'unstack', left };
+}
 const unavailable = (read: { observedAt: string; code: string; waitSeconds?: number; nextStep: string }): BaseMergeObservation => ({
   ...failed('known-failure', read),
   kind: 'unavailable',
@@ -180,17 +193,8 @@ export function stackOperations(options: { github: GitHubAccess }) {
      * over the top). The first write that does not conclude ends it.
      */
     async moveStack(repo: GitHubScope, input: StackMoveInput): Promise<StackMove> {
-      const unstacked = await options.github.stackWrite(repo, { kind: 'unstack', stack: input.stack });
-      if (!unstacked.ok) {
-        // shortcut: GitHub's REST API does not show a pull request queued for merge, so a 4xx of the unstack (422: none can leave) is read as one; read the queue once the API shows it.
-        const locked = unstacked.outcome === 'known-failure' && unstacked.code === 'GITHUB_QUERY_FAILED';
-        return { ...failed(unstacked.outcome, unstacked), step: 'unstack', ...(locked ? lockedOn(input.stack, input.pullRequests, unstacked.observedAt) : {}) };
-      }
-      if (unstacked.value !== null) {
-        const kept = stackSchema.safeParse(unstacked.value);
-        if (!kept.success) return { ...invalidPayload(unstacked.observedAt), step: 'unstack' };
-        return { ...failed('known-failure', lockedOn(input.stack, kept.data.pull_requests.map(item => item.number), unstacked.observedAt)), step: 'unstack', left: kept.data.pull_requests.map(item => item.number) };
-      }
+      const unstacked = unstackOutcome(input, await options.github.stackWrite(repo, { kind: 'unstack', stack: input.stack }));
+      if (unstacked) return unstacked;
       const retargeted = await options.github.pullBaseWrite(repo, input.pullRequests[0]!, input.base);
       if (!retargeted.ok) return { ...failed(retargeted.outcome, retargeted), step: 'base' };
       const read = await options.github.read(repo, 'repository-read', session => stackOf(session, repo, input.ontoPullRequest));

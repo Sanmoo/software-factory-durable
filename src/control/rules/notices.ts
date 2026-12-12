@@ -6,6 +6,7 @@ import { newCycleRefusalSteps } from './new-cycle.js';
 import { reevaluableReasons, unfetchableCommits } from './publication.js';
 import { ticketWithdrawnRequest } from './cycles.js';
 import { cessationUnconfirmedAct } from './recovery.js';
+import { pileNotMoved } from './stack-stops.js';
 
 // Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
 // for the operator, the identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
@@ -214,6 +215,12 @@ function stackStopped(work: NoticeFacts): Told | null {
           'this Work stopped: no new Execution starts, and the Software Factory does not put it back on a stack by itself.',
       ],
       act: `Put pull request #${stop.pullRequest} right above #${stop.basePullRequest} on a stack on GitHub to continue. ${reread} and resumes the Work. ${cancelling(work, 'Or remove')}`,
+    };
+  if (stop.cause === 'pile-not-moved')
+    return {
+      reasons: [stop.cause, stop.since],
+      happened: [`${pileNotMoved(stop)} This Work waits for the Done of its Dependencies: no new Execution starts.`],
+      act: `Arrange the stack on GitHub as you see fit; once its Dependencies are Done, the Software Factory continues this Work. ${cancelling(work, 'Or remove')}`,
     };
   const refused = refusedJoin(stop);
   return {

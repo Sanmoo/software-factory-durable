@@ -96,7 +96,12 @@ type Unavailable = { kind: 'unavailable'; observedAt: string; code: string; wait
 type RepositoryState = { scope: ConfiguredRepository; dueAt: number; failures: number; view: RepositoryPollView };
 type JiraSource = Extract<TicketSource, { tracker: 'jira' }>;
 /** An open Work with its own pull request published, with its last Dependency evaluation (and the listing summary it saw). */
-type PublishedWork = { work_id: string; ticket: TicketRef; dependencies?: { latest: DependencyEvaluation | null } | undefined };
+type PublishedWork = {
+  work_id: string;
+  ticket: TicketRef;
+  dependencies?: { latest: DependencyEvaluation | null } | undefined;
+  stackStop?: { cause: string } | null | undefined;
+};
 type SourceState = { source: JiraSource; dueAt: number; failures: number; view: JiraSourcePollView };
 
 /**
@@ -480,16 +485,21 @@ export function createPoller(deps: {
   /**
    * A published Work that waits only because its Dependency has no pull request yet (a transitory wait) has its place on the stack judged
    * again on every round from its last evaluation and the local facts of the Base: the Dependency's publication changes no summary, so it is
-   * noticed at no request to the tracker. A new place is recorded; the same wait is left as it is.
+   * noticed at no request to the tracker. A new place is recorded; the same wait is left as it is. So is the place of a Work whose own pile
+   * could not be moved onto its Dependency: it waits for the Done.
    */
   async function replace(work: PublishedWork) {
     const latest = work.dependencies?.latest;
-    if (latest?.notStacked?.code !== 'BASE_NOT_PUBLISHED') return;
+    if (!latest || !placedAgain(work, latest)) return;
     const place = (await deps.stackBase?.(work.work_id, latest)) ?? null;
     if (place && 'notStacked' in place && place.notStacked.code === 'BASE_NOT_PUBLISHED') return;
     const { stackedOn: _stackedOn, released: _released, notStacked: _notStacked, ...observed } = latest;
     await deps.record(work.work_id, { ...observed, evaluationId: randomUUID(), evaluatedAt: new Date().toISOString(), ...place });
   }
+
+  /** Whether the Work's place is judged again: it waits for its Dependency to publish, or its pile could not move onto it (it waits for the Done). */
+  const placedAgain = (work: PublishedWork, latest: DependencyEvaluation) =>
+    latest.notStacked?.code === 'BASE_NOT_PUBLISHED' || (Boolean(latest.stackedOn) && work.stackStop?.cause === 'pile-not-moved');
 
   /** The listing's summary of a published Work's Ticket when its Dependencies must be read again. */
   function rereadDue(work: PublishedWork, tracker: TicketRef['tracker'], summaries: Record<number | string, DependencySummary>): DependencySummary | undefined {

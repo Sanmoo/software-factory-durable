@@ -160,12 +160,19 @@ const nativeStack = (number: number, pulls: number[]) => ({
 const twoPiles = (t: Parameters<typeof githubWorld>[0], extra: { mergeQueue?: number[]; noTopStack?: boolean } = {}) =>
   githubWorld(t, {
     issues: [],
-    pulls: [ownPull(4, 'factory/1-a', 'main'), ownPull(5, 'factory/2-c', 'factory/1-a'), ownPull(6, 'factory/3-b', 'main'), ownPull(7, 'factory/4-d', 'factory/3-b')],
+    pulls: [
+      ownPull(4, 'factory/1-a', 'main'),
+      ownPull(5, 'factory/2-c', 'factory/1-a'),
+      ownPull(6, 'factory/3-b', 'main'),
+      ownPull(7, 'factory/4-d', 'factory/3-b'),
+    ],
     stacks: { 'acme/project': [...(extra.noTopStack ? [] : [nativeStack(1, [4, 5])]), nativeStack(2, [6, 7])] },
     ...(extra.mergeQueue ? { mergeQueue: extra.mergeQueue } : {}),
   });
 const writesOf = async (world: Awaited<ReturnType<typeof githubWorld>>) =>
-  (await world.trace()).filter(entry => entry.endpoint.startsWith('/repos/') && entry.method !== 'GET').map(entry => [entry.method, entry.endpoint, entry.body]);
+  (await world.trace())
+    .filter(entry => entry.endpoint.startsWith('/repos/') && entry.method !== 'GET')
+    .map(entry => [entry.method, entry.endpoint, entry.body]);
 /** The world as it is now (read through an update that changes nothing). */
 async function stateOf(world: Awaited<ReturnType<typeof githubWorld>>) {
   let state: { pulls: { number: number; base?: { ref: string } }[]; stacks?: Record<string, object[] | null> } | undefined;
@@ -217,7 +224,11 @@ test('moveStack: a pull request of the pile queued for merge stops the move at t
   ] as const) {
     const world = await twoPiles(t, { mergeQueue: [...queued] });
     const moved = await adapter(world.root, world.executable).moveStack!(worldScope, move);
-    assert.deepEqual(moved.kind !== 'moved' && [moved.kind, moved.code, moved.step, moved.left], ['known-failure', 'STACK_LOCKED', 'unstack', left], `${queued}`);
+    assert.deepEqual(
+      moved.kind !== 'moved' && [moved.kind, moved.code, moved.step, moved.left],
+      ['known-failure', 'STACK_LOCKED', 'unstack', left],
+      `${queued}`,
+    );
     assert.equal((await writesOf(world)).length, writes, `${queued}: nothing after the unstack`);
   }
 });
