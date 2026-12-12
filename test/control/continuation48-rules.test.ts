@@ -111,7 +111,7 @@ test('the summary names the last phase, the gates as the Builder declared them a
   assert.match(summary, /last-phase: review round 2: reviewing, handed-off head 222222222222/);
   assert.match(
     summary,
-    /last-gates \(round 1, as you declared them: the Factory does not verify that a gate ran\):\n {2}- unit: failed \(two unit tests fail\); command:\n```\n\.\/gradlew test\n```/,
+    /last-gates \(round 1, as you declared them: the Factory does not verify that a gate ran\):\n {2}- unit: failed; reason:\n```\ntwo unit tests fail\n```\n {2}command:\n```\n\.\/gradlew test\n```/,
   );
   assert.match(summary, /do NOT ask them again/);
   assert.match(summary, /Answer:\n````\nUse ```the port```\.\n````/, 'operator text is fenced longer than any fence it contains');
@@ -280,7 +280,7 @@ test('the summary names the last round and the gates of the newest round that ha
       '- last-phase: review round 3 (closing capture): reviewing, conclusion findings',
       '- last-gates (round 2, as you declared them: the Factory does not verify that a gate ran):',
       '  - lint: passed; command:\n```\nnpm run lint\n```',
-      '  - unit: failed (two unit tests fail); command:\n```\nnpm test\n```',
+      '  - unit: failed; reason:\n```\ntwo unit tests fail\n```\n  command:\n```\nnpm test\n```',
       '- answered-questions: none',
     ].join('\n'),
   );

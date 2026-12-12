@@ -148,7 +148,7 @@ export function stateSummary(input: SummaryInput): string {
       used = 0;
     for (const gate of gated.gates.slice(0, summaryLimits.gates)) {
       const line =
-        `  - ${clip(gate.id, 64)}: ${gate.outcome}${gate.reason === null ? '' : ` (${clip(gate.reason, 120)})`}; command:\n` +
+        `  - ${clip(gate.id, 64)}: ${gate.outcome}; ${gate.reason === null ? '' : `reason:\n${fenced(clip(gate.reason, 120))}\n  `}command:\n` +
         fenced(clip(gate.command, summaryLimits.command));
       if (used + bytes(line) > summaryLimits.gatesBytes) break;
       lines.push(line);
