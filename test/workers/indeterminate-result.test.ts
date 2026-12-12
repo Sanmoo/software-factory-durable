@@ -5,7 +5,6 @@ import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { builderBash } from '../../src/workers/bash.js';
 import { builderWrite } from '../../src/workers/write.js';
 import { builderEdit } from '../../src/workers/edit.js';
-import type { BashObservation } from '../../src/workers/gates.js';
 
 // v2 ticket 11 (V2-21): a tool call whose channel dropped and whose orphan the sandbox ended reaches the SESSION as "indeterminate" and
 // the session goes on. Real tool owner and Records; the guest is a double that says what the Lambda adapter says after a recovered drop.
@@ -47,7 +46,6 @@ test('Bash: a dropped command is an indeterminate result the session reads, and 
   const f = await nativeOwner(context, { exec: () => (drop ? dropped() : exited('clean\n')) });
   t.after(() => f.close());
   let critical = 0;
-  const observed: BashObservation[] = [];
   const bash = builderBash(
     context,
     createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
@@ -55,17 +53,9 @@ test('Bash: a dropped command is an indeterminate result the session reads, and 
       critical += 1;
     },
     false,
-    (_id, observation) => {
-      observed.push(observation);
-    },
   );
   await assert.rejects(bash.execute('call-1', { command: 'mvn deploy' }, undefined, undefined, {} as never), indeterminate);
   assert.equal(critical, 0, 'the session is not ended');
-  // The Host's own record of the command says the same: no exit status, no output reference, the indeterminate code.
-  assert.deepEqual(
-    observed.map(item => [item.command, item.exitCode, item.output, item.code]),
-    [['mvn deploy', null, null, 'BASH_RESULT_INDETERMINATE']],
-  );
   drop = false;
   const next = await bash.execute('call-2', { command: 'git status' }, undefined, undefined, {} as never);
   assert.equal((next.structuredContent as { exit_code: number }).exit_code, 0);

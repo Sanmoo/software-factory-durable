@@ -193,9 +193,7 @@ test('Builder composition has host-fixed native Write and independent host-gated
     sourceShape(worker).includes(
       sourceShape(`  const editEnabled = editOffered(invocation.context.role, invocation.editSourceMaxBytes);
   const customTools: ToolDefinition[] = invocation.context.role === 'builder'
-    ? [builderWrite(invocation.context, options.sandbox, critical), builderBash(invocation.context, options.sandbox, critical, copyOutput,
-      ledger ? (callId, observation) => ledger.bash(callId, observation) : undefined,
-      ledger ? () => probeContent(invocation.context, options.sandbox, invocation.handoff!.baseCommit, signal) : undefined, invocation.pushPolicy)]
+    ? [builderWrite(invocation.context, options.sandbox, critical), builderBash(invocation.context, options.sandbox, critical, copyOutput, invocation.pushPolicy)]
     : reviewerTools(invocation.context, options.sandbox, critical, observer, reviewerBashOffered(invocation));
   const tools = invocation.context.role === 'builder' ? ['write', 'bash'] : reviewerToolNames(invocation);
   // Builder Read: selected output copies (copyOutput) and/or the files of its own pack version (owner-enforced exact paths).

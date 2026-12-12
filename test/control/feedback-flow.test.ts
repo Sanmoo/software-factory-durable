@@ -438,8 +438,9 @@ test('review fixes: an explicit repair folded into an open INTERNAL correction m
 
 test('review fixes: `/factory repair` on the Ticket of a Work without its own PR is refused with the update-scope next step, answered ONCE on the Ticket (discovery after an unknown outcome), cursor advanced', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
-  // The implementation is not publishable (failed gate): the Work is idle with no own PR, and the Factory asks about it first.
-  const h = await harness(t, remote, [{ kind: 'implement', head: first, gate: 'failed', pushes: true }]);
+  // The implementation is not publishable (its closing capture failed, so the content is not verified): the Work is idle with no own PR,
+  // and the Factory asks about it first.
+  const h = await harness(t, remote, [{ kind: 'implement', head: first, closingFailure: 'HANDOFF_CAPTURE_FAILED', pushes: true }]);
   await h.settle(() => (remote.comments?.[3] ?? []).some(item => item.body.includes('software-factory:question:')), 'idle without an own PR, asked about it');
   remote.postOutcomes = ['unknown-created'];
   const source = comment('/factory repair Rename the flag to --dry-run in docs/a.md.', operator, 3);
@@ -466,7 +467,7 @@ test('review fixes: `/factory repair` on the Ticket of a Work without its own PR
 test('a not-publishable Work whose WIP the Builder pushed is blocked without its own PR, with the reasons and the update-scope/cancel next step; update-scope reactivates the Builder with the instruction, lifts the block and the same boot publishes', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
-    { kind: 'implement', head: first, gate: 'failed', pushes: true },
+    { kind: 'implement', head: first, closingFailure: 'HANDOFF_CAPTURE_FAILED', pushes: true },
     { kind: 'implement', head: second },
     { kind: 'publish', publish: leasedPublish, end: 'success' },
   ]);
@@ -485,7 +486,14 @@ test('a not-publishable Work whose WIP the Builder pushed is blocked without its
   assert.equal(blocked.execution!.inBootPublication, undefined, 'nothing verified, so nothing is published in the boot');
   const impediment = blocked.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
   assert.ok(impediment, JSON.stringify(blocked.impediments));
-  assert.deepEqual(blocked.publication!.reasons, ['REVIEW_NOT_VERIFIED', 'VERIFICATION:GATE_FAILED:t1']);
+  assert.deepEqual(blocked.publication!.reasons, [
+    'REVIEW_NOT_VERIFIED',
+    'VERIFICATION:FINAL_CAPTURE_UNAVAILABLE',
+    'VERIFICATION:STANDARDS_OPINION_MISSING',
+    'VERIFICATION:SPEC_OPINION_MISSING',
+    'VERIFICATION:REVIEW_INCOMPLETE',
+    'VERIFICATION:REVIEW_NOT_APPLICABLE',
+  ]);
   for (const reason of blocked.publication!.reasons) assert.ok(impediment.nextStep.includes(reason), reason);
   assert.match(impediment.nextStep, new RegExp(`factory update-scope ${blocked.work_id} --reason <`));
   assert.match(impediment.nextStep, new RegExp(`factory cancel ${blocked.work_id}`));

@@ -484,7 +484,7 @@ test('a conflict repair that ends without anything publishable while GitHub stil
   const h = await harness(t, remote, [
     { kind: 'implement', head: first },
     { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: repaired, gate: 'not-run' },
+    { kind: 'implement', head: repaired, closingFailure: 'HANDOFF_CAPTURE_FAILED' },
   ]);
   await h.settle(work => work.publication?.state === 'published', 'first publication');
   remote.main = advanced;
@@ -510,7 +510,7 @@ test('a repair whose start fell into a start-remedy begins charged as a recovery
     [
       { kind: 'implement', head: first },
       { kind: 'publish', publish: leasedPublish, end: 'success' },
-      { kind: 'implement', head: repaired, gate: 'not-run' },
+      { kind: 'implement', head: repaired, closingFailure: 'HANDOFF_CAPTURE_FAILED' },
     ],
     {},
     {

@@ -261,7 +261,7 @@
       "costSeconds": 1,
       "canonicalChanges": [
         { "name": "one line in a Control rule", "files": ["src/control/rules/admission.ts"], "limitSeconds": 180, "judged": true },
-        { "name": "one line in a Workers file", "files": ["src/workers/gates.ts"], "limitSeconds": 180, "judged": true },
+        { "name": "one line in a Workers file", "files": ["src/workers/declarations.ts"], "limitSeconds": 180, "judged": true },
         { "name": "one line in the CLI entrypoint", "files": ["src/entrypoints/cli.ts"], "limitSeconds": 180, "judged": true },
         { "name": "one line in a docs/ guide", "files": ["docs/guides/testing-strategy.md"], "limitSeconds": 180, "judged": false },
         { "name": "one line in GLOSSARY.md", "files": ["GLOSSARY.md"], "limitSeconds": 180, "judged": false }

@@ -373,7 +373,7 @@ export async function recordVerification(session: Session, work_id: string, exec
     const inherited = inheritedRounds(execution, work.previousExecutions ?? []);
     const referenced = new Set(
       [...inherited, ...review.rounds]
-        .flatMap(round => [...(round.declarations?.treatments ?? []), ...(round.declarations?.gates ?? [])])
+        .flatMap(round => round.declarations?.treatments ?? [])
         .flatMap(item => (item.authorization?.kind === 'question' ? [item.authorization.questionId] : [])),
     );
     const known = new Map<string, { workId: string; state: QuestionView['state'] }>();
