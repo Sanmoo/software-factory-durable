@@ -472,7 +472,7 @@ export function createPoller(deps: {
       if (waitSeconds !== undefined) break;
       const listed = rereadDue(work, tracker, summaries);
       if (!listed) {
-        await replace(work);
+        await placeAgain(work);
         continue;
       }
       const evaluated = await evaluateAndRecord(work, attemptId, listed);
@@ -488,9 +488,9 @@ export function createPoller(deps: {
    * noticed at no request to the tracker. A new place is recorded; the same wait is left as it is. So is the place of a Work whose own pile
    * could not be moved onto its Dependency: it waits for the Done.
    */
-  async function replace(work: PublishedWork) {
+  async function placeAgain(work: PublishedWork) {
     const latest = work.dependencies?.latest;
-    if (!latest || !placedAgain(work, latest)) return;
+    if (!latest || !placeDue(work, latest)) return;
     const place = (await deps.stackBase?.(work.work_id, latest)) ?? null;
     if (place && 'notStacked' in place && place.notStacked.code === 'BASE_NOT_PUBLISHED') return;
     const { stackedOn: _stackedOn, released: _released, notStacked: _notStacked, ...observed } = latest;
@@ -498,7 +498,7 @@ export function createPoller(deps: {
   }
 
   /** Whether the Work's place is judged again: it waits for its Dependency to publish, or its pile could not move onto it (it waits for the Done). */
-  const placedAgain = (work: PublishedWork, latest: DependencyEvaluation) =>
+  const placeDue = (work: PublishedWork, latest: DependencyEvaluation) =>
     latest.notStacked?.code === 'BASE_NOT_PUBLISHED' || (Boolean(latest.stackedOn) && work.stackStop?.cause === 'pile-not-moved');
 
   /** The listing's summary of a published Work's Ticket when its Dependencies must be read again. */
