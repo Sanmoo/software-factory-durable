@@ -3,6 +3,7 @@
   "postCopy": "npm ci",
   "profiles": {
     "lean": { "adapter": "docker", "environment": "lean" },
-    "daytona": { "adapter": "daytona", "environment": "dockerd" }
+    "daytona": { "adapter": "daytona", "environment": "dockerd" },
+    "lizard": { "adapter": "lizard", "environment": "dockerd" }
   }
 }
