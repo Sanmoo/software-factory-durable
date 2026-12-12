@@ -576,3 +576,21 @@ test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once p
   const jira = { ticket: { tracker: 'jira' as const }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never };
   assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
 });
+
+test('a Stacked Work whose Base names no Ticket tells the trunk conflict without a Ticket in the text', () => {
+  const trunkConflict = { code: 'STACK_TRUNK_CONFLICT' as const, baseHead: 'd'.repeat(40), head: 'e'.repeat(40), since: at, nextStep: '' };
+  const [notice, ...rest] = noticesDue(work({ stack: { base: 'w-base', basePullRequest: 7, trunkConflict } }));
+  assert.deepEqual(rest, []);
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'GitHub shows this pull request as conflicting, but the conflict is only with the trunk: the pull request already contains the head of ' +
+        'its Base, pull request #7, and GitHub computes the conflict of a stacked pull request against the trunk.',
+      '',
+      'Nobody needs to resolve it by hand: the Software Factory resolves it after pull request #7 is merged. Meanwhile this pull request can be ' +
+        'reviewed; GitHub keeps it from being merged while the conflict lasts.',
+    ].join('\n'),
+  );
+});
