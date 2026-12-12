@@ -20,7 +20,7 @@ const facts = (overrides: Partial<ReleasePublicationFacts> = {}): ReleasePublica
   treeClean: true,
   head: commit,
   originMain: commit,
-  tag: { local: false, remote: false },
+  tag: { local: undefined, remote: undefined },
   githubRelease: false,
   host: { platform: 'linux', arch: 'x64' },
   integralValidation: validation(commit, { types: 'passed', 'integral-pass': 'passed', 'e2e-release': 'passed' }),
@@ -54,26 +54,52 @@ const refusals: { name: string; facts: Partial<ReleasePublicationFacts>; code: s
     message: new RegExp(`HEAD ${commit} is not origin/main ${otherCommit}`),
   },
   {
-    name: 'a tag that already exists in the repository',
-    facts: { tag: { local: true, remote: false } },
+    name: 'a tag that already exists in the repository at another commit',
+    facts: { tag: { local: otherCommit, remote: undefined } },
     code: 'RELEASE_PUBLISH_TAG_EXISTS',
-    message: /Tag v0\.1\.0 already exists in the repository/,
+    message: new RegExp(`Tag v0\\.1\\.0 already exists in the repository at ${otherCommit}, not at HEAD ${commit}`),
   },
   {
-    name: 'a tag that already exists in the remote',
-    facts: { tag: { local: false, remote: true } },
+    name: 'a tag that already exists in the remote at another commit',
+    facts: { tag: { local: undefined, remote: otherCommit } },
     code: 'RELEASE_PUBLISH_TAG_EXISTS',
-    message: /Tag v0\.1\.0 already exists in the remote/,
+    message: new RegExp(`Tag v0\\.1\\.0 already exists in the remote at ${otherCommit}, not at HEAD ${commit}`),
   },
   {
-    name: 'a tag that already exists in both',
-    facts: { tag: { local: true, remote: true } },
+    name: 'a tag that already exists in the repository and in the remote at another commit',
+    facts: { tag: { local: otherCommit, remote: otherCommit } },
     code: 'RELEASE_PUBLISH_TAG_EXISTS',
-    message: /Tag v0\.1\.0 already exists in the repository and in the remote/,
+    message: new RegExp(
+      `Tag v0\\.1\\.0 already exists in the repository at ${otherCommit}, not at HEAD ${commit} and in the remote at ${otherCommit}, not at HEAD ${commit}`,
+    ),
+  },
+  {
+    name: 'a tag that already exists in the repository at HEAD and not in the remote',
+    facts: { tag: { local: commit, remote: undefined } },
+    code: 'RELEASE_PUBLISH_TAG_EXISTS',
+    message: new RegExp(`Tag v0\\.1\\.0 already exists in the repository at HEAD ${commit}`),
+  },
+  {
+    name: 'a tag of the repository at another commit while the remote has it at HEAD',
+    facts: { tag: { local: otherCommit, remote: commit } },
+    code: 'RELEASE_PUBLISH_TAG_EXISTS',
+    message: new RegExp(`already exists in the repository at ${otherCommit}, not at HEAD ${commit} and in the remote at HEAD ${commit}`),
+  },
+  {
+    name: 'a tag of the remote at another commit even when the GitHub Release exists too',
+    facts: { tag: { local: undefined, remote: otherCommit }, githubRelease: true },
+    code: 'RELEASE_PUBLISH_TAG_EXISTS',
+    message: new RegExp(`Tag v0\\.1\\.0 already exists in the remote at ${otherCommit}, not at HEAD ${commit}`),
   },
   {
     name: 'a GitHub Release that already exists',
     facts: { githubRelease: true },
+    code: 'RELEASE_PUBLISH_RELEASE_EXISTS',
+    message: /GitHub Release v0\.1\.0 already exists/,
+  },
+  {
+    name: 'a GitHub Release that already exists beside the tag in the remote at HEAD',
+    facts: { githubRelease: true, tag: { local: commit, remote: commit } },
     code: 'RELEASE_PUBLISH_RELEASE_EXISTS',
     message: /GitHub Release v0\.1\.0 already exists/,
   },
@@ -153,12 +179,35 @@ for (const refusal of refusals)
     assert.match(decision.allowed === false ? decision.message : '', refusal.message);
   });
 
-test('publishing is permitted when the commit is origin/main, untagged and proved by the integral validation', () => {
-  assert.deepEqual(decideReleasePublication(facts()), { allowed: true });
-});
+/**
+ * One row per permitted publication, and whether the tag is still the publication's to create and send: it is not when the remote already
+ * holds the tag at HEAD, the interrupted publication that the same command continues by creating the missing release alone.
+ */
+const permitted: { name: string; facts: Partial<ReleasePublicationFacts>; createTag: boolean }[] = [
+  {
+    name: 'the commit is origin/main, untagged and proved by the integral validation',
+    facts: {},
+    createTag: true,
+  },
+  {
+    name: 'the tag is already in the remote at HEAD, without a GitHub Release',
+    facts: { tag: { local: commit, remote: commit } },
+    createTag: false,
+  },
+  {
+    name: 'the tag is only in the remote at HEAD, without a GitHub Release',
+    facts: { tag: { local: undefined, remote: commit } },
+    createTag: false,
+  },
+];
+
+for (const row of permitted)
+  test(`publishing is permitted when ${row.name}`, () => {
+    assert.deepEqual(decideReleasePublication(facts(row.facts)), { allowed: true, createTag: row.createTag });
+  });
 
 // Every component of the version reads as many digits as it has: a narrower reading would refuse a version the package may carry.
 for (const version of ['10.0.0', '0.10.0', '0.1.10'])
   test(`publishing is permitted for the version ${version}`, () => {
-    assert.deepEqual(decideReleasePublication(facts({ version, packageVersion: version })), { allowed: true });
+    assert.deepEqual(decideReleasePublication(facts({ version, packageVersion: version })), { allowed: true, createTag: true });
   });

@@ -1,6 +1,7 @@
 // Pure rules of the release publication: the facts the maintainer's local script collects (git, gh, the host and the record of the last
-// integral validation) and the permission to build, tag and publish, or the refusal with its stable code and message. No I/O, clock or
-// randomness: scripts/release/publish.ts collects the facts and performs the effects in the order the permission allows.
+// integral validation) and the permission to build, tag and publish, or the refusal with its stable code and message. A publication whose
+// tag the remote already holds at HEAD continues from there, and its permission owes only the release. No I/O, clock or randomness:
+// scripts/release/publish.ts collects the facts and performs the effects in the order the permission allows.
 import type { IntegralRecord } from '../../test-runner/selection.ts';
 
 /** The annotation `v` the published tag carries, and the version the Release is built and named after. */
@@ -21,8 +22,8 @@ export interface ReleasePublicationFacts {
   head: string;
   /** The commit of origin/main, read after fetching it. */
   originMain: string;
-  /** The tag v<version> as each repository already has it. */
-  tag: { local: boolean; remote: boolean };
+  /** The commit the tag v<version> of each repository points to, or nothing where that repository has no such tag. */
+  tag: { local: string | undefined; remote: string | undefined };
   githubRelease: boolean;
   host: { platform: string; arch: string };
   /** The last integral validation, or nothing when no record was read. */
@@ -41,7 +42,11 @@ export type ReleasePublicationRefusalCode =
   | 'RELEASE_PUBLISH_VALIDATION_OTHER_COMMIT'
   | 'RELEASE_PUBLISH_VALIDATION_FAILED';
 
-export type ReleasePublicationDecision = { allowed: true } | { allowed: false; code: ReleasePublicationRefusalCode; message: string };
+/**
+ * The permission, with what the tag still owes the publication: `createTag` is false when the remote already holds the tag at HEAD, and the
+ * publication then rebuilds the artifacts and creates only the draft release, neither creating nor sending the tag again.
+ */
+export type ReleasePublicationDecision = { allowed: true; createTag: boolean } | { allowed: false; code: ReleasePublicationRefusalCode; message: string };
 
 /** The single platform whose native Claude Code binary a published release carries. */
 export const publishingHost = { platform: 'linux', arch: 'x64' };
@@ -76,12 +81,36 @@ const repositoryRefusal: FactsRefusal = facts => {
       'RELEASE_PUBLISH_NOT_INTEGRATED',
       `HEAD ${facts.head} is not origin/main ${facts.originMain}: only what was integrated by pull request is published.`,
     );
-  const exists = [facts.tag.local ? 'in the repository' : undefined, facts.tag.remote ? 'in the remote' : undefined].filter(Boolean).join(' and ');
-  if (exists)
-    return refuse('RELEASE_PUBLISH_TAG_EXISTS', `Tag ${releaseTag(facts.version)} already exists ${exists}: a published version is never overwritten.`);
-  if (facts.githubRelease)
-    return refuse('RELEASE_PUBLISH_RELEASE_EXISTS', `GitHub Release ${releaseTag(facts.version)} already exists: a published version is never overwritten.`);
   return undefined;
+};
+
+/**
+ * Whether the remote already holds the tag at HEAD: a publication interrupted after it sent the tag still owes the release, and the same
+ * command continues it from there, so the tag is not the publication's to create or send.
+ */
+const tagInPlace = (facts: ReleasePublicationFacts) => facts.tag.remote === facts.head;
+
+/** Where an existing tag of the version is, and the commit it holds against the one being published. */
+const tagPlace = (where: string, commit: string, head: string) => `${where} at ${commit === head ? `HEAD ${head}` : `${commit}, not at HEAD ${head}`}`;
+
+const tagRefusal: FactsRefusal = facts => {
+  const { local, remote } = facts.tag;
+  // The tag of the remote at HEAD is the only existing tag a publication goes on from; the repository's own tag must agree with it.
+  if (tagInPlace(facts) && (local === undefined || local === facts.head)) return undefined;
+  const places = [
+    local === undefined ? undefined : tagPlace('in the repository', local, facts.head),
+    remote === undefined ? undefined : tagPlace('in the remote', remote, facts.head),
+  ].filter((place): place is string => place !== undefined);
+  if (places.length === 0) return undefined;
+  return refuse(
+    'RELEASE_PUBLISH_TAG_EXISTS',
+    `Tag ${releaseTag(facts.version)} already exists ${places.join(' and ')}: a published version is never overwritten.`,
+  );
+};
+
+const releaseRefusal: FactsRefusal = facts => {
+  if (!facts.githubRelease) return undefined;
+  return refuse('RELEASE_PUBLISH_RELEASE_EXISTS', `GitHub Release ${releaseTag(facts.version)} already exists: a published version is never overwritten.`);
 };
 
 const hostRefusal: FactsRefusal = facts => {
@@ -122,14 +151,20 @@ const validationRefusal: FactsRefusal = facts => {
   return undefined;
 };
 
-/** The refusals in the order the maintainer reads them: the version, the repository, the host, then the proof of the commit. */
-const refusals: readonly FactsRefusal[] = [versionRefusal, repositoryRefusal, hostRefusal, validationRefusal];
+/**
+ * The refusals in the order the maintainer reads them: the version, the repository, the tag, the release, the host, then the proof of the
+ * commit.
+ */
+const refusals: readonly FactsRefusal[] = [versionRefusal, repositoryRefusal, tagRefusal, releaseRefusal, hostRefusal, validationRefusal];
 
-/** Whether the facts permit building, tagging and publishing this version, or the first refusal that forbids it. */
+/**
+ * Whether the facts permit publishing this version and whether the tag is still the publication's to create, or the first refusal that forbids
+ * it.
+ */
 export function decideReleasePublication(facts: ReleasePublicationFacts): ReleasePublicationDecision {
   for (const refusal of refusals) {
     const denied = refusal(facts);
     if (denied) return denied;
   }
-  return { allowed: true };
+  return { allowed: true, createTag: !tagInPlace(facts) };
 }

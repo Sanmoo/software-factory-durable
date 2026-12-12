@@ -44,7 +44,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const tags = directory => spawnSync('git', ['--git-dir', directory, 'tag', '--list'], { encoding: 'utf8' }).stdout.trim().replace(/\\n/g, ' ');
-appendFileSync(${JSON.stringify(paths.calls)}, 'build\\t-\\t' + tags(${JSON.stringify(join(paths.checkout, '.git'))}) + ' | ' + tags(${JSON.stringify(paths.origin)}) + '\\n');
+appendFileSync(${JSON.stringify(paths.calls)}, 'build\\t-\\t' + tags(${JSON.stringify(paths.checkout)}) + ' | ' + tags(${JSON.stringify(paths.origin)}) + '\\n');
 if (existsSync(${JSON.stringify(paths.buildFailure)})) process.exit(1);
 const argument = name => process.argv[process.argv.indexOf(name) + 1];
 const release = argument('--release');
@@ -67,7 +67,9 @@ function publicationWorld(t: TestContext) {
   const checkout = join(root, 'checkout');
   const bin = join(root, 'bin');
   const calls = join(root, 'calls.log');
+  const gitCalls = join(root, 'git-calls.log');
   const releaseMarker = join(root, 'github-release');
+  const createFailure = join(root, 'gh-create-failure');
   const buildFailure = join(root, 'build-failure');
   const record = join(root, 'integral-result.json');
   const build = join(root, 'build-double.mjs');
@@ -84,6 +86,17 @@ function publicationWorld(t: TestContext) {
   git(root, `--git-dir=${origin}`, 'fetch', '--quiet', checkout, integrate);
   git(checkout, 'fetch', '--quiet', 'origin', 'main');
   writeFileSync(calls, '');
+  writeFileSync(gitCalls, '');
+  // Every git the publication runs is recorded and then handed to the real one: the tags a run creates and sends are read from here.
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', timeout: remainingMs() }).stdout.trim();
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(gitCalls)}
+exec ${JSON.stringify(realGit)} "$@"
+`,
+    { mode: 0o700 },
+  );
   writeFileSync(build, buildDouble({ calls, origin, checkout: join(checkout, '.git'), buildFailure }));
   writeFileSync(
     join(bin, 'gh'),
@@ -98,6 +111,7 @@ if [ "$1 $2" = "release view" ]; then
   exit 1
 fi
 if [ "$1 $2" = "release create" ]; then
+  if [ -f ${JSON.stringify(createFailure)} ]; then echo "gh: HTTP 502 from api.github.com" >&2; exit 1; fi
   : > ${JSON.stringify(releaseMarker)}
   exit 0
 fi
@@ -125,6 +139,7 @@ exit 64
         ...env,
       },
     });
+  const gitRecorded = () => readFileSync(gitCalls, 'utf8').split('\n').filter(Boolean);
   const recorded = () =>
     readFileSync(calls, 'utf8')
       .split('\n')
@@ -140,6 +155,8 @@ exit 64
     validate,
     head,
     buildFailure,
+    createFailure,
+    gitRecorded,
     localTags: () => tagsOf(join(checkout, '.git')),
     remoteTags: () => tagsOf(origin),
     remoteRefs: () => git(root, `--git-dir=${origin}`, 'for-each-ref', '--format=%(refname)').split('\n'),
@@ -180,6 +197,56 @@ test('the command builds the release, tags the commit, sends only that tag and c
   assert.equal(calls[2]![2], `${tag}  | ${tag} `, 'the draft is created once the tag is in both repositories');
   // The order: the build first, while the version carries no tag anywhere.
   assert.equal(calls[1]![2], ' | ', 'the release is built while no tag exists');
+});
+
+test('a gh failure after the tag is sent is resumed by the same command, which creates only the draft release', async t => {
+  const world = publicationWorld(t);
+  writeFileSync(world.createFailure, '');
+  const interrupted = world.publish();
+  assert.equal(interrupted.status, 2);
+  assert.match(interrupted.stderr, /RELEASE_PUBLISH_RELEASE_FAILED/);
+  // What the interruption left: the tag in the repository and in the origin, and no GitHub Release.
+  assert.equal(world.localTags(), tag);
+  assert.equal(world.remoteTags(), tag);
+  assert.equal(world.releaseExists(), false);
+  assert.deepEqual(
+    world.recorded().map(call => call[0]),
+    ['gh', 'build', 'gh'],
+  );
+  rmSync(world.createFailure);
+  const before = world.gitRecorded().length;
+  const resumed = world.publish();
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const report = JSON.parse(resumed.stdout) as { code: string; release: string; tag: string; archiveSha256: string };
+  assert.equal(report.code, 'RELEASE_PUBLISHED');
+  assert.equal(report.release, version);
+  assert.equal(report.tag, tag);
+  assert.match(report.archiveSha256, /^[0-9a-f]{64}$/);
+  // Neither created nor sent again: the same command rebuilt the artifacts and created the missing draft.
+  const tags = world
+    .gitRecorded()
+    .slice(before)
+    .filter(call => call.startsWith('tag --annotate') || call.startsWith('push '));
+  assert.deepEqual(tags, [], 'the resumed publication creates and sends no tag');
+  const calls = world.recorded().slice(3);
+  assert.deepEqual(
+    calls.map(call => call[0]),
+    ['gh', 'build', 'gh'],
+  );
+  assert.deepEqual(calls[0]![1]!.split(' ').slice(0, 2), ['release', 'view']);
+  assert.equal(calls[1]![2], `${tag} | ${tag}`, 'the artifacts are rebuilt while the tag is already in both repositories');
+  const argv = calls[2]![1]!.split(' ');
+  assert.deepEqual(argv.slice(0, 3), ['release', 'create', tag]);
+  assert.ok(argv.includes('--draft'), 'the release is a draft');
+  assert.ok(argv.includes('--prerelease'), 'the release is a pre-release');
+  assert.ok(argv.includes('--generate-notes'), 'the notes are generated');
+  assert.deepEqual(
+    argv.filter(argument => argument.startsWith('/')).map(argument => argument.split('/').pop()),
+    [`software-factory-${version}.tar`, `software-factory-${version}.tar.sha256`, 'build-report.json'],
+  );
+  for (const artifact of argv.filter(argument => argument.startsWith('/'))) assert.ok(existsSync(artifact), `${artifact} exists`);
+  assert.equal(world.releaseExists(), true);
+  assert.deepEqual(world.remoteRefs(), ['refs/heads/main', `refs/tags/${tag}`]);
 });
 
 test('a failed build leaves no tag, local or in the origin, and creates no release', async t => {
