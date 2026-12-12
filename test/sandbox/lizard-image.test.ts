@@ -23,7 +23,11 @@ const configuration = {
 };
 const dockerfile = 'FROM docker.io/library/debian:trixie-slim\nUSER nobody\n';
 const pinned = () => pinnedFactoryDirectory({ Dockerfile: dockerfile, 'files/hello.txt': 'hello\n' });
-const works = { first: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01', second: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a02' };
+const works = {
+  first: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01',
+  second: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a02',
+  third: '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a03',
+};
 const agent = '/opt/factory/factory-agent';
 const rootfs = '/img/rootfs';
 const imageId = `sha256:${'a'.repeat(64)}`;
@@ -55,6 +59,8 @@ type Installation = {
   build?: 'failed';
   snapshotTimeoutSeconds?: number;
   account?: Partial<FakeLizardAccount>;
+  /** Runs once per wait of a Prepare, after the account's clock moved: what the world does while a Prepare waits. */
+  onSleep?: () => void;
 };
 async function installation(t: TestContext, options: Installation = {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-lizard-image-'));
@@ -78,6 +84,7 @@ async function installation(t: TestContext, options: Installation = {}) {
       sleep: async milliseconds => {
         fake.advance(milliseconds / 1000);
         finishedBuild(fake, options);
+        options.onSleep?.();
       },
     },
   });
@@ -279,6 +286,53 @@ test('a snapshot whose rootfs does not boot the agent is refused and deleted: it
     fake.account.sandboxes.map(sandbox => sandbox.state),
     ['deleted', 'deleted'],
   );
+});
+
+test('a Work whose key another Prepare on this host is building waits for that build instead of building the key again', async t => {
+  let saving: string | null = null;
+  const { root, fake, prepare, calls, sandboxes } = await installation(t, {
+    // The other Prepare on this host saves the snapshot of the key while this Work waits for it.
+    onSleep: () => {
+      if (saving === null) return;
+      fake.readySnapshot(fake.service({ apiKey: key, projectId: 'proj_acme' }), saving);
+      saving = null;
+    },
+  });
+  const first = await prepare(works.first);
+  assert.ok(first.status === 'success' && first.base, JSON.stringify(first));
+  const record = JSON.parse(await readFile(join(root, 'lizard', 'works', first.environment, 'image.json'), 'utf8')) as { key: string; snapshotName: string };
+  // The snapshot is gone and a build of its key is in progress here: a Work of the same key waits for it, never building the key again.
+  fake.account.snapshots.splice(0, 1);
+  await mkdir(join(root, 'lizard', 'images', record.key), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'lizard', 'images', record.key, 'build.json'), JSON.stringify({ version: 1, requestedAt: fake.account.clock.now }), {
+    mode: 0o600,
+  });
+  saving = record.snapshotName;
+  const second = await prepare(works.second);
+  assert.ok(second.status === 'success' && second.base, JSON.stringify(second));
+  assert.equal(second.base.reused, true);
+  assert.equal(second.base.base, first.base.base);
+  assert.equal(calls('takeSnapshot').length, 1, 'the key is built once');
+  assert.equal(sandboxes().filter(request => request.snapshotId === undefined).length, 1, 'one build Sandbox, never a second build of the same key');
+});
+
+test('the Operator retry reuses a snapshot that is ready and replaces only a refused one', async t => {
+  const { fake, prepare, calls, sandboxes } = await installation(t);
+  const first = await prepare(works.first);
+  assert.ok(first.status === 'success' && first.base, JSON.stringify(first));
+  const snapshot = fake.account.snapshots[0]!.id;
+  // The retry of a Work of the key that never prepared: the ready snapshot is reused, never deleted and built again.
+  const retried = await prepare(works.third, pinned(), { retryEnvironmentBase: true });
+  assert.ok(retried.status === 'success' && retried.base, JSON.stringify(retried));
+  assert.equal(retried.base.reused, true, 'a ready snapshot is reused, never rebuilt');
+  assert.equal(retried.base.base, first.base.base);
+  assert.deepEqual(
+    fake.account.snapshots.map(item => item.id),
+    [snapshot],
+    'the ready snapshot another Work started with is left in place',
+  );
+  assert.equal(calls('takeSnapshot').length, 1);
+  assert.equal(sandboxes().filter(request => request.snapshotId === undefined).length, 1);
 });
 
 test('a Work that finds the snapshot of its key being taken waits for it instead of building the key again', async t => {

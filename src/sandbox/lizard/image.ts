@@ -23,6 +23,7 @@ import {
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { generateSessionKey } from '../lambda/transport.js';
 import { bootRootfs, doctorInRootfs, lizardRootfs } from './chroot.js';
+import { describeFailure, oneLine } from './failure.js';
 import type { LizardProfile } from './profile.js';
 import type { LizardSandbox, LizardService, LizardServiceFactory, LizardServiceFailure, LizardSize, LizardSnapshot } from './service.js';
 
@@ -148,6 +149,22 @@ const workImageSchema = z.strictObject({
 export type LizardWorkImage = z.infer<typeof workImageSchema>;
 const workImagePath = async (root: string, environment: string) => join(await realpath(root), 'lizard', 'works', environment, 'image.json');
 
+/**
+ * When this host asked for the build of a key (`<root>/lizard/images/<key>/build.json`): one Prepare claims it before creating the build
+ * Sandbox, and another Prepare of the same key that finds it fresh waits for that build instead of building the same key a second time.
+ */
+const buildRecordSchema = z.strictObject({ version: z.literal(1), requestedAt: z.number() });
+const buildRecordPath = async (root: string, key: string) => join(await realpath(root), 'lizard', 'images', key, 'build.json');
+
+/** The instant of the build of a key this host recorded; `null` when there is none (or it is unreadable). */
+async function readBuildRecord(path: string): Promise<number | null> {
+  try {
+    return buildRecordSchema.parse(JSON.parse(await readFile(path, 'utf8'))).requestedAt;
+  } catch {
+    return null;
+  }
+}
+
 /** The snapshot recorded for a Work's environment; `null` when it never completed a Prepare. An unreadable record throws (never guessed). */
 export async function readLizardWorkImage(root: string, environment: EnvironmentRef): Promise<LizardWorkImage | null> {
   let text: string;
@@ -160,15 +177,13 @@ export async function readLizardWorkImage(root: string, environment: Environment
   return workImageSchema.parse(JSON.parse(text));
 }
 
-const describe = (failure: LizardServiceFailure) => [failure.kind, failure.code, failure.detail].filter(Boolean).join(' ');
 const refusal = (code: string, detail: string): PrepareResult => ({ status: 'failure', code, detail: detail.slice(0, causeLimit) });
 const failed = (detail: string, code = 'ENVIRONMENT_BASE_PREPARATION_FAILED') => refusal(code, detail);
 const incomplete = (detail: string) => refusal('ENVIRONMENT_BASE_PREPARATION_INCOMPLETE', detail);
-const unreachable = (step: string, failure: LizardServiceFailure) => incomplete(`${step}: ${describe(failure)}`);
+const unreachable = (step: string, failure: LizardServiceFailure) => incomplete(`${step}: ${describeFailure(failure)}`);
 const verificationIncomplete = (detail: string) => incomplete(`Verifying the Environment contract: ${detail}`);
 const unmet = (detail: string) => refusal('ENVIRONMENT_CONTRACT_UNMET', detail);
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 300);
-const isRefusal = (value: object): value is PrepareResult => 'code' in value;
+const isRefusal = (value: object | null): value is PrepareResult => value !== null && 'code' in value;
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 /** What a build left for its Prepare: the id of the image it built and the bases its log resolved. */
@@ -311,25 +326,88 @@ async function startedSnapshot({
  * snapshot of it does not meet the contract, or when the Operator's retry could not replace a refused one.
  */
 async function snapshotOfKey(input: ImageInput, retry: boolean): Promise<LizardSnapshot | null | PrepareResult> {
-  // What was verified of a snapshot of this key refuses every Work of it until the Operator's retry builds it again.
-  const recorded = await readVerification(input.root, input.key, 'lizard');
-  if (recorded?.contract === 'unmet' && !retry) return unmet(`The image does not meet the Environment contract: ${unmetItems(recorded.items)}`);
-  if (retry) return forgetRefused(input);
+  const refused = await refusedByRecord(input, retry);
+  if (refused) return refused;
   const found = await input.service.snapshot(input.name);
   if (!found.ok && found.failure.kind !== 'not-found') return unreachable('reading the snapshot', found.failure);
-  return found.ok ? found.value : null;
+  if (!found.ok) return null;
+  // The retry replaces a snapshot the key was refused for, never one that is ready (a Work already started with it) or being taken.
+  return retry && failedSnapshot(found.value) ? forgetRefused(input) : found.value;
+}
+
+/** The snapshot is one no Work can boot from: anything but ready or still being taken. */
+const failedSnapshot = (snapshot: LizardSnapshot) => snapshot.status !== 'ready' && snapshot.status !== 'building';
+
+/**
+ * What was verified of a snapshot of this key refuses every Work of it until the Operator's retry builds it again; `null` when nothing was
+ * refused, or when the retry replaced it (the key is then built again).
+ */
+async function refusedByRecord(input: ImageInput, retry: boolean): Promise<PrepareResult | null> {
+  const recorded = await readVerification(input.root, input.key, 'lizard');
+  if (recorded?.contract !== 'unmet') return null;
+  if (!retry) return unmet(`The image does not meet the Environment contract: ${unmetItems(recorded.items)}`);
+  return forgetRefused(input);
 }
 
 /** Reads the snapshot of the key until it is settled for this Work: reused, waited for, built, refused or, by the retry, built again. */
 async function settledSnapshot(input: ImageInput, retry: boolean): Promise<PrepareResult> {
   const known = await snapshotOfKey(input, retry);
-  if (known === null) {
-    const built = await buildSnapshot(input);
-    return isRefusal(built) ? built : readySnapshot(input, built.snapshot, built.built, true);
-  }
   if (isRefusal(known)) return known;
+  if (known === null) {
+    const missing = await builtOrWaited(input);
+    return isRefusal(missing) ? missing : readySnapshot(input, missing.snapshot, missing.built, missing.builtHere);
+  }
   const settled = await awaited(input, known);
   return isRefusal(settled) ? settled : readySnapshot(input, settled, null, false);
+}
+
+/**
+ * No snapshot of the key yet: this host builds it, or waits for the build another Prepare of the same key already started here, so one key
+ * is never built twice for two Works.
+ */
+async function builtOrWaited(input: ImageInput): Promise<{ snapshot: LizardSnapshot; built: BuiltImage | null; builtHere: boolean } | PrepareResult> {
+  const claimed = await claimBuild(input);
+  if (isRefusal(claimed)) return claimed;
+  if ('other' in claimed) {
+    const snapshot = await awaitOtherBuild(input, claimed.other);
+    return isRefusal(snapshot) ? snapshot : { snapshot, built: null, builtHere: false };
+  }
+  const built = await buildSnapshot(input).finally(() => releaseBuild(input, claimed.own));
+  return isRefusal(built) ? built : { ...built, builtHere: true };
+}
+
+/** `own`: this Prepare builds the key; `other`: the instant of a build of it another Prepare here started and is still inside. */
+async function claimBuild(input: ImageInput): Promise<{ own: number } | { other: number } | PrepareResult> {
+  const path = await buildRecordPath(input.root, input.key);
+  const known = await readBuildRecord(path);
+  if (known !== null && input.wait.now() - known < input.wait.buildTimeoutSeconds * 1000) return { other: known };
+  // A build whose Prepare ended without removing its record (a dead host) is not waited for: the key is built again.
+  const own = input.wait.now();
+  try {
+    await writeRecord(path, { version: 1, requestedAt: own });
+  } catch {
+    return incomplete(`The build of ${input.name} could not be recorded on this host; Prepare again.`);
+  }
+  return { own };
+}
+
+/** The build record is this Prepare's to remove, unless another Prepare of the key wrote its own meanwhile. */
+async function releaseBuild(input: ImageInput, own: number): Promise<void> {
+  const path = await buildRecordPath(input.root, input.key).catch(() => null);
+  if (path !== null && (await readBuildRecord(path)) === own) await rm(path, { force: true }).catch(() => {});
+}
+
+/** The snapshot of a key another Prepare on this host is building: the Work waits for it instead of building the key a second time. */
+async function awaitOtherBuild(input: ImageInput, requestedAt: number): Promise<LizardSnapshot | PrepareResult> {
+  const deadline = requestedAt + (input.wait.buildTimeoutSeconds + input.wait.snapshotTimeoutSeconds) * 1000;
+  for (;;) {
+    const found = await input.service.snapshot(input.name);
+    if (found.ok) return awaited(input, found.value);
+    if (found.failure.kind !== 'not-found') return unreachable('reading the snapshot of the build in progress', found.failure);
+    if (input.wait.now() >= deadline)
+      return incomplete(`The build of ${input.name} another Prepare started did not finish within its time; Prepare again builds the key.`);
+    await input.wait.sleep(input.wait.intervalSeconds * 1000);
+  }
 }
 
 /** The Operator's explicit retry: the refused snapshot of the key is deleted with what was recorded of it, and the key is built again. */
@@ -378,7 +456,7 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
     metadata: { [installationTagKey]: input.profile.installation, [workTagKey]: input.workId },
     deleteAfterSeconds: buildSandbox.deleteAfterSeconds,
   });
-  if (!created.ok) return failed(`The build Sandbox of ${input.name} was not created: ${describe(created.failure)}`);
+  if (!created.ok) return failed(`The build Sandbox of ${input.name} was not created: ${describeFailure(created.failure)}`);
   const id = created.value.id;
   try {
     const running = await awaitState(input, id, 'running', buildStartSeconds, 'the build Sandbox');
@@ -391,13 +469,24 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
     if (!started.ok) return unreachable('starting the build', started.failure);
     const built = await awaitBuild(input, id);
     if (isRefusal(built)) return built;
-    const taken = await input.service.takeSnapshot({ sandboxId: id, name: input.name });
-    if (!taken.ok) return failed(`The snapshot of ${input.name} was not taken: ${describe(taken.failure)}`);
-    const snapshot = await awaited(input, taken.value);
+    const snapshot = await snapshotTaken(input, id);
     return isRefusal(snapshot) ? snapshot : { snapshot, built: built.image };
   } finally {
     await input.service.deleteSandbox(id).catch(() => {});
   }
+}
+
+/**
+ * The snapshot of the build, taken and awaited; a name another Prepare of the key saved first (a conflict) is waited for, never taken
+ * twice, so a tight race between two Prepares still leaves one build.
+ */
+async function snapshotTaken(input: ImageInput, id: string): Promise<LizardSnapshot | PrepareResult> {
+  const taken = await input.service.takeSnapshot({ sandboxId: id, name: input.name });
+  if (taken.ok) return awaited(input, taken.value);
+  if (taken.failure.kind !== 'conflict') return failed(`The snapshot of ${input.name} was not taken: ${describeFailure(taken.failure)}`);
+  const existing = await input.service.snapshot(input.name);
+  if (!existing.ok) return unreachable('reading the snapshot another Prepare saved first', existing.failure);
+  return awaited(input, existing.value);
 }
 
 /** A snapshot of the key that is ready: verified (once per key), then recorded for this Work. */
@@ -471,7 +560,7 @@ async function verifyContract(input: ImageInput, snapshot: LizardSnapshot) {
     metadata: { [installationTagKey]: input.profile.installation, [workTagKey]: input.workId },
     deleteAfterSeconds: verificationWaits.deleteAfterSeconds,
   });
-  if (!created.ok) return verificationIncomplete(`the verification Sandbox was not created (${describe(created.failure)})`);
+  if (!created.ok) return verificationIncomplete(`the verification Sandbox was not created (${describeFailure(created.failure)})`);
   const id = created.value.id;
   try {
     const running = await awaitState(input, id, 'running', verificationWaits.startSeconds, 'the verification Sandbox');
@@ -485,7 +574,7 @@ async function verifyContract(input: ImageInput, snapshot: LizardSnapshot) {
       return failed(`The image did not boot the Factory agent: ${booted.detail}.`, 'ENVIRONMENT_CONTRACT_UNMET');
     }
     const ran = await input.service.run(id, doctorInRootfs());
-    if (!ran.ok) return verificationIncomplete(`the doctor did not run (${describe(ran.failure)})`);
+    if (!ran.ok) return verificationIncomplete(`the doctor did not run (${describeFailure(ran.failure)})`);
     return parseReport(ran.value.stdout) ?? verificationIncomplete('the report of the doctor is unreadable');
   } finally {
     await input.service.deleteSandbox(id).catch(() => {});
@@ -553,6 +642,6 @@ async function builtImage(input: ImageInput, id: string): Promise<{ image: Built
 /** The cause of a failed build, from the log it left in the Sandbox; without a readable log, why the cause is not known here. */
 async function failureCause(input: ImageInput, id: string): Promise<string> {
   const log = await input.service.readFile(id, logPath);
-  if (!log.ok) return `the build log could not be read (${describe(log.failure)}), so the cause is not known here.`;
+  if (!log.ok) return `the build log could not be read (${describeFailure(log.failure)}), so the cause is not known here.`;
   return buildFailureCause([log.value.content]) ?? 'the build log names no failing step.';
 }
