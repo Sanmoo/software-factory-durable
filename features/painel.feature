@@ -11,7 +11,7 @@ Funcionalidade: Painel
     Então o Painel mostra o PR do Trabalho
 
   Cenário: O Painel mostra o teto de custo de um Trabalho cujo gasto não é medido
-    Dado um repositório cujas atividades não medem o custo
+    Dado um mundo cujas atividades não medem o custo
     E um Trabalho Pronto para revisão humana
     E a CLI mostra o teto de custo do Trabalho sem medição
     Quando o operador abre o Painel

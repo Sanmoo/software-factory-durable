@@ -395,9 +395,9 @@ test('the Impediment of the cost ceiling belongs to the developer and says the s
     since: at,
     owner: 'developer',
     nextStep:
-      'The estimated cost of this Work reached its ceiling (US$ 12.35 of US$ 10.00). Nothing runs until a developer decides: the Factory asks on the Ticket ' +
-      'whether to continue, with another whole ceiling, or to end the Work. The Operator extends the ceiling explicitly with ' +
-      '`factory grant w1 --cost <usd>`; inspect with `factory show w1`.',
+      'The estimated cost of this Work reached its ceiling (US$ 12.35 of US$ 10.00). Nothing runs until someone decides, and the Factory asks the developer ' +
+      'on the Ticket whether to continue, with another whole ceiling, or to end the Work; the Operator may extend the ceiling with ' +
+      '`factory grant w1 --cost <usd>`. Inspect with `factory show w1`.',
   });
   assert.match(
     costLimitImpediment('w1', at, costSpent([measured(12), { measurement: 'unavailable', cost: null }]), 10).nextStep,
