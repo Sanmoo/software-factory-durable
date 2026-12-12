@@ -114,6 +114,8 @@ const jiraTransient = new Set(['POLLING_QUERY_FAILED', 'JIRA_UNAVAILABLE', 'JIRA
 /** The larger of two service-indicated waits; an absent one neither shortens nor opens a wait. */
 const widerWait = (current: number | undefined, next: number | undefined) => (next === undefined ? current : Math.max(current ?? 0, next));
 /** Whether a Jira evaluation failed on a transient observation (a failed round for backoff). */
+/** An evaluation with the listing's summary it answers, when the round had one. */
+const withSummary = (evaluation: DependencyEvaluation, summary: DependencySummary | undefined) => (summary ? { ...evaluation, summary } : evaluation);
 const jiraTransientIn = (reasons: readonly { observedCode?: string | undefined }[]) =>
   reasons.some(reason => reason.observedCode && jiraTransient.has(reason.observedCode));
 /** What an unread observation contributes to its round: the service-indicated wait and, for a transient code, a failed round (backoff). */
@@ -492,7 +494,7 @@ export function createPoller(deps: {
       attemptId,
       async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
     );
-    await deps.record(work.work_id, summary ? { ...evaluation, summary } : evaluation);
+    await deps.record(work.work_id, withSummary(evaluation, summary));
     let waitSeconds: number | undefined;
     let failed = false;
     const transientCodes = work.ticket.tracker === 'jira' ? jiraTransient : transient;
@@ -811,7 +813,7 @@ export function createPoller(deps: {
     }
     // Ticket 05: impediment notices of this round's evaluated Cards, after the admissions (one pass at a time, never overlapping).
     await notices(source, discovered.evaluatedCards);
-    const pending = await jiraPending(source, attemptId, discovered.waitSeconds, discovered.dependencySummaries);
+    const pending = await jiraTracking(source, attemptId, discovered.waitSeconds, discovered.dependencySummaries);
     settleJiraRound(entry_, base, {
       ...pending,
       failed: discovered.failed || pending.failed,
@@ -859,8 +861,8 @@ export function createPoller(deps: {
   }
 
   /**
-   * Pending Works of a Jira source: a FRESH Dependency evaluation of this round (tracking continues while paused or with discovery off); then
-   * its published Works whose Card's links in the listing changed (none without a listing).
+   * Pending Works of a Jira source: a FRESH Dependency evaluation of this round (tracking continues while paused or with discovery off),
+   * recorded with the listing's summary of the Card (none without a listing).
    */
   async function jiraPending(
     source: JiraSource,
@@ -885,14 +887,19 @@ export function createPoller(deps: {
       );
       // The Card re-read by ID names it as Jira does now.
       if (observation.root) await deps.presentation?.(work.work_id, { ...work.ticket, key: observation.root.label, url: observation.root.url });
-      const summary = summaries[work.ticket.issueId];
-      await deps.record(work.work_id, summary ? { ...evaluation, summary } : evaluation);
+      await deps.record(work.work_id, withSummary(evaluation, summaries[work.ticket.issueId]));
       waitSeconds = widerWait(waitSeconds, waitOf(observation.problems));
       if (jiraTransientIn(observation.problems)) failed = true;
     }
-    if (waitSeconds !== undefined) return { waitSeconds, failed };
+    return { waitSeconds, failed };
+  }
+
+  /** The Dependency tracking of a Jira source round: its pending Works, then its published Works whose Card's links changed in the listing. */
+  async function jiraTracking(source: JiraSource, attemptId: string, waitSeconds: number | undefined, summaries: Record<string, DependencySummary>) {
+    const pending = await jiraPending(source, attemptId, waitSeconds, summaries);
+    if (pending.waitSeconds !== undefined) return pending;
     const reread = await rereadPublished((await deps.publishedJira?.(source)) ?? [], 'jira', summaries, attemptId);
-    return { waitSeconds: reread.waitSeconds, failed: failed || reread.failed };
+    return { waitSeconds: reread.waitSeconds, failed: pending.failed || reread.failed };
   }
 
   /** The observed view of a completed Jira source round and its next due time (backoff on a failed round, a service-indicated wait). */
