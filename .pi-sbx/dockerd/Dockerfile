@@ -27,6 +27,12 @@ RUN arch=$(dpkg --print-architecture) \
  && tar -xzf /tmp/go.tar.gz -C /usr/local && rm /tmp/go.tar.gz \
  && /usr/local/go/bin/go version
 ENV FACTORY_GO=/usr/local/go/bin/go PATH=/usr/local/go/bin:$PATH
+# Cache do Go já aquecido: sem ele, o primeiro test:ci do Sandbox compila a biblioteca padrão três vezes (go-tests e o build
+# estático do release-agent para cada arquitetura), ~90 s de CPU em 2 vCPUs. Os mesmos três builds de .factory/Dockerfile.
+RUN export CGO_ENABLED=0 GOTOOLCHAIN=local \
+ && go build std \
+ && GOOS=linux GOARCH=amd64 go build -trimpath std \
+ && GOOS=linux GOARCH=arm64 go build -trimpath std
 COPY dockerd-with-tmp /usr/sbin/dockerd-with-tmp
 RUN mkdir /t \
  && mv /usr/sbin/dockerd /usr/sbin/dockerd.real \
