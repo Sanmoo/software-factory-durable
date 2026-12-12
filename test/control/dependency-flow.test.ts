@@ -2640,6 +2640,23 @@ test('a Dependency linked to a published Work stacks it over the Dependency: ret
   );
 });
 
+test('a published Work that joined the stack of its Dependency does not read the support of native stacks again', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, works => works[2]!.stack?.stack != null, 'joined');
+  remote.issues[1]!.dependencySummary = { kind: 'unreadable' };
+  const from = h.github.calls.length;
+  for (let round = 0; round < 4; round++) await h.cycle();
+  assert.ok(
+    h.github.calls.slice(from).some(call => call.method === 'readDependencyGraph'),
+    'its Dependencies were evaluated meanwhile',
+  );
+  assert.deepEqual(
+    h.github.calls.slice(from).filter(call => call.method === 'readStackSupport'),
+    [],
+  );
+});
+
 test('a refused join from the trunk is lifted only once the pull request was retargeted to the top, not by a retarget GitHub refused', async t => {
   const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
   remote.nativeStacks = [[7, 99]];

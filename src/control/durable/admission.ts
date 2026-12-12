@@ -386,6 +386,8 @@ async function withOwnWorks(session: Session, blockers: StackDependencies['block
     return current ? { ...item, work_id: current, classification: 'own' as const } : item;
   });
 }
+/** Native stacks are read only before a first start stacked or a first join: a release follows either, read before it. */
+const stacksSeen = (target: { started: boolean; joined: boolean }) => target.started || target.joined;
 async function stackOver(
   session: Session,
   target: { repositoryId: number; started: boolean; startedOver: readonly string[]; published: boolean; joined: boolean; pileNotMoved: boolean },
@@ -395,8 +397,7 @@ async function stackOver(
   if (result.conclusion !== 'pending') return null;
   const blockers = await withOwnWorks(session, result.blockers);
   const found = stackBase({ result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) });
-  // Native stacks are read only for a first start stacked: a release follows a start stacked, read before it.
-  if (!found || !('stackedOn' in found) || target.started) return found;
+  if (!found || !('stackedOn' in found) || stacksSeen(target)) return found;
   // Undefined: no reader of native stacks is composed, so nothing observed them.
   const read = await support();
   if (read?.kind === 'supported') return found;
