@@ -7,8 +7,9 @@
  * Its own module, not the contracts barrel, and a file of the `skill pack` configuration scope of validation by change
  * (scripts/test-runner/policy.json): appending an id runs Secrets, Format and test/workers/skill-pack-versions.test.ts, which compares every
  * published version with its git tree and the source with `main`, and selects nothing through the import graph, not even the registry that
- * reads this list. Accepted: the Types check does not run over this list on a pack-only change, and the registry's own loading and the text
- * rules of the source run only in integral validation (docs/guides/testing-strategy.md).
+ * reads this list. Accepted: on a pack-only change the other static checks that apply to src/ (Types, Lint, Context boundaries, Static
+ * metrics, Avoided terms) do not run over this list, since a file of a declared scope is input to no other check, and the registry's own
+ * loading and the text rules of the source run only in integral validation (docs/guides/testing-strategy.md).
  */
 export const factorySkillPackIds = [
   'factory-skills-v1',
