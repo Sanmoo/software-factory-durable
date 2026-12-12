@@ -128,8 +128,9 @@ const lockedOn = (stack: number, left: number[], observedAt: string) => ({
 /** Where the unstack of a pile's stack leaves its move: null once the stack is dissolved (204), else the failure that ends it. */
 function unstackOutcome(input: StackMoveInput, unstacked: GitHubWrite): Extract<StackMove, { kind: 'known-failure' | 'unknown' }> | null {
   if (!unstacked.ok) {
-    // shortcut: GitHub's REST API does not show a pull request queued for merge, so a 4xx of the unstack (422: none can leave) is read as one; read the queue once the API shows it.
-    const locked = unstacked.outcome === 'known-failure' && unstacked.code === 'GITHUB_QUERY_FAILED';
+    // shortcut: GitHub's REST API does not show a pull request queued for merge, so the unstack's 422 (none can leave) and its 200 with pull
+    // requests left are read as the queue, and on that 200 the others were already taken off the stack; read the queue once the API shows it.
+    const locked = unstacked.outcome === 'known-failure' && unstacked.status === 422;
     return { ...failed(unstacked.outcome, unstacked), step: 'unstack', ...(locked ? lockedOn(input.stack, input.pullRequests, unstacked.observedAt) : {}) };
   }
   if (unstacked.value === null) return null;

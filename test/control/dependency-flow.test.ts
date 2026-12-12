@@ -2968,6 +2968,17 @@ test('a pile with a pull request queued for merge is not moved: GitHub keeps the
   );
 });
 
+test('a pile partly queued for merge stops B naming what GitHub kept on the stack, and that the others left it', async t => {
+  const { h, remote, link } = await twoPiles(t);
+  remote.mergeQueue = [11];
+  link();
+  await until(h, works => pileStop(works[5]!) !== null, 'stopped');
+  const work = (await h.byNumber())[5]!;
+  assert.deepEqual([pileStop(work)?.code, pileStop(work)?.left], ['PILE_LOCKED', [11]]);
+  assert.match(work.impediments.find(item => item.code === 'STACK_STOPPED')!.nextStep, /GitHub kept \[#11\] .* The others are no longer on that stack\./);
+  assert.deepEqual(remote.nativeStacks, [[7, 8], [11]]);
+});
+
 test('an inconclusive evaluation between pending ones keeps the stop of a pile that could not move: the move is not tried again', async t => {
   const { h, remote, link } = await twoPiles(t);
   remote.mergeQueue = [11, 12];
