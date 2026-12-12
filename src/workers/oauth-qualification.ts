@@ -38,7 +38,9 @@ export const oauthQualification = Object.freeze({
 export const builderBudget = Object.freeze({
   requests: builderBudgetV1.requests,
   tools: builderBudgetV1.toolCalls,
-  promptBytes: 16384,
+  // The Factory adds its whole context to the Builder's prompt; its parts have the bounds they have, and the prompt has none of its own. The
+  // 65.536 bytes of the bootstrap file are the only size the launch refuses, as WORKER_BOOTSTRAP_INVALID.
+  promptBytes: Number.POSITIVE_INFINITY,
   // The Pi compacts the session itself; the model's context window, not a Host byte count, bounds the context.
   contextBytes: Number.POSITIVE_INFINITY,
   toolBytes: 262144,
@@ -98,7 +100,8 @@ export type QualificationLimits = {
   readonly providerBytes: number;
   readonly deadlineMs: number;
 };
-/** An OAuth session's first prompt fits the prompt bound of its limits (UTF-8 bytes); above it the worker closes before auth. */
+/** An OAuth session's first prompt fits the prompt bound of its limits (UTF-8 bytes); above it the worker closes before auth. The Builder
+ * holds no bound of its own: its prompt arrives whole, however large (the repository's environment and its own parts bound it). */
 export const promptWithinLimits = (prompt: string, limits: QualificationLimits) => Buffer.byteLength(prompt) <= limits.promptBytes;
 /** Budgets of the roles added after the Builder and the Reviewers, by `role:budget`. */
 const roleBudgets: Readonly<Record<string, QualificationLimits>> = { 'triager:triager-v1': triagerBudget };

@@ -674,8 +674,8 @@ test('the answered-Questions instruction over 15.000 bytes carries the question,
     [],
     'no impediment',
   );
-  assert.ok(resumed.questions.length <= 1, 'no Question is added by the instruction');
-  assert.ok(!resumed.questions.some(item => item === 'open'), 'no open Question');
+  assert.equal(resumed.questions.length, 1, 'the instruction adds no Question: the Work keeps only the one it answered');
+  assert.notEqual(resumed.execution!.end!.outcome, 'question', 'the recovery ended without asking anything');
   await h.stop();
 });
 

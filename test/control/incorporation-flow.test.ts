@@ -187,6 +187,54 @@ test('a human push before the update is incorporated without a Question: the gat
   assert.equal(h.activations().length, before, 'nothing repeated');
 });
 
+test('a reconciliation with a long list of human commits reaches the Builder whole, over 15.000 bytes, with no Question and no impediment', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: factory },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: updated },
+    wipCorrection(updated),
+    { kind: 'implement', head: reconciled },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+  ]);
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  // The human change carries a long series of commits: the instruction lists every one of them, none is dropped for its size.
+  const long = Array.from({ length: 120 }, (_value, index) => ({
+    sha: index.toString(16).padStart(40, '0'),
+    author: { login: 'operator-one', id: 5 },
+    authorName: 'Operator One',
+    subject: `Human commit ${index}: ${'a long human subject '.repeat(5)}`,
+  }));
+  remote.comparisons = {
+    [`${factory}...${human}`]: {
+      state: 'complete',
+      from: factory,
+      to: human,
+      status: 'ahead',
+      aheadBy: 120,
+      behindBy: 0,
+      commits: long,
+      files: [],
+      truncated: false,
+    },
+  };
+  await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
+  await h.settle(
+    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === reconciled,
+    'incorporated',
+  );
+  const [reconcile] = ofPhase(h.activations(), 'builder-reconciliation');
+  assert.ok(new TextEncoder().encode(reconcile!.prompt).length > 15000, 'the instruction is over the removed budget');
+  for (const index of [0, 60, 119]) assert.ok(reconcile!.prompt.includes(`Human commit ${index}: `), `commit ${index} is listed`);
+  const work = await h.work();
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    [],
+    'no impediment',
+  );
+  assert.deepEqual(work.questions ?? [], [], 'no Question');
+});
+
 test('the reconciliation takes precedence over a scope update accepted after the human change, which stays pending (never delivered to it)', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [

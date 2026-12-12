@@ -799,7 +799,7 @@ test('after 2 failed retries of the same role in the round the Execution stops R
   );
 });
 
-test('the recovery after a round stopped at the retry limit carries the preserved review state, and no impediment stops it', async t => {
+test('the recovery after a round stopped at the retry limit carries the preserved review state and long scope changes whole, over 15.000 bytes', async t => {
   const h = await harness(
     t,
     {
@@ -810,14 +810,27 @@ test('the recovery after a round stopped at the retry limit carries the preserve
     { recoveryLimit: 10 },
   );
   const work = await retryLimited(h);
+  // The operator authorizes long scope changes while the Work waits for its recovery: they travel whole, next to the review state.
+  for (let n = 0; n < 4; n++) {
+    const receipt = (await h.control.accept({
+      request_id: `big-review28-${n}`,
+      operation: 'update-scope',
+      work_id: work.work_id,
+      reason: `Concrete change number ${n}: ${'€'.repeat(1900)}`,
+      origin: 'local-cli',
+    })) as { outcome?: string };
+    assert.equal(receipt.outcome, 'accepted');
+  }
   h.execution.jumpCalendar(60000);
   const after = await h.settle(
     'recovery reviewed and completed',
     value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
   );
   const recovery = h.execution.invocations.filter(item => item.context.role === 'builder' && item.prompt.includes('Factory recovery instruction')).at(-1)!;
+  assert.ok(new TextEncoder().encode(recovery.prompt).length > 15000, 'the instruction is over the removed budget');
   assert.match(recovery.prompt, /PRESERVED REVIEW STATE of the previous Execution — round 1/);
   assert.match(recovery.prompt, /"role":"standards","conclusion":"clean"/);
+  for (let n = 0; n < 4; n++) assert.ok(recovery.prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n}`);
   assert.deepEqual(
     after.impediments.map(item => item.code),
     ['PUBLICATION_NOT_PUBLISHABLE'],

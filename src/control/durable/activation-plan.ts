@@ -327,7 +327,7 @@ export function createActivationPlan(deps: {
       return recoveryPlan(decision, resumedPrompt, withReview(prompt));
     }
     if (!resume) {
-      // Bounded like every resumption prompt: an over-large initial prompt blocks explicitly instead of being truncated.
+      // The first prompt of the Work's start: the request, every authorized scope change and the Ticket's reference and summary, whole.
       const initial = initialPrompt({
         ticketUrl: work.ticket.url,
         repository: work.repository.repository,

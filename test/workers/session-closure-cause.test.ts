@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRuntime } from '#factory-pi';
-import { builderBudget, oauthQualification, promptWithinLimits, qualifySession, reviewerBudget, triagerBudget } from '../../src/workers/oauth-qualification.js';
+import {
+  builderBudget,
+  invocationBudget,
+  oauthQualification,
+  promptWithinLimits,
+  qualifySession,
+  reviewerBudget,
+  triagerBudget,
+} from '../../src/workers/oauth-qualification.js';
 import { composeOpinion } from '../../src/workers/review.js';
 
 // Ticket 57 (pilot 2, #126): the Spec reviewer sessions ended `aborted`/WORKER_QUALIFICATION_CLOSED at their 49th model request (the Host's
@@ -259,5 +267,20 @@ test('an OAuth prompt fits its bound in UTF-8 bytes, not characters', () => {
   assert.equal(promptWithinLimits('x'.repeat(4097), oauthQualification), false);
   assert.equal(promptWithinLimits('π'.repeat(2048), oauthQualification), true, '4096 bytes');
   assert.equal(promptWithinLimits('π'.repeat(2049), oauthQualification), false, '2049 characters, 4098 bytes');
-  assert.equal(promptWithinLimits('x'.repeat(16384), builderBudget), true);
+});
+
+test('the Builder prompt has no byte bound of its own: the bootstrap file is what bounds it, and its launch refuses above 65.536 bytes', () => {
+  // What closes a qualified session before auth is `promptWithinLimits(invocation.prompt, invocationBudget(invocation))`.
+  const builder = invocationBudget({ context: { role: 'builder' }, modelBudget: 'builder-v1' });
+  assert.equal(builder.promptBytes, Number.POSITIVE_INFINITY);
+  assert.equal(promptWithinLimits('x'.repeat(200_000), builder), true);
+  const overridden = invocationBudget({
+    context: { role: 'builder' },
+    modelBudget: 'builder-v1',
+    builderBudget: { requests: 10, tools: 10, deadlineMs: 60_000 },
+  });
+  assert.equal(overridden.promptBytes, Number.POSITIVE_INFINITY, 'a repository override never carries a prompt bound');
+  // The Reviewer keeps the bound of its own prompt, which no longer carries the context of the round.
+  assert.equal(promptWithinLimits('x'.repeat(16384), invocationBudget({ context: { role: 'standards' }, modelBudget: 'reviewer-v1' })), true);
+  assert.equal(promptWithinLimits('x'.repeat(16385), invocationBudget({ context: { role: 'standards' }, modelBudget: 'reviewer-v1' })), false);
 });
