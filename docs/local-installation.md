@@ -213,9 +213,9 @@ API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-
 `lambda` e `daytona`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o
 perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
 [instalação Daytona](daytona-installation.md) (API key do Operador). O adapter `lizard` também se declara aqui e é
-diagnosticado: o `doctor` e a própria partida leem o arquivo da key e consultam a API com ela, como fazem para o `daytona`. Ele
-ainda não roda Works, então o controlador recusa a partida (`SANDBOX_ADAPTER_NOT_RUNNABLE`) enquanto houver uma entrada `lizard`
-em `sandboxes`. A capacidade da instalação é a soma dos Slots. São
+diagnosticado: o `doctor` e o começo da partida leem o arquivo da key e consultam a API com ela, como fazem para o `daytona`, e a
+partida é então recusada com `SANDBOX_ADAPTER_NOT_RUNNABLE` enquanto houver uma entrada `lizard` em `sandboxes`, porque ele ainda
+não roda Works. A capacidade da instalação é a soma dos Slots. São
 recusados, com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
 (`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou desconhecido e perfil inválido
 (`SANDBOX_CONFIGURATION_INVALID`).
