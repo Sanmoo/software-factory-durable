@@ -157,6 +157,10 @@ export type ProtectionFacts =
   /** GitHub does not offer the rules on the owner's plan for this repository: reading again by itself never changes that. */
   | { state: 'unavailable-on-plan'; code: typeof protectionUnavailableOnPlanCode }
   | { state: 'unknown'; code: string };
+/** The prefix of the reason a publication is blocked with when the description of its own pull request is outside the conformance rules. */
+export const descriptionNonconformantPrefix = 'DESCRIPTION_NONCONFORMANT:';
+/** The block of that description, naming every reason the check gave (`LOCAL_PATH_AS_LINK`, ...). */
+export const descriptionNonconformantReason = (reasons: readonly string[]) => `${descriptionNonconformantPrefix}${reasons.join('+')}`;
 /** The reason a publication is blocked with when GitHub's plan does not offer the protection of the branch `base`. */
 export const protectionUnavailableOnPlanReason = `BASE_PROTECTION_NOT_VERIFIED:${protectionUnavailableOnPlanCode}`;
 export type DiscoveryObservation =
@@ -907,7 +911,7 @@ export function decideDiscovery(input: {
       ...(expect.card ? { workId: expect.workId, card: expect.card } : { workId: expect.workId, ticketNumber: expect.ticketNumber! }),
       visualEvidence: input.visualEvidence,
     });
-    if (!description.conformant) reasons.push(`DESCRIPTION_NONCONFORMANT:${description.reasons.join('+')}`);
+    if (!description.conformant) reasons.push(descriptionNonconformantReason(description.reasons));
     if (reasons.length) return blocked(reasons, pull);
     const unpreserved = known
       ? unpreservedDecision(preservationCheck(pull.headSha, known, observation, expect.app, attributable), known, pull, candidates)
@@ -1197,7 +1201,7 @@ export function publicationPrompt(input: {
     `git -C ${input.checkout} push --force-with-lease=refs/heads/${input.branch}:${lease} ${remote} ${input.head}:refs/heads/${input.branch}`,
   );
   const push = pushStep(input, pushCommand);
-  const { reference, link } = ticketWording(input.ticket);
+  const { reference, link } = publicationTicketWording(input.ticket);
   const facts = [
     `Factory facts (authoritative): Work ${input.workId}; ${reference}; repository ${input.repository}; base ${input.base}; ` +
       `your branch ${input.branch}; verified commit ${input.head} (content verified at the end of Execution ${input.previousExecutionId}); ` +
@@ -1366,8 +1370,8 @@ function pushStep(input: { branch: string; head: string; expectedRemote: BranchO
   return ['2. Push exactly the verified commit with this explicit lease (the remote branch must not exist yet), once:', pushCommand];
 }
 
-/** How the publication request names the ticket, and the link its description must carry. */
-function ticketWording(ticket: { tracker?: 'github'; number: number; url: string } | { tracker: 'jira'; key: string; url: string }) {
+/** How the publication request (and a correction of the description) names the ticket, and the link its description must carry. */
+export function publicationTicketWording(ticket: { tracker?: 'github'; number: number; url: string } | { tracker: 'jira'; key: string; url: string }) {
   if (ticket.tracker === 'jira')
     return {
       reference: `Jira Card ${ticket.key} ${ticket.url}`,

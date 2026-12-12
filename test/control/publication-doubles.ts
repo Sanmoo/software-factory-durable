@@ -92,6 +92,8 @@ export type Script =
       hold?: Promise<void>;
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
+  /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as `gh pr edit` would. */
+  | { kind: 'describe'; edit: (remote: Remote, activation: Activation) => void; end: 'success' | 'failure' | 'refused' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
   | {
       kind: 'ask';
@@ -166,6 +168,27 @@ export const ownPull = (workId: string, branch: string, head: string, overrides:
   ),
   ...overrides,
 });
+/**
+ * The Builder's direct publication with a body of its own: the conformance rules of the description are the Factory's to judge, so the body
+ * a publication writes is the test's.
+ */
+export const publishOwnWithBody = (body: (workId: string) => string) => (remote: Remote, activation: Activation) => {
+  const { workId, branch, head } = facts(activation.prompt);
+  (remote.refs ??= {})[branch] = head;
+  const pull = ownPull(workId, branch, head, { body: body(workId) });
+  const index = (remote.pulls[3] ?? []).findIndex(item => item.headRef === branch);
+  if (index >= 0) remote.pulls[3]![index] = pull;
+  else remote.pulls[3] = [...(remote.pulls[3] ?? []), pull];
+};
+/** The Builder's correction of the description: it replaces the body of the own pull request the correction names, as `gh pr edit` does. */
+export const correctBody = (body: (workId: string) => string) => (remote: Remote, activation: Activation) => {
+  const workId = /Work ([0-9a-f-]{36})/.exec(activation.prompt)![1]!;
+  const number = Number(/your own pull request #(\d+)/.exec(activation.prompt)![1]);
+  const branch = /your branch (\S+);/.exec(activation.prompt)![1];
+  const pull = (remote.pulls[3] ?? []).find(item => item.headRef === branch)!;
+  assert.equal(pull.number, number);
+  pull.body = body(workId);
+};
 /** The Builder's direct publication as the remote sees it: its own branch at the verified commit and its own draft PR (or the update of it). */
 export const publishOwn =
   (overrides: Partial<PullRequestCandidate> = {}) =>
@@ -496,6 +519,18 @@ export function executionDoubles(
               : {}),
             close() {},
           };
+        }
+        if (script.kind === 'describe') {
+          // The Host refuses the continuation of the session that published (an incompatible profile): the Factory opens a fresh one.
+          if (script.end === 'refused' && invocation.continuation) throw new Error('SESSION_PROFILE_CHANGED');
+          const completed = Promise.resolve().then(async () => {
+            if (script.end !== 'refused') script.edit(remote, activation);
+            return script.end === 'failure'
+              ? { status: 'failure' as const, code: 'WORKER_CHANNEL_LOST' }
+              : { status: 'success' as const, receipt: receipt(invocation).receipt, session };
+          });
+          void completed.catch(() => {});
+          return { worker: invocation.context.invocationId, started: Promise.resolve(receipt(invocation)), completed, close() {} };
         }
         if (script.kind === 'publish') {
           const started =
