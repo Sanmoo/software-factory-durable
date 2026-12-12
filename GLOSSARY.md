@@ -186,7 +186,7 @@ Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o San
 Ambiente isolado e descartável em que o Triager lê código durante uma Triage; não é um Sandbox e não pertence a um Work.
 
 **Sandbox adapter** (Adapter de Sandbox):
-Mecanismo que cria e opera Sandboxes: `lambda` (Lambda MicroVMs) e `daytona` (Sandboxes do Daytona). Uma Installation lista os seus, cada um com os seus Slots.
+Mecanismo que cria e opera Sandboxes: `lambda` (Lambda MicroVMs), `daytona` (Sandboxes do Daytona) e `lizard` (Sandboxes da Lizard). Uma Installation lista os seus, cada um com os seus Slots.
 
 **Environment declaration** (Declaração de ambiente):
 O diretório `.factory/` de um repositório, que descreve o ambiente em que os Trabalhos dele rodam.

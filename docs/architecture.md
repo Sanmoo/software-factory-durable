@@ -39,7 +39,8 @@ flowchart LR
   de curta duração, escopado ao repositório.
 - **Provedor de Sandbox**: onde as ferramentas dos agentes rodam. Uma Installation combina adapters, cada um com os seus Slots
   ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)): `lambda` ([guia](lambda-installation.md)) e `daytona`
-  ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md), [guia](daytona-installation.md)).
+  ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md), [guia](daytona-installation.md)). O `lizard` já se declara em
+  `sandboxes` e o `doctor` o diagnostica, mas ainda não roda Works: o controlador recusa a partida enquanto ele estiver listado.
 
 É uma instalação de um operador, na própria conta e no próprio host. Não é um SaaS nem uma promessa de conter código
 deliberadamente hostil.
@@ -126,7 +127,7 @@ Todo módulo pode importar `contracts`, e quase todos `records`; essas setas for
 | --- | --- |
 | `control` | Ciclo de vida do Trabalho. `rules/` são regras puras, sem I/O nem relógio; `durable/` guarda o estado em SQLite via Pi Durable. Fala com os colaboradores só por tipos: as implementações chegam pela composição. |
 | `workers` | Sessões de agente (Builder, Revisores, Triager) no Pi ou no Claude Code; ferramentas, handoff, filtro de segredos e política de push. |
-| `sandbox` | Adapters `lambda` e `daytona`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação. |
+| `sandbox` | Adapters `lambda`, `daytona` e `lizard`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação. |
 | `issue-tracker` | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações. |
 | `code-repository` | Fatos de branches, PRs, checks, pilhas (stacked PRs) e entrega no GitHub. |
 | `protocol` | Envelopes versionados dos canais locais (CLI ↔ Controlador, Controlador ↔ workers). |
@@ -137,7 +138,7 @@ Todo módulo pode importar `contracts`, e quase todos `records`; essas setas for
 | `entrypoints` | Composição de produção, comandos `factory`, `setup`/`doctor` e build da Release. |
 
 Cada SDK de terceiro tem um único dono: SQLite e Pi Durable em `control/durable`; Pi, MCP e Claude Agent SDK em `workers`;
-Octokit nas zonas do GitHub; SDK do Daytona em `sandbox/daytona`.
+Octokit nas zonas do GitHub; SDK do Daytona em `sandbox/daytona`; SDK da Lizard em `sandbox/lizard`.
 
 ## 5. Ciclo de vida de um Trabalho
 
@@ -210,7 +211,7 @@ A branch é a fonte da verdade do código: o disco de um Sandbox é cache, nunca
 
 | Eixo | Hoje | Onde entra um novo |
 | --- | --- | --- |
-| Sandbox adapter | `lambda`, `daytona` | `src/sandbox/<adapter>/`, uma entrada em `sandboxes` na configuração com o seu `concurrency` |
+| Sandbox adapter | `lambda`, `daytona`, `lizard` | `src/sandbox/<adapter>/`, uma entrada em `sandboxes` na configuração com o seu `concurrency` |
 | Harness | Pi, Claude Code | ramo em `src/workers`, escolhido pelo campo `harness` do perfil de modelo de cada papel |
 | Issue tracker | GitHub Issues, Jira | `src/issue-tracker`, uma Ticket source na configuração ([guia Jira](jira-installation.md)) |
 

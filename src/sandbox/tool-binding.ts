@@ -61,6 +61,7 @@ export type ReadResult = z.infer<typeof readResultSchema>;
 export const adapterToolBoundaries = {
   lambda: { profileOrigin: 'factory-lambda-ssh-channel-v1', guestConventions: 'ssh-channel' },
   daytona: { profileOrigin: 'factory-daytona-ssh-channel-v1', guestConventions: 'ssh-channel' },
+  lizard: { profileOrigin: 'factory-lizard-ssh-channel-v1', guestConventions: 'ssh-channel' },
 } as const satisfies Record<SandboxAdapter, { profileOrigin: string; guestConventions: 'ssh-channel' }>;
 export type QualifiedProfileOrigin = (typeof adapterToolBoundaries)[SandboxAdapter]['profileOrigin'];
 export const profileQualified = (origin: string | undefined): boolean =>

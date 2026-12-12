@@ -3,8 +3,11 @@ import type { SandboxAdapter } from '../configuration.js';
 import { daytonaBootRecordFields } from '../daytona/record.js';
 import { lambdaBootRecordFields } from '../lambda/record.js';
 
-/** The adapters whose boots the boot life serves; each keeps its records under `<root>/<adapter>/works`. */
-export type BootAdapter = SandboxAdapter;
+/**
+ * The adapters whose boots the boot life serves; each keeps its records under `<root>/<adapter>/works`. An adapter that runs no Work yet
+ * has no boot record: when it boots Works it joins this union with the fields its service, image, size and machine are reached by.
+ */
+export type BootAdapter = Exclude<SandboxAdapter, 'lizard'>;
 
 const instant = z.string().min(1);
 /** The fields of a boot record every adapter has; each adapter adds where its service is reached, its image, its size and its machine. */

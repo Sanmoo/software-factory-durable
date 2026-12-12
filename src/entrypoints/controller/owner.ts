@@ -17,10 +17,12 @@ import type { composeProductionExecution, composeProductionTriage, composeRuntim
 import type { createGitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
 
-const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID', string> = {
+const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID' | 'SANDBOX_ADAPTER_NOT_RUNNABLE', string> = {
   WORKER_PROFILE_UNSUPPORTED: `Every role must name a worker profile of the release explicitly: on the Pi, ${piModelsAccepted}. Storage was not opened.`,
   SANDBOX_CONFIGURATION_INVALID:
     'The configured sandbox adapter cannot be composed by this release; there is no fallback to another sandbox. Storage was not opened.',
+  SANDBOX_ADAPTER_NOT_RUNNABLE:
+    'A Sandbox adapter of `sandboxes` runs no Work in this release yet; remove its entry to start the controller. `factory doctor` still diagnoses it. Storage was not opened.',
 };
 
 /**

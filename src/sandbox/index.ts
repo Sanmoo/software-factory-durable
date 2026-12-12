@@ -5,6 +5,7 @@ import type { RemoveResult, ResourceRemoval } from './remove.js';
 import { cleanupLambdaImages, createLambdaSandbox, reconcileLambdaRuntime, type LambdaSandboxOptions } from './lambda/adapter.js';
 import { liveBootEnvironments } from './boot/sandbox.js';
 import { cleanupDaytonaImages, createDaytonaSandbox, reconcileDaytonaRuntime, type DaytonaSandboxOptions } from './daytona/adapter.js';
+import { createLizardSandbox, type LizardSandboxOptions } from './lizard/adapter.js';
 // The Daytona adapter's profile and the narrow port to the Daytona organization (the SDK in production; tests compose the in-memory
 // account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
 export type { DaytonaProfile } from './daytona/profile.js';
@@ -20,6 +21,24 @@ export type {
   DaytonaServiceFailure,
   DaytonaServiceResult,
 } from './daytona/service.js';
+// The Lizard adapter's profile and the narrow port to the Lizard account (the SDK in production; tests compose the in-memory account of
+// `test/sandbox/lizard-service-fake.ts` through `lizardService`). Nothing outside `src/sandbox/lizard/` knows how the API is reached.
+export type { LizardProfile } from './lizard/profile.js';
+export { lizardSizes, type LizardSize } from './lizard/service.js';
+export type {
+  LizardCommandResult,
+  LizardExposedPort,
+  LizardProject,
+  LizardRegion,
+  LizardSandbox,
+  LizardSandboxRequest,
+  LizardSandboxSummary,
+  LizardService,
+  LizardServiceFactory,
+  LizardServiceFailure,
+  LizardServiceResult,
+  LizardSnapshot,
+} from './lizard/service.js';
 // The Lambda adapter's own image cleanup and controller-start reconciliation; the module's are `cleanupImages` and `reconcileRuntime`.
 export { cleanupLambdaImages, reconcileLambdaRuntime } from './lambda/adapter.js';
 // The installation's single adapter selection and its boot duration (pure; composition and diagnostics).
@@ -156,6 +175,13 @@ const sandboxAdapterImplementations = {
     reconcileRuntime: reconcileDaytonaRuntime,
     cleanupImages: cleanupDaytonaImages,
   },
+  // No Work runs on Lizard yet: no boot of it can be live, and it has no runtime or snapshots of the installation to reconcile.
+  lizard: {
+    sandbox: createLizardSandbox,
+    liveEnvironments: async (_root: string): Promise<EnvironmentRef[]> => [],
+    reconcileRuntime: async (_input: { root: string; configuration: unknown }) => ({ status: 'not-applicable' as const }),
+    cleanupImages: async (_input: { root: string; configuration: unknown; image?: string | undefined; confirm: boolean }) => null,
+  },
 } satisfies Record<SandboxAdapter, unknown>;
 
 /**
@@ -195,7 +221,8 @@ export function createSandbox<A extends SandboxAdapter>({
   toolEndpoint,
   ...options
 }: LambdaSandboxOptions &
-  DaytonaSandboxOptions & {
+  DaytonaSandboxOptions &
+  LizardSandboxOptions & {
     /** The adapter whose environments this port serves. */
     adapter: A;
     toolEndpoint?: string;

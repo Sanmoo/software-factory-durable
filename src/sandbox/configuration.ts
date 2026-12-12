@@ -1,15 +1,17 @@
 import { daytonaProfileRefusals, daytonaProfileSchema, type DaytonaProfile } from './daytona/profile.js';
 import { lambdaProfileSchema, type LambdaProfile } from './lambda/profile.js';
+import { lizardProfileRefusals, lizardProfileSchema, type LizardProfile } from './lizard/profile.js';
 import { bootDuration, type BootDuration } from './profile-fields.js';
 
 /** The sandbox adapters an entry of the installation's `sandboxes` list can name in `adapter` (ADR 0017: Gondolin is gone). */
-export const sandboxAdapters = ['lambda', 'daytona'] as const;
+export const sandboxAdapters = ['lambda', 'daytona', 'lizard'] as const;
 export type SandboxAdapter = (typeof sandboxAdapters)[number];
 
 export type SandboxAdapterSelection =
   /** The effective profile keeps its `adapter`. */
   | { status: 'selected'; adapter: 'lambda'; bootDuration: BootDuration; configuration: LambdaProfile }
   | { status: 'selected'; adapter: 'daytona'; bootDuration: BootDuration; configuration: DaytonaProfile }
+  | { status: 'selected'; adapter: 'lizard'; bootDuration: BootDuration; configuration: LizardProfile }
   | {
       status: 'refused';
       /** The adapter the configuration names (`null`: it names none that exists). */ adapter: SandboxAdapter | null;
@@ -21,7 +23,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 
 /**
  * Pure: the adapter ONE profile selects, with its boot duration and its own effective profile. A profile must name its adapter;
- * any adapter but `lambda` and `daytona`, or none, is refused at `${path}.adapter`. `path` prefixes the refused paths. The installation's
+ * any adapter but `lambda`, `daytona` and `lizard`, or none, is refused at `${path}.adapter`. `path` prefixes the refused paths. The installation's
  * list is `selectSandboxAdapters`. There is never a fallback from one adapter to another.
  */
 export function selectSandboxAdapter(configuration: unknown, path = 'sandbox'): SandboxAdapterSelection {
@@ -41,9 +43,19 @@ export function selectSandboxAdapter(configuration: unknown, path = 'sandbox'): 
       };
     return { status: 'selected', adapter, bootDuration: bootDuration(parsed.data), configuration: parsed.data };
   }
+  if (adapter === 'lizard') {
+    const parsed = lizardProfileSchema.safeParse(configuration);
+    if (!parsed.success)
+      return {
+        status: 'refused',
+        adapter,
+        errors: lizardProfileRefusals(path, parsed.error.issues).map(refusal => ({ code: 'SANDBOX_CONFIGURATION_INVALID' as const, ...refusal })),
+      };
+    return { status: 'selected', adapter, bootDuration: bootDuration(parsed.data), configuration: parsed.data };
+  }
   return { status: 'refused', adapter: null, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: `${path}.adapter` }] };
 }
-type AdapterProfile = { lambda: LambdaProfile; daytona: DaytonaProfile };
+type AdapterProfile = { lambda: LambdaProfile; daytona: DaytonaProfile; lizard: LizardProfile };
 type SandboxConfigurationError = Extract<SandboxAdapterSelection, { status: 'refused' }>['errors'][number];
 /**
  * The effective profile `configuration` selects for `adapter`; without one (`profile: null`), why: the profile's own refusal, or

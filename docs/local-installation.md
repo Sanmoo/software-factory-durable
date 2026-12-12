@@ -212,7 +212,9 @@ API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-
 `sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Os adapters são
 `lambda` e `daytona`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o
 perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
-[instalação Daytona](daytona-installation.md) (API key do Operador). A capacidade da instalação é a soma dos Slots. São
+[instalação Daytona](daytona-installation.md) (API key do Operador). O adapter `lizard` também se declara aqui e o
+`doctor` o diagnostica, mas ele ainda não roda Works: enquanto estiver listado, o controlador recusa a partida
+(`SANDBOX_ADAPTER_NOT_RUNNABLE`) e só o `factory doctor` fala com a conta Lizard. A capacidade da instalação é a soma dos Slots. São
 recusados, com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
 (`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou desconhecido e perfil inválido
 (`SANDBOX_CONFIGURATION_INVALID`).

@@ -73,3 +73,15 @@ test('a Daytona selection is prepared and started by the Daytona adapter: no San
     code: 'SANDBOX_CONFIGURATION_INVALID',
   });
 });
+
+test('a Lizard selection is refused by Prepare and Start: the adapter runs no Work yet', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-adapter-selection-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sandbox = createSandbox({ root, adapter: 'lizard' });
+  const lizard = { adapter: 'lizard', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/lizard-api-key', projectId: 'proj_acme' };
+  const refused = { status: 'failure', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE' };
+  assert.deepEqual(await sandbox.prepare({ workId: 'work-1', configuration: lizard }), refused);
+  assert.deepEqual(await sandbox.start({ environment: `env-${'0'.repeat(64)}` as never, configuration: lizard }), refused);
+  // A profile of another adapter is never prepared or started by the Lizard adapter.
+  assert.deepEqual(await sandbox.prepare({ workId: 'work-1', configuration: { adapter: 'lambda', schemaVersion: 1 } }), refused);
+});

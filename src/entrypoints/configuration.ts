@@ -9,6 +9,7 @@ import {
   type InvestigationHostProbe,
   type InvestigationPrerequisite,
   type LambdaServiceFactory,
+  type LizardServiceFactory,
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
@@ -133,6 +134,7 @@ async function factoryDefinitionOf(
 /** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
  * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests.
+ * `lizardService`: how a Lizard entry's account is reached; the Lizard SDK by default, a double in tests.
  * `factoryDefinitionTip`: how the controller reads the tip of the definition branch at the start; without it, the applied copy alone.
  * `readOnly`: the tip is decided on as at the start and the applied copy is left as it is (`upgrade` never writes the Factory definition). */
 export async function readConfiguration(
@@ -141,6 +143,7 @@ export async function readConfiguration(
     lambdaService,
     hostTool,
     daytonaService,
+    lizardService,
     triageHost,
     factoryDefinitionTip,
     readOnly,
@@ -148,6 +151,7 @@ export async function readConfiguration(
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
     daytonaService?: DaytonaServiceFactory;
+    lizardService?: LizardServiceFactory;
     triageHost?: InvestigationHostProbe;
     factoryDefinitionTip?: FactoryDefinitionTipReader | undefined;
     readOnly?: boolean;
@@ -160,6 +164,7 @@ export async function readConfiguration(
       ...(lambdaService ? { lambdaService } : {}),
       ...(hostTool ? { hostTool } : {}),
       ...(daytonaService ? { daytonaService } : {}),
+      ...(lizardService ? { lizardService } : {}),
     });
   const read = await tolerantDocument(join(root, 'config.yaml'));
   if (!read) {
