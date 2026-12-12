@@ -515,27 +515,34 @@ export function createDispatcher(deps: {
    * join follow. A person's pull request on top stops the Work, as a refused join does. Returns whether GitHub was read.
    */
   async function joinFromTrunk(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
+    const join = trunkJoin(work, listing);
+    if (!join || !deps.access.repository.readStack) return false;
+    const { base, pullRequest, configured } = join;
+    const number = await stackTop(work, configured, base.pullRequest);
+    const top = number === null ? null : ownTop(work, listing, number);
+    if (top) {
+      await retargetToTop(work, configured, pullRequest, top);
+      await settleStackStop(work, null, ['join-refused']);
+    } else if (number !== null)
+      await settleStackStop(work, { cause: 'join-refused', code: 'BASE_NOT_STACK_TOP', pullRequest, basePullRequest: base.pullRequest, top: number }, []);
+    return true;
+  }
+  /** The top pull request of the native stack the Base's is on, or the Base's own when on none; null when not read (observed). */
+  async function stackTop(work: WorkRecord, configured: GitHubScope, basePullRequest: number): Promise<number | null> {
+    const read = await deps.access.repository.readStack!(configured, basePullRequest).catch(() => null);
+    if (read?.kind === 'observed') return read.stack?.pullRequests.at(-1) ?? basePullRequest;
+    observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
+    return null;
+  }
+  /** The Base a Work published over the trunk may stack on, its pull request and scope, while nothing of its own is under way. */
+  const trunkJoin = (work: WorkRecord, listing: readonly WorkRecord[]) => {
     const base = work.dependencies?.latest?.stackedOn;
     const pull = work.publication?.state === 'published' ? work.publication.pullRequest : null;
     const configured = configuredScope(work);
-    const readStack = deps.access.repository.readStack?.bind(deps.access.repository);
-    if (!base || !pull || !configured || !readStack || !publishedOverTrunk(work) || !settledOf(work) || isBase(work, listing)) return false;
-    const read = await readStack(configured, base.pullRequest).catch(() => null);
-    if (read?.kind !== 'observed') {
-      observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
-      return true;
-    }
-    const number = read.stack?.pullRequests.at(-1) ?? base.pullRequest;
-    const top = ownTop(work, listing, number);
-    if (!top) {
-      const stop = { cause: 'join-refused' as const, code: 'BASE_NOT_STACK_TOP' as const, pullRequest: pull.number, basePullRequest: base.pullRequest };
-      await settleStackStop(work, { ...stop, top: number }, []);
-      return true;
-    }
-    await retargetToTop(work, configured, pull.number, top);
-    await settleStackStop(work, null, ['join-refused']);
-    return true;
-  }
+    return base && pull && configured && movable(work, listing) ? { base, pullRequest: pull.number, configured } : null;
+  };
+  /** Whether the Work may leave the trunk for a pile now: published over it, settled between Executions, and no Base of another Work. */
+  const movable = (work: WorkRecord, listing: readonly WorkRecord[]) => publishedOverTrunk(work) && settledOf(work) && !isBase(work, listing);
   /** Whether another open Work stands on this one in a pile. shortcut: such a Work stays over the trunk, until its whole pile can move. */
   const isBase = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.some(item => item.result === 'open' && stackedBase(item) === work.work_id);
   /** A refused join: retargeted to a top of the Factory, stopped by a stack a person arranged, or observed to be tried again. */
