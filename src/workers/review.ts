@@ -249,15 +249,15 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
   let count = 0;
   let bashCount = 0;
   const normalize = (path: unknown) => (typeof path === 'string' ? posix.normalize(path.startsWith('/') ? path : `/workspace/${path}`) : '');
-  // The reviewer's read reaches the checkout and the round's artifacts alone; a path outside them is context it consults with bash, where no
+  // The read tool serves the paths under /workspace and /artifacts alone; outside them is context the reviewer consults with bash, where no
   // required input lives. A failure there is therefore an answer, never an unreadable source of the opinion.
-  const outsideRound = (path: string) => path !== '' && !(path.startsWith('/workspace/') || path.startsWith('/artifacts/'));
+  const outsideReadScope = (path: string) => path !== '' && !(path.startsWith('/workspace/') || path.startsWith('/artifacts/'));
   /**
-   * Whether a failed read is an answer the reviewer can act on rather than a failed source: a directory, an absent path, or a path outside the
-   * checkout and the round's artifacts, which only bash reaches.
+   * Whether a failed read is an answer the reviewer can act on rather than a failed source: a directory, an absent path, or a path outside
+   * /workspace and /artifacts, which only bash reaches.
    */
   const answered = (path: string, error: unknown) =>
-    (error instanceof Error && (error.message.startsWith('READ_IS_DIRECTORY') || error.message.startsWith('READ_NOT_FOUND'))) || outsideRound(path);
+    (error instanceof Error && (error.message.startsWith('READ_IS_DIRECTORY') || error.message.startsWith('READ_NOT_FOUND'))) || outsideReadScope(path);
   /** The offset the failed read asked for, when it is a whole line number; the file is then read again from there. */
   const offsetOf = (input: { offset?: unknown }) =>
     typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset > 0 ? { offset: input.offset } : {};

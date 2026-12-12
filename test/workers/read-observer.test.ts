@@ -36,6 +36,27 @@ test('a limited read that reaches the end of the file is a full read; a limited 
 const beyond = (offset: number, lines: number) => ({ error: new Error(`Offset ${offset} is beyond end of file (${lines} lines total)`) });
 const text = (value: string) => ({ details: undefined, content: [{ type: 'text', text: value }] });
 
+// A clean opinion of the Spec reviewer over the reads the observer saw: the only fields the fixture varies are the round, the required inputs
+// and the coverage justification; the rest is what composeOpinion needs to accept the verdict.
+const specOpinion = (host: ReturnType<typeof createReadObserver>, review: { round: number; required: string[]; justification: string }) =>
+  composeOpinion({
+    role: 'spec',
+    invocationId: 'spec-x',
+    status: 'completed',
+    sessionFile: null,
+    finalText: JSON.stringify({
+      role: 'spec',
+      conclusion: 'clean',
+      coverage: { scope: 'broad', justification: review.justification, examined: ['/workspace/checkout/src/Account.java'] },
+      findings: [],
+      limitations: [],
+    }),
+    review: { round: review.round, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: review.required, missing: [] },
+    model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+    profile: { id: 'p', modelBudget: 'reviewer-v1' },
+    host: host.summary(review.required),
+  });
+
 test('ticket 51: a read past the end of a file already read to its last line is not a failed read', () => {
   const observer = createReadObserver();
   observer.observe({ path: '/workspace/checkout/src/Account.java' }, text('class Account {}'));
@@ -72,23 +93,7 @@ test('ticket 51: a read past the end of a file NOT read to its end, and any othe
 
 test('ticket 51: the pilot case concludes clean; a genuinely failed read still downgrades it, and the opinion names the path and offset', () => {
   const opinion = (observer: ReturnType<typeof createReadObserver>) =>
-    composeOpinion({
-      role: 'spec',
-      invocationId: 'spec-x',
-      status: 'completed',
-      sessionFile: null,
-      finalText: JSON.stringify({
-        role: 'spec',
-        conclusion: 'clean',
-        coverage: { scope: 'broad', justification: 'all read', examined: ['/workspace/checkout/src/Account.java'] },
-        findings: [],
-        limitations: [],
-      }),
-      review: { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: ['/workspace/checkout/src/Account.java'], missing: [] },
-      model: { providerId: 'openai', modelId: 'gpt-6-luna' },
-      profile: { id: 'p', modelBudget: 'reviewer-v1' },
-      host: observer.summary(['/workspace/checkout/src/Account.java']),
-    });
+    specOpinion(observer, { round: 1, required: ['/workspace/checkout/src/Account.java'], justification: 'all read' });
   const pilot = createReadObserver();
   pilot.observe({ path: '/workspace/checkout/src/Account.java', offset: 1, limit: 2000 }, text('class Account {}'));
   pilot.observe({ path: '/workspace/checkout/src/Account.java', offset: 401 }, beyond(401, 259));
@@ -175,31 +180,13 @@ test('a path under /workspace or /artifacts keeps its failed read: the checkout,
 });
 
 test('an opinion whose only failed reads are outside the checkout stays clean; a required input never read still makes it incomplete', () => {
-  const version = 'e'.repeat(64);
-  const opinion = (observer: ReturnType<typeof createReadObserver>, required: string[]) =>
-    composeOpinion({
-      role: 'spec',
-      invocationId: 'spec-x',
-      status: 'completed',
-      sessionFile: null,
-      finalText: JSON.stringify({
-        role: 'spec',
-        conclusion: 'clean',
-        coverage: { scope: 'broad', justification: 'judged with the SDK context read through bash', examined: ['/workspace/checkout/src/box-shadow.ts'] },
-        findings: [],
-        limitations: [],
-      }),
-      review: { round: 7, attempt: 1, handoffIndexSha256: version, required, missing: [] },
-      model: { providerId: 'openai', modelId: 'gpt-6-luna' },
-      profile: { id: 'p', modelBudget: 'reviewer-v1' },
-      host: observer.summary(required),
-    });
   const outside = createReadObserver();
   outside.observe({ path: '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart' }, { error: new Error('READ_PATH_DENIED') });
   outside.observe({ path: '/sdks/lib/box_shadow.dart', offset: 900 }, beyond(900, 20));
-  const clean = opinion(outside, []);
+  const justify = 'judged with the SDK context read through bash';
+  const clean = specOpinion(outside, { round: 7, required: [], justification: justify });
   assert.deepEqual([clean.conclusion, clean.hostChecks.downgraded, clean.hostChecks.failedReads], ['clean', [], []]);
-  const unread = opinion(outside, ['/artifacts/review/r7/index.json']);
+  const unread = specOpinion(outside, { round: 7, required: ['/artifacts/review/r7/index.json'], justification: justify });
   assert.deepEqual(
     [unread.conclusion, unread.hostChecks.downgraded],
     ['incomplete', ['REQUIRED_INPUT_NOT_FULLY_READ']],

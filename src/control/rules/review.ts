@@ -197,9 +197,9 @@ export function planReviews(input: {
       'A read answered READ_NOT_FOUND means the path does not exist. Context the instructions name but which does not exist is NOT a limitation and ' +
         'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
         'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).',
-      'A read answered READ_PATH_DENIED means the path is not under /workspace or /artifacts: the read tool reaches the checkout and the round ' +
-        'artifacts alone, and context outside them (an SDK, a library installed in the guest) is consulted with bash. A read that fails outside those ' +
-        'paths is NOT a limitation and never makes your opinion incomplete.',
+      'A read answered READ_PATH_DENIED means the read tool does not serve that path: it reads the paths under /workspace and /artifacts, so ' +
+        'context outside them (an SDK, a library installed in the guest) is consulted with bash. A read that fails outside those paths is NOT a ' +
+        'limitation and never makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is (SOURCE_UNREADABLE).',
       ...refusedVerdictNote(role, input.previousFailures),
       reviewVerdictFormat(role),
     ].join('\n\n');

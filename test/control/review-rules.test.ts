@@ -209,12 +209,16 @@ test('ticket 14 real run v7: the reviewer prompt says that named-but-nonexistent
   }
 });
 
-test('the reviewer prompt says the read reaches only the checkout and the round artifacts, and that a failure outside them is no limitation', async () => {
+test('the reviewer prompt says the read serves only the paths under /workspace and /artifacts, and that a failure outside them is no limitation', async () => {
   const { planReviews } = await import('../../src/control/rules/review.js');
   for (const plan of planReviews({ executionId: 'e', round: 1, attempt: 1, handoff })) {
-    assert.match(plan.prompt, /A read answered READ_PATH_DENIED means the path is not under \/workspace or \/artifacts/);
+    assert.match(
+      plan.prompt,
+      /A read answered READ_PATH_DENIED means the read tool does not serve that path: it reads the paths under \/workspace and \/artifacts/,
+    );
     assert.match(plan.prompt, /context outside them \(an SDK, a library installed in the guest\) is consulted with bash/);
     assert.match(plan.prompt, /A read that fails outside those paths is NOT a limitation and never makes your opinion incomplete/);
+    assert.match(plan.prompt, /inside them, an EXISTING file that cannot be read still is \(SOURCE_UNREADABLE\)/);
   }
 });
 
@@ -345,9 +349,9 @@ const notFound =
   'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
   'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).';
 const pathDenied =
-  'A read answered READ_PATH_DENIED means the path is not under /workspace or /artifacts: the read tool reaches the checkout and the round ' +
-  'artifacts alone, and context outside them (an SDK, a library installed in the guest) is consulted with bash. A read that fails outside those ' +
-  'paths is NOT a limitation and never makes your opinion incomplete.';
+  'A read answered READ_PATH_DENIED means the read tool does not serve that path: it reads the paths under /workspace and /artifacts, so ' +
+  'context outside them (an SDK, a library installed in the guest) is consulted with bash. A read that fails outside those paths is NOT a ' +
+  'limitation and never makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is (SOURCE_UNREADABLE).';
 const specAxis =
   'Judge the proposal ONLY against the preserved request (the Ticket and the documents it explicitly references): requirements missing or partial, ' +
   'behaviour not asked for, and requirements that look wrong. Every finding has basis "requirement" and references the preserved source (path#section). ' +
