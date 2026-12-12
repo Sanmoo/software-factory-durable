@@ -1,7 +1,8 @@
 # Ambiente enxuto do pi-sbx (perfil lean, adapter docker): Node e npm fixados como em package.json,
 # as ferramentas do Contract do pi-sbx, gitleaks (Entry Points) e rtk (pi-rtk-optimizer reescreve comandos para `rtk ...`).
 # python3, strace, openssh-client e patch: testes do tier ci os chamam no host.
-FROM node:24.21.0-bookworm-slim
+# trixie (glibc 2.41): o rtk de aarch64 só sai em build gnu, que exige glibc >= 2.39 (bookworm tem 2.36).
+FROM node:24.21.0-trixie-slim
 ARG GITLEAKS_VERSION=8.30.1
 ARG RTK_VERSION=0.51.0
 RUN apt-get update \
