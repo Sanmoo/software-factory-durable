@@ -47,10 +47,14 @@ test('a tool failure ends the session naming the call in flight, and never its t
 });
 
 test('the first path that ends the session keeps its cause when a tool failure fires later', { timeout: remainingMs() }, async t => {
+  // The deadline is the injected time: the test fires the session's deadline from inside the Bash call in flight, so the order of the two
+  // paths never depends on how long the session took to reach its first tool call. The duration below only arms the deadline.
+  const deadline = new AbortController();
   const run = await buildInProcess(t, [bash('echo slow'), { text: 'never sent: the deadline ended the session' }], {
     deadlineMs: 20,
+    deadline: deadline.signal,
     onBash: async () => {
-      await new Promise(resolve => setTimeout(resolve, 200));
+      deadline.abort();
       throw new Error('the guest channel dropped after the deadline');
     },
   });
