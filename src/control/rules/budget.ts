@@ -187,8 +187,8 @@ export function costLimitImpediment(work_id: string, since: string, spent: CostS
     since,
     nextStep:
       `The estimated cost of this Work reached its ceiling (${usd(spent.usd)} of ${usd(ceiling)}${costGap(spent.unmeasured)}). ` +
-      'Nothing runs until a developer decides: the Factory asks on the Ticket whether to continue, with another whole ceiling, or to end the Work. ' +
-      `The Operator extends the ceiling explicitly with \`factory grant ${work_id} --cost <usd>\`; inspect with \`factory show ${work_id}\`.`,
+      'Nothing runs until someone decides, and the Factory asks the developer on the Ticket whether to continue, with another whole ceiling, or ' +
+      `to end the Work; the Operator may extend the ceiling with \`factory grant ${work_id} --cost <usd>\`. Inspect with \`factory show ${work_id}\`.`,
   });
 }
 

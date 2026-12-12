@@ -451,7 +451,7 @@ Given('um repositório com teto de custo de um dólar por Work', function (this:
   this.costsEveryActivity(0.4);
 });
 // The providers of the scenario report no cost estimate at all: the spend of the Work stays unknown.
-Given('um repositório cujas atividades não medem o custo', function (this: FactoryWorld) {
+Given('um mundo cujas atividades não medem o custo', function (this: FactoryWorld) {
   this.costsEveryActivity(null);
 });
 Given('um PR de outra pessoa, aberto, que só cita o Ticket {string}', function (this: FactoryWorld, name: string) {
