@@ -1,7 +1,5 @@
-import { constants } from 'node:fs';
-import { access, lstat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Diagnostic } from '../../contracts/index.js';
+import { readApiKey } from '../api-key-file.js';
 import { hostToolChecks, type HostToolProbe } from '../host-tools.js';
 import { bootDurationCheck } from '../profile-fields.js';
 import type { LizardProfile } from './profile.js';
@@ -14,24 +12,6 @@ const fewNames = (items: readonly { id: string }[]) =>
     .slice(0, 5)
     .map(item => item.id)
     .join(', ');
-
-/**
- * The key in `apiKeyFile`, read only from a private regular file of this account under a private `credentials/` (the rule of every
- * credential file); `null` when it is missing, unreadable, empty or not private. The value never leaves the adapter.
- */
-export async function readApiKey(root: string, file: string): Promise<string | null> {
-  try {
-    const path = join(root, file);
-    const [info, parent] = [await lstat(path), await lstat(join(root, 'credentials'))];
-    const own = (entry: typeof info) => entry.uid === process.getuid?.() && (entry.mode & 0o077) === 0 && !entry.isSymbolicLink();
-    if (!info.isFile() || !own(info) || !parent.isDirectory() || !own(parent)) return null;
-    await access(path, constants.R_OK);
-    const key = (await readFile(path, 'utf8')).trim();
-    return key.length > 0 && key.length <= 4096 && !/\s/.test(key) ? key : null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * "Validar" for a Lizard entry: the host tools of the channel, the key file, the API with that key, the project it reaches and the region

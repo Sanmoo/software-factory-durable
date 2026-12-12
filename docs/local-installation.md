@@ -212,9 +212,10 @@ API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-
 `sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Os adapters são
 `lambda` e `daytona`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o
 perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
-[instalação Daytona](daytona-installation.md) (API key do Operador). O adapter `lizard` também se declara aqui e o
-`doctor` o diagnostica, mas ele ainda não roda Works: enquanto estiver listado, o controlador recusa a partida
-(`SANDBOX_ADAPTER_NOT_RUNNABLE`) e só o `factory doctor` fala com a conta Lizard. A capacidade da instalação é a soma dos Slots. São
+[instalação Daytona](daytona-installation.md) (API key do Operador). O adapter `lizard` também se declara aqui e é
+diagnosticado: o `doctor` e a própria partida leem o arquivo da key e consultam a API com ela, como fazem para o `daytona`. Ele
+ainda não roda Works, então o controlador recusa a partida (`SANDBOX_ADAPTER_NOT_RUNNABLE`) enquanto houver uma entrada `lizard`
+em `sandboxes`. A capacidade da instalação é a soma dos Slots. São
 recusados, com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
 (`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou desconhecido e perfil inválido
 (`SANDBOX_CONFIGURATION_INVALID`).
@@ -723,8 +724,9 @@ relocação por cópia.
 A partida compõe a Execution e, onde a Triagem está ligada, também a Triagem, a partir da configuração: uma composição recusada recusa
 a partida inteira, antes de abrir o storage, sem fallback. A recusa é `CONFIGURATION_UNSUPPORTED`, com o motivo em `reason` e os papéis
 recusados em `roles`: `WORKER_PROFILE_UNSUPPORTED` quando um papel pede um `provider`/`model` que a release não distribui (os papéis da
-Execution — `builder`, `standards`, `spec` — ou o papel `triager` da Triagem) e `SANDBOX_CONFIGURATION_INVALID` quando a lista
-`sandboxes` não elege um adapter que esta release componha (`roles` vazio). A `message` da recusa diz que o storage não foi aberto e,
+Execution — `builder`, `standards`, `spec` — ou o papel `triager` da Triagem), `SANDBOX_CONFIGURATION_INVALID` quando a lista
+`sandboxes` não elege um adapter que esta release componha e `SANDBOX_ADAPTER_NOT_RUNNABLE` quando ela lista um adapter que esta
+release ainda não compõe (o `lizard`), os dois com `roles` vazio. A `message` da recusa diz que o storage não foi aberto e,
 quando o motivo é o perfil, nomeia o que a release aceita.
 
 ### Upgrade entre Releases

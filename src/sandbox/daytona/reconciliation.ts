@@ -9,7 +9,7 @@ import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { bootLabelKey } from './boot.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaService, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
-import { readApiKey } from './validate.js';
+import { readApiKey } from '../api-key-file.js';
 
 /**
  * The inventory of the installation's Daytona Sandboxes at controller start (after the exclusive lock, before the storage opens), with the

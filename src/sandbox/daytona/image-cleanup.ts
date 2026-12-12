@@ -3,7 +3,7 @@ import type { ImageCleanupItem, ImageCleanupResult } from '../lambda/image-clean
 import { readDaytonaWorkImage } from './image.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaImage, DaytonaService, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
-import { readApiKey } from './validate.js';
+import { readApiKey } from '../api-key-file.js';
 
 /**
  * The explicit cleanup of the installation's Daytona images, with the rules of the Lambda adapter (`lambda/image-cleanup.ts`). Only images

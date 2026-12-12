@@ -6,7 +6,7 @@ import { guestSshPort, type IngressToken } from '../lambda/transport.js';
 import { readDaytonaWorkImage } from './image.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaService, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
-import { readApiKey } from './validate.js';
+import { readApiKey } from '../api-key-file.js';
 
 /**
  * The machine of a Daytona boot is a Sandbox: not persistent, created from the Work's image in the image's region, deleted when the boot
