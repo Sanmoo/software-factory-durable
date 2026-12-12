@@ -18,10 +18,14 @@ export const scope = 'src';
 export const duplicationLimit = 3;
 const policyFile = 'scripts/test-runner/static-metrics-tolerated.json';
 
-/** The functions of src/ above the complexity limit, at their identities. */
-export async function measureComplexity(root: string): Promise<Finding[]> {
+/**
+ * The functions of src/ above the complexity limit, at their identities. `cached`: ESLint keeps each file's result in dist/, keyed by its
+ * content and this configuration (complexity is measured one file at a time), as the Lint quality gate does outside integral validation.
+ */
+export async function measureComplexity(root: string, cached = false): Promise<Finding[]> {
   const eslint = new ESLint({
     cwd: root,
+    ...(cached ? { cache: true, cacheStrategy: 'content' as const, cacheLocation: join(root, 'dist/.complexity-cache') } : {}),
     overrideConfigFile: true,
     overrideConfig: [{ files: ['**/*.ts'], languageOptions: { parser: tseslint.parser }, rules: { complexity: ['error', limit] } }],
   });
@@ -55,9 +59,9 @@ export async function measureDuplication(root: string): Promise<{ percentage: nu
 }
 
 /** The complexity and duplication findings of the gate (cycles come with the cruise). */
-export async function scanStaticMetrics(root: string): Promise<{ findings: { rule: string; location: string }[]; summary: string }> {
+export async function scanStaticMetrics(root: string, cached = false): Promise<{ findings: { rule: string; location: string }[]; summary: string }> {
   const tolerated = parseTolerance(JSON.parse(await readFile(join(root, policyFile), 'utf8')));
-  const [complexity, duplication] = await Promise.all([measureComplexity(root), measureDuplication(root)]);
+  const [complexity, duplication] = await Promise.all([measureComplexity(root, cached), measureDuplication(root)]);
   const findings = matchComplexity(complexity, tolerated, file => file.startsWith(`${scope}/`));
   if (duplication.percentage > duplicationLimit)
     findings.push({

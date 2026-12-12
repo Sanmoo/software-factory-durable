@@ -131,6 +131,35 @@ export async function composeStatic(parts: StaticParts): Promise<StepResult[]> {
 /** The files the Format quality gate checks; .prettierignore holds its traversal exclusions. */
 const sourceGlob = '**/*.{ts,mts,cts,js,mjs,cjs}';
 
+/**
+ * Outside integral validation, ESLint and Prettier keep their results in dist/ (ignored by git and by both tools), keyed by each file's
+ * content, the tool's version and its configuration (ESLint's names its parser and plugins with their versions), so an unchanged file is
+ * not analyzed again. The Lint rules read one file at a time (no type information, no import resolution), so another file's change cannot
+ * change a cached result. Integral validation runs both from scratch, as it compiles.
+ */
+const cache = (tier: Tier, tool: string): string[] =>
+  tier === 'full' ? [] : ['--cache', '--cache-strategy', 'content', '--cache-location', `dist/.${tool}-cache`];
+
+/** The ESLint command line of the Lint quality gate, relative to the tree, over `files` or the whole tree. */
+export const eslintArguments = (tier: Tier, files: readonly string[] | 'all'): string[] => [
+  'node_modules/eslint/bin/eslint.js',
+  '--max-warnings',
+  '0',
+  '--format',
+  'json',
+  ...cache(tier, 'eslint'),
+  ...(files === 'all' ? ['.'] : files),
+];
+
+/** The Prettier command line of the Format quality gate (check mode only, it never rewrites), over `files` or the whole tree. */
+export const prettierArguments = (tier: Tier, files: readonly string[] | 'all'): string[] => [
+  'node_modules/prettier/bin/prettier.cjs',
+  '--list-different',
+  '--no-error-on-unmatched-pattern',
+  ...cache(tier, 'prettier'),
+  ...(files === 'all' ? [sourceGlob] : files),
+];
+
 /** The files a changed-set step analyzed, named in its report line so a Gate Proof can record them. */
 export const analyzedNames = (files: readonly string[]) => (files.length <= 10 ? files.join(', ') : `${files.length} files`);
 
@@ -232,7 +261,6 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       };
       // The files a changed-set step analyzes: handed by validation by change, the changed files in the fast Entry Point, else the whole tree.
       const filesOf = async (check: string): Promise<readonly string[] | 'all'> => changed?.[check] ?? (tier === 'fast' ? changedLintable(signal) : 'all');
-      const eslint = ['node_modules/eslint/bin/eslint.js', '--max-warnings', '0', '--format', 'json'];
       const linted = async (name: string, args: readonly string[]): Promise<StepResult> => {
         const step = await tool(name, args, signal);
         const findings = eslintFindings(step.output ?? '', root);
@@ -241,7 +269,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       const lint = async (): Promise<StepResult> => {
         const files = await filesOf('lint');
         if (files !== 'all' && !files.length) return { name: 'eslint (no changed files)', ms: 0, ok: true, check: 'lint' };
-        return linted(files === 'all' ? 'eslint' : `eslint (changed: ${analyzedNames(files)})`, [...eslint, ...(files === 'all' ? ['.'] : files)]);
+        return linted(files === 'all' ? 'eslint' : `eslint (changed: ${analyzedNames(files)})`, eslintArguments(tier, files));
       };
       const depcruise = async (): Promise<StepResult[]> => {
         const exit = await execute(
@@ -318,14 +346,9 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       };
       // The Format quality gate: check mode only (it never rewrites); over the files of filesOf.
       const format = async (): Promise<StepResult> => {
-        const prettier = ['node_modules/prettier/bin/prettier.cjs', '--list-different', '--no-error-on-unmatched-pattern'];
         const files = await filesOf('format');
         if (files !== 'all' && !files.length) return { name: 'prettier (no changed files)', ms: 0, ok: true, check: 'format', findings: [] };
-        const step = await tool(
-          files === 'all' ? 'prettier' : `prettier (changed: ${analyzedNames(files)})`,
-          [...prettier, ...(files === 'all' ? [sourceGlob] : files)],
-          signal,
-        );
+        const step = await tool(files === 'all' ? 'prettier' : `prettier (changed: ${analyzedNames(files)})`, prettierArguments(tier, files), signal);
         const listed = (step.output ?? '')
           .split('\n')
           .map(line => line.trim())
@@ -352,7 +375,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       // with the cruise (no-cycles, reported under Static metrics).
       const metrics = async (): Promise<StepResult> => {
         const started = Date.now();
-        const result = await scanStaticMetrics(root).catch(error => ({
+        const result = await scanStaticMetrics(root, tier !== 'full').catch(error => ({
           findings: [{ rule: 'static-metrics-unreadable', location: String((error as Error).message) }],
           summary: 'static metrics not measured',
         }));
