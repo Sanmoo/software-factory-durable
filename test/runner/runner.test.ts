@@ -844,9 +844,12 @@ test('validation by change runs each feature as a unit of the lanes, beside the 
   });
   const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
   assert.equal(outcome.exitCode, 1);
-  const entrega = events.indexOf('e2e features/entrega.feature'),
+  const delivered = events.indexOf('e2e features/entrega.feature'),
     painel = events.indexOf('e2e features/painel.feature');
-  assert.ok(entrega < events.indexOf('run test/a.test.ts') && painel < events.indexOf('run test/a.test.ts'), 'without history, first, as the costliest files');
+  assert.ok(
+    delivered < events.indexOf('run test/a.test.ts') && painel < events.indexOf('run test/a.test.ts'),
+    'without history, first, as the costliest files',
+  );
   assert.ok(painel < events.indexOf('e2e done features/entrega.feature'), 'in parallel with each other');
   assert.ok(events.indexOf('run test/a.test.ts') < events.indexOf('e2e done features/painel.feature'), 'in parallel with the test files');
   assert.equal(runs.length, 2);
