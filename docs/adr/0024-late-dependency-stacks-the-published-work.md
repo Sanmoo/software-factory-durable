@@ -1,6 +1,6 @@
 # 0024. Uma Dependência ligada depois da publicação empilha o Trabalho quando a pilha permitiria
 
-Status: aceita (grilling de #869, 2026-12-12). Ainda não implementada.
+Status: aceita (grilling de #869, 2026-12-12; implementada em #876).
 
 **Contexto.** Um desenvolvedor pode ligar uma Dependência entre dois Tickets cujos Trabalhos já têm PR aberto contra o tronco: B passa a ser bloqueado por A. A fábrica só relia as Dependências dos Trabalhos com fila pendente ou na conversão de Prontidão, e o empilhamento exigia que o PR de B já apontasse para a branch de A. B não entrava na pilha, não recebia o Reparo `BASE_MERGED` quando A era mergeado e, quando a Dependência era percebida, ficava com `DEPENDENCY_PENDING`, o que congela toda Execução, inclusive Reparos de review humano (ADR 0020).
 
