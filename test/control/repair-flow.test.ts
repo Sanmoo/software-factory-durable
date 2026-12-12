@@ -228,6 +228,62 @@ test('AC1/AC2/AC3/AC5/AC6/AC7: a confirmed conflict opens ONE correction charged
   assert.equal(blocked.budget!.corrections.consumed, 1);
 });
 
+test('a continuation with a big answer, big scope changes and the repair together still continues the session', async t => {
+  const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000000091';
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'ask', head: first, question: 'Which file name?', questionId },
+      { kind: 'implement', head: repaired },
+    ],
+    { correctionLimit: 1 },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  remote.main = advanced;
+  observe(remote, first, { mergeable: false, baseTip: advanced });
+  await h.settle(work => work.execution?.end?.outcome === 'question' && !work.execution.slot.held, 'the repair asked a question');
+  const asked = await h.work();
+  const correction = asked.correction!;
+  for (let n = 0; n < 4; n++) {
+    const receipt = (await h.control.accept({
+      request_id: `big-${n}`,
+      operation: 'update-scope',
+      work_id: asked.work_id,
+      reason: `Concrete change number ${n}: ${'€'.repeat(1900)}`,
+      origin: 'local-cli',
+    })) as { outcome?: string };
+    assert.equal(receipt.outcome, 'accepted');
+  }
+  const answered = (await h.control.accept({
+    request_id: 'a91',
+    operation: 'answer',
+    question_id: questionId,
+    text: `Use docs/factory-question.md ${'ø'.repeat(1900)}`,
+    origin: 'local-cli',
+  })) as { outcome?: string };
+  assert.equal(answered.outcome, 'accepted');
+  await h.settle(
+    () => h.activations().filter(item => item.phaseId === 'builder-continuation').length === 2,
+    'continuation',
+  );
+  await h.settle(work => work.execution?.request.resume?.reason === 'QUESTION_ANSWERED', 'the continuation recorded');
+  const continued = await h.work();
+  const activation = h.activations().filter(item => item.phaseId === 'builder-continuation')[1]!;
+  assert.equal(activation.phaseId, 'builder-continuation', 'the SAME session continues');
+  assert.match(activation.prompt, /^continue\n/m);
+  assert.equal(continued.execution!.request.session!.mode, 'continue');
+  assert.equal(continued.execution!.request.session!.reason, 'SESSION_COMPATIBLE');
+  assert.ok(new TextEncoder().encode(activation.prompt).length > 15000, 'the prompt is over the removed budget');
+  assert.ok(activation.prompt.includes('ø'.repeat(1900)), 'the whole answer is there');
+  for (let n = 0; n < 4; n++) assert.ok(activation.prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n}`);
+  assert.ok(activation.prompt.includes(`Factory repair (correction ${correction.correctionId})`) && activation.prompt.includes('MERGE_CONFLICT (main)'));
+  assert.deepEqual(continued.impediments.map(item => item.code), [], 'no impediment');
+});
+
 test('a conflict repair whose base only advanced after the conflict was recorded updates onto the newer tip without asking, and publishes over it', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const newest = '8'.repeat(40);

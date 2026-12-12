@@ -15,7 +15,10 @@ import { untilHolds } from '../runner/budget.js';
 // Workers activate/observe/deliver, credentials). NOT evidence of a real session reopened by the SDK (see the I-local worker tests).
 const sha = (question: string, context: string) => createHash('sha256').update(JSON.stringify({ question, context })).digest('hex');
 const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0')}`;
-type Script = { kind: 'complete'; hold?: Promise<void> } | { kind: 'ask'; questionId: string; question: string } | { kind: 'fail'; code: string };
+type Script =
+  | { kind: 'complete'; hold?: Promise<void> }
+  | { kind: 'ask'; questionId: string; question: string; context?: string }
+  | { kind: 'fail'; code: string };
 const sessionRef = (n: number, profile: Partial<WorkerSessionRef['profile']> = {}): WorkerSessionRef => ({
   ref: `r/boot${n}/w-abc/profile/sessions/s${n}.jsonl`,
   sessionId: `5e55a0b0-0000-4000-8000-${String(n).padStart(12, '0')}`,
@@ -149,11 +152,12 @@ function executionDoubles(
             return { status: 'success' as const, receipt, session };
           }
           if (script.kind === 'fail') return { status: 'failure' as const, code: script.code, session };
+          const context = script.context ?? '';
           const question: WorkerQuestion = {
             questionId: script.questionId,
             question: script.question,
-            context: '',
-            sha256: sha(script.question, ''),
+            context,
+            sha256: sha(script.question, context),
             reference: { workId: invocation.context.workId, id: '77777777-2222-4333-8444-555555555555' },
           };
           const ack = await events!.question!(question);
@@ -566,7 +570,7 @@ test('AC3: update-scope before the first Execution is part of its /implement pro
     'WORK_NOT_FOUND',
   );
   release();
-  await h.settle(async () => h.activations().length === 2, '#4 started');
+  await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[4]!.execution!.state === 'ended', '#4 ran');
   const prompt = h.activations()[1]!.prompt;
   assert.match(prompt, /^\/implement https:\/\/github\.com\/acme\/project\/issues\/4 /);
   assert.ok(prompt.includes('Authorized scope change scope-s5') && prompt.includes('```\nLimit the change to docs/; do not touch src/.\n```'));
@@ -609,7 +613,7 @@ test('AC3/finding 1: a delivery is not consumption — an update delivered by an
   await h.stop();
 });
 
-test('AC4/finding 4: an over-large initial prompt blocks explicitly (PROMPT_TOO_LARGE) instead of being truncated or sent', async t => {
+test('an initial prompt over 15.000 bytes with eight long authorized scope changes reaches the Builder whole', async t => {
   let release!: () => void;
   const hold = new Promise<void>(resolve => {
     release = resolve;
@@ -622,16 +626,50 @@ test('AC4/finding 4: an over-large initial prompt blocks explicitly (PROMPT_TOO_
     assert.equal((await updateScope(h.control(), `big-${n}`, four.work_id, `Concrete change number ${n}: ${'€'.repeat(1900)}`)).outcome, 'accepted');
   }
   release();
-  await h.settle(async () => (await h.byNumber())[4]!.impediments.some(item => item.code === 'PROMPT_TOO_LARGE'), 'blocked too large');
-  const blocked = (await h.byNumber())[4]!;
-  assert.equal(h.activations().length, 1, 'the over-large initial prompt never reached a Builder');
-  assert.deepEqual([blocked.execution!.state, blocked.execution!.slot.held, blocked.queue.pending], ['released', false, true]);
-  assert.match(blocked.impediments.find(item => item.code === 'PROMPT_TOO_LARGE')!.nextStep, /PROMPT_TOO_LARGE/);
+  await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[4]!.execution!.state === 'ended', '#4 ran');
+  const prompt = h.activations()[1]!.prompt;
+  assert.ok(new TextEncoder().encode(prompt).length > 15000, 'the prompt is over the removed budget');
+  for (let n = 0; n < 8; n++) assert.ok(prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n} is whole in the prompt`);
+  const started = (await h.show(four.work_id)).work;
+  assert.deepEqual(started.impediments.map(item => item.code), [], 'no impediment');
+  assert.deepEqual(started.questions, [], 'no Question');
+  assert.equal(started.execution!.state, 'ended');
   assert.deepEqual(
-    blocked.scopeUpdates!.map(item => item.state),
-    Array.from({ length: 8 }, () => 'pending'),
-    'nothing was silently dropped',
+    started.scopeUpdates!.map(item => [item.state, item.consumption]),
+    Array.from({ length: 8 }, () => ['consumed', 'execution-completed']),
+    'every scope change reached the Builder that ran and none was lost by a truncated prompt',
   );
+  await h.stop();
+});
+
+test('the answered-Questions instruction over 15.000 bytes carries the question, its context, the answer and every scope change', async t => {
+  const h = await harness(
+    t,
+    { pulls: {}, issues: [remoteIssue(3)] },
+    [{ kind: 'ask', questionId: qid(41), question: 'Which file name?', context: `The file the note names: ${'é'.repeat(3900)}` }, { kind: 'complete' }],
+    { observe: () => ({ state: 'lost', code: 'SESSION_FILE_MISSING', differences: [] }) },
+  );
+  await h.start();
+  await h.settle(
+    async () => (await h.byNumber())[3]?.execution?.end?.outcome === 'question' && !(await h.byNumber())[3]!.execution!.slot.held,
+    'question wait',
+  );
+  const work = (await h.byNumber())[3]!;
+  for (let n = 0; n < 4; n++) {
+    assert.equal((await updateScope(h.control(), `big41-${n}`, work.work_id, `Concrete change number ${n}: ${'€'.repeat(1900)}`)).outcome, 'accepted');
+  }
+  assert.equal((await answer(h.control(), 'a41', qid(41), `Use docs/factory-question.md ${'ø'.repeat(1970)}`)).outcome, 'accepted');
+  await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[3]!.execution!.state === 'ended', 'recovery ran');
+  const prompt = h.activations()[1]!.prompt;
+  assert.match(prompt, /^Factory recovery instruction/m);
+  assert.ok(new TextEncoder().encode(prompt).length > 15000, 'the instruction is over the removed budget');
+  assert.ok(prompt.includes(`The file the note names: ${'é'.repeat(3900)}`), 'the context the Builder gave in the Question is there');
+  assert.ok(prompt.includes(`Use docs/factory-question.md ${'ø'.repeat(1970)}`), 'the whole answer is there');
+  for (let n = 0; n < 4; n++) assert.ok(prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n}`);
+  const resumed = (await h.show(work.work_id)).work;
+  assert.deepEqual(resumed.impediments.map(item => item.code), [], 'no impediment');
+  assert.ok(resumed.questions.length <= 1, 'no Question is added by the instruction');
+  assert.ok(!resumed.questions.some(item => item === 'open'), 'no open Question');
   await h.stop();
 });
 
@@ -693,28 +731,6 @@ test('ticket 19 x 11: a continuation of an already-consumed correction stays PRE
   assert.notEqual(continued.timing!.startedAt, asked.execution!.timing!.startedAt);
   assert.equal(continued.timing!.duration?.kind, 'measured');
   assert.equal(continued.timing!.timeout, null);
-  await h.stop();
-});
-
-test('ticket 19 x 11: PROMPT_TOO_LARGE is a proven non-start: the reserved correction is RELEASED, never consumed', async t => {
-  let release!: () => void;
-  const hold = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const h = await harness(t, { pulls: {}, issues: [remoteIssue(3), remoteIssue(4)] }, [{ kind: 'complete', hold }, { kind: 'complete' }]);
-  await h.start();
-  await h.settle(async () => (await h.byNumber())[3]?.execution?.state === 'started' && (await h.byNumber())[4] !== undefined, '#3 running, #4 queued');
-  const four = (await h.byNumber())[4]!;
-  assert.equal(await requestCorrection(h.control(), four.work_id, 'Fix the documented defect.'), 'opened');
-  for (let n = 0; n < 8; n++)
-    assert.equal((await updateScope(h.control(), `big19-${n}`, four.work_id, `Concrete change number ${n}: ${'€'.repeat(1900)}`)).outcome, 'accepted');
-  release();
-  await h.settle(async () => (await h.byNumber())[4]!.impediments.some(item => item.code === 'PROMPT_TOO_LARGE'), 'blocked too large');
-  const blocked = (await h.show(four.work_id)).work;
-  assert.deepEqual(
-    [blocked.execution!.charge!.kind, blocked.execution!.charge!.state, blocked.budget!.corrections.reserved, blocked.budget!.corrections.consumed],
-    ['correction', 'released', null, 0],
-  );
   await h.stop();
 });
 
