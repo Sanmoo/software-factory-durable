@@ -276,11 +276,17 @@ Execução em andamento.
 strict. `rebase` reaplica os commits da branch sobre a base atual e publica pelo push com lease; use-o num
 repositório que integra por rebase-merge. `merge` faz `merge --no-ff` da base e resolve os conflitos no commit de
 merge, sem reescrever commit nenhum. Qualquer outro valor recusa a configuração. O método é gravado no pedido de
-Reparo quando ele começa. Quando a branch tem um commit que outra pessoa enviou (incorporado pela fábrica), o Reparo
-sempre atualiza por `merge`, qualquer que seja `repairUpdate`: o commit humano nunca é reescrito, a captura da proposta
-confere que ele segue ancestral do HEAD e a publicação com lease só sai assim. Sem commit humano, a atualização de um
-Trabalho empilhado sobre a nova ponta da Base é sempre por rebase. Uma release anterior a este campo recusa uma
-configuração que o declare: antes de um `upgrade rollback` para ela, remova `repairUpdate`.
+Reparo quando ele começa. Num repositório que aceita **só** rebase — os métodos que as configurações do repositório
+(`allow_merge_commit`, `allow_squash_merge`, `allow_rebase_merge`) e os rulesets aceitam deixam só o rebase —, o Reparo
+sempre atualiza por rebase, qualquer que seja `repairUpdate`: a fábrica lê os métodos aceitos no momento do Reparo e
+grava a estratégia forçada no pedido, porque um merge resolve o `mergeable` e deixa o PR sem `rebaseable`. Quando a
+branch tem um commit que outra pessoa enviou (incorporado pela fábrica), o Reparo sempre atualiza por `merge`, qualquer
+que seja `repairUpdate`: o commit humano nunca é reescrito, a captura da proposta confere que ele segue ancestral do
+HEAD e a publicação com lease só sai assim. Nesse repositório que só aceita rebase, um conflito com a base e um commit
+humano na branch não abrem Reparo: um rebase reescreveria o commit da pessoa e um merge não tornaria a branch
+reaplicável, então o Trabalho espera uma pessoa fazer o rebase e o `status` diz o motivo (`MERGE_CONFLICT`). Sem commit
+humano, a atualização de um Trabalho empilhado sobre a nova ponta da Base é sempre por rebase. Uma release anterior a
+este campo recusa uma configuração que o declare: antes de um `upgrade rollback` para ela, remova `repairUpdate`.
 
 `requireBaseProtection` diz se a publicação exige que a branch base do repositório exija pull request por uma
 regra (branch protection ou ruleset) que a GitHub App da Factory não contorna. Ausente ou `true`, nada muda: o
