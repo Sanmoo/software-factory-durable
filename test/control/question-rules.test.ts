@@ -544,8 +544,14 @@ test('a recovery instruction carries every effect, the context of the Question a
   assert.ok(lines.includes('Context you gave:') && lines.includes(`c${'o'.repeat(4000)}`), 'the context the Builder gave is always there');
   assert.ok(lines.includes('R'.repeat(1000)), 'the preserved review state is always there');
   assert.ok(lines.includes(`x${'z'.repeat(20000)}`), 'the whole answer is there');
-  assert.ok(lines.some(line => line.startsWith('- Earlier Execution e21: failure')), 'every earlier Execution is listed');
-  assert.ok(lines.some(line => line.startsWith('- Question q20: answered')), 'every Question is listed');
+  assert.ok(
+    lines.some(line => line.startsWith('- Earlier Execution e21: failure')),
+    'every earlier Execution is listed',
+  );
+  assert.ok(
+    lines.some(line => line.startsWith('- Question q20: answered')),
+    'every Question is listed',
+  );
 });
 
 test('the short form `/factory q<n>: <answer>` names a Question by its reference; without a reference nothing answers', () => {

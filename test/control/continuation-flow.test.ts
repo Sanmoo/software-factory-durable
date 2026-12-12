@@ -16,9 +16,7 @@ import { untilHolds } from '../runner/budget.js';
 const sha = (question: string, context: string) => createHash('sha256').update(JSON.stringify({ question, context })).digest('hex');
 const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0')}`;
 type Script =
-  | { kind: 'complete'; hold?: Promise<void> }
-  | { kind: 'ask'; questionId: string; question: string; context?: string }
-  | { kind: 'fail'; code: string };
+  { kind: 'complete'; hold?: Promise<void> } | { kind: 'ask'; questionId: string; question: string; context?: string } | { kind: 'fail'; code: string };
 const sessionRef = (n: number, profile: Partial<WorkerSessionRef['profile']> = {}): WorkerSessionRef => ({
   ref: `r/boot${n}/w-abc/profile/sessions/s${n}.jsonl`,
   sessionId: `5e55a0b0-0000-4000-8000-${String(n).padStart(12, '0')}`,
@@ -631,7 +629,11 @@ test('an initial prompt over 15.000 bytes with eight long authorized scope chang
   assert.ok(new TextEncoder().encode(prompt).length > 15000, 'the prompt is over the removed budget');
   for (let n = 0; n < 8; n++) assert.ok(prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n} is whole in the prompt`);
   const started = (await h.show(four.work_id)).work;
-  assert.deepEqual(started.impediments.map(item => item.code), [], 'no impediment');
+  assert.deepEqual(
+    started.impediments.map(item => item.code),
+    [],
+    'no impediment',
+  );
   assert.deepEqual(started.questions, [], 'no Question');
   assert.equal(started.execution!.state, 'ended');
   assert.deepEqual(
@@ -667,7 +669,11 @@ test('the answered-Questions instruction over 15.000 bytes carries the question,
   assert.ok(prompt.includes(`Use docs/factory-question.md ${'ø'.repeat(1970)}`), 'the whole answer is there');
   for (let n = 0; n < 4; n++) assert.ok(prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n}`);
   const resumed = (await h.show(work.work_id)).work;
-  assert.deepEqual(resumed.impediments.map(item => item.code), [], 'no impediment');
+  assert.deepEqual(
+    resumed.impediments.map(item => item.code),
+    [],
+    'no impediment',
+  );
   assert.ok(resumed.questions.length <= 1, 'no Question is added by the instruction');
   assert.ok(!resumed.questions.some(item => item === 'open'), 'no open Question');
   await h.stop();

@@ -706,7 +706,7 @@ test('a reconciliation resolves a request only strictly after its block, and an 
 });
 
 test('a returned failure is deterministic by its code with or without a dispatch phase, and only by the exact catalog', () => {
-  for (const code of ['STARTED_PROMPT_TOO_LARGE', 'STOP_NOT_COMPOSED', 'ARTIFACT_SEED_INVALID'])
+  for (const code of ['STARTED_ENVIRONMENT_NOT_DECLARED', 'STOP_NOT_COMPOSED', 'ARTIFACT_SEED_INVALID'])
     assert.deepEqual(returnedFailureRecovery({ code, previous: null }), { kind: 'block', why: 'deterministic' }, code);
   for (const code of [
     'LOCAL_ENVIRONMENT_BASE_FAILED',

@@ -4,14 +4,7 @@ import type { AdapterExecutionPorts, ConfiguredRepository, ExecutionPorts, Execu
 import { preservedReviewContext } from '../rules/review-recovery.js';
 import { answerAuthorLabel, recoveryPrompt, type KnownContext } from '../rules/questions.js';
 import { withNotice, type RecreatedContext } from '../rules/boot-notice.js';
-import {
-  continuationPrompt,
-  initialPrompt,
-  recoveryContext,
-  scopeSection,
-  sessionDecision,
-  ticketBriefSection,
-} from '../rules/continuation.js';
+import { continuationPrompt, initialPrompt, recoveryContext, scopeSection, sessionDecision, ticketBriefSection } from '../rules/continuation.js';
 import { publicationFindings, publicationPrompt, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';
