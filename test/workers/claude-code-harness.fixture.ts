@@ -155,8 +155,10 @@ export type SessionPolicies = {
   files?: Record<string, string | Buffer>;
   /** The Builder's image budget, as the production policy gives it; absent, the production one. */
   imageSourceMaxBytes?: number;
-  /** The invocation's explicit Host deadline. */
+  /** The invocation's explicit Host deadline: it arms the session's deadline, which `deadline` may be. */
   deadlineMs?: number;
+  /** The session's deadline signal, when the test fires the deadline itself instead of waiting for the timer `deadlineMs` arms. */
+  deadline?: AbortSignal;
   /** Aborts when the boot is due to be swapped: the Builder yields at its next tool boundary. */
   bootSwap?: AbortSignal;
   /** Runs while each Bash call runs in the guest. */
@@ -232,6 +234,9 @@ async function inProcess(
   // The Workers facade records the Ticket in the protected Records before the launch; the session serves it from there.
   const ticket = policies.ticket === undefined ? undefined : await recordTicketDocument(f.records, started.context, policies.ticket);
   const invocation = { ...started, ...(ticket && { ticket }), signal: policies.signal ?? new AbortController().signal };
+  // The deadline is the injected time when the test gives it: the platform's timer is then the signal the test holds, so the test fires the
+  // end of the session itself rather than racing a duration.
+  if (policies.deadline) t.mock.method(AbortSignal, 'timeout', () => policies.deadline!);
   const receipt = await startWorker(profile, f.records, invocation, harness);
   const oauth = {
     factoryRoot: f.root,
@@ -248,5 +253,6 @@ async function inProcess(
     ...(policies.bootSwap === undefined ? {} : { bootSwap: policies.bootSwap }),
   };
   const result = (await harness.workerSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
+  t.mock.restoreAll();
   return { result, disk, harness: { ...log } };
 }
