@@ -32,8 +32,8 @@ const pairOf = (execution: ExecutionView): DurablePair => ({ state: execution.st
  * The transition applied to the record inside a commit the caller already holds: the pair the table expects must be the record's own, which
  * then takes the destination pair at `at`. `stale` writes nothing: another process changed the record.
  */
-export function applyPhaseTransition(execution: ExecutionView, write: Pick<PhaseEventWrite, 'phase' | 'event'>, at: string): 'applied' | 'stale' {
-  const change = durableChangeOf(write.phase, write.event);
+export function applyPhaseTransition(execution: ExecutionView, transition: Pick<PhaseEventWrite, 'phase' | 'event'>, at: string): 'applied' | 'stale' {
+  const change = durableChangeOf(transition.phase, transition.event);
   const pair = pairOf(execution);
   if (pair.state !== change.from.state || pair.phase !== change.from.phase) return 'stale';
   execution.state = change.to.state;

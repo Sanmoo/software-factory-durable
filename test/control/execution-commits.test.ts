@@ -351,6 +351,11 @@ test('the phase writer leaves a record another process changed: stale, with noth
   const { session, admit } = await store(t);
   const work_id = await admit(1);
   const execution = await reserve(session, work_id);
+  // An event the phase in memory does not accept is a program error: refused before any commit.
+  await assert.rejects(recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'booted' } }), {
+    message: 'PHASE_TRANSITION_REFUSED',
+  });
+  assert.deepEqual([(await readWork(session, work_id))!.execution!.dispatch.phase], ['reserved']);
   await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
   // Another process holds the Execution meanwhile: the record is no longer in the pair the boot expects.
   await holdExecution(session, work_id, execution.executionId, 'HELD_ELSEWHERE', 'Held outside this writer.');
