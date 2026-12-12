@@ -106,7 +106,6 @@ export function gateOver(world: GateWorld) {
     corrections: [] as Parameters<DescriptionGateEffects<string>['recordCorrection']>[0][],
     launched: [] as DescriptionCorrection<string>[],
     blocked: [] as string[][],
-    prompts: [] as { attempt: number; reasons: readonly string[]; pullRequest: { number: number; url: string } }[],
     waits: 0,
     stops: 0,
     activities: [] as string[],

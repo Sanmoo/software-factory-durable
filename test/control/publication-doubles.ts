@@ -90,7 +90,7 @@ export type Script =
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
   /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as `gh pr edit` would. */
-  | { kind: 'describe'; edit: (remote: Remote, activation: Activation) => void; end: 'success' | 'failure' | 'refused' }
+  | { kind: 'describe'; edit: (remote: Remote, activation: Activation) => void; end: 'success' | 'refused' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
   | {
       kind: 'ask';
@@ -521,10 +521,8 @@ export function executionDoubles(
           // The Host refuses the continuation of the session that published (an incompatible profile): the Factory opens a fresh one.
           if (script.end === 'refused' && invocation.continuation) throw new Error('SESSION_PROFILE_CHANGED');
           const completed = Promise.resolve().then(async () => {
-            if (script.end !== 'refused') script.edit(remote, activation);
-            return script.end === 'failure'
-              ? { status: 'failure' as const, code: 'WORKER_CHANNEL_LOST' }
-              : { status: 'success' as const, receipt: receipt(invocation).receipt, session };
+            script.edit(remote, activation);
+            return { status: 'success' as const, receipt: receipt(invocation).receipt, session };
           });
           void completed.catch(() => {});
           return { worker: invocation.context.invocationId, started: Promise.resolve(receipt(invocation)), completed, close() {} };
