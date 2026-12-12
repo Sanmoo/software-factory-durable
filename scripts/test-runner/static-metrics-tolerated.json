@@ -53,20 +53,20 @@
     {
       "file": "src/control/durable/activation-plan.ts",
       "function": "createActivationPlan > activationPlan",
-      "complexity": 103,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 124. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+      "complexity": 101,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 124. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712). Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
     },
     {
       "file": "src/control/durable/activation-plan.ts",
       "function": "createActivationPlan > publicationPlan",
-      "complexity": 18,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+      "complexity": 17,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712). Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
     },
     {
       "file": "src/control/durable/activation-plan.ts",
       "function": "createActivationPlan > reconciliationPlan",
-      "complexity": 23,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30; baixada a 23 ao ler a divergência da reconciliação por divergenceOf. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712)."
+      "complexity": 22,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 30; baixada a 23 ao ler a divergência da reconciliação por divergenceOf. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712). Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
     },
     {
       "file": "src/control/durable/activation-plan.ts",
@@ -132,7 +132,7 @@
       "file": "src/control/durable/conductor.ts",
       "function": "conductorOf > execute > publishInBoot",
       "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createConductor` no módulo `conductor.ts`, sem mudar (#717). O #759 renomeou o contêiner para `conductorOf`, que `createConductor` e o `openExecution` dos testes compartilham, sem mudar a função. Baixou para 21 no #923: a descoberta da publicação viva e a ativação de publicação do boot saíram para `recordedLivePublication` e `runPublication`, e a política de push para `publicationPushPolicy`, que o Description gate reusa. A gravação da Discovery do boot (com a Visual evidence lida) e o bloqueio da Publication passaram para a operação do módulo de Discovery (#809)."
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createConductor` no módulo `conductor.ts`, sem mudar (#717). O #759 renomeou o contêiner para `conductorOf`, que `createConductor` e o `openExecution` dos testes compartilham, sem mudar a função. Baixou para 21 no #923: a descoberta da publicação viva e a ativação de publicação do boot saíram para `recordedLivePublication` e `runPublication`, e a política de push para `publicationPushPolicy`, que o Description gate reusa. A gravação da Discovery do boot (com a Visual evidence lida) e o bloqueio da Publication passaram para a operação do módulo de Discovery (#809). Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
     },
     {
       "file": "src/control/durable/conductor.ts",
@@ -808,12 +808,6 @@
     },
     {
       "file": "src/control/rules/publication.ts",
-      "function": "publicationPrompt",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 14."
-    },
-    {
-      "file": "src/control/rules/publication.ts",
       "function": "publicationStep",
       "complexity": 32,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 39."
@@ -838,15 +832,9 @@
     },
     {
       "file": "src/control/rules/questions.ts",
-      "function": "recoveryPrompt",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
-    },
-    {
-      "file": "src/control/rules/questions.ts",
       "function": "recoveryPrompt > build",
-      "complexity": 22,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
+      "complexity": 20,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22. Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
     },
     {
       "file": "src/control/rules/questions.ts",

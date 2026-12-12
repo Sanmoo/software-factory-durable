@@ -266,10 +266,7 @@ test('a continuation with a big answer, big scope changes and the repair togethe
     origin: 'local-cli',
   })) as { outcome?: string };
   assert.equal(answered.outcome, 'accepted');
-  await h.settle(
-    () => h.activations().filter(item => item.phaseId === 'builder-continuation').length === 2,
-    'continuation',
-  );
+  await h.settle(() => h.activations().filter(item => item.phaseId === 'builder-continuation').length === 2, 'continuation');
   await h.settle(work => work.execution?.request.resume?.reason === 'QUESTION_ANSWERED', 'the continuation recorded');
   const continued = await h.work();
   const activation = h.activations().filter(item => item.phaseId === 'builder-continuation')[1]!;
@@ -281,7 +278,11 @@ test('a continuation with a big answer, big scope changes and the repair togethe
   assert.ok(activation.prompt.includes('ø'.repeat(1900)), 'the whole answer is there');
   for (let n = 0; n < 4; n++) assert.ok(activation.prompt.includes(`Concrete change number ${n}: ${'€'.repeat(1900)}`), `scope change ${n}`);
   assert.ok(activation.prompt.includes(`Factory repair (correction ${correction.correctionId})`) && activation.prompt.includes('MERGE_CONFLICT (main)'));
-  assert.deepEqual(continued.impediments.map(item => item.code), [], 'no impediment');
+  assert.deepEqual(
+    continued.impediments.map(item => item.code),
+    [],
+    'no impediment',
+  );
 });
 
 test('a conflict repair whose base only advanced after the conflict was recorded updates onto the newer tip without asking, and publishes over it', async t => {
