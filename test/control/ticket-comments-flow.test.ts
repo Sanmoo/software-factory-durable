@@ -391,7 +391,7 @@ test('GitHub: an issue whose text cannot be read does not start the Work', async
 const longSpec = (bytes: number) =>
   `## Spec\n${'- O retry respeita o timeout configurado e registra cada tentativa.\n'.repeat(Math.ceil(bytes / 69))}`.slice(0, bytes);
 
-test('GitHub: an issue with a spec of 10 KB or more in a comment gets its first Execution and a Recovery, never PROMPT_TOO_LARGE', async t => {
+test('GitHub: an issue with a spec of 10 KB or more in a comment gets its first Execution and a Recovery, and never a stop', async t => {
   const spec = longSpec(13500);
   const remote: Remote = {
     pulls: {},
@@ -405,7 +405,7 @@ test('GitHub: an issue with a spec of 10 KB or more in a comment gets its first 
   assert.deepEqual(
     work!.impediments.map(item => item.code),
     [],
-    'no impediment, PROMPT_TOO_LARGE included',
+    'no impediment',
   );
   assert.equal(work!.execution!.interruption!.reason, 'OPERATIONAL_RECOVERY');
   const [initial, recovery] = h.prompts();
@@ -418,7 +418,7 @@ test('GitHub: an issue with a spec of 10 KB or more in a comment gets its first 
   for (const ticket of h.tickets()) assert.ok(ticket.includes(spec), 'the whole spec is in the Ticket read_ticket serves');
 });
 
-test('Jira: a Card with a description of 10 KB or more gets its first Execution and a Recovery, never PROMPT_TOO_LARGE', async t => {
+test('Jira: a Card with a description of 10 KB or more gets its first Execution and a Recovery, and never a stop', async t => {
   const spec = longSpec(13500);
   const h = await harness(
     t,

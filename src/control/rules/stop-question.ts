@@ -12,7 +12,6 @@ export const stopCodes = [
   'RECOVERY_BLOCKED',
   'NO_PROGRESS_BETWEEN_BOOTS',
   'EXECUTION_TIMEOUT',
-  'PROMPT_TOO_LARGE',
   'RECOVERY_CONTEXT_INSUFFICIENT',
   'PUBLICATION_NOT_PUBLISHABLE',
   'GUEST_EFFECT_OUT_OF_SCOPE',
@@ -22,7 +21,7 @@ export const stopCodes = [
 ] as const;
 export type StopCode = (typeof stopCodes)[number];
 
-const contextCodes: readonly string[] = ['PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'];
+const contextCodes: readonly string[] = ['RECOVERY_CONTEXT_INSUFFICIENT'];
 const bare = (code: string) => {
   const prefix = failurePhases.find(item => code.startsWith(item));
   return prefix ? code.slice(prefix.length) : code;
@@ -30,8 +29,8 @@ const bare = (code: string) => {
 
 /**
  * The stops of a Work this Question answers. A blocked recovery is one only when the Execution returned a failure that repeating may fix
- * (the same one twice, or one in a publication activation) or one of a context that does not fit the prompt, and no override was given: a
- * lost Builder request, a refused start, a reviewer retry limit and a failure the catalog gives to the installation or to the repository's
+ * (the same one twice, or one in a publication activation) or one of a context that cannot be assembled, and no override was given: a lost
+ * Builder request, a refused start, a reviewer retry limit and a failure the catalog gives to the installation or to the repository's
  * declaration have other exits.
  */
 export function stopsOf(input: {
@@ -58,7 +57,6 @@ export function stopsOf(input: {
       ),
     NO_PROGRESS_BETWEEN_BOOTS: () => true,
     EXECUTION_TIMEOUT: () => true,
-    PROMPT_TOO_LARGE: () => true,
     RECOVERY_CONTEXT_INSUFFICIENT: () => true,
     PUBLICATION_NOT_PUBLISHABLE: () => !input.returning,
     GUEST_EFFECT_OUT_OF_SCOPE: () => Boolean(blocked),
@@ -108,9 +106,6 @@ const why: Record<StopCode, (detail: string, publication: boolean) => string> = 
     'its last two boots each ended without a new commit on the Work branch. The cause is usually a single step longer than one boot ' +
     '(a long build or test run); trying again starts counting boots from zero.',
   EXECUTION_TIMEOUT: () => 'its Execution reached its time limit and was interrupted. Trying again starts a new Execution with a new clock.',
-  PROMPT_TOO_LARGE: () =>
-    "the context the Factory adds to the Builder's prompt (the answered Questions and the context of the work so far) does not fit it; the Ticket goes " +
-    'in it only as its reference and a summary, so shortening the Ticket does not help.',
   RECOVERY_CONTEXT_INSUFFICIENT: () =>
     'the context the Builder needs to resume the work could not be assembled. Shorten the Ticket or make it state what is still to do, then try again.',
   PUBLICATION_NOT_PUBLISHABLE: detail => `nothing was published: the result of its Execution is not verified (${detail}).`,

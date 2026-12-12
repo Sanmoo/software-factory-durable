@@ -23,7 +23,6 @@ export const impedimentOwners = {
   COST_LIMIT_REACHED: 'developer',
   NO_PROGRESS_BETWEEN_BOOTS: 'developer',
   EXECUTION_TIMEOUT: 'developer',
-  PROMPT_TOO_LARGE: 'developer',
   RECOVERY_CONTEXT_INSUFFICIENT: 'developer',
   REPAIR_EVENT_ALREADY_TREATED: 'developer',
   ORIGIN_BASE_ABSENT: 'developer',
@@ -71,12 +70,12 @@ export const failurePhases: readonly string[] = ['ACTIVATE_', 'STARTED_', 'REVIE
  * Returned failures that repeating cannot fix, derived conservatively from the code catalog (matched also after the dispatch phase prefix),
  * each with who fixes it: a boot/preparation refusal, the installation, release and Sandbox configuration, the worker profile/launch setup,
  * any drift, anything not composed/configured/enabled, credentials and model or GitHub login/authorization belong to the operator; the
- * repository's environment declaration and a context that does not fit the prompt, to the developer. A code that is not here gets ONE
+ * repository's environment declaration and a context that cannot be assembled, to the developer. A code that is not here gets ONE
  * automatic operational recovery; a new deterministic code must be added here or it costs one recovery unit before `repeated` blocks it.
  */
 export const failuresRepeatingCannotFix: readonly { pattern: RegExp; owner: Exclude<ImpedimentOwner, 'none'> }[] = [
   { pattern: /^ENVIRONMENT_DECLARATION_|^ENVIRONMENT_NOT_DECLARED$/, owner: 'developer' },
-  { pattern: /^(PROMPT_TOO_LARGE|RECOVERY_CONTEXT_INSUFFICIENT)$/, owner: 'developer' },
+  { pattern: /^RECOVERY_CONTEXT_INSUFFICIENT$/, owner: 'developer' },
   { pattern: blockedStartCodePattern, owner: 'operator' },
   {
     pattern: /^ENVIRONMENT_(CONFIGURATION|BASE|PREPARATION|DISK|OWNERSHIP|REF)_|^ENVIRONMENT_NOT_(PINNED|EVALUATED|PREPARED|OWNED)$/,

@@ -338,7 +338,7 @@ test('A6: a live basis whose verified commit Control knows to be on the own bran
   assert.equal(liveBasisRecoverable(live(), gate), true);
   assert.equal(liveBasisRecoverable(live(), null), false);
   assert.equal(
-    liveBasisRecoverable(live({ reasons: [unpublishedBeforeStop, 'PROMPT_TOO_LARGE'] }), gate),
+    liveBasisRecoverable(live({ reasons: [unpublishedBeforeStop, 'CREDENTIALS_WITHDRAWN'] }), gate),
     false,
     'not an undecided read: repeating cannot decide it',
   );
@@ -368,7 +368,7 @@ test('A6: a live basis whose verified commit Control knows to be on the own bran
   const unread = { discoveries: [discovery({ state: 'unknown', code: 'GITHUB_RATE_LIMITED' })] };
   assert.deepEqual(step124(live(unread)), { kind: 'discover', trigger: 'verified', attempted: false });
   assert.deepEqual(step124(live()), { kind: 'none' }, 'the branch was read: the commit is not there');
-  assert.deepEqual(step124(live({ ...unread, reasons: [unpublishedBeforeStop, 'PROMPT_TOO_LARGE'] })), { kind: 'none' });
+  assert.deepEqual(step124(live({ ...unread, reasons: [unpublishedBeforeStop, 'CREDENTIALS_WITHDRAWN'] })), { kind: 'none' });
   assert.deepEqual(step124(live({ ...unread, ...attempted(a) })), { kind: 'none' });
   assert.deepEqual(step124(live({ discoveries: [] })), { kind: 'none' }, 'a block with no recorded read is not re-read by itself');
   // The block that remains says what is known: an incomplete read never proves that the commit is gone.
@@ -478,10 +478,10 @@ test('only reasons that start with a re-evaluable code are re-evaluable, and the
   assert.deepEqual(long, { ok: false, code: `NOT_REEVALUABLE:${'X'.repeat(184)}` });
 });
 
-test('an undecided read of a live basis is anything but a refused prompt or withdrawn credentials, and its next step lists every reason', () => {
+test('an undecided read of a live basis is anything but withdrawn credentials, and its next step lists every reason', () => {
   assert.equal(unpublishedBeforeStop, 'VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP');
   assert.equal(undecidedRead([unpublishedBeforeStop, 'GITHUB_QUERY_FAILED']), true);
-  assert.equal(undecidedRead([unpublishedBeforeStop, 'PROMPT_TOO_LARGE']), false);
+  assert.equal(undecidedRead([unpublishedBeforeStop, 'PROMPT_TOO_LARGE']), true, 'a reason of an older Record decides nothing by itself');
   assert.equal(undecidedRead([unpublishedBeforeStop, 'CREDENTIALS_WITHDRAWN']), false);
   assert.ok(
     unpublishedBeforeStopStep(a.head, ['A', 'B']).startsWith(`The verified commit ${a.head} was not published before its boot ended (A, B) and Control`),

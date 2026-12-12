@@ -483,11 +483,13 @@ primeiros 1.000 caracteres do corpo ou da descrição), em toda ativação: a in
 de continuação e a de Reparo. O Ticket inteiro, com os comentários que fazem parte dele, vem da
 ferramenta `read_ticket`, só de leitura e em páginas: ela serve o texto que o controlador leu do
 GitHub ou do Jira na primeira Execução do Trabalho, gravado nos Records protegidos, e nenhuma
-credencial do tracker chega ao guest por ela. Por isso o tamanho do Ticket não leva o prompt a
-`PROMPT_TOO_LARGE`; o controlador lê até 64.000 caracteres do corpo ou da descrição e 128.000 bytes
-de comentários, e o que passar disso fica cortado, com aviso. No GitHub, o Builder também pode ler a
-issue e os comentários com `gh`, pelo token da instalação (`issues: read`), inclusive em repositório
-privado. Os Revisores não recebem token do GitHub.
+credencial do tracker chega ao guest por ela. O prompt do Builder não tem limite de tamanho
+próprio: cada parte dele mantém o limite que tem (a pergunta, o contexto da pergunta, a resposta, o
+resumo do estado do Work, o contexto de revisão preservado e o resumo do Ticket), e o pedido vai
+sempre completo, sem versões reduzidas. O controlador lê até 64.000 caracteres do corpo ou da
+descrição do Ticket e 128.000 bytes de comentários, e o que passar disso fica cortado, com aviso. No
+GitHub, o Builder também pode ler a issue e os comentários com `gh`, pelo token da instalação
+(`issues: read`), inclusive em repositório privado. Os Revisores não recebem token do GitHub.
 
 Um PR que não é da fábrica só impede a admissão de um Ticket do GitHub com a label quando **reivindica** o Ticket: o fecha
 por uma palavra de fechamento no título ou no corpo, ou o vincula em Development, e não foi abandonado (fechado sem

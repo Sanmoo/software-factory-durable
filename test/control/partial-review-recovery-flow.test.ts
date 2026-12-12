@@ -799,6 +799,25 @@ test('after 2 failed retries of the same role in the round the Execution stops R
   );
 });
 
+test('the recovery after a round stopped at the retry limit carries the preserved review state, and no impediment stops it', async t => {
+  const h = await harness(
+    t,
+    { captures: [capture(1, '1', true)], capturesOf: activation => [capture(activation, '1', true)], behaviour: (role, round) => (role === 'spec' && round === 1 ? 'fail' : 'clean') },
+    { recoveryLimit: 10 },
+  );
+  const work = await retryLimited(h);
+  h.execution.jumpCalendar(60000);
+  const after = await h.settle(
+    'recovery reviewed and completed',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  const recovery = h.execution.invocations.filter(item => item.context.role === 'builder' && item.prompt.includes('Factory recovery instruction')).at(-1)!;
+  assert.match(recovery.prompt, /PRESERVED REVIEW STATE of the previous Execution — round 1/);
+  assert.match(recovery.prompt, /"role":"standards","conclusion":"clean"/);
+  assert.deepEqual(after.impediments.map(item => item.code), ['PUBLICATION_NOT_PUBLISHABLE'], 'nothing about the instruction stops the Work');
+  assert.deepEqual(after.questions, [], 'no Question');
+});
+
 test('the new review round the Factory opened comes back through ONE operational recovery that reviews again; the operator command has nothing to do', async t => {
   const h = await harness(
     t,

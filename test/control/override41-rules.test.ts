@@ -226,7 +226,6 @@ test("A9 part B: a returned failure recovers by itself unless it is deterministi
     'STARTED_WORKER_PROVIDER_UNAUTHORIZED',
     'RELEASE_SDK_PROFILE_DRIFT',
     'CHECKOUT_NOT_COMPOSED',
-    'PROMPT_TOO_LARGE',
     'RECOVERY_CONTEXT_INSUFFICIENT',
   ]) {
     assert.deepEqual(returnedFailureRecovery({ code, previous: null }), { kind: 'block', why: 'deterministic' }, code);
