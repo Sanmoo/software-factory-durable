@@ -139,9 +139,9 @@ export function createDispatcher(deps: {
   }
 
   /**
-   * Ticket 14 discovery pass (spec §9.1), in the same owner loop before selection: for each Work whose Execution ceased, record a NEW verified
-   * basis, then discover the own publication (Git remote ref + correlated pull requests) with a safe read and record the decision. Never
-   * while an activity of the Work is running; an incomplete read decides nothing and is simply read again on a later cycle.
+   * The discovery pass, in the same owner loop before selection: for each Work whose Execution ceased, record a NEW verified basis, then ask
+   * the Discovery of the Publication context for the Work's own publication (Git remote ref + correlated pull requests) and record the
+   * decision it takes. Never while an activity of the Work is running; an incomplete read decides nothing and is read again on a later cycle.
    */
   // Pinned Factory App identity, resolved lazily by a safe read and kept for this process; unknown = nothing is own.
   let factoryApp: FactoryAppIdentity | null = null;
@@ -535,7 +535,10 @@ export function createDispatcher(deps: {
       { trigger: step.trigger, attempted: step.attempted, live: false, listing },
     );
     // The Base's merge was adopted: nothing is recorded over it, and the next discovery reads the trunk.
-    if (outcome.kind === 'base-merge-adopted') return (observe(work.work_id, 'publication-base-merge-adopted', []), true);
+    if (outcome.kind === 'base-merge-adopted') {
+      observe(work.work_id, 'publication-base-merge-adopted', []);
+      return true;
+    }
     observe(work.work_id, outcome.kind === 'stale' ? 'publication-stale' : `publication-${outcome.decision.outcome}`, outcome.decision.reasons);
     spaceDiscovery(work.work_id, outcome.decision);
     return true;

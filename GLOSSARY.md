@@ -86,6 +86,14 @@ Comentário que a fábrica publica no PR do Work, ou no Ticket quando ainda não
 Comentário que a fábrica publica no Ticket quando o PR do Work é integrado, onde a integração não fecha o Ticket sozinha. Sai uma vez por Work e nunca é retirado, porque a entrega é um fato. Não é um Aviso, porque nada espera uma pessoa, nem uma Pergunta, porque não espera resposta.
 _Avoid_: aviso de entrega
 
+**Publication** (Publicação):
+A branch própria de um Work e o PR próprio dele no repositório.
+_Avoid_: entrega, que é o merge (Delivered)
+
+**Discovery** (Descoberta):
+Leitura que a fábrica faz da Publication de um Work no repositório, com a decisão do próximo passo dela.
+_Avoid_: reconciliação
+
 **Visual evidence** (Evidência visual):
 Imagem ou vídeo que o Builder produz para mostrar o comportamento da sua Proposta e que a fábrica publica no PR do Work. Não é uma Validação: não impede a publicação.
 _Avoid_: evidência (sozinha), anexo

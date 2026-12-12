@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
-import { readWork, works } from '../../src/control/durable/work-record.js';
+import { readWork, works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import {
   admitExecution,
   confirmActivation,
@@ -72,7 +72,10 @@ const publicationOf = (input: { workId: string; executionId: string; branch: str
  * A Work whose publication awaits THIS test's discovery: a real admitted Work with a real Execution (ended after its cessation, or started
  * while its boot is up with `live`), and the publication basis Control evaluates for it.
  */
-async function scenario(t: { after(fn: () => Promise<void>): void }, options: { remote: Remote; jira?: boolean; live?: boolean }) {
+async function scenario(
+  t: { after(fn: () => Promise<void>): void },
+  options: { remote: Remote; jira?: boolean; live?: boolean; publication?: Partial<PublicationView> },
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-discovery-'));
   const opened = await openStore(join(dir, 'control.sqlite'));
   t.after(async () => {
@@ -138,7 +141,7 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, options: { 
     await releaseAfterCessation(session, work_id, executionId, 'confirmed');
   }
   await session.commit(async tx => {
-    (await tx.doc(works, work_id, null)).work!.publication = publicationOf({ workId: work_id, executionId, branch });
+    (await tx.doc(works, work_id, null)).work!.publication = { ...publicationOf({ workId: work_id, executionId, branch }), ...options.publication };
   }, BACKGROUND_CONTEXT);
   const access: AccessDependencies = {
     tracker: github.tracker,
@@ -158,7 +161,8 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, options: { 
       { trigger: 'verified', attempted: false, live: Boolean(options.live), listing: [listed], ...run },
     );
   };
-  return { work_id, branch, executionId, work, discover, remote: options.remote };
+  const listing = async () => [await work()];
+  return { session, work_id, branch, executionId, work, listing, discover, remote: options.remote };
 }
 
 test('the discovery finds a GitHub Work own pull request by its issue number', async t => {
@@ -170,4 +174,136 @@ test('the discovery finds a GitHub Work own pull request by its issue number', a
   assert.equal(outcome.decision.outcome, 'linked');
   const publication = (await h.work()).publication!;
   assert.deepEqual([publication.state, publication.pullRequest?.number, publication.pullRequest?.headSha], ['published', 4, head]);
+});
+
+/** The Card reference a Jira Work's own PR body must carry (the readable key and its URL, never an issue number). */
+const cardBody = (workId: string) =>
+  [
+    `<!-- software-factory:work:${workId} -->`,
+    '## Summary',
+    'Adds the note. Jira Card ACME-1: https://equipe.atlassian.net/browse/ACME-1',
+    '## Validation',
+    'Gate passed.',
+    '## Risk',
+    'Low.',
+  ].join('\n');
+
+test('the discovery finds a Jira Work own pull request only by its own branch', async t => {
+  const remote: Remote = { pulls: {}, issues: [] };
+  const h = await scenario(t, { remote, jira: true });
+  remote.refs = { [h.branch]: head };
+  // A pull request of another origin: it carries the Card's marker and key, and closes the number a GitHub issue would have.
+  remote.pulls[3] = [
+    { ...ownPull(h.work_id, 'factory/jira-other', head), body: `${cardBody(h.work_id)}\nCloses #3` },
+    ownPull(h.work_id, h.branch, head, { body: cardBody(h.work_id) }),
+  ];
+  const outcome = await h.discover();
+  assert.deepEqual([outcome.kind, outcome.decision.outcome, outcome.decision.reasons], ['recorded', 'linked', []]);
+  const publication = (await h.work()).publication!;
+  assert.deepEqual([publication.state, publication.pullRequest?.headRef], ['published', h.branch]);
+  assert.deepEqual(
+    publication.discoveries.at(-1)!.candidates.map(item => item.number),
+    [4],
+    'only the pull requests of the own branch are correlated',
+  );
+});
+
+test('an incomplete read of the repository decides nothing', async t => {
+  const h = await scenario(t, { remote: { pulls: {}, issues: [remoteIssue(3)], publicationFailure: { code: 'GITHUB_QUERY_FAILED' } } });
+  const outcome = await h.discover();
+  assert.deepEqual([outcome.decision.outcome, outcome.decision.reasons], ['incomplete', ['GITHUB_QUERY_FAILED']]);
+  const publication = (await h.work()).publication!;
+  assert.equal(publication.state, 'awaiting-discovery', 'nothing is requested nor blocked by a partial read');
+  assert.deepEqual(
+    publication.discoveries.map(item => item.outcome),
+    ['incomplete'],
+  );
+});
+
+test('the Visual evidence read is recorded by the discovery after the cessation and by the discovery of the boot', async t => {
+  for (const live of [false, true]) {
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+    const h = await scenario(t, { remote, live });
+    const ref = `refs/factory/evidence/${h.work_id}/${head}`;
+    remote.refs = { [h.branch]: head };
+    remote.pulls[3] = [ownPull(h.work_id, h.branch, head)];
+    remote.visualEvidence = { [ref]: { commit: 'e'.repeat(40), files: ['shot.png'] } };
+    const outcome = await h.discover();
+    assert.deepEqual([outcome.kind, outcome.decision.outcome], ['recorded', 'linked'], live ? 'in the boot' : 'after the cessation');
+    const discovery = (await h.work()).publication!.discoveries.at(-1)!;
+    assert.deepEqual(discovery.visualEvidence, {
+      state: 'present',
+      ref,
+      commit: 'e'.repeat(40),
+      files: [{ name: 'shot.png', size: 1000, regular: true }],
+    });
+  }
+});
+
+test('a discovery of the boot that decides nothing blocks the publication', async t => {
+  const h = await scenario(t, { remote: { pulls: {}, issues: [remoteIssue(3)], publicationFailure: { code: 'GITHUB_QUERY_FAILED' } }, live: true });
+  const outcome = await h.discover();
+  assert.equal(outcome.decision.outcome, 'incomplete');
+  const publication = (await h.work()).publication!;
+  assert.deepEqual([publication.state, publication.reasons], ['blocked', ['VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP', 'GITHUB_QUERY_FAILED']]);
+});
+
+test("the discovery after the cessation adopts GitHub's move of a Stacked Work pull request onto the trunk, and records no decision", async t => {
+  const oldHead = head;
+  const rebased = 'f'.repeat(40);
+  const mergeCommit = 'c'.repeat(40);
+  const baseWork = 'b0000000-0000-4000-8000-000000000001';
+  const baseBranch = 'factory/3-base';
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await scenario(t, {
+    remote,
+    publication: {
+      base: baseBranch,
+      pullRequest: {
+        pullRequestId: 9004,
+        nodeId: 'PR_node4',
+        number: 4,
+        url: 'https://github.com/acme/project/pull/4',
+        state: 'open',
+        merged: false,
+        draft: true,
+        headRef: 'factory/3-00000000',
+        headSha: oldHead,
+        base: baseBranch,
+        author: { ...app, type: 'Bot' },
+        linkedAt: 'x',
+        bodySha256: null,
+      },
+      linkedHeads: [oldHead],
+    },
+  });
+  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
+  await h.session.commit(async tx => {
+    const record = (await tx.doc(works, h.work_id, null)).work!;
+    record.publication!.pullRequest!.headRef = h.branch;
+    record.stack = { base: baseWork, ticket: '#1', basePullRequest: 1, stack: 12, at: 'x' };
+  }, BACKGROUND_CONTEXT);
+  remote.refs = { [h.branch]: oldHead };
+  remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, rebased), baseRef: 'main' }];
+  remote.baseMerges = {
+    4: {
+      events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
+      before: patch(oldHead, oldHead, oldHead),
+      after: patch(mergeCommit, rebased, mergeCommit),
+    },
+  };
+  // The Base as Control holds it: Delivered with the commit that merged its branch into the trunk.
+  const deliveredBase = {
+    work_id: baseWork,
+    result: 'delivered',
+    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    ticket: ticket(1),
+    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
+    delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
+  } as unknown as WorkRecord;
+  const outcome = await h.discover({ listing: [...(await h.listing()), deliveredBase] });
+  assert.equal(outcome.kind, 'base-merge-adopted');
+  const publication = (await h.work()).publication!;
+  assert.deepEqual([publication.base, publication.pullRequest?.headSha], ['main', rebased]);
+  assert.deepEqual(publication.discoveries, [], 'the adopted change is not recorded as a decision');
 });
