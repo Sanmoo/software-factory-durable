@@ -2,11 +2,19 @@ import { stat } from 'node:fs/promises';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openNodeSqliteDatabase } from '@earendil-works/chord/sqlite/node';
 import { createSession } from '@earendil-works/pi-durable';
-import type { ScrubResult, StorageScrub } from '../types.js';
+import type { ScrubResult, StorageDurability, StorageDurabilityView, StorageScrub } from '../types.js';
 import { examine, knownFormats, type StorageInspection } from './format.js';
 
 export type Session = ReturnType<typeof createSession>;
-export type Persistence = { sqliteVersion: string; sqliteSourceId: string; journalMode: 'wal'; synchronous: 'FULL' };
+export type Persistence = { sqliteVersion: string; sqliteSourceId: string; journalMode: 'wal'; synchronous: StorageDurabilityView };
+
+/** The pragma of each durability and the number SQLite reports for it once applied: the store refuses any other. */
+const pragmas: Record<StorageDurability, { sync: StorageDurabilityView; applied: number }> = {
+  'power-loss': { sync: 'FULL', applied: 2 },
+  'process-loss': { sync: 'NORMAL', applied: 1 },
+};
+/** The pragma of the durability the caller asked for, or of the installed factory's when it asked for none. */
+const durabilityOf = (durability: StorageDurability | undefined) => pragmas[durability ?? 'power-loss'];
 
 /** Ticket 33: the storage is not in this release's operational format; nothing was written. */
 export class StorageFormatError extends Error {
@@ -25,16 +33,17 @@ export class StorageFormatError extends Error {
  */
 export async function openStore(
   storagePath: string,
-  options: { purpose?: 'operational' | 'migration' } = {},
+  options: { purpose?: 'operational' | 'migration'; durability?: StorageDurability } = {},
 ): Promise<{ session: Session; persistence: Persistence; close(): Promise<void> } & StorageScrub> {
   const database = await openNodeSqliteDatabase(storagePath);
+  const { sync, applied: expectedSync } = durabilityOf(options.durability);
   let session: Session | undefined;
   let closeStorage: (() => Promise<void>) | undefined;
   try {
-    await database.exec('PRAGMA synchronous = FULL');
+    await database.exec(`PRAGMA synchronous = ${sync}`);
     const version = await database.get<{ version: string; source: string }>('SELECT sqlite_version() AS version, sqlite_source_id() AS source');
     const journal = await database.get<{ journal_mode: string }>('PRAGMA journal_mode');
-    const sync = await database.get<{ synchronous: number }>('PRAGMA synchronous');
+    const applied = await database.get<{ synchronous: number }>('PRAGMA synchronous');
     const parts = version?.version.split('.').map(Number) ?? [];
     if (
       !version ||
@@ -42,7 +51,7 @@ export async function openStore(
       parts.some(Number.isNaN) ||
       parts[0]! * 1000000 + parts[1]! * 1000 + parts[2]! < 3051003 ||
       journal?.journal_mode !== 'wal' ||
-      sync?.synchronous !== 2
+      applied?.synchronous !== expectedSync
     ) {
       throw new Error('UNSUPPORTED_SQLITE_DURABILITY');
     }
@@ -57,7 +66,7 @@ export async function openStore(
     const opened = session;
     return {
       session: opened,
-      persistence: { sqliteVersion: version.version, sqliteSourceId: version.source, journalMode: 'wal', synchronous: 'FULL' },
+      persistence: { sqliteVersion: version.version, sqliteSourceId: version.source, journalMode: 'wal', synchronous: sync },
       async close() {
         await opened.close(BACKGROUND_CONTEXT);
       },

@@ -104,6 +104,12 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
 
 ## Regras para quem escreve teste
 
+- Um teste de fluxo que não prova queda de energia abre o armazenamento do Control com `durability: 'process-loss'`
+  (`openControl`): o mesmo WAL, os mesmos commits e nenhum fsync por commit, que um corte de energia exigiria. A garantia da
+  fábrica instalada continua sendo o padrão (`synchronous = FULL`, provado em
+  [controller-boot-state.test.ts](../../test/entrypoints/controller-boot-state.test.ts)) e nada mais pode pedir a outra. Hoje abrem
+  assim os três fluxos de Control mais caros, que pagavam 14.583 fsyncs numa execução do `dependency-flow` e passam a pagar 2.469, os
+  checkpoints do WAL (contados com `strace -c -e trace=fsync,fdatasync`).
 - O arquivo de teste tem o nome do comportamento ou do módulo que prova (`cost-sentinel.test.ts`, `skill-pack-source.test.ts`),
   nunca de um ticket, review ou prova. Um cenário novo entra no arquivo existente desse comportamento; não se cria um
   arquivo por ticket. O `fast` recusa, sob o quality gate Lint (passo `test-naming`, de

@@ -2736,6 +2736,16 @@ export type QuestionQueryView =
   | { kind: 'question-not-found'; question_id: string; nextStep: string }
   /** Ticket 31: the Question belonged to a Work whose history `forget` deleted (its text and answer are gone, never "not found"). */
   | { kind: 'question-forgotten'; question_id: string; work_id: string; nextStep: string };
+/**
+ * What a commit of the storage survives, and the price of it. `power-loss` is the installed factory's: WAL with `synchronous = FULL`, so
+ * every commit is fsynced before it is acknowledged, and the store refuses a storage that cannot give it. `process-loss` keeps the same WAL
+ * and the same commits and drops only the barrier a power cut needs: an acknowledged commit still survives a process crash, and the OS still
+ * holds it. A flow test that proves no power cut opens its storage this way instead of paying one fsync per commit; nothing else may.
+ */
+export type StorageDurability = 'power-loss' | 'process-loss';
+/** The pragma each durability asks for, as `status` reports it. */
+export type StorageDurabilityView = 'FULL' | 'NORMAL';
+
 export type ControlStatus = {
   /** Jira ticket 05 (absent while no Jira Card was evaluated): pre-admission impediments (local diagnosis) and Jira comments not yet published. */
   jiraNotices?: JiraNoticeStatus;
@@ -2791,7 +2801,7 @@ export type ControlStatus = {
     repositories: (Omit<RepositoryPollView, 'candidates'> & { refusals?: RepositoryRefusals })[];
     sources?: Omit<JiraSourcePollView, 'candidates'>[];
   };
-  persistence: { sqliteVersion: string; sqliteSourceId: string; journalMode: 'wal'; synchronous: 'FULL' };
+  persistence: { sqliteVersion: string; sqliteSourceId: string; journalMode: 'wal'; synchronous: StorageDurabilityView };
   /** Ticket 26: boot reconciliation of THIS run (null before it ran or when nothing was composed to reconcile). */
   recovery: RecoveryView | null;
   /** Ticket 33: storage format and how the previous controller run of this storage ended (`crash`: it never recorded an end). */

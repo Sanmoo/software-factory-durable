@@ -77,6 +77,22 @@ test('format 9: a fresh storage is created at the current format; the controller
   assert.equal(JSON.stringify(storage(await inspectStorage(path)).installation), before);
 });
 
+test('a flow that proves no power cut opens its storage with process-loss durability: NORMAL commits a reopen still finds, and the default stays FULL', async t => {
+  const dir = await directory(t);
+  const path = join(dir, 'control.sqlite');
+  const opened = await openStore(path, { durability: 'process-loss' });
+  assert.deepEqual([opened.persistence.journalMode, opened.persistence.synchronous], ['wal', 'NORMAL']);
+  await recordRunStart(opened.session, 'no-power-cut');
+  await opened.close();
+  // A process crash loses nothing a NORMAL commit acknowledged; only a power cut needs the barrier the installed factory asks for, and the
+  // storage opened without a choice keeps asking for it.
+  const reopened = await openStore(path);
+  assert.equal(reopened.persistence.synchronous, 'FULL');
+  const inspected = storage(await inspectStorage(path));
+  assert.equal((inspected.installation!.lifecycle as { current: { runId: string } }).current.runId, 'no-power-cut');
+  await reopened.close();
+});
+
 test('format 1 is never adopted implicitly; the explicit 1→2→3→4→5→6→7→8→9 path (one commit) preserves everything and the pending Question stays answerable', async t => {
   const dir = await directory(t);
   const source = join(dir, 'source.sqlite'),
