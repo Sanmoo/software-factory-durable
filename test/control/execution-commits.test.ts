@@ -7,8 +7,18 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, works } from '../../src/control/durable/work-record.js';
-import { admitExecution, advance, heldSlots, holdExecution, reconcileDurations, recordTimeout } from '../../src/control/durable/execution.js';
-import { applyPhaseTransition, recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
+import {
+  admitExecution,
+  advance,
+  blockBeforeStart,
+  heldSlots,
+  holdExecution,
+  reconcileDurations,
+  recordEnd,
+  recordTimeout,
+  releaseBeforeStart,
+} from '../../src/control/durable/execution.js';
+import { applyDurableWrite, applyPhaseTransition, recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
 
@@ -165,7 +175,7 @@ test('AC1: start receipt is consumed exactly once, only after the activation int
 test('review 1: Admitir Execução refuses a recovery basis whose Question belongs to another Work/Execution, even if answered', async t => {
   const { session, admit } = await store(t);
   const { registerQuestion, acceptAnswer, questionSha256 } = await import('../../src/control/durable/questions.js');
-  const { recordEnd, releaseAfterCessation } = await import('../../src/control/durable/execution.js');
+  const { releaseAfterCessation } = await import('../../src/control/durable/execution.js');
   const started = async (work_id: string, n: string) => {
     await recordDependencies(session, work_id, evaluation(`d${n}`));
     const admitted = await admitExecution(session, {
@@ -571,4 +581,142 @@ test('the refusal of the preserved session writes under the guard of the activat
   assert.equal(work.execution!.request.promptSha256, 'fallback-sha');
   const last = work.history.at(-1)!;
   assert.deepEqual([last.event, 'detail' in last ? last.detail : null], ['session-resumption-refused', 'WORKER_SESSION_UNAVAILABLE']);
+});
+
+/** A reserved Execution of `work_id` started as Control starts it: preparation, boot, activation and the consumed receipt (started/started). */
+async function startedExecution(
+  session: Awaited<ReturnType<typeof store>>['session'],
+  work_id: string,
+  attemptId = 'a1',
+  limits: { timeoutSeconds?: number } = {},
+) {
+  const execution = await booted(session, work_id, attemptId, limits);
+  assert.equal((await confirmedActivation(session, work_id, execution.executionId, { attemptId })).kind, 'recorded');
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  return execution;
+}
+
+test('the writer ends a started Execution, with the facts of the end and its history in the same commit', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await startedExecution(session, work_id);
+  assert.equal((await recordEnd(session, work_id, execution.executionId, 'completed', null)).kind, 'advanced');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['ended', 'completed']);
+  assert.deepEqual([work.execution!.end!.outcome, work.execution!.end!.cessation], ['completed', 'not-attempted']);
+  assert.equal(work.history.filter(item => item.event === 'execution-ended').length, 1);
+});
+
+test('an Execution that never started is never ended: the writer leaves it as it was', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.equal((await recordEnd(session, work_id, execution.executionId, 'completed', null)).kind, 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a stale end changes nothing, history included');
+});
+
+test('the end of a record another process changed is stale, with nothing written', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await startedExecution(session, work_id);
+  await holdExecution(session, work_id, execution.executionId, 'HELD_ELSEWHERE', 'Held outside this writer.');
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.equal((await recordEnd(session, work_id, execution.executionId, 'completed', null)).kind, 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before);
+});
+
+test('the hold keeps the recorded phase and copies it to its own record, from any pair but the release', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  assert.equal(await holdExecution(session, work_id, execution.executionId, 'PREPARE_SANDBOX_REFUSED', 'Held under the preparation phase.'), 'held');
+  let work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['held', 'prepared']);
+  assert.deepEqual([work.execution!.held!.code, work.execution!.held!.phase], ['PREPARE_SANDBOX_REFUSED', 'prepared']);
+  // The same hold again: a held Execution is still held, in the same phase.
+  assert.equal(await holdExecution(session, work_id, execution.executionId, 'PREPARE_SANDBOX_REFUSED', 'Held again.'), 'held');
+  work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.held!.phase], ['held', 'prepared']);
+  assert.equal(work.history.filter(item => item.event === 'execution-held').length, 2);
+});
+
+test('the hold of an Execution that already ended keeps the end and the phase the record carries', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await startedExecution(session, work_id);
+  await recordEnd(session, work_id, execution.executionId, 'stopped', 'ADMINISTRATIVE_STOP');
+  assert.equal(await holdExecution(session, work_id, execution.executionId, 'ADMINISTRATIVE_STOP_CESSATION_UNCONFIRMED', 'Not confirmed.'), 'held');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.held!.phase], ['ended', 'completed', 'completed']);
+});
+
+test('the hold of a record another process released is stale, with nothing written', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await releaseBeforeStart(session, work_id, execution.executionId, ['AUTHORIZATION_LABEL_ABSENT']);
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.equal(await holdExecution(session, work_id, execution.executionId, 'HELD_ELSEWHERE', 'Held outside this writer.'), 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before);
+});
+
+test('the release before the start frees an unstarted reservation only, in its phase, with its Slot and its queue turn', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } });
+  assert.equal(await heldSlots(session, ['test']), 1);
+  assert.equal(await releaseBeforeStart(session, work_id, execution.executionId, ['GLOBAL_PAUSE']), 'released');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['released', 'booted']);
+  assert.deepEqual(
+    [work.execution!.held!.code, work.execution!.held!.phase, work.execution!.held!.nextStep],
+    ['ACTIVATION_REVALIDATION_REFUSED', 'booted', 'GLOBAL_PAUSE'],
+  );
+  assert.deepEqual([work.execution!.slot.held, await heldSlots(session, ['test']), work.queue.pending], [false, 0, true]);
+  assert.equal(work.history.filter(item => item.event === 'execution-released').length, 1);
+});
+
+test('a started Execution is never released before a start it already had', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await startedExecution(session, work_id);
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.equal(await releaseBeforeStart(session, work_id, execution.executionId, ['GLOBAL_PAUSE']), 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before);
+});
+
+test('the writes without a step in memory apply to the pair the table declares, inside a commit the caller holds', async t => {
+  const { session, admit } = await store(t);
+  const started_work = await admit(1);
+  await startedExecution(session, started_work);
+  const end = await session.commit(async tx => {
+    const record = (await tx.doc(works, started_work, null)).work!;
+    const applied = applyDurableWrite(record.execution!, { kind: 'end' }, 'at-1');
+    const afterEnd = [record.execution!.state, record.execution!.dispatch.phase];
+    // An Execution that already ended keeps its end, in the phase the record carries.
+    const held = applyDurableWrite(record.execution!, { kind: 'hold' }, 'at-2');
+    return [applied, afterEnd, held, [record.execution!.state, record.execution!.dispatch.phase, record.execution!.dispatch.updatedAt]];
+  }, BACKGROUND_CONTEXT);
+  assert.deepEqual(end, ['applied', ['ended', 'completed'], 'applied', ['ended', 'completed', 'at-2']]);
+});
+
+test('the release before the start applies to the reservation alone, keeping its recorded phase', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  await reserve(session, work_id);
+  const release = await session.commit(async tx => {
+    const record = (await tx.doc(works, work_id, null)).work!;
+    const applied = applyDurableWrite(record.execution!, { kind: 'release-before-start' }, 'at-3');
+    const pair = [record.execution!.state, record.execution!.dispatch.phase];
+    // A released record is in neither the pair the end accepts nor one the hold accepts: nothing is written.
+    const ended = applyDurableWrite(record.execution!, { kind: 'end' }, 'at-4');
+    const held = applyDurableWrite(record.execution!, { kind: 'hold' }, 'at-5');
+    return [applied, pair, ended, held];
+  }, BACKGROUND_CONTEXT);
+  assert.deepEqual(release, ['applied', ['released', 'reserved'], 'stale', 'stale']);
 });

@@ -90,8 +90,13 @@ export type DurableState = ExecutionView['state'];
 export type DurablePhase = ExecutionView['dispatch']['phase'];
 /** The pair the record holds: its state and its recorded phase. */
 export type DurablePair = { state: DurableState; phase: DurablePhase };
-/** What a transition that writes does to the record: the pair it expects there and the pair it leaves. */
-export type DurableChange = { from: DurablePair; to: DurablePair };
+/**
+ * One side of a durable change: the state, and the phase. `kept` is the phase the record already holds, which the hold and the release before
+ * the start never change: in an origin it accepts whatever phase the record carries, and in a destination it leaves that same phase.
+ */
+export type DurableSide = { state: DurableState; phase: DurablePhase | 'kept' };
+/** What a write does to the record: the pair it accepts there and the pair it leaves. */
+export type DurableChange = { from: DurableSide; to: DurableSide };
 
 /**
  * The events whose transition declares, for the record, the durable pair it expects and the one it leaves; the rest of the machine only
@@ -106,6 +111,21 @@ export type RecordingEvent =
   | { kind: 'activated' }
   /** The Workers refused the preserved session: the same activation opens a new one, in the pair it already holds. */
   | { kind: 'session-refused' };
+
+/**
+ * The writes that change the record without stepping the phase machine in memory: the end of the Execution, the hold and the release before
+ * the start. The machine in memory is wherever the caller is; what the record must hold is the pair the write accepts.
+ */
+export type DurableWrite =
+  /** The end of the activity: only an Execution that started, and is still recorded as started, ends. */
+  | { kind: 'end' }
+  /** An explicit hold: the state becomes `held` — an Execution that already ended keeps it — in the phase the record carries. */
+  | { kind: 'hold' }
+  /**
+   * The release before the start: only the reservation is released, in the phase the record carries — a confirmed start records `started`
+   * in the same commit, so nothing that started is ever released this way.
+   */
+  | { kind: 'release-before-start' };
 
 type Transition = {
   name: string;
@@ -214,6 +234,31 @@ const transitions: readonly Transition[] = [
   { name: 'fail', on: 'failed', from: null, to: null, action: 'hold' },
 ];
 
+/**
+ * The pair each write that does not step the machine in memory accepts and leaves:
+ *
+ * | write | accepts | leaves |
+ * |---|---|---|
+ * | end | started / started | ended / completed |
+ * | hold | reserved, started or held, in the phase the record carries | held, in that same phase |
+ * | hold | ended, in the phase the record carries | ended, in that same phase |
+ * | release-before-start | reserved, in the phase the record carries | released, in that same phase |
+ *
+ * The hold and the release keep the recorded phase, which the hold copies to its own record. A record in any other pair is never written:
+ * the write is `stale`, the same answer the table gives a record another process changed.
+ */
+const durableWrites: Record<DurableWrite['kind'], readonly DurableChange[]> = {
+  end: [{ from: { state: 'started', phase: 'started' }, to: { state: 'ended', phase: 'completed' } }],
+  hold: [
+    { from: { state: 'reserved', phase: 'kept' }, to: { state: 'held', phase: 'kept' } },
+    { from: { state: 'started', phase: 'kept' }, to: { state: 'held', phase: 'kept' } },
+    { from: { state: 'held', phase: 'kept' }, to: { state: 'held', phase: 'kept' } },
+    // An Execution that ended keeps its end: the phase it carries is the one the hold copies.
+    { from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
+  ],
+  'release-before-start': [{ from: { state: 'reserved', phase: 'kept' }, to: { state: 'released', phase: 'kept' } }],
+};
+
 const keyOf = (event: PhaseEvent): string => {
   if (event.kind === 'credential-confirmed') return `${event.kind}:${event.resume ? 'resume' : 'new'}`;
   if (event.kind === 'working') return `${event.kind}:${event.review ? 'review' : 'alone'}`;
@@ -245,6 +290,26 @@ export function durableChangeOf(phase: ExecutionPhase, event: RecordingEvent): D
   const found = take(phase, event);
   if (!found.durable) throw new Error('PHASE_TRANSITION_REFUSED');
   return found.durable;
+}
+
+/** Whether `pair` is the origin `side` accepts: its state, and its phase unless the side keeps the record's own. */
+export const durablePairAccepted = (side: DurableSide, pair: DurablePair): boolean =>
+  side.state === pair.state && (side.phase === 'kept' || side.phase === pair.phase);
+
+/** The pair a record holding `pair` leaves under `change`: the destination's state and its phase, `kept` meaning the record's own. */
+export const durablePairAfter = (change: DurableChange, pair: DurablePair): DurablePair => ({
+  state: change.to.state,
+  phase: change.to.phase === 'kept' ? pair.phase : change.to.phase,
+});
+
+/**
+ * The change `write` makes to a record holding `pair`: the first row whose origin the pair is. `null` when no row accepts it — the record is
+ * never written, exactly as for one another process changed. A write the table does not declare is a broken caller: `PHASE_TRANSITION_REFUSED`.
+ */
+export function durableWriteOf(write: DurableWrite, pair: DurablePair): DurableChange | null {
+  const rows = durableWrites[write.kind];
+  if (!rows) throw new Error('PHASE_TRANSITION_REFUSED');
+  return rows.find(({ from }) => durablePairAccepted(from, pair)) ?? null;
 }
 
 /** The code a failure in `phase` is held under. */

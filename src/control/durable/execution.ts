@@ -34,11 +34,14 @@ import {
   openCurrentWork,
   readTicketIndex,
   type WorkRecord,
+  type WorkTx,
 } from './work-record.js';
 import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
+import { applyDurableWrite } from './execution-phases.js';
+import type { DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
@@ -621,6 +624,30 @@ export async function advance(
   return advanced === 'stale' ? { kind: 'stale' as const } : advanced;
 }
 
+/** What a write of the phase table's durable rows leaves: the record the commit wrote, or `stale` when the table does not hold its pair. */
+type WriteResult = { kind: 'advanced'; execution: ExecutionView } | { kind: 'stale' };
+
+/**
+ * One write of the phase table's durable rows to the Work's current Execution, in one commit: the pair the table declares is the guard, and
+ * the caller's change follows it with the write stamp. A record in another pair — another process changed it — is `stale` and nothing is
+ * written, history included.
+ */
+async function recordWrite(
+  session: Session,
+  work_id: string,
+  executionId: string,
+  write: DurableWrite,
+  change: (execution: ExecutionView, work: WorkRecord, at: string, tx: WorkTx) => void | Promise<void>,
+): Promise<WriteResult> {
+  const written = await guardedChange<WriteResult>(session, work_id, currentExecution(executionId), async (work, tx) => {
+    const execution = work.execution!;
+    const at = new Date().toISOString();
+    if (applyDurableWrite(execution, write, at) === 'stale') return { kind: 'stale' as const };
+    await change(execution, work, at, tx);
+    return { kind: 'advanced' as const, execution: JSON.parse(JSON.stringify(execution)) as ExecutionView };
+  });
+  return written === 'stale' ? { kind: 'stale' } : written;
+}
 /** The fixed grant purpose of an activity (spec §8): publication activations publish; every other Builder activation only reads. */
 /** v2 ticket 06 (decision 1A): an Execution that publishes in its own boot holds the write grant from its start (the Builder Host refuses every push but the one leased push). */
 export const purposeOf = (execution: Pick<ExecutionView, 'request'>) =>
@@ -847,11 +874,9 @@ export const recordEnd = (
     credential?: string | undefined;
   } = {},
 ) =>
-  advance(session, work_id, executionId, { state: 'started', phases: ['started'] }, (execution, work) => {
-    execution.state = 'ended';
-    execution.dispatch.phase = 'completed';
+  recordWrite(session, work_id, executionId, { kind: 'end' }, (execution, work, at) => {
     execution.end = {
-      at: new Date().toISOString(),
+      at,
       outcome,
       code,
       cessation: 'not-attempted',
@@ -862,15 +887,15 @@ export const recordEnd = (
       ...(mcpCalls ? { mcpCalls } : {}),
       ...harnessEnd(code, { overage, quotaResetsAt, credential }),
     };
-    reofferUnlessCompleted(work, executionId, outcome, execution.end.at);
+    reofferUnlessCompleted(work, executionId, outcome, at);
     history(work, 'execution-ended', executionId, code ?? outcome);
     // The activity (and its clock) ends here, also for an external wait; a reached timeout is never bypassed by ending.
     if (execution.timing && elapsedMs !== null) {
-      execution.timing.duration = { kind: 'measured', elapsedMs, endedAt: execution.end.at };
-      execution.timing.lastActivity = { at: execution.end.at, elapsedMs, event: `ended-${outcome}` };
+      execution.timing.duration = { kind: 'measured', elapsedMs, endedAt: at };
+      execution.timing.lastActivity = { at, elapsedMs, event: `ended-${outcome}` };
       const overrun = classifyOverrun({ timeoutSeconds: execution.timing.timeoutSeconds, measuredMs: elapsedMs, lowerBoundMs: null });
       execution.timing.overrun = execution.timing.overrun === 'proven' ? 'proven' : overrun;
-      if (overrun === 'proven') markTimeout(work, execution, elapsedMs, 'measured', execution.end.at);
+      if (overrun === 'proven') markTimeout(work, execution, elapsedMs, 'measured', at);
     }
   });
 
@@ -1133,54 +1158,34 @@ export async function holdExecution(
   /** A review round stopped by the Harness quota: the reset and credential its wait takes. */
   quota?: HarnessQuota,
 ) {
-  return guardedChange(
-    session,
-    work_id,
-    allOf(currentExecution(executionId), work => work.execution!.state !== 'released'),
-    work => {
-      const execution = work.execution!;
-      execution.held = {
-        code,
-        phase: execution.dispatch.phase,
-        at: new Date().toISOString(),
-        nextStep,
-        ...heldFacts(detail, quota),
-      };
-      // An explicit hold means the outcome is unknown: the scope changes it delivered are offered again, not lost.
-      for (const update of deliveredBy(work, executionId)) {
-        Object.assign(update, { state: 'pending', executionId: null, reoffers: (update.reoffers ?? 0) + 1 });
-        work.history.push({
-          at: execution.held.at,
-          event: 'scope-update-reoffered',
-          origin: 'controller-dispatch',
-          scopeUpdateId: update.scopeUpdateId,
-          detail: code,
-        });
-      }
-      if (execution.state !== 'ended') execution.state = 'held';
-      if (provenNonStart) releaseReservation(work, execution, execution.held.at);
-      history(work, 'execution-held', executionId, code);
-      return 'held' as const;
-    },
-  );
+  const written = await recordWrite(session, work_id, executionId, { kind: 'hold' }, (execution, work, at) => {
+    // The hold copies the phase the record carries, which the write never changes.
+    execution.held = { code, phase: execution.dispatch.phase, at, nextStep, ...heldFacts(detail, quota) };
+    // An explicit hold means the outcome is unknown: the scope changes it delivered are offered again, not lost.
+    for (const update of deliveredBy(work, executionId)) {
+      Object.assign(update, { state: 'pending', executionId: null, reoffers: (update.reoffers ?? 0) + 1 });
+      work.history.push({ at, event: 'scope-update-reoffered', origin: 'controller-dispatch', scopeUpdateId: update.scopeUpdateId, detail: code });
+    }
+    if (provenNonStart) releaseReservation(work, execution, at);
+    history(work, 'execution-held', executionId, code);
+  });
+  return written.kind === 'advanced' ? ('held' as const) : ('stale' as const);
 }
 
 /** Activation refused by revalidation BEFORE any worker request, after the own boot ceased: release Slot, Work back to its FIFO turn. */
 export async function releaseBeforeStart(session: Session, work_id: string, executionId: string, reasons: string[], code = 'ACTIVATION_REVALIDATION_REFUSED') {
-  return guardedChange(session, work_id, allOf(currentExecution(executionId), unstartedReservation), async (work, tx) => {
-    const execution = work.execution!;
+  const released = await recordWrite(session, work_id, executionId, { kind: 'release-before-start' }, async (execution, work, at, tx) => {
     const occupancy = await slotsOf(tx, execution);
     delete occupancy.held[executionId];
-    execution.state = 'released';
-    execution.slot = { ...execution.slot, held: false, releasedAt: new Date().toISOString() };
-    execution.held = { code, phase: execution.dispatch.phase, at: new Date().toISOString(), nextStep: reasons.join(', ') };
+    execution.slot = { ...execution.slot, held: false, releasedAt: at };
+    execution.held = { code, phase: execution.dispatch.phase, at, nextStep: reasons.join(', ') };
     // Non-start proven (refused before any worker request, own boot ceased): no consumption.
-    releaseReservation(work, execution, execution.held.at);
+    releaseReservation(work, execution, at);
     work.queue = { ...work.queue, pending: true };
     history(work, 'execution-released', executionId, reasons.join(','));
-    settleCancelled(work, execution.held.at);
-    return 'released' as const;
+    settleCancelled(work, at);
   });
+  return released.kind === 'advanced' ? ('released' as const) : ('stale' as const);
 }
 
 /**
