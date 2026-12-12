@@ -925,7 +925,9 @@ export function createPoller(deps: {
   async function jiraTracking(source: JiraSource, attemptId: string, waitSeconds: number | undefined, summaries: Record<string, DependencySummary>) {
     const pending = await jiraPending(source, attemptId, waitSeconds, summaries);
     if (pending.waitSeconds !== undefined) return pending;
-    const reread = await rereadPublished((await deps.publishedJira?.(source)) ?? [], 'jira', summaries, attemptId);
+    const reread = await attributed(deps.access.github, 'dependency-rereads', async () =>
+      rereadPublished((await deps.publishedJira?.(source)) ?? [], 'jira', summaries, attemptId),
+    );
     return { waitSeconds: reread.waitSeconds, failed: pending.failed || reread.failed };
   }
 

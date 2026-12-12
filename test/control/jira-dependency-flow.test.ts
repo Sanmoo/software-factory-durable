@@ -4,12 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
-import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ControlStatus, ListView, WorkView } from '../../src/control/types.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
-import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
+import { countedConsumption, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { blockedBy, blocksType, card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 
@@ -276,4 +276,13 @@ test('a published Card that gets "is blocked by" a Card of the Factory with an o
   assert.deepEqual([targetOf(h.remote, 8), h.remote.nativeStacks], ['factory/1-a', [[7, 8]]]);
   const work = (await h.byKey())['PAG-2']!;
   assert.deepEqual([work.dependencies.latest?.stackedOn?.label, work.impediments], ['PAG-1', []]);
+});
+
+test("the GitHub requests of a Card's Dependencies read again are counted under the rereads, as in the GitHub round", async t => {
+  const { h, second } = await publishedCards(t, countedConsumption);
+  const rereads = async () => ((await h.control().inspect({ kind: 'status' })) as ControlStatus).github?.byOrigin['dependency-rereads']?.requests ?? 0;
+  const before = await rereads();
+  second.links = [blockedBy('911', '70001', 'PAG-1')];
+  await h.cycle();
+  assert.ok((await rereads()) > before, 'the read of the support of native stacks for its place');
 });
