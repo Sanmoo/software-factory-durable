@@ -48,3 +48,14 @@ RUN set -eu; \
     tar -xzf /tmp/go.tgz -C /usr/local; \
     ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/; \
     rm /tmp/go.tgz
+
+# The Go build cache comes warm: without it, the first validation of each Execution compiles the standard library three times (go-tests,
+# and release-agent's static build for each Sandbox architecture), ~90 s of CPU on the 2 vCPUs of the Lambda guest. Every command
+# gets a fixed HOME on the workspace disk, so the cache is named in Go's own defaults (go.env) and left writable for the builder account.
+RUN set -eu; \
+    echo 'GOCACHE=/var/cache/go-build' >> /usr/local/go/go.env; \
+    export CGO_ENABLED=0 GOTOOLCHAIN=local; \
+    go build std; \
+    GOOS=linux GOARCH=amd64 go build -trimpath std; \
+    GOOS=linux GOARCH=arm64 go build -trimpath std; \
+    chmod -R a+rwX /var/cache/go-build
