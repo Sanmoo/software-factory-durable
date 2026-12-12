@@ -2561,4 +2561,6 @@ test("the reads a changed summary asks for are shown in status, under GitHub's c
   remote.issues[1]!.blockedBy = [1];
   await h.cycle();
   assert.equal(await rereads(), before! + 1, "the read of #2's Dependencies");
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.equal(await rereads(), before! + 1, "the readiness desk's own read before the draft keeps the summary the listing gave");
 });
