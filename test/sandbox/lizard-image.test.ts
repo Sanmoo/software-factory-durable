@@ -268,6 +268,19 @@ test('a failed build refuses the Work with the cause read from the build log, an
   );
 });
 
+test('a snapshot whose rootfs does not boot the agent is refused and deleted: it does not serve as the environment', async t => {
+  const { fake, prepare } = await installation(t, { account: { commands: { mount: { exitCode: 32, stderr: 'mount: /img/rootfs: permission denied\n' } } } });
+  const refused = await prepare(works.first);
+  assert.deepEqual(codeOf(refused), ['failure', 'ENVIRONMENT_CONTRACT_UNMET']);
+  assert.ok(refused.status === 'failure');
+  assert.match(refused.detail!, /^The image did not boot the Factory agent: bind-rootfs: exit 32 mount: \/img\/rootfs: permission denied\.$/);
+  assert.equal(fake.account.snapshots.length, 0, 'the snapshot that does not boot is deleted');
+  assert.deepEqual(
+    fake.account.sandboxes.map(sandbox => sandbox.state),
+    ['deleted', 'deleted'],
+  );
+});
+
 test('a Work that finds the snapshot of its key being taken waits for it instead of building the key again', async t => {
   const { fake, prepare, calls, sandboxes } = await installation(t, { snapshotTimeoutSeconds: 30 });
   // The snapshot stays being taken longer than the first wait: the first Work leaves it to its next Prepare.

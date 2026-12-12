@@ -479,7 +479,11 @@ async function verifyContract(input: ImageInput, snapshot: LizardSnapshot) {
     const booted = await bootRootfs(argv => input.service.run(id, argv), {
       payload: { builder: generateSessionKey().publicKey, boot: `verify-${input.key.slice(0, 12)}` },
     });
-    if (!booted.ok) return failed(`The image did not boot the Factory agent: ${booted.detail}.`, 'ENVIRONMENT_CONTRACT_UNMET');
+    // A snapshot that cannot boot the agent does not serve as the environment: it is worth nothing, and it is deleted.
+    if (!booted.ok) {
+      await input.service.deleteSnapshot(snapshot.id).catch(() => {});
+      return failed(`The image did not boot the Factory agent: ${booted.detail}.`, 'ENVIRONMENT_CONTRACT_UNMET');
+    }
     const ran = await input.service.run(id, doctorInRootfs());
     if (!ran.ok) return verificationIncomplete(`the doctor did not run (${describe(ran.failure)})`);
     return parseReport(ran.value.stdout) ?? verificationIncomplete('the report of the doctor is unreadable');
