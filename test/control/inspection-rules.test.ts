@@ -1656,6 +1656,12 @@ test('a listed Work that outgrew its page is compacted, or, when even that does 
       stack: {},
     },
   );
+  const conflicted = { code: 'STACK_TRUNK_CONFLICT' as const, baseHead: '1'.repeat(40), head: '2'.repeat(40), since: at, nextStep: 'wait for the merge' };
+  assert.deepEqual(
+    boundedListWork(listed({ stack: { base: 'b', ticket: '#2', basePullRequest: 2, stack: null, at, trunkConflict: conflicted } }), () => false).stack,
+    { ticket: '#2', trunkConflict: conflicted },
+    'the summary keeps the trunk conflict of the stack',
+  );
   assert.deepEqual(boundedListWork(listed({}), () => false).dependencies, { latest: null });
   const notStacked = { code: 'STACKS_UNOBSERVED', readCode: 'GITHUB_RATE_LIMITED' };
   const waiting = listed({ dependencies: { latest: { conclusion: 'pending', notStacked, evaluationId: 'ev' } as never, lastComplete: null } });
