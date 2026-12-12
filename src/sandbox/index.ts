@@ -24,6 +24,8 @@ export type {
 // The Lizard adapter's profile and the narrow port to the Lizard account (the SDK in production; tests compose the in-memory account of
 // `test/sandbox/lizard-service-fake.ts` through `lizardService`). Nothing outside `src/sandbox/lizard/` knows how the API is reached.
 export type { LizardProfile } from './lizard/profile.js';
+// The Lizard adapter's Prepare: the snapshot of an environment key, built, verified by the Environment contract and reused.
+export type { LizardImageWait } from './lizard/image.js';
 export { lizardSizes, type LizardSize } from './lizard/service.js';
 export type {
   LizardCommandResult,
