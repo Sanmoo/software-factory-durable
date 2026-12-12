@@ -140,6 +140,18 @@
       "slow": true,
       "reason": "Real SIGKILL of a controller child while its Builder Execution runs (AC5/AC6 durations after a crash; testing.md: real crashes stay out of fast)."
     },
+    "test/control/dependency-flow.test.ts": {
+      "full": true,
+      "reason": "Nightly only: 159.7 s in the first pass of the integral validation of 2026-12-12, over the 30 s per-file limit, against 12.4 s alone with the same dist (10.7-12.2 s alone on the two-CPU guest of this Work, 2026-12-12). Nothing in the file waits on a real clock that could be removed: the polling clock is manual and every wait is an advance of it, and the harness waits are a few milliseconds. What costs is the level: 98 scenarios, a storage per scenario and 15,067 durable transactions per run (154 per scenario, SQLite's COMMIT a third of the CPU the --cpu-prof run samples), so the lane time is the CPU share the file gets when the eight heaviest files start together: eight copies on this guest's two CPUs already cost 54 s each (5x). Cheap coverage in ci: dependency-rules (the evaluation of satisfied, pending and inconclusive Dependencies and the stacking each decides), dependency-record-rules (the recorded evaluation's records and their conversions) and dependency-memory (the cycle memory the Admit-Work commit writes, storage-real). Nightly only: the flows themselves over the real Control."
+    },
+    "test/control/recovery-flow.test.ts": {
+      "full": true,
+      "reason": "Nightly only: 43.0 s in the first pass of the integral validation of 2026-12-12, over the 30 s per-file limit, against 4.0 s alone with the same dist (3.7 s alone on the two-CPU guest of this Work). Its waits grow with the cycles, not with the clock: untilHolds probes every 5 ms and each round advances the manual clock, so no wait lengthens with the load; the durable work is what costs, 1,406 transactions per run over real storage, and eight copies on this guest's two CPUs cost 17 s each (4.6x). Cheap coverage in ci: recovery-rules (the interruption, impediment and recovery decisions), boot-resume-flow (a boot that resumes the Works of a storage an owner left) and recovery-crash (the real SIGKILL of a controller child, slow). Nightly only: the flows over the real Control, the Records and the Workers receipt facet."
+    },
+    "test/control/partial-review-recovery-flow.test.ts": {
+      "full": true,
+      "reason": "Nightly only: 30.2 s in the first pass of the integral validation of 2026-12-12, over the 30 s per-file limit, against 1.4 s alone with the same dist (1.3 s alone on the two-CPU guest of this Work): the 24x of the night is the CPU share the lanes take, not a wait of this file, whose harness until() polls at 25 ms over a manual clock. 1,279 durable transactions per run; eight copies on this guest's two CPUs cost 6.3 s each (5x). Cheap coverage in ci: partial-review-recovery-rules (the reviewer reservation, correlation and carry decisions of a failed or lost reviewer). Nightly only: the flows over the real Control."
+    },
     "test/entrypoints/control-public.test.ts": {
       "slow": true,
       "reason": "Real SIGKILL of the owner and a surviving real Node subprocess (no-fork lock descriptor; testing.md: real crashes stay out of fast)."
