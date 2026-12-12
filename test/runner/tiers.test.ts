@@ -81,7 +81,7 @@ test('lanes: fast excludes slow, ci includes everything, serial runs after, quar
   const ci = planLanes('ci', files, manifest, 8, {});
   assert.deepEqual(ci.parallel, ['test/slow.test.ts', 'test/a.test.ts', 'test/b.test.ts'], 'slow first when no timing is known');
   assert.deepEqual(ci.serial, ['test/serial.test.ts', 'test/slow-serial.test.ts']);
-  assert.equal(ci.concurrency, 8);
+  assert.equal(ci.concurrency, 9);
   assert.deepEqual(ci.skippedSlow, []);
   assert.deepEqual(planLanes('full', files, manifest, 8, {}).parallel, ci.parallel);
   assert.deepEqual(
@@ -186,12 +186,13 @@ test('manifest refuses an unknown, empty or repeated capability requirement', ()
   refused(['systemd-user', 'systemd-user']);
 });
 
-test('concurrency: fast uses at most half the cores, ci/full all of them, never zero', () => {
+test('concurrency: fast uses at most half the cores, never zero; ci/full one lane more than the cores', () => {
   assert.equal(concurrencyFor('fast', 8), 4);
   assert.equal(concurrencyFor('fast', 1), 1);
   assert.equal(concurrencyFor('fast', 3), 1);
-  assert.equal(concurrencyFor('ci', 8), 8);
-  assert.equal(concurrencyFor('full', 8), 8);
+  assert.equal(concurrencyFor('ci', 8), 9);
+  assert.equal(concurrencyFor('full', 8), 9);
+  assert.equal(concurrencyFor('ci', 2), 3);
 });
 
 test('budgets are fixed per tier and the overrun message is explicit; full has no ceiling', () => {

@@ -34,7 +34,7 @@ const graph = {
   ),
   unresolved: [],
 };
-const night = (staticMs: number, cpus = 2, withPolicy = policy, scenariosMs: readonly number[] = []) =>
+const night = (staticMs: number, cpus = 1, withPolicy = policy, scenariosMs: readonly number[] = []) =>
   judgeCanonicalChanges({
     policy: withPolicy,
     graph,
@@ -72,7 +72,7 @@ test('a canonical change the policy does not judge is reported over its limit bu
   const guideOnly = fixturePolicy({
     checks: [...fixturePolicy().checks, { ...sentinel, canonicalChanges: [{ name: 'guide', files: ['docs/guide.md'], limitSeconds: 0.2, judged: false }] }],
   });
-  const result = night(80_000, 2, guideOnly);
+  const result = night(80_000, 1, guideOnly);
   assert.deepEqual(result.findings, []);
   assert.equal(result.section[1], '  over guide: 0.3 s of 0.2 s, report only (static 0.3 s, tests 0.0 s over 0 files)');
 });
@@ -81,18 +81,25 @@ test('when the plan selects the in-process scenarios, the nightly time of each f
   // Units 100 s (a), 60 s (b), 50 s (one feature), 40 s (c) and 40 s (another feature), the longest first to the least loaded of 2 lanes:
   // 100 + 40 and 60 + 50 + 40, so the tests end at 150 s.
   const withScenarios = fixturePolicy({ checks: [...fixturePolicy().checks, scenarios, sentinel] });
-  const result = night(30_000, 2, withScenarios, [50_000, 40_000]);
+  const result = night(30_000, 1, withScenarios, [50_000, 40_000]);
   assert.deepEqual(result.findings, []);
   assert.equal(result.section[1], '  ok control rule: 180.0 s of 180 s (static 30.0 s, tests 150.0 s over 3 files and 2 scenario features)');
-  assert.deepEqual(night(31_000, 2, withScenarios, [50_000, 40_000]).findings, [
+  assert.deepEqual(night(31_000, 1, withScenarios, [50_000, 40_000]).findings, [
     { rule: 'canonical-cost:over-limit', location: 'control rule: estimated 181.0 s, over the 180 s limit' },
   ]);
   // The guide does not select the scenarios, so their time stays out of its estimate.
   assert.equal(result.section.at(-1), '  ok guide: 0.3 s of 180 s, report only (static 0.3 s, tests 0.0 s over 0 files)');
 });
 
-test('the estimate spreads the selected tests over the lanes the machine has', () => {
-  assert.equal(night(10_000, 1).section[1], '  over control rule: 210.0 s of 180 s (static 10.0 s, tests 200.0 s over 3 files)');
+test('the estimate spreads the selected tests over the lanes the machine has, one more than its CPUs', () => {
+  // One CPU, two lanes: 100 s (a) alone, 60 s (b) and 40 s (c) on the other.
+  assert.equal(night(10_000, 1).section[1], '  ok control rule: 110.0 s of 180 s (static 10.0 s, tests 100.0 s over 3 files)');
+  // Two CPUs, three lanes: with two scenario features of 50 s and 40 s, 100 s (a), 60 s (b) + 40 s and 50 s + 40 s.
+  const withScenarios = fixturePolicy({ checks: [...fixturePolicy().checks, scenarios, sentinel] });
+  assert.equal(
+    night(30_000, 2, withScenarios, [50_000, 40_000]).section[1],
+    '  ok control rule: 130.0 s of 180 s (static 30.0 s, tests 100.0 s over 3 files and 2 scenario features)',
+  );
 });
 
 test('a canonical change the planner cannot place widens to every test, and the report says why', () => {

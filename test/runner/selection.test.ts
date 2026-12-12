@@ -490,13 +490,15 @@ test('a failed periodic check blocks a change that verifies files in its scope, 
 });
 
 // The estimate as the canonical change sentinel computes it: the static stage that already ran, then the selected tests over the lanes.
-const lanes = (timings: Record<string, number>, cpus = 2) => ({ manifest: new Map(), cpus, timings, staticMs: 11_000, features: [] });
+const lanes = (timings: Record<string, number>, cpus = 1) => ({ manifest: new Map(), cpus, timings, staticMs: 11_000, features: [] });
 
 test('estimated cost: the static stage plus the selected tests spread over the lanes by their last times, not their serial sum', () => {
   const wide = planValidation('change', policy, change(['package.json']), g, tests, undefined);
   const timings = { 'test/control/b.test.ts': 30_000, 'test/other.test.ts': 20_000, 'test/entrypoints/cli.test.ts': 10_000 };
-  assert.equal(estimatedSeconds(wide, tests, lanes(timings)), 11 + 30, 'the 30 s file on one lane, 20 s and 10 s on the other');
-  assert.equal(estimatedSeconds(wide, tests, lanes(timings, 1)), 11 + 60);
+  assert.equal(estimatedSeconds(wide, tests, lanes(timings)), 11 + 30, 'one CPU, two lanes: the 30 s file on one lane, 20 s and 10 s on the other');
+  const even = { 'test/control/b.test.ts': 20_000, 'test/other.test.ts': 20_000, 'test/entrypoints/cli.test.ts': 20_000 };
+  assert.equal(estimatedSeconds(wide, tests, lanes(even, 2)), 11 + 20, 'two CPUs, three lanes: one file each');
+  assert.equal(estimatedSeconds(wide, tests, lanes(even)), 11 + 40);
 });
 
 test('estimated cost: a test without a measured time costs its share of the declared cost of its check', () => {
@@ -526,8 +528,8 @@ test('estimated cost: each scenario feature is one more unit of the lanes, and D
   const measured = { 'test/control/b.test.ts': 30_000, 'features/a.feature': 40_000, 'features/b.feature': 5_000 };
   assert.equal(estimatedSeconds(plan, tests, { ...lanes(measured), features }), 11 + 40, 'the 40 s feature alone, 30 s and 5 s on the other lane');
   assert.equal(
-    estimatedSeconds(plan, tests, { ...lanes({ 'test/control/b.test.ts': 30_000 }, 1), features }),
-    11 + 30 + 15 + 15,
+    estimatedSeconds(plan, tests, { ...lanes({ 'test/control/b.test.ts': 10_000 }), features }),
+    11 + 15 + 10,
     'without a time, each feature its share of the declared 30 s',
   );
   const wide = planValidation('change', withScenarios, change(['package.json']), g, tests, undefined);
@@ -610,8 +612,12 @@ test('a level is unit or integration; a level-bound tests check selects only the
 
 test("estimated cost: a test without a measured time costs its share of its own level's check", () => {
   const plan = planValidation('change', leveled, change(['package.json']), g, tests, undefined, levelOf);
-  assert.equal(estimatedSeconds(plan, tests, { ...lanes({}, 3), levelOf }), 11 + 60, 'the integration file 60 / 1, each unit file 6 / 2');
-  assert.equal(estimatedSeconds(plan, tests, { ...lanes({}, 1), levelOf }), 11 + 60 + 3 + 3);
+  assert.equal(estimatedSeconds(plan, tests, { ...lanes({}), levelOf }), 11 + 60, 'the integration file 60 / 1 alone');
+  assert.equal(
+    estimatedSeconds(plan, tests, { ...lanes({ 'test/entrypoints/cli.test.ts': 1_000 }), levelOf }),
+    11 + 3 + 1,
+    'each unit file 6 / 2, one per lane, the measured 1 s after one',
+  );
 });
 
 // Composition tests: a test that runs a composition root (src/entrypoints/*) as a process is selected by a change under src/entrypoints/
