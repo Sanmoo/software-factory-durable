@@ -179,7 +179,10 @@ export const usd = (value: number) => `US$ ${(Math.round(value * 100) / 100).toF
 export const costGap = (unmeasured: number) =>
   unmeasured === 0 ? '' : `, a lower bound: ${unmeasured} ${unmeasured === 1 ? 'activity has' : 'activities have'} no cost measurement`;
 
-/** The Work stopped at its cost ceiling: the developer resolves it through the Question on the Ticket, never by a counter grant. */
+/**
+ * The Work stopped at its cost ceiling: the developer resolves it through the Question on the Ticket, and the Operator may also extend the
+ * ceiling with a whole-dollar grant. A grant of a counter never touches it.
+ */
 export function costLimitImpediment(work_id: string, since: string, spent: CostSpent, ceiling: number): Impediment {
   return impediment({
     code: costLimitCode,
