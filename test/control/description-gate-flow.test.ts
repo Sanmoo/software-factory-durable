@@ -16,7 +16,7 @@ import { untilHolds } from '../runner/budget.js';
 const head = 'd'.repeat(40),
   repaired = 'e'.repeat(40),
   advanced = '9'.repeat(40);
-/** The ticket 15 observation of the own PR #4 at `sha` (mergeability, base tip, rules and results as GitHub reports them). */
+/** What GitHub reports of the own PR #4 at `sha`: mergeability, base tip, rules and their results. */
 function observe(remote: Remote, sha: string, extra: Parameters<typeof observedPull>[0] = {}) {
   const branch = Object.keys(remote.refs ?? {}).find(name => name.startsWith('factory/'))!;
   const observed = observedPull({ headSha: sha, recheckHead: sha, ...extra });
@@ -104,10 +104,11 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   };
   const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
   const executionsOf = (shown: WorkView): ExecutionView[] => [...shown.previousExecutions, ...(shown.execution ? [shown.execution] : [])];
-  return { remote, work, questions, settle, cycles, activations, executionsOf, list };
+  return { remote, work, questions, settle, cycles, activations, executionsOf };
 }
-/** The correction activation of a Description gate refusal, and the publication activation it continues. */
+/** The phase of each Builder activation of the run, in order. */
 const phasesOf = (activations: Activation[]) => activations.map(item => item.phaseId);
+/** The session a correction continues (null: it opened a fresh one). */
 const correctionOf = (activation: Activation | undefined) => activation?.continuation as { session: ReturnType<typeof sessionRef> } | null;
 const attemptsOf = (execution: ExecutionView | null | undefined) => execution?.inBootPublication?.description?.attempts ?? [];
 
@@ -168,8 +169,8 @@ test('three refusals in a row block the publication with the description reasons
   );
   assert.deepEqual(work.history.filter(item => item.event === 'publication-description-refused').length, 3);
   assert.equal(h.activations().length, 4, 'the two first refusals went back to the Builder; the third blocks and corrects nothing');
-  await h.settle('asked', () => true);
-  await h.cycles(2);
+  // The Question of today is asked on the Ticket once the Work is idle.
+  for (let i = 0; i < 5 && (await h.questions()).length === 0; i++) await h.cycles(1);
   const [question] = await h.questions();
   assert.equal(question!.stop!.code, 'PUBLICATION_BLOCKED');
   const posted = h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${question!.questionId}`))!.body;
