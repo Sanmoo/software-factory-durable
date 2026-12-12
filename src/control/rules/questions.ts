@@ -8,8 +8,8 @@ import { isDeveloperAssociation } from './ticket-comments.js';
 // published text and the explicit recovery instruction. No I/O, clock or randomness: callers supply every fact.
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** Characters. Bounded as the content of a Question about the Work that a person reads and answers, never to fit a prompt of its own. */
 const control = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+/** Characters. Bounded as the content of a Question about the Work, what a person reads and answers; the Builder's prompt has no budget. */
 export const questionLimits = Object.freeze({ question: 2000, context: 4000, answer: 2000 });
 
 export type FactoryCommand =
@@ -56,10 +56,10 @@ function answerTextInvalid(text: string): string | null {
 /** The short reference of a Question (`Q-17`), from the installation-wide sequence the Jira Questions also take theirs from. */
 export const questionRef = (n: number) => `Q-${n}`;
 /**
- * How many earlier Executions and Questions the recoverable context lists, the latest: a summary of the Work's history, never its whole
- * record. It bound the prompt only while the prompt had a budget of its own.
+ * How many earlier Executions and Questions the recoverable context lists, the latest ones: a summary of the Work's history, never its whole
+ * record (the earlier effects are what a resumed session acts on).
  */
-export const knownEffects = 20;
+const knownEffects = 20;
 
 export type CommentAuthor = { id: number; login: string; type: string };
 /** A developer's human account (see `isDeveloperAssociation`). Bots and App-performed comments never authorize, whatever their association. */
@@ -292,9 +292,9 @@ export function recoveryPrompt(input: {
   known?: KnownContext;
   /** Ticket 13: the recovered Builder keeps the multi-round review handoff (its rounds continue the Work's numbering). */
   reviewRounds?: boolean;
-  /** Ticket 22: the repair section (effective impediments of the own PR). */
+  /** The repair section: the effective impediments of the own pull request. */
   repair?: readonly string[];
-  /** Ticket 53: ticket 48's bounded state summary with EVERY answered Question of the Work. */
+  /** The bounded state summary of the Work, with EVERY answered Question and not only the one this activation resumes from. */
   summary?: string | null;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;

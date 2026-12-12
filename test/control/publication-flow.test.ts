@@ -432,6 +432,48 @@ test("Visual evidence: an evidence commit with a file the program never accepts 
   );
 });
 
+test('a Work recorded with a prompt-size stop and a session replaced by size stays readable', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40) },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  await h.implemented();
+  await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published');
+  const { work_id } = await h.work();
+  await h.stop();
+  const store = await openStore(h.storagePath);
+  await store.session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    const execution = work.execution!;
+    work.impediments = [
+      ...work.impediments,
+      { code: 'PROMPT_TOO_LARGE', scope: 'work', since: '2026-12-11T00:00:00.000Z', nextStep: 'Shorten the Ticket.', owner: 'developer' },
+    ];
+    execution.request = {
+      ...execution.request,
+      session: {
+        mode: 'replace',
+        reason: 'CONTINUATION_TOO_LARGE',
+        previousExecutionId: 'old-execution',
+        previous: null,
+        decidedAt: '2026-12-11T00:00:00.000Z',
+      },
+    } as unknown as typeof execution.request;
+  }, BACKGROUND_CONTEXT);
+  await store.close();
+  const stored = await openControl({ storagePath: h.storagePath, runtimeInventory: 'unknown' });
+  const shown = (await stored.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
+  assert.ok(
+    shown.work.impediments.some(item => item.code === 'PROMPT_TOO_LARGE'),
+    'the old stop is shown as it was recorded',
+  );
+  assert.equal((shown.work.execution!.request.session as { reason?: string }).reason, 'CONTINUATION_TOO_LARGE');
+  const stopped = new AbortController();
+  stopped.abort();
+  await stored.run(stopped.signal);
+});
+
 test('a Work recorded with codes the Factory no longer emits stays readable: a reviewer REVIEWER_PROMPT_TOO_LARGE, a description DESCRIPTION_TOO_LONG', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
