@@ -120,29 +120,58 @@ const triagerEnd = (status: 'completed' | 'interrupted'): TriagerEnd => ({ statu
 const agentOf = (role: string): AgentName => (role === 'spec' ? 'o Revisor de Spec' : role === 'standards' ? 'o Revisor de Standards' : 'o Builder');
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 /**
- * The Reviewer notes a publication call lists, one line per note as the description's section copies them. Fails when the call lists none,
- * as the description could not tell the human reviewer what the review did not verify.
+ * The items one section of a publication call lists, one line each as the description's section copies them. A call without the section,
+ * or with an empty one, fails: the description could not tell the human reviewer what the Factory recorded.
  */
-function listedReviewerNotes(prompt: string): string[] {
+function listedSection(prompt: string, header: string, kept: (line: string) => boolean, missing: string, empty: string): string[] {
   const lines = prompt.split('\n');
-  const start = lines.findIndex(line => line.startsWith('Reviewer notes ('));
-  if (start < 0) throw new Error(`a chamada de publicação não traz as Observações dos Revisores: ${prompt}`);
-  const notes = lines.slice(start + 1).filter(line => /^- (standards|spec) · /.test(line));
-  if (!notes.length) throw new Error(`a chamada de publicação não lista nenhuma Observação: ${prompt}`);
-  return notes;
+  const start = lines.findIndex(line => line.startsWith(header));
+  if (start < 0) throw new Error(`${missing}: ${prompt}`);
+  const listed = lines.slice(start + 1).filter(kept);
+  if (!listed.length) throw new Error(`${empty}: ${prompt}`);
+  return listed;
 }
 
 /**
- * The Reviewer findings a publication call lists, one line per finding as the description's section copies them. Fails when the call
- * lists none, as the description could not tell the human reviewer what the Builder did with each finding.
+ * The Reviewer notes a publication call lists. Fails when the call lists none, as the description could not tell the human reviewer what
+ * the review did not verify.
+ */
+function listedReviewerNotes(prompt: string): string[] {
+  return listedSection(
+    prompt,
+    'Reviewer notes (',
+    line => /^- (standards|spec) · /.test(line),
+    'a chamada de publicação não traz as Observações dos Revisores',
+    'a chamada de publicação não lista nenhuma Observação',
+  );
+}
+
+/**
+ * The declared gates a publication call lists (failed or not run). Fails when the call lists none, as the description could not tell the
+ * human reviewer which gate the Builder declared failed.
+ */
+function listedGates(prompt: string): string[] {
+  return listedSection(
+    prompt,
+    'Declared gates (',
+    line => line.startsWith('- "'),
+    'a chamada de publicação não traz os Gates declarados',
+    'a chamada de publicação não lista nenhum gate declarado falho',
+  );
+}
+
+/**
+ * The Reviewer findings a publication call lists. Fails when the call lists none, as the description could not tell the human reviewer what
+ * the Builder did with each finding.
  */
 function listedFindings(prompt: string): string[] {
-  const lines = prompt.split('\n');
-  const start = lines.findIndex(line => line.startsWith('Reviewer findings ('));
-  if (start < 0) throw new Error(`a chamada de publicação não traz os Achados dos Revisores: ${prompt}`);
-  const findings = lines.slice(start + 1).filter(line => line.startsWith('- round '));
-  if (!findings.length) throw new Error(`a chamada de publicação não lista nenhum Achado: ${prompt}`);
-  return findings;
+  return listedSection(
+    prompt,
+    'Reviewer findings (',
+    line => line.startsWith('- round '),
+    'a chamada de publicação não traz os Achados dos Revisores',
+    'a chamada de publicação não lista nenhum Achado',
+  );
 }
 
 export function narratedAgents(input: {
@@ -648,11 +677,12 @@ export function narratedAgents(input: {
      * a draft PR, or updates the description of the PR that already follows its branch. With `findings` (and `notes`), the description
      * carries the section of the Reviewer findings (and of the notes) the call lists, and the step fails when the call lists none.
      */
-    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean; notes?: boolean } = {}) {
+    async builderPublishes(until: Until, workId?: string, options: { findings?: boolean; notes?: boolean; gates?: boolean } = {}) {
       const call = await take(until, 'o Builder', workId);
       if (call.phaseId !== 'builder-publication') throw new Error(`o Builder foi chamado para ${call.phaseId}, não para publicar`);
       const findings = options.findings ? listedFindings(call.request.prompt) : [];
       const notes = options.notes ? listedReviewerNotes(call.request.prompt) : [];
+      const gates = options.gates ? listedGates(call.request.prompt) : [];
       await call.act(async tools => {
         const prompt = call.request.prompt;
         const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;
@@ -671,6 +701,7 @@ export function narratedAgents(input: {
           'Low.',
           ...(findings.length ? ['## Achados dos Revisores', ...findings] : []),
           ...(notes.length ? ['## Observações dos Revisores', ...notes] : []),
+          ...(gates.length ? ['## Gates declarados', ...gates] : []),
         ].join('\n');
         await push(tools, command, () => verified);
         const edit = /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh pr edit .+)$/m.exec(prompt);

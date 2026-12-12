@@ -334,13 +334,11 @@ test('a command that outlives its timeout and is confirmed ended answers an erro
   const { f, guest } = await endingOwner(true);
   t.after(() => f.close());
   const causes: unknown[] = [];
-  const observations: { code: string | null; exitCode: number | null }[] = [];
   const native = builderBash(
     context,
     createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     cause => causes.push(cause ?? 'critical'),
     false,
-    (_callId, observation) => observations.push({ code: observation.code, exitCode: observation.exitCode }),
   );
   await assert.rejects(native.execute('hung', { command: 'npm test', timeout: 0.05 }, undefined, undefined, {} as never), (error: Error) => {
     assert.match(error.message, /partial test output/);
@@ -351,7 +349,6 @@ test('a command that outlives its timeout and is confirmed ended answers an erro
   });
   assert.equal(guest.terminations, 1);
   assert.deepEqual(causes, []);
-  assert.deepEqual(observations, [{ code: 'BASH_TIMEOUT_TERMINATED', exitCode: null }]);
   const next = await native.execute('next', { command: 'git status' }, undefined, undefined, {} as never);
   assert.match(JSON.stringify(next.content), /next command ran/);
   assert.equal(guest.calls, 2);
@@ -403,8 +400,6 @@ test('the Builder Bash tool refuses a recaptured lease or a ref API write withou
       critical = true;
     },
     false,
-    undefined,
-    undefined,
     policy,
   );
   const recaptured = allowedPush({ ...policy, expected: '1'.repeat(40) });
@@ -423,7 +418,7 @@ test('the Builder Bash tool refuses a recaptured lease or a ref API write withou
     /PUSH_POLICY_DENIED/,
   );
   assert.deepEqual([sent, critical], [[], false], 'nothing reached the guest; not a critical failure');
-  const none = builderBash(context, sandbox, () => {}, false, undefined, undefined, undefined);
+  const none = builderBash(context, sandbox, () => {}, false);
   await assert.rejects(none.execute('c3', { command: allowedPush(policy) }, undefined, undefined, undefined as never), /no push is allowed/);
   assert.deepEqual(sent, []);
 });

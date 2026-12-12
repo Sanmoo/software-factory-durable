@@ -689,10 +689,10 @@ test('the multi-round delivery tells the Builder exactly how to hand off again',
       'NOT an approval: state it in your final message. A heuristic is a judgement call, not a mandatory violation. A Reviewer note (the "notes" of an opinion) ' +
       'asks no treatment: it says what the review did not verify, never a finding. ' +
       'Then call handoff again, alone, with `treatments` for EVERY finding listed above for round 2 (round, role, findingId, outcome ' +
-      'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your documented `gates` re-run as your LAST commands. The Factory decides whether Standards and Spec review again: any ' +
+      'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your `gates` as you declare them (passed, or failed/not run with your reason). The Factory decides whether Standards and Spec review again: any ' +
       'change of content or context gets a new round; unchanged content or a commit holding exactly the reviewed content does not. Not adopting a ' +
-      'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. A ' +
-      'waiver or an approval required by a skill without a concrete prior authorization is a question for the operator (ask_user), never a guess.\n',
+      'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. An approval a skill requires, ' +
+      'without a concrete prior authorization, is a question for the operator (ask_user), never a guess.\n',
   );
 });
 
@@ -1018,26 +1018,38 @@ test('a verification without a reviewed round reports nothing else, with the fin
   assert.deepEqual(verify([noContent(exempt(1, 'unchanged', 0))]), { ...none, finalRound: 1 });
 });
 
-test('the final capture must be captured with content; gates are never bound to an unknown content', () => {
+test('the final capture must be captured with content; a declared gate never blocks on the content it was declared with', () => {
   const closing = () => round(1, { declarations: gates, closing: true });
   const reviewed = verify([closing()]);
   assert.deepEqual([reviewed.reasons, reviewed.applicability], [[], { kind: 'reviewed', head: b40, reviewedHead: b40 }]);
   assert.deepEqual(verify([{ ...closing(), handoff: { ...closing().handoff, status: 'failure' } }]).reasons, ['FINAL_CAPTURE_UNAVAILABLE']);
-  assert.deepEqual(verify([noContent(closing())]).reasons, ['FINAL_CAPTURE_UNAVAILABLE', 'GATES_NOT_BOUND_TO_FINAL_CONTENT']);
+  assert.deepEqual(verify([noContent(closing())]).reasons, ['FINAL_CAPTURE_UNAVAILABLE']);
   const blank = verify([noSummary(closing())]);
-  assert.deepEqual(blank.reasons, [
-    'FINAL_CAPTURE_UNAVAILABLE',
-    'STANDARDS_OPINION_NOT_CORRELATED',
-    'SPEC_OPINION_NOT_CORRELATED',
-    'GATES_NOT_BOUND_TO_FINAL_CONTENT',
-  ]);
+  assert.deepEqual(blank.reasons, ['FINAL_CAPTURE_UNAVAILABLE', 'STANDARDS_OPINION_NOT_CORRELATED', 'SPEC_OPINION_NOT_CORRELATED']);
   assert.deepEqual(blank.applicability, { kind: 'reviewed', head: null, reviewedHead: null });
   assert.deepEqual(verify([{ ...closing(), applicability: 'invalidated' }]).reasons, ['REVIEW_NOT_APPLICABLE']);
   const stale = verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', closing: true })]);
   assert.deepEqual([stale.reasons, stale.applicability], [['REVIEW_NOT_CURRENT'], { kind: 'none', head: null, reviewedHead: null }]);
   const undeclared = verify([round(1, { closing: true })]);
   assert.deepEqual([undeclared.status, undeclared.reasons, undeclared.gates, undeclared.requiredChecks], ['verified', [], [], []]);
-  assert.deepEqual(verify([round(1, { closing: true, declarations: { gates: [gate('lint', 'failed', { current: false })] } })]).reasons, ['GATE_FAILED:lint']);
+  // A declared failure or a gate not run is recorded as the Builder's declaration and never a reason.
+  const declaredFailure = verify([
+    round(1, {
+      closing: true,
+      declarations: { gates: [gate('lint', 'failed', { reason: 'two lint errors' }), gate('e2e', 'not-run', { reason: 'no browser' })] },
+    }),
+  ]);
+  assert.deepEqual(
+    [declaredFailure.status, declaredFailure.reasons, declaredFailure.gates.map(item => [item.id, item.outcome, item.reason])],
+    [
+      'verified',
+      [],
+      [
+        ['lint', 'failed', 'two lint errors'],
+        ['e2e', 'not-run', 'no browser'],
+      ],
+    ],
+  );
 });
 
 test('only the findings of review rounds are owed, legacy rounds included, and only to a later capture', () => {

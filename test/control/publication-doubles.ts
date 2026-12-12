@@ -2,7 +2,7 @@
 // Host's closing capture), clean scripted reviewers, Sandbox lifecycle/identity and Builder credentials. Never a real VM/worker/model.
 import assert from 'node:assert/strict';
 import type { AdapterExecutionPorts, Control } from '../../src/control/types.js';
-import type { GateEvidence, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type { DeclaredGate, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { PullRequestCandidate } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
 import {
@@ -42,21 +42,16 @@ export const sessionRef = (
   format: 'pi-session-jsonl-v3',
   profile: { ...sessionProfile, skillPack: policies.skillPack ?? null, tools: builderToolNames(policies) },
 });
-export const gate = (outcome: GateEvidence['outcome']): GateEvidence => ({
+/** The reason the scripted Builder gives for a gate it declares as failed or not run (the PR section must carry it). */
+export const failedGateReason = 'duas asserções falham no smoke';
+export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({
   id: 't1',
   source: '/artifacts/spec/v1/ticket.json#validation',
   command: 'check t1',
   cwd: '/workspace',
   requiredCheck: null,
-  declared: 'run',
   outcome,
-  code: null,
-  exitCode: outcome === 'passed' ? 0 : 1,
-  output: { workId: 'w', id: '11111111-2222-4333-8444-555555555555' },
-  sequence: 3,
-  current: true,
-  reason: null,
-  authorization: null,
+  reason: outcome === 'passed' ? null : failedGateReason,
 });
 export type Activation = {
   prompt: string;
@@ -75,13 +70,15 @@ export type Script =
   | {
       kind: 'implement';
       head: string;
-      gate?: GateEvidence['outcome'];
+      gate?: DeclaredGate['outcome'];
       committed?: boolean;
       /** Ticket 21: what the Host capture's ancestry check reports for the authorized tip (default: preserved); `during` runs at activation. */
       preserves?: boolean;
       during?: (remote: Remote, activation: Activation) => void;
       /** Real run q21-human-v4: the worker fails at once with this code (e.g. WORKER_INTERRUPTED after WORKER_PROVIDER_UNAVAILABLE). */
       failure?: string;
+      /** A Host closing capture that failed with this code: a Work with nothing publishable, and no gate to blame for it. */
+      closingFailure?: string;
       /** ADR 0011: the Builder pushes `head` to its Work branch with its one push (no force) before it returns control. */
       pushes?: boolean;
       /** What a reconciliation's Builder declares with its handoff of the human change it incorporated. */
@@ -554,7 +551,9 @@ export function executionDoubles(
             summary: withPreserved(summary(1, script.head, branch, committed)),
             declarations: { treatments: [], gates: [gate(script.gate ?? 'passed')], ...(script.incorporation ? { incorporation: script.incorporation } : {}) },
           },
-          { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed)), closing: true },
+          script.closingFailure
+            ? { round: 2, status: 'failure', code: script.closingFailure, detail: 'GIT_FAILED:git-head', closing: true }
+            : { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed)), closing: true },
         ];
         const first = invocation.handoff && 'rounds' in invocation.handoff && invocation.handoff.rounds ? invocation.handoff.rounds.first : 1;
         for (const event of queue) {

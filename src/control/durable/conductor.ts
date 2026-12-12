@@ -868,7 +868,7 @@ async function awaitCompletion(state: ExecutionState, ports: PhasePorts): Promis
   return ports.execution.request.publishInBoot ? { kind: 'publishing' } : { kind: 'returned' };
 }
 /**
- * Control's presence/correlation verification of opinions, treatments, gates and waivers, committed BEFORE the end.
+ * Control's presence/correlation verification of opinions, treatments and the declared gates, committed BEFORE the end.
  * It does not gate completion (a `completed` Execution may be `not-verified`); GitHub readiness must consume it.
  * Preserved-source authorizations are confirmed by the Host first (confined no-follow read); unverified ones never count.
  */
@@ -893,7 +893,7 @@ function preservedSources(fresh: WorkRecord | undefined) {
   return [
     ...new Set(
       [...inherited, ...(shown?.review?.rounds ?? [])]
-        .flatMap(item => [...(item.declarations?.treatments ?? []), ...(item.declarations?.gates ?? [])])
+        .flatMap(item => item.declarations?.treatments ?? [])
         .flatMap(entry => (entry.authorization?.kind === 'preserved-source' ? [entry.authorization.reference.split('#')[0]!] : [])),
     ),
   ].slice(0, 32);

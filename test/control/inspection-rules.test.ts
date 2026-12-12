@@ -807,7 +807,7 @@ test('a chained Execution shows its declared gates with result and reason, an em
       round(1, [{ id: 'old', outcome: 'passed', reason: null }]),
       round(2, [
         { id: 'test', outcome: 'passed', reason: null },
-        { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
+        { id: 'bench', outcome: 'failed', reason: 'no GPU in the guest' },
       ]),
       round(3, []),
     ],
@@ -815,23 +815,22 @@ test('a chained Execution shows its declared gates with result and reason, an em
       status: 'verified',
       reasons: [],
       gates: [
-        { id: 'test', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null },
-        { id: 'bench', outcome: 'waived', current: false, boundToFinalContent: true, requiredCheck: null },
+        { id: 'test', outcome: 'passed', reason: null, requiredCheck: null },
+        { id: 'bench', outcome: 'failed', reason: 'no GPU in the guest', requiredCheck: null },
       ],
     },
   };
-  assert.deepEqual(chained(declared), [
-    { id: 'test', outcome: 'passed', reason: null },
-    { id: 'bench', outcome: 'waived', reason: 'no GPU in the guest' },
-  ]);
-  const undeclared = {
-    ...declared,
-    verification: {
-      ...declared.verification,
-      gates: [...declared.verification.gates, { id: 'lint', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }],
-    },
-  };
-  assert.deepEqual(chained(undeclared)?.at(-1), { id: 'lint', outcome: 'passed', reason: null }, 'a verified gate the latest declaration lacks has no reason');
+  assert.deepEqual(
+    chained(declared),
+    [
+      { id: 'test', outcome: 'passed', reason: null },
+      { id: 'bench', outcome: 'failed', reason: 'no GPU in the guest' },
+    ],
+    'the declaration as the verification recorded it: what the Builder declared and why',
+  );
+  // A verification recorded before the declaration carried a reason has none: the view says null, never undefined.
+  const legacy = { ...declared, verification: { ...declared.verification, gates: [{ id: 'old', outcome: 'passed', requiredCheck: null }] } };
+  assert.deepEqual(chained(legacy), [{ id: 'old', outcome: 'passed', reason: null }]);
 });
 
 test('the chain of a Jira Work correlates its questions, sessions, models, evidence and every side dimension with its freshness', () => {

@@ -567,7 +567,7 @@ const limitations = [
   'Separate GitHub reads between observedAt and completedAt: not an atomic snapshot of GitHub, its rules and CI; the explanation is valid only as observed.',
   'Results are correlated to the current head commit; results attached to the test merge commit are not read (merge queue is not supported).',
   'A commit status cannot be attributed to a GitHub App: a required check bound to an integration that also has a homonymous status is indeterminate.',
-  'A satisfied GitHub requirement (including skipped/neutral) never proves that a local gate ran; local gates are ticket 13 evidence.',
+  'A satisfied GitHub requirement (including skipped/neutral) never proves that a declared gate ran: the local gates are the Builder declaration, and the Factory never verifies them.',
   'This explanation is neither readiness (ticket 16) nor a repair decision (ticket 22).',
 ];
 const steps = {

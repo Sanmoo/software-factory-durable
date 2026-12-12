@@ -9,8 +9,8 @@ import { z } from 'zod';
 // - sessions: agent session copies `sessions/<execution>[--rv-<16 hex>].jsonl`, each with the usage record of its Claude Code worker, if
 //   any, beside it as `<same name>.usage.jsonl`: part of the same detail, listed, expired and removed with it.
 // Everything else history needs is KEPT until explicit history deletion and never listed as a target: Records
-// event envelopes (start receipts, review opinions and their forwards, mutation intents/results, Question requests…), Host gate evidence
-// (`probe-*`/`handoff-*` outputs), ticket 17's preserved evidence (`manifest.json`) and any capture of unknown kind (fail-closed). Nothing is
+// event envelopes (start receipts, review opinions and their forwards, mutation intents/results, Question requests…), Host records
+// (`probe-*`/`handoff-*` outputs), the preserved evidence (`manifest.json`) and any capture of unknown kind (fail-closed). Nothing is
 // followed (no symlink) or created outside the Work's own directories; an unexpected entry is reported, never removed.
 
 export type RecordsDetail = {

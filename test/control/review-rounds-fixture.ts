@@ -1,6 +1,6 @@
 // Review rounds and opinions of an Execution, as canonical views, for the rules of review rounds and Control's verification.
 import { verifyExecution } from '../../src/control/rules/review.js';
-import type { GateEvidence, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type { DeclaredGate, HandoffDeclarations, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { ReviewRoundView } from '../../src/control/types.js';
 
 export const summary = (
@@ -76,21 +76,14 @@ export const reviewer = (role: 'standards' | 'spec', round: number, value: Revie
   cessation: 'completion-observed' as const,
   input: { required: [], missing: [] },
 });
-export const gate = (id: string, outcome: GateEvidence['outcome'], extra: Partial<GateEvidence> = {}): GateEvidence => ({
+export const gate = (id: string, outcome: DeclaredGate['outcome'], extra: Partial<DeclaredGate> = {}): DeclaredGate => ({
   id,
   source: 'ticket#validation',
   command: `run ${id}`,
   cwd: '/workspace/checkout',
   requiredCheck: null,
-  declared: outcome === 'not-run' || outcome === 'waived' ? outcome : 'run',
   outcome,
-  code: null,
-  exitCode: outcome === 'passed' ? 0 : null,
-  output: null,
-  sequence: 1,
-  current: true,
-  reason: null,
-  authorization: null,
+  reason: outcome === 'passed' ? null : 'declared by the Builder',
   ...extra,
 });
 export type RoundInput = {

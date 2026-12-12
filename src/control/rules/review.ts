@@ -346,10 +346,10 @@ export function deliveryPrompt(
     'asks no treatment: it says what the review did not verify, never a finding. ' +
     (input.multi
       ? `Then call handoff again, alone, with \`treatments\` for EVERY finding listed above for round ${input.round} (round, role, findingId, outcome ` +
-        'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your documented `gates` re-run as your LAST commands. The Factory decides whether Standards and Spec review again: any ' +
+        'fixed|not-adopted, justification, evidence) — a reviewer without findings gets NO treatment, never a placeholder — and your `gates` as you declare them (passed, or failed/not run with your reason). The Factory decides whether Standards and Spec review again: any ' +
         'change of content or context gets a new round; unchanged content or a commit holding exactly the reviewed content does not. Not adopting a ' +
-        'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. A ' +
-        'waiver or an approval required by a skill without a concrete prior authorization is a question for the operator (ask_user), never a guess.\n'
+        'requirement needs no question; you may still ask the operator (ask_user) for their opinion on a finding. An approval a skill requires, ' +
+        'without a concrete prior authorization, is a question for the operator (ask_user), never a guess.\n'
       : 'Do not call handoff again in this Factory version; end with your final message listing each finding id with "fixed" or "not adopted: <justification>".\n');
   // Bounded as ENCODED in the protocol frame (quotes/newlines escape again), not only as raw text.
   const size = (text: string) => Buffer.byteLength(JSON.stringify(text));
@@ -620,16 +620,17 @@ export function inheritedFindings(rounds: readonly ReviewRoundView[]): { round: 
   }));
 }
 
-/** The latest round that declares gates: the declaration the verification evaluates; undefined when none was declared. */
-export const latestGateDeclaration = (rounds: readonly ReviewRoundView[]) => [...rounds].reverse().find(item => (item.declarations?.gates.length ?? 0) > 0);
+/** The latest round that declares gates: the declaration the verification records; undefined when none was declared. */
+const latestGateDeclaration = (rounds: readonly ReviewRoundView[]) => [...rounds].reverse().find(item => (item.declarations?.gates.length ?? 0) > 0);
 /** The round whose opinions apply to the final capture: the published one for a final `rebased` exemption, else the last reviewed one. */
 const verifiedRound = (rounds: readonly ReviewRoundView[], rebased: ReviewRoundView | null | undefined) =>
   rounds.at(-1)?.exemption?.kind === 'rebased' ? exemptionBasis(rounds.at(-1)!.exemption, rounds, rebased ?? null) : lastReviewed(rounds);
 /**
- * Pure end-of-Execution verification: presence and correlation of the two current opinions, the declared gates and the waivers, over the
- * FINAL captured content, and the record of what the Builder declared about every finding. A missing or divergent treatment is recorded in
- * its item and never blocks (the Builder decides whether to adopt each finding); a treatment of an unknown finding does. Control never interprets the documents or certifies the
- * sources; absence of evidence is never success; a human waiver never satisfies a GitHub required check. Declaring no gate is allowed.
+ * Pure end-of-Execution verification: presence and correlation of the two current opinions over the FINAL captured content, and the record
+ * of what the Builder declared about every finding and every gate. A missing or divergent treatment is recorded in its item and never blocks
+ * (the Builder decides whether to adopt each finding); a treatment of an unknown finding does. The declared gates are recorded as the
+ * Builder's declaration and are never a reason (a declared failure or a gate not run blocks nothing). Control never interprets the
+ * documents or certifies the sources; absence of evidence is never success.
  */
 export function verifyExecution(input: {
   at: string;
@@ -683,7 +684,6 @@ export function verifyExecution(input: {
   else if (last.kind === 'exemption' && last.exemption?.reviewedRound === reviewed.round)
     applicability = { kind: last.exemption.kind, head: last.exemption.head, reviewedHead: last.exemption.reviewedHead };
   else reasons.push('REVIEW_NOT_CURRENT');
-  const finalContent = last.handoff.summary?.content?.sha256 ?? null;
   // Every finding of every review round gets an item with the treatment a LATER capture declared for it (the first declaration counts), or
   // `missing`. Informative only: no item is a reason.
   const treatments: VerificationView['treatments'] = [];
@@ -707,25 +707,16 @@ export function verifyExecution(input: {
       if (!source?.reviewers[item.role].opinion?.findings.some(finding => finding.id === item.findingId))
         reasons.push(`TREATMENT_UNKNOWN_FINDING:${item.round}/${item.role}/${item.findingId}`);
     }
-  // Gates: the latest declaration, bound to the content it was captured with; only a passed and current real result satisfies a gate.
-  // No declared gate is no reason: the project's own quality gate (CI, PR checks) and the human review of the PR own quality, and
-  // the empty list stays visible as "no gate declared".
+  // Gates: what the Builder DECLARED with its latest declaration, kept visible (show, Dashboard, PR) and never a reason. The
+  // Factory does not verify that a gate ran; the project's own quality gate (CI and the PR checks) and the human review of the PR own quality.
+  // No declared gate is no reason either, and the empty list stays visible as "no gate declared".
   const declaring = latestGateDeclaration(rounds);
-  const boundContent = declaring?.handoff.summary?.content?.sha256 ?? null;
-  const bound = boundContent !== null && boundContent === finalContent;
-  if (declaring && !bound) reasons.push('GATES_NOT_BOUND_TO_FINAL_CONTENT');
-  const gates = (declaring?.declarations?.gates ?? []).map(gate => {
-    if (gate.outcome === 'passed' && !gate.current) reasons.push(`GATE_NOT_CURRENT:${gate.id}`);
-    else if (gate.outcome === 'failed') reasons.push(`GATE_FAILED:${gate.id}`);
-    else if (gate.outcome === 'unknown') reasons.push(`GATE_RESULT_UNKNOWN:${gate.id}`);
-    else if (gate.outcome === 'unverified') reasons.push(`GATE_RESULT_UNVERIFIED:${gate.id}`);
-    else if (gate.outcome === 'not-run') reasons.push(`GATE_NOT_RUN:${gate.id}`);
-    else if (gate.outcome === 'waived') {
-      if (!gate.authorization || !authorizationOk(gate.authorization, facts)) reasons.push(`WAIVER_NOT_AUTHORIZED:${gate.id}`);
-      if (gate.requiredCheck) reasons.push(`WAIVER_CANNOT_BYPASS_REQUIRED_CHECK:${gate.id}`);
-    }
-    return { id: gate.id, outcome: gate.outcome, current: gate.current, boundToFinalContent: bound, requiredCheck: gate.requiredCheck };
-  });
+  const gates = (declaring?.declarations?.gates ?? []).map(gate => ({
+    id: gate.id,
+    outcome: gate.outcome,
+    reason: gate.reason,
+    requiredCheck: gate.requiredCheck,
+  }));
   const requiredChecks = [...new Set(gates.flatMap(gate => (gate.requiredCheck ? [gate.requiredCheck] : [])))];
   // The observations of the reviewed round's reviewers: what they did not verify, which no treatment answers.
   const notes = reviewerRoles.flatMap(role => (reviewed.reviewers[role].opinion?.notes ?? []).map(note => ({ role, detail: note.detail })));
