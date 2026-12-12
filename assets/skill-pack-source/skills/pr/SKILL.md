@@ -57,7 +57,12 @@ declarados" below says>
 ```
 
 Never put transcripts, long command output, review rounds or full reviewer opinions in the body: they stay in the Factory records.
-Never present a local path (`/artifacts/...`, `/workspace/...`, `file://`) as a link: it is not reachable remotely. Link only remote URLs.
+Never present a local path (`/artifacts/...`, `/workspace/...`, `file://`) or a path relative to the repository (`docs/...`, `./...`,
+`../...`) as a link: a local path is not reachable remotely, and the page of the pull request resolves a relative link from its own URL, so
+the link breaks. Link only remote URLs.
+Link a file of the repository only by `https://github.com/<owner>/<repo>/blob/<commit>/<path>`, where `<commit>` is the verified head the
+publication request gives (the published commit), never the branch name: the Cleanup deletes the Work's branch, and a link by the branch
+breaks.
 
 ## Sections
 

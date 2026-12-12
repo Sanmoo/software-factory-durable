@@ -286,6 +286,23 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
   assert.match(await text('prompts/pr.md'), /Loading this prompt or the skill publishes nothing/);
 });
 
+test('a repository file is linked by the published commit, never by a path relative to the repository nor by the branch', async () => {
+  const pr = await text('skills/pr/SKILL.md');
+  assertRules(pr, [
+    'or a path relative to the repository (`docs/...`, `./...`, `../...`) as a link',
+    'the page of the pull request resolves a relative link from its own URL, so the link breaks',
+    'Link a file of the repository only by `https://github.com/<owner>/<repo>/blob/<commit>/<path>`',
+    '`<commit>` is the verified head the publication request gives (the published commit), never the branch name',
+    "the Cleanup deletes the Work's branch, and a link by the branch breaks",
+  ]);
+  // Beside the local paths the body already refuses. The `raw` links of the Visual evidence stay as they are, and the scenario of the
+  // Visual evidence below is the one that asserts that form.
+  assert.ok(
+    pr.indexOf('`/artifacts/...`, `/workspace/...`, `file://`') < pr.indexOf('`docs/...`, `./...`, `../...`'),
+    'a relative path sits next to the local paths',
+  );
+});
+
 test('Visual evidence: implement and pr publish it only when the Factory names it, never commit it and never ask where to publish it', async () => {
   assertRules(await text('skills/implement/SKILL.md'), [
     'Visual evidence, only when the execution context names `visual-evidence=<directory>`',

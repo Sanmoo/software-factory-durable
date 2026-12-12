@@ -1113,6 +1113,13 @@ test('a description is checked on its exact shape: blank is missing, limits are 
   assert.deepEqual(descriptionCheck('  \n ', { workId, ticketNumber: 3 }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
   assert.deepEqual(reasons(body.replace(marker, `${marker}  `)), [], 'the marker line may carry trailing blanks');
   assert.deepEqual(reasons(`${body}\nSee [the docs](https://example.com/docs).`), [], 'a remote link is a link');
+  for (const relative of ['docs/a.md', './a.md', '../a.md'])
+    assert.deepEqual(reasons(`${body}\n[x](${relative})`), ['LOCAL_PATH_AS_LINK'], `${relative} is a path relative to the repository`);
+  assert.deepEqual(
+    reasons(`${body}\n[x](https://github.com/o/r/blob/${visualEvidenceCommit}/docs/a.md)`),
+    [],
+    'a repository file linked by its commit is a remote link',
+  );
   assert.deepEqual(reasons(`${body}\n<a href="/local/file">x</a>`), ['LOCAL_PATH_AS_LINK']);
   assert.deepEqual(reasons(`${body}\n<a href = ' /local/file'>x</a>`), ['LOCAL_PATH_AS_LINK']);
   const fence = (lines: number, open = '```') => `${body}\n${open}\n${'line\n'.repeat(lines)}\`\`\``;

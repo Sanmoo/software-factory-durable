@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v28
+# Credits and licenses — factory-skills-v29
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -132,6 +132,11 @@
   `ticket_note` only when the Ticket, a human review or the repository's `AGENTS.md` ask for a record on the Ticket (a cause, a measurement,
   the evidence of a before and after, the result of a research), never as progress news, one note per recorded result and at most three per
   Execution, and no target beyond the Ticket of the Work. The prompt templates point at this version's guest paths. v1–v27 are unchanged.
+- `factory-skills-v29` (29.0.0, ticket 922) = `factory-skills-v28` with the links to a file of the repository in the pull request body: `pr`
+  refuses a path relative to the repository (`docs/...`, `./...`, `../...`) beside the local paths it already refused, and gives the only
+  form it accepts, `https://github.com/<owner>/<repo>/blob/<commit>/<path>`, where `<commit>` is the verified head the publication request
+  gives (the published commit), never the branch name, because the Cleanup deletes the Work's branch and a link by the branch breaks. The
+  `raw` links of the Visual evidence stay as they are. The prompt templates point at this version's guest paths. v1–v28 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same
