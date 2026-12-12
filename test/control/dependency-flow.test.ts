@@ -679,7 +679,12 @@ async function mergedBase(
   if (rebased.merged === null) worldMerge(remote, rebased.bringCommit === false ? null : (rebased.bringCommit ?? mergeCommit), 7);
   const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
   const head = rebased.head ?? rebasedHead;
-  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: head, ...(rebased.mergeable === false ? { mergeable: false } : {}) };
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    baseRef: 'main',
+    headSha: head,
+    ...(rebased.mergeable === false ? { mergeable: false, rebaseable: false } : {}),
+  };
   if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: head };
   remote.baseMerges = { 8: facts };
   rebased.meanwhile?.(remote);
@@ -1156,7 +1161,8 @@ test('a Stacked Work that already contains its Base head is not repaired', async
 const observedOf = (remote: Remote, number: number) => remote.pullRequests![number] as Extract<PullRequestObservation, { kind: 'observed' }>;
 const conflicting = (remote: Remote, number: number, mergeable = false) => {
   const pull = observedOf(remote, number);
-  pull.pullRequest = { ...pull.pullRequest, mergeable };
+  // A pull request that conflicts with the base is not replayable either: GitHub reports both facts together.
+  pull.pullRequest = { ...pull.pullRequest, mergeable, rebaseable: mergeable };
 };
 /** The required check `ci` of pull request `number` failed at its head. */
 const failing = (remote: Remote, number: number) => {
@@ -1548,7 +1554,7 @@ test('in a stack of three, the Work above waits for the Repair onto the trunk be
   });
   await opened.close();
   const observed = remote.pullRequests![8]! as Extract<PullRequestObservation, { kind: 'observed' }>;
-  observed.pullRequest = { ...observed.pullRequest, headSha: repairedHead, mergeable: true };
+  observed.pullRequest = { ...observed.pullRequest, headSha: repairedHead, mergeable: true, rebaseable: true };
   if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, headSha: repairedHead };
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 8 && !(await correctionOf(h, ids[3]!)); round++) await h.cycle();
@@ -1702,7 +1708,7 @@ test('a sibling whose pull request conflicts with the top it was retargeted to g
     execution: remote => ((shared = remote), executionDoubles(remote, []).ports),
   });
   const pull = shared!.pullRequests![9] as Extract<PullRequestObservation, { kind: 'observed' }>;
-  pull.pullRequest = { ...pull.pullRequest, mergeable: false };
+  pull.pullRequest = { ...pull.pullRequest, mergeable: false, rebaseable: false };
   await joined(h, [2, 3]);
   const reasons = (await correctionOf(h, ids[3]!))?.reasons?.map(item => [item.code, item.subject]);
   assert.ok(
@@ -2271,7 +2277,7 @@ function observeOwn(remote: Remote, branch: string, base: string, head: string, 
     baseRef: base,
   };
   if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: base };
-  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules, mergeSettings: observed.mergeSettings };
   (remote.pullRequests ??= {})[11] = observed;
 }
 /**
@@ -2832,7 +2838,7 @@ test("the Dependency's merge treats the Work moved onto its pile as any Stacked 
   await opened.session.commit(async tx => deliver((await tx.doc(works, ids[1]!, null)).work!, mergeCommit), BACKGROUND_CONTEXT);
   await opened.close();
   const observed = observedOf(remote, 8);
-  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, mergeable: false };
+  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, mergeable: false, rebaseable: false };
   if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: rebasedHead };
   remote.baseMerges = { 8: githubRebase };
   await (await h.start()).time.sleeping();

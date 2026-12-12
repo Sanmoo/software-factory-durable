@@ -168,6 +168,8 @@ export function observedPull(
     draft?: boolean;
     mergeable?: boolean | null;
     mergeableState?: string;
+    rebaseable?: boolean | null;
+    mergeSettings?: { mergeCommit: boolean; squash: boolean; rebase: boolean };
     baseTip?: string;
     recheckHead?: string;
     rules?: unknown[];
@@ -179,6 +181,10 @@ export function observedPull(
   const sha = extra.headSha ?? head;
   const rules = (extra.rules ?? [{ type: 'pull_request', ruleset: { id: 1, sourceType: 'Repository', source: 'acme/project' } }]) as never;
   const tip = extra.baseTip ?? 'b'.repeat(40);
+  const mergeable = extra.mergeable === undefined ? true : extra.mergeable;
+  // A conflicting pull request is not replayable either: the default mirrors what GitHub reports for a real conflict.
+  const rebaseable = extra.rebaseable !== undefined ? extra.rebaseable : mergeable === null ? null : mergeable;
+  const mergeSettings = complete(extra.mergeSettings ?? { mergeCommit: true, squash: true, rebase: true });
   return {
     kind: 'observed',
     source: 'github-rest',
@@ -200,18 +206,25 @@ export function observedPull(
       baseRef: 'main',
       baseSha: 'a'.repeat(40),
       mergeCommitSha: null,
-      mergeable: extra.mergeable === undefined ? true : extra.mergeable,
+      mergeable,
       mergeableState: extra.mergeableState ?? 'blocked',
+      rebaseable,
       author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
     },
     baseTip: complete(tip),
     classic: complete({ kind: 'none', evidence: 'STATUS_CHECKS_NOT_ENFORCED', settings: null }),
     rules: complete(rules),
+    mergeSettings,
     checkRuns: complete([]),
     statuses: complete([]),
     comparison: complete({ status: 'ahead', aheadBy: 1, behindBy: 0 }),
     recheck: complete({ headSha: extra.recheckHead ?? sha, baseRef: 'main', state: extra.state ?? 'open', merged: extra.merged ?? false }),
-    final: { baseTip: complete(tip), classic: complete({ kind: 'none', evidence: 'STATUS_CHECKS_NOT_ENFORCED', settings: null }), rules: complete(rules) },
+    final: {
+      baseTip: complete(tip),
+      classic: complete({ kind: 'none', evidence: 'STATUS_CHECKS_NOT_ENFORCED', settings: null }),
+      rules: complete(rules),
+      mergeSettings,
+    },
     limitations: [],
   };
 }

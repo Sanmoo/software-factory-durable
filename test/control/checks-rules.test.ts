@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  acceptedMergeMethods,
   classicRules,
   classifyRun,
   classifyStatus,
+  conflictWithBase,
   evaluateChecks,
   interpretBaseRules,
   mergeStep,
   type ChecksExpectation,
   type ChecksObservation,
 } from '../../src/control/rules/checks.js';
+import type { MergeMethod } from '../../src/control/types.js';
 
 // Ticket 15 pure rules (S, controlled data): which checks GitHub requires for the own PR's current head and why each one is satisfied,
 // waiting, failed, operational, uncertain or indeterminate. No I/O; not evidence of the real GitHub boundary.
@@ -49,11 +52,12 @@ const status = (id: number, context: string, state: string, creatorType = 'Bot')
 });
 const complete = <T>(value: T) => ({ state: 'complete' as const, value });
 const unknown = (code: string) => ({ state: 'unknown' as const, code, nextStep: 'synthetic' });
-function observation(overrides: Partial<Observed> = {}, pull: Partial<Observed['pullRequest']> = {}): Observed {
+type Overrides = Omit<Partial<Observed>, 'final'> & { final?: Partial<Observed['final']> };
+function observation(overrides: Overrides = {}, pull: Partial<Observed['pullRequest']> = {}): Observed {
   const start = observationAt(overrides, pull);
-  return { ...start, final: overrides.final ?? { baseTip: start.baseTip, classic: start.classic, rules: start.rules } };
+  return { ...start, final: { mergeSettings: start.mergeSettings, baseTip: start.baseTip, classic: start.classic, rules: start.rules, ...overrides.final } };
 }
-function observationAt(overrides: Partial<Observed>, pull: Partial<Observed['pullRequest']>): Omit<Observed, 'final'> {
+function observationAt(overrides: Omit<Partial<Observed>, 'final'>, pull: Partial<Observed['pullRequest']>): Omit<Observed, 'final'> {
   return {
     kind: 'observed',
     source: 'github-rest',
@@ -77,12 +81,14 @@ function observationAt(overrides: Partial<Observed>, pull: Partial<Observed['pul
       mergeCommitSha: 'e'.repeat(40),
       mergeable: true,
       mergeableState: 'clean',
+      rebaseable: true,
       author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
       ...pull,
     },
     baseTip: complete(tip),
     classic: complete({ kind: 'none' as const, evidence: 'BRANCH_NOT_PROTECTED' as const, settings: null }),
     rules: complete([]),
+    mergeSettings: complete({ mergeCommit: true, squash: true, rebase: true }),
     checkRuns: complete([]),
     statuses: complete([]),
     comparison: complete({ status: 'ahead', aheadBy: 1, behindBy: 0 }),
@@ -437,8 +443,8 @@ test('AC2/AC1: strict is confirmed against the base tip, loose lag is only visib
     ['none', 'conflict', 'unknown'],
     [
       evaluate(observation()).conflict,
-      evaluate(observation({}, { mergeable: false, mergeableState: 'dirty' })).conflict,
-      evaluate(observation({}, { mergeable: null, mergeableState: 'unknown' })).conflict,
+      evaluate(observation({}, { mergeable: false, mergeableState: 'dirty', rebaseable: false })).conflict,
+      evaluate(observation({}, { mergeable: null, mergeableState: 'unknown', rebaseable: null })).conflict,
     ],
   );
 });
@@ -652,6 +658,7 @@ test('an unavailable pull request is explained whole: nothing read, nothing requ
       draft: null,
     },
     conflict: 'unknown',
+    conflictEvidence: null,
     strict: { required: false, sources: [], state: 'unknown', behindBy: null },
     requiredSet: 'unknown',
     requirements: [],
@@ -687,6 +694,8 @@ test('a satisfied required check is explained whole, with the pull request, its 
       draft: true,
     },
     conflict: 'none',
+    conflictEvidence: null,
+    acceptedMergeMethods: { state: 'complete', value: ['merge', 'squash', 'rebase'] },
     strict: { required: false, sources: [], state: 'not-required', behindBy: 0 },
     requiredSet: 'non-empty',
     requirements: [
@@ -1235,4 +1244,99 @@ test('the requirement view and the declared local gates are bounded', () => {
   assert.deepEqual([more.requirements.length, more.notes], [100, ['REQUIREMENTS_VIEW_TRUNCATED:101']]);
   const declared = evaluate(observation(), { localRequiredChecks: contexts(33) });
   assert.deepEqual(declared.localGates.declared, contexts(32));
+});
+
+const accepted = (...value: MergeMethod[]) => complete(value);
+const methods = (mergeCommit: boolean, squash: boolean, rebase: boolean) => complete({ mergeCommit, squash, rebase });
+test('the accepted merge methods are the settings intersected with every pull request rule that restricts them', () => {
+  assert.deepEqual(acceptedMergeMethods(methods(true, true, true), complete([])), accepted('merge', 'squash', 'rebase'), 'no rule restates the settings');
+  assert.deepEqual(
+    acceptedMergeMethods(methods(true, false, true), complete([])),
+    accepted('merge', 'rebase'),
+    'a method the settings do not allow is never accepted',
+  );
+  assert.deepEqual(
+    acceptedMergeMethods(methods(true, true, true), complete([pullRequestRule(['merge', 'rebase']), pullRequestRule(['rebase'])])),
+    accepted('rebase'),
+    'the rules accumulate: the intersection of both',
+  );
+  assert.deepEqual(
+    acceptedMergeMethods(methods(true, true, true), complete([pullRequestRule(['rebase']), pullRequestRule(['merge', 'rebase'])])),
+    accepted('rebase'),
+    'a later rule that allows more never widens the ones before it',
+  );
+  assert.deepEqual(acceptedMergeMethods(methods(true, true, true), complete([pullRequestRule([])])), accepted(), 'a rule that allows none leaves none');
+  assert.deepEqual(
+    acceptedMergeMethods(methods(true, true, true), complete([pullRequestRule(null)])),
+    accepted('merge', 'squash', 'rebase'),
+    'a rule that states no methods restricts nothing',
+  );
+  assert.equal(acceptedMergeMethods(unknown('GITHUB_ACCESS_DENIED'), complete([])).state, 'unknown', 'the settings unread never accept a method');
+  assert.equal(acceptedMergeMethods(methods(false, false, true), unknown('GITHUB_QUERY_FAILED')).state, 'unknown', 'the rules unread never accept a method');
+  assert.deepEqual(
+    acceptedMergeMethods(
+      methods(false, false, true),
+      complete([{ type: 'pull_request', ruleset: { id: 11, sourceType: null, source: null }, unparsed: true }]),
+    ),
+    accepted('rebase'),
+    'a rule that could not be interpreted states nothing about the methods',
+  );
+});
+
+test('a conflict is confirmed only when no accepted method integrates the pull request, and its evidence names the fact that decided it', () => {
+  const rebaseOnly = accepted('rebase');
+  assert.deepEqual(conflictWithBase({ accepted: rebaseOnly, mergeable: true, rebaseable: false }), { conflict: 'conflict', evidence: 'rebaseable:false' });
+  assert.deepEqual(
+    conflictWithBase({ accepted: rebaseOnly, mergeable: false, rebaseable: true }),
+    { conflict: 'none', evidence: null },
+    'rebase integrates it',
+  );
+  assert.deepEqual(conflictWithBase({ accepted: rebaseOnly, mergeable: true, rebaseable: null }), { conflict: 'unknown', evidence: null });
+  assert.deepEqual(
+    conflictWithBase({ accepted: accepted('merge', 'rebase'), mergeable: true, rebaseable: false }),
+    { conflict: 'none', evidence: null },
+    'the merge commit integrates it',
+  );
+  assert.deepEqual(
+    conflictWithBase({ accepted: accepted('squash'), mergeable: true, rebaseable: false }),
+    { conflict: 'none', evidence: null },
+    'a squash integrates it under the same conditions as a merge commit',
+  );
+  assert.deepEqual(conflictWithBase({ accepted: accepted('merge', 'squash', 'rebase'), mergeable: false, rebaseable: false }), {
+    conflict: 'conflict',
+    evidence: 'mergeable:false',
+  });
+  assert.deepEqual(conflictWithBase({ accepted: accepted('merge', 'rebase'), mergeable: false, rebaseable: null }), { conflict: 'unknown', evidence: null });
+  assert.deepEqual(conflictWithBase({ accepted: unknown('GITHUB_ACCESS_DENIED'), mergeable: false, rebaseable: false }), {
+    conflict: 'unknown',
+    evidence: null,
+  });
+  assert.deepEqual(
+    conflictWithBase({ accepted: accepted(), mergeable: true, rebaseable: true }),
+    { conflict: 'unknown', evidence: null },
+    'no method to decide with',
+  );
+});
+
+test('the explanation of the checks decides the conflict by the accepted methods and names the fact behind it', () => {
+  const rebaseOnly = evaluate(observation({ mergeSettings: methods(false, false, true) }, { mergeable: true, rebaseable: false }));
+  assert.deepEqual([rebaseOnly.conflict, rebaseOnly.conflictEvidence, rebaseOnly.acceptedMergeMethods], ['conflict', 'rebaseable:false', accepted('rebase')]);
+  const merged = evaluate(observation({ mergeSettings: methods(true, true, true) }, { mergeable: true, rebaseable: false }));
+  assert.deepEqual([merged.conflict, merged.conflictEvidence], ['none', null], 'a method that integrates it leaves no conflict');
+  const unread = evaluate(observation({ mergeSettings: unknown('GITHUB_ACCESS_DENIED') }, { mergeable: true, rebaseable: true }));
+  assert.deepEqual(
+    [unread.conflict, unread.conflictEvidence, unread.outcome],
+    ['unknown', null, 'satisfied'],
+    'unknown methods confirm nothing about the merge, and are no reason of their own',
+  );
+  const restricted = evaluate(
+    observation({ mergeSettings: methods(true, true, true), rules: complete([pullRequestRule(['rebase'])]) }, { mergeable: true, rebaseable: false }),
+  );
+  assert.deepEqual([restricted.conflict, restricted.conflictEvidence], ['conflict', 'rebaseable:false'], 'the ruleset alone can leave rebase');
+  const none = evaluate(observation({ mergeSettings: methods(false, false, false) }, { mergeable: true, rebaseable: true }));
+  assert.deepEqual(
+    [none.conflict, none.notes.includes('NO_ACCEPTED_MERGE_METHOD')],
+    ['unknown', true],
+    'a repository that accepts none never confirms a merge',
+  );
 });

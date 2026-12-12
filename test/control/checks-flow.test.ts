@@ -46,11 +46,13 @@ function observed(
       mergeCommitSha: null,
       mergeable: true,
       mergeableState: 'clean',
+      rebaseable: true,
       author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
     },
     baseTip: complete('b'.repeat(40)),
     classic: complete({ kind: 'required', strict: false, enforcement: 'everyone', checks: [{ context: 'build', integrationId: 15368 }], settings: null }),
     rules: complete([]),
+    mergeSettings: complete({ mergeCommit: true, squash: true, rebase: true }),
     checkRuns: complete(
       runs.map(run => ({
         headSha: ownHead,
@@ -73,6 +75,7 @@ function observed(
       baseTip: complete('b'.repeat(40)),
       classic: complete({ kind: 'required', strict: false, enforcement: 'everyone', checks: [{ context: 'build', integrationId: 15368 }], settings: null }),
       rules: complete([]),
+      mergeSettings: complete({ mergeCommit: true, squash: true, rebase: true }),
     },
     ...extra,
   };

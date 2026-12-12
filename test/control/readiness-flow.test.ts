@@ -321,6 +321,65 @@ test('V-12: an intent committed before a crash is discovered from the flag after
   assert.match((await h.work()).readiness!.nextStep, /authorize-readiness/, 'it was SENT (sending marker): only an operator authorization repeats it');
 });
 
+const rebaseOnly = { mergeCommit: false, squash: false, rebase: true };
+
+test('a pull request no accepted merge method can integrate is not ready, and comes back to draft once it stops being integrable', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull({ mergeSettings: rebaseOnly }) } };
+  const h = await world(t, remote);
+  await h.cycle();
+  assert.deepEqual(
+    [(await h.work()).readiness!.internal, h.calls('setDraft').length],
+    ['ready', 1],
+    'rebase is the accepted method and it can replay the branch',
+  );
+  // The same pull request: still mergeable, but GitHub reports it as not replayable, and rebase is the only accepted method.
+  remote.pullRequests![7] = observedPull({ draft: false, mergeable: true, rebaseable: false, mergeSettings: rebaseOnly });
+  await h.until(async () => (await h.work()).readiness!.effects.length === 2);
+  const lost = (await h.work()).readiness!;
+  assert.deepEqual(
+    lost.effects.map(item => [item.action, item.state, item.reason]),
+    [
+      ['mark-ready', 'confirmed', 'READY_FROM_CURRENT_EVIDENCE'],
+      ['convert-to-draft', 'confirmed', 'READINESS_LOST:MERGE_CONFLICT'],
+    ],
+    'Ready for human review is lost: the pull request cannot be merged by any accepted method',
+  );
+  assert.ok(lost.latest.reasons.some(item => item.code === 'MERGE_CONFLICT' && item.certainty === 'confirmed'));
+  (remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.rebaseable = true;
+  await h.until(async () => (await h.work()).readiness!.effects.length === 3);
+  assert.deepEqual([(await h.work()).readiness!.effects.at(-1)!.action, (await h.work()).readiness!.internal], ['mark-ready', 'ready'], 'replayable again');
+});
+
+test('a mergeability fact still being computed, or accepted merge methods unread, confirm nothing and change no flag', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull({ mergeSettings: rebaseOnly }) } };
+  const h = await world(t, remote);
+  await h.cycle();
+  const writes = h.calls('setDraft').length;
+  // GitHub does not report whether it can replay the branch yet: the only accepted method cannot decide.
+  remote.pullRequests![7] = observedPull({ draft: false, mergeable: true, rebaseable: null, mergeSettings: rebaseOnly });
+  await h.until(async () => (await h.work()).readiness!.latest.reasons.some(item => item.code === 'MERGEABILITY_UNKNOWN'));
+  const unknown = (await h.work()).readiness!;
+  assert.ok(
+    unknown.latest.reasons.some(item => item.code === 'MERGEABILITY_UNKNOWN'),
+    JSON.stringify(unknown.latest.reasons),
+  );
+  assert.deepEqual([unknown.internal, h.calls('setDraft').length], ['unknown', writes], 'no conversion on an unknown fact');
+  // The repository settings, and with them the accepted methods, are unread: still no confirmation.
+  remote.pullRequests![7] = observedPull({ draft: false, mergeable: true, rebaseable: true, mergeSettings: rebaseOnly });
+  (remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).mergeSettings = {
+    state: 'unknown',
+    code: 'GITHUB_ACCESS_DENIED',
+    nextStep: 'x',
+  };
+  await h.until(async () => (await h.work()).readiness!.latest.reasons.some(item => item.code === 'MERGEABILITY_UNKNOWN'));
+  const unread = (await h.work()).readiness!;
+  assert.ok(
+    unread.latest.reasons.some(item => item.code === 'MERGEABILITY_UNKNOWN'),
+    JSON.stringify(unread.latest.reasons),
+  );
+  assert.deepEqual([unread.internal, h.calls('setDraft').length], ['unknown', writes], 'accepted methods unread: never ready');
+});
+
 test('AC4/AC5: confirmed loss restores draft with its reason; the Factory draft is restored after a complete evaluation; transient reads flip nothing', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);

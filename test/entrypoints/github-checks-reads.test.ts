@@ -14,7 +14,7 @@ const own = pull(7, {
   body: '<!-- software-factory:work:x -->',
 });
 const checksWorld = (overrides: Partial<ChecksWorld> = {}): ChecksWorld => ({
-  details: { 7: { head_sha: head, mergeable: null, mergeable_state: 'unknown', merge_commit_sha: 'e'.repeat(40) } },
+  details: { 7: { head_sha: head, mergeable: null, mergeable_state: 'unknown', rebaseable: false, merge_commit_sha: 'e'.repeat(40) } },
   branches: {
     main: {
       sha: tip,
@@ -112,8 +112,11 @@ test('AC1: one read of the own PR covers identity/head/base/test merge/tri-state
     mergeCommitSha: 'e'.repeat(40),
     mergeable: null,
     mergeableState: 'unknown',
+    rebaseable: false,
     author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
   });
+  assert.deepEqual(observed.mergeSettings, { state: 'complete', value: { mergeCommit: true, squash: true, rebase: true } }, 'the repository settings');
+  assert.deepEqual(observed.final.mergeSettings, observed.mergeSettings, 'read again at the end of the collection');
   assert.deepEqual(observed.baseTip, { state: 'complete', value: tip });
   assert.deepEqual(observed.classic, {
     state: 'complete',
@@ -184,6 +187,27 @@ test('AC1: one read of the own PR covers identity/head/base/test merge/tri-state
     'object-wrapped pages are followed',
   );
   assert.doesNotMatch(JSON.stringify(observed), /synthetic-installation-secret/);
+});
+
+test('the merge settings of the repository are read with the requirements, and a payload without them is unknown, never false', async t => {
+  const served = await compose(t, { checks: checksWorld(), mergeSettings: { allow_merge_commit: false, allow_squash_merge: false, allow_rebase_merge: true } });
+  const read = await served.repository.readPullRequest({ repo: worldScope, number: 7 });
+  assert.ok(read.kind === 'observed');
+  assert.deepEqual(read.mergeSettings, { state: 'complete', value: { mergeCommit: false, squash: false, rebase: true } });
+  assert.deepEqual(read.final.mergeSettings, read.mergeSettings);
+  const unserved = await compose(t, { checks: checksWorld(), mergeSettings: null });
+  const absent = await unserved.repository.readPullRequest({ repo: worldScope, number: 7 });
+  assert.ok(absent.kind === 'observed');
+  assert.deepEqual(
+    [absent.mergeSettings.state, absent.mergeSettings.state === 'unknown' && absent.mergeSettings.code],
+    ['unknown', 'INVALID_GITHUB_PAYLOAD'],
+    'a field GitHub did not return is unknown: no method becomes allowed by its absence',
+  );
+  const trace = await served.trace();
+  assert.ok(
+    trace.filter(entry => entry.credential === 'installation' && entry.endpoint === '/repos/acme/project' && entry.method === 'GET').length >= 1,
+    'the settings come from the repository read',
+  );
 });
 
 test('AC1/AC2: a truncated check-run listing, a hidden rule set or protection and a missing branch are unknown, never an empty requirement or result', async t => {

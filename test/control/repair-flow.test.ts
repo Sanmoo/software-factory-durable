@@ -132,7 +132,7 @@ function observe(
     headRef: branch,
   };
   change(observed);
-  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules, mergeSettings: observed.mergeSettings };
   (remote.pullRequests ??= {})[4] = observed;
 }
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
@@ -322,6 +322,114 @@ test('a continuation with a big answer, big scope changes and the repair togethe
     [],
     'no impediment',
   );
+});
+
+const rebaseOnly = { mergeCommit: false, squash: false, rebase: true };
+
+test('a repository that accepts only rebase repairs an unreplayable pull request by rebase, whatever the configured update method', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, repaired, { mergeable: null, baseTip: advanced, mergeSettings: rebaseOnly });
+  };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: repaired },
+      { kind: 'publish', publish: publishRepair, end: 'success' },
+    ],
+    { correctionLimit: 1, repairUpdate: 'merge' },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  const branch = (await h.work()).branch!;
+  // Still mergeable, but GitHub cannot replay the branch onto the base, and rebase is the only method the repository accepts.
+  remote.main = advanced;
+  observe(remote, first, { mergeable: true, rebaseable: false, baseTip: advanced, mergeSettings: rebaseOnly });
+  await h.settle(work => work.correction !== null || work.execution?.request.repair != null, 'correction opened');
+  const opened = await h.work();
+  assert.notEqual(opened.readiness?.internal, 'ready', 'Ready for human review is never confirmed for a pull request no accepted method integrates');
+  assert.equal(opened.checks?.latest.conflict, 'conflict');
+  await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  assert.deepEqual(
+    repair.request.repair!.reasons.map(item => [item.code, item.subject, item.evidence[0]]),
+    [['MERGE_CONFLICT', 'main', 'rebaseable:false']],
+    'the evidence names the fact that decided the conflict',
+  );
+  assert.equal(repair.request.repair!.update, 'rebase', 'the strategy recorded in the repair request is rebase, whatever repairUpdate says');
+  const builder = h.activations().find(item => item.executionId === repair.executionId && item.prompt.includes('Factory repair'))!;
+  assert.ok(builder.prompt.includes(`rebase every commit of your branch onto ${advanced}`), builder.prompt);
+  assert.ok(builder.prompt.includes('rebaseable:false'));
+  assert.doesNotMatch(builder.prompt, /merge --no-ff/);
+  assert.deepEqual(
+    [work.corrections![0]!.outcome, work.corrections![0]!.charged, work.budget!.corrections.consumed, remote.refs![branch]],
+    ['published', true, 1, repaired],
+  );
+});
+
+test('a mergeability fact still being computed opens no repair', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+    ],
+    { correctionLimit: 1, repairUpdate: 'merge' },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  // GitHub reports the pull request as mergeable but does not say yet whether it can replay the branch onto the base.
+  observe(remote, first, { mergeable: true, rebaseable: null, baseTip: advanced, mergeSettings: rebaseOnly });
+  await h.settle(work => work.checks?.latest.conflict === 'unknown', 'mergeability still computing');
+  await h.cycles(4);
+  const work = await h.work();
+  assert.deepEqual([work.correction, work.corrections ?? [], work.budget!.corrections.consumed], [null, [], 0], 'nothing repaired, nothing charged');
+  assert.equal(h.activations().length, 2, 'nothing launched');
+  assert.notEqual(work.readiness?.internal, 'ready');
+});
+
+test('a conflict only a rebase could fix waits for the person who pushed to the branch, in a repository that accepts only rebase', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: updated },
+      wipCorrection(updated),
+      { kind: 'implement', head: reconciled },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+    ],
+    { repairUpdate: 'merge' },
+  );
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  const { work_id, branch } = await h.work();
+  humanPush(remote, branch!, human);
+  await h.control.accept({
+    request_id: 'scope-1',
+    operation: 'update-scope',
+    work_id,
+    reason: 'Also mention the rollback owner in the smoke page (only that).',
+    origin: 'local-cli',
+  });
+  await h.settle(work => work.publication?.state === 'published' && work.publication.verified?.head === reconciled, 'incorporated and published');
+  const charged = (await h.work()).budget!.corrections.consumed;
+  const closedBefore = (await h.work()).corrections ?? [];
+  remote.main = advanced;
+  observe(remote, reconciled, { mergeable: true, rebaseable: false, baseTip: advanced, mergeSettings: rebaseOnly });
+  await h.settle(work => work.checks?.latest.conflict === 'conflict', 'conflict read');
+  await h.cycles(5);
+  const work = await h.work();
+  assert.deepEqual([work.correction, work.corrections ?? [], work.budget!.corrections.consumed], [null, closedBefore, charged], 'no repair, no budget spent');
+  assert.equal(h.activations().length, 6, 'nothing launched');
+  assert.notEqual(work.readiness?.internal, 'ready', 'the Work waits for a person');
 });
 
 test('a conflict repair whose base only advanced after the conflict was recorded updates onto the newer tip without asking, and publishes over it', async t => {

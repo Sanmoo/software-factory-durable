@@ -9,6 +9,8 @@ export type Known<T> = { state: 'complete'; value: T } | { state: 'unknown'; cod
 export type RequiredCheck = { context: string; integrationId: number | null };
 /** V-09.f: classic protection settings that can block a human PR merge, read from the full protection (facts; Control interprets them). */
 export type ClassicSettings = { lockBranch: boolean; requiredSignatures: boolean; requiredLinearHistory: boolean; pushRestrictions: boolean };
+/** The merge methods the repository's own settings allow (facts; Control intersects them with the rulesets'). */
+export type RepositoryMergeSettings = { mergeCommit: boolean; squash: boolean; rebase: boolean };
 /** Classic branch protection's required status checks. `none` only from an authorized complete branch read. `settings`: null only when the
  * branch read proves there is no classic protection (not protected, or `protection.enabled: false` — a ruleset-only base); otherwise read. */
 export type ClassicChecks = (
@@ -95,6 +97,7 @@ const protectionSchema = z.object({
   required_linear_history: enabled,
   restrictions: z.unknown().optional(),
 });
+const repositorySchema = z.object({ allow_merge_commit: z.boolean(), allow_squash_merge: z.boolean(), allow_rebase_merge: z.boolean() });
 const classicSchema = z.object({
   strict: z.boolean(),
   contexts: z.array(context).max(500),
@@ -295,6 +298,13 @@ export function classicSettings(raw: unknown): ClassicSettings | null {
     requiredLinearHistory: full.required_linear_history.enabled,
     pushRestrictions: full.restrictions !== undefined && full.restrictions !== null,
   };
+}
+/** The merge methods of the repository's settings; null when the payload lacks one (a method never becomes allowed by an absent field). */
+export function repositoryMergeSettings(raw: unknown): RepositoryMergeSettings | null {
+  const parsed = repositorySchema.safeParse(raw);
+  return parsed.success
+    ? { mergeCommit: parsed.data.allow_merge_commit, squash: parsed.data.allow_squash_merge, rebase: parsed.data.allow_rebase_merge }
+    : null;
 }
 /** The required status checks of the classic protection detail; null when it does not match its schema. */
 export function classicRequired(raw: unknown, enforcement: string): ClassicRequired | null {

@@ -1960,7 +1960,10 @@ export type RepairRequest = {
   headSha: string;
   /** The base tip read right before the repair started: the tip a conflict or strict update goes onto and its review is based on. */
   baseTip: string | null;
-  /** The repository's configured update method when the repair started (absent: `rebase`). */
+  /**
+   * The update method the repair follows: the repository's configured one, `rebase` when the repository accepts only rebase (whatever the
+   * configuration says), or absent for the `rebase` default.
+   */
   update?: RepairUpdate;
   /** The latest commit someone else pushed to the Work branch (`humanTips`), when it holds one: the repair merges the base and keeps it. */
   humanTip?: string;
@@ -2064,6 +2067,12 @@ export type ModalityView = {
   reason?: string;
   notes?: string[];
 };
+/** One of GitHub's merge methods: a merge commit, a squash or a rebase. */
+export type MergeMethod = 'merge' | 'squash' | 'rebase';
+/** The mergeability fact a confirmed conflict rests on (`mergeable:false` or `rebaseable:false`): one of the two read fields. */
+export type ConflictEvidence = 'mergeable:false' | 'rebaseable:false';
+/** The merge methods the repository accepts, complete, or unknown with the read's code (an unread source never accepts a method). */
+export type AcceptedMergeMethods = { state: 'complete'; value: MergeMethod[] } | { state: 'unknown'; code: string; nextStep: string };
 /**
  * Ticket 15 (spec §9.2): explanation of the required checks of the own PR's current head at one instant. Not readiness (ticket 16), not
  * a repair trigger (ticket 22) and not a snapshot: separate reads between `observedAt` and `completedAt`, each with its completeness.
@@ -2087,8 +2096,19 @@ export type ChecksEvaluation = {
     merged: boolean | null;
     draft: boolean | null;
   };
-  /** GitHub mergeability: confirmed conflict, none, or unknown (still computing / unreadable). Not a checks reason by itself. */
+  /**
+   * Whether some merge method the repository accepts can integrate the pull request, decided by that method's own mergeability fact:
+   * `none` when one of them can, `conflict` when none can and each result is confirmed, `unknown` when one is still computing, the accepted
+   * methods are unknown, or the repository accepts none. Not a checks reason by itself.
+   */
   conflict: 'none' | 'conflict' | 'unknown';
+  /**
+   * The mergeability fact that decided a confirmed conflict: the one of a method that needs the merge commit when the repository accepts
+   * one, the rebase one when rebase is the only accepted method. Absent in explanations recorded before the accepted methods were read.
+   */
+  conflictEvidence?: ConflictEvidence | null;
+  /** The merge methods the repository accepts (its settings intersected with its pull request rules). Absent in older explanations. */
+  acceptedMergeMethods?: AcceptedMergeMethods;
   strict: { required: boolean; sources: string[]; state: 'not-required' | 'up-to-date' | 'behind' | 'unknown'; behindBy: number | null };
   /** `empty-without-base-rules`: only the classic protection was read for requirements and has none; the base rules were not read by the
    * Operator's decision (`requireBaseProtection: false`), so the empty set does not come from complete reads. */

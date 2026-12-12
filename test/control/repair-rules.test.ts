@@ -10,6 +10,7 @@ import {
   queueOrder,
   repairDecision,
   repairHumanTip,
+  recordedRepairUpdate,
   repairSection,
   repairTriggers,
   repeatedImpediment,
@@ -60,8 +61,15 @@ const required = (strict: boolean, contexts: string[]) =>
 function evaluation(change: (observed: Observed) => void = () => {}, extra: Parameters<typeof observedPull>[0] = {}) {
   const observed = observedPull(extra);
   change(observed);
-  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules, mergeSettings: observed.mergeSettings };
   return evaluateChecks({ at: '2026-11-15T12:00:00.000Z', expect, observation: observed });
+}
+
+/** The same observation with a required check of the current head that failed. */
+function failingCiIn(observed: ReturnType<typeof observedPull>) {
+  observed.classic = required(false, ['build']);
+  observed.checkRuns = complete([run(1, 'build', 'failure')]);
+  observed.final = { ...observed.final, classic: observed.classic };
 }
 const triggers = (checks: ReturnType<typeof evaluation> | null, readiness: Parameters<typeof repairTriggers>[0]['readiness'] = null) =>
   repairTriggers({ checks, publication, readiness });
@@ -1238,4 +1246,93 @@ test('the review base of an Execution is the tip a repair updates onto, else the
     merge,
     'a repair onto the trunk goes onto exactly the merge commit it pins',
   );
+});
+/** A publication whose branch holds a commit someone else pushed (the Work recorded the divergence). */
+const humanPushed = (sha: string) => ({ ...publication, divergences: [{ current: sha, state: 'superseded' }] }) as unknown as PublicationView;
+const rebaseOnly = { mergeCommit: false, squash: false, rebase: true };
+const human = '6'.repeat(40);
+
+test('a conflict with a branch someone else pushed is left to that person when rebase is the only accepted method, and charged nothing', () => {
+  const checks = evaluateChecks({
+    at: '2026-11-15T12:00:00.000Z',
+    expect,
+    observation: observedPull({ mergeable: true, rebaseable: false, mergeSettings: rebaseOnly }),
+  });
+  assert.deepEqual([checks.conflict, checks.conflictEvidence], ['conflict', 'rebaseable:false']);
+  const left = repairTriggers({ checks, publication: humanPushed(human) });
+  assert.deepEqual(left, { kind: 'none', certain: false, why: ['HUMAN_COMMIT_ONLY_REBASE'] }, 'no correction, and nothing confirms the absence');
+  assert.deepEqual(repairDecision({ triggers: left, correction: null, closed: [] }), { kind: 'none', why: ['HUMAN_COMMIT_ONLY_REBASE'] });
+  // Without the commit someone else pushed, the same conflict is repaired.
+  const own = repairTriggers({ checks, publication });
+  assert.deepEqual(
+    own.kind === 'triggers' && [own.reasons[0]!.code, own.reasons[0]!.evidence[0]],
+    ['MERGE_CONFLICT', 'rebaseable:false'],
+    'the evidence names the fact that decided the conflict',
+  );
+  // A repository that accepts a merge commit has another method to integrate it with: never this case.
+  const merged = evaluateChecks({
+    at: '2026-11-15T12:00:00.000Z',
+    expect,
+    observation: observedPull({ mergeable: true, rebaseable: false, mergeSettings: { mergeCommit: true, squash: false, rebase: true } }),
+  });
+  assert.deepEqual([merged.conflict, repairTriggers({ checks: merged, publication: humanPushed(human) }).kind], ['none', 'none']);
+});
+
+test('a conflict over a human commit is still repaired when the repository accepts another method than rebase', () => {
+  const checks = evaluateChecks({
+    at: '2026-11-15T12:00:00.000Z',
+    expect,
+    observation: observedPull({ mergeable: false, rebaseable: false, mergeSettings: { mergeCommit: true, squash: true, rebase: true } }),
+  });
+  const triggers = repairTriggers({ checks, publication: humanPushed(human) });
+  assert.deepEqual(
+    [checks.conflict, triggers.kind === 'triggers' && triggers.reasons.map(item => [item.code, item.evidence[0]])],
+    ['conflict', [['MERGE_CONFLICT', 'mergeable:false']]],
+    'the branch can be updated by merge, and the fact that decided the conflict is named',
+  );
+});
+
+test('a replayable pull request over a human commit has nothing left to repair, and that is confirmed', () => {
+  const checks = evaluateChecks({
+    at: '2026-11-15T12:00:00.000Z',
+    expect,
+    observation: observedPull({ mergeable: true, rebaseable: true, mergeSettings: rebaseOnly }),
+  });
+  assert.deepEqual(repairTriggers({ checks, publication: humanPushed(human) }), { kind: 'none', certain: true, why: ['NO_EFFECTIVE_IMPEDIMENT'] });
+});
+
+test('another effective impediment is still repaired when the conflict is left to the person who pushed', () => {
+  const checks = evaluateChecks({
+    at: '2026-11-15T12:00:00.000Z',
+    expect,
+    observation: (() => {
+      const observed = observedPull({ mergeable: true, rebaseable: false, mergeSettings: rebaseOnly });
+      failingCiIn(observed);
+      return observed;
+    })(),
+  });
+  const triggers = repairTriggers({ checks, publication: humanPushed(human) });
+  assert.deepEqual(
+    triggers.kind === 'triggers' && triggers.reasons.map(item => item.code),
+    ['REQUIRED_CHECK_FAILED'],
+    'the conflict is not repaired; the failed check still is',
+  );
+});
+
+test('a repair records rebase when the repository accepts only rebase, whatever the configuration says', () => {
+  const accepted = (...value: ('merge' | 'squash' | 'rebase')[]) => ({ state: 'complete' as const, value });
+  assert.equal(recordedRepairUpdate('merge', accepted('rebase')), 'rebase');
+  assert.equal(recordedRepairUpdate('rebase', accepted('rebase')), 'rebase');
+  assert.equal(recordedRepairUpdate(undefined, accepted('rebase')), 'rebase');
+  assert.equal(recordedRepairUpdate('merge', accepted('merge')), 'merge', 'a single accepted method that is not rebase decides nothing');
+  assert.equal(
+    recordedRepairUpdate('merge', accepted('rebase', 'merge')),
+    'merge',
+    'the order of the accepted methods decides nothing: only rebase alone forces it',
+  );
+  assert.equal(recordedRepairUpdate('merge', accepted('merge', 'rebase')), 'merge', 'another accepted method leaves the configuration to decide');
+  assert.equal(recordedRepairUpdate('merge', undefined), 'merge', 'methods never read force nothing');
+  assert.equal(recordedRepairUpdate('merge', accepted('merge', 'squash', 'rebase')), 'merge');
+  assert.equal(recordedRepairUpdate('merge', { state: 'unknown', code: 'GITHUB_ACCESS_DENIED', nextStep: 's' }), 'merge', 'unknown methods force nothing');
+  assert.equal(recordedRepairUpdate(undefined, accepted('merge', 'squash', 'rebase')), undefined, 'nothing configured and nothing forced: the default');
 });

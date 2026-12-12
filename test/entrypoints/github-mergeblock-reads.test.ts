@@ -21,6 +21,8 @@ function stub(input: { pull: unknown; rules: unknown[] }): GitHubAccess {
     if (path.endsWith('/branches/main'))
       return { commit: { sha: tip }, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } };
     if (path.includes('/compare/')) return { status: 'ahead', ahead_by: 1, behind_by: 0 };
+    // The repository's own merge settings: GitHub's default, all three allowed.
+    if (path.endsWith('/repos/Sanmoo/java-springboot-event-sourcing')) return { allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true };
     throw new Error(`UNEXPECTED_GET:${path}`);
   };
   const list = async (path: string) => (path.includes('/rules/branches/main') ? structuredClone(input.rules) : []);
@@ -52,6 +54,7 @@ test('AC1/AC5: the real rules payload of ruleset 26435808 parses with its parame
   assert.equal(observed.kind, 'observed');
   if (observed.kind !== 'observed' || observed.rules.state !== 'complete') return;
   assert.equal(observed.pullRequest.mergeableState, 'blocked');
+  assert.deepEqual([observed.pullRequest.mergeable, observed.pullRequest.rebaseable], [true, true], 'the real payload states both mergeability facts');
   assert.deepEqual(
     observed.rules.value.map(rule => [rule.type, rule.ruleset.id, rule.parameters ?? null, rule.unparsed ?? false]),
     [

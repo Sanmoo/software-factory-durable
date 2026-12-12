@@ -9,6 +9,7 @@ import {
   classicSettingsRead,
   classicSummary,
   id,
+  repositoryMergeSettings,
   rule,
   run,
   sha,
@@ -19,10 +20,21 @@ import {
   type ClassicChecks,
   type ClassicSettings,
   type Known,
+  type RepositoryMergeSettings,
   type StatusFact,
 } from './pull-request-facts.js';
 
-export type { BranchRule, CheckRunFact, ClassicChecks, ClassicSettings, Known, RequiredCheck, RuleParameters, StatusFact } from './pull-request-facts.js';
+export type {
+  BranchRule,
+  CheckRunFact,
+  ClassicChecks,
+  ClassicSettings,
+  Known,
+  RepositoryMergeSettings,
+  RequiredCheck,
+  RuleParameters,
+  StatusFact,
+} from './pull-request-facts.js';
 
 // Q4B `readPullRequest(pr)` (ticket 15, spec §9.2): current facts of a KNOWN own pull request and the data its applicable checks need.
 // Facts only, each with its own completeness: this module never decides which requirement applies, whether it is satisfied, or readiness.
@@ -44,6 +56,8 @@ export type PullRequestFacts = {
   /** GitHub's tri-state: true, false, or null while it is still computing. */
   mergeable: boolean | null;
   mergeableState: string | null;
+  /** Whether GitHub can replay the branch's commits onto the base: true, false, or null (still computing, or not reported). */
+  rebaseable: boolean | null;
   author: { id: number; login: string; type: string };
 };
 /** `unless`: a light read — when the open PR still has exactly this head and base (and, ticket 16, this draft flag when given), only the PR is
@@ -55,8 +69,13 @@ export type PullRequestQuery = {
   /** The branch whose rules apply (default: the pull request's base): the trunk's, also for a pull request on a native stack. */
   requirementsBase?: string;
 };
-/** Base tip and requirements (classic + rules), read at collection start and again at its end. */
-export type Requirements = { baseTip: Known<string>; classic: Known<ClassicChecks>; rules: Known<BranchRule[]> };
+/** Base tip and requirements (classic + rules + the repository's own merge settings), read at collection start and again at its end. */
+export type Requirements = {
+  baseTip: Known<string>;
+  classic: Known<ClassicChecks>;
+  rules: Known<BranchRule[]>;
+  mergeSettings: Known<RepositoryMergeSettings>;
+};
 /** Separate GET reads under one reduced `checks-read` grant: NOT an atomic snapshot; the PR and the requirements are re-read at the end. */
 export type PullRequestObservation =
   | { kind: 'unavailable'; source: 'github-rest'; observedAt: string; repository: string; code: string; waitSeconds?: number; nextStep: string }
@@ -89,6 +108,7 @@ const pullSchema = z.object({
   merged: z.boolean(),
   mergeable: z.boolean().nullable(),
   mergeable_state: z.string().max(64).nullable().optional(),
+  rebaseable: z.boolean().nullable().optional(),
   merge_commit_sha: sha.nullable().optional(),
   head: z.object({ ref: z.string().min(1).max(512), sha, repo: z.object({ id }).nullable() }),
   base: z.object({ ref: z.string().min(1).max(512), sha }),
@@ -124,6 +144,7 @@ const facts = (pull: z.infer<typeof pullSchema>): PullRequestFacts => ({
   mergeCommitSha: pull.merge_commit_sha ?? null,
   mergeable: pull.mergeable,
   mergeableState: pull.mergeable_state ?? null,
+  rebaseable: pull.rebaseable ?? null,
   author: { id: pull.user.id, login: pull.user.login, type: pull.user.type },
 });
 
@@ -158,7 +179,9 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
     const rules = known(
       await read(repo, async session => (await session.list(`/repos/${repo.repository}/rules/branches/${path(base)}`, { maxPages: 10 })).map(rule)),
     );
-    return { baseTip, classic, rules };
+    // The methods the repository's own settings allow: GitHub reports them only to a token with write access, so an absent field is unknown.
+    const mergeSettings = known(await read(repo, async session => valid(repositoryMergeSettings(await session.get(`/repos/${repo.repository}`)))));
+    return { baseTip, classic, rules, mergeSettings };
   }
   return async function readPullRequest(query: PullRequestQuery): Promise<PullRequestObservation> {
     const { repo, number } = query;
