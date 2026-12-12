@@ -692,8 +692,6 @@ const notLive =
   (live: (executionId: string) => boolean) =>
   ({ execution }: WorkRecord) =>
     Boolean(execution) && !live(execution!.executionId);
-/** The reserved Execution never started: what is released or blocked before any worker request. */
-const unstartedReservation = ({ execution }: WorkRecord) => execution!.state === 'reserved' && !execution!.start;
 const onExecution = <T>(session: Session, work_id: string, executionId: string, change: (execution: ExecutionView) => T) =>
   guardedChange(session, work_id, currentExecution(executionId), work => {
     const execution = work.execution!;
@@ -1190,19 +1188,38 @@ export async function holdExecution(
   return written.kind === 'advanced' ? ('held' as const) : ('stale' as const);
 }
 
+/** What a reservation released before its start records: the hold code, the next step and the history detail. */
+type ReleasedBeforeStart = { code: string; nextStep: string; detail: string };
+
+/**
+ * The release of a reservation that never started, inside the commit of the write: the Slot goes back, the hold record says why, the reserved
+ * budget is released without consumption, and the Work returns to its queue turn. `also` records what the caller adds, before the turn.
+ */
+async function releasedBeforeStart(
+  execution: ExecutionView,
+  work: WorkRecord,
+  at: string,
+  tx: WorkTx,
+  released: ReleasedBeforeStart,
+  also?: (work: WorkRecord, at: string) => void,
+) {
+  const occupancy = await slotsOf(tx, execution);
+  delete occupancy.held[execution.executionId];
+  execution.slot = { ...execution.slot, held: false, releasedAt: at };
+  execution.held = { code: released.code, phase: execution.dispatch.phase, at, nextStep: released.nextStep };
+  // Non-start proven (refused before any worker request, own boot ceased): no consumption.
+  releaseReservation(work, execution, at);
+  also?.(work, at);
+  work.queue = { ...work.queue, pending: true };
+  history(work, 'execution-released', execution.executionId, released.detail);
+  settleCancelled(work, at);
+}
+
 /** Activation refused by revalidation BEFORE any worker request, after the own boot ceased: release Slot, Work back to its FIFO turn. */
 export async function releaseBeforeStart(session: Session, work_id: string, executionId: string, reasons: string[], code = 'ACTIVATION_REVALIDATION_REFUSED') {
-  const released = await recordWrite(session, work_id, executionId, { kind: 'release-before-start' }, async (execution, work, at, tx) => {
-    const occupancy = await slotsOf(tx, execution);
-    delete occupancy.held[executionId];
-    execution.slot = { ...execution.slot, held: false, releasedAt: at };
-    execution.held = { code, phase: execution.dispatch.phase, at, nextStep: reasons.join(', ') };
-    // Non-start proven (refused before any worker request, own boot ceased): no consumption.
-    releaseReservation(work, execution, at);
-    work.queue = { ...work.queue, pending: true };
-    history(work, 'execution-released', executionId, reasons.join(','));
-    settleCancelled(work, at);
-  });
+  const released = await recordWrite(session, work_id, executionId, { kind: 'release-before-start' }, (execution, work, at, tx) =>
+    releasedBeforeStart(execution, work, at, tx, { code, nextStep: reasons.join(', '), detail: reasons.join(',') }),
+  );
   return released.kind === 'advanced' ? ('released' as const) : ('stale' as const);
 }
 
@@ -1220,23 +1237,13 @@ export async function blockBeforeStart(
   /** What else the block records on the Work, in the same commit. */
   mark?: (work: WorkRecord, at: string) => void,
 ) {
-  return guardedChange(session, work_id, allOf(currentExecution(executionId), unstartedReservation), async (work, tx) => {
-    const execution = work.execution!;
-    const occupancy = await slotsOf(tx, execution);
-    delete occupancy.held[executionId];
-    const now = new Date().toISOString();
-    execution.state = 'released';
-    execution.slot = { ...execution.slot, held: false, releasedAt: now };
-    execution.held = { code, phase: execution.dispatch.phase, at: now, nextStep };
-    // Proven non-start (no worker request was ever made, own boot ceased): the budget reservation is released, never consumed (ticket 19).
-    releaseReservation(work, execution, now);
-    if (!work.impediments.some(item => item.code === code)) work.impediments.push(impediment({ code, scope: 'work', since: now, nextStep }));
-    mark?.(work, now);
-    work.queue = { ...work.queue, pending: true };
-    history(work, 'execution-released', executionId, code);
-    settleCancelled(work, now);
-    return 'blocked' as const;
-  });
+  const blocked = await recordWrite(session, work_id, executionId, { kind: 'release-before-start' }, (execution, work, at, tx) =>
+    releasedBeforeStart(execution, work, at, tx, { code, nextStep, detail: code }, (record, since) => {
+      if (!record.impediments.some(item => item.code === code)) record.impediments.push(impediment({ code, scope: 'work', since, nextStep }));
+      mark?.(record, since);
+    }),
+  );
+  return blocked.kind === 'advanced' ? ('blocked' as const) : ('stale' as const);
 }
 
 /** Lifts the `ORIGIN_BASE_ABSENT` block recorded for `branch` (its branch back on `origin`, or the Work no longer starting over it). */
