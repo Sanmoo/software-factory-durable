@@ -9,7 +9,16 @@ import {
   type GitHubWrite,
 } from '../platform/github/index.js';
 import { commentFact, commentSchema, commentsAfter, ownMarked, timelineEvents } from './github-ticket-facts.js';
-import { blockedByEdges, dependencyCountProblem, dependencySample, edgeRepository, edgeSchema, nodeIdentityProblem, type Edge } from './github-dependencies.js';
+import {
+  blockedByEdges,
+  dependencyCountProblem,
+  dependencySample,
+  edgeRepository,
+  edgeSchema,
+  listedDependencySummary,
+  nodeIdentityProblem,
+  type Edge,
+} from './github-dependencies.js';
 export * from './tracker-types.js';
 export { githubDependencyObservation } from './github-dependency-observation.js';
 import { githubDependencyObservation } from './github-dependency-observation.js';
@@ -26,6 +35,7 @@ import type {
   GitHubTrackerScope,
   IssueTracker,
   DependencyReads,
+  DependencySummary,
   QuestionComment,
   QuestionSearch,
   ReportTarget,
@@ -589,17 +599,19 @@ export function createIssueTracker(options: {
     async listCandidates(scope) {
       const read = await options.github.read(scope, 'tracker-read', async session => {
         const query = new URLSearchParams({ state: 'open', labels: scope.label });
-        const parsed = z.array(issueSchema).safeParse(await session.list(`/repos/${scope.repository}/issues?${query.toString()}`));
+        const parsed = z
+          .array(issueSchema.extend({ issue_dependencies_summary: z.unknown().optional() }))
+          .safeParse(await session.list(`/repos/${scope.repository}/issues?${query.toString()}`));
         if (!parsed.success) throw new InvalidGitHubObservation();
-        const seen = new Set<number>();
         const candidates: GitHubTicketRef[] = [];
+        const dependencySummaries: Record<number, DependencySummary> = {};
         for (const issue of parsed.data) {
           // The issues endpoint also returns pull requests; those are never Tickets. Duplicates across pages are collapsed by identity.
-          if (issue.pull_request !== undefined || issue.state !== 'open' || seen.has(issue.id)) continue;
-          seen.add(issue.id);
+          if (issue.pull_request !== undefined || issue.state !== 'open' || issue.id in dependencySummaries) continue;
+          dependencySummaries[issue.id] = listedDependencySummary(issue.issue_dependencies_summary);
           candidates.push(reference(scope, session.repositoryId, issue));
         }
-        return candidates;
+        return { candidates, dependencySummaries };
       });
       if (!read.ok) return unavailable(scope.repository, read);
       return {
@@ -610,7 +622,8 @@ export function createIssueTracker(options: {
         repositoryId: read.repositoryId,
         label: scope.label,
         completeness: 'complete',
-        candidates: read.value,
+        candidates: read.value.candidates,
+        dependencySummaries: read.value.dependencySummaries,
         limitations: ['Listing is not an atomic remote snapshot and does not admit Work; each candidate is re-read before admission.'],
       };
     },

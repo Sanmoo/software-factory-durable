@@ -576,7 +576,14 @@ export { claudeCodeCredentialFile, claudeCodeCredentialFormats, claudeCodeCreden
 export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
 export { factoryCommitIdentity } from './commit-identity.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';
-export type { DependencyAccess, DependencyObservation, DependencyObservationProblem, DependencyProblemCause, ObservedDependency } from './dependencies.js';
+export type {
+  DependencyAccess,
+  DependencyObservation,
+  DependencyObservationProblem,
+  DependencyProblemCause,
+  DependencySummary,
+  ObservedDependency,
+} from './dependencies.js';
 export { ticketKey } from './ticket-key.js';
 export type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';
 export { attributed } from './github-usage.js';

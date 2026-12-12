@@ -1,12 +1,23 @@
 /**
  * Who in the controller sent a request to GitHub: the polling rounds (listings, Ticket and Dependency reads, environment declarations), the
- * discovery of the own publication and the stacks, the checks and readiness, the human feedback, the delivery and its cleanup, the
+ * full reads of a published Work's Dependencies that a changed summary in the listing asked for, the discovery of the own publication and the stacks, the checks and readiness, the human feedback, the delivery and its cleanup, the
  * Questions, the Notices, the Triage publications, the Reviewers (what a review round reads for them: no Reviewer holds a GitHub grant),
  * the agents' grants (only their revocation is sent by the controller; what the Builder reads in the Sandbox with its grant is not
  * counted here, only in the window's `unattributed`) and the access diagnostics.
  */
 export type GitHubOrigin =
-  'polling' | 'publication' | 'readiness' | 'feedback' | 'delivery' | 'questions' | 'notices' | 'triage' | 'reviewers' | 'agents' | 'diagnostics';
+  | 'polling'
+  | 'dependency-rereads'
+  | 'publication'
+  | 'readiness'
+  | 'feedback'
+  | 'delivery'
+  | 'questions'
+  | 'notices'
+  | 'triage'
+  | 'reviewers'
+  | 'agents'
+  | 'diagnostics';
 
 /** Requests the controller sent: `notModified` of them were answered 304 to a conditional request and did not count against the limit. */
 export type GitHubRequestCount = { requests: number; notModified: number };

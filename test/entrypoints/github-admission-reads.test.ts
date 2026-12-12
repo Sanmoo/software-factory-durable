@@ -53,6 +53,28 @@ test('listCandidates returns only open labelled issues with stable qualified ide
   );
 });
 
+test("listCandidates carries what GitHub summarizes of each candidate's Dependencies: the open and total counts, or that it says nothing", async t => {
+  const world = await compose(t, {
+    issues: [
+      issue(1, { blocked_by: [{ number: 4 }, { number: 5 }] }),
+      issue(2, { issue_dependencies_summary: null }),
+      issue(3, { issue_dependencies_summary: { blocked_by: 'one' } }),
+      issue(4, { labels: [] }),
+      issue(5, { labels: [], state: 'closed', state_reason: 'completed' }),
+    ],
+    pulls: [],
+  });
+  const observed = await world.tracker.listCandidates(worldScope);
+  assert.equal(observed.kind, 'observed');
+  if (observed.kind !== 'observed') return;
+  assert.deepEqual(observed.dependencySummaries, {
+    7001: { kind: 'read', value: '1/2' },
+    7002: { kind: 'absent' },
+    7003: { kind: 'unreadable' },
+  });
+  assert.equal((await world.trace()).filter(entry => entry.endpoint.includes('/dependencies/')).length, 0, 'no request beyond the listing');
+});
+
 test('listCandidates never turns a later-page failure into partial success or proven absence', async t => {
   const world = await compose(t, { pageSize: 1, issues: [issue(1), issue(2)], pulls: [], faults: { 'page=2': { status: 503 } } });
   const observed = await world.tracker.listCandidates(worldScope);

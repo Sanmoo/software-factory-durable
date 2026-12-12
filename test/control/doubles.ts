@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { githubDependencyObservation } from '../../src/issue-tracker/index.js';
 import type {
   DependencyReads,
+  DependencySummary,
   IssueTracker,
   GitHubTicketRef as TicketRef,
   CandidateObservation,
@@ -88,6 +89,8 @@ export type RemoteIssue = {
   reread?: Partial<TicketRef>;
   stateReason?: string | null;
   /** Native blocked_by edges, by issue number in remote.issues. */ blockedBy?: number[];
+  /** What the listing summarizes of its Dependencies instead of GitHub's counts of `blockedBy` (open/total). */
+  dependencySummary?: DependencySummary;
   /** GitHub's count of the issue's sub-issues (absent: none); null: the count could not be read. */
   subIssues?: number | null;
   /** The issue's label changes as its timeline reports them (`applyLabel`/`removeLabel` keep it with `labels`). */
@@ -394,6 +397,13 @@ export function githubDoubles(remote: Remote) {
     const found = remote.feedback?.[number];
     return found && found !== 'unavailable' ? found : {};
   };
+  const listed = (label: string) => remote.issues.filter(i => i.state === 'open' && i.labels.some(l => l.name === label));
+  // GitHub's issue_dependencies_summary: the open and total counts of the issue's blockers.
+  const summaryOf = (issue: RemoteIssue): DependencySummary => {
+    if (issue.dependencySummary) return issue.dependencySummary;
+    const blockers = (issue.blockedBy ?? []).map(n => remote.issues.find(i => i.ref.number === n));
+    return { kind: 'read', value: `${blockers.filter(b => b?.state === 'open').length}/${blockers.length}` };
+  };
   const tracker: IssueTracker & DependencyReads = {
     checkAccess() {
       throw new Error('not used by admission');
@@ -410,10 +420,8 @@ export function githubDoubles(remote: Remote) {
               repositoryId: 3,
               label: s.label,
               completeness: 'complete',
-              candidates: [
-                ...remote.issues.filter(i => i.state === 'open' && i.labels.some(l => l.name === s.label)).map(i => i.ref),
-                ...(remote.extraListed ?? []),
-              ],
+              candidates: [...listed(s.label).map(i => i.ref), ...(remote.extraListed ?? [])],
+              dependencySummaries: Object.fromEntries(listed(s.label).map(i => [i.ref.issueId, summaryOf(i)])),
               limitations: [],
             },
       ),
@@ -1240,6 +1248,31 @@ export function githubConsumption(quota?: GitHubQuota) {
     },
   };
   return { port, usage, state };
+}
+
+/**
+ * The controller's GitHub consumption counted on the doubles: the calls a pass attributes (`calls` of `githubDoubles`) under its origin,
+ * an inner attribution keeping the outer origin, as the GitHub access counts them. Calls outside any attributed pass are not counted.
+ */
+export function countedConsumption(calls: readonly unknown[]): GitHubConsumption {
+  const byOrigin: Partial<Record<GitHubOrigin, { requests: number; notModified: number }>> = {};
+  let current: GitHubOrigin | undefined;
+  return {
+    usage: () => ({ since: '2026-12-06T22:00:00.000Z', byOrigin: structuredClone(byOrigin), quotas: [] }),
+    quota: () => undefined,
+    attribute: async (origin, run) => {
+      if (current) return run();
+      current = origin;
+      const before = calls.length;
+      try {
+        return await run();
+      } finally {
+        current = undefined;
+        const counted = (byOrigin[origin] ??= { requests: 0, notModified: 0 });
+        counted.requests += calls.length - before;
+      }
+    },
+  };
 }
 
 /** The Builder host's write of a review context, as the Workers answer it: the file of the attempt and the sha256 of its content. */

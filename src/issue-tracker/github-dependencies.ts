@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { DependencyProblem } from './tracker-types.js';
+import type { DependencyProblem, DependencySummary } from './tracker-types.js';
 
 // The pure reading of GitHub's native dependency payloads: blocked_by entries, the dependency summary, the identity of a read
 // node and the preflight sample. No request: the adapter reads and passes the payloads.
@@ -100,6 +100,16 @@ export function dependencyCountProblem(
       `${repository}#${issue.number}: listed ${listed} native blocker(s) but GitHub reports ${summary.total_blocked_by} (open ${summary.blocked_by}); ` +
       'relations this installation cannot see, or a concurrent change, make the graph incomplete. Grant read access to the blocker repository or inspect it on GitHub.',
   };
+}
+
+/** What a listed issue's issue_dependencies_summary says of its blockers, for the Control to notice a change without reading them. */
+export function listedDependencySummary(rawSummary: unknown): DependencySummary {
+  if (rawSummary === undefined || rawSummary === null) return { kind: 'absent' };
+  const parsed = summarySchema.safeParse(rawSummary);
+  if (!parsed.success) return { kind: 'unreadable' };
+  // shortcut: only the counts are compared, so one open Dependency swapped for another within a single polling interval goes unnoticed;
+  // upgrade to the blockers' identities when the listing can carry them at no extra request.
+  return { kind: 'read', value: `${parsed.data.blocked_by}/${parsed.data.total_blocked_by}` };
 }
 
 /**

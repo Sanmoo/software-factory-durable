@@ -11,9 +11,22 @@ import { baseHeadOf } from '../../src/control/durable/repair.js';
 import { repairSection, repeatedImpediment } from '../../src/control/rules/repair.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
 import { app, executionDoubles, facts, ownPull, type Activation, type Script } from './publication-doubles.js';
-import { githubDoubles, manualClock, mergePullRequest, remoteIssue, foreignPull, removeLabel, scope, setPullState, unstack, type Remote } from './doubles.js';
+import {
+  countedConsumption,
+  githubDoubles,
+  manualClock,
+  mergePullRequest,
+  remoteIssue,
+  foreignPull,
+  removeLabel,
+  scope,
+  setPullState,
+  unstack,
+  type Remote,
+} from './doubles.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
 async function harness(
@@ -23,9 +36,12 @@ async function harness(
   execution?: AdapterExecutionPorts,
   /** The Factory App's identity, which the publication's discovery recognizes as its own. */
   factoryApp?: typeof app,
+  /** The controller's GitHub consumption over the calls of the doubles, which `status` shows. */
+  consumption?: (calls: readonly unknown[]) => GitHubConsumption,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-dependencies-'));
   const github = githubDoubles(remote);
+  const counted = consumption?.(github.calls);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
@@ -40,6 +56,7 @@ async function harness(
         repositories: [configured],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
         ...(factoryApp ? { factoryApp: async () => factoryApp } : {}),
+        ...(counted ? { github: counted } : {}),
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -436,6 +453,17 @@ test('without native stacks in the repository, or with stackedPullRequests off, 
   }
 });
 
+/** Pull request `number` of an own Work as GitHub observes it, from `headRef` into `baseRef`. */
+const pull = (number: number, headRef: string, baseRef: string, headSha?: string) => {
+  const observed = observedPull(headSha ? { headSha } : {});
+  const recheck = observed.recheck.state === 'complete' ? { ...observed.recheck, value: { ...observed.recheck.value, baseRef } } : observed.recheck;
+  return {
+    ...observed,
+    recheck,
+    pullRequest: { ...observed.pullRequest, pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef, baseRef },
+  };
+};
+
 /**
  * #1 published with pull request #7 and #2 published with #8 over #1's branch (it started stacked), both taken out of draft by the
  * readiness desk; `top` adds #3 blocked by #2.
@@ -454,15 +482,6 @@ async function publishedPair(
     configured?: { correctionLimit?: number; repairUpdate?: RepairUpdate };
   } = {},
 ) {
-  const pull = (number: number, headRef: string, baseRef: string, headSha?: string) => {
-    const observed = observedPull(headSha ? { headSha } : {});
-    const recheck = observed.recheck.state === 'complete' ? { ...observed.recheck, value: { ...observed.recheck.value, baseRef } } : observed.recheck;
-    return {
-      ...observed,
-      recheck,
-      pullRequest: { ...observed.pullRequest, pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef, baseRef },
-    };
-  };
   const over = options.over ?? 2;
   const below = over === 1 ? 'factory/1-a' : 'factory/2-b';
   const remote: Remote = {
@@ -2429,4 +2448,117 @@ test("a read of origin or of the Base's pull request that does not conclude rele
     assert.ok(work.history.filter(item => item.event === 'execution-released').length > 1, `${label}: tried again on each pass`);
     await h.stop();
   }
+});
+
+/**
+ * #1 and #2 admitted without Dependencies, each published with its own pull request against the trunk (#7, #8) and taken out of draft by
+ * the readiness desk: both are ready for human review.
+ */
+async function publishedOnTrunk(t: { after(fn: () => Promise<void>): void }, consumption?: (calls: readonly unknown[]) => GitHubConsumption) {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1), remoteIssue(2)],
+    pullRequests: { 7: pull(7, 'factory/1-a', 'main'), 8: pull(8, 'factory/2-b', 'main') },
+  };
+  const h = await harness(t, remote, scope, undefined, undefined, consumption);
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  for (const [number, branch] of [
+    [1, 'factory/1-a'],
+    [2, 'factory/2-b'],
+  ] as const)
+    await seedReady(opened.session, ids[number]!, work => {
+      const pullRequest = 6 + number;
+      Object.assign(work.publication!, { branch, base: 'main' });
+      Object.assign(work.publication!.pullRequest!, {
+        pullRequestId: 9000 + pullRequest,
+        nodeId: `PR_node${pullRequest}`,
+        number: pullRequest,
+        headRef: branch,
+      });
+      work.pullRequest = { number: pullRequest, url: `https://github.com/acme/project/pull/${pullRequest}` };
+      work.branch = branch;
+    });
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) {
+    const works = await h.byNumber();
+    if ([1, 2].every(number => works[number]!.readiness?.flag.observed === 'ready')) break;
+    await h.cycle();
+  }
+  await h.cycle();
+  const graphReads = (number: number) =>
+    h.github.calls.filter(call => call.method === 'readDependencyGraph' && (call.args as TicketRefArg).number === number).length;
+  return { h, remote, graphReads };
+}
+type TicketRefArg = { number: number };
+
+test('a Dependency linked to a published Work ready for human review holds it with DEPENDENCY_PENDING and in draft from the next cycle', async t => {
+  const { h, remote } = await publishedOnTrunk(t);
+  assert.deepEqual(
+    Object.values(await h.byNumber()).map(work => [work.readiness?.flag.observed, work.impediments]),
+    [
+      ['ready', []],
+      ['ready', []],
+    ],
+  );
+  remote.issues[1]!.blockedBy = [1];
+  await h.cycle();
+  const work = (await h.byNumber())[2]!;
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+  );
+  assert.deepEqual(reasons(work), ['OWN_TICKET_NOT_DONE']);
+  assert.equal(work.readiness?.flag.observed, 'draft');
+  assert.equal((remote.pullRequests![8] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.draft, true, 'the pull request is in draft');
+});
+
+test('with a stable summary in the listing, no cycle reads the Dependencies of a published Work again', async t => {
+  const { h, remote, graphReads } = await publishedOnTrunk(t);
+  const before = [graphReads(1), graphReads(2)];
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.deepEqual([graphReads(1), graphReads(2)], before, 'nothing changed');
+  remote.issues[1]!.blockedBy = [1];
+  await h.cycle();
+  assert.deepEqual([graphReads(1), graphReads(2) > before[1]!], [before[0], true], 'only the Work whose summary changed is read again');
+  for (let round = 0; round < 2; round++) await h.cycle();
+  const settled = [graphReads(1), graphReads(2)];
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.deepEqual([graphReads(1), graphReads(2)], settled, 'held, with the new summary stable');
+  assert.deepEqual(
+    (await h.byNumber())[2]!.impediments.map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+  );
+});
+
+test('a summary absent from the listing or unreadable has the Dependencies read again on every cycle, and never releases on its own', async t => {
+  const { h, remote, graphReads } = await publishedOnTrunk(t);
+  remote.issues[1]!.blockedBy = [1];
+  for (let round = 0; round < 3; round++) await h.cycle();
+  for (const summary of [{ kind: 'absent' }, { kind: 'unreadable' }] as const) {
+    remote.issues[1]!.dependencySummary = summary;
+    // The graph read itself does not conclude: the Work stays held, never released by the summary.
+    remote.dependencyProblems = { 2: [{ code: 'GITHUB_RATE_LIMITED', nextStep: 'synthetic' }] };
+    const before = graphReads(2);
+    for (let round = 0; round < 3; round++) await h.cycle();
+    assert.ok(graphReads(2) >= before + 3, `${summary.kind}: read on each cycle`);
+    const work = (await h.byNumber())[2]!;
+    assert.equal(work.dependencies.latest!.conclusion, 'inconclusive', summary.kind);
+    assert.ok(work.impediments.length > 0, `${summary.kind}: still held`);
+    assert.equal(work.readiness?.flag.observed, 'draft', summary.kind);
+  }
+});
+
+test("the reads a changed summary asks for are shown in status, under GitHub's consumption", async t => {
+  const { h, remote } = await publishedOnTrunk(t, countedConsumption);
+  const rereads = async () => ((await h.control().inspect({ kind: 'status' })) as ControlStatus).github?.byOrigin['dependency-rereads']?.requests;
+  const before = await rereads();
+  await h.cycle();
+  assert.equal(await rereads(), before, 'nothing changed, nothing read');
+  remote.issues[1]!.blockedBy = [1];
+  await h.cycle();
+  assert.equal(await rereads(), before! + 1, "the read of #2's Dependencies");
 });

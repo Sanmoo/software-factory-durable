@@ -1,6 +1,6 @@
 // Pure Dependency rules over the neutral observation of any tracker, so one rule judges every origin. No I/O, clock, storage or tracker
 // types: callers pass data and time.
-import type { DependencyObservation, DependencyProblemCause, ImpedimentOwner, ObservedDependency } from '../../contracts/index.js';
+import type { DependencyObservation, DependencyProblemCause, DependencySummary, ImpedimentOwner, ObservedDependency } from '../../contracts/index.js';
 
 /** Minimal per-cycle memory (spec §12.4): identity/order, result and confirmed merge; no request content. */
 export type OwnCycle = { work_id: string; cycle: number; result: 'open' | 'cancelled' | 'closed-unmerged' | 'delivered'; mergeConfirmed: boolean };
@@ -287,6 +287,13 @@ export function evaluateDependencies(input: { observation: DependencyObservation
     reasons,
   };
 }
+
+/**
+ * Whether the Dependencies of a published Work must be read again: the listing's summary differs from the one its last evaluation saw, or
+ * one of them says nothing. A summary only asks for the full read; it never releases or stacks anything on its own.
+ */
+export const dependenciesMayHaveChanged = (listed: DependencySummary, seen: DependencySummary | undefined) =>
+  listed.kind !== 'read' || seen?.kind !== 'read' || listed.value !== seen.value;
 
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);

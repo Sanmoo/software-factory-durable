@@ -41,3 +41,10 @@ export type DependencyObservation = {
   /** How the tracker names the observed Ticket now, when this read saw it (a Jira key may change): presentation only. */
   root?: { label: string; url: string };
 };
+
+/**
+ * What a tracker's candidate listing says of a Ticket's Dependencies, only to tell whether they may have changed since an evaluation:
+ * `read` carries an opaque value (equal values: unchanged); `absent` and `unreadable` say nothing. Never a Dependency fact: nothing is
+ * released or stacked on it.
+ */
+export type DependencySummary = { kind: 'read'; value: string } | { kind: 'absent' } | { kind: 'unreadable' };

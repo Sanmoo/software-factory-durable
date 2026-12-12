@@ -45,6 +45,7 @@ import {
   stackBaseFor,
   pendingJiraWorks,
   pendingWorks,
+  publishedWorks,
   recordTicketPresentation,
   readForgotten,
   readForgottenWork,
@@ -581,6 +582,7 @@ export async function openControl(input: {
           indexed: ticket => polledWork(state, ticket),
           admit: evidence => admitTicket(state, evidence, configuredRepository(evidence.repository.repository) ?? {}),
           pending: repositoryId => pendingWorks(state, repositoryId),
+          published: repositoryId => publishedWorks(state, repositoryId),
           openWorks: async repository =>
             (await readWorks(state)).some(work => work.result === 'open' && work.repository.repository.toLowerCase() === repository.toLowerCase()),
           pendingJira: source => pendingJiraWorks(state, source),
@@ -602,7 +604,7 @@ export async function openControl(input: {
           refusals: round => recordRefusals(state, round),
           ownCycles: tickets => ownCycles(state, tickets),
           stackBase,
-          record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation),
+          record: (work_id, evaluation) => recordDependencies(state, work_id, evaluation, { published: true }),
           recordEnvironment: (work_id, observation) => recordEnvironment(state, work_id, observation),
           triage: createTriageDiscovery({ session: state, access: options.access }),
           // Ticket 15: required-checks tracking after the dispatch tick (off its critical path), whatever the dispatch barrier or pause.
