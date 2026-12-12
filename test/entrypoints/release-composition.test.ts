@@ -393,3 +393,21 @@ test('an installation that lists the Daytona adapter is composed with it, alone 
     );
   }
 });
+
+test('an installation that lists the Lizard adapter refuses the start: the adapter runs no Work yet', async () => {
+  const lizard = {
+    adapter: 'lizard',
+    concurrency: 1,
+    configuration: {
+      adapter: 'lizard',
+      schemaVersion: 1,
+      installation: 'acme',
+      apiKeyFile: 'credentials/lizard-api-key',
+      projectId: 'proj_acme',
+    },
+  };
+  for (const sandboxes of [[lizard], [lambda, lizard]]) {
+    const refused = await composeProductionExecution({ root: '/installation', effective: { ...effective, sandboxes }, github });
+    assert.deepEqual(refused, { status: 'refused', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE', roles: [] }, JSON.stringify(sandboxes));
+  }
+});

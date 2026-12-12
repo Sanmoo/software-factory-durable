@@ -5,7 +5,7 @@ import { readConfiguration } from './configuration.js';
 import { factoryDefinitionBranch, type FactoryDefinitionReport } from './factory-definition.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
-import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory } from '../sandbox/index.js';
+import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory, LizardServiceFactory } from '../sandbox/index.js';
 
 // A subscription token from `claude setup-token` lasts one year; the doctor warns a month before.
 const subscriptionWarningDays = 335;
@@ -95,13 +95,15 @@ const unverifiedBaseBranchDiagnostic = (repository: { repository: string; base: 
 });
 /** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
  * `hostTool`: composition input for the host tool diagnosis of the SSH channel (`ssh`, `websocat`; the real PATH by default).
- * `daytonaService`: composition input for a Daytona entry's organization diagnosis (the Daytona SDK by default). */
+ * `daytonaService`: composition input for a Daytona entry's organization diagnosis (the Daytona SDK by default).
+ * `lizardService`: composition input for a Lizard entry's account diagnosis (the Lizard SDK by default). */
 export async function doctor(
   root: string,
   options: {
     lambdaService?: LambdaServiceFactory;
     hostTool?: HostToolProbe;
     daytonaService?: DaytonaServiceFactory;
+    lizardService?: LizardServiceFactory;
     triageHost?: InvestigationHostProbe;
   } = {},
 ) {
