@@ -233,6 +233,17 @@ test('moveStack: a pull request of the pile queued for merge stops the move at t
   }
 });
 
+test('moveStack: only a 422 of the unstack says the stack is locked; any other refusal is a known failure that changed nothing', async t => {
+  for (const status of [400, 403, 404, 409]) {
+    const world = await twoPiles(t);
+    await world.update(state => {
+      state.faults = { '/stacks/2/unstack': { status, body: '{"message":"refused"}' } };
+    });
+    const moved = await adapter(world.root, world.executable).moveStack!(worldScope, move);
+    assert.ok(moved.kind === 'known-failure' && moved.step === 'unstack' && moved.code !== 'STACK_LOCKED' && !moved.left, `${status}: not locked`);
+  }
+});
+
 test('moveStack: a failure after the unstack names its step, and nothing else is sent', async t => {
   const world = await twoPiles(t);
   await world.update(state => {

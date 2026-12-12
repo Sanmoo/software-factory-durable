@@ -22,6 +22,7 @@ import {
   httpResponse,
   InvalidGitHubObservation,
   knownWriteFailure,
+  answeredStatus,
   mutationOutcome,
   nextPage,
   permissionSchema,
@@ -294,7 +295,17 @@ export type GitHubTriageWrite =
   { kind: 'comment'; body: string } | { kind: 'add-label'; label: string } | { kind: 'remove-label'; label: string } | { kind: 'close'; reason: 'not_planned' };
 export type GitHubWrite =
   | { ok: true; observedAt: string; repositoryId: number; value: unknown; revocation: TokenRevocation }
-  | { ok: false; outcome: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: TokenRevocation };
+  | {
+      ok: false;
+      outcome: 'known-failure' | 'unknown';
+      observedAt: string;
+      code: string;
+      waitSeconds?: number;
+      nextStep: string;
+      revocation: TokenRevocation;
+      /** GitHub's status when it answered the write with a failure. */
+      status?: number;
+    };
 export type TransientPurpose = 'builder-start' | 'builder-publish' | 'repository-fetch';
 export type TransientGrant = { token: string; expiresAt: string; repositoryId: number; permissions: Readonly<Record<string, 'read' | 'write'>> };
 /** Coded failure of a transient issuance; message is the code only (never a token or key). */
@@ -899,6 +910,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         code: typed.code === 'GITHUB_DIAGNOSTIC_FAILED' ? 'GITHUB_WRITE_FAILED' : typed.code,
         nextStep: known ? typed.nextStep : steps.unknown,
         revocation,
+        ...answeredStatus(error),
       });
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true });

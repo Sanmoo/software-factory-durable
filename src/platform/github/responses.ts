@@ -203,6 +203,10 @@ export function grantOf(body: unknown, required: Readonly<Record<string, string>
   return { token: grant.token, expiresAt: grant.expires_at, expiry, repositoryId: grant.repositories[0]!.id };
 }
 
+/** GitHub's status of a failed answer, when it answered. */
+export const answeredStatus = (error: unknown): { status?: number } =>
+  error instanceof AccessFailure && error.status !== undefined ? { status: error.status } : {};
+
 /** Whether a write that failed after being sent changed nothing: GitHub rate-limited it or answered 4xx. Anything else (transport loss, 5xx,
  * an unparseable success) may have applied it. */
 export function knownWriteFailure(error: unknown): boolean {
