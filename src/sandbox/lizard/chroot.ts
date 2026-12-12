@@ -1,4 +1,5 @@
 import { lambdaGuestPin } from '../lambda/guest-image.js';
+import { describeFailure, oneLine } from './failure.js';
 import type { LizardCommandResult, LizardServiceResult } from './service.js';
 
 /**
@@ -70,7 +71,7 @@ export type RootfsBoot = { ok: true } | { ok: false; code: string; detail: strin
 export async function bootRootfs(run: NativeExec, { payload, rootfs = lizardRootfs }: { payload: BootPayload; rootfs?: string }): Promise<RootfsBoot> {
   for (const step of [...rootfsPreparation(rootfs), agentBoot(payload, rootfs)]) {
     const result = await run(step.argv);
-    if (!result.ok) return { ok: false, code: 'SANDBOX_ROOTFS_PREPARATION_FAILED', detail: `${step.name}: ${describe(result.failure)}` };
+    if (!result.ok) return { ok: false, code: 'SANDBOX_ROOTFS_PREPARATION_FAILED', detail: `${step.name}: ${describeFailure(result.failure)}` };
     if (result.value.exitCode !== 0)
       return {
         ok: false,
@@ -81,8 +82,6 @@ export async function bootRootfs(run: NativeExec, { payload, rootfs = lizardRoot
   return { ok: true };
 }
 
-const describe = (failure: { kind: string; code?: string; detail?: string }) => [failure.kind, failure.code, failure.detail].filter(Boolean).join(' ');
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 300);
 /** A shell word that carries `text` unchanged, whatever quotes it holds. */
 function shellQuote(text: string): string {
   return `'${text.replaceAll("'", `'\\''`)}'`;
