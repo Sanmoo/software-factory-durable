@@ -2562,22 +2562,34 @@ test('with a stable summary in the listing, no cycle reads the Dependencies of a
   );
 });
 
-test('a summary absent from the listing or unreadable has the Dependencies read again on every cycle, and never releases on its own', async t => {
+test('an unreadable summary has the Dependencies read again on every cycle, an absent one only when it appears or goes, and neither releases on its own', async t => {
   const { h, remote, graphReads } = await publishedOnTrunk(t);
   remote.issues[1]!.blockedBy = [1];
   for (let round = 0; round < 3; round++) await h.cycle();
-  for (const summary of [{ kind: 'absent' }, { kind: 'unreadable' }] as const) {
-    remote.issues[1]!.dependencySummary = summary;
-    // The graph read itself does not conclude: the Work stays held, never released by the summary.
-    remote.dependencyProblems = { 2: [{ code: 'GITHUB_RATE_LIMITED', nextStep: 'synthetic' }] };
-    const before = graphReads(2);
-    for (let round = 0; round < 3; round++) await h.cycle();
-    assert.ok(graphReads(2) >= before + 3, `${summary.kind}: read on each cycle`);
+  // The graph read itself does not conclude: the Work stays held, never released by the summary.
+  remote.dependencyProblems = { 2: [{ code: 'GITHUB_RATE_LIMITED', nextStep: 'synthetic' }] };
+  const held = async (label: string) => {
     const work = (await h.byNumber())[2]!;
-    assert.equal(work.dependencies.latest!.conclusion, 'inconclusive', summary.kind);
-    assert.ok(work.impediments.length > 0, `${summary.kind}: still held`);
-    assert.equal(work.readiness?.flag.observed, 'draft', summary.kind);
-  }
+    assert.equal(work.dependencies.latest!.conclusion, 'inconclusive', label);
+    assert.ok(work.impediments.length > 0, `${label}: still held`);
+    assert.equal(work.readiness?.flag.observed, 'draft', label);
+  };
+  remote.issues[1]!.dependencySummary = { kind: 'unreadable' };
+  let before = graphReads(2);
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.ok(graphReads(2) >= before + 3, 'unreadable: read on each cycle');
+  await held('unreadable');
+  remote.issues[1]!.dependencySummary = { kind: 'absent' };
+  before = graphReads(2);
+  await h.cycle();
+  assert.equal(graphReads(2), before + 1, 'absent after unreadable: read once');
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.equal(graphReads(2), before + 1, 'absent again: equal, not read');
+  await held('absent');
+  delete remote.issues[1]!.dependencySummary;
+  await h.cycle();
+  assert.equal(graphReads(2), before + 2, 'present after absent: read again');
+  await held('present');
 });
 
 test("the reads a changed summary asks for are shown in status, under GitHub's consumption", async t => {
