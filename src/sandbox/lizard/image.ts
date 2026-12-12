@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ustarArchive } from '../daytona/tar.js';
@@ -373,7 +373,7 @@ async function builtOrWaited(input: ImageInput): Promise<{ snapshot: LizardSnaps
     return isRefusal(snapshot) ? snapshot : { snapshot, built: null, builtHere: false };
   }
   const built = await buildSnapshot(input).finally(() => releaseBuild(input, claimed.own));
-  return isRefusal(built) ? built : { ...built, builtHere: true };
+  return isRefusal(built) ? built : { ...built, builtHere: built.built !== null };
 }
 
 /** `own`: this Prepare builds the key; `other`: the instant of a build of it another Prepare here started and is still inside. */
@@ -382,13 +382,27 @@ async function claimBuild(input: ImageInput): Promise<{ own: number } | { other:
   const known = await readBuildRecord(path);
   if (known !== null && input.wait.now() - known < input.wait.buildTimeoutSeconds * 1000) return { other: known };
   // A build whose Prepare ended without removing its record (a dead host) is not waited for: the key is built again.
+  if (known !== null) await rm(path, { force: true }).catch(() => {});
+  return createBuildRecord(input, path);
+}
+
+/**
+ * The record created EXCLUSIVELY: two Prepares of the same key that read it absent in the same instant both come here, and only one creates
+ * it (`wx`). The other finds `EEXIST` and waits for that build, so one key is never built twice by a race.
+ */
+async function createBuildRecord(input: ImageInput, path: string): Promise<{ own: number } | { other: number } | PrepareResult> {
   const own = input.wait.now();
   try {
-    await writeRecord(path, { version: 1, requestedAt: own });
-  } catch {
-    return incomplete(`The build of ${input.name} could not be recorded on this host; Prepare again.`);
+    await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
+    await writeFile(path, JSON.stringify({ version: 1, requestedAt: own }), { mode: 0o600, flag: 'wx' });
+    return { own };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return incomplete(`The build of ${input.name} could not be recorded on this host; Prepare again.`);
+    const known = await readBuildRecord(path);
+    // Without the record to wait for (another Prepare removed its stale one meanwhile) this Prepare never builds beside it: it asks for a
+    // next Prepare, which claims the key alone.
+    return known === null ? incomplete(`The build of ${input.name} is claimed by another Prepare of this host; Prepare again.`) : { other: known };
   }
-  return { own };
 }
 
 /** The build record is this Prepare's to remove, unless another Prepare of the key wrote its own meanwhile. */
@@ -446,7 +460,7 @@ async function awaited(
  * script polled through the state it leaves, the snapshot taken and awaited, and the Sandbox killed whatever happened. Lizard deletes it on
  * its own at its deadline as well.
  */
-async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnapshot; built: BuiltImage } | PrepareResult> {
+async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnapshot; built: BuiltImage | null } | PrepareResult> {
   // What was verified of an earlier snapshot of this key says nothing about the one built now.
   await rm(await verificationPath(input.root, input.key, 'lizard'), { force: true });
   const created = await input.service.createSandbox({
@@ -470,7 +484,8 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
     const built = await awaitBuild(input, id);
     if (isRefusal(built)) return built;
     const snapshot = await snapshotTaken(input, id);
-    return isRefusal(snapshot) ? snapshot : { snapshot, built: built.image };
+    // A snapshot another Prepare of the key saved first is not this build's export: the identity says so instead of naming this image.
+    return isRefusal(snapshot) ? snapshot : { snapshot: snapshot.snapshot, built: snapshot.own ? built.image : null };
   } finally {
     await input.service.deleteSandbox(id).catch(() => {});
   }
@@ -480,13 +495,17 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
  * The snapshot of the build, taken and awaited; a name another Prepare of the key saved first (a conflict) is waited for, never taken
  * twice, so a tight race between two Prepares still leaves one build.
  */
-async function snapshotTaken(input: ImageInput, id: string): Promise<LizardSnapshot | PrepareResult> {
+async function snapshotTaken(input: ImageInput, id: string): Promise<{ snapshot: LizardSnapshot; own: boolean } | PrepareResult> {
   const taken = await input.service.takeSnapshot({ sandboxId: id, name: input.name });
-  if (taken.ok) return awaited(input, taken.value);
+  if (taken.ok) {
+    const snapshot = await awaited(input, taken.value);
+    return isRefusal(snapshot) ? snapshot : { snapshot, own: true };
+  }
   if (taken.failure.kind !== 'conflict') return failed(`The snapshot of ${input.name} was not taken: ${describeFailure(taken.failure)}`);
   const existing = await input.service.snapshot(input.name);
   if (!existing.ok) return unreachable('reading the snapshot another Prepare saved first', existing.failure);
-  return awaited(input, existing.value);
+  const snapshot = await awaited(input, existing.value);
+  return isRefusal(snapshot) ? snapshot : { snapshot, own: false };
 }
 
 /** A snapshot of the key that is ready: verified (once per key), then recorded for this Work. */
@@ -533,7 +552,7 @@ async function readySnapshot(input: ImageInput, snapshot: LizardSnapshot, built:
  */
 async function verified(input: ImageInput, snapshot: LizardSnapshot, built: BuiltImage | null): Promise<Verification | PrepareResult> {
   const known = await readVerification(input.root, input.key, 'lizard');
-  if (known) return known;
+  if (known) return recordedOrMerged(input, known, built);
   const report = await verifyContract(input, snapshot);
   if (isRefusal(report)) return report;
   const verification: Verification = { version: 1, key: input.key, ...report, imageDigest: built?.imageId ?? null, bases: built?.bases ?? [] };
@@ -543,6 +562,17 @@ async function verified(input: ImageInput, snapshot: LizardSnapshot, built: Buil
     return incomplete('the snapshot was verified but its record could not be written');
   }
   return verification;
+}
+
+/**
+ * The verification another Prepare recorded for the key. Prepares of one key can verify it at the same time: the record keeps the id of the
+ * build that produced the snapshot, whichever of them wrote it first.
+ */
+async function recordedOrMerged(input: ImageInput, known: Verification, built: BuiltImage | null): Promise<Verification> {
+  if (built === null || known.imageDigest !== null) return known;
+  const merged: Verification = { ...known, imageDigest: built.imageId, bases: built.bases.length ? built.bases : known.bases };
+  await writeRecord(await verificationPath(input.root, input.key, 'lizard'), merged).catch(() => {});
+  return merged;
 }
 
 /**
