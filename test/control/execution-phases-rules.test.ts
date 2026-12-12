@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, phaseCode, type ExecutionPhase } from '../../src/control/rules/execution-phases.js';
+import { advance, durableChangeOf, phaseCode, type ExecutionPhase } from '../../src/control/rules/execution-phases.js';
 
 // The phase machine of one Execution through its interface: from the current phase and an event, the named transition, the next phase
 // and the next action. Every expected step is written out by hand, never computed the way the module does.
@@ -148,6 +148,23 @@ test('an event the current phase does not accept is refused', () => {
   assert.throws(() => advance('review', { kind: 'publishing' }), refused);
   assert.throws(() => advance('completed', { kind: 'published' }), refused);
   assert.throws(() => advance('publish', { kind: 'ended' }), refused);
+});
+
+test('the preparation and the boot declare, for the record, the durable pair they write', () => {
+  assert.deepEqual(durableChangeOf('prepare', { kind: 'prepared' }), {
+    from: { state: 'reserved', phase: 'reserved' },
+    to: { state: 'reserved', phase: 'prepared' },
+  });
+  assert.deepEqual(durableChangeOf('start', { kind: 'booted' }), {
+    from: { state: 'reserved', phase: 'prepared' },
+    to: { state: 'reserved', phase: 'booted' },
+  });
+});
+
+test('an event the phase does not accept writes no durable pair', () => {
+  assert.throws(() => durableChangeOf('start', { kind: 'prepared' }), refused);
+  assert.throws(() => durableChangeOf('prepare', { kind: 'booted' }), refused);
+  assert.throws(() => durableChangeOf('revalidate', { kind: 'booted' }), refused);
 });
 
 test('a record that changed under the Execution ends it in the phase it was in, with nothing recorded but the observation', () => {
