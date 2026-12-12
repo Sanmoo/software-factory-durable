@@ -546,7 +546,7 @@ exit "\${response%%"
   if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
   else if (!found) { status = 404; body = { message: 'Not Found' }; }
   else if (Object.keys(request).some(key => key !== 'body' && key !== 'title' && key !== 'base')) process.exit(20);
-  // As observed on GitHub (#870): the base of a pull request on a stack does not change until it leaves the stack.
+  // As observed on GitHub: the base of a pull request on a stack does not change until it leaves the stack.
   else if (request.base !== undefined && ((world.stacks ?? {})[repo.name] ?? []).some(item => item.pull_requests.some(pull => pull.number === found.number))) {
     status = 422; body = { message: 'Cannot change the base branch because the pull request is part of a stack.' };
   }
