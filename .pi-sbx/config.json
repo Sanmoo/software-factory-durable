@@ -4,6 +4,7 @@
   "profiles": {
     "lean": { "adapter": "docker", "environment": "lean", "carry": ["node_modules"], "postCopy": "npm install" },
     "daytona": { "adapter": "daytona", "environment": "dockerd" },
-    "lizard": { "adapter": "lizard", "environment": "dockerd" }
+    "lizard": { "adapter": "lizard", "environment": "dockerd" },
+    "lambda-microvm": { "adapter": "lambda-microvm", "environment": "lean" }
   }
 }
