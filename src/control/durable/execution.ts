@@ -1249,9 +1249,9 @@ export async function releaseBeforeStart(session: Session, work_id: string, exec
 }
 
 /**
- * Activation refused BEFORE any credential/worker request because its resumption context is insufficient (spec §5.5/§6.1: the Work cannot
- * be resumed with what the Factory can assemble): after the own boot ceased, the Slot and the budget reservation are released (proven
- * non-start) and the Work keeps its queue position, blocked by an explicit impediment. Never an empty continue/recovery.
+ * Activation refused BEFORE any credential/worker request because its resumption context is insufficient: the Work cannot be resumed with
+ * what the Factory can assemble. After the own boot ceased, the Slot and the budget reservation are released (proven non-start) and the Work
+ * keeps its queue position, blocked by an explicit impediment. Never an empty continue/recovery.
  */
 export async function blockBeforeStart(
   session: Session,

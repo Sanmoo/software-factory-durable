@@ -390,6 +390,18 @@ test('the publication request carries every finding and every observation the re
   for (const index of [1, 8]) assert.ok(publisher.prompt.includes(`"S${index}"`), `finding S${index}`);
   assert.match(publisher.prompt, /Reviewer notes \(for the "Observações dos Revisores" section of the pr skill; 16 notes, 8 listed, 8 omitted\)/);
   assert.ok(publisher.prompt.includes('Observation 8:'), 'the last observation of the list is there too');
+  // The request is launched whole and the Work ends published, with no Question and no Impediment: the refusal above the removed budget is
+  // gone. Its parts (the eight findings, the eight observations, the facts and the steps) keep it below 15.000 bytes even with every list
+  // full, which is why this prompt's own scenario is the one of the lists and a larger one is proven at rule level.
+  assert.ok(new TextEncoder().encode(publisher.prompt).length < 15000);
+  const work = await h.work();
+  assert.equal(publicationOf(work).state, 'published');
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    [],
+    'no impediment',
+  );
+  assert.deepEqual(work.questions ?? [], [], 'no Question');
 });
 
 test('Visual evidence: the PNG the Builder left is published to the hidden evidence ref by the exact command, the body embeds it by its commit and the Work is ready for human review', async t => {
