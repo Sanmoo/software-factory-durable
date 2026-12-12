@@ -7,8 +7,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ControlStatus, ListView, WorkView } from '../../src/control/types.js';
-import { confirmStart } from '../../src/control/durable/execution.js';
 import { openStore } from '../../src/control/durable/store.js';
+import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -164,14 +164,21 @@ test('a crash with a tool call in flight: the barrier is closed at boot; the sur
   assert.deepEqual(await h.halt(), { kind: 'clean' });
   const store = await openStore(join(dir, 'control.sqlite'));
   try {
-    assert.equal(
-      await confirmStart(store.session, work.work_id, crashedExecution.executionId, {
-        workId: work.work_id,
-        id: crashedExecution.start!.receiptId,
-        executionId: crashedExecution.executionId,
-        invocationId: crashedExecution.invocationId,
+    assert.deepEqual(
+      await recordPhaseEvent(store.session, work.work_id, crashedExecution.executionId, {
+        phase: 'activate',
+        event: { kind: 'activated' },
+        start: {
+          receipt: {
+            workId: work.work_id,
+            id: crashedExecution.start!.receiptId,
+            executionId: crashedExecution.executionId,
+            invocationId: crashedExecution.invocationId,
+          },
+          origin: null,
+        },
       }),
-      'stale',
+      { kind: 'stale' },
     );
   } finally {
     await store.close();

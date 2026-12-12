@@ -7,16 +7,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, works } from '../../src/control/durable/work-record.js';
-import {
-  admitExecution,
-  advance,
-  confirmActivation,
-  confirmStart,
-  heldSlots,
-  holdExecution,
-  reconcileDurations,
-  recordTimeout,
-} from '../../src/control/durable/execution.js';
+import { admitExecution, advance, heldSlots, holdExecution, reconcileDurations, recordTimeout } from '../../src/control/durable/execution.js';
 import { applyPhaseTransition, recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
@@ -148,27 +139,24 @@ test('AC1: start receipt is consumed exactly once, only after the activation int
   });
   assert.ok(reserved.kind === 'reserved');
   const id = reserved.execution.executionId;
-  const receipt = {
-    workId: a,
-    id: '99999999-2222-4333-8444-555555555555',
-    executionId: reserved.execution.executionId,
-    invocationId: reserved.execution.invocationId,
-  };
-  assert.equal(await confirmStart(session, a, id, receipt), 'stale', 'no start before the activation intent');
+  assert.deepEqual(await startThrough(session, a, reserved.execution), { kind: 'stale' }, 'no start before the activation intent');
   assert.equal((await recordPhaseEvent(session, a, id, { phase: 'prepare', event: { kind: 'prepared' } })).kind, 'recorded');
   assert.equal((await recordPhaseEvent(session, a, id, { phase: 'start', event: { kind: 'booted' } })).kind, 'recorded');
-  assert.deepEqual(await confirmActivation(session, a, id, 'other-attempt', grant, 'sha'), { kind: 'refused', reasons: ['DEPENDENCIES_NOT_CURRENT'] });
+  assert.deepEqual(await confirmedActivation(session, a, id, { attemptId: 'other-attempt', promptSha256: 'sha' }), {
+    kind: 'refused',
+    reasons: ['DEPENDENCIES_NOT_CURRENT'],
+  });
   await recordDependencies(session, a, evaluation('activation-1'));
-  assert.equal((await confirmActivation(session, a, id, 'activation-1', grant, 'sha')).kind, 'advanced');
-  assert.equal(
-    await confirmStart(session, a, id, { ...receipt, invocationId: 'builder-other' }),
-    'conflict',
+  assert.equal((await confirmedActivation(session, a, id, { attemptId: 'activation-1', promptSha256: 'sha' })).kind, 'recorded');
+  assert.deepEqual(
+    await startThrough(session, a, reserved.execution, { invocationId: 'builder-other' }),
+    { kind: 'held', receipt: 'conflict' },
     'review 8: a receipt of another invocation is never consumed',
   );
-  assert.equal(await confirmStart(session, a, id, { ...receipt, executionId: 'other-execution' }), 'conflict');
-  assert.equal(await confirmStart(session, a, id, receipt), 'confirmed');
-  assert.equal(await confirmStart(session, a, id, receipt), 'already-confirmed');
-  assert.equal(await confirmStart(session, a, id, { ...receipt, id: '88888888-2222-4333-8444-555555555555' }), 'conflict');
+  assert.deepEqual(await startThrough(session, a, reserved.execution, { executionId: 'other-execution' }), { kind: 'held', receipt: 'conflict' });
+  assert.equal((await startThrough(session, a, reserved.execution)).kind, 'recorded');
+  assert.deepEqual(await startThrough(session, a, reserved.execution), { kind: 'held', receipt: 'already-confirmed' });
+  assert.deepEqual(await startThrough(session, a, reserved.execution, { id: '88888888-2222-4333-8444-555555555555' }), { kind: 'held', receipt: 'conflict' });
   const work = await readWork(session, a);
   assert.equal(work!.history.filter(item => item.event === 'execution-started').length, 1);
   assert.equal((await advance(session, a, id, { state: 'reserved', phases: ['activation-requested'] }, () => {})).kind, 'stale');
@@ -192,11 +180,8 @@ test('review 1: Admitir Execução refuses a recovery basis whose Question belon
     await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
     await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } });
     await recordDependencies(session, work_id, evaluation(`a${n}`));
-    assert.equal((await confirmActivation(session, work_id, execution.executionId, `a${n}`, grant, 'sha')).kind, 'advanced');
-    assert.equal(
-      await confirmStart(session, work_id, execution.executionId, { workId: work_id, id: '99999999-2222-4333-8444-55555555555' + n, ...execution }),
-      'confirmed',
-    );
+    assert.equal((await confirmedActivation(session, work_id, execution.executionId, { attemptId: `a${n}`, promptSha256: 'sha' })).kind, 'recorded');
+    assert.equal((await startThrough(session, work_id, execution, { id: '99999999-2222-4333-8444-55555555555' + n })).kind, 'recorded');
     return execution;
   };
   const a = await admit(1),
@@ -258,16 +243,16 @@ test('AC5/AC6: a durable timeout is the last activity of its origin, and crash r
   await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
   await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } });
   await recordDependencies(session, work_id, evaluation('a1'));
-  assert.equal((await confirmActivation(session, work_id, execution.executionId, 'a1', grant, 'sha')).kind, 'advanced');
+  assert.equal((await confirmedActivation(session, work_id, execution.executionId, { attemptId: 'a1', promptSha256: 'sha' })).kind, 'recorded');
   assert.equal(
-    await confirmStart(
-      session,
-      work_id,
-      execution.executionId,
-      { workId: work_id, id: '99999999-2222-4333-8444-555555555555', executionId: execution.executionId, invocationId: execution.invocationId },
-      'origin-1',
-    ),
-    'confirmed',
+    (
+      await recordPhaseEvent(session, work_id, execution.executionId, {
+        phase: 'activate',
+        event: { kind: 'activated' },
+        start: { receipt: startOf(work_id, execution), origin: 'origin-1' },
+      })
+    ).kind,
+    'recorded',
   );
   assert.equal(await recordTimeout(session, work_id, execution.executionId, 120000), 'recorded');
   let work = await readWork(session, work_id);
@@ -310,6 +295,64 @@ async function reserve(session: Awaited<ReturnType<typeof store>>['session'], wo
   assert.ok(reserved.kind === 'reserved');
   return reserved.execution;
 }
+
+/** A reserved Execution of `work_id` booted as the conductor boots it, under the dependency evaluation of `attemptId`. */
+async function booted(session: Awaited<ReturnType<typeof store>>['session'], work_id: string, attemptId = 'a1', limits: { timeoutSeconds?: number } = {}) {
+  await recordDependencies(session, work_id, evaluation(attemptId));
+  const reserved = await admitExecution(session, {
+    work_id,
+    attemptId,
+    adapters: [{ adapter: 'test', capacity: 1 }],
+    authorizationObservedAt: 'now',
+    request,
+    limits,
+  });
+  assert.ok(reserved.kind === 'reserved');
+  const execution = reserved.execution;
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'start', event: { kind: 'booted' } });
+  return execution;
+}
+
+/** The confirmation of the activation of a booted Execution, through the writer. */
+const confirmedActivation = (
+  session: Awaited<ReturnType<typeof store>>['session'],
+  work_id: string,
+  executionId: string,
+  facts: { attemptId?: string; resume?: boolean; purpose?: 'builder-start' | 'builder-publish'; promptSha256?: string } = {},
+) =>
+  recordPhaseEvent(session, work_id, executionId, {
+    phase: 'credential',
+    event: { kind: 'credential-confirmed', resume: facts.resume ?? false },
+    activation: {
+      attemptId: facts.attemptId ?? 'a1',
+      credential: { ...grant, purpose: facts.purpose ?? 'builder-start' },
+      promptSha256: facts.promptSha256 ?? 'sha-1',
+      session: null,
+      bootNotice: null,
+    },
+  });
+
+/** The start receipt the working Builder of `execution` reports, as the conductor delivers it to the writer. */
+const startOf = (work_id: string, execution: { executionId: string; invocationId: string }) => ({
+  workId: work_id,
+  id: '99999999-2222-4333-8444-555555555555',
+  executionId: execution.executionId,
+  invocationId: execution.invocationId,
+});
+
+/** The start of `execution` through the writer, with the receipt the Builder reported (unless `receipt` says another). */
+const startThrough = (
+  session: Awaited<ReturnType<typeof store>>['session'],
+  work_id: string,
+  execution: { executionId: string; invocationId: string },
+  receipt: Record<string, string> = {},
+) =>
+  recordPhaseEvent(session, work_id, execution.executionId, {
+    phase: 'activate',
+    event: { kind: 'activated' },
+    start: { receipt: { ...startOf(work_id, execution), ...receipt }, origin: 'controller-1' },
+  });
 
 test('the phase table records the pair of the preparation and of the boot, with the facts and the history of each event', async t => {
   const { session, admit } = await store(t);
@@ -386,4 +429,134 @@ test('the transition applies to the record inside a commit the caller already ho
     [],
     'the application writes the record alone, never the history',
   );
+});
+
+test('the writer confirms the activation: the pair, the token-free credential and the prompt of the attempt in one commit', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  assert.deepEqual(await confirmedActivation(session, work_id, execution.executionId), {
+    kind: 'recorded',
+    step: { transition: 'open-session', phase: 'activate', action: 'launch-new-session' },
+  });
+  const work = (await readWork(session, work_id))!;
+  const current = work.execution!;
+  assert.deepEqual([current.state, current.dispatch.phase], ['reserved', 'activation-requested']);
+  assert.deepEqual(current.credential, grant);
+  assert.equal(current.request.promptSha256, 'sha-1');
+  assert.deepEqual([current.admission.activationAttemptId, current.admission.activationEvaluationId], ['a1', 'ev-a1']);
+  assert.equal(JSON.stringify(current.credential).includes('token'), false, 'the token of the grant is never recorded');
+  assert.equal(work.history.filter(item => item.event === 'activation-requested').length, 1);
+});
+
+test('a resumed activation records the decision of the session with the same pair, and the new-boot notice when one is due', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  const decision = { mode: 'continue' as const, reason: 'SESSION_RECORDED', previousExecutionId: 'previous', previous: null, decidedAt: 'now' };
+  const written = await recordPhaseEvent(session, work_id, execution.executionId, {
+    phase: 'credential',
+    event: { kind: 'credential-confirmed', resume: true },
+    activation: {
+      attemptId: 'a1',
+      credential: grant,
+      promptSha256: 'sha-1',
+      session: decision,
+      bootNotice: { boot: 'boot-2', previousBoot: 'boot-1', startCommit: 'c'.repeat(40), confirmed: null, commits: 0, restored: [], lost: false },
+    },
+  });
+  assert.deepEqual(written, { kind: 'recorded', step: { transition: 'resume-preserved-session', phase: 'activate', action: 'launch-preserved-session' } });
+  const current = (await readWork(session, work_id))!.execution!;
+  assert.deepEqual([current.state, current.dispatch.phase], ['reserved', 'activation-requested']);
+  assert.deepEqual(current.request.session, decision);
+  assert.equal(current.bootNotice?.boot, 'boot-2');
+});
+
+test('the writer refuses the activation with the reasons of today, and a refused activation writes nothing', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  // A newer dependency evaluation than the one the activation was revalidated under, and a grant of another purpose.
+  await recordDependencies(session, work_id, evaluation('a2'));
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.deepEqual(await confirmedActivation(session, work_id, execution.executionId, { attemptId: 'a1', purpose: 'builder-publish' }), {
+    kind: 'refused',
+    reasons: ['DEPENDENCIES_NOT_CURRENT', 'CREDENTIAL_PURPOSE_MISMATCH'],
+  });
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a refused activation writes nothing, history included');
+});
+
+test('the writer starts the Execution: the receipt, the reservation and the clock of the start in the same commit, once', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1', { timeoutSeconds: 120 });
+  await confirmedActivation(session, work_id, execution.executionId);
+  // The reservation of a charged Execution, as the dispatcher admits it: consumed once, with the confirmed start.
+  await session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    Object.assign(work.execution!.charge!, { kind: 'recovery', counter: 'recoveries', state: 'reserved' });
+    work.budget!.recoveries.reserved = execution.executionId;
+  }, BACKGROUND_CONTEXT);
+  assert.deepEqual(await startThrough(session, work_id, execution), {
+    kind: 'recorded',
+    step: { transition: 'await-start', phase: 'started', action: 'confirm-start' },
+  });
+  const work = (await readWork(session, work_id))!;
+  const current = work.execution!;
+  assert.deepEqual([current.state, current.dispatch.phase], ['started', 'started']);
+  assert.equal(current.start?.receiptId, '99999999-2222-4333-8444-555555555555');
+  assert.deepEqual([current.charge?.state, work.budget?.recoveries.consumed, work.budget?.recoveries.reserved], ['consumed', 1, null]);
+  assert.deepEqual(
+    [current.timing?.origin, current.timing?.startedAt, current.timing?.lastActivity?.event],
+    ['controller-1', current.start?.confirmedAt, 'started'],
+  );
+  assert.equal(work.history.filter(item => item.event === 'execution-started').length, 1);
+});
+
+test('the writer consumes the receipt once: a repeated receipt is already confirmed and another one is a conflict', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  await confirmedActivation(session, work_id, execution.executionId);
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.deepEqual(await startThrough(session, work_id, execution), { kind: 'held', receipt: 'already-confirmed' });
+  assert.deepEqual(await startThrough(session, work_id, execution, { id: '88888888-2222-4333-8444-555555555555' }), { kind: 'held', receipt: 'conflict' });
+  assert.deepEqual(await startThrough(session, work_id, execution, { invocationId: 'builder-other' }), { kind: 'held', receipt: 'conflict' });
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a receipt the writer does not consume writes nothing');
+});
+
+test('the writer leaves a start whose record another process changed: nothing written', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  await confirmedActivation(session, work_id, execution.executionId);
+  // Another process holds the Execution meanwhile: the record is no longer in the pair the start expects.
+  await holdExecution(session, work_id, execution.executionId, 'HELD_ELSEWHERE', 'Held outside this writer.');
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.deepEqual(await startThrough(session, work_id, execution), { kind: 'stale' });
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a stale write changes nothing, history included');
+});
+
+test('the refusal of the preserved session writes under the guard of the activation pair and keeps that pair', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  const decision = { mode: 'replace' as const, reason: 'WORKER_SESSION_UNAVAILABLE', previousExecutionId: 'previous', previous: null, decidedAt: 'now' };
+  const refusal = () =>
+    recordPhaseEvent(session, work_id, execution.executionId, {
+      phase: 'activate',
+      event: { kind: 'session-refused' },
+      refusal: { session: decision, promptSha256: 'fallback-sha' },
+    });
+  // Before the activation is requested, the record is not in the pair the refusal guards.
+  assert.deepEqual(await refusal(), { kind: 'stale' });
+  await confirmedActivation(session, work_id, execution.executionId, { resume: true });
+  assert.deepEqual(await refusal(), { kind: 'recorded', step: { transition: 'fall-back-to-new-session', phase: 'activate', action: 'launch-new-session' } });
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['reserved', 'activation-requested'], 'the durable pair does not change');
+  assert.deepEqual(work.execution!.request.session, decision);
+  assert.equal(work.execution!.request.promptSha256, 'fallback-sha');
+  const last = work.history.at(-1)!;
+  assert.deepEqual([last.event, 'detail' in last ? last.detail : null], ['session-resumption-refused', 'WORKER_SESSION_UNAVAILABLE']);
 });

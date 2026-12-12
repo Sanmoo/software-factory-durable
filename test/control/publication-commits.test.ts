@@ -7,15 +7,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, works } from '../../src/control/durable/work-record.js';
-import {
-  admitExecution,
-  beginRenewal,
-  confirmActivation,
-  confirmStart,
-  recordEnd,
-  recordIssuance,
-  releaseAfterCessation,
-} from '../../src/control/durable/execution.js';
+import { admitExecution, beginRenewal, recordEnd, recordIssuance, releaseAfterCessation } from '../../src/control/durable/execution.js';
 import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import { acceptPublicationReevaluation, recordDiscovery } from '../../src/control/durable/publication.js';
 import { blockLostCommit } from '../../src/control/rules/reconciliation.js';
@@ -94,7 +86,11 @@ async function ready(t: { after(fn: () => Promise<void>): void }) {
     await recordPhaseEvent(session, work_id, id, { phase: 'start', event: { kind: 'booted' } });
     await recordIssuance(session, work_id, id, { requestedAt: 'x', outcome: 'requested' });
     await recordIssuance(session, work_id, id, { outcome: 'issued', metadata: grant(purpose) });
-    const activation = await confirmActivation(session, work_id, id, attempt, grant(purpose), 'p');
+    const activation = await recordPhaseEvent(session, work_id, id, {
+      phase: 'credential',
+      event: { kind: 'credential-confirmed', resume: false },
+      activation: { attemptId: attempt, credential: grant(purpose), promptSha256: 'p', session: null, bootNotice: null },
+    });
     return { reserved, activation, id };
   };
   return { session, work_id, branch, run };
@@ -124,12 +120,34 @@ async function request(session: Awaited<ReturnType<typeof ready>>['session'], wo
   }, BACKGROUND_CONTEXT);
 }
 
+/** The start of `executionId` through the writer, with the receipt its Builder reported: what the writer recorded. */
+const startOfExecution = (
+  session: Awaited<ReturnType<typeof ready>>['session'],
+  work_id: string,
+  executionId: string,
+  receipt: { id: string; invocationId: string },
+) =>
+  recordPhaseEvent(session, work_id, executionId, {
+    phase: 'activate',
+    event: { kind: 'activated' },
+    start: { receipt: { workId: work_id, executionId, ...receipt }, origin: null },
+  });
+
 test('AC1/AC5: only the requested publication is admitted, with exactly its commit/branch/base/marker/lease, and only with the publish grant', async t => {
   const { session, work_id, branch, run } = await ready(t);
   const first = await run('d1');
-  assert.ok('activation' in first && first.activation.kind === 'advanced', 'implementation activation with the start grant');
+  assert.ok('activation' in first && first.activation.kind === 'recorded', 'implementation activation with the start grant');
   const basis = (first as { id: string }).id;
-  assert.equal(await confirmStart(session, work_id, basis, { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` }), 'confirmed');
+  assert.equal(
+    (
+      await recordPhaseEvent(session, work_id, basis, {
+        phase: 'activate',
+        event: { kind: 'activated' },
+        start: { receipt: { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` }, origin: null },
+      })
+    ).kind,
+    'recorded',
+  );
   await recordEnd(session, work_id, basis, 'completed', null);
   await releaseAfterCessation(session, work_id, basis, 'confirmed');
   const publication = {
@@ -172,7 +190,7 @@ test('AC1/AC5: only the requested publication is admitted, with exactly its comm
 test('AC6: a started publication activation is an attempt: never requested again, discovery pending, and it renews only its publish grant', async t => {
   const { session, work_id, branch, run } = await ready(t);
   const first = (await run('d1')) as { id: string };
-  await confirmStart(session, work_id, first.id, { workId: work_id, id: 'r1', executionId: first.id, invocationId: `builder-${first.id}` });
+  await startOfExecution(session, work_id, first.id, { id: 'r1', invocationId: `builder-${first.id}` });
   await recordEnd(session, work_id, first.id, 'completed', null);
   await releaseAfterCessation(session, work_id, first.id, 'confirmed');
   await request(session, work_id, first.id, branch);
@@ -190,7 +208,7 @@ test('AC6: a started publication activation is an attempt: never requested again
     { resume, request: { ticket: '', repository: 'acme/project', base: 'main', branch, policies: {}, publication } },
     'builder-publish',
   )) as { id: string; activation: { kind: string } };
-  assert.equal(second.activation.kind, 'advanced');
+  assert.equal(second.activation.kind, 'recorded');
   // Review HIGH 2: the attempt is durable at the ACTIVATION commit, before any launch or receipt: a lost receipt never re-requests.
   const activated = await readWork(session, work_id);
   assert.equal(activated!.publication!.state, 'awaiting-discovery');
@@ -198,10 +216,7 @@ test('AC6: a started publication activation is an attempt: never requested again
     activated!.publication!.attempts!.map(item => [item.executionId, item.head]),
     [[second.id, head]],
   );
-  assert.equal(
-    await confirmStart(session, work_id, second.id, { workId: work_id, id: 'r2', executionId: second.id, invocationId: `builder-${second.id}` }),
-    'confirmed',
-  );
+  assert.equal((await startOfExecution(session, work_id, second.id, { id: 'r2', invocationId: `builder-${second.id}` })).kind, 'recorded');
   const started = await readWork(session, work_id);
   assert.equal(started!.publication!.state, 'awaiting-discovery');
   assert.ok(started!.history.some(item => item.event === 'publication-started'));
@@ -292,7 +307,16 @@ test('#124: a live-basis block whose read never saw the own branch is read again
   const { session, work_id, branch, run } = await ready(t);
   const first = await run('d1');
   const basis = (first as { id: string }).id;
-  assert.equal(await confirmStart(session, work_id, basis, { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` }), 'confirmed');
+  assert.equal(
+    (
+      await recordPhaseEvent(session, work_id, basis, {
+        phase: 'activate',
+        event: { kind: 'activated' },
+        start: { receipt: { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` }, origin: null },
+      })
+    ).kind,
+    'recorded',
+  );
   await recordEnd(session, work_id, basis, 'failure', 'PRESERVATION_GATE_REFUSED');
   await releaseAfterCessation(session, work_id, basis, 'confirmed');
   const reasons = ['VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP', 'GITHUB_RATE_LIMITED'];
@@ -355,7 +379,7 @@ test('#124: a live-basis block whose read never saw the own branch is read again
 test('a lost commit an upgraded record blocks the Work on, without a Question: the same commit still lost changes nothing; a push back lifts the block and is incorporated', async t => {
   const { session, work_id, branch, run } = await ready(t);
   const basis = ((await run('d1')) as { id: string }).id;
-  await confirmStart(session, work_id, basis, { workId: work_id, id: 'r1', executionId: basis, invocationId: `builder-${basis}` });
+  await startOfExecution(session, work_id, basis, { id: 'r1', invocationId: `builder-${basis}` });
   await recordEnd(session, work_id, basis, 'completed', null);
   await releaseAfterCessation(session, work_id, basis, 'confirmed');
   const factory = 'e'.repeat(40);

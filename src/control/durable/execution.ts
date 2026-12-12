@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDocFamily } from '@earendil-works/pi-durable';
-import { blockedRequestReference, harnessOf, type BuilderGrantMetadata, type RevocationResult } from '../../contracts/index.js';
+import { blockedRequestReference, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { installationPaused } from '../rules/admission.js';
 import { discoveryAhead, feedbackPublicationDue, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
@@ -39,7 +39,7 @@ import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
-import { markPublicationAttempt, markReconciliationExecution } from './publication.js';
+import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import type { Session } from './store.js';
@@ -55,7 +55,7 @@ import {
 import { applyContinuationRequest, applyHarnessQuotaWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
-import type { CheckoutFingerprint, Harness, InterruptionCause, StartProfile } from '../../contracts/index.js';
+import type { CheckoutFingerprint, InterruptionCause } from '../../contracts/index.js';
 import { settleCancellation } from '../rules/cycles.js';
 
 /** Ticket 25: after a Slot/reservation release, a cancelled Work's cancellation becomes `ceased` when nothing of it can still act. */
@@ -621,65 +621,6 @@ export async function advance(
   return advanced === 'stale' ? { kind: 'stale' as const } : advanced;
 }
 
-/**
- * Revalidation commit immediately before activation: still current, Slot held, no impediment and an evaluation of THIS activation attempt
- * that is satisfied. Records the token-free grant metadata with the activation intent.
- */
-export const confirmActivation = (
-  session: Session,
-  work_id: string,
-  executionId: string,
-  attemptId: string,
-  credential: BuilderGrantMetadata,
-  promptSha256: string,
-  /** Resumed Builder: the continue/replace decision and its reason, recorded with the activation intent (ticket 11). */
-  sessionDecision: ExecutionView['request']['session'] = null,
-  /** v2 ticket 08 (V2-11): the fixed new-boot notice the prompt starts with, when one is due. */
-  bootNotice: ExecutionView['bootNotice'] | null = null,
-) =>
-  advance(session, work_id, executionId, { state: 'reserved', phases: ['booted'] }, (execution, work, facts) => {
-    const reasons = facts.paused ? ['GLOBAL_PAUSE'] : [];
-    // Ticket 17: a Work delivered (merged) meanwhile is never activated: no new agent action after delivery.
-    if (work.result !== 'open') reasons.push('WORK_NOT_OPEN');
-    reasons.push(...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies?.latest ?? null, currentAttempt: attemptId }));
-    if (!(work.dependencies?.latest && startable(work.dependencies.latest)) && !reasons.length) reasons.push('DEPENDENCIES_NOT_SATISFIED');
-    if (!execution.slot.held) reasons.push('SLOT_NOT_HELD');
-    // Ticket 14: only a publication activation holds a publication grant, and it always does.
-    if (credential.purpose !== purposeOf(execution)) reasons.push('CREDENTIAL_PURPOSE_MISMATCH');
-    if (reasons.length) return reasons;
-    execution.admission.activationAttemptId = attemptId;
-    execution.admission.activationEvaluationId = work.dependencies!.latest!.evaluationId;
-    execution.credential = credential;
-    execution.request.promptSha256 = promptSha256;
-    execution.request.session = sessionDecision;
-    // v2 ticket 08: the boot this Builder session is activated in is the last one it saw.
-    if (execution.dispatch.boot) execution.sessionBoot = execution.dispatch.boot;
-    if (bootNotice) execution.bootNotice = bootNotice;
-    execution.dispatch.phase = 'activation-requested';
-    history(work, 'activation-requested', executionId);
-    // Ticket 14: the attempt is durable BEFORE any launch: a lost receipt or crash can never lead to a blind second publication.
-    markPublicationAttempt(work, execution, new Date().toISOString());
-    return [];
-  });
-
-/**
- * The Workers refused the preserved session a recovery asked to resume: the activation falls back to a new session with the recovery
- * instruction, recorded as a replacement under the refusal code with the prompt actually sent.
- */
-export const recordResumptionRefused = (
-  session: Session,
-  work_id: string,
-  executionId: string,
-  decision: NonNullable<ExecutionView['request']['session']>,
-  promptSha256: string,
-) =>
-  advance(session, work_id, executionId, { state: 'reserved', phases: ['activation-requested'] }, (execution, work) => {
-    execution.request.session = decision;
-    execution.request.promptSha256 = promptSha256;
-    history(work, 'session-resumption-refused', executionId, decision.reason);
-    return [];
-  });
-
 /** The fixed grant purpose of an activity (spec §8): publication activations publish; every other Builder activation only reads. */
 /** v2 ticket 06 (decision 1A): an Execution that publishes in its own boot holds the write grant from its start (the Builder Host refuses every push but the one leased push). */
 export const purposeOf = (execution: Pick<ExecutionView, 'request'>) =>
@@ -860,62 +801,6 @@ export async function reconcileLostCredentials(session: Session, live: (executio
     reconciled += counted === 'stale' ? 0 : counted;
   }
   return reconciled;
-}
-
-/** The start of an Execution its receipt confirms now: the Harness it names (the Pi on an older receipt) and the profile, when it gives one. */
-const confirmedStart = (receipt: { id: string; harness?: Harness | undefined; profile?: StartProfile | undefined }) => ({
-  receiptId: receipt.id,
-  confirmedAt: new Date().toISOString(),
-  harness: harnessOf(receipt.harness),
-  ...(receipt.profile ? { profile: receipt.profile } : {}),
-});
-
-/** "Confirmar início" (spec §3.4/5.3): the receipt of THIS Execution is consumed exactly once; a different receipt is a conflict. */
-export async function confirmStart(
-  session: Session,
-  work_id: string,
-  executionId: string,
-  receipt: { workId: string; id: string; executionId: string; invocationId: string; harness?: Harness | undefined; profile?: StartProfile | undefined },
-  /** Identity of THIS controller process: the origin of the monotonic elapsed values of this Execution. */
-  origin: string | null = null,
-): Promise<'confirmed' | 'already-confirmed' | 'conflict' | 'stale'> {
-  return guardedChange(
-    session,
-    work_id,
-    allOf(currentExecution(executionId), () => receipt.workId === work_id),
-    work => {
-      const execution = work.execution!;
-      if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return 'conflict' as const;
-      if (execution.start) return execution.start.receiptId === receipt.id ? ('already-confirmed' as const) : ('conflict' as const);
-      if (execution.state !== 'reserved' || execution.dispatch.phase !== 'activation-requested') return 'stale' as const;
-      execution.start = confirmedStart(receipt);
-      execution.state = 'started';
-      execution.dispatch.phase = 'started';
-      execution.dispatch.updatedAt = execution.start.confirmedAt;
-      history(work, 'execution-started', executionId, receipt.id);
-      // The single consumption of the reservation, in the same commit as the confirmed start.
-      consumeReservation(work, execution, execution.start.confirmedAt);
-      if (execution.timing)
-        Object.assign(execution.timing, {
-          origin,
-          startedAt: execution.start.confirmedAt,
-          lastActivity: { at: execution.start.confirmedAt, elapsedMs: 0, event: 'started' },
-        });
-      // The scope changes bound at admission were sent in THIS activation's first prompt: delivered (context), not proof of consumption.
-      for (const update of work.scopeUpdates ?? []) {
-        if (update.state !== 'pending' || !(execution.request.scopeUpdateIds ?? []).includes(update.scopeUpdateId)) continue;
-        Object.assign(update, { state: 'delivered', executionId, deliveredAt: execution.start.confirmedAt });
-        work.history.push({
-          at: execution.start.confirmedAt,
-          event: 'scope-update-delivered',
-          origin: 'controller-dispatch',
-          scopeUpdateId: update.scopeUpdateId,
-          detail: executionId,
-        });
-      }
-      return 'confirmed' as const;
-    },
-  );
 }
 
 /** A scope update delivered by this Execution but not yet consumed (delivery alone never proves the Builder consumed it). */

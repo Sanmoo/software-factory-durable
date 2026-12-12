@@ -30,9 +30,6 @@ import type { OwnerStop } from './owner-stop.js';
 import {
   beginRenewal,
   blockBeforeStart,
-  confirmActivation,
-  recordResumptionRefused,
-  confirmStart,
   holdExecution,
   recordActivity,
   recordEnd,
@@ -193,6 +190,11 @@ export type ExecutionHandle = {
 type ExecutionState = {
   /** Changed only by the phase machine (`execution-phases.ts`). */
   phase: ExecutionPhase;
+  /**
+   * The phase the machine was in when it delivered the event being handled: the record of a transition the action completes (the start its
+   * receipt confirms) is written from it.
+   */
+  delivered: ExecutionPhase;
   environment: EnvironmentRef | undefined;
   boot: BootRef | undefined;
   lifecycle: ReturnType<typeof credentialLifecycle> | undefined;
@@ -295,7 +297,7 @@ type StartContinuity =
 type BootArtifacts = Extract<Awaited<ReturnType<ExecutionPorts['sandbox']['start']>>, { status: 'success' }>['artifacts'];
 type ActivationPlan = ReturnType<typeof createActivationPlan>['activationPlan'];
 type ReadyPlan = Extract<Awaited<ReturnType<ActivationPlan>>, { kind: 'ready' }>;
-type BootNotice = { record: NonNullable<Parameters<typeof confirmActivation>[7]>; context: ReturnType<typeof recreatedContext> };
+type BootNotice = { record: NonNullable<ExecutionView['bootNotice']>; context: ReturnType<typeof recreatedContext> };
 /** The credential lifecycle of ONE active Execution (`credential-lifecycle.ts`), its effects bound to the store, the ports and the calendar. */
 function credentialLifecycle(deps: {
   session: Session;
@@ -625,17 +627,12 @@ async function issueCredential(state: ExecutionState, ports: PhasePorts): Promis
   // Withdrawn while issuing: the Builder is never activated with that grant.
   if (lifecycle.withdrawn) return { kind: 'withdrawn' };
   const promptSha256 = createHash('sha256').update(plan.prompt).digest('hex');
-  const confirmed = await confirmActivation(
-    session,
-    work.work_id,
-    executionId,
-    attemptId,
-    grant.metadata,
-    promptSha256,
-    plan.decision,
-    noticed?.record ?? null,
-  );
-  if (confirmed.kind === 'refused' || confirmed.kind === 'stale') {
+  const confirmed = await recordPhaseEvent(session, work.work_id, executionId, {
+    phase: state.phase,
+    event: { kind: 'credential-confirmed', resume: Boolean(plan.continuation) },
+    activation: { attemptId, credential: grant.metadata, promptSha256, session: plan.decision ?? null, bootNotice: noticed?.record ?? null },
+  });
+  if (confirmed.kind !== 'recorded') {
     // The grant is revoked BEFORE the Execution ends.
     await lifecycle.withdraw('refused', { notifyWorker: false });
     return confirmed.kind === 'refused' ? { kind: 'refused', reasons: confirmed.reasons } : { kind: 'stale' };
@@ -768,8 +765,12 @@ async function refuseSession(state: ExecutionState, ports: PhasePorts, error: un
   if (!fallback || ports.interrupted() || ports.ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
   const code = codeOf(error, 'SESSION_RESUMPTION_REFUSED');
   const sha256 = createHash('sha256').update(fallback.prompt).digest('hex');
-  if ((await recordResumptionRefused(session, work.work_id, execution.executionId, { ...fallback.decision, reason: code }, sha256)).kind !== 'advanced')
-    throw error;
+  const refused = await recordPhaseEvent(session, work.work_id, execution.executionId, {
+    phase: state.phase,
+    event: { kind: 'session-refused' },
+    refusal: { session: { ...fallback.decision, reason: code }, promptSha256: sha256 },
+  });
+  if (refused.kind !== 'recorded') throw error;
   ports.observe(work.work_id, 'recovery-session-refused', [code]);
   state.sessionRefused = true;
   return null;
@@ -780,19 +781,17 @@ async function confirmStartReceipt(state: ExecutionState, ports: PhasePorts): Pr
   const start = await ports.ownerStop.until(state.builder!.started);
   // The local monotonic clock of this Execution starts with the start receipt observation (never another process's origin).
   const startMark = ports.clock.monotonic();
-  let consumed: Awaited<ReturnType<typeof confirmStart>> | undefined;
+  let consumed: Awaited<ReturnType<typeof recordPhaseEvent>> | undefined;
   try {
-    consumed = await confirmStart(
-      session,
-      work.work_id,
-      execution.executionId,
-      { ...start.receipt, ...start.invocation, harness: start.harness, profile: start.profile },
-      ports.controllerRunId ?? null,
-    );
+    consumed = await recordPhaseEvent(session, work.work_id, execution.executionId, {
+      phase: state.delivered,
+      event: { kind: 'activated' },
+      start: { receipt: { ...start.receipt, ...start.invocation, harness: start.harness, profile: start.profile }, origin: ports.controllerRunId ?? null },
+    });
   } finally {
-    ports.startCommitted(consumed === 'confirmed');
+    ports.startCommitted(consumed?.kind === 'recorded');
   }
-  if (consumed !== 'confirmed') return { kind: 'held', receipt: consumed };
+  if (consumed?.kind !== 'recorded') return { kind: 'held', receipt: consumed?.kind === 'held' ? consumed.receipt : 'stale' };
   state.startMono = startMark;
   ports.armTimeout(execution.timing?.timeoutSeconds ?? null);
   ports.observe(work.work_id, 'started');
@@ -1554,6 +1553,7 @@ function conductorOf(deps: ConductorDependencies) {
     const earlier = earlierExecutions(work, executionId);
     const state: ExecutionState = {
       phase: 'prepare',
+      delivered: 'prepare',
       environment: undefined,
       boot: undefined,
       lifecycle: undefined,
@@ -2547,6 +2547,7 @@ function conductorOf(deps: ConductorDependencies) {
     /** One step of the phase machine: the phase change, then the action it names. Null once a terminal action ended the Execution. */
     const step = async (event: PhaseEvent): Promise<PhaseEvent | null> => {
       const next = advance(state.phase, event);
+      state.delivered = state.phase;
       state.phase = next.phase;
       if (endsExecution(next.action)) {
         await phaseEndings[next.action](state, phasePorts, event);
