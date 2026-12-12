@@ -328,3 +328,74 @@ test('each refused join asks for its own arrangement of the stack, and an unknow
     /its top is pull request #\?, which is not a Work/,
   );
 });
+
+type PileNotMoved = Extract<StackStop, { cause: 'pile-not-moved' }>;
+const pileNotMoved = (change: Partial<PileNotMoved> = {}): PileNotMoved => ({
+  cause: 'pile-not-moved',
+  code: 'PILE_MOVE_FAILED',
+  pullRequest: 11,
+  pile: [11, 12],
+  top: 23,
+  step: 'base',
+  since: at,
+  ...change,
+});
+
+test('the stops of a pile not moved are the same only with the same code, pull requests, top, step, pile and pull requests left', () => {
+  const stop = pileNotMoved({ code: 'PILE_LOCKED', left: [11] });
+  assert.ok(sameStop(stop, { ...stop, since: 'later' }));
+  for (const change of [
+    { code: 'PILE_MOVE_FAILED' },
+    { pullRequest: 12 },
+    { top: 24 },
+    { step: 'unstack' },
+    { pile: [11, 13] },
+    { left: [11, 12] },
+    { pullRequest: 1, top: 123 },
+  ] satisfies Partial<PileNotMoved>[])
+    assert.ok(!sameStop(stop, { ...stop, ...change }), JSON.stringify(change));
+});
+
+test('the next step of a pile not moved says what the move left on GitHub and that the Work waits for the Done of its Dependencies', () => {
+  const step = (change: Partial<PileNotMoved>) =>
+    stackStopStep(pileNotMoved(change)).replace(' The Work waits for the Done of its Dependencies; removing the admission label cancels it.', '');
+  assert.equal(
+    step({ code: 'PILE_HAS_PERSON_PULL_REQUEST' }),
+    "The stack [#11, #12] of pull request #11 holds a person's pull request: the Software Factory does not rewrite a stack a person arranged, so it was not moved onto pull request #23.",
+  );
+  const locked = 'on the stack of pull request #11, as it keeps a pull request queued for merge: the stack [#11, #12] was not moved onto pull request #23.';
+  assert.equal(step({ code: 'PILE_LOCKED', left: [12] }), `GitHub kept [#12] ${locked} The others are no longer on that stack.`);
+  assert.equal(step({ code: 'PILE_LOCKED', left: [11, 12] }), `GitHub kept [#11, #12] ${locked}`, 'every pull request left');
+  assert.equal(step({ code: 'PILE_LOCKED' }), `GitHub kept [#11, #12] ${locked}`, 'without the pull requests left');
+  assert.equal(
+    step({ step: 'base' }),
+    'Moving the stack [#11, #12] onto pull request #23 stopped: [#11, #12] is no longer a stack and pull request #11 may still target the trunk; the Software Factory does not try it again.',
+  );
+  const unstack =
+    'Moving the stack [#11, #12] onto pull request #23 stopped: the unstack of [#11, #12] did not conclude: it may still be a stack, with #11 over the trunk; the Software Factory does not try it again.';
+  assert.equal(step({ step: 'unstack' }), unstack);
+  const { step: _, ...stepless } = pileNotMoved();
+  assert.equal(
+    stackStopStep(stepless),
+    `${unstack} The Work waits for the Done of its Dependencies; removing the admission label cancels it.`,
+    'without the step',
+  );
+  assert.ok(stackStopStep(pileNotMoved()).endsWith(' The Work waits for the Done of its Dependencies; removing the admission label cancels it.'));
+});
+
+test('a pile not moved is noticed: the Work waits for the Done of its Dependencies, and removing the label cancels it', () => {
+  const notice = noticeOf(pileNotMoved({ code: 'PILE_HAS_PERSON_PULL_REQUEST' }));
+  assert.equal(notice.key, `STACK_STOPPED:pile-not-moved:${at}`);
+  assert.equal(
+    notice.body,
+    [
+      '**Software Factory notice**',
+      '',
+      "The stack [#11, #12] of pull request #11 holds a person's pull request: the Software Factory does not rewrite a stack a person arranged, so it was not moved onto pull request #23. This Work waits for the Done of its Dependencies: no new Execution starts.",
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      `Arrange the stack on GitHub as you see fit; once its Dependencies are Done, the Software Factory continues this Work. ${cancel}`,
+    ].join('\n'),
+  );
+});
