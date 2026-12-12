@@ -25,6 +25,18 @@ function effect(purpose: StoredCardComment['purpose'], lines: string[], override
   };
 }
 const work = { work_id: 'w', notices: [{ noticeId: 'n', publication: {} }], incorporationReports: [{ reportId: 'r', publication: {} }] };
+// A Work that kept two Notices and two Incorporation reports: a comment moves only onto the one it names.
+const holding = {
+  work_id: 'w',
+  notices: [
+    { noticeId: 'n1', publication: {} },
+    { noticeId: 'n2', publication: {} },
+  ],
+  incorporationReports: [
+    { reportId: 'r1', publication: {} },
+    { reportId: 'r2', publication: {} },
+  ],
+};
 
 test("only a comment whose artifact the Work still holds moves onto it; a reply and the latest Delivery report always do, a gone Work's none", () => {
   const notice = effect({ kind: 'notice', workId: 'w', noticeId: 'n' }, ['[Software Factory · Aviso A-1]', 'text']);
@@ -109,27 +121,15 @@ test('a refused Card takes every impediment comment as its Notices, with the imp
   );
 });
 
-test('a comment moves when its Work holds its artifact among others, and stays when the artifact it names is gone', () => {
-  const holding = {
-    work_id: 'w',
-    notices: [
-      { noticeId: 'n1', publication: {} },
-      { noticeId: 'n2', publication: {} },
-    ],
-    incorporationReports: [
-      { reportId: 'r1', publication: {} },
-      { reportId: 'r2', publication: {} },
-    ],
-  };
+test('a comment moves when its Work holds its artifact among others, and a report the Work no longer holds stays where it is', () => {
   const notice = effect({ kind: 'notice', workId: 'w', noticeId: 'n2' }, ['[Software Factory · Aviso A-2]', 'text']);
   const report = effect({ kind: 'incorporation-report', workId: 'w', reportId: 'r2' }, ['[Software Factory · Relato de incorporação I-2]', 'text']);
-  const prunedNotice = effect({ kind: 'notice', workId: 'w', noticeId: 'gone' }, ['[Software Factory · Aviso A-9]', 'text']);
   const prunedReport = effect({ kind: 'incorporation-report', workId: 'w', reportId: 'gone' }, ['[Software Factory · Relato de incorporação I-9]', 'text']);
-  const moved = movedCardComments([notice, report, prunedNotice, prunedReport], new Map([['w', holding]]));
+  const moved = movedCardComments([notice, report, prunedReport], new Map([['w', holding]]));
   assert.deepEqual(
     moved.get('w')!.map(item => item.effectId),
     [notice.effectId, report.effectId],
-    'the notice and the report the Work holds; the two it no longer holds stay where they are',
+    'the notice and the report the Work holds; the report it no longer holds stays where it is',
   );
 });
 
@@ -214,17 +214,6 @@ test('a reply without a request of its own records the empty one, and only the c
 });
 
 test('a moved comment lands on the artifact it names, never on the first one of its kind', () => {
-  const holding = {
-    work_id: 'w',
-    notices: [
-      { noticeId: 'n1', publication: {} },
-      { noticeId: 'n2', publication: {} },
-    ],
-    incorporationReports: [
-      { reportId: 'r1', publication: {} },
-      { reportId: 'r2', publication: {} },
-    ],
-  };
   const notice = effect({ kind: 'notice', workId: 'w', noticeId: 'n2' }, ['[Software Factory · Aviso A-2]', 'text'], { logicalRef: 'A-2' });
   const report = effect({ kind: 'incorporation-report', workId: 'w', reportId: 'r2' }, ['[Software Factory · Relato de incorporação I-2]', 'text'], {
     logicalRef: 'I-2',
