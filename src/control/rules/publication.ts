@@ -624,7 +624,7 @@ export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' |
 /** The commit a live basis verified was NOT published before its boot ends (v2 ticket 06): the first reason of that block. */
 export const unpublishedBeforeStop = 'VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP';
 /** Reasons of a live-basis block that are NOT an undecided read of the remote: reading again decides nothing about them. */
-const notAnUndecidedRead: readonly string[] = ['PROMPT_TOO_LARGE', 'CREDENTIALS_WITHDRAWN'];
+const notAnUndecidedRead: readonly string[] = ['CREDENTIALS_WITHDRAWN'];
 /**
  * Acceptance finding A6: Control's OWN evidence that the verified head is on the Work's own branch on `origin` — its latest discovery read
  * the branch at exactly that head, or a preservation gate confirmed that head on that branch. Never the guest's word; it proves nothing

@@ -712,7 +712,7 @@ const endBlocked: PhaseEnding = async (_state, ports, event) => {
   const reasons = event.kind === 'blocked' ? event.reasons : [];
   const stop = await ports.bootClock.stop('recovery context insufficient');
   const nextStep = `The resumption context is insufficient (${reasons.join(', ')}); no Builder was activated. The Factory asks on the Ticket whether to try again after the Ticket is shortened (\`continue\`) or end the Work (\`end\`).`;
-  const code = reasons.some(reason => reason.includes('TOO_LARGE')) ? 'PROMPT_TOO_LARGE' : 'RECOVERY_CONTEXT_INSUFFICIENT';
+  const code = 'RECOVERY_CONTEXT_INSUFFICIENT';
   if (stop?.cessationConfirmed) await blockBeforeStart(ports.session, ports.work.work_id, ports.execution.executionId, code, nextStep);
   // Still a proven non-start (refused before any credential or worker request): the reservation is released; the Slot is kept.
   else await ports.hold(`${code}_CESSATION_UNCONFIRMED`, nextStep, true);

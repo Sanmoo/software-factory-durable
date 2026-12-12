@@ -11,19 +11,23 @@ const facts = (codes: string[], blockedRequest: Parameters<typeof stopsOf>[0]['b
   blockedRequest,
 });
 
-test('the stops the Factory asks about: two boots without progress, a timeout and a context that does not fit the prompt', () => {
-  assert.deepEqual(stopsOf(facts(['NO_PROGRESS_BETWEEN_BOOTS', 'EXECUTION_TIMEOUT', 'PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'])), [
+test('the stops the Factory asks about: two boots without progress, a timeout and a context that cannot be assembled', () => {
+  assert.deepEqual(stopsOf(facts(['NO_PROGRESS_BETWEEN_BOOTS', 'EXECUTION_TIMEOUT', 'RECOVERY_CONTEXT_INSUFFICIENT'])), [
     'NO_PROGRESS_BETWEEN_BOOTS',
     'EXECUTION_TIMEOUT',
-    'PROMPT_TOO_LARGE',
     'RECOVERY_CONTEXT_INSUFFICIENT',
   ]);
   assert.deepEqual(stopsOf(facts(['QUESTION_PENDING', 'CORRECTION_LIMIT_REACHED', 'GLOBAL_PAUSE', 'PUBLICATION_BLOCKED'])), []);
+  assert.deepEqual(stopsOf(facts(['PROMPT_TOO_LARGE'])), [], 'a code the Factory no longer produces stops nothing');
 });
 
 test('a blocked recovery is a stop only when the Execution returned a failure repeating may fix, or one of a context that does not fit', () => {
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('WORKER_SECRET_SYNC_SCHEMA'))), ['RECOVERY_BLOCKED'], 'the same failure twice');
-  assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('COMPLETED_PROMPT_TOO_LARGE'))), ['RECOVERY_BLOCKED'], 'context, after a phase prefix');
+  assert.deepEqual(
+    stopsOf(facts(['RECOVERY_BLOCKED'], blocked('COMPLETED_PROMPT_TOO_LARGE'))),
+    ['RECOVERY_BLOCKED'],
+    'a prompt-size code of an older Record is no longer cataloged: repeating may fix it',
+  );
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('RECOVERY_CONTEXT_INSUFFICIENT'))), ['RECOVERY_BLOCKED'], 'a context that cannot be assembled');
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('WORKER_CREDENTIAL_REFUSED'))), [], "the installation's: the operator's exit");
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('ENVIRONMENT_DECLARATION_INVALID'))), [], "the repository's declaration: a native act");
@@ -39,7 +43,6 @@ test('continue lifts the stop and asks for one recovery; it grants the initial r
   assert.deepEqual(continueStop('EXECUTION_TIMEOUT', recoveries(3, 1)), recover('EXECUTION_TIMEOUT', false, 0));
   assert.deepEqual(continueStop('NO_PROGRESS_BETWEEN_BOOTS', recoveries(3, 3)), recover('NO_PROGRESS_BETWEEN_BOOTS', true, 3));
   assert.deepEqual(continueStop('RECOVERY_BLOCKED', recoveries(2, 1, 'e1')), recover('RECOVERY_BLOCKED', false, 2));
-  assert.deepEqual(continueStop('PROMPT_TOO_LARGE', recoveries(0, 0)), recover('PROMPT_TOO_LARGE', false, 1));
   assert.deepEqual(continueStop('PUBLICATION_NOT_PUBLISHABLE', recoveries(3, 3)), recover('PUBLICATION_NOT_PUBLISHABLE', false, 3), 'a new review round');
 });
 
@@ -133,9 +136,7 @@ test('the Question says what stopped and why, with the probable cause or what to
   assert.match(ask('NO_PROGRESS_BETWEEN_BOOTS').question, /counting boots from zero/);
   assert.match(ask('EXECUTION_TIMEOUT').question, /reached its time limit.*with a new clock/);
   assert.match(ask('RECOVERY_CONTEXT_INSUFFICIENT').question, /Shorten the Ticket/);
-  assert.match(ask('PROMPT_TOO_LARGE').question, /the context the Factory adds.*reference and a summary/);
-  assert.doesNotMatch(ask('PROMPT_TOO_LARGE').question, /Shorten the Ticket/);
-  for (const code of ['RECOVERY_BLOCKED', 'NO_PROGRESS_BETWEEN_BOOTS', 'EXECUTION_TIMEOUT', 'PROMPT_TOO_LARGE', 'RECOVERY_CONTEXT_INSUFFICIENT'] as const) {
+  for (const code of ['RECOVERY_BLOCKED', 'NO_PROGRESS_BETWEEN_BOOTS', 'EXECUTION_TIMEOUT', 'RECOVERY_CONTEXT_INSUFFICIENT'] as const) {
     const text = ask(code, 'X_FAILED');
     assert.doesNotMatch(text.question, /factory (resume|grant|cancel)|decide explicitly/, code);
     assert.ok(validateQuestionRequest({ questionId, ...text }).valid, code);

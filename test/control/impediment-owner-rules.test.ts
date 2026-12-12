@@ -49,6 +49,12 @@ test("the owner follows the exit: a decision about the Work is the developer's, 
   assert.equal(impedimentOwner('QUESTION_CONTENT_LOST'), 'none');
 });
 
+test('a prompt-size code is neither an owner nor a cataloged failure: the Factory no longer produces one', () => {
+  assert.equal(Object.hasOwn(impedimentOwners, 'PROMPT_TOO_LARGE'), false);
+  assert.equal(catalogedFailure('PROMPT_TOO_LARGE'), null);
+  assert.equal(catalogedFailure('COMPLETED_PROMPT_TOO_LARGE'), null);
+});
+
 test('an unknown code, and a blocked recovery read without its cause, belong to the operator', () => {
   assert.equal(impedimentOwner('SOMETHING_NEW'), 'operator');
   assert.equal(impedimentOwner('RECOVERY_BLOCKED'), 'operator');
