@@ -3,7 +3,7 @@
 import { publicationMarker, type CandidateFacts, type PushActivity } from '../../src/control/rules/publication.js';
 
 export const app = { login: 'factory-app[bot]', id: 41898282 };
-export const protectedBase = { state: 'pull-request-required' as const, sources: ['ruleset:1'] };
+const protectedBase = { state: 'pull-request-required' as const, sources: ['ruleset:1'] };
 export const main = { 'refs/heads/main': 'b'.repeat(40) };
 /** One Work of a scenario: its id, Ticket, own branch, verified head and the number of its own pull request. */
 export type Side = { workId: string; ticket: number; branch: string; head: string; pull: number };
