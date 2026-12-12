@@ -10,15 +10,27 @@ import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
+import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { blockedBy, blocksType, card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 
 // A Jira Work's Dependencies go through the Dependency port and the single rule of every tracker: Done (the Done category) satisfies, and an
 // own Dependency Done while its cycle is still open holds its dependent, which stacks on the Base's ready pull request. Flow level: real
 // Control + Pi Durable + temporary SQLite; GitHub, Jira, the clock and the execution are doubled.
-async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRemote, execution?: (remote: Remote) => AdapterExecutionPorts) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  jira: JiraRemote,
+  execution?: (remote: Remote) => AdapterExecutionPorts,
+  options: {
+    /** More pull requests on the doubled GitHub, besides #7. */
+    pullRequests?: Remote['pullRequests'];
+    /** The controller's GitHub consumption over the calls of the doubles, which `status` shows. */
+    consumption?: (calls: readonly unknown[]) => GitHubConsumption;
+  } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-jira-dependency-'));
-  const remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() } };
+  const remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull(), ...options.pullRequests } };
   const github = githubDoubles(remote);
+  const counted = options.consumption?.(github.calls);
   const doubles = jiraDoubles(jira);
   const storagePath = join(dir, 'control.sqlite');
   const ports = execution?.(remote);
@@ -35,6 +47,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
         repositories: [{ ...scope, stackedPullRequests: true }],
         sources: [jiraSource()],
         trackers: { jira: doubles.tracker },
+        ...(counted ? { github: counted } : {}),
       },
       polling: { intervalSeconds: 60, clock: time.clock },
     });
@@ -62,7 +75,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
     for (let round = 0; round < rounds && !predicate(await byKey()); round++) await cycle();
     assert.ok(predicate(await byKey()), label);
   }
-  return { doubles, remote, start, stop, byKey, cycle, until, storagePath };
+  const control = () => current!.control;
+  return { doubles, remote, start, stop, byKey, cycle, until, storagePath, control };
 }
 const latest = (work: WorkView) => {
   const evaluation = work.dependencies.latest!;
@@ -215,4 +229,51 @@ test("with the Card's links stable, no cycle reads its Dependencies again nor se
     (await h.byKey())['PAG-1']!.impediments.map(item => item.code),
     ['DEPENDENCY_PENDING'],
   );
+});
+
+/**
+ * PAG-1 and PAG-2 admitted without links, each published over the trunk with its own pull request (#7 from `factory/1-a` and #8 from
+ * `factory/2-b`) and ready for human review.
+ */
+async function publishedCards(t: { after(fn: () => Promise<void>): void }, consumption?: (calls: readonly unknown[]) => GitHubConsumption) {
+  const [first, second] = [card('70001', 'PAG-1'), card('70002', 'PAG-2')];
+  const pull = (number: number, headRef: string): PullRequestObservation => {
+    const observed = observedPull();
+    return { ...observed, pullRequest: { ...observed.pullRequest, pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef } };
+  };
+  const h = await harness(t, { cards: [first, second] }, remote => executionDoubles(remote, []).ports, {
+    pullRequests: { 7: pull(7, 'factory/1-a'), 8: pull(8, 'factory/2-b') },
+    ...(consumption ? { consumption } : {}),
+  });
+  await h.start();
+  await h.until(works => Boolean(works['PAG-1'] && works['PAG-2']), 'both Cards are admitted');
+  const works = await h.byKey();
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  for (const [key, number, branch] of [
+    ['PAG-1', 7, 'factory/1-a'],
+    ['PAG-2', 8, 'factory/2-b'],
+  ] as const)
+    await seedReady(opened.session, works[key]!.work_id, work => {
+      Object.assign(work.publication!, { branch, base: 'main' });
+      Object.assign(work.publication!.pullRequest!, { pullRequestId: 9000 + number, nodeId: `PR_node${number}`, number, headRef: branch });
+      work.pullRequest = { number, url: `https://github.com/acme/project/pull/${number}` };
+      work.branch = branch;
+    });
+  await opened.close();
+  await h.start();
+  await h.until(works => ['PAG-1', 'PAG-2'].every(key => works[key]!.readiness?.flag.observed === 'ready'), 'both are ready for human review');
+  await h.cycle();
+  return { h, second };
+}
+const targetOf = (remote: Remote, number: number) =>
+  (remote.pullRequests![number] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.baseRef;
+
+test('a published Card that gets "is blocked by" a Card of the Factory with an open pull request stacks over it', async t => {
+  const { h, second } = await publishedCards(t);
+  second.links = [blockedBy('911', '70001', 'PAG-1')];
+  await h.until(() => (h.remote.nativeStacks ?? []).length > 0, 'the two pull requests form a native stack');
+  assert.deepEqual([targetOf(h.remote, 8), h.remote.nativeStacks], ['factory/1-a', [[7, 8]]]);
+  const work = (await h.byKey())['PAG-2']!;
+  assert.deepEqual([work.dependencies.latest?.stackedOn?.label, work.impediments], ['PAG-1', []]);
 });
