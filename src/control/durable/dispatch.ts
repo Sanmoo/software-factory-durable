@@ -354,8 +354,10 @@ export function createDispatcher(deps: {
       correction.correctionId,
       reasons.map(item => `${item.code}${item.subject ? `:${item.subject}` : ''}@${item.headSha}`).join(','),
     );
-    // The methods read right now decide the recorded strategy: a repository that accepts only rebase updates by rebase, whatever is configured.
-    const update = recordedRepairUpdate(configured.repairUpdate, evaluation.acceptedMergeMethods);
+    // The methods read right now decide the recorded strategy: a repository that accepts only rebase updates by rebase, whatever is configured,
+    // and a commit someone else pushed to the branch keeps the configured one, because no strategy of the Factory rewrites that commit.
+    const human = repairHumanTip(fresh.publication);
+    const update = recordedRepairUpdate(configured.repairUpdate, evaluation.acceptedMergeMethods, human.humanTip !== undefined);
     return {
       kind: 'repair',
       basisExecutionId: fresh.publication!.basisExecutionId,
@@ -365,7 +367,7 @@ export function createDispatcher(deps: {
         headSha: reasons[0]!.headSha,
         baseTip: evaluation.pullRequest.baseTip,
         ...(update ? { update } : {}),
-        ...repairHumanTip(fresh.publication),
+        ...human,
       },
     };
   }

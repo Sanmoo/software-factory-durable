@@ -150,6 +150,16 @@ const mergeImpactUnknown = new Set([
 ]);
 const linearMethods = ['squash', 'rebase'];
 
+/** The methods a pull request rule allows, intersected over every rule that restricts them; null when no rule restricts them at all. */
+function allowedByRules(rules: Rule[]): string[] | null {
+  let allowed: string[] | null = null;
+  for (const rule of rules) {
+    if (rule.unparsed || rule.parameters?.kind !== 'pull_request' || rule.parameters.allowedMergeMethods === null) continue;
+    const methods: string[] = rule.parameters.allowedMergeMethods;
+    allowed = allowed === null ? [...new Set(methods)] : allowed.filter(method => methods.includes(method));
+  }
+  return allowed;
+}
 /**
  * Ticket 39 (spec §9.2/§9.3): how each active base rule affects the HUMAN merge of the own PR, with its source and reason. `blocking`: no
  * human without bypass can merge it (GitHub refuses, as "Restrict updates" did on 2026-11-15); the Factory never uses or recommends a bypass,
@@ -158,12 +168,7 @@ const linearMethods = ['squash', 'rebase'];
  * are the intersection over every `pull_request` rule that restricts them.
  */
 export function interpretBaseRules(rules: Rule[]): (ModalityView & Required<Pick<ModalityView, 'merge' | 'reason' | 'notes'>>)[] {
-  let allowed: string[] | null = null;
-  for (const rule of rules) {
-    if (rule.unparsed || rule.parameters?.kind !== 'pull_request' || rule.parameters.allowedMergeMethods === null) continue;
-    const methods: string[] = rule.parameters.allowedMergeMethods;
-    allowed = allowed === null ? [...new Set(methods)] : allowed.filter(method => methods.includes(method));
-  }
+  const allowed = allowedByRules(rules);
   return rules.map(rule => {
     const source = sourceOf(rule);
     const view = (interpretation: ModalityView['interpretation'], merge: NonNullable<ModalityView['merge']>, reason: string, notes: string[] = []) => ({
@@ -231,16 +236,6 @@ export function interpretBaseRules(rules: Rule[]): (ModalityView & Required<Pick
     // Required workflows, code scanning/quality, or any rule this version does not know: never a waiver.
     return view('unsupported', 'unknown', 'RULE_NOT_INTERPRETABLE');
   });
-}
-/** The methods a pull request rule allows, intersected over every rule that restricts them; null when no rule restricts them at all. */
-function allowedByRules(rules: Rule[]): string[] | null {
-  let allowed: string[] | null = null;
-  for (const rule of rules) {
-    if (rule.unparsed || rule.parameters?.kind !== 'pull_request' || rule.parameters.allowedMergeMethods === null) continue;
-    const methods: string[] = rule.parameters.allowedMergeMethods;
-    allowed = allowed === null ? [...new Set(methods)] : allowed.filter(method => methods.includes(method));
-  }
-  return allowed;
 }
 /**
  * The merge methods the repository ACCEPTS: the ones its own settings allow and its pull request rules also allow. One source unknown makes

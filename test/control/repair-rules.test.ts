@@ -1332,6 +1332,12 @@ test('a repair records rebase when the repository accepts only rebase, whatever 
   );
   assert.equal(recordedRepairUpdate('merge', accepted('merge', 'rebase')), 'merge', 'another accepted method leaves the configuration to decide');
   assert.equal(recordedRepairUpdate('merge', undefined), 'merge', 'methods never read force nothing');
+  assert.equal(
+    recordedRepairUpdate('merge', accepted('rebase'), true),
+    'merge',
+    'a commit someone else pushed is never rewritten: the repair follows the configuration',
+  );
+  assert.equal(recordedRepairUpdate(undefined, accepted('rebase'), true), undefined, 'and the default stays the default');
   assert.equal(recordedRepairUpdate('merge', accepted('merge', 'squash', 'rebase')), 'merge');
   assert.equal(recordedRepairUpdate('merge', { state: 'unknown', code: 'GITHUB_ACCESS_DENIED', nextStep: 's' }), 'merge', 'unknown methods force nothing');
   assert.equal(recordedRepairUpdate(undefined, accepted('merge', 'squash', 'rebase')), undefined, 'nothing configured and nothing forced: the default');
