@@ -36,6 +36,8 @@ export type WorldIssue = {
   blocked_by?: { repository?: string; number: number }[];
   /** GitHub's count of the issue's sub-issues, served as is (default: none); null stands for a summary GitHub did not give. */
   sub_issues_summary?: { total: number; completed: number; percent_completed: number } | null;
+  /** Served as is instead of the one counted from `blocked_by`; null stands for a summary GitHub did not give. */
+  issue_dependencies_summary?: unknown;
 };
 export type WorldPull = {
   id: number;
@@ -351,11 +353,11 @@ exit "\${response%%"
   const issuesOf = r => world.issues.filter(i => (i.repository ?? 'acme/project').toLowerCase() === r.name.toLowerCase());
   const shape = i => {
   const r = repoByName(i.repository ?? 'acme/project');
-  const { repository, blocked_by, timeline, ...plain } = i;
+  const { repository, blocked_by, timeline, issue_dependencies_summary: given, ...plain } = i;
   const targets = (blocked_by ?? []).map(edge => world.issues.find(t => t.number === edge.number && (t.repository ?? 'acme/project').toLowerCase() === (edge.repository ?? 'acme/project').toLowerCase())).filter(Boolean);
   const summary = { blocked_by: targets.filter(t => t.state === 'open').length, blocking: 0, total_blocked_by: targets.length, total_blocking: 0 };
   return { sub_issues_summary: { total: 0, completed: 0, percent_completed: 0 }, ...plain, repository_url: 'https://api.github.com/repos/' + r.name, html_url: 'https://github.com/' + r.name + '/issues/' + i.number,
-    issue_dependencies_summary: summary };
+    ...(given === null ? {} : { issue_dependencies_summary: given === undefined ? summary : given }) };
   };
   // A cursor listing (as GitHub pages the push activity) keeps page=1 and moves an opaque after= cursor.
   function page(items, cursor = false) {

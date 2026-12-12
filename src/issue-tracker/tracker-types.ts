@@ -1,6 +1,13 @@
 // Common tracker contract and GitHub tracker types, re-exported by the module's index (Jira's own types are in jira-types.ts).
-import type { AccessDiagnostic, DependencyObservation, GitHubScope } from '../contracts/index.js';
-export type { DependencyAccess, DependencyObservation, DependencyObservationProblem, DependencyProblemCause, ObservedDependency } from '../contracts/index.js';
+import type { AccessDiagnostic, DependencyObservation, DependencySummary, GitHubScope } from '../contracts/index.js';
+export type {
+  DependencyAccess,
+  DependencyObservation,
+  DependencyObservationProblem,
+  DependencyProblemCause,
+  DependencySummary,
+  ObservedDependency,
+} from '../contracts/index.js';
 import type { TokenRevocation } from '../platform/github/index.js';
 import type {
   JiraAccessDiagnostic,
@@ -52,6 +59,8 @@ export type CandidateObservation =
       label: string;
       completeness: 'complete';
       candidates: GitHubTicketRef[];
+      /** What the listing says of each candidate's Dependencies, by `issueId`, so that a published Work is read again only on a change. */
+      dependencySummaries: Record<number, DependencySummary>;
       limitations: string[];
     }
   | TrackerUnavailable;

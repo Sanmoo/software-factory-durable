@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { DependencyObservation, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import type { DependencyObservation, DependencySummary, GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
+import { attributed } from '../../contracts/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
 import type { WorkEnvironment } from '../types.js';
 import type {
@@ -16,6 +17,7 @@ import type {
 import { evaluateEntry, evaluatePublication, pollDelaySeconds, type Hold, type PublicationFacts } from '../rules/admission.js';
 import { newCycleRefusalSteps, type NewCycleRefusalCode } from '../rules/new-cycle.js';
 import {
+  dependenciesMayHaveChanged,
   evaluateDependencies,
   startBranch,
   type DependencyConclusion,
@@ -144,6 +146,8 @@ export function createPoller(deps: {
   indexed(ticket: TicketRef): Promise<{ work_id: string; relabeled: boolean } | undefined>;
   admit(evidence: AdmissionEvidence): Promise<AdmissionResult>;
   pending(repositoryId: number): Promise<PendingWork[]>;
+  /** Open Works of the repository with their own pull request published and no pending queue work, with their last evaluation. */
+  published?(repositoryId: number): Promise<{ work_id: string; ticket: TicketRef; dependencies?: { latest: { summary?: DependencySummary } | null } }[]>;
   /** Whether the repository has an open Work (read only when the GitHub rate limit is in its reserve). */
   openWorks?(repository: string): Promise<boolean>;
   /** Jira ticket 04: open pending Works admitted from one Jira source; and the presentation update of a Work whose Card key changed. */
@@ -415,31 +419,72 @@ export function createPoller(deps: {
    * Phase 3: fresh native dependency evaluation of every open pending Work of the repository, in FIFO order, recorded durably with the
    * round's attempt id. Tracking continues while paused. A wait window stops the round; the rest stay not current (held).
    */
-  async function dependencies(repositoryId: number, attemptId: string, configured: ConfiguredRepository): Promise<{ waitSeconds?: number; failed: boolean }> {
+  async function dependencies(
+    listing: { repositoryId: number; dependencySummaries: Record<number, DependencySummary> },
+    attemptId: string,
+    configured: ConfiguredRepository,
+  ): Promise<{ waitSeconds?: number; failed: boolean }> {
     let waitSeconds: number | undefined;
     let failed = false;
-    for (const work of await deps.pending(repositoryId)) {
+    for (const work of await deps.pending(listing.repositoryId)) {
       if (waitSeconds !== undefined) break;
       // The GitHub round evaluates only Works whose Ticket ORIGIN is GitHub; a Work of another origin in this destination is never judged here.
       if (work.ticket.tracker !== 'github') continue;
-      const ticket = work.ticket;
       const refreshed = await refreshEnvironment(work, configured, attemptId);
       waitSeconds = widerWait(waitSeconds, refreshed.waitSeconds);
       if (refreshed.failed) failed = true;
-      const { evaluation, observation } = await evaluateWorkDependencies(
-        deps.ticketAccess,
-        deps.ownCycles,
-        ticket,
-        attemptId,
-        async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
-      );
-      await deps.record(work.work_id, evaluation);
-      for (const problem of observation.problems) {
-        waitSeconds = widerWait(waitSeconds, problem.waitSeconds);
-        if (problem.observedCode && transient.has(problem.observedCode)) failed = true;
-      }
+      const evaluated = await evaluateAndRecord(work, attemptId, listing.dependencySummaries[work.ticket.issueId]);
+      waitSeconds = widerWait(waitSeconds, evaluated.waitSeconds);
+      failed ||= evaluated.failed;
+    }
+    if (waitSeconds !== undefined) return { waitSeconds, failed };
+    const reread = await attributed(deps.access.github, 'dependency-rereads', () => rereadPublished(listing, attemptId));
+    return { ...(reread.waitSeconds !== undefined ? { waitSeconds: reread.waitSeconds } : {}), failed: failed || reread.failed };
+  }
+
+  /**
+   * The published Works of the repository whose Ticket's summary in the listing changed since their last evaluation, or says nothing: their
+   * Dependencies are read again in full, so that a Dependency linked after the publication is noticed at no request while nothing changes.
+   * A Work whose Ticket the listing did not show is left as it is.
+   */
+  async function rereadPublished(
+    listing: { repositoryId: number; dependencySummaries: Record<number, DependencySummary> },
+    attemptId: string,
+  ): Promise<{ waitSeconds?: number; failed: boolean }> {
+    let waitSeconds: number | undefined;
+    let failed = false;
+    for (const work of (await deps.published?.(listing.repositoryId)) ?? []) {
+      if (waitSeconds !== undefined) break;
+      const listed = work.ticket.tracker === 'github' ? listing.dependencySummaries[work.ticket.issueId] : undefined;
+      if (!listed || !dependenciesMayHaveChanged(listed, work.dependencies?.latest?.summary)) continue;
+      const evaluated = await evaluateAndRecord(work, attemptId, listed);
+      waitSeconds = widerWait(waitSeconds, evaluated.waitSeconds);
+      failed ||= evaluated.failed;
     }
     return { ...(waitSeconds !== undefined ? { waitSeconds } : {}), failed };
+  }
+
+  /** One fresh evaluation of a Work's Dependencies, recorded with the listing's summary it answers; returns what its read contributes to the round. */
+  async function evaluateAndRecord(
+    work: { work_id: string; ticket: TicketRef },
+    attemptId: string,
+    summary: DependencySummary | undefined,
+  ): Promise<{ waitSeconds: number | undefined; failed: boolean }> {
+    const { evaluation, observation } = await evaluateWorkDependencies(
+      deps.ticketAccess,
+      deps.ownCycles,
+      work.ticket,
+      attemptId,
+      async result => (await deps.stackBase?.(work.work_id, result)) ?? null,
+    );
+    await deps.record(work.work_id, summary ? { ...evaluation, summary } : evaluation);
+    let waitSeconds: number | undefined;
+    let failed = false;
+    for (const problem of observation.problems) {
+      waitSeconds = widerWait(waitSeconds, problem.waitSeconds);
+      if (problem.observedCode && transient.has(problem.observedCode)) failed = true;
+    }
+    return { waitSeconds, failed };
   }
 
   /** What the views of a round that observed the repository's listing say of the admission refusals of its Tickets (recorded before any Notice is sent). */
@@ -542,7 +587,7 @@ export function createPoller(deps: {
       );
       let failed = outcomes.some(outcome => outcome.failed);
       if (waitSeconds === undefined) {
-        const evaluated = await dependencies(listing.repositoryId, attemptId, entry_.scope);
+        const evaluated = await dependencies(listing, attemptId, entry_.scope);
         if (evaluated.waitSeconds !== undefined) waitSeconds = evaluated.waitSeconds;
         failed ||= evaluated.failed;
       }

@@ -1,5 +1,5 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
-import type { DependencyAccess, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
+import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
   Harness,
@@ -1632,6 +1632,8 @@ export type DependencyEvaluation = {
   released?: StackRelease;
   /** Why this pending Work did not stack, in a repository with `stackedPullRequests` on (a diagnostic: it holds nothing). */
   notStacked?: NotStacked;
+  /** What the round's listing summarized of the Ticket's Dependencies: a published Work's are read again only when it changes. */
+  summary?: DependencySummary;
 };
 export type DependencyState = {
   latest: DependencyEvaluation | null;

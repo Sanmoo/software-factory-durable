@@ -8,6 +8,7 @@ type Counts = Usage['byOrigin'];
 /** A label for every origin: a new origin does not compile until it has its label here. */
 const origins: Record<GitHubOrigin, string> = {
   polling: 'Polling',
+  'dependency-rereads': 'Releitura de Dependências',
   publication: 'Publicação',
   readiness: 'Prontidão e checks',
   feedback: 'Feedback humano',

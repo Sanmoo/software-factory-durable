@@ -271,6 +271,13 @@ export async function admitTicket(
   }, BACKGROUND_CONTEXT);
 }
 
+/** Open Works of one repository with their own pull request published and no pending queue work, by admission sequence. */
+export async function publishedWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
+  return (await readWorks(session)).filter(
+    work => work.repository.repositoryId === repositoryId && work.result === 'open' && !work.queue.pending && work.publication?.state === 'published',
+  );
+}
+
 /** Open Works with pending queue work of one repository (by immutable id), FIFO by admission sequence. */
 export async function pendingWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
   return (await readWorks(session)).filter(work => work.repository.repositoryId === repositoryId && work.result === 'open' && work.queue.pending);
@@ -416,8 +423,10 @@ export async function recordDependencies(
       impediment({ ...item, since: known.get(item.code) ?? item.since }, owner),
     );
     work.impediments = [...work.impediments.filter(item => !(dependencyImpedimentCodes as readonly string[]).includes(item.code)), ...derived];
+    // A read outside the polling round saw no listing: the summary of the last one still stands for what was read since.
+    const summary = evaluation.summary ?? previous.latest?.summary;
     work.dependencies = {
-      latest: evaluation,
+      latest: summary ? { ...evaluation, summary } : evaluation,
       lastComplete: lastCompleteOf(evaluation, previous.lastComplete),
     };
     if (before !== evaluation.conclusion)

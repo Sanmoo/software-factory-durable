@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   dependencyImpedimentCodes,
   dependencyImpediments,
+  dependenciesMayHaveChanged,
   dispatchBlockers,
   notPublishableImpediment,
   evaluateDependencies,
@@ -630,4 +631,14 @@ test('a release without a holding reason left lets the Work start; one with any,
   assert.equal(startable({ conclusion: 'pending', released, reasons: [{ code: 'OTHER', ticket: key(298) }] }), true, 'only satisfaction codes hold');
   assert.equal(startable({ conclusion: 'inconclusive', released, reasons: [] }), false);
   assert.equal(startable({ conclusion: 'pending', reasons: [] }), false, 'pending with no Base at all');
+});
+
+test('a published Work is read again only when the listing summary differs from the one its last evaluation saw, or says nothing', () => {
+  const read = (value: string) => ({ kind: 'read' as const, value });
+  assert.equal(dependenciesMayHaveChanged(read('1/1'), read('1/1')), false, 'equal');
+  assert.equal(dependenciesMayHaveChanged(read('1/2'), read('1/1')), true, 'different');
+  assert.equal(dependenciesMayHaveChanged({ kind: 'absent' }, read('1/1')), true, 'absent from the listing');
+  assert.equal(dependenciesMayHaveChanged({ kind: 'unreadable' }, read('1/1')), true, 'unreadable in the listing');
+  assert.equal(dependenciesMayHaveChanged(read('1/1'), undefined), true, 'never seen');
+  assert.equal(dependenciesMayHaveChanged(read('1/1'), { kind: 'absent' }), true, 'the last evaluation saw none');
 });
