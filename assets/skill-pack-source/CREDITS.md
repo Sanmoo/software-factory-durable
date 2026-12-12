@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v25
+# Credits and licenses — factory-skills-v26
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -119,6 +119,11 @@
   "Observações dos Revisores", filled only from the notes list of the publication request (the role and the text as the request gives them,
   quoted as data, and how many were omitted) and left out when the request lists none; a note is never a finding and never gets a treatment,
   so it never enters "Achados dos Revisores". The prompt templates point at this version's guest paths. v1–v24 are unchanged.
+- `factory-skills-v26` (26.0.0, ticket 794) = `factory-skills-v25` with the gates the Builder declares: `implement` stops proving that a gate
+  ran (the exact call, alone and last, the content snapshot, the authorized waiver) and declares instead what it ran and the result it
+  declares, or that it did not run it and why, which the Factory trusts; `pr` gains the section "Gates declarados" with the gates the
+  publication request lists as failed or not run and the reason the Builder gave, and its Validation says the gates are the Builder
+  declaration. The prompt templates point at this version's guest paths. v1–v25 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

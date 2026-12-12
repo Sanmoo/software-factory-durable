@@ -2,7 +2,7 @@
 
 Status: aceita (spec #483, 2026-12-05); estendida pela spec #493 (2026-12-06): o fecho de imports do próprio teste também não seleciona.
 
-**Contexto.** Um teste de composição executa uma raiz de `src/entrypoints/` como processo separado. Até aqui, a validação por mudança o selecionava por qualquer arquivo alterado no fecho de imports das raízes que ele executa. Medida em 2026-12-05, uma linha em `src/workers/gates.ts` selecionou 57 testes de composição só porque o arquivo está no fecho de `src/entrypoints/worker.ts`: 1140 s de 2326 s de lanes (49 %), e a validação levou 320 s contra a meta de 180 s ([ADR 0012](0012-validation-by-change-in-180-s-and-release-family-only-integral.md)).
+**Contexto.** Um teste de composição executa uma raiz de `src/entrypoints/` como processo separado. Até aqui, a validação por mudança o selecionava por qualquer arquivo alterado no fecho de imports das raízes que ele executa. Medida em 2026-12-05, uma linha em `src/workers/declarations.ts` (então `gates.ts`) selecionou 57 testes de composição só porque o arquivo está no fecho de `src/entrypoints/worker.ts`: 1140 s de 2326 s de lanes (49 %), e a validação levou 320 s contra a meta de 180 s ([ADR 0012](0012-validation-by-change-in-180-s-and-release-family-only-integral.md)).
 
 **Decisão.**
 
@@ -17,7 +17,7 @@ Status: aceita (spec #483, 2026-12-05); estendida pela spec #493 (2026-12-06): o
 
 ## Extensão: o fecho do próprio teste também não seleciona (spec #493)
 
-**Contexto.** Depois da regra acima, uma linha em `src/workers/gates.ts` ainda levou 315 s (2026-12-05). Os testes de composição mais caros entravam pelo próprio fecho de imports: o fixture importa módulos de Workers, e uma linha em Workers alcança o teste pelo grafo.
+**Contexto.** Depois da regra acima, uma linha em `src/workers/declarations.ts` (então `gates.ts`) ainda levou 315 s (2026-12-05). Os testes de composição mais caros entravam pelo próprio fecho de imports: o fixture importa módulos de Workers, e uma linha em Workers alcança o teste pelo grafo.
 
 **Decisão.**
 

@@ -54,7 +54,7 @@ authorized scope change (section 6). Follow the `preserve` procedure below exact
    Factory policy; a conflict without a clear resolution is a blocker (step 6).
 5. LAST, write each `sources.json` (one in `spec/vN/`, one in `instructions/vN/`) as a JSON object
    `{"version": "vN", "complete": true, "capturedAt": "<UTC ISO time>", "sources": [{"origin": "<URL or repo path>", "copy": "<file>",
-   "retrievedAt": "<UTC ISO time>", "sha256": "<hex of the copy>", "revision": "<base commit of a repository file; null for the Ticket, a public page and an MCP result>"}]}`,
+"retrievedAt": "<UTC ISO time>", "sha256": "<hex of the copy>", "revision": "<base commit of a repository file; null for the Ticket, a public page and an MCP result>"}]}`,
    plus `"arguments"` for an MCP result.
    Compute hashes with `sha256sum`. Write it with a temporary name and rename it into place. A version whose `sources.json` is missing,
    unparsable or `"complete": false` (for example a capture interrupted before its end) is NOT ready: never complete or repair it in
@@ -120,41 +120,42 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
 **When the invocation's execution context contains `reviews=factory-handoff`**, the implementation is finished by calling the
 `handoff` tool, NOT by a final message.
 
-**Gates.** Identify the documented gates of this repository and Ticket: tests, typecheck, lint and any other command the Ticket, its
-referenced documents or the preserved instructions require, each with its source (`<preserved copy path>#<section>`), its exact command
-and the directory it runs in. The Factory `bash` tool ALWAYS runs in `/workspace`: declare that as the gate `cwd` and put any directory
-change inside the command (`cd /workspace/checkout && npm test`), never only in the declared cwd. A gate is the project's command alone,
-without environment details: never add installs, version switches or environment setup to it. Commit first, then run the gates with
-`bash` as your LAST commands before each `handoff` (anything you run or write after a gate makes it not current, and so does any command
-that changes the checkout, even if you also declare it as a gate). The Factory takes each gate's result (exit code and protected output)
-and its content snapshot ONLY from its own record of your `bash` calls with exactly that command: never claim a result you did not get, and
-never copy or edit output as evidence.
-**Run each gate exactly, alone, last.** Run the exact documented gate command as its own `bash` call, by itself, as the last command(s)
-before the `handoff`: never inside a compound command (`git add && git commit && <gate>`, `git status && <gate>`, a script that also
-runs the gate). A gate run inside a compound command is never bound to the gate, even when it passes; the Factory keeps the result of
-your last `bash` call of exactly that command. The `handoff` refuses a `run` gate whose last exact call failed or never happened: run
-it alone (after fixing the proposal when it failed) and hand off again, or declare it `not-run` as below.
-A gate you cannot run (missing instruction, impossible in this guest, or a failure you cannot resolve) is not success: declare it
-`not-run` with the reason AND ask the operator (`ask_user`) for explicit guidance, unless a concrete prior authorization already exists.
-A gate is `waived` only with such an authorization (`{"kind":"question","questionId":...}` of an answered Factory question, or
-`{"kind":"preserved-source","reference":"/artifacts/spec/vN/<copy>#<section>"}`). A waiver never satisfies a GitHub required check: name
-it in `requiredCheck` when the gate corresponds to one.
+**Gates — your declaration.** Identify the gates of this repository and Ticket: tests, typecheck, lint and any other command the Ticket, its
+referenced documents or the preserved instructions require. Run them with `bash` as you need them, and declare them with `cwd` `/workspace`
+(the Factory `bash` tool always runs there, so put any directory change inside the command: `cd /workspace/checkout && npm test`) and its
+`source` (`<preserved copy path>#<section>`). A gate is the project's command alone, without environment details: never add installs, version
+switches or environment setup to it. Commit first, and run the gates again after your last change: a declaration about content you have
+already replaced is worth nothing to a human reviewer.
+
+The Factory **trusts what you declare**. It never verifies that a command ran, so there is nothing to prove and no call shape to keep: what
+matters is that your declaration is TRUE and USEFUL to whoever reviews the pull request.
+
+- `passed` — you ran it and it passed. Give no reason.
+- `failed` — you ran it and it failed. Always give the reason: what fails, and what you did or why you stopped there.
+- `not-run` — you did not run it (no documented command, impossible in this guest, or a failure you could not resolve). Always give the
+  reason, and say what a human should do about it.
+
+A gate you declare `failed` or `not-run` never blocks anything: the delivery and the publication go on, and the pull request lists that gate
+and your reason in its own section, for the person who reviews and merges. Never declare a gate you did not run as `passed`, and never
+declare a gate only to say that none exists: that is what `not-run` with its reason is for. When a declared gate corresponds to a GitHub
+required check, name it in `requiredCheck`: the GitHub readiness still observes it, whatever you declare.
 
 **Rounds** (when the context also contains `review-rounds=multi`):
 
 1. When the proposal is complete in `/workspace/checkout` (committed or not), call `handoff` alone in its turn, with
-   `gates` (every documented gate: `id`, `source`, `command`, `cwd`, `status` `run`|`not-run`|`waived`, `reason`, `authorization`,
-   `requiredCheck`) and, after the first round, `treatments`. Then stop: the Factory suspends all your tools and turns.
+   `gates` (every gate you declare: `id`, `source`, `command`, `cwd`, `status` `passed`|`failed`|`not-run`, the `reason` a failure or a gate
+   not run requires, `requiredCheck` when it is a GitHub required check) and, after the first round, `treatments`. Then stop: the Factory
+   suspends all your tools and turns.
 2. The Factory's answer arrives as your next message: either the Standards/Spec results of a new round, or the notice that no new round
    is needed (your content is unchanged since the last reviewed round, or a commit holds exactly the reviewed content).
-3. Treat EVERY finding of a round: fix it (then re-run the relevant gates), or do not adopt it with a justification and evidence.
+3. Treat EVERY finding of a round: fix it (then re-run the relevant gates and declare them again), or do not adopt it with a justification and evidence.
    You decide whether to adopt each finding, whatever its basis: the Reviewers' opinions help you decide and never stop the publication.
    A heuristic is a judgement call, not a mandatory violation, and an internal disagreement needs no arbitration by itself.
    Declaring a treatment for every finding is recommended: it goes to the pull request and it does not block the publication. The human
    reviewer sees there each finding with your treatment and justification, and a finding you left untreated as "sem tratamento declarado".
    Not adopting a REQUIREMENT finding needs no question; you may still ask the operator (`ask_user`) when you want their opinion on a
-   finding, and cite the answered question as the `authorization`. A waiver, or an approval required by a skill (such as TDD seams),
-   without a concrete prior authorization is still a question for the operator (`ask_user`, section 1.6), never a guess. A failed,
+   finding, and cite the answered question as the `authorization`. An approval a skill requires (such as TDD seams), without a concrete
+   prior authorization, is still a question for the operator (`ask_user`, section 1.6), never a guess. A failed,
    cancelled or incomplete review is NOT an approval and NOT zero findings.
    `fixed` means you changed the content after that round: a `fixed` that no LATER round reviewed with different content is shown in the
    pull request as `fix-not-reviewed`, and a cited authorization the Factory cannot match as `authorization-not-correlated`. When the
@@ -175,8 +176,9 @@ as in step 3 and finish, listing per finding id `fixed` or `not adopted: <justif
 
 If a blocker (section 1.6) stops you before a proposal exists, do not hand off: call `ask_user` as section 1.6 says.
 
-Finish with a short final message: the preserved version `vN`, the commits you made (hashes), each gate with its real result (or why it
-was not run), the treatment of every finding (when reviews ran) and anything left undone. Do not claim success for a gate you did not run.
+Finish with a short final message: the preserved version `vN`, the commits you made (hashes), each declared gate with the result you declare
+(or why you did not run it), the treatment of every finding (when reviews ran) and anything left undone. Never claim success for a gate you
+did not run.
 
 ## 4. Resume in a NEW session (recovery instruction)
 
@@ -238,8 +240,8 @@ conversation: it carries the accepted answer to your question and/or authorized 
 
 ## 8. Publication requested by the Factory (publish-only activation)
 
-After the Execution ended and the Factory verified the reviews and gates over the final content (your treatments are recorded, never a
-block), it looks for your own publication and, when there is none (or a later verified commit must update your own pull request), starts
+After the Execution ended and the Factory verified the reviews over the final content (your treatments and your declared gates are
+recorded, never a block), it looks for your own publication and, when there is none (or a later verified commit must update your own pull request), starts
 a PUBLISH-ONLY activation: a new session that starts with "Factory publication instruction", without the `handoff` and `edit` tools.
 Only then you hold a credential that can push your own branch and open or update your own pull request. Follow that instruction and
 section "Factory publication" of the `pr` skill exactly:
