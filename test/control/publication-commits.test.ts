@@ -14,9 +14,9 @@ import {
   confirmStart,
   recordEnd,
   recordIssuance,
-  recordPhase,
   releaseAfterCessation,
 } from '../../src/control/durable/execution.js';
+import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import { acceptPublicationReevaluation, recordDiscovery } from '../../src/control/durable/publication.js';
 import { blockLostCommit } from '../../src/control/rules/reconciliation.js';
 import type { ControlInput, DependencyEvaluation, DivergenceView, PublicationView } from '../../src/control/types.js';
@@ -90,8 +90,8 @@ async function ready(t: { after(fn: () => Promise<void>): void }) {
     });
     if (reserved.kind !== 'reserved') return reserved;
     const id = reserved.execution.executionId;
-    await recordPhase(session, work_id, id, 'reserved', 'prepared', 'execution-prepared', () => {});
-    await recordPhase(session, work_id, id, 'prepared', 'booted', 'execution-booted', () => {});
+    await recordPhaseEvent(session, work_id, id, { phase: 'prepare', event: { kind: 'prepared' } });
+    await recordPhaseEvent(session, work_id, id, { phase: 'start', event: { kind: 'booted' } });
     await recordIssuance(session, work_id, id, { requestedAt: 'x', outcome: 'requested' });
     await recordIssuance(session, work_id, id, { outcome: 'issued', metadata: grant(purpose) });
     const activation = await confirmActivation(session, work_id, id, attempt, grant(purpose), 'p');

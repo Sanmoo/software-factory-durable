@@ -37,7 +37,6 @@ import {
   recordActivity,
   recordEnd,
   recordIssuance,
-  recordPhase,
   recordRenewal,
   recordRevocation,
   recordRevocationIntent,
@@ -48,6 +47,7 @@ import {
   stopRenewal,
   withdrawCredentials,
 } from './execution.js';
+import { recordPhaseEvent } from './execution-phases.js';
 import { workingTicket } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
 import {
@@ -482,11 +482,19 @@ async function startBoot(state: ExecutionState, ports: PhasePorts): Promise<Phas
   // A boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
   const bootPack = started.seeds?.find(seed => seed.name.startsWith('factory/skill-pack/'));
   if (!state.pack && bootPack) state.pack = bootPack;
-  const booted = await recordPhase(session, work.work_id, execution.executionId, 'prepared', 'booted', 'execution-booted', current => {
-    current.dispatch.boot = started.boot;
-    if (bootPack) current.request.skillPack = { name: bootPack.name, manifestSha256: bootPack.manifestSha256 };
+  const booted = await recordPhaseEvent(session, work.work_id, execution.executionId, {
+    phase: state.phase,
+    event: { kind: 'booted' },
+    execution: current => {
+      current.dispatch.boot = started.boot;
+      if (bootPack) current.request.skillPack = { name: bootPack.name, manifestSha256: bootPack.manifestSha256 };
+    },
+    // An operational boot ends a run of capacity refusals: the next one waits again from the first wait.
+    work: current => {
+      if (current.bootDeferral) current.bootDeferral = null;
+    },
   });
-  return booted.kind === 'advanced' ? { kind: 'booted' } : { kind: 'stale' };
+  return booted.kind === 'recorded' ? { kind: 'booted' } : { kind: 'stale' };
 }
 
 /** The Executions of the Work before `executionId`: `work` is the record read before it was admitted, whose `execution` is the previous one. */
@@ -1436,6 +1444,27 @@ function conductorOf(deps: ConductorDependencies) {
       });
   };
   /**
+   * The remedy the Operator accepted with a retry, applied by THIS preparation in its own commit: the divergent copies the relevant
+   * environment replaced are on the history, and the Work stops waiting for the remedy.
+   */
+  const applyStartRemedy = (
+    work: WorkRecord,
+    executionId: string,
+    remedy: WorkRecord['startRemedy'] | null,
+    seeds: readonly { name: string; replaced?: string }[],
+  ) => {
+    if (!remedy || work.startRemedy?.request_id !== remedy.request_id) return;
+    const replaced = seeds.filter(seed => seed.replaced).map(seed => `${seed.name}->${seed.replaced}`);
+    work.history.push({
+      at: new Date().toISOString(),
+      event: 'start-remedy-applied',
+      origin: 'controller-recovery',
+      executionId,
+      detail: `${remedy.request_id}:${remedy.remedy}:${replaced.length ? replaced.join(',') : 'no divergent copy found'}`.slice(0, 512),
+    });
+    work.startRemedy = null;
+  };
+  /**
    * Reads what a dropped tool channel left unconfirmed on a boot and records it durably (idempotent). `unread`: the code of a read or a record that FAILED: visible on the Work's history, and
    * never the same as an empty report.
    */
@@ -2191,50 +2220,32 @@ function conductorOf(deps: ConductorDependencies) {
         branch: execution.request.branch,
       };
       const originAtStart: OriginObservation = origin.branch;
-      if (
-        (
-          await recordPhase(
-            session,
-            work.work_id,
-            executionId,
-            'reserved',
-            'prepared',
-            'execution-prepared',
-            current => {
-              current.dispatch.environment = prepared.environment;
-              current.origin = { atStart: originAtStart, startCommit: clone.commit };
-              current.request.baseCommit = checkout.baseCommit;
-              current.request.checkout = checkout.path;
-              current.request.skillPack = pack ? { name: pack.name, manifestSha256: pack.manifestSha256 } : null;
-              // Ticket 44: what this environment was created from (declaration hash + resolved manifest), recorded with the Execution.
-              if ('base' in prepared && prepared.base) current.request.environment = prepared.base;
-            },
-            current => {
-              noteTrunkMove(current, executionId, move);
-              if ('base' in prepared && prepared.base)
-                current.history.push({
-                  at: new Date().toISOString(),
-                  event: 'environment-evaluated',
-                  origin: 'controller-dispatch',
-                  detail: `environment-base:${prepared.base.base}:${prepared.base.declarationSha256}:${prepared.base.manifestSha256}:${prepared.base.reused ? 'reused' : 'created'}`,
-                });
-              if (environmentRetry && current.environmentRetry?.request_id === environmentRetry.request_id) current.environmentRetry = null;
-              if (!remedy || current.startRemedy?.request_id !== remedy.request_id) return;
-              const replaced = seeds.filter(seed => seed.replaced).map(seed => `${seed.name}->${seed.replaced}`);
-              current.history.push({
-                at: new Date().toISOString(),
-                event: 'start-remedy-applied',
-                origin: 'controller-recovery',
-                executionId,
-                detail: `${remedy.request_id}:${remedy.remedy}:${replaced.length ? replaced.join(',') : 'no divergent copy found'}`.slice(0, 512),
-              });
-              current.startRemedy = null;
-            },
-          )
-        ).kind !== 'advanced'
-      ) {
-        return { kind: 'stale' };
-      }
+      const recorded = await recordPhaseEvent(session, work.work_id, executionId, {
+        phase: state.phase,
+        event: { kind: 'prepared' },
+        execution: current => {
+          current.dispatch.environment = prepared.environment;
+          current.origin = { atStart: originAtStart, startCommit: clone.commit };
+          current.request.baseCommit = checkout.baseCommit;
+          current.request.checkout = checkout.path;
+          current.request.skillPack = pack ? { name: pack.name, manifestSha256: pack.manifestSha256 } : null;
+          // What this environment was created from (declaration hash + resolved manifest), recorded with the Execution.
+          if ('base' in prepared && prepared.base) current.request.environment = prepared.base;
+        },
+        work: current => {
+          noteTrunkMove(current, executionId, move);
+          if ('base' in prepared && prepared.base)
+            current.history.push({
+              at: new Date().toISOString(),
+              event: 'environment-evaluated',
+              origin: 'controller-dispatch',
+              detail: `environment-base:${prepared.base.base}:${prepared.base.declarationSha256}:${prepared.base.manifestSha256}:${prepared.base.reused ? 'reused' : 'created'}`,
+            });
+          if (environmentRetry && current.environmentRetry?.request_id === environmentRetry.request_id) current.environmentRetry = null;
+          applyStartRemedy(current, executionId, remedy, seeds);
+        },
+      });
+      if (recorded.kind !== 'recorded') return { kind: 'stale' };
       state.pack = pack;
       state.prepared = { checkout, clone, continuity, move, originAtStart };
       return { kind: 'prepared' };
