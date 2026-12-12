@@ -9,7 +9,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/work-record.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubConsumption, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import type { GitHubConsumption } from '../../src/contracts/index.js';
+import type { GitHubConsumption, ReviewFinding, ReviewerNote } from '../../src/contracts/index.js';
 import {
   app,
   visualEvidenceCommandOf,
@@ -30,7 +30,13 @@ async function harness(
   t: { after(fn: () => Promise<void>): void },
   remote: Remote,
   scripts: Script[],
-  options: { reviews?: boolean; repository?: ConfiguredRepository; github?: GitHubConsumption } = {},
+  options: {
+    reviews?: boolean;
+    repository?: ConfiguredRepository;
+    github?: GitHubConsumption;
+    reviewerFindings?: ReviewFinding[];
+    reviewerNotes?: ReviewerNote[];
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-publication-'));
   const github = githubDoubles(remote);
@@ -344,6 +350,48 @@ const readyForHumanReview = async (h: Awaited<ReturnType<typeof harness>>) => {
   return h.work();
 };
 
+test('the publication request carries every finding and every observation the review recorded, up to their limits', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const findings = Array.from({ length: 8 }, (_value, index) => ({
+    id: `S${index + 1}`,
+    basis: 'requirement' as const,
+    reference: '/artifacts/spec/v1/ticket.md#solution',
+    location: { path: '/workspace/checkout/docs/a.md', line: index + 1 },
+    summary: `Finding ${index + 1}: ${'a long summary '.repeat(8)}`,
+  }));
+  const notes = Array.from({ length: 8 }, (_value, index) => ({ detail: `Observation ${index + 1}: ${'a long note '.repeat(10)}` }));
+  const treatments = findings.map((finding, index) => ({
+    round: 1,
+    role: 'spec' as const,
+    findingId: finding.id,
+    outcome: 'not-adopted' as const,
+    justification: `Justification ${index + 1}: ${'the Ticket does not require it '.repeat(4)}`,
+    evidence: null,
+    authorization: null,
+  }));
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: 'd'.repeat(40), treatments },
+      { kind: 'publish', publish: publishOwn(), end: 'success' },
+    ],
+    { reviewerFindings: findings, reviewerNotes: notes },
+  );
+  await h.start();
+  await h.settle(async () => (await h.work())?.publication?.state === 'published', 'published');
+  const publisher = h.activations().find(item => item.phaseId === 'builder-publication')!;
+  // Both reviewers record the same eight findings and observations: sixteen of each, and the lists are full to their own limit.
+  assert.match(
+    publisher.prompt,
+    /Reviewer findings \(for the "Achados dos Revisores" section of the pr skill; 16 findings, 8 listed, 8 omitted\)/,
+    'the list is full, and what stays out is said, never silently',
+  );
+  for (const index of [1, 8]) assert.ok(publisher.prompt.includes(`"S${index}"`), `finding S${index}`);
+  assert.match(publisher.prompt, /Reviewer notes \(for the "Observações dos Revisores" section of the pr skill; 16 notes, 8 listed, 8 omitted\)/);
+  assert.ok(publisher.prompt.includes('Observation 8:'), 'the last observation of the list is there too');
+});
+
 test('Visual evidence: the PNG the Builder left is published to the hidden evidence ref by the exact command, the body embeds it by its commit and the Work is ready for human review', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
@@ -432,49 +480,7 @@ test("Visual evidence: an evidence commit with a file the program never accepts 
   );
 });
 
-test('a Work recorded with a prompt-size stop and a session replaced by size stays readable', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const h = await harness(t, remote, [
-    { kind: 'implement', head: 'd'.repeat(40) },
-    { kind: 'publish', publish: publishOwn(), end: 'success' },
-  ]);
-  await h.implemented();
-  await h.settle(async () => publicationOf(await h.work()).state === 'published', 'published');
-  const { work_id } = await h.work();
-  await h.stop();
-  const store = await openStore(h.storagePath);
-  await store.session.commit(async tx => {
-    const work = (await tx.doc(works, work_id, null)).work!;
-    const execution = work.execution!;
-    work.impediments = [
-      ...work.impediments,
-      { code: 'PROMPT_TOO_LARGE', scope: 'work', since: '2026-12-11T00:00:00.000Z', nextStep: 'Shorten the Ticket.', owner: 'developer' },
-    ];
-    execution.request = {
-      ...execution.request,
-      session: {
-        mode: 'replace',
-        reason: 'CONTINUATION_TOO_LARGE',
-        previousExecutionId: 'old-execution',
-        previous: null,
-        decidedAt: '2026-12-11T00:00:00.000Z',
-      },
-    } as unknown as typeof execution.request;
-  }, BACKGROUND_CONTEXT);
-  await store.close();
-  const stored = await openControl({ storagePath: h.storagePath, runtimeInventory: 'unknown' });
-  const shown = (await stored.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
-  assert.ok(
-    shown.work.impediments.some(item => item.code === 'PROMPT_TOO_LARGE'),
-    'the old stop is shown as it was recorded',
-  );
-  assert.equal((shown.work.execution!.request.session as { reason?: string }).reason, 'CONTINUATION_TOO_LARGE');
-  const stopped = new AbortController();
-  stopped.abort();
-  await stored.run(stopped.signal);
-});
-
-test('a Work recorded with codes the Factory no longer emits stays readable: a reviewer REVIEWER_PROMPT_TOO_LARGE, a description DESCRIPTION_TOO_LONG', async t => {
+test('a Work recorded with codes the Factory no longer emits stays readable: a prompt-size stop and a session replaced by size, a reviewer REVIEWER_PROMPT_TOO_LARGE, a description DESCRIPTION_TOO_LONG', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, [
     { kind: 'implement', head: 'd'.repeat(40) },
@@ -491,6 +497,21 @@ test('a Work recorded with codes the Factory no longer emits stays readable: a r
     const reviewer = reviewed.review!.rounds[0]!.reviewers.standards;
     Object.assign(reviewer, { state: 'failed', opinion: null, failure: { code: 'REVIEWER_PROMPT_TOO_LARGE', nextStep: 'Shorten the Ticket.' } });
     work.publication!.description = { conformant: false, reasons: ['DESCRIPTION_TOO_LONG'] };
+    work.impediments = [
+      ...work.impediments,
+      { code: 'PROMPT_TOO_LARGE', scope: 'work', since: '2026-12-11T00:00:00.000Z', nextStep: 'Shorten the Ticket.', owner: 'developer' },
+    ];
+    const ran = work.execution!;
+    ran.request = {
+      ...ran.request,
+      session: {
+        mode: 'replace',
+        reason: 'CONTINUATION_TOO_LARGE',
+        previousExecutionId: 'old-execution',
+        previous: null,
+        decidedAt: '2026-12-11T00:00:00.000Z',
+      },
+    } as unknown as typeof ran.request;
   }, BACKGROUND_CONTEXT);
   await store.close();
   const stored = await openControl({ storagePath: h.storagePath, runtimeInventory: 'unknown' });
@@ -498,6 +519,11 @@ test('a Work recorded with codes the Factory no longer emits stays readable: a r
   const round = executionsOf(shown.work).find(execution => execution.review?.rounds.length)!.review!.rounds[0]!;
   assert.deepEqual(round.reviewers.standards.failure, { code: 'REVIEWER_PROMPT_TOO_LARGE', nextStep: 'Shorten the Ticket.' });
   assert.deepEqual(publicationOf(shown.work).description, { conformant: false, reasons: ['DESCRIPTION_TOO_LONG'] });
+  assert.ok(
+    shown.work.impediments.some(item => item.code === 'PROMPT_TOO_LARGE'),
+    'the stop of an older version is shown as it was recorded',
+  );
+  assert.equal((shown.work.execution!.request.session as { reason?: string }).reason, 'CONTINUATION_TOO_LARGE');
   const stopped = new AbortController();
   stopped.abort();
   await stored.run(stopped.signal);

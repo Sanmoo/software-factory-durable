@@ -2,7 +2,16 @@
 // Host's closing capture), clean scripted reviewers, Sandbox lifecycle/identity and Builder credentials. Never a real VM/worker/model.
 import assert from 'node:assert/strict';
 import type { AdapterExecutionPorts, Control } from '../../src/control/types.js';
-import type { DeclaredGate, IncorporationSummary, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type {
+  DeclaredGate,
+  FindingTreatment,
+  IncorporationSummary,
+  ProposalHandoff,
+  ProposalIdentity,
+  ReviewFinding,
+  ReviewerNote,
+  ReviewOpinion,
+} from '../../src/contracts/index.js';
 import type { PullRequestCandidate } from '../../src/code-repository/index.js';
 import { createHash } from 'node:crypto';
 import {
@@ -87,6 +96,8 @@ export type Script =
       patchId?: string;
       /** The Builder keeps working until this settles, before its first handoff: what happens meanwhile happens during the Execution. */
       hold?: Promise<void>;
+      /** What the Builder declares about the round's findings with its handoff (default: none). */
+      treatments?: FindingTreatment[];
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
   /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as `gh pr edit` would. */
@@ -210,6 +221,10 @@ export function executionDoubles(
     /** The monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: AdapterExecutionPorts['clock'];
     /** A preparation the Sandbox REFUSES instead of succeeding (undefined = the ordinary success). */
     prepareRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
+    /** What every reviewer of a round points (default: none, a clean conclusion). */
+    reviewerFindings?: ReviewFinding[];
+    /** What every reviewer says it did not verify (default: nothing). */
+    reviewerNotes?: ReviewerNote[];
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
@@ -366,6 +381,8 @@ export function executionDoubles(
             detail: { prompt: invocation.prompt, round: invocation.review?.round ?? null, required: invocation.review?.required ?? [] },
           });
           const review = invocation.review!;
+          const findings = structuredClone(options.reviewerFindings ?? []);
+          const notes = structuredClone(options.reviewerNotes ?? []);
           const opinion: ReviewOpinion = {
             version: 1,
             role: role as 'spec',
@@ -377,11 +394,12 @@ export function executionDoubles(
             model: { providerId: 'openai', modelId: 'gpt-6-luna' },
             profile: { id: 'p', modelBudget: 'reviewer-v1' },
             input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
-            conclusion: 'clean',
+            conclusion: findings.length ? 'findings' : 'clean',
             code: null,
             coverage: { scope: 'broad', justification: 'all', examined: [] },
-            findings: [],
+            findings,
             limitations: [],
+            ...(notes.length ? { notes } : {}),
             hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
             finalMessageSha256: null,
             recordedAt: new Date().toISOString(),
@@ -582,7 +600,11 @@ export function executionDoubles(
             round: 1,
             status: 'captured',
             summary: withPreserved(summary(1, script.head, branch, committed)),
-            declarations: { treatments: [], gates: [gate(script.gate ?? 'passed')], ...(script.incorporation ? { incorporation: script.incorporation } : {}) },
+            declarations: {
+              treatments: script.treatments ?? [],
+              gates: [gate(script.gate ?? 'passed')],
+              ...(script.incorporation ? { incorporation: script.incorporation } : {}),
+            },
           },
           script.closingFailure
             ? { round: 2, status: 'failure', code: script.closingFailure, detail: 'GIT_FAILED:git-head', closing: true }
