@@ -345,7 +345,7 @@ export function evaluateDependencies(input: { observation: DependencyObservation
  * only asks for the full read; it never releases or stacks anything on its own.
  */
 export const dependenciesMayHaveChanged = (listed: DependencySummary, seen: DependencySummary | undefined) =>
-  !seen || listed.kind === 'unreadable' || listed.kind !== seen.kind || (listed.kind === 'read' && seen.kind === 'read' && listed.value !== seen.value);
+  !seen || listed.kind === 'unreadable' || listed.kind !== seen.kind || (listed as { value?: string }).value !== (seen as { value?: string }).value;
 
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);

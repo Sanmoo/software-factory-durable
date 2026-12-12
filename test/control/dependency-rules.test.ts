@@ -548,6 +548,11 @@ test('an Execution of a Work published over the trunk and not on a stack yet sta
   const latest = { stackedOn: { work_id: 'w-299', label: '#299', url: url(299), pullRequest: 310, branch: 'factory/299-base' } };
   assert.equal(startBranch({ repository, publication: { state: 'published', base: 'main' }, dependencies: { latest } }), 'main');
   assert.equal(startBranch({ repository, publication: { state: 'awaiting-discovery', base: 'main' }, dependencies: { latest } }), 'factory/299-base');
+  assert.equal(
+    startBranch({ repository, publication: { state: 'published', base: 'factory/299-base' }, dependencies: { latest } }),
+    'factory/299-base',
+    'over its Base',
+  );
   const moved = { repository, stack: { base: 'w-299' }, publication: { state: 'published', base: 'factory/299-base' }, dependencies: { latest } };
   assert.equal(startBranch(moved), 'factory/299-base', 'once moved, over the branch its pull request targets');
 });
@@ -701,6 +706,14 @@ test('a Work is the Base of others while an open Work stands on it, recorded on 
   assert.equal(baseOfOthers('w-299', [{ result: 'open', stack: { base: 'w-299' } }]), true, 'on a stack above it');
   assert.equal(baseOfOthers('w-299', [{ result: 'delivered', stack: { base: 'w-299' } }]), false, 'no longer open');
   assert.equal(baseOfOthers('w-299', [{ result: 'open', stack: { base: 'w-300' } }, { result: 'open' }]), false, 'over another Work');
+  assert.equal(
+    baseOfOthers('w-299', [
+      { result: 'open', stack: { base: 'w-300' } },
+      { result: 'open', stack: { base: 'w-299' } },
+    ]),
+    true,
+    'one of them',
+  );
 });
 
 test("a Work published over the trunk enters its Dependency's pile alone, moves its own pile there, or does not stack when a person's pull request is in it", () => {
