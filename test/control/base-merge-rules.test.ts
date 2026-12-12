@@ -11,6 +11,7 @@ import {
   deliveredBaseOf,
   deliveredBaseUnreadOf,
   leftStack,
+  retargetedTarget,
   sameBaseMergeCommitUnread,
   trunkMove,
   unreadBaseMerges,
@@ -325,11 +326,30 @@ test('only the Bases Delivered without a commit that an open Stacked Work depend
   );
   assert.deepEqual(ids([base('w-base', null), stacked('w-1', 'cancelled', 'w-base')]), [], 'a cancelled dependent reads nothing');
   assert.deepEqual(ids([base('w-base', null), stacked('w-1', 'open', null)]), [], 'a Work off the stack depends on no Base');
+  // An open Work whose publication targets the Base's branch depends on it too, without being on the stack.
+  const over = (work_id: string, result: string) => ({
+    work_id,
+    result,
+    repository: unpublished.repository,
+    publication: { state: 'awaiting-discovery', branch: 'factory/2-b', base: 'factory/1-a', pullRequest: null },
+    stack: null,
+  });
+  const published = { ...base('w-base', null), publication: { state: 'published', branch: 'factory/1-a', base: 'main', pullRequest: null } };
+  assert.deepEqual(ids([published, over('w-2', 'open')]), ['w-base'], 'published over the branch of that Base');
+  assert.deepEqual(ids([published, over('w-2', 'delivered')]), [], 'a dependent that is no longer open reads nothing');
+  // A delivery is only read for a Work that is Delivered with a merge recorded; anything else is no delivery to complete.
+  const early = { work_id: 'w-early', result: 'open', repository: unpublished.repository, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } };
+  assert.deepEqual(ids([early, stacked('w-1', 'open', 'w-early')]), [], 'a Base still open is not Delivered, whatever its merge record says');
+  const bare = { work_id: 'w-bare', result: 'delivered', repository: unpublished.repository };
+  assert.deepEqual(ids([bare, stacked('w-1', 'open', 'w-bare')]), [], 'a delivery without a merge record has no commit to complete');
 });
 
 test('the wait a pass observed is written only when it differs from the one the Work records, next step included', () => {
   const seen = { work_id: 'w-base', branch: 'factory/1-a' };
   const step = baseMergeCommitUnreadStep(seen.work_id, seen.branch);
+  assert.match(step, /^The Base w-base is Delivered and its merge commit was not read yet, so nothing is published nor activated against its branch/);
+  assert.match(step, /`factory\/1-a`/, 'the branch the wait is about');
+  assert.match(step, /no action is needed\.$/, 'the wait ends by itself');
   const recorded = { base: 'w-base', branch: 'factory/1-a', since: 'at', nextStep: step };
   assert.equal(sameBaseMergeCommitUnread(seen, recorded), true, 'the same wait: nothing to write');
   assert.equal(sameBaseMergeCommitUnread(null, null), true, 'no wait on both sides');
@@ -337,4 +357,72 @@ test('the wait a pass observed is written only when it differs from the one the 
   assert.equal(sameBaseMergeCommitUnread(null, recorded), false, 'a wait to lift');
   assert.equal(sameBaseMergeCommitUnread(seen, { ...recorded, nextStep: 'older wording' }), false, 'a next step that changed is rewritten');
   assert.equal(sameBaseMergeCommitUnread(seen, { ...recorded, branch: 'factory/2-b' }), false, 'another branch of the Base');
+});
+
+// GitHub only retargeted the own pull request after the Base's merge: the Repair onto the trunk replays the own commits from the Base's merge
+// head, the one the Base was merged at.
+const retargetHead = 'a'.repeat(40);
+const retargeted = {
+  result: 'open',
+  repository: { base: 'main', repositoryId: 3 },
+  publication: {
+    state: 'published',
+    base: 'factory/1-a',
+    basisExecutionId: 'e-1',
+    pullRequest: { headSha: retargetHead },
+    verified: { head: retargetHead },
+    baseMerge: {
+      baseWork: 'w-base',
+      mergeCommit,
+      from: { branch: 'factory/1-a', head: retargetHead },
+      to: { branch: 'main', head: retargetHead },
+    },
+  },
+  executions: [{ executionId: 'e-1', request: { baseCommit: '8'.repeat(40) } }],
+};
+/** Another Delivered Work first in the listing, at another merge head: only the named Base's delivery is read. */
+const olderDelivered = {
+  ...deliveredBase,
+  work_id: 'w-older',
+  publication: { branch: 'factory/0-zero' },
+  delivery: { merge: { headSha: '9'.repeat(40), mergeCommitSha: '9'.repeat(40) } },
+};
+
+test("a pull request GitHub only retargeted is repaired onto the trunk from the Base's merge head", () => {
+  assert.deepEqual(retargetedTarget(retargeted, [olderDelivered, deliveredBase]), {
+    head: retargetHead,
+    delivered: { work_id: 'w-base', branch: 'factory/1-a', mergeCommit },
+    upstream: baseHead,
+  });
+  assert.deepEqual(baseMergedReason(retargeted, [olderDelivered, deliveredBase], at), {
+    code: 'BASE_MERGED',
+    subject: 'main',
+    headSha: retargetHead,
+    baseTip: mergeCommit,
+    upstream: baseHead,
+    observedAt: at,
+    evidence: ['base-work:w-base', `merge-commit:${mergeCommit}`, `upstream:${baseHead}`],
+  });
+});
+
+test('no Repair onto the trunk without a retarget standing at its head or a Base that says where it was merged', () => {
+  const bases = [olderDelivered, deliveredBase];
+  for (const [label, work, candidates] of [
+    ['the pull request moved to another head', { ...retargeted, publication: { ...retargeted.publication, pullRequest: { headSha: 'c'.repeat(40) } } }, bases],
+    ['no own pull request', { ...retargeted, publication: { ...retargeted.publication, pullRequest: null } }, bases],
+    [
+      'rebased, not only retargeted',
+      {
+        ...retargeted,
+        publication: { ...retargeted.publication, baseMerge: { ...retargeted.publication.baseMerge, to: { branch: 'main', head: 'c'.repeat(40) } } },
+      },
+      bases,
+    ],
+    ['the Work not open', { ...retargeted, result: 'delivered' }, bases],
+    ['the Base not among the Works', retargeted, [olderDelivered]],
+    ['the Base without a delivery record', retargeted, [{ work_id: 'w-base', result: 'delivered', repository: { repositoryId: 3 } }]],
+    ['the delivery without its merge', retargeted, [{ ...deliveredBase, delivery: { merge: null } }]],
+    ['the delivery unknown', retargeted, [{ ...deliveredBase, delivery: null }]],
+  ] as const)
+    assert.equal(baseMergedReason(work, candidates, at), null, label);
 });

@@ -234,6 +234,12 @@ test('the own PR already at the verified head of a correction with a human reque
   // Anything that blocks the link still blocks it.
   assert.equal(decideDiscovery({ ...preserved, feedbackPublication: true, observation: observed([own({ draft: false })]) }).outcome, 'blocked');
   assert.equal(decideDiscovery({ ...preserved, feedbackPublication: true, observation: observed([own({ state: 'closed' })]) }).outcome, 'blocked');
+  // The tip could not be read: nothing proves the branch holds the verified head, so the own PR is linked and no activation is requested.
+  assert.equal(
+    decideDiscovery({ ...preserved, feedbackPublication: true, observation: observed([own()], { state: 'unknown', code: 'GITHUB_QUERY_FAILED' }) }).outcome,
+    'linked',
+    'an unread tip decides nothing',
+  );
 });
 
 test('AC4/AC6: discovery links exactly one own draft PR at the verified head; absence (complete, never attempted) requests publication', () => {
@@ -495,6 +501,17 @@ test('review MED 6: a later verified head updates the linked own PR once; the sa
     [`HUMAN_CHANGE_NOT_ATTRIBUTABLE:${old}`],
     'only a head the Factory itself linked may be updated; any other is a divergence (ticket 21)',
   );
+  // A checkpoint published the commits the Builder never pushed: that tip is the Factory's own, and the own PR follows it.
+  const checkpoint = 'f'.repeat(40);
+  const saved = decideDiscovery({
+    expect,
+    attempted: false,
+    previousHeads: [old],
+    preservedHeads: [checkpoint],
+    observation: observed([own({ headSha: old })], { state: 'present', sha: checkpoint }),
+  });
+  assert.equal(saved.outcome, 'absent', 'a tip a preservation gate confirmed is the Factory itself: the own PR follows it');
+  assert.deepEqual(saved.outcome === 'absent' && saved.expectedRemote, { state: 'present', sha: checkpoint }, 'the next write leases that tip');
 });
 
 test('AC3: the description is short summary/validation/risk with the marker and the Ticket link; no transcript or local path presented as a link', () => {
@@ -717,6 +734,8 @@ test('Visual evidence: the publication request carries the evidence step and its
   assert.ok(on.prompt.includes('of `kind` image as ![<file>]'), 'an image is embedded');
   assert.ok(on.prompt.includes('of `kind` link as [<file>]'), 'a video is linked, never embedded');
   assert.match(on.prompt, /empty or absent, skip/i, 'no files: nothing to run');
+  assert.ok(on.prompt.includes('publish them once with this exact command, ALONE as its own bash call'), 'the step says how to publish the files');
+  assert.ok(on.prompt.includes('It prints one JSON line with the evidence'), 'the step says what the command prints');
   // The branch already holds the verified commit: no branch push, but the evidence of this head is still published.
   const pushed = publicationPrompt({ ...input, visualEvidence: true, expectedRemote: { state: 'present', sha: head } });
   assert.ok(pushed.kind === 'prompt' && pushed.prompt.includes(command));

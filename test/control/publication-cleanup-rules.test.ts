@@ -10,6 +10,7 @@ import { app, expectOf, main, observed, type Side } from './publication-discover
 // pull request head, with a `removed` attempt. No I/O: the other Works' records are plain data.
 const a: Side = { workId: '2dd8c691-0000-4000-8000-000000000815', ticket: 815, branch: 'factory/815-2dd8c691', head: '3'.repeat(40), pull: 141 };
 const b: Side = { workId: 'f4f421b6-0000-4000-8000-000000000138', ticket: 138, branch: 'factory/138-f4f421b6', head: 'c'.repeat(40), pull: 137 };
+const c: Side = { workId: '9e0b1c34-0000-4000-8000-000000000900', ticket: 900, branch: 'factory/900-9e0b1c34', head: 'f'.repeat(40), pull: 901 };
 /** The snapshot of Work A's request, taken while Work B's branch was still there at its merged own pull request head. */
 const snapshot = { ...main, [`refs/heads/${b.branch}`]: b.head };
 /** The read after Work B's Cleanup deleted its branch: the ref is gone from the listing. */
@@ -83,6 +84,11 @@ test('a deletion no recorded Cleanup explains keeps blocking', () => {
     ['linked', []],
     'the entry of another branch explains nothing and hides nothing',
   );
+  assert.deepEqual(
+    blocking({ cleanups: [{ ...cleanupOf('removed'), branch: 'factory/900-unrelated' }] }),
+    ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]],
+    'a Cleanup of another branch deleted nothing here, even at that same head',
+  );
   // A registered cleanup of another Work's branch explains a DELETION only: a move to another tip is not what a Cleanup makes.
   assert.deepEqual(blocking({ refs: { ...main, [`refs/heads/${b.branch}`]: 'e'.repeat(40) } }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]]);
   assert.deepEqual(
@@ -107,6 +113,17 @@ test('a Cleanup whose result is not recorded yet decides nothing, as a concurren
   ]);
   // An intent for a branch at another tip cannot be the deletion read now: it is judged by the activity, as any other change.
   assert.deepEqual(outcome(decide({ cleanups: [cleanupOf('intended', 'd'.repeat(40))] })), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]]);
+  // Two works waited for at once are both named, in the order the refs are listed: the wait is read again on a later pass.
+  const both = { ...snapshot, [`refs/heads/${c.branch}`]: c.head };
+  assert.deepEqual(
+    outcome(
+      decide({
+        before: both,
+        cleanups: [cleanupOf('intended'), { branch: c.branch, headSha: c.head, outcome: 'intended' }],
+      }),
+    ),
+    ['incomplete', [`CLEANUP_UNSETTLED:refs/heads/${b.branch},refs/heads/${c.branch}`]],
+  );
 });
 
 // The facts the rule decides on are built from the listing of Works, as `otherPublications` and `otherWorkBranches` already are.
@@ -126,6 +143,7 @@ test('the cleaned branches are built from the listing of Works: branch, the merg
   const works = [listed(a, delivered(a, a.head, ['removed'])), listed(b, delivered(b, b.head, ['removed']))];
   assert.deepEqual(otherWorkCleanups(works, { workId: a.workId, repositoryId: 3 }), [{ branch: b.branch, headSha: b.head, outcome: 'removed' }]);
   const of = (items: ReturnType<typeof listed>[]) => otherWorkCleanups(items, { workId: a.workId, repositoryId: 3 });
+  const cleanup = delivered(b, b.head, ['removed']).cleanup;
   assert.deepEqual(of([listed(a, delivered(a, a.head, ['removed']))]), [], 'the Work itself is not "another" Work');
   assert.deepEqual(of([listed(b, delivered(b, b.head, ['removed']), 99)]), [], 'another repository');
   assert.deepEqual(of([listed(b, { result: 'delivered' })]), [], 'no `remote-branch` resource: nothing was planned');
@@ -133,9 +151,32 @@ test('the cleaned branches are built from the listing of Works: branch, the merg
   assert.deepEqual(of([listed(b, delivered(b, b.head, ['intended', 'removed']))])[0]!.outcome, 'removed');
   assert.deepEqual(of([listed(b, delivered(b, b.head, ['removed', 'failed']))])[0]!.outcome, 'other', 'a later failed attempt explains nothing');
   assert.deepEqual(of([listed(b, delivered(b, b.head, []))])[0]!.outcome, 'other', 'no attempt yet');
-  assert.deepEqual(of([listed(b, { result: 'cancelled', cleanup: delivered(b, b.head, ['removed']).cleanup })]), [
-    { branch: b.branch, headSha: null, outcome: 'removed' },
-  ]);
+  assert.deepEqual(of([listed(b, { result: 'cancelled', cleanup })]), [{ branch: b.branch, headSha: null, outcome: 'removed' }]);
+  assert.deepEqual(
+    of([listed(b, { ...delivered(b, b.head, ['removed']), result: 'cancelled' })]),
+    [{ branch: b.branch, headSha: null, outcome: 'removed' }],
+    'only a Delivered Work names the head of its own pull request',
+  );
+  assert.deepEqual(
+    of([listed(b, { result: 'delivered', cleanup })]),
+    [{ branch: b.branch, headSha: null, outcome: 'removed' }],
+    'a delivery without a merge record names no head',
+  );
+  assert.deepEqual(
+    of([listed(b, { result: 'delivered', delivery: { merge: null }, cleanup })]),
+    [{ branch: b.branch, headSha: null, outcome: 'removed' }],
+    'a merge without its head names none',
+  );
+  assert.deepEqual(
+    of([
+      listed(b, {
+        ...delivered(b, b.head, ['removed']),
+        cleanup: { resources: [{ id: 'remote-branch:factory/900-unrelated', kind: 'remote-branch', attempts: [{ outcome: 'removed' }] }] },
+      }),
+    ]),
+    [],
+    'a Cleanup resource of another branch says nothing about this branch',
+  );
   // The assembled facts decide the case end to end at rule level: the Work A blocked by that deletion links on the next read.
   const decision = decideDiscovery({
     expect: expectOf(a),
