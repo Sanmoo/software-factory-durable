@@ -2,9 +2,10 @@
 // the Factory and never part of a release. The decision is the pure rule of ./rules/publication.ts over the facts collected here (git, gh,
 // the host and the record of the last integral validation, each overridable for a test through FACTORY_RELEASE_BUILD and
 // FACTORY_RELEASE_HOST); with the permission, the script builds the release, creates the annotated tag
-// of HEAD, sends only that tag and creates the draft pre-release, in that order. A failed build creates no tag. The script never runs the
-// integral validation itself. Its answer is one JSON object: on stdout a publication (exit 0), on stderr a refusal of the rule (exit 1) or a
-// command that failed (exit 2).
+// of HEAD, sends only that tag and creates the draft pre-release, in that order. A failed build creates no tag. When the remote already holds
+// the tag at HEAD, the script rebuilds the artifacts, deterministic as the build is, and creates only the draft, without creating or sending
+// the tag again. The script never runs the integral validation itself. Its answer is one JSON object: on stdout a publication (exit 0), on
+// stderr a refusal of the rule (exit 1) or a command that failed (exit 2).
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
@@ -76,6 +77,19 @@ function hostFacts(): ReleasePublicationFacts['host'] {
   return { platform: name, arch: architecture };
 }
 
+/**
+ * The commit the remote's tag points to, or nothing when the remote has no such tag. `ls-remote` answers the tag's own object and, for the
+ * `^{}` pattern, the commit an annotated tag peels to; the rule compares commits, never a tag object.
+ */
+function remoteTagCommit(listing: string, tag: string): string | undefined {
+  const entries = listing
+    .split('\n')
+    .filter(Boolean)
+    .map(line => line.split('\t'));
+  const points = (ref: string) => entries.find(([, name]) => name === ref)?.[0];
+  return points(`refs/tags/${tag}^{}`) ?? points(`refs/tags/${tag}`);
+}
+
 /** Whether the GitHub Release of the tag exists; a gh answer that is not "not found" is a fact the script could not collect. */
 async function githubReleaseExists(tag: string): Promise<boolean> {
   const result = await command('gh', ['release', 'view', tag, '--json', 'tagName']);
@@ -95,12 +109,13 @@ async function facts(version: string): Promise<ReleasePublicationFacts> {
     throw publicationFailure('RELEASE_PUBLISH_FACTS_UNAVAILABLE', `HEAD ${head} and origin/main ${originMain} are not the commits the rule compares`);
   const tag = releaseTag(version);
   const tree = await required('RELEASE_PUBLISH_FACTS_UNAVAILABLE', 'reading the tree', 'git', ['status', '--porcelain', '--untracked-files=normal']);
-  const local = await command('git', ['rev-parse', '--quiet', '--verify', `refs/tags/${tag}`]);
+  const local = await command('git', ['rev-parse', '--quiet', '--verify', `refs/tags/${tag}^{commit}`]);
   const remote = await required('RELEASE_PUBLISH_FACTS_UNAVAILABLE', 'reading the tags of the remote', 'git', [
     'ls-remote',
     '--tags',
     'origin',
     `refs/tags/${tag}`,
+    `refs/tags/${tag}^{}`,
   ]);
   return {
     version,
@@ -108,7 +123,7 @@ async function facts(version: string): Promise<ReleasePublicationFacts> {
     treeClean: tree.stdout.length === 0,
     head,
     originMain,
-    tag: { local: local.code === 0, remote: remote.stdout.length > 0 },
+    tag: { local: local.code === 0 ? local.stdout : undefined, remote: remoteTagCommit(remote.stdout, tag) },
     githubRelease: await githubReleaseExists(tag),
     host,
     integralValidation: await integralValidation(),
@@ -142,14 +157,19 @@ async function buildRelease(version: string): Promise<Built> {
   return { output, archive, sha256File: `${archive}.sha256`, report, archiveSha256: parsed.archiveSha256 };
 }
 
-/** The publication itself, in the order a release is published: build, annotated tag, that tag alone, then the draft pre-release. */
-async function publish(version: string) {
+/**
+ * The publication itself, in the order a release is published: the build, the annotated tag with that tag alone unless the remote already
+ * holds it, then the draft pre-release.
+ */
+async function publish(version: string, createTag: boolean) {
   const built = await buildRelease(version);
   const tag = releaseTag(version);
-  const annotate = ['tag', '--annotate', tag, '--message', `Software Factory release ${version}`, 'HEAD'];
-  await required('RELEASE_PUBLISH_TAG_FAILED', `creating the annotated tag ${tag}`, 'git', annotate);
-  const sendTag = ['push', 'origin', `refs/tags/${tag}`];
-  await required('RELEASE_PUBLISH_TAG_SEND_FAILED', `sending the tag ${tag}`, 'git', sendTag);
+  if (createTag) {
+    const annotate = ['tag', '--annotate', tag, '--message', `Software Factory release ${version}`, 'HEAD'];
+    await required('RELEASE_PUBLISH_TAG_FAILED', `creating the annotated tag ${tag}`, 'git', annotate);
+    const sendTag = ['push', 'origin', `refs/tags/${tag}`];
+    await required('RELEASE_PUBLISH_TAG_SEND_FAILED', `sending the tag ${tag}`, 'git', sendTag);
+  }
   const release = ['release', 'create', tag, '--draft', '--prerelease', '--title', tag, '--generate-notes', built.archive, built.sha256File, built.report];
   await required('RELEASE_PUBLISH_RELEASE_FAILED', `creating the draft GitHub Release ${tag}`, 'gh', release);
   return {
@@ -173,7 +193,7 @@ async function main(args: readonly string[]): Promise<number> {
   try {
     const decision = decideReleasePublication(await facts(requested));
     if (!decision.allowed) return answer(decision.code, decision.message, 1);
-    console.log(JSON.stringify(await publish(requested)));
+    console.log(JSON.stringify(await publish(requested, decision.createTag)));
     return 0;
   } catch (error) {
     const failure = error as { code?: string; reason?: string; message: string };
