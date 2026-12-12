@@ -443,6 +443,10 @@ Given('um repositório com teto de custo de um dólar por Work', function (this:
   this.configureRepository({ costLimitUsd: 1 });
   this.costsEveryActivity(0.4);
 });
+// The providers of the scenario report no cost estimate at all: the spend of the Work stays unknown.
+Given('um repositório cujas atividades não medem o custo', function (this: FactoryWorld) {
+  this.costsEveryActivity(null);
+});
 Given('um PR de outra pessoa, aberto, que só cita o Ticket {string}', function (this: FactoryWorld, name: string) {
   return this.otherPersonOpensPullRequest({ claims: false, merged: false }, name);
 });
@@ -624,6 +628,9 @@ When('o desenvolvedor tira a label do Ticket/card', function (this: FactoryWorld
 });
 When('o operador cancela o Trabalho pela CLI', function (this: FactoryWorld) {
   return this.operatorCancels();
+});
+When('o operador concede {int} dólar de custo pela CLI', function (this: FactoryWorld, usd: number) {
+  return this.operatorGrants('cost', usd);
 });
 When('passam {int} minutos', function (this: FactoryWorld, minutes: number) {
   return this.timePasses(minutes);
@@ -1229,6 +1236,10 @@ When('o operador abre o Painel sem a credencial', function (this: FactoryWorld) 
 When('o operador abre o Painel com a credencial', function (this: FactoryWorld) {
   opened.set(this, { path: '/', credential: true });
 });
+When('o operador abre o Uso do Trabalho no Painel', async function (this: FactoryWorld) {
+  const link = await onPage(this, 'o Painel não liga o Uso do Trabalho', page => /href="(\/works\/[^"]+\/usage)"/.exec(page)?.[1]);
+  opened.set(this, { ...opened.get(this)!, path: link });
+});
 When('o operador abre o Trabalho no Painel', async function (this: FactoryWorld) {
   const link = await onPage(this, 'o Painel não liga o Trabalho do Ticket', page => /href="(\/works\/[^"]+)"/.exec(row(page) ?? '')?.[1]);
   opened.set(this, { ...opened.get(this)!, path: link });
@@ -1267,6 +1278,27 @@ Then('o Painel mostra o achado {string} não adotado, com a justificativa {strin
 Then('o Painel mostra a Pergunta {string}', function (this: FactoryWorld, question: string) {
   return onPage(this, `a página do Trabalho não mostra a Pergunta "${question}"`, page => (group(page, 'Perguntas').includes(question) ? true : undefined));
 });
+Then('o Painel mostra {string} no teto de custo do Trabalho', function (this: FactoryWorld, value: string) {
+  return onPage(this, `o Painel não mostra "${value}" no teto de custo do Trabalho`, page => {
+    const budget = /<dt>Teto de custo<\/dt>\s*<dd>([\s\S]*?)<\/dd>/.exec(page)?.[1];
+    return budget?.includes(escaped(value)) ? true : undefined;
+  });
+});
+Then('a CLI mostra o teto de custo do Trabalho sem medição', async function (this: FactoryWorld) {
+  const cost = (await this.show()).work.limits.cost;
+  assert.ok(cost?.ceilingWithoutMeasurement, `a CLI não mostra o teto sem medição: ${JSON.stringify(cost)}`);
+});
+Then(
+  'a CLI mostra o teto de custo do Trabalho com limite {int}, concedido {int} e consumido {float}',
+  async function (this: FactoryWorld, limitUsd: number, grantedUsd: number, spentUsd: number) {
+    const cost = (await this.show()).work.limits.cost;
+    assert.deepEqual(
+      cost && [cost.limitUsd, cost.grantedUsd, cost.ceilingUsd, cost.spentUsd],
+      [limitUsd, grantedUsd, limitUsd + grantedUsd, spentUsd],
+      `a CLI não mostra o teto de custo esperado: ${JSON.stringify(cost)}`,
+    );
+  },
+);
 Then('o Painel mostra {string} no Bloqueio do Trabalho', function (this: FactoryWorld, value: string) {
   return onPage(this, `a página do Trabalho não mostra "${value}" no Bloqueio`, page => (dimension(page, 'Bloqueio') === value ? true : undefined));
 });

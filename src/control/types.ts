@@ -182,8 +182,9 @@ export type FactoryDefinitionPort = { pending(): Promise<string | null> };
 export type ControlInput =
   | { request_id: string; operation: 'pause' | 'unpause'; origin: 'local-cli' }
   | { request_id: string; operation: 'answer'; question_id: string; text: string; origin: 'local-cli' }
-  /** Explicit additional budget for ONE counter of a Work (spec §11.3 `grant`), from the authorized local ingress. */
-  | { request_id: string; operation: 'grant'; work_id: string; counter: 'corrections' | 'recoveries' | 'continuations'; amount: number; origin: 'local-cli' }
+  /** Explicit additional budget for ONE counter of a Work, from the authorized local ingress; `cost` grants whole dollars of the Work's
+   * cost ceiling (one more ceiling of that amount, never a reset of what it spent), the other counters whole units. */
+  | { request_id: string; operation: 'grant'; work_id: string; counter: GrantCounter; amount: number; origin: 'local-cli' }
   /** Ticket 11 (spec §11.3): authorize ONE concrete new version of the Work's request; never applied to a running activity. */
   | { request_id: string; operation: 'update-scope'; work_id: string; reason: string; origin: 'local-cli' }
   /** Ticket 16 (spec §9.3): authorize ONE repeat of a conversion that was not applied (a human draft needs
@@ -250,11 +251,14 @@ export type ControlReceipt =
       request_id: string;
       operation: 'grant';
       work_id: string;
-      counter: 'corrections' | 'recoveries' | 'continuations';
+      counter: GrantCounter;
       amount: number;
       outcome: 'accepted' | 'not-applied';
       reason: string | null;
+      /** The counter after the grant; null when nothing was granted or the grant was for the cost ceiling. */
       budget: CounterView | null;
+      /** The cost ceiling after the grant, with the spend it was measured against; null for the other counters. */
+      cost: CostCeilingView | null;
     }
   /** `accepted`: recorded for the next activation (the Work re-enters its queue position if it was idle after a completed Execution);
    * `deferred`: an activity is running or held, nothing reaches it, the change waits for the next safe activation; `not-applied`: nothing changed. */
@@ -659,6 +663,26 @@ export type BudgetCost = {
   limitUsd: number;
   grantedUsd: number;
   grants: BudgetCostGrant[];
+};
+/** What `factory grant` adds to: one of the three counters, or whole dollars of the cost ceiling. */
+export type GrantCounter = 'corrections' | 'recoveries' | 'continuations' | 'cost';
+/**
+ * The cost counter of a Work as the views present it: the ceiling fixed at admission and every whole ceiling granted to it, against the
+ * spend measured from the activities the Work already observed. `null` in a view means the Budget has no ceiling at all (recorded before
+ * the ceiling existed, or never given one): nothing about cost stops that Work, and nothing about cost protects it either.
+ */
+export type CostCeilingView = {
+  limitUsd: number;
+  grantedUsd: number;
+  /** The ceiling in force: the limit fixed at admission plus every granted ceiling. */
+  ceilingUsd: number;
+  /** The measured spend; a lower bound when `measurement` is `partial`. */
+  spentUsd: number;
+  /** How much the ceiling still covers (never negative), against that same measurement. */
+  availableUsd: number;
+  measurement: UsageMeasurement;
+  /** The ceiling does not protect the Work: some activity of it has no cost measurement, so the spend shown is a lower bound. */
+  ceilingWithoutMeasurement: boolean;
 };
 /** One granted ceiling; the spent figure is the measurement of that moment, kept for the audit. */
 export type BudgetCostGrant = {
@@ -2611,6 +2635,9 @@ export type LimitsView = {
   corrections: CounterView | null;
   recoveries: CounterView | null;
   continuations: CounterView | null;
+  /** The cost ceiling with the spend this view measured; absent from a view that measures no spend (the list and the status), and null on
+   * a Budget without a ceiling. */
+  cost?: CostCeilingView | null;
   grants: number;
   timeout: { seconds: number | null; scope: 'per-execution'; reached: ExecutionTiming['timeout']; overrun: ExecutionTiming['overrun'] };
   duration: DurationView;
@@ -3047,7 +3074,15 @@ export type WorkUsageView = {
   byRole: Record<InspectionRole, UsageAggregate>;
   total: UsageAggregate;
   /** Non-token consumption (spec §4.4/§5.7): budgets, Executions and their measured durations. */
-  budget: { corrections: CounterView | null; recoveries: CounterView | null; continuations?: CounterView | null; grants: number };
+  budget: {
+    corrections: CounterView | null;
+    recoveries: CounterView | null;
+    continuations?: CounterView | null;
+    /** The cost ceiling with the spend summed from the activities above; null on a Budget without a ceiling. */
+    cost: CostCeilingView | null;
+    /** Every grant of the Budget: the three counters and the cost ceilings. */
+    grants: number;
+  };
   time: { executions: number; measuredMs: number; lowerBoundMs: number; unknown: number; measurement: UsageMeasurement };
   /**
    * Present only when some Sandbox adapter of the installation reports boot usage. One consumption per adapter

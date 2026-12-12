@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
-import type { ListView } from '../../src/control/types.js';
+import type { ControlReceipt, ListView } from '../../src/control/types.js';
+import { costSpent } from '../../src/control/rules/budget.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { readWork, works } from '../../src/control/durable/work-record.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from '../../src/control/durable/budget.js';
@@ -14,6 +15,8 @@ import { untilHolds } from '../runner/budget.js';
 
 // Ticket 19 regression (real Pi Durable + SQLite): a Work admitted BEFORE budgets existed has no budget record; the first budget commit
 // creates it. What that commit writes into the new record (a grant, the exhaustion check of a charge) must be persisted in the document.
+/** The spend of a Work whose activities this test cannot measure: nothing measurable, never a zero it did not observe. */
+const noSpend = async () => costSpent([]);
 async function legacyWork(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-budget-legacy-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -64,6 +67,7 @@ test('ticket 19: an explicit grant on a Work without a budget record is persiste
     session,
     { request_id: 'g-1', operation: 'grant', work_id, counter: 'corrections', amount: 2, origin: 'local-cli' },
     () => ({ correctionLimit: 1 }),
+    noSpend,
   );
   assert.equal((receipt as { outcome: string }).outcome, 'accepted');
   const budget = (await readWork(session, work_id))!.budget!;
@@ -84,5 +88,29 @@ test('ticket 19: the first operational recovery of a Work without a budget recor
   assert.deepEqual(
     [work.budget?.recoveries.limit, work.impediments.map(item => item.code), work.pendingRecovery?.reason],
     [0, ['RECOVERY_LIMIT_REACHED'], 'r'],
+  );
+});
+
+test('a cost grant on a Work without a ceiling creates it from the limit of its admission plus what was granted', async t => {
+  const { session, work_id } = await legacyWork(t);
+  const spent = costSpent([{ measurement: 'complete', cost: { total: 3.5 } }]);
+  const receipt = (await grantBudget(
+    session,
+    { request_id: 'g-cost', operation: 'grant', work_id, counter: 'cost', amount: 5, origin: 'local-cli' },
+    () => ({ costLimitUsd: 25 }),
+    async () => spent,
+  )) as Extract<ControlReceipt, { operation: 'grant' }>;
+  assert.deepEqual(
+    [receipt.outcome, receipt.budget, receipt.cost],
+    [
+      'accepted',
+      null,
+      { limitUsd: 25, grantedUsd: 5, ceilingUsd: 30, spentUsd: 3.5, availableUsd: 26.5, measurement: 'complete', ceilingWithoutMeasurement: false },
+    ],
+  );
+  const budget = (await readWork(session, work_id))!.budget!;
+  assert.deepEqual(
+    [budget.cost!.limitUsd, budget.cost!.grantedUsd, budget.cost!.grants.map(item => [item.request_id, item.origin, item.amountUsd, item.spentUsd])],
+    [25, 5, [['g-cost', 'local-cli', 5, 3.5]]],
   );
 });

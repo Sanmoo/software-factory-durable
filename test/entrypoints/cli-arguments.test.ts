@@ -99,8 +99,17 @@ test('`grant` takes a Work and exactly one counter with a plain amount from 1 to
     ['grant', work, '--minutes', '5'],
     ['grant', work, '--continuations', '0'],
     ['grant', work, '--continuations', '1', '--recoveries', '1'],
+    // The cost ceiling takes whole dollars under the same bound as the counters.
+    ['grant', work, '--cost'],
+    ['grant', work, '--cost', '0'],
+    ['grant', work, '--cost', '101'],
+    ['grant', work, '--cost', '1.5'],
+    ['grant', work, '--cost', '-1'],
+    ['grant', work, '--cost', '01'],
+    ['grant', work, '--cost', '5', '--cost', '5'],
+    ['grant', work, '--cost', '5', '--corrections', '1'],
   ]);
-  for (const counter of ['corrections', 'recoveries', 'continuations'])
+  for (const counter of ['corrections', 'recoveries', 'continuations', 'cost'])
     assert.deepEqual(payload('grant', work, `--${counter}`, '100'), {
       request_id: 'req-1',
       operation: 'grant',

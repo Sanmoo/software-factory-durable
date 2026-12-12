@@ -5,6 +5,7 @@ import type {
   AccessDependencies,
   AccessView,
   ConfiguredRepository,
+  CostCeilingView,
   Control,
   ControlStatus,
   DetailInventory,
@@ -85,7 +86,7 @@ import { acceptAnswer, readQuestion, readQuestions } from './questions.js';
 import { acceptScopeUpdate } from './scope.js';
 import { acceptPublicationReevaluation } from './publication.js';
 import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/dependencies.js';
-import { counterView, defaultLimits, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
+import { budgetCounters, costCeilingView, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
 import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
@@ -109,7 +110,7 @@ import { conversationPending, type ConversationPublication } from '../rules/conv
 import { unverifiedBaseBranchOf } from '../rules/publication.js';
 import { boundedListWork, chainOf, compactWork, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
-import { inspectHistory, inspectLog, inspectLogs, inspectUsage, viewBudgetBytes } from './inspection.js';
+import { inspectHistory, inspectLog, inspectLogs, inspectUsage, viewBudgetBytes, workSpend } from './inspection.js';
 
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const inputSchema = z.union([
@@ -118,7 +119,7 @@ const inputSchema = z.union([
     request_id: requestId,
     operation: z.literal('grant'),
     work_id: z.uuid(),
-    counter: z.enum(['corrections', 'recoveries', 'continuations']),
+    counter: z.enum(['corrections', 'recoveries', 'continuations', 'cost']),
     amount: z.number().int().min(1).max(maxGrantAmount),
     origin: z.literal('local-cli'),
   }),
@@ -804,7 +805,13 @@ export async function openControl(input: {
     ...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: poller?.currentAttempt(work) ?? null }),
     ...runBlockers(work, quota),
   ];
-  const present = (work: WorkRecord, paused: boolean, quota: QuotaHold): WorkView => {
+  /**
+   * The Work's cost counter for the inspection views that measure it (`show`): the ceiling in force against the spend summed from the
+   * activities it observed right now, and null on a Budget without a ceiling.
+   */
+  const costOf = async (work: WorkRecord): Promise<CostCeilingView | null> =>
+    work.budget?.cost ? costCeilingView(work.budget.cost, await workSpend(work, options.execution)) : null;
+  const present = (work: WorkRecord, paused: boolean, quota: QuotaHold, cost?: CostCeilingView | null): WorkView => {
     const impediments: Impediment[] = [
       ...work.impediments.map(ownedImpediment),
       ...(paused
@@ -839,7 +846,7 @@ export async function openControl(input: {
           : {}),
         ...quotaWaitView(reasons, quota),
       },
-      limits: limitsOf(work, impediments),
+      limits: limitsOf(work, impediments, cost),
       unpublishedClaim: unpublishedClaim(work.claim),
       ...unverifiedBaseBranchView(work),
     };
@@ -850,17 +857,13 @@ export async function openControl(input: {
     return unverifiedBaseBranch ? { unverifiedBaseBranch } : {};
   };
   // Presentation of limits/reservations/consumption, timeout, duration (live monotonic when THIS process runs it) and the action required.
-  const limitsOf = (work: WorkRecord, impediments: Impediment[]): LimitsView => {
+  const limitsOf = (work: WorkRecord, impediments: Impediment[], cost?: CostCeilingView | null): LimitsView => {
     const execution = work.execution;
     const live = execution ? (dispatcher?.liveElapsed(execution.executionId) ?? null) : null;
     const timing = execution?.timing ?? null;
     return {
-      corrections: work.budget ? counterView(work.budget.corrections) : null,
-      recoveries: work.budget ? counterView(work.budget.recoveries) : null,
-      continuations: work.budget
-        ? counterView(work.budget.continuations ?? { limit: defaultLimits.continuations, granted: 0, consumed: 0, reserved: null })
-        : null,
-      grants: work.budget?.grants.length ?? 0,
+      ...budgetCounters(work.budget),
+      ...(cost === undefined ? {} : { cost }),
       timeout: {
         seconds: timing ? timing.timeoutSeconds : executionTimeoutSeconds(configuredRepository(work.repository.repository)?.timeoutSeconds),
         scope: 'per-execution',
@@ -1030,7 +1033,7 @@ export async function openControl(input: {
           text: parsed.data.text,
           origin: { kind: 'local-cli' },
         });
-      if (parsed.data.operation === 'grant') return grantBudget(state, parsed.data, configuredRepository);
+      if (parsed.data.operation === 'grant') return grantBudget(state, parsed.data, configuredRepository, work => workSpend(work, options.execution));
       if (parsed.data.operation === 'cancel') {
         const receipt = await acceptCancel(state, parsed.data);
         // The prohibition is durable; the interruption (credentials first, then stop) proceeds after the ACK, never proved by it.
@@ -1148,10 +1151,8 @@ export async function openControl(input: {
           lastPolledAt: lastPolled?.observedAt ?? null,
           lastPolledCompleteness: lastPolled ? (polled?.completeness ?? null) : null,
         });
-        return fitShow(
-          { kind: 'work', work: present(work, current.paused, quotaHold(await readWorks(state))), lastPolled, questions, chain, omitted: null },
-          query,
-        );
+        const presented = present(work, current.paused, quotaHold(await readWorks(state)), await costOf(work));
+        return fitShow({ kind: 'work', work: presented, lastPolled, questions, chain, omitted: null }, query);
       }
       const works = await readWorks(state);
       if (query.kind === 'list') {

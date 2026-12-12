@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   availableOf,
+  budgetCounters,
   chargeDecision,
   classifyOverrun,
+  costCeilingView,
   costLimitImpediment,
   costSpent,
   counterOf,
@@ -394,7 +396,8 @@ test('the Impediment of the cost ceiling belongs to the developer and says the s
     owner: 'developer',
     nextStep:
       'The estimated cost of this Work reached its ceiling (US$ 12.35 of US$ 10.00). Nothing runs until a developer decides: the Factory asks on the Ticket ' +
-      'whether to continue, with another whole ceiling, or to end the Work. Inspect with `factory show w1`.',
+      'whether to continue, with another whole ceiling, or to end the Work. The Operator extends the ceiling explicitly with ' +
+      '`factory grant w1 --cost <usd>`; inspect with `factory show w1`.',
   });
   assert.match(
     costLimitImpediment('w1', at, costSpent([measured(12), { measurement: 'unavailable', cost: null }]), 10).nextStep,
@@ -405,4 +408,72 @@ test('the Impediment of the cost ceiling belongs to the developer and says the s
       .nextStep,
     /a lower bound: 2 activities have no cost measurement/,
   );
+});
+
+test('the cost counter as the views present it: the ceiling in force, the spend measured against it and what it still covers', () => {
+  const cost = { limitUsd: 10, grantedUsd: 5 };
+  assert.deepEqual(costCeilingView(cost, costSpent([measured(0.5), measured(0.25)])), {
+    limitUsd: 10,
+    grantedUsd: 5,
+    ceilingUsd: 15,
+    spentUsd: 0.75,
+    availableUsd: 14.25,
+    measurement: 'complete',
+    ceilingWithoutMeasurement: false,
+  });
+  assert.deepEqual(
+    costCeilingView(cost, costSpent([measured(0.5), { measurement: 'unavailable', cost: null }])),
+    {
+      limitUsd: 10,
+      grantedUsd: 5,
+      ceilingUsd: 15,
+      spentUsd: 0.5,
+      availableUsd: 14.5,
+      measurement: 'partial',
+      ceilingWithoutMeasurement: true,
+    },
+    'an activity without a measurement is a lower bound AND the ceiling that does not protect the Work',
+  );
+  assert.deepEqual(
+    costCeilingView({ limitUsd: 10, grantedUsd: 0 }, costSpent([])),
+    { limitUsd: 10, grantedUsd: 0, ceilingUsd: 10, spentUsd: 0, availableUsd: 10, measurement: 'unavailable', ceilingWithoutMeasurement: false },
+    'a Work with no activity yet has spent nothing measurable and has no gap to show',
+  );
+  assert.equal(
+    costCeilingView({ limitUsd: 1, grantedUsd: 0 }, costSpent([measured(2.5)])).availableUsd,
+    0,
+    'a spend past the ceiling leaves nothing available, never a negative figure',
+  );
+  assert.equal(
+    costCeilingView({ limitUsd: 1, grantedUsd: 0 }, costSpent([measured(0.1), measured(0.2)])).availableUsd,
+    0.7,
+    'the available figure carries no floating noise',
+  );
+});
+
+test('the Budget counters as the views present them: the release continuations of an old record and every grant of the Budget', () => {
+  const recorded = initialBudget({ correctionLimit: 2 }, 'acme/project', at);
+  recorded.corrections.granted = 1;
+  recorded.grants.push({
+    at,
+    request_id: 'r0',
+    origin: 'local-cli',
+    counter: 'corrections',
+    amount: 1,
+    before: { limit: 2, granted: 0, consumed: 0, reserved: null },
+    after: { limit: 2, granted: 1, consumed: 0, reserved: null },
+  });
+  recorded.cost!.grants.push({ at, request_id: 'r1', origin: 'local-cli', amountUsd: 5, spentUsd: 1 });
+  assert.deepEqual(budgetCounters(recorded), {
+    corrections: { limit: 2, granted: 1, effectiveLimit: 3, consumed: 0, reserved: 0, reservedBy: null, available: 3, exhausted: false },
+    recoveries: { limit: 3, granted: 0, effectiveLimit: 3, consumed: 0, reserved: 0, reservedBy: null, available: 3, exhausted: false },
+    continuations: { limit: 5, granted: 0, effectiveLimit: 5, consumed: 0, reserved: 0, reservedBy: null, available: 5, exhausted: false },
+    grants: 2,
+  });
+  const old = initialBudget({}, 'acme/project', at);
+  delete old.continuations;
+  delete old.cost;
+  assert.equal(budgetCounters(old).continuations!.limit, defaultLimits.continuations, 'a record without the counter presents the release value');
+  assert.equal(budgetCounters(null).corrections, null, 'a Work whose Budget was never recorded presents no counter at all');
+  assert.deepEqual(budgetCounters(undefined), { corrections: null, recoveries: null, continuations: null, grants: 0 });
 });

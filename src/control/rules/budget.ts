@@ -1,6 +1,6 @@
 // Pure budget/timeout rules (spec §4.4/§5.7). No I/O, clock or randomness: callers pass the configuration, instants and elapsed values.
 import { impediment } from './impediment-owner.js';
-import type { BudgetCost, BudgetCounter, CounterView, DurationView, ExecutionTiming, Impediment, WorkBudget } from '../types.js';
+import type { BudgetCost, BudgetCounter, CostCeilingView, CounterView, DurationView, ExecutionTiming, Impediment, WorkBudget } from '../types.js';
 import { continuationsPerWork, defaultExecutionTimeoutSeconds } from '../../contracts/index.js';
 
 /** Ticket 48: `continuations` (budget ends with progress) is fixed per Work by the release (5), not configured; only grants add to it. */
@@ -60,6 +60,24 @@ export function costSpent(activities: readonly CostObservation[]): CostSpent {
   const measurement = !measured.length ? 'unavailable' : unmeasured > 0 || measured.some(item => item.measurement === 'partial') ? 'partial' : 'complete';
   return { usd: total, measurement, measured: measured.length, unmeasured };
 }
+/**
+ * The cost counter as the views present it (`factory show`, `factory usage` and the grant receipt): the ceiling in force with the spend
+ * measured from the activities the Work observed. An activity without a measurement keeps the spend a lower bound, and the view says so
+ * (`unmeasured`, `ceilingWithoutMeasurement`): such a Work has a ceiling that does not protect it.
+ */
+export function costCeilingView(cost: Pick<BudgetCost, 'limitUsd' | 'grantedUsd'>, spent: CostSpent): CostCeilingView {
+  const ceiling = costCeiling(cost);
+  return {
+    limitUsd: cost.limitUsd,
+    grantedUsd: cost.grantedUsd,
+    ceilingUsd: ceiling,
+    spentUsd: spent.usd,
+    availableUsd: round(Math.max(0, ceiling - spent.usd)),
+    measurement: spent.measurement,
+    ceilingWithoutMeasurement: spent.unmeasured > 0,
+  };
+}
+
 /** The ceiling of a Budget with one: equal to or above it the next Execution is not charged; a Budget without one never exhausts it. */
 export function costExhausted(budget: WorkBudget, spent: CostSpent): boolean {
   return budget.cost !== undefined && spent.usd >= costCeiling(budget.cost);
@@ -86,6 +104,27 @@ export function counterView(counter: BudgetCounter): CounterView {
     reservedBy: counter.reserved,
     available,
     exhausted: available === 0,
+  };
+}
+
+/** The Budget counters as the views present them, and every grant the Budget holds (the counters' and the cost ceilings'). */
+export type BudgetCountersView = {
+  corrections: CounterView | null;
+  recoveries: CounterView | null;
+  continuations: CounterView | null;
+  grants: number;
+};
+/**
+ * The counters of one Budget, with the release value of the continuations a record predating them does not store; `null` on each of a Work
+ * whose Budget was never recorded. Read-only: a view never adds a counter to the record it presents.
+ */
+export function budgetCounters(budget: WorkBudget | null | undefined): BudgetCountersView {
+  if (!budget) return { corrections: null, recoveries: null, continuations: null, grants: 0 };
+  return {
+    corrections: counterView(budget.corrections),
+    recoveries: counterView(budget.recoveries),
+    continuations: counterView(budget.continuations ?? { limit: defaultLimits.continuations, granted: 0, consumed: 0, reserved: null }),
+    grants: budget.grants.length + (budget.cost?.grants.length ?? 0),
   };
 }
 
@@ -149,7 +188,7 @@ export function costLimitImpediment(work_id: string, since: string, spent: CostS
     nextStep:
       `The estimated cost of this Work reached its ceiling (${usd(spent.usd)} of ${usd(ceiling)}${costGap(spent.unmeasured)}). ` +
       'Nothing runs until a developer decides: the Factory asks on the Ticket whether to continue, with another whole ceiling, or to end the Work. ' +
-      `Inspect with \`factory show ${work_id}\`.`,
+      `The Operator extends the ceiling explicitly with \`factory grant ${work_id} --cost <usd>\`; inspect with \`factory show ${work_id}\`.`,
   });
 }
 

@@ -115,6 +115,16 @@ test('AC6/AC7 usage per role/Execution/Work/installation from real sessions: con
   assert.deepEqual(work.activities[0]!.models, [{ provider: 'openai-codex', model: 'gpt-5.5' }]);
   assert.deepEqual(work.time, { executions: 4, measuredMs: 1500, lowerBoundMs: 700, unknown: 1, measurement: 'partial' });
   assert.deepEqual([work.budget.corrections?.consumed, work.budget.corrections?.limit], [0, 3]);
+  // The cost counter is summed from the same activities: the known part counts and the two gaps keep it a lower bound.
+  assert.deepEqual(work.budget.cost, {
+    limitUsd: 10,
+    grantedUsd: 0,
+    ceilingUsd: 10,
+    spentUsd: 0.4375,
+    availableUsd: 9.5625,
+    measurement: 'partial',
+    ceilingWithoutMeasurement: true,
+  });
   assert.equal(view.resources.state, 'unavailable', 'adapter RAM/CPU/disk are not tokens and are not observed');
   const installation = (await control.inspect({ kind: 'usage' })) as UsageView;
   assert.deepEqual(

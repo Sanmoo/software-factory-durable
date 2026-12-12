@@ -14,7 +14,7 @@ import { untilHolds } from '../runner/budget.js';
 // boundaries. The correction/recovery triggers are the module-internal seams the repair (22/23) and recovery (26) flows will call.
 // NOT evidence of the real VM/worker/model/GitHub.
 const qid = (n: number) => `0b9c6a52-3d3e-4c8f-9a51-${String(n).padStart(12, '0')}`;
-type Limits = { correctionLimit?: number; recoveryLimit?: number };
+type Limits = { correctionLimit?: number; recoveryLimit?: number; costLimitUsd?: number };
 
 async function harness(
   t: { after(fn: () => Promise<void>): void },
@@ -102,7 +102,7 @@ async function harness(
     finished: () => current!.running,
   };
 }
-const grant = (control: Control, request_id: string, work_id: string, counter: 'corrections' | 'recoveries', amount: number) =>
+const grant = (control: Control, request_id: string, work_id: string, counter: 'corrections' | 'recoveries' | 'cost', amount: number) =>
   control.accept({ request_id, operation: 'grant', work_id, counter, amount, origin: 'local-cli' }) as Promise<
     ControlReceipt | { kind: 'refused'; code: string }
   >;
@@ -320,6 +320,28 @@ test('AC3: an explicit grant through the authorized ingress adds capacity with h
   );
   const shown = await h.show(work_id);
   assert.deepEqual([shown.work.limits.grants, shown.work.limits.recoveries!.exhausted], [2, true]);
+});
+
+test('a cost grant adds whole dollars to the ceiling with its history, is idempotent and is the counter the show view presents', async t => {
+  const h = await harness(t, [{ kind: 'complete' }]);
+  await h.start({ costLimitUsd: 4 });
+  await h.idle();
+  const work_id = (await h.work()).work_id;
+  // The activities of this harness leave no session to read: the spend is unavailable, never a zero it did not observe.
+  const unmeasured = { limitUsd: 4, grantedUsd: 2, ceilingUsd: 6, spentUsd: 0, availableUsd: 6, measurement: 'unavailable', ceilingWithoutMeasurement: true };
+  const receipt = (await grant(h.control(), 'grant-cost', work_id, 'cost', 2)) as Extract<ControlReceipt, { operation: 'grant' }>;
+  assert.deepEqual([receipt.kind, receipt.operation, receipt.outcome, receipt.counter, receipt.amount], ['durable', 'grant', 'accepted', 'cost', 2]);
+  assert.deepEqual([receipt.budget, receipt.cost], [null, unmeasured]);
+  assert.deepEqual(await grant(h.control(), 'grant-cost', work_id, 'cost', 2), receipt, 'same identity and content: the known receipt, not a second grant');
+  const work = await h.work();
+  assert.deepEqual(
+    work.budget!.cost!.grants.map(item => [item.request_id, item.origin, item.amountUsd, item.spentUsd]),
+    [['grant-cost', 'local-cli', 2, 0]],
+    'the granted ceiling accumulates in the history of the ceiling, with the spend it was measured against',
+  );
+  assert.ok(work.history.some(item => item.event === 'budget-granted' && item.detail === 'cost:+2:grant-cost'));
+  const shown = await h.show(work_id);
+  assert.deepEqual([shown.work.limits.cost, shown.work.limits.grants], [unmeasured, 1]);
 });
 
 test('AC2: a PREPARE failure is a proven non-start: the reservation is released without consumption and the Work stays held with its Slot', async t => {

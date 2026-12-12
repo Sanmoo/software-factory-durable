@@ -33,6 +33,20 @@ Funcionalidade: Orçamento e Bloqueios
     E o Builder publica a proposta no mesmo PR
     Então a CLI mostra o Trabalho como Pronto para revisão humana
 
+  Cenário: O teto de custo acaba e o operador concede mais dólares pela CLI
+    Dado um repositório com teto de custo de um dólar por Work
+    E um Trabalho Pronto para revisão humana
+    Quando o desenvolvedor pede mudanças no review do PR: "Troque o título da página"
+    Então o Ticket recebe um comentário com a Pergunta da fábrica sobre o orçamento de custo
+    E a CLI mostra o Trabalho aguardando resposta, sem ocupar Slot
+    E a CLI mostra o teto de custo do Trabalho com limite 1, concedido 0 e consumido 1.2
+    Quando o operador concede 1 dólar de custo pela CLI
+    E a CLI mostra o teto de custo do Trabalho com limite 1, concedido 1 e consumido 1.2
+    E o Builder entrega outra proposta para o pedido "Troque o título da página"
+    E os Revisores não apontam achados
+    E o Builder publica a proposta no mesmo PR
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+
   Cenário: O desenvolvedor manda encerrar e o Trabalho é cancelado
     Dado um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçamento de correções
     Quando o desenvolvedor responde "end" no Ticket
