@@ -188,6 +188,8 @@ export function executionDoubles(
   options: {
     reviews?: boolean;
     /** The monotonic clock of the Executions (boot clock and timeout), when the test controls it. */ clock?: AdapterExecutionPorts['clock'];
+    /** A preparation the Sandbox REFUSES instead of succeeding (undefined = the ordinary success). */
+    prepareRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
@@ -276,6 +278,8 @@ export function executionDoubles(
           async prepare(input) {
             // The declaration the guest is prepared from, when the Work has one.
             calls.push({ kind: 'prepare', ...(input.environment ? { detail: { commit: input.environment.commit, sha256: input.environment.sha256 } } : {}) });
+            const refusal = options.prepareRefusal?.();
+            if (refusal) return refusal;
             return { status: 'success', environment: `env-${'c'.repeat(64)}` as never };
           },
           async start(input) {

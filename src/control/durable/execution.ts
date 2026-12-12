@@ -550,12 +550,28 @@ export const budgetHistory = (
   detail: string,
 ) => work.history.push({ at: new Date().toISOString(), event, origin: 'controller-budget', executionId, detail });
 
-/** Consumption exactly once with the confirmed start (spec §3.4 "Confirmar início"); events, tests, pushes and renewals never charge. */
+/**
+ * The Correction a START runs: the one the Repair request of the Execution carries, whatever counter paid for the start (a recovery or a
+ * continuation, when the start the correction was first charged for was refused and retried), else the one a `corrections` charge names.
+ * A reservation spent without a confirmed start (an uncertain start, a refused attempt) runs no Correction and starts none.
+ */
+const startedCorrection = (execution: ExecutionView) =>
+  execution.request.repair && execution.start
+    ? execution.request.repair.correctionId
+    : execution.charge?.kind === 'correction'
+      ? execution.charge.correctionId
+      : null;
+
+/**
+ * Consumption exactly once with the confirmed start; events, tests, pushes and renewals never charge. A Repair Execution starts its
+ * Correction with the confirmed start however that start was paid: one Execution spends one unit, and the closure of a Correction reads
+ * a STARTED one instead of leaving the Work waiting in the repair queue for ever.
+ */
 export function consumeReservation(work: WorkRecord, execution: ExecutionView, at: string) {
   const charge = execution.charge;
   if (!charge || charge.state !== 'reserved' || !work.budget) return;
   Object.assign(charge, { state: 'consumed', settledAt: at });
-  if (charge.kind === 'correction' && work.correction?.correctionId === charge.correctionId) work.correction.consumed = true;
+  if (work.correction?.correctionId === startedCorrection(execution)) work.correction.consumed = true;
   // A free correction: started, nothing consumed.
   if (!charge.counter) return;
   const counter = counterOf(work.budget, charge.counter);

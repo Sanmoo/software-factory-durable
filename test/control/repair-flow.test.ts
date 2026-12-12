@@ -23,10 +23,12 @@ async function harness(
   remote: Remote,
   scripts: Script[],
   limits: { correctionLimit?: number; repairUpdate?: RepairUpdate } = {},
+  /** Refusals the Sandbox returns instead of a preparation (undefined = the ordinary success). */
+  sandbox: Parameters<typeof executionDoubles>[2] = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-repair-'));
   const github = githubDoubles(remote);
-  const execution = executionDoubles(remote, scripts);
+  const execution = executionDoubles(remote, scripts, sandbox);
   // Calendar of the persisted recovery wait (ticket 26), shifted explicitly instead of sleeping.
   let shifted = 0;
   execution.ports.calendar = { now: () => Date.now() + shifted };
@@ -495,4 +497,62 @@ test('a conflict repair that ends without anything publishable while GitHub stil
   assert.ok(block, JSON.stringify(work.impediments));
   assert.match(block.nextStep, new RegExp(`Correction ${closed!.correctionId} ended without anything publishable`));
   assert.match(block.nextStep, new RegExp(`factory repair ${work.work_id} --reason <text>`));
+});
+
+test('a repair whose start fell into a start-remedy begins charged as a recovery, still closes its Correction not-publishable and leaves the Work blocked with its next step', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  // The host leaves the base preparation of the repair Execution incomplete ONCE: the Factory retries that start through ONE operational
+  // recovery (`start-remedy`), and the retry is the Execution that runs the repair.
+  let refusal: { status: 'failure'; code: string; detail: string } | undefined;
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: repaired, gate: 'not-run' },
+    ],
+    {},
+    {
+      prepareRefusal: () => {
+        const next = refusal;
+        refusal = undefined;
+        return next;
+      },
+    },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  await h.pause('pause', 1);
+  remote.main = advanced;
+  observe(remote, first, { mergeable: false, baseTip: advanced });
+  await h.settle(work => work.correction !== null, 'correction opened');
+  refusal = { status: 'failure', code: 'ENVIRONMENT_BASE_PREPARATION_INCOMPLETE', detail: 'the base preparation was left incomplete' };
+  await h.pause('unpause', 2);
+  await h.settle(work => work.pendingRecovery !== null, 'the start-remedy recovery is requested');
+  const refused = await h.work();
+  assert.deepEqual(
+    [refused.correction!.consumed, refused.queue.category, refused.queue.pending, refused.budget!.corrections.consumed],
+    [false, 'repair', true, 0],
+    'the refused attempt started nothing: the Correction waits, its reservation released',
+  );
+  // The retry (charged as an operational recovery, never as a second correction) runs the repair and ends without anything publishable.
+  h.shift(120000);
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  const closed = work.corrections![0]!;
+  const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED' && item.charge?.kind === 'recovery')!;
+  assert.deepEqual(
+    [repair.charge!.state, repair.charge!.counter, repair.charge!.correctionId],
+    ['consumed', 'recoveries', closed.correctionId],
+    'the repair began charged as a recovery',
+  );
+  assert.deepEqual(
+    [closed.outcome, closed.charged, work.budget!.corrections.consumed, work.budget!.recoveries.consumed],
+    ['not-publishable', true, 0, 1],
+    'the Correction that started closes not-publishable, with no second charge of corrections',
+  );
+  const block = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(block, JSON.stringify(work.impediments));
+  assert.match(block.nextStep, new RegExp(`Correction ${closed.correctionId} ended without anything publishable`));
+  assert.deepEqual([work.queue.category, work.queue.pending, (await h.list()).queues.repair], ['normal', false, []], 'out of the repair queue');
 });
