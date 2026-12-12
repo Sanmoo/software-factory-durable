@@ -57,19 +57,19 @@ com um `code` estável e uma `message` que diz o que corrigir.
 
 As recusas são lidas nesta ordem; a primeira que aparece é a que o comando responde.
 
-| Código                                    | Recusa                                                                                                   |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `RELEASE_PUBLISH_ARGUMENTS`               | Sem versão ou com argumento a mais; a `message` é o uso do comando.                                      |
-| `RELEASE_PUBLISH_INVALID_VERSION`         | A versão não é `<major>.<minor>.<patch>`.                                                                |
-| `RELEASE_PUBLISH_VERSION_MISMATCH`        | A versão pedida não é a do `package.json`: manifesto, tag e arquivo dizem a mesma versão.                |
-| `RELEASE_PUBLISH_TREE_DIRTY`              | A árvore não está limpa: a Release publicada é exatamente um commit.                                     |
-| `RELEASE_PUBLISH_NOT_INTEGRATED`          | O `HEAD` não é o `origin/main`: só se publica o que foi integrado por pull request.                      |
-| `RELEASE_PUBLISH_TAG_EXISTS`              | A tag já existe e aponta para outro commit, no repositório ou no remoto: uma versão nunca é sobrescrita. |
-| `RELEASE_PUBLISH_RELEASE_EXISTS`          | A GitHub Release daquela versão já existe: uma versão nunca é sobrescrita.                               |
-| `RELEASE_PUBLISH_HOST_UNSUPPORTED`        | O host não é linux-x64, a única plataforma que publica.                                                  |
-| `RELEASE_PUBLISH_VALIDATION_MISSING`      | Não há registro de validação integral, ou o registro não cobre checagem nenhuma.                         |
-| `RELEASE_PUBLISH_VALIDATION_OTHER_COMMIT` | O último registro é de outro commit; a `message` diz qual.                                               |
-| `RELEASE_PUBLISH_VALIDATION_FAILED`       | O registro é deste commit, mas tem checagens que não passaram; a `message` as nomeia.                    |
+| Código                                    | Recusa                                                                                                                                                   |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RELEASE_PUBLISH_ARGUMENTS`               | Sem versão ou com argumento a mais: responde o uso e sai com exit 2, antes de coletar os fatos; as demais linhas são recusas da regra e saem com exit 1. |
+| `RELEASE_PUBLISH_INVALID_VERSION`         | A versão não é `<major>.<minor>.<patch>`.                                                                                                                |
+| `RELEASE_PUBLISH_VERSION_MISMATCH`        | A versão pedida não é a do `package.json`: manifesto, tag e arquivo dizem a mesma versão.                                                                |
+| `RELEASE_PUBLISH_TREE_DIRTY`              | A árvore não está limpa: a Release publicada é exatamente um commit.                                                                                     |
+| `RELEASE_PUBLISH_NOT_INTEGRATED`          | O `HEAD` não é o `origin/main`: só se publica o que foi integrado por pull request.                                                                      |
+| `RELEASE_PUBLISH_TAG_EXISTS`              | A tag já existe e aponta para outro commit, no repositório ou no remoto: uma versão nunca é sobrescrita.                                                 |
+| `RELEASE_PUBLISH_RELEASE_EXISTS`          | A GitHub Release daquela versão já existe: uma versão nunca é sobrescrita.                                                                               |
+| `RELEASE_PUBLISH_HOST_UNSUPPORTED`        | O host não é linux-x64, a única plataforma que publica.                                                                                                  |
+| `RELEASE_PUBLISH_VALIDATION_MISSING`      | Não há registro de validação integral, ou o registro não cobre checagem nenhuma.                                                                         |
+| `RELEASE_PUBLISH_VALIDATION_OTHER_COMMIT` | O último registro é de outro commit; a `message` diz qual.                                                                                               |
+| `RELEASE_PUBLISH_VALIDATION_FAILED`       | O registro é deste commit, mas tem checagens que não passaram; a `message` as nomeia.                                                                    |
 
 Um fato que não pôde ser lido é `RELEASE_PUBLISH_FACTS_UNAVAILABLE`, e um efeito que falhou é `RELEASE_PUBLISH_BUILD_FAILED`,
 `RELEASE_PUBLISH_TAG_FAILED`, `RELEASE_PUBLISH_TAG_SEND_FAILED` ou `RELEASE_PUBLISH_RELEASE_FAILED`, cada um com a saída do comando
