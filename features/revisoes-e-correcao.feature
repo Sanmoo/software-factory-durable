@@ -57,10 +57,10 @@ Funcionalidade: Revisões e correção de achados
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
 
-  Cenário: O Builder declara uma validação que falhou e a Proposta é publicada com o gate no PR
+  Cenário: O Builder declara uma validação que falhou e a Proposta é publicada com a validação no PR
     Dado um Trabalho em execução
     Quando o Builder entrega uma proposta declarando uma validação que falhou
     E os Revisores não apontam achados
     E o Builder publica a proposta num PR rascunho, com os Gates declarados
     Então a CLI mostra o Trabalho como Pronto para revisão humana
-    E o PR traz o gate "t1" declarado como falho, com o motivo
+    E o PR traz a validação "t1" declarada como falha, com o motivo

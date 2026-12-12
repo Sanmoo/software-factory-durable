@@ -1184,13 +1184,13 @@ When('o Builder entrega uma proposta declarando uma validação que falhou', asy
 When('o Builder publica a proposta num PR rascunho, com os Gates declarados', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { gates: true });
 });
-Then('o PR traz o gate {string} declarado como falho, com o motivo', async function (this: FactoryWorld, id: string) {
+Then('o PR traz a validação {string} declarada como falha, com o motivo', async function (this: FactoryWorld, id: string) {
   const body = (await this.pullRequest()).body ?? '';
   const at = body.indexOf('## Gates declarados');
   assert.ok(at >= 0, `o PR não traz a seção dos Gates declarados: ${body}`);
   const section = body.slice(at);
-  assert.ok(section.includes(id), `o PR não traz a seção com o gate ${id}: ${body}`);
-  assert.match(section, /falhou|failed/, `o PR não diz que o gate falhou: ${body}`);
+  assert.ok(section.includes(id), `o PR não traz a seção com a validação ${id}: ${body}`);
+  assert.match(section, /falhou|failed/, `o PR não diz que a validação falhou: ${body}`);
   assert.ok(section.includes(failedGateReason), `o PR não traz o motivo que o Builder deu: ${body}`);
 });
 

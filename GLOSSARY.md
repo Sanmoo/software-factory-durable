@@ -148,8 +148,8 @@ Ressalva de um Revisor que não o impede de julgar a Proposta, como não ter rod
 **Treatment** (Tratamento):
 Decisão que o Builder declara sobre um Achado (corrigido ou não adotado), com justificativa. É informativa e não bloqueia a publicação: vai para o PR, onde um Achado sem Tratamento aparece como "sem tratamento declarado".
 
-**Validation** (Validação):
-Gate que o Builder declara ao entregar a sua Proposta: o que rodou e o resultado que declara (`passed`), o que rodou e falhou, ou o que não rodou, estes dois com o motivo. A fábrica confia na declaração e não confere se o comando foi executado: uma Validação que falhou ou não rodou não impede a publicação, e vai para o PR, na sua própria seção, para quem revisa e faz o merge decidir. A qualidade é do quality gate do próprio projeto (a CI e os checks do PR) e da revisão humana do PR.
+**Declared gate** (Validação):
+O gate do repositório tal como o Builder o declara ao entregar a sua Proposta: o que rodou e o resultado que declara (`passed`), o que rodou e falhou, ou o que não rodou, estes dois com o motivo. É `gate` no identificador e nos textos da fábrica (`DeclaredGate`, os `gates` da entrega, a seção "Gates declarados" do PR) e "Validação" em português. A fábrica confia na declaração e não confere se o comando foi executado: um gate declarado que falhou ou não rodou não impede a publicação, e vai para o PR, na sua própria seção, para quem revisa e faz o merge decidir. A qualidade é do quality gate do próprio projeto (a CI e os checks do PR) e da revisão humana do PR.
 _Avoid_: evidência de gate, prova de execução
 
 **Triager** (Triador):

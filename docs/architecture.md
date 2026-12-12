@@ -149,7 +149,7 @@ stateDiagram-v2
   EsperandoPessoa --> Admitido: resposta autorizada
   EmExecucao --> EmRevisao: Proposta entregue
   EmRevisao --> EmExecucao: Achados
-  EmRevisao --> PRDraft: reviews concluídos, Validações ok
+  EmRevisao --> PRDraft: reviews concluídos, Validações declaradas
   PRDraft --> Pronto: sem conflito nem Bloqueio
   Pronto --> EmExecucao: Reparo (check falhou, conflito, feedback)
   EmExecucao --> EmExecucao: Perda → Recuperação
