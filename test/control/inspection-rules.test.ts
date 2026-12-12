@@ -802,6 +802,12 @@ test('a chained Execution shows its declared gates with result and reason, an em
   });
   assert.deepEqual(chained({ rounds: [round(1, [])], verification: { status: 'verified', reasons: [], gates: [] } }), [], 'no gate declared');
   assert.equal(chained({ rounds: [round(1, [])] }), null, 'not verified yet: nothing to say about gates');
+  assert.equal(
+    chainOf(work({ execution: basisExecution('e-1', { review: undefined }) }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null })
+      .executions[0]!.gates,
+    null,
+    'inspections are not composed: no review and nothing to say about gates',
+  );
   const declared = {
     rounds: [
       round(1, [{ id: 'old', outcome: 'passed', reason: null }]),
