@@ -21,7 +21,7 @@ npm run test:full
 ```
 
 O registro vale só para a árvore em que a validação rodou e traz o commit e o resultado de cada checagem. Quando o noturno validou outro
-commit, rode `npm run test:full` no commit que vai ser publicado antes de publicar; o noturno valida o que estava em `origin/main`
+commit, rode `npm run test:full` no checkout do commit que vai ser publicado antes de publicar; o noturno valida o que estava em `origin/main`
 quando rodou, e o commit da publicação pode já ser outro. Uma checagem que não terminou `passed` é recusa: repita a validação até
 todas passarem. O script nunca roda a validação integral por conta própria. O `/tmp` desta máquina tem cota por usuário, e a família
 da Release chega a ocupar cerca de 4 GB lá: se a validação falhar com `Disk quota exceeded`, repita com `TMPDIR=/var/tmp`.
@@ -91,8 +91,8 @@ O rascunho não é público: ninguém baixa nem vê a Release antes de a pessoa 
 - as notas geradas listam o que mudou desde a tag anterior; corrija o que não estiver claro, porque é por elas que um externo decide
   se e quando atualizar;
 - os três artefatos estão anexados: `software-factory-<versão>.tar`, `software-factory-<versão>.tar.sha256` e
-  `build-report.json`. O relatório traz o `archiveSha256` do `.tar` e o `manifestSha256` do manifesto da Release instalada, o mesmo
-  que o `doctor` mostra em `release:manifest`;
+  `build-report.json`. O relatório traz o `archiveSha256` do `.tar` e o `manifestSha256` do manifesto, o mesmo valor que o `doctor`
+  da instalação mostra em `release:manifest`;
 - a pré-release continua marcada: toda Release `0.x` é pré-release, porque a API ainda pode mudar.
 
 Com as notas e os artefatos revisados, publicar o rascunho é um ato manual na interface do GitHub. O rascunho somente se publica
