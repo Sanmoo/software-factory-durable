@@ -1,7 +1,7 @@
-import type { MergeCommitOrigin } from '../../code-repository/index.js';
 import { impediment } from '../rules/impediment-owner.js';
 import type {
   CleanupOutcome,
+  MergeCommitCompletion,
   CleanupView,
   DeliveryView,
   EvidencePreservation,
@@ -150,7 +150,7 @@ export async function recordMergeObservation(
 export async function recordMergeCommitCompleted(
   session: Session,
   work_id: string,
-  input: { number: number; commit: string; origin: MergeCommitOrigin | null; reported: 'value' | 'null' | 'absent' },
+  input: MergeCommitCompletion,
 ): Promise<'completed' | 'unchanged' | 'stale'> {
   return guardedChange(session, work_id, workExists, (work): 'completed' | 'unchanged' | 'stale' => {
     const merge = work.delivery?.merge;
