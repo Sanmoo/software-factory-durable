@@ -1,31 +1,11 @@
-import { constants } from 'node:fs';
-import { access, lstat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Diagnostic } from '../../contracts/index.js';
+import { readApiKey } from '../api-key-file.js';
 import { hostToolChecks, type HostToolProbe } from '../host-tools.js';
 import { bootDurationCheck } from '../profile-fields.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaCpuCatalog, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
 
 const describe = (failure: DaytonaServiceFailure) => (failure.detail ? ` (${failure.detail})` : '');
-
-/**
- * The key in `apiKeyFile`, read only from a private regular file of this account under a private `credentials/` (the rule of every
- * credential file); `null` when it is missing, unreadable, empty or not private. The value never leaves the adapter.
- */
-export async function readApiKey(root: string, file: string): Promise<string | null> {
-  try {
-    const path = join(root, file);
-    const [info, parent] = [await lstat(path), await lstat(join(root, 'credentials'))];
-    const own = (entry: typeof info) => entry.uid === process.getuid?.() && (entry.mode & 0o077) === 0 && !entry.isSymbolicLink();
-    if (!info.isFile() || !own(info) || !parent.isDirectory() || !own(parent)) return null;
-    await access(path, constants.R_OK);
-    const key = (await readFile(path, 'utf8')).trim();
-    return key.length > 0 && key.length <= 4096 && !/\s/.test(key) ? key : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The region of new Sandboxes: the first region whose default architecture is amd64, else the first that runs amd64. */
 export function amd64Region(catalog: DaytonaCpuCatalog): string | null {

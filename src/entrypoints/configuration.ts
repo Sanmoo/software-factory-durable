@@ -131,7 +131,7 @@ async function factoryDefinitionOf(
 }
 
 /** `triageHost`: what the Host lacks to triage; the real PATH and user systemd by default, a double in tests. */
-/** `lambdaService` (v2 ticket 02): how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
+/** `lambdaService`: how a Lambda installation's AWS account is reached; the `aws` CLI by default, a double in tests.
  * `hostTool`: whether a host tool of the SSH channel can be run; the real PATH by default, a double in tests.
  * `daytonaService`: how a Daytona entry's organization is reached; the Daytona SDK by default, a double in tests.
  * `lizardService`: how a Lizard entry's account is reached; the Lizard SDK by default, a double in tests.

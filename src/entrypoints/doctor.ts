@@ -93,7 +93,7 @@ const unverifiedBaseBranchDiagnostic = (repository: { repository: string; base: 
   nextStep:
     'None required. To require again that the base branch requires a pull request by a rule the Factory App cannot bypass, remove requireBaseProtection (or set it to true) and restart the controller.',
 });
-/** `lambdaService` (v2 ticket 02): composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
+/** `lambdaService`: composition input for a Lambda installation's account diagnosis (the `aws` CLI by default).
  * `hostTool`: composition input for the host tool diagnosis of the SSH channel (`ssh`, `websocat`; the real PATH by default).
  * `daytonaService`: composition input for a Daytona entry's organization diagnosis (the Daytona SDK by default).
  * `lizardService`: composition input for a Lizard entry's account diagnosis (the Lizard SDK by default). */

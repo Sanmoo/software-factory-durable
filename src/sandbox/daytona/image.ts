@@ -25,7 +25,8 @@ import { generateSessionKey } from '../lambda/transport.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaImage, DaytonaService, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
 import { ustarArchive } from './tar.js';
-import { amd64Region, readApiKey } from './validate.js';
+import { readApiKey } from '../api-key-file.js';
+import { amd64Region } from './validate.js';
 
 /**
  * How Prepare waits on Daytona: one read every `intervalSeconds`. A build that is still `pending` or `building` `buildTimeoutSeconds` after

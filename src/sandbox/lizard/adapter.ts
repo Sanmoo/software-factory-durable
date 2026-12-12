@@ -23,8 +23,10 @@ const notRunnable = async (): Promise<never> => {
 const refused = async () => ({ status: 'failure' as const, code: lizardNotRunnable });
 
 /**
- * The operations of a Sandbox port on the Lizard adapter's environments. Only `validate` reaches the account; no environment of the
- * adapter exists yet, so the Limpeza finds nothing of a Work in it.
+ * The operations of a Sandbox port on the Lizard adapter's environments. Only `validate` reaches the account, and every other operation
+ * answers for an adapter that holds no environment yet: the ones whose answer type has no "unknown" (the boot list, the usage report)
+ * refuse by throwing, the two whose type carries a failure answer with it, and the two authorities that ask what the adapter holds (the
+ * Limpeza, the evidence export) answer with the truth — nothing, because no environment of this adapter exists.
  */
 export function createLizardSandbox({ root, lizardService = createLizardSdkService, hostTool = createHostToolProbe() }: LizardSandboxOptions) {
   const environments: Omit<ReturnType<typeof createLambdaSandbox>, 'validate'> = {

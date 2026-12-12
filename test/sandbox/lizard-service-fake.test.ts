@@ -130,3 +130,22 @@ test('a revoked key is refused everywhere, and a key that reaches one project se
   assert.deepEqual(await narrow.projects(), { ok: true, value: [{ id: 'proj_other', name: 'Other', slug: 'other' }] });
   assert.deepEqual(failure(await narrow.sandbox('sbx_any')), { kind: 'forbidden', code: 'PROJECT_OUT_OF_SCOPE' });
 });
+
+test('a command runs in a running Sandbox to its end, and one past the platform ceiling is refused', async () => {
+  const fake = lizardAccountFake();
+  const lizard = fake.service({ apiKey: key, projectId: 'proj_acme' });
+  fake.account.commands['factory-agent'] = { exitCode: 7, stdout: 'chroot ready\n', stderr: 'warning\n', seconds: 4 };
+  fake.account.commands['sleep'] = { exitCode: 0, seconds: 900 };
+  const running = await fake.sandbox(lizard, { state: 'running' });
+  const result = await lizard.run(running, ['factory-agent', 'boot']);
+  assert.deepEqual(result, { ok: true, value: { exitCode: 7, stdout: 'chroot ready\n', stderr: 'warning\n' } });
+  // The command's seconds pass in the account, and the ceiling of one command is the platform's.
+  assert.equal(fake.account.clock.now, Date.parse('2026-12-12T00:00:00Z') + 4000);
+  assert.deepEqual(failure(await lizard.run(running, ['sleep', '900'])), { kind: 'limit', code: 'COMMAND_ABOVE_LIMIT' });
+  const starting = await fake.sandbox(lizard, { state: 'starting' });
+  assert.deepEqual(failure(await lizard.run(starting, ['true'])), { kind: 'conflict', code: 'SANDBOX_NOT_RUNNING' });
+  // A Sandbox the Operator deletes from outside is gone for the Factory: no read shows it and the list leaves it out.
+  fake.deleteFromOutside(running);
+  const listed = await lizard.listSandboxes();
+  assert.deepEqual([await stateOf(lizard, running), listed.ok ? listed.value.map(item => item.id) : null], ['not-found', [starting]]);
+});
