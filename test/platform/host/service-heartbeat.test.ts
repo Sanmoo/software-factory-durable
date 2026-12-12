@@ -38,6 +38,8 @@ test('READY=1 once when the start ends, then WATCHDOG=1 once per completed cycle
     assert.deepEqual(await notify.signals(), [], 'no cycle before the end of the start');
     heartbeat.ready();
     heartbeat.ready();
+    // Each signal is its own `systemd-notify` process, so two sent together may arrive in either order; a cycle ends well after the start.
+    await untilHolds('READY', async () => (await notify.signals()).length >= 1);
     heartbeat.watchdog();
     await heartbeat.watchdog();
     await untilHolds('READY and two cycle signals', async () => (await notify.signals()).length >= 3);
