@@ -2968,6 +2968,22 @@ test('a pile with a pull request queued for merge is not moved: GitHub keeps the
   );
 });
 
+test('an inconclusive evaluation between pending ones keeps the stop of a pile that could not move: the move is not tried again', async t => {
+  const { h, remote, link } = await twoPiles(t);
+  remote.mergeQueue = [11, 12];
+  link();
+  await until(h, works => pileStop(works[5]!) !== null, 'stopped');
+  remote.issues.find(issue => issue.ref.number === 5)!.dependencySummary = { kind: 'unreadable' };
+  for (const inconclusive of [true, false, true, false]) {
+    remote.graphThrows = inconclusive;
+    await h.cycle();
+    assert.equal((await h.byNumber())[5]!.dependencies.latest?.conclusion, inconclusive ? 'inconclusive' : 'pending');
+  }
+  const work = (await h.byNumber())[5]!;
+  assert.equal(pileStop(work)?.code, 'PILE_LOCKED');
+  assert.equal(moves(h).length, 1, 'not tried again');
+});
+
 test('a move that stops midway stops B with the state the stack was left in, and is never tried again', async t => {
   for (const [step, base, state] of [
     ['base', 'main', /no longer a stack and pull request #11 may still target the trunk/],
