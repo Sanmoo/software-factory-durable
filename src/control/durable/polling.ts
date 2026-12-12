@@ -118,9 +118,9 @@ const jiraTransient = new Set(['POLLING_QUERY_FAILED', 'JIRA_UNAVAILABLE', 'JIRA
 
 /** The larger of two service-indicated waits; an absent one neither shortens nor opens a wait. */
 const widerWait = (current: number | undefined, next: number | undefined) => (next === undefined ? current : Math.max(current ?? 0, next));
-/** Whether a Jira evaluation failed on a transient observation (a failed round for backoff). */
 /** An evaluation with the listing's summary it answers, when the round had one. */
 const withSummary = (evaluation: DependencyEvaluation, summary: DependencySummary | undefined) => (summary ? { ...evaluation, summary } : evaluation);
+/** Whether a Jira evaluation failed on a transient observation (a failed round for backoff). */
 const jiraTransientIn = (reasons: readonly { observedCode?: string | undefined }[]) =>
   reasons.some(reason => reason.observedCode && jiraTransient.has(reason.observedCode));
 /** What an unread observation contributes to its round: the service-indicated wait and, for a transient code, a failed round (backoff). */
