@@ -299,11 +299,12 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 }
 
 /**
- * Whether the Dependencies of a published Work must be read again: the listing's summary differs from the one its last evaluation saw, or
- * one of them says nothing. A summary only asks for the full read; it never releases or stacks anything on its own.
+ * Whether the Dependencies of a published Work must be read again: the listing's summary differs from the one its last evaluation saw, one
+ * of them is unreadable, or none was seen. Absent twice is equal: GitHub omits it for a Ticket that never had a Dependency (#869). A summary
+ * only asks for the full read; it never releases or stacks anything on its own.
  */
 export const dependenciesMayHaveChanged = (listed: DependencySummary, seen: DependencySummary | undefined) =>
-  listed.kind !== 'read' || seen?.kind !== 'read' || listed.value !== seen.value;
+  !seen || listed.kind === 'unreadable' || listed.kind !== seen.kind || (listed.kind === 'read' && seen.kind === 'read' && listed.value !== seen.value);
 
 export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);
