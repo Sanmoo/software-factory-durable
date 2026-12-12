@@ -567,6 +567,18 @@ test('spec §9.2 step 6: a requirement or (strict) base-tip change between the s
     observation({ classic: strict, checkRuns: runs, final: { baseTip: complete('9'.repeat(40)), classic: strict, rules: complete([]) } }),
   );
   assert.deepEqual(codes(strictAdvanced), ['indeterminate:BASE_TIP_CHANGED_DURING_COLLECTION']);
+  // The repository's own merge settings are a requirement stamp too: they decide the conflict, so a change invalidates the evaluation.
+  const settingsChanged = evaluate(
+    observation({ checkRuns: runs, final: { baseTip: complete(tip), classic: required, rules: complete([]), mergeSettings: methods(false, false, true) } }),
+  );
+  assert.deepEqual(codes(settingsChanged), ['indeterminate:REQUIREMENTS_CHANGED_DURING_COLLECTION']);
+  const settingsLost = evaluate(
+    observation({
+      checkRuns: runs,
+      final: { baseTip: complete(tip), classic: required, rules: complete([]), mergeSettings: unknown('GITHUB_READ_FAILED') },
+    }),
+  );
+  assert.deepEqual(codes(settingsLost), ['indeterminate:RECHECK_UNAVAILABLE:requirements']);
 });
 
 const limitations = [

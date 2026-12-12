@@ -32,17 +32,18 @@ export type TriggerOutcome = { kind: 'triggers'; reasons: RepairReason[] } | { k
 const rebaseOnly = (accepted: AcceptedMergeMethods | undefined) =>
   accepted?.state === 'complete' && accepted.value.length === 1 && accepted.value[0] === 'rebase';
 /**
- * Whether the confirmed conflict with the base is left to a person: rebase is the only method the repository accepts and the branch holds a
- * commit someone else pushed, which the Factory never rewrites — and a merge would fix `mergeable` without making the branch replayable.
+ * Whether the confirmed conflict with the base is left to the human whose commit the branch holds: rebase is the only method the repository
+ * accepts and the branch holds a commit someone else pushed, which the Factory never rewrites — and a merge would fix `mergeable` without
+ * making the branch replayable.
  */
-const leftToAPerson = (checks: ChecksEvaluation, publication: PublicationView | null | undefined) =>
+const leftToHuman = (checks: ChecksEvaluation, publication: PublicationView | null | undefined) =>
   checks.conflict === 'conflict' && rebaseOnly(checks.acceptedMergeMethods) && humanTips(publication).length > 0;
-/** The one confirmed conflict with the base, with the fact that decided it, unless it is left to a person. */
+/** The one confirmed conflict with the base, with the fact that decided it, unless it is left to the human whose commit the branch holds. */
 function mergeConflict(
   checks: ChecksEvaluation,
   publication: PublicationView | null | undefined,
 ): { code: 'MERGE_CONFLICT'; subject: string | null; evidence: string[] } | null {
-  if (leftToAPerson(checks, publication) || checks.conflict !== 'conflict') return null;
+  if (leftToHuman(checks, publication) || checks.conflict !== 'conflict') return null;
   return {
     code: 'MERGE_CONFLICT',
     subject: checks.pullRequest.baseRef,
@@ -124,10 +125,11 @@ export function repairTriggers(input: {
 
 /**
  * Nothing is left to repair: only a complete, eligible read of the own head without any effective impediment CONFIRMS that none remains; the
- * conflict left to a person is an impediment the Factory does not repair, so it confirms nothing and the correction (if any) is kept.
+ * conflict left to the human whose commit the branch holds is an impediment the Factory does not repair, so it confirms nothing and the
+ * correction (if any) is kept.
  */
 function noRemainingImpediment(checks: ChecksEvaluation, publication: PublicationView | null | undefined): TriggerOutcome {
-  return leftToAPerson(checks, publication)
+  return leftToHuman(checks, publication)
     ? { kind: 'none', certain: false, why: ['HUMAN_COMMIT_ONLY_REBASE'] }
     : { kind: 'none', certain: true, why: ['NO_EFFECTIVE_IMPEDIMENT'] };
 }

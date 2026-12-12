@@ -314,6 +314,27 @@ const statusView = (status: Status, sha: string): CheckResultView => ({
   url: status.url,
 });
 const completeness = (value: Known<unknown> | null) => (value === null ? 'not-read' : value.state === 'complete' ? 'complete' : `unknown:${value.code}`);
+/**
+ * The stamps the collection reads at its start and again at its end: the classic protection, the base rules, the repository's own merge
+ * settings (they decide the accepted methods and the conflict) and the base tip. A change between the two reads invalidates the evaluation
+ * that used the first one; the base tip has its own rule (strict depends on it, loose lag is only visible).
+ */
+type StampInput = { classic: Known<unknown>; rules: Known<unknown>; mergeSettings: Known<unknown>; baseTip: Known<unknown> };
+/** The stamps whose change invalidates the requirements; the base tip is compared by its own rule. */
+const requirementStamps = ['classic', 'rules', 'mergeSettings'] as const;
+const stampPairs = (observed: StampInput, final: StampInput, names: readonly (keyof StampInput)[]) =>
+  names.map(name => [observed[name], final[name]] as [Known<unknown>, Known<unknown>]);
+const sameStamps = (
+  observed: StampInput,
+  final: StampInput,
+  names: readonly (keyof StampInput)[],
+  differs: (before: Known<unknown>, after: Known<unknown>) => boolean,
+) => stampPairs(observed, final, names).some(([before, after]) => differs(before, after));
+/** A stamp an authorized complete read at the start no longer has at the end: the requirement it stated is lost. */
+const lost = (before: Known<unknown>, after: Known<unknown>) => before.state === 'complete' && after.state === 'unknown';
+/** A stamp whose value differs between the two reads (`after` unread included): the requirements changed during the collection. */
+const changed = (before: Known<unknown>, after: Known<unknown>) =>
+  before.state === 'complete' && JSON.stringify(before.value) !== JSON.stringify(after.state === 'complete' ? after.value : null);
 
 const nextSteps: Record<ChecksEvaluation['outcome'], string> = {
   satisfied: 'GitHub required checks of the current head are satisfied as observed. This is not readiness (ticket 16) and does not prove a local gate.',
@@ -694,18 +715,10 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
   // Requirements and the base tip recorded at the start are re-read at the end: a change invalidates this evaluation (never a trigger).
   const final = observation.final;
   // A read already unknown at the start is reported once (REQUIREMENTS_UNKNOWN); only a start-complete read lost at the end is RECHECK_UNAVAILABLE.
-  const lostAtEnd = (
-    [
-      [observation.classic, final.classic],
-      [observation.rules, final.rules],
-      [observation.baseTip, final.baseTip],
-    ] as [Known<unknown>, Known<unknown>][]
-  ).some(([before, after]) => before.state === 'complete' && after.state === 'unknown');
+  const lostAtEnd = sameStamps(observation, final, [...requirementStamps, 'baseTip'], lost);
   if (lostAtEnd) reason('indeterminate', 'RECHECK_UNAVAILABLE', 'requirements');
   else {
-    const same = (a: Known<unknown>, b: Known<unknown>) =>
-      a.state !== 'complete' || JSON.stringify(a.value) === JSON.stringify(b.state === 'complete' ? b.value : null);
-    if (!same(observation.classic, final.classic) || !same(observation.rules, final.rules)) reason('indeterminate', 'REQUIREMENTS_CHANGED_DURING_COLLECTION');
+    if (sameStamps(observation, final, requirementStamps, changed)) reason('indeterminate', 'REQUIREMENTS_CHANGED_DURING_COLLECTION');
     if (observation.baseTip.state === 'complete' && final.baseTip.state === 'complete' && observation.baseTip.value !== final.baseTip.value) {
       // Only strict depends on the base tip; base advancing alone is never a trigger (spec §9.3).
       if (strictSources.length) reason('indeterminate', 'BASE_TIP_CHANGED_DURING_COLLECTION');
