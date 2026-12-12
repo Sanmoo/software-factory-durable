@@ -121,7 +121,10 @@ export type DescriptionGateEffects<Grant> = {
 /** `conformed`: the description is inside the rules; `unchecked`: the gate did not act; `blocked`: three refusals in a row. */
 export type DescriptionGateOutcome = { outcome: 'conformed' } | { outcome: 'unchecked'; code: string } | { outcome: 'blocked'; reasons: string[] };
 
-/** ONE refusal returned to the Builder; the session the next refusal goes to, and whether it was returned at all. */
+/**
+ * ONE refusal returned to the Builder: the session the next refusal goes to (null: a fresh one), or why nothing was returned and the gate
+ * leaves the publication to today's behavior.
+ */
 async function returnRefusal<Grant>(
   effects: DescriptionGateEffects<Grant>,
   input: {
@@ -130,19 +133,19 @@ async function returnRefusal<Grant>(
     session: SessionRef | null;
     prompt: (request: DescriptionCorrectionRefusal) => string;
   },
-): Promise<{ session: SessionRef | null; returned: boolean }> {
+): Promise<SessionRef | null | 'CREDENTIALS_WITHDRAWN' | 'DESCRIPTION_NOT_RECORDED'> {
   const invocationId = effects.id();
   const grant = effects.grant();
   const prompt = input.prompt({ attempt: input.attempt, reasons: input.refusal.reasons, pullRequest: input.refusal.pullRequest });
   if (!grant) {
     await effects.recordCorrection({ invocationId, status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' });
-    return { session: null, returned: false };
+    return 'CREDENTIALS_WITHDRAWN';
   }
-  if ((await effects.recordCorrection({ invocationId })) === 'stale') return { session: input.session, returned: false };
+  if ((await effects.recordCorrection({ invocationId })) === 'stale') return 'DESCRIPTION_NOT_RECORDED';
   const corrected = await effects.correct({ invocationId, prompt, session: input.session, grant });
   await effects.recordCorrection({ invocationId, status: corrected.status, code: corrected.code });
   await effects.activity('publication-description-corrected');
-  return { session: corrected.session, returned: true };
+  return corrected.session;
 }
 
 /**
@@ -153,12 +156,14 @@ async function returnRefusal<Grant>(
 export function descriptionGate<Grant>(effects: DescriptionGateEffects<Grant>) {
   async function gate(input: { session: SessionRef | null; prompt: (request: DescriptionCorrectionRefusal) => string }): Promise<DescriptionGateOutcome> {
     let session = input.session;
-    for (let attempt = 1; attempt <= descriptionGateRefusalLimit; attempt += 1) {
+    // It ends at the third refusal, which blocks instead of correcting: every pass returns.
+    for (let attempt = 1; ; attempt += 1) {
       effects.checkStop();
       const checked = await effects.wait(effects.check());
       if (checked.outcome === 'undecided') return { outcome: 'unchecked', code: checked.code };
       if (checked.outcome === 'conformant') return { outcome: 'conformed' };
-      await effects.recordRefusal({ attempt, reasons: checked.reasons, pullRequest: checked.pullRequest });
+      if ((await effects.recordRefusal({ attempt, reasons: checked.reasons, pullRequest: checked.pullRequest })) === 'stale')
+        return { outcome: 'unchecked', code: 'DESCRIPTION_NOT_RECORDED' };
       await effects.activity('publication-description-refused');
       if (attempt >= descriptionGateRefusalLimit) {
         const reasons = [descriptionNonconformantReason(checked.reasons)];
@@ -166,10 +171,9 @@ export function descriptionGate<Grant>(effects: DescriptionGateEffects<Grant>) {
         return { outcome: 'blocked', reasons };
       }
       const corrected = await returnRefusal(effects, { attempt, refusal: checked, session, prompt: input.prompt });
-      if (!corrected.returned) return { outcome: 'unchecked', code: 'CORRECTION_NOT_LAUNCHED' };
-      session = corrected.session;
+      if (typeof corrected === 'string') return { outcome: 'unchecked', code: corrected };
+      session = corrected;
     }
-    return { outcome: 'unchecked', code: 'DESCRIPTION_GATE_INCOMPLETE' };
   }
   return { gate };
 }

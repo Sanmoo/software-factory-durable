@@ -1898,8 +1898,9 @@ function conductorOf(deps: ConductorDependencies) {
       return null;
     };
     /**
-     * The publish-only Builder activation of this boot, launched and awaited: how its end is recorded, and the session that published (null:
-     * a publication that did not succeed; undefined: one that never started, which nothing gates).
+     * The publish-only Builder activation of this boot, launched and awaited: how its end is recorded, and the session that published.
+     * Null: it succeeded without a session to continue (the Description gate then opens a fresh one). Undefined: anything else, which
+     * nothing gates.
      */
     const runPublication = async (input: {
       invocationId: string;
@@ -1942,17 +1943,17 @@ function conductorOf(deps: ConductorDependencies) {
           code: result.status === 'failure' ? result.code : result.status === 'question' ? 'PUBLICATION_ACTIVATION_ASKED' : null,
         });
         observe(work.work_id, 'in-boot-publication-ended', [result.status]);
-        return result.status === 'success' ? (result.session ?? null) : null;
+        return result.status === 'success' ? (result.session ?? null) : undefined;
       } finally {
         publisher.close();
       }
     };
     /**
-     * v2 ticket 06 (Operator decision 1A): the publication of a LIVE basis in the boot that verified it. Evaluate the basis, discover the
-     * own publication with Control's read of `origin`, and when nothing is published request it from a publish-only Builder activation of
-     * THIS Execution (own invocation, the one leased push, `gh` for the draft pull request). Its effects are never assumed: the ordinary
-     * discovery after cessation links the pull request only at exactly the verified head. When that activation succeeded, the Description
-     * gate reads the description of the own pull request and returns a refusal to it while its Builder can still correct it.
+     * The publication of a LIVE basis in the boot that verified it (Operator decision 1A). Evaluate the basis, discover the own publication
+     * with Control's read of `origin`, and when nothing is published request it from a publish-only Builder activation of THIS Execution
+     * (own invocation, the one leased push, `gh` for the draft pull request). Its effects are never assumed: the ordinary discovery after
+     * cessation links the pull request only at exactly the verified head. When that activation succeeded, the Description gate reads the
+     * description of the own pull request and returns a refusal to it while its Builder can still correct it.
      */
     const publishInBoot = async (checkoutPath: string) => {
       const evaluated = await liveBasis();
@@ -1996,7 +1997,7 @@ function conductorOf(deps: ConductorDependencies) {
       if (request === 'stale') return;
       const pushPolicy = publicationPushPolicy(request);
       const published = await runPublication({ invocationId, prompt: prompt.prompt, grant, pushPolicy });
-      if (published !== undefined) await gateDescription({ checkoutPath, marker: request.marker, head: request.head, pushPolicy, session: published });
+      if (published !== undefined) await gateDescription({ checkoutPath, publication: request, pushPolicy, session: published });
     };
     /**
      * The Builder activation a refusal of the gate is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the
@@ -2127,14 +2128,20 @@ function conductorOf(deps: ConductorDependencies) {
      * to the session that published (a fresh one when it cannot be continued) until the description conforms or three refusals in a row block
      * the publication as the ordinary discovery does, Impediment and Question included.
      */
-    const gateDescription = async (input: { checkoutPath: string; marker: string; head: string; pushPolicy: PushPolicy; session: SessionRef | null }) => {
+    const gateDescription = async (input: {
+      checkoutPath: string;
+      /** The publication the gate checks: its marker, its verified commit and the branch and base it targets. */
+      publication: { marker: string; head: string; branch: string; base: string };
+      pushPolicy: PushPolicy;
+      session: SessionRef | null;
+    }) => {
       const facts = {
         workId: work.work_id,
         repository: work.repository.repository,
-        base: execution.request.base,
-        branch: execution.request.branch,
-        head: input.head,
-        marker: input.marker,
+        base: input.publication.base,
+        branch: input.publication.branch,
+        head: input.publication.head,
+        marker: input.publication.marker,
         ticket: work.ticket,
         skillDirectory: `/artifacts/factory/skill-pack/${execution.request.policies.skillPack ?? 'factory-skills-v2'}`,
         checkout: input.checkoutPath,
@@ -2157,11 +2164,12 @@ function conductorOf(deps: ConductorDependencies) {
     const descriptionRead = async (): Promise<DescriptionCheck> => {
       try {
         const fresh = await readWork(session, work.work_id);
-        const verified = fresh?.publication?.verified;
-        if (!fresh || !verified) return { outcome: 'undecided', code: 'PUBLICATION_VERIFIED_COMMIT_UNKNOWN' };
-        const { decision } = await discover(fresh, { ...fresh.publication!, verified }, publicationAttempted(fresh), await deps.readWorks());
+        if (!fresh?.publication?.verified) return { outcome: 'undecided', code: 'PUBLICATION_VERIFIED_COMMIT_UNKNOWN' };
+        const publication = fresh.publication as PublicationView & { verified: NonNullable<PublicationView['verified']> };
+        const { decision } = await discover(fresh, publication, publicationAttempted(fresh), await deps.readWorks());
         return descriptionCheckOf(decision);
-      } catch {
+      } catch (error) {
+        if (interrupted() || ownerStop.signal.aborted) throw error;
         return { outcome: 'undecided', code: 'DESCRIPTION_READ_FAILED' };
       }
     };

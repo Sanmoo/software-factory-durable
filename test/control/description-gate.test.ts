@@ -52,6 +52,9 @@ test('a linked own pull request is a conformant description; only a block that n
   assert.deepEqual(descriptionCheckOf(decisions.blockedByAnotherReason()), { outcome: 'undecided', code: 'DISCOVERY_BLOCKED' });
   assert.deepEqual(descriptionCheckOf(decisions.incomplete()), { outcome: 'undecided', code: 'DISCOVERY_INCOMPLETE' });
   assert.deepEqual(descriptionCheckOf(decisions.linked(candidate({ number: 9 }))), { outcome: 'conformant' });
+  // Only a BLOCK is read as the description's: a divergence that names the description is not its.
+  const divergent = { ...decisions.diverged(), reasons: ['DESCRIPTION_NONCONFORMANT:LOCAL_PATH_AS_LINK'] } as ReturnType<typeof decisions.diverged>;
+  assert.deepEqual(descriptionCheckOf(divergent), { outcome: 'undecided', code: 'DISCOVERY_DIVERGED' });
 });
 
 test('a block of the description and anything else is a block of the other reason: the gate does not act', () => {
@@ -133,15 +136,21 @@ test('a correction that ends with a failure leaves the next one to a fresh sessi
 
 test('a refusal without a grant left, or one whose record does not hold, is never returned: the gate does not act', async () => {
   const withdrawn = gateOver({ reads: [refused()], grant: null });
-  assert.deepEqual(await withdrawn.gate.gate(reads(session(2))), { outcome: 'unchecked', code: 'CORRECTION_NOT_LAUNCHED' });
+  assert.deepEqual(await withdrawn.gate.gate(reads(session(2))), { outcome: 'unchecked', code: 'CREDENTIALS_WITHDRAWN' });
   assert.deepEqual(withdrawn.log.corrections, [{ invocationId: 'invocation-1', status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' }]);
   assert.deepEqual(withdrawn.log.launched, []);
   const stale = gateOver({ reads: [refused()], staleInvocation: true });
-  assert.deepEqual(await stale.gate.gate(reads(session(2))), { outcome: 'unchecked', code: 'CORRECTION_NOT_LAUNCHED' });
+  assert.deepEqual(await stale.gate.gate(reads(session(2))), { outcome: 'unchecked', code: 'DESCRIPTION_NOT_RECORDED' });
   assert.deepEqual(
     [stale.log.corrections, stale.log.launched, stale.log.activities],
     [[{ invocationId: 'invocation-1' }], [], ['publication-description-refused']],
   );
+});
+
+test('a refusal the Work no longer takes is never corrected: the gate leaves the publication to today', async () => {
+  const { log, gate } = gateOver({ reads: [refused(), conformant], staleRefusal: true });
+  assert.deepEqual(await gate.gate(reads(session(2))), { outcome: 'unchecked', code: 'DESCRIPTION_NOT_RECORDED' });
+  assert.deepEqual([log.refusals.length, log.corrections, log.launched, log.activities], [1, [], [], []]);
 });
 
 test('a read that decides nothing stops the gate before any record: the publication keeps its behavior of today', async () => {
@@ -168,6 +177,10 @@ test('the correction instruction names the reasons, the pull request, the exact 
   assert.match(prompt, /Do not change, commit, amend, rebase or reset anything in \/workspace\/checkout: HEAD must stay/);
   assert.match(prompt, /Do not push\./);
   assert.match(prompt, /Never merge, approve, mark ready, close or create pull requests/);
+  assert.match(prompt, /outside the conformance rules the Factory applies to it\. This activation exists only to correct that description\./);
+  assert.match(prompt, /the reasons above corrected\. Its FIRST line must be:/);
+  assert.match(prompt, /2\. Update ONLY the description of the existing pull request, once, with this exact command \(never create a pull request\):/);
+  assert.match(prompt, /or change labels, assignees or other pull requests\./);
   assert.match(prompt, /gh pr view 4 --repo acme\/project --json body/);
   assert.match(prompt, /End with a short final message\. The Factory reads the description again by itself\./);
   // A Jira Work: the readable Card reference and never a GitHub closing keyword.

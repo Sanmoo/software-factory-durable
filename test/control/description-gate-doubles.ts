@@ -94,6 +94,8 @@ export type GateWorld = {
   correct?: (request: DescriptionCorrection<string>) => Partial<DescriptionCorrected>;
   /** The record of a correction's invocation (before its launch) answers `stale`. */
   staleInvocation?: boolean;
+  /** The record of a refusal answers `stale` (the Work moved on from the publication the gate checks). */
+  staleRefusal?: boolean;
 };
 
 /** The gate of one publication over `world`, and the log of its calls. */
@@ -114,7 +116,7 @@ export function gateOver(world: GateWorld) {
     check: async () => world.reads[Math.min(log.checks++, world.reads.length - 1)]!,
     recordRefusal: async refusal => {
       log.refusals.push(refusal);
-      return 'recorded';
+      return world.staleRefusal ? 'stale' : 'recorded';
     },
     recordCorrection: async correction => {
       log.corrections.push(correction);
