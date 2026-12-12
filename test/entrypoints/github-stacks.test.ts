@@ -136,6 +136,101 @@ test("changePullBase: one PATCH of the own pull request's base, to the branch of
   );
 });
 
+/** Pull request `number` of the Factory from `head` into `base`, open. */
+const ownPull = (number: number, head: string, base: string) => ({
+  id: 9000 + number,
+  node_id: `PR_${number}`,
+  number,
+  title: 'x',
+  body: null,
+  state: 'open' as const,
+  merged_at: null,
+  head: { ref: head, repo: { id: 3 } },
+  base: { ref: base },
+  user: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
+});
+const nativeStack = (number: number, pulls: number[]) => ({
+  id: 100 + number,
+  number,
+  open: true,
+  base: { ref: 'main' },
+  pull_requests: pulls.map(n => ({ number: n })),
+});
+/** [A, C] = [#4, #5] and [B, D] = [#6, #7], each over the trunk. */
+const twoPiles = (t: Parameters<typeof githubWorld>[0], extra: { mergeQueue?: number[]; noTopStack?: boolean } = {}) =>
+  githubWorld(t, {
+    issues: [],
+    pulls: [ownPull(4, 'factory/1-a', 'main'), ownPull(5, 'factory/2-c', 'factory/1-a'), ownPull(6, 'factory/3-b', 'main'), ownPull(7, 'factory/4-d', 'factory/3-b')],
+    stacks: { 'acme/project': [...(extra.noTopStack ? [] : [nativeStack(1, [4, 5])]), nativeStack(2, [6, 7])] },
+    ...(extra.mergeQueue ? { mergeQueue: extra.mergeQueue } : {}),
+  });
+const writesOf = async (world: Awaited<ReturnType<typeof githubWorld>>) =>
+  (await world.trace()).filter(entry => entry.endpoint.startsWith('/repos/') && entry.method !== 'GET').map(entry => [entry.method, entry.endpoint, entry.body]);
+/** The world as it is now (read through an update that changes nothing). */
+async function stateOf(world: Awaited<ReturnType<typeof githubWorld>>) {
+  let state: { pulls: { number: number; base?: { ref: string } }[]; stacks?: Record<string, object[] | null> } | undefined;
+  await world.update(current => {
+    state = structuredClone(current) as typeof state;
+  });
+  return state!;
+}
+const move = { stack: 2, pullRequests: [6, 7], base: 'factory/2-c', ontoPullRequest: 5 };
+
+test('changePullBase: a pull request on a native stack keeps its base, as GitHub refuses it (422)', async t => {
+  const world = await twoPiles(t);
+  const changed = await adapter(world.root, world.executable).changePullBase!(worldScope, { pullRequest: 6, base: 'factory/2-c' });
+  assert.equal(changed.kind, 'known-failure');
+  assert.equal((await stateOf(world)).pulls.find(pull => pull.number === 6)?.base?.ref, 'main');
+});
+
+test("moveStack: the pile's stack undone, its bottom pull request retargeted to the top's branch, the pile added in one batch on the top's stack", async t => {
+  const world = await twoPiles(t);
+  const moved = await adapter(world.root, world.executable).moveStack!(worldScope, move);
+  assert.deepEqual([moved.kind, moved.kind === 'moved' && moved.stack], ['moved', 1]);
+  assert.deepEqual(await writesOf(world), [
+    ['POST', '/repos/acme/project/stacks/2/unstack', '{}'],
+    ['PATCH', '/repos/acme/project/pulls/6', '{"base":"factory/2-c"}'],
+    ['POST', '/repos/acme/project/stacks/1/add', '{"pull_requests":[6,7]}'],
+  ]);
+  const state = await stateOf(world);
+  assert.deepEqual(
+    state.stacks?.['acme/project']?.map(item => (item as { pull_requests: { number: number }[] }).pull_requests.map(pull => pull.number)),
+    [[4, 5, 6, 7]],
+  );
+  assert.deepEqual(
+    [6, 7].map(number => state.pulls.find(pull => pull.number === number)?.base?.ref),
+    ['factory/2-c', 'factory/3-b'],
+  );
+});
+
+test('moveStack: a top on no stack starts a new stack with the pile above it', async t => {
+  const world = await twoPiles(t, { noTopStack: true });
+  const moved = await adapter(world.root, world.executable).moveStack!(worldScope, { ...move, base: 'factory/1-a', ontoPullRequest: 4 });
+  assert.equal(moved.kind, 'moved');
+  assert.deepEqual((await writesOf(world)).at(-1), ['POST', '/repos/acme/project/stacks', '{"pull_requests":[4,6,7]}']);
+});
+
+test('moveStack: a pull request of the pile queued for merge stops the move at the unstack, naming what GitHub kept on the stack', async t => {
+  for (const [queued, left, writes] of [
+    [[6, 7], [6, 7], 1],
+    [[6], [6], 1],
+  ] as const) {
+    const world = await twoPiles(t, { mergeQueue: [...queued] });
+    const moved = await adapter(world.root, world.executable).moveStack!(worldScope, move);
+    assert.deepEqual(moved.kind !== 'moved' && [moved.kind, moved.code, moved.step, moved.left], ['known-failure', 'STACK_LOCKED', 'unstack', left], `${queued}`);
+    assert.equal((await writesOf(world)).length, writes, `${queued}: nothing after the unstack`);
+  }
+});
+
+test('moveStack: a failure after the unstack names its step, and nothing else is sent', async t => {
+  const world = await twoPiles(t);
+  await world.update(state => {
+    state.faults = { '/stacks/1/add': { status: 502 } };
+  });
+  const moved = await adapter(world.root, world.executable).moveStack!(worldScope, move);
+  assert.deepEqual(moved.kind !== 'moved' && [moved.kind, moved.step], ['unknown', 'add']);
+});
+
 test('readBaseMerge: the pull request timeline events and both comparisons, each with where its commits sit and the identity of its patch', async t => {
   const [baseHead, oldHead, mergeCommit, newHead] = ['1', '2', '3', '4'].map(digit => digit.repeat(40)) as [string, string, string, string];
   const file = (patch?: string) => ({ filename: 'src/a.ts', status: 'modified', ...(patch === undefined ? {} : { patch }) });

@@ -140,6 +140,8 @@ export type World = {
   transportFailures?: string[];
   /** The stacks API per repository name, GET /stacks (default: stacks offered, none created; null = not offered: 404). */
   stacks?: Record<string, object[] | null>;
+  /** Pull requests queued for merge: an unstack leaves them on their stack (422 when it would leave every one). */
+  mergeQueue?: number[];
   /** Ticket 15: required-checks world of acme/project (read-only GET endpoints). */
   checks?: ChecksWorld;
   /** Ticket 16: POST graphql (draft mutations): answer with this status / GraphQL `errors`; `applied` decides whether the flag changed anyway;
@@ -348,7 +350,7 @@ exit "\${response%%"
   process.exit(1);
   }
   // The writes of a Triage publication (a label added or removed by relative operation, the closing of an issue).
-  const stackWrite = method === 'POST' && /^\\/stacks(\\/\\d+\\/add)?$/.test(rest);
+  const stackWrite = method === 'POST' && /^\\/stacks(\\/\\d+\\/(add|unstack))?$/.test(rest);
   const triageWrite = (method === 'POST' && /^\\/issues\\/\\d+\\/labels$/.test(rest)) || (method === 'DELETE' && /^\\/issues\\/\\d+\\/labels\\/[^/]+$/.test(rest)) || (method === 'PATCH' && /^\\/issues\\/\\d+$/.test(rest));
   const issuesOf = r => world.issues.filter(i => (i.repository ?? 'acme/project').toLowerCase() === r.name.toLowerCase());
   const shape = i => {
@@ -544,6 +546,10 @@ exit "\${response%%"
   if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
   else if (!found) { status = 404; body = { message: 'Not Found' }; }
   else if (Object.keys(request).some(key => key !== 'body' && key !== 'title' && key !== 'base')) process.exit(20);
+  // As observed on GitHub (#870): the base of a pull request on a stack does not change until it leaves the stack.
+  else if (request.base !== undefined && ((world.stacks ?? {})[repo.name] ?? []).some(item => item.pull_requests.some(pull => pull.number === found.number))) {
+    status = 422; body = { message: 'Cannot change the base branch because the pull request is part of a stack.' };
+  }
   else if (request.base !== undefined) { found.base = { ...found.base, ref: request.base }; saveWorld(world); body = { ...found, html_url: 'https://github.com/' + repo.name + '/pull/' + found.number }; }
   else { Object.assign(found, request); saveWorld(world); body = { ...found, html_url: 'https://github.com/' + repo.name + '/pull/' + found.number }; }
   } else if (method !== 'GET' && !stackWrite) process.exit(16);
@@ -671,14 +677,37 @@ exit "\${response%%"
   const listed = Object.hasOwn(stacks, repo.name) ? stacks[repo.name] : [];
   const entry = number => ({ number, state: 'open', draft: false, merged_at: null });
   const added = rest === '/stacks' ? null : listed?.find(item => item.number === Number(rest.split('/')[2]));
+  const baseOf = number => world.pulls.find(p => p.number === number)?.base?.ref ?? 'main';
+  const headOf = number => world.pulls.find(p => p.number === number)?.head.ref;
+  const below = added ? added.pull_requests.at(-1)?.number : request.pull_requests[0];
+  const order = added ? request.pull_requests : request.pull_requests.slice(1);
+  // Each pull request's base is the head of the one right below it (checked for the pull requests this world knows).
+  const linear = order.every((number, index) => { const head = headOf(index ? order[index - 1] : below); return head === undefined || !world.pulls.some(p => p.number === number) || baseOf(number) === head; });
   if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
   else if (listed === null || added === undefined) { status = 404; body = { message: 'Not Found' }; }
+  else if (!added && request.pull_requests.length < 2) { status = 422; body = { message: '2 items required; only 1 was supplied' }; }
+  else if (!linear) { status = 422; body = { message: 'Validation Failed' }; }
   else if (added) { added.pull_requests.push(...request.pull_requests.map(entry)); body = added; }
   else {
     const number = listed.length + 1;
     body = { id: 100 + number, number, open: true, base: { ref: 'main' }, pull_requests: request.pull_requests.map(entry) };
     stacks[repo.name] = [...listed, body]; status = 201;
   }
+  world.stacks = stacks; saveWorld(world);
+  } else if (/^\\/stacks\\/\\d+\\/unstack$/.test(rest) && method === 'POST') {
+  // Every pull request off the stack but those queued for merge: 204 once none is left, 200 with the stack kept, 422 when none can leave.
+  if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
+  let input = ''; for await (const data of process.stdin) input += data;
+  trace.body = input;
+  const stacks = world.stacks ?? {};
+  const listed = Object.hasOwn(stacks, repo.name) ? stacks[repo.name] : [];
+  const found = listed?.find(item => item.number === Number(rest.split('/')[2]));
+  const kept = (found?.pull_requests ?? []).filter(pull => (world.mergeQueue ?? []).includes(pull.number));
+  if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else if (!found) { status = 404; body = { message: 'Not Found' }; }
+  else if (kept.length === found.pull_requests.length) { status = 422; body = { message: 'Validation Failed' }; }
+  else if (kept.length) { found.pull_requests = kept; body = found; }
+  else { stacks[repo.name] = listed.filter(item => item !== found); status = 204; raw = ''; }
   world.stacks = stacks; saveWorld(world);
   } else if (rest === '/stacks') {
   const stacks = world.stacks ?? {};

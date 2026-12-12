@@ -227,7 +227,7 @@ export interface GitHubAccess extends GitHubConsumption {
    */
   stackWrite(
     scope: GitHubScope,
-    write: { kind: 'create'; pullRequests: number[] } | { kind: 'add'; stack: number; pullRequests: number[] },
+    write: { kind: 'create'; pullRequests: number[] } | { kind: 'add'; stack: number; pullRequests: number[] } | { kind: 'unstack'; stack: number },
   ): Promise<GitHubWrite>;
   /** A Stacked Work's own pull request retargeted to the branch of the stack's top before it joins: one PATCH of its base, same guarantees as `comment`. */
   pullBaseWrite(scope: GitHubScope, pullRequest: number, base: string): Promise<GitHubWrite>;
@@ -823,7 +823,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       /** JSON body, already serialized. */
       input?: string;
       method?: 'DELETE' | 'PATCH';
-      status: number;
+      /** The success status, or each one GitHub may answer. */
+      status: number | readonly number[];
       invalid: string;
       what: 'comment' | 'change';
     },
@@ -874,7 +875,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       sent = true;
       const response = await gh(scope, directory, grant.token, request.endpoint, grant.repositoryId, request.input, request.method);
       await revoke();
-      if (response.status !== request.status)
+      if (![request.status].flat().includes(response.status))
         return sanitized({
           ok: false as const,
           outcome: 'unknown' as const,
@@ -1083,6 +1084,16 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       });
     },
     stackWrite(scope, write) {
+      // Unstack: 204 once the stack is dissolved, 200 with the stack GitHub kept (pull requests queued for merge stay on it).
+      if (write.kind === 'unstack')
+        return issueWrite(scope, write.stack, true, {
+          purpose: 'stack-write',
+          endpoint: `/repos/${scope.repository}/stacks/${write.stack}/unstack`,
+          input: '{}',
+          status: [200, 204],
+          invalid: 'INVALID_STACK_WRITE',
+          what: 'change',
+        });
       const valid = write.pullRequests.length > 0 && write.pullRequests.every(number => Number.isSafeInteger(number) && number > 0);
       const add = write.kind === 'add';
       return issueWrite(scope, add ? write.stack : write.pullRequests[0]!, valid, {

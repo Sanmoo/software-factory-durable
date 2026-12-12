@@ -1,8 +1,17 @@
 import { z } from 'zod';
 import type { AccessDiagnostic, EnvironmentDeclarationRead, GitHubScope } from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
-import { stackOperations, type BaseMergeObservation, type BaseMergeQuery, type PullBaseChange, type StackJoin, type StackRead } from './stacks.js';
-export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin, StackRead } from './stacks.js';
+import {
+  stackOperations,
+  type BaseMergeObservation,
+  type BaseMergeQuery,
+  type PullBaseChange,
+  type StackJoin,
+  type StackMove,
+  type StackMoveInput,
+  type StackRead,
+} from './stacks.js';
+export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin, StackMove, StackMoveInput, StackRead } from './stacks.js';
 import { InvalidGitHubObservation, planUnavailable, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
 import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
@@ -144,6 +153,8 @@ export interface CodeRepository {
   readStack?(repo: GitHubScope, pullRequest: number): Promise<StackRead>;
   /** A Stacked Work's own `pullRequest` retargeted to `base`, the branch of the stack's top it joins next (refused: `BASE_NOT_STACK_TOP`). */
   changePullBase?(repo: GitHubScope, input: { pullRequest: number; base: string }): Promise<PullBaseChange>;
+  /** A pile of the Factory's pull requests moved onto the top of another stack: unstack, retarget of its bottom one, add in one batch. */
+  moveStack?(repo: GitHubScope, input: StackMoveInput): Promise<StackMove>;
   /** What tells GitHub's rebase of a stacked pull request after its Base's merge from a person's push (timeline and two comparisons). */
   readBaseMerge?(repo: GitHubScope, query: BaseMergeQuery): Promise<BaseMergeObservation>;
   /** One `from...to` comparison (Contents read): `ahead` or `identical` means `from` is an ancestor of `to`. */
