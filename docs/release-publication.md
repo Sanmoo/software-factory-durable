@@ -28,7 +28,8 @@ da Release chega a ocupar cerca de 4 GB lá: se a validação falhar com `Disk q
 
 ## O comando
 
-Com a árvore limpa e o `HEAD` em `origin/main`, a versão do `package.json` publicada como argumento:
+Com a árvore limpa e o `HEAD` na ponta de `origin/main` (o comando faz o `git fetch` antes de decidir), a versão do `package.json`
+publicada como argumento:
 
 ```sh
 npm run release:publish -- <versão>

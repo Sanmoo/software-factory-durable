@@ -73,7 +73,8 @@ Uma instalação pertence a um Operador e roda no host e nas contas dele; não �
 - acesso a um provedor de modelo pelo Pi ou uma assinatura da Anthropic para o Claude Code;
 - opcionalmente, um projeto do Jira Cloud como fonte de Tickets.
 
-Baixe da GitHub Release o `.tar`, o `.tar.sha256` e o `build-report.json`, confira o archive e extraia numa raiz nova:
+Baixe da [GitHub Release](https://github.com/Sanmoo/software-factory-durable/releases) o `.tar`, o `.tar.sha256` e o `build-report.json`,
+confira o archive e extraia numa raiz nova:
 
 ```sh
 sha256sum -c software-factory-<versão>.tar.sha256   # no diretório do arquivo; só extraia com "OK"
