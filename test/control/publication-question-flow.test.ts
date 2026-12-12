@@ -192,25 +192,34 @@ test("a protection of the branch `base` GitHub's plan does not offer blocks the 
   );
 });
 
-test('Visual evidence: a body whose evidence link points outside the evidence commit is a body defect asked about; continue brings it back to the Builder, which corrects it, and the Work is ready for human review', async t => {
+test('Visual evidence: the Description gate refuses a body whose evidence link points outside the evidence commit; three refusals ask the Question of today, and continue publishes again with the body corrected', async t => {
   const h = await harness(t, [
     { kind: 'implement', head },
     { kind: 'publish', publish: publishWithVisualEvidence(['screen.png'], { linked: 'e'.repeat(40) }), end: 'success' },
+    // The two corrections of the boot do not fix the link, so the third refusal blocks the publication and asks.
+    { kind: 'describe', edit: () => {}, end: 'success' },
+    { kind: 'describe', edit: () => {}, end: 'success' },
     // The recovery's Builder implements again and its publication rewrites the body with the link the evidence command printed.
     { kind: 'implement', head: 'f'.repeat(40) },
     { kind: 'publish', publish: publishWithVisualEvidence(['screen.png']), end: 'success' },
   ]);
   const { question } = await h.asked('PUBLICATION_BLOCKED');
   let work = await h.work();
+  assert.deepEqual([work.publication!.state, work.publication!.reasons], ['blocked', ['DESCRIPTION_NONCONFORMANT:VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT']]);
   assert.deepEqual(
-    [work.publication!.state, work.publication!.reasons, work.publication!.description],
-    ['blocked', ['DESCRIPTION_NONCONFORMANT:VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], { conformant: false, reasons: ['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'] }],
+    work.execution!.inBootPublication!.description!.attempts.map(item => [item.reasons, item.correction?.status]),
+    [
+      [['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], 'completed'],
+      [['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], 'completed'],
+      [['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], undefined],
+    ],
+    'each refusal is the Work event of the boot, and the third one blocks instead of correcting',
   );
   h.answer(question.questionId, 'continue');
   await h.settle(async () => (await h.work()).readiness?.flag.observed === 'ready', 'ready for human review');
   work = await h.work();
   assert.deepEqual(
-    [work.publication!.state, work.publication!.description, work.impediments, work.budget!.recoveries.granted, h.phases().slice(2)],
+    [work.publication!.state, work.publication!.description, work.impediments, work.budget!.recoveries.granted, h.phases().slice(4)],
     ['published', { conformant: true, reasons: [] }, [], 1, ['builder-continuation', 'builder-publication']],
     'the read decided the same defect, so one recovery published again with the body corrected',
   );
