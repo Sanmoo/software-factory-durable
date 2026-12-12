@@ -122,19 +122,19 @@ flowchart TB
 Todo módulo pode importar `contracts`, e quase todos `records`; essas setas foram omitidas. "tipos" marca arestas só por
 `import type`: a implementação chega pela composição em `entrypoints`.
 
-| Módulo                             | Responsabilidade                                                                                                                                                                                                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `control`                          | Ciclo de vida do Trabalho. `rules/` são regras puras, sem I/O nem relógio; `durable/` guarda o estado em SQLite via Pi Durable. Fala com os colaboradores só por tipos: as implementações chegam pela composição. |
-| `workers`                          | Sessões de agente (Builder, Revisores, Triager) no Pi ou no Claude Code; ferramentas, handoff, filtro de segredos e política de push.                                                                             |
-| `sandbox`                          | Adapters `lambda` e `daytona`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação.                                                                                             |
-| `issue-tracker`                    | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações.                                                                                                  |
-| `code-repository`                  | Fatos de branches, PRs, checks, pilhas (stacked PRs) e entrega no GitHub.                                                                                                                                         |
-| `protocol`                         | Envelopes versionados dos canais locais (CLI ↔ Controlador, Controlador ↔ workers).                                                                                                                               |
-| `records`                          | Registros e evidências em disco, com redação de segredos; contexto, não um segundo banco de controle.                                                                                                             |
-| `dashboard`                        | Painel web.                                                                                                                                                                                                       |
-| `contracts`                        | Base neutra: identidades e tipos compartilhados, sem dependências.                                                                                                                                                |
-| `platform/github`, `platform/host` | Zonas técnicas privadas: cliente do GitHub App; bootstrap de worker e IPC de segredos no host.                                                                                                                    |
-| `entrypoints`                      | Composição de produção, comandos `factory`, `setup`/`doctor` e build da Release.                                                                                                                                  |
+| Módulo | Responsabilidade |
+| --- | --- |
+| `control` | Ciclo de vida do Trabalho. `rules/` são regras puras, sem I/O nem relógio; `durable/` guarda o estado em SQLite via Pi Durable. Fala com os colaboradores só por tipos: as implementações chegam pela composição. |
+| `workers` | Sessões de agente (Builder, Revisores, Triager) no Pi ou no Claude Code; ferramentas, handoff, filtro de segredos e política de push. |
+| `sandbox` | Adapters `lambda` e `daytona`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação. |
+| `issue-tracker` | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações. |
+| `code-repository` | Fatos de branches, PRs, checks, pilhas (stacked PRs) e entrega no GitHub. |
+| `protocol` | Envelopes versionados dos canais locais (CLI ↔ Controlador, Controlador ↔ workers). |
+| `records` | Registros e evidências em disco, com redação de segredos; contexto, não um segundo banco de controle. |
+| `dashboard` | Painel web. |
+| `contracts` | Base neutra: identidades e tipos compartilhados, sem dependências. |
+| `platform/github`, `platform/host` | Zonas técnicas privadas: cliente do GitHub App; bootstrap de worker e IPC de segredos no host. |
+| `entrypoints` | Composição de produção, comandos `factory`, `setup`/`doctor` e build da Release. |
 
 Cada SDK de terceiro tem um único dono: SQLite e Pi Durable em `control/durable`; Pi, MCP e Claude Agent SDK em `workers`;
 Octokit nas zonas do GitHub; SDK do Daytona em `sandbox/daytona`.
@@ -149,7 +149,7 @@ stateDiagram-v2
   EsperandoPessoa --> Admitido: resposta autorizada
   EmExecucao --> EmRevisao: Proposta entregue
   EmRevisao --> EmExecucao: Achados
-  EmRevisao --> PRDraft: reviews concluídos, Validações declaradas
+  EmRevisao --> PRDraft: reviews concluídos, Validações ok
   PRDraft --> Pronto: sem conflito nem Bloqueio
   Pronto --> EmExecucao: Reparo (check falhou, conflito, feedback)
   EmExecucao --> EmExecucao: Perda → Recuperação
@@ -187,11 +187,11 @@ se o repositório ligar a opção ([ADR 0009](adr/0009-stacked-prs-use-the-githu
 
 Três registros guardam coisas diferentes, e nenhum substitui os outros:
 
-| Registro                         | Guarda                               | Exemplo                                         |
-| -------------------------------- | ------------------------------------ | ----------------------------------------------- |
-| **SQLite** (Pi Durable), no host | Decisões e esperas do Controlador    | "estamos esperando a resposta da Pergunta Q-17" |
-| **Sessão do agente**, no host    | Contexto para interpretar a resposta | a conversa do Builder até a Pergunta            |
-| **Branch remota** no GitHub      | O trabalho em andamento              | o teste que o Builder escreveu                  |
+| Registro | Guarda | Exemplo |
+| --- | --- | --- |
+| **SQLite** (Pi Durable), no host | Decisões e esperas do Controlador | "estamos esperando a resposta da Pergunta Q-17" |
+| **Sessão do agente**, no host | Contexto para interpretar a resposta | a conversa do Builder até a Pergunta |
+| **Branch remota** no GitHub | O trabalho em andamento | o teste que o Builder escreveu |
 
 A branch é a fonte da verdade do código: o disco de um Sandbox é cache, nunca o trabalho
 ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)). Daí as regras de falha:
@@ -209,11 +209,11 @@ A branch é a fonte da verdade do código: o disco de um Sandbox é cache, nunca
 
 ## 7. Pontos de extensão
 
-| Eixo            | Hoje                | Onde entra um novo                                                                           |
-| --------------- | ------------------- | -------------------------------------------------------------------------------------------- |
+| Eixo | Hoje | Onde entra um novo |
+| --- | --- | --- |
 | Sandbox adapter | `lambda`, `daytona` | `src/sandbox/<adapter>/`, uma entrada em `sandboxes` na configuração com o seu `concurrency` |
-| Harness         | Pi, Claude Code     | ramo em `src/workers`, escolhido pelo campo `harness` do perfil de modelo de cada papel      |
-| Issue tracker   | GitHub Issues, Jira | `src/issue-tracker`, uma Ticket source na configuração ([guia Jira](jira-installation.md))   |
+| Harness | Pi, Claude Code | ramo em `src/workers`, escolhido pelo campo `harness` do perfil de modelo de cada papel |
+| Issue tracker | GitHub Issues, Jira | `src/issue-tracker`, uma Ticket source na configuração ([guia Jira](jira-installation.md)) |
 
 Criar um módulo novo ou uma aresta nova entre módulos é uma decisão de arquitetura e pede um ADR
 ([Guide](guides/architecture.md#julgamento)).
