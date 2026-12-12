@@ -9,7 +9,10 @@ import {
   evaluateDependencies,
   inconclusiveOwner,
   ownCycleFor,
+  baseOfOthers,
+  pileMoveStop,
   selectNext,
+  trunkPlace,
   stackBase,
   stackedBase,
   startable,
@@ -690,4 +693,39 @@ test('a published Work is read again only when the listing summary differs from 
   assert.equal(dependenciesMayHaveChanged({ kind: 'absent' }, undefined), true, 'absent, never seen');
   assert.equal(dependenciesMayHaveChanged({ kind: 'unreadable' }, { kind: 'unreadable' }), true, 'unreadable again');
   assert.equal(dependenciesMayHaveChanged({ kind: 'absent' }, { kind: 'unreadable' }), true, 'absent after unreadable');
+});
+
+test('a Work is the Base of others while an open Work stands on it, recorded on a stack or stacked over it', () => {
+  const latest = { stackedOn: { work_id: 'w-299', label: '#299', url: url(299), pullRequest: 310, branch: 'factory/299-base' } };
+  assert.equal(baseOfOthers('w-299', [{ result: 'open', dependencies: { latest } }]), true, 'stacked over it');
+  assert.equal(baseOfOthers('w-299', [{ result: 'open', stack: { base: 'w-299' } }]), true, 'on a stack above it');
+  assert.equal(baseOfOthers('w-299', [{ result: 'delivered', stack: { base: 'w-299' } }]), false, 'no longer open');
+  assert.equal(baseOfOthers('w-299', [{ result: 'open', stack: { base: 'w-300' } }, { result: 'open' }]), false, 'over another Work');
+});
+
+test("a Work published over the trunk enters its Dependency's pile alone, moves its own pile there, or does not stack when a person's pull request is in it", () => {
+  const own = (pullRequest: number) => pullRequest !== 99;
+  assert.deepEqual(trunkPlace({ pullRequest: 11, pile: null, own }), { place: 'enter' }, 'no pile of its own');
+  assert.deepEqual(trunkPlace({ pullRequest: 11, pile: [11, 12, 13], own }), { place: 'move', pile: [11, 12, 13] }, 'its own pile');
+  for (const pile of [
+    [11, 99],
+    [99, 11, 12],
+    [12, 11],
+  ])
+    assert.deepEqual(trunkPlace({ pullRequest: 11, pile, own }), { place: 'not-stacked', code: 'PILE_HAS_PERSON_PULL_REQUEST' }, `${pile}`);
+});
+
+test('a move of a pile refused before the unstack applied is tried again; a locked stack or a move stopped after it stops the Work', () => {
+  const failure = (kind: 'known-failure' | 'unknown', code: string, step: 'unstack' | 'base', left?: number[]) => ({
+    kind,
+    code,
+    step,
+    ...(left ? { left } : {}),
+  });
+  assert.equal(pileMoveStop(failure('known-failure', 'GITHUB_RATE_LIMITED', 'unstack')), null, 'nothing changed');
+  assert.deepEqual(pileMoveStop(failure('known-failure', 'STACK_LOCKED', 'unstack', [11])), { code: 'PILE_LOCKED', left: [11] });
+  assert.deepEqual(pileMoveStop(failure('known-failure', 'STACK_LOCKED', 'unstack')), { code: 'PILE_LOCKED' });
+  assert.deepEqual(pileMoveStop(failure('unknown', 'GITHUB_WRITE_FAILED', 'unstack')), { code: 'PILE_MOVE_FAILED', step: 'unstack' }, 'may have applied');
+  for (const kind of ['known-failure', 'unknown'] as const)
+    assert.deepEqual(pileMoveStop(failure(kind, 'GITHUB_QUERY_FAILED', 'base')), { code: 'PILE_MOVE_FAILED', step: 'base' }, `${kind} after the unstack`);
 });

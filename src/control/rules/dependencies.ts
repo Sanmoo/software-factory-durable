@@ -194,6 +194,37 @@ export const stackedBase = (work: {
   stack?: { base: string } | null | undefined;
   dependencies?: { latest: { stackedOn?: StackBase | undefined } | null } | null | undefined;
 }) => work.stack?.base ?? work.dependencies?.latest?.stackedOn?.work_id ?? null;
+/** Whether an open Work stands on this one in a pile: it goes onto another pile only with them. */
+export const baseOfOthers = (work_id: string, works: readonly (Parameters<typeof stackedBase>[0] & { result: string })[]) =>
+  works.some(item => item.result === 'open' && stackedBase(item) === work_id);
+/**
+ * Where a Work published over the trunk goes on the top of its Dependency's pile: alone when it stands below no other Work on a native
+ * stack (`pile` null); with its whole pile when that pile is the Factory's, the Work's pull request at its bottom and only own ones above
+ * it; not at all when a person's pull request is in it, since the Factory does not rewrite a stack a person arranged.
+ */
+export function trunkPlace(input: {
+  pullRequest: number;
+  pile: readonly number[] | null;
+  own: (pullRequest: number) => boolean;
+}): { place: 'enter' } | { place: 'move'; pile: number[] } | { place: 'not-stacked'; code: 'PILE_HAS_PERSON_PULL_REQUEST' } {
+  if (!input.pile) return { place: 'enter' };
+  if (input.pile[0] === input.pullRequest && input.pile.every(input.own)) return { place: 'move', pile: [...input.pile] };
+  return { place: 'not-stacked', code: 'PILE_HAS_PERSON_PULL_REQUEST' };
+}
+/**
+ * What stops the Work whose pile did not move: GitHub kept pull requests on its stack (queued for merge), or the move stopped at `step`
+ * after it may have changed the stack. Null for a refusal before the unstack applied: nothing changed, and the move is tried again.
+ */
+export function pileMoveStop(moved: {
+  kind: 'known-failure' | 'unknown';
+  code: string;
+  step: 'unstack' | 'base';
+  left?: number[];
+}): { code: 'PILE_LOCKED'; left?: number[] } | { code: 'PILE_MOVE_FAILED'; step: 'unstack' | 'base' } | null {
+  if (moved.code === 'STACK_LOCKED') return { code: 'PILE_LOCKED', ...(moved.left ? { left: moved.left } : {}) };
+  if (moved.step === 'unstack' && moved.kind === 'known-failure') return null;
+  return { code: 'PILE_MOVE_FAILED', step: moved.step };
+}
 /**
  * The branch an Execution of the Work starts over: the trunk once the delivery of its Base released it (that Base's branch may be gone);
  * else, once on a stack (or retargeted to its top), the branch its own pull request targets; else the trunk while its pull request is
