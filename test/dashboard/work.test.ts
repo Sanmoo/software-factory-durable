@@ -244,6 +244,37 @@ test('a pending Work that did not stack says why in the Dependency dimension, be
   assert.match(notReady.text, /<dt>Dependência<\/dt>\s*<dd><b>pending · não empilhou: BASE_NOT_READY<\/b>/);
 });
 
+test('a published Work moved onto its Dependency shows the Base it is stacked over; one waiting shows why, with the next step', async () => {
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const moved = {
+    ...work,
+    work: {
+      ...work.work,
+      stack: { base: 'w-0', ticket: '#6', basePullRequest: 11, stack: null, at: 'now' },
+      dependencies: {
+        latest: { conclusion: 'pending', stackedOn: { work_id: 'w-0', label: '#6', url: 'u', pullRequest: 11, branch: 'factory/6' } },
+        lastComplete: null,
+      },
+    },
+  };
+  assert.match((await rendered('/works/w-1', { show: moved })).text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #6<\/b>/);
+  const waiting = (notStacked: object, impediments: object[]) => ({
+    ...work,
+    work: { ...work.work, impediments, dependencies: { latest: { conclusion: 'pending', notStacked }, lastComplete: null } },
+  });
+  const pending = { code: 'DEPENDENCY_PENDING', scope: 'work', nextStep: 'Wait for #6 to be Done.' };
+  const stopped = { code: 'STACK_STOPPED', scope: 'work', nextStep: 'The Work waits for the Done of its Dependencies.' };
+  const unmoved = await rendered('/works/w-1', { show: waiting({ code: 'PILE_NOT_MOVED' }, [stopped, pending]) });
+  assert.match(unmoved.text, /<dt>Dependência<\/dt>\s*<dd><b>pending · não empilhou: PILE_NOT_MOVED<\/b>/);
+  assert.match(
+    unmoved.text,
+    /<dt>Bloqueio<\/dt>\s*<dd><b>STACK_STOPPED, DEPENDENCY_PENDING<\/b> <small>The Work waits for the Done of its Dependencies\.<\/small>/,
+  );
+  const unpublished = await rendered('/works/w-1', { show: waiting({ code: 'BASE_NOT_PUBLISHED' }, [pending]) });
+  assert.match(unpublished.text, /<dt>Dependência<\/dt>\s*<dd><b>pending · não empilhou: BASE_NOT_PUBLISHED<\/b>/);
+  assert.match(unpublished.text, /<dt>Bloqueio<\/dt>\s*<dd><b>DEPENDENCY_PENDING<\/b> <small>Wait for #6 to be Done\.<\/small>/);
+});
+
 test("a Work of a repository that does not require base protection says its base branch was not verified by the Operator's decision", async () => {
   const work = show as Extract<ShowView, { kind: 'work' }>;
   const unverifiedBaseBranch = { code: 'BASE_PROTECTION_NOT_REQUIRED' as const, branch: 'main', message: 'The base branch is not verified.' };
