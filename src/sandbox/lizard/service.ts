@@ -2,7 +2,7 @@
  * The narrow port to the Lizard account behind the Lizard adapter: the slice of the Lizard API the adapter uses (the projects the key
  * reaches and the regions workloads can be placed in; Sandboxes restored from a snapshot, with their state, their metadata and the
  * deadline Lizard deletes them at; a list of the project's Sandboxes, which carries no metadata; snapshots by their name and state;
- * one port published with its access token; one command run in a Sandbox). Plain data in and out, so the same port is served by the SDK
+ * one port published with its access token; files written into and read from a Sandbox; one command run in a Sandbox). Plain data in and out, so the same port is served by the SDK
  * (`sdk-service.ts`, production) and by the in-memory account of the tests (`test/sandbox/lizard-service-fake.ts`). Nothing outside
  * `src/sandbox/lizard/` knows how the API is reached.
  */
@@ -92,6 +92,10 @@ export type LizardService = {
   snapshots(prefix: string): Promise<LizardServiceResult<LizardSnapshot[]>>;
   deleteSnapshot(id: string): Promise<LizardServiceResult<null>>;
   exposePort(sandboxId: string, port: number): Promise<LizardServiceResult<LizardExposedPort>>;
+  /** Writes a file into the Sandbox's filesystem, byte for byte (the build context the Sandbox has no stdin for). */
+  writeFile(sandboxId: string, path: string, data: Uint8Array): Promise<LizardServiceResult<null>>;
+  /** Reads a text file of the Sandbox's filesystem; `not-found` while the file a poll looks for does not exist yet. */
+  readFile(sandboxId: string, path: string): Promise<LizardServiceResult<{ content: string }>>;
   /** One command run in the Sandbox without a shell (argv as given), to its end, with Lizard's own limit of 600 s. */
   run(sandboxId: string, argv: readonly string[]): Promise<LizardServiceResult<LizardCommandResult>>;
 };

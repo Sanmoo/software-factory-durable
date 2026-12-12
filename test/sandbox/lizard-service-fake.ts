@@ -47,6 +47,8 @@ const sizeVcpus: Record<LizardSize, number> = { nano: 0.5, mini: 1, small: 2, me
 const commandSeconds = 600;
 
 type FakeSandbox = LizardSandbox & { template: string; projectId: string; deleteAt: number; changedAt: number };
+/** One file of a Sandbox's filesystem: what the Factory wrote into it, or what the software running there wrote. */
+type FakeFile = { sandboxId: string; path: string; content: Uint8Array };
 type FakeSnapshot = LizardSnapshot & { projectId: string; sandboxId: string; readyAt: number };
 type FakePort = { sandboxId: string; projectId: string; port: number; token: string; hostname: string; url: string };
 
@@ -68,10 +70,12 @@ export type FakeLizardAccount = {
   startingSeconds: number;
   snapshotSeconds: number;
   exposedPorts: FakePort[];
+  /** Files of every Sandbox: the ones the Factory wrote and the ones its software wrote, newest last. */
+  files: FakeFile[];
   /** What `run` answers in a Sandbox, by the command's first word; else exit 0 with no output. */
   commands: Record<string, { exitCode: number; stdout?: string; stderr?: string; seconds?: number }>;
 };
-export type FakeLizardCall = { operation: keyof LizardService; apiKey: string };
+export type FakeLizardCall = { operation: keyof LizardService; apiKey: string; input?: unknown };
 
 export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
   const account: FakeLizardAccount = {
@@ -94,6 +98,7 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
     startingSeconds: 3,
     snapshotSeconds: 2,
     exposedPorts: [],
+    files: [],
     commands: {},
     ...overrides,
   };
@@ -158,8 +163,8 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
   const service: LizardServiceFactory = input => {
     const projectId = input.projectId;
     /** One project-scoped call: the API must answer, accept the key and reach this project. */
-    const call = async <T>(operation: keyof LizardService, body: () => LizardServiceResult<T>): Promise<LizardServiceResult<T>> => {
-      calls.push({ operation, apiKey: input.apiKey });
+    const call = async <T>(operation: keyof LizardService, body: () => LizardServiceResult<T>, argument?: unknown): Promise<LizardServiceResult<T>> => {
+      calls.push({ operation, apiKey: input.apiKey, ...(argument === undefined ? {} : { input: argument }) });
       if (!account.reachable) return refused('unreachable', undefined, 'connect ECONNREFUSED');
       const key = account.keys[input.apiKey];
       if (!key) return refused('unauthorized', undefined, 'Invalid API key');
@@ -188,64 +193,84 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
         return accountCall(() => ({ ok: true, value: account.regions.map(region => ({ ...region })) }));
       },
       createSandbox: request =>
-        call('createSandbox', () => {
-          const refusal = planRefusal(request, projectId) ?? restoreRefusal(request, projectId);
-          if (refusal) return refusal;
-          const sandbox: FakeSandbox = {
-            id: `sbx_${++sequence}`,
-            state: 'starting',
-            metadata: { ...request.metadata },
-            size: request.size,
-            region: request.region,
-            startedAt: new Date(account.clock.now).toISOString(),
-            endAt: new Date(account.clock.now + request.deleteAfterSeconds * 1000).toISOString(),
-            template: request.template,
-            projectId,
-            deleteAt: account.clock.now + request.deleteAfterSeconds * 1000,
-            changedAt: account.clock.now,
-          };
-          account.sandboxes.push(sandbox);
-          return { ok: true, value: plain(sandbox) };
-        }),
+        call(
+          'createSandbox',
+          () => {
+            const refusal = planRefusal(request, projectId) ?? restoreRefusal(request, projectId);
+            if (refusal) return refusal;
+            const sandbox: FakeSandbox = {
+              id: `sbx_${++sequence}`,
+              state: 'starting',
+              metadata: { ...request.metadata },
+              size: request.size,
+              region: request.region,
+              startedAt: new Date(account.clock.now).toISOString(),
+              endAt: new Date(account.clock.now + request.deleteAfterSeconds * 1000).toISOString(),
+              template: request.template,
+              projectId,
+              deleteAt: account.clock.now + request.deleteAfterSeconds * 1000,
+              changedAt: account.clock.now,
+            };
+            account.sandboxes.push(sandbox);
+            return { ok: true, value: plain(sandbox) };
+          },
+          request,
+        ),
       sandbox: id =>
-        call('sandbox', () => {
-          const sandbox = found(projectId, id);
-          return sandbox ? { ok: true, value: plain(sandbox) } : refused('not-found');
-        }),
+        call(
+          'sandbox',
+          () => {
+            const sandbox = found(projectId, id);
+            return sandbox ? { ok: true, value: plain(sandbox) } : refused('not-found');
+          },
+          id,
+        ),
       listSandboxes: () =>
         call('listSandboxes', () => ({
           ok: true,
           value: live(projectId).map(({ id, state }): LizardSandboxSummary => ({ id, state })),
         })),
       deleteSandbox: id =>
-        call('deleteSandbox', () => {
-          const sandbox = found(projectId, id);
-          if (!sandbox) return refused('not-found');
-          sandbox.state = 'deleted';
-          return { ok: true, value: null };
-        }),
+        call(
+          'deleteSandbox',
+          () => {
+            const sandbox = found(projectId, id);
+            if (!sandbox) return refused('not-found');
+            sandbox.state = 'deleted';
+            return { ok: true, value: null };
+          },
+          id,
+        ),
       takeSnapshot: ({ sandboxId, name }) =>
-        call('takeSnapshot', () => {
-          const sandbox = found(projectId, sandboxId);
-          if (!sandbox) return refused('not-found');
-          if (snapshotsOf(projectId).some(snapshot => snapshot.name === name)) return refused('conflict', 'SNAPSHOT_NAME_TAKEN');
-          const snapshot: FakeSnapshot = {
-            id: `snap_${++sequence}`,
-            name,
-            status: 'building',
-            region: sandbox.region ?? 'us-east-1',
-            projectId,
-            sandboxId,
-            readyAt: account.clock.now + account.snapshotSeconds * 1000,
-          };
-          account.snapshots.push(snapshot);
-          return { ok: true, value: snapshotOf(snapshot) };
-        }),
+        call(
+          'takeSnapshot',
+          () => {
+            const sandbox = found(projectId, sandboxId);
+            if (!sandbox) return refused('not-found');
+            if (snapshotsOf(projectId).some(snapshot => snapshot.name === name)) return refused('conflict', 'SNAPSHOT_NAME_TAKEN');
+            const snapshot: FakeSnapshot = {
+              id: `snap_${++sequence}`,
+              name,
+              status: 'building',
+              region: sandbox.region ?? 'us-east-1',
+              projectId,
+              sandboxId,
+              readyAt: account.clock.now + account.snapshotSeconds * 1000,
+            };
+            account.snapshots.push(snapshot);
+            return { ok: true, value: snapshotOf(snapshot) };
+          },
+          { sandboxId, name },
+        ),
       snapshot: idOrName =>
-        call('snapshot', () => {
-          const snapshot = snapshotsOf(projectId).find(item => item.id === idOrName || item.name === idOrName);
-          return snapshot ? { ok: true, value: snapshotOf(snapshot) } : refused('not-found');
-        }),
+        call(
+          'snapshot',
+          () => {
+            const snapshot = snapshotsOf(projectId).find(item => item.id === idOrName || item.name === idOrName);
+            return snapshot ? { ok: true, value: snapshotOf(snapshot) } : refused('not-found');
+          },
+          idOrName,
+        ),
       snapshots: prefix =>
         call('snapshots', () => ({
           ok: true,
@@ -254,12 +279,16 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
             .map(snapshotOf),
         })),
       deleteSnapshot: id =>
-        call('deleteSnapshot', () => {
-          const index = account.snapshots.findIndex(snapshot => snapshot.id === id && snapshot.projectId === projectId);
-          if (index < 0) return refused('not-found');
-          account.snapshots.splice(index, 1);
-          return { ok: true, value: null };
-        }),
+        call(
+          'deleteSnapshot',
+          () => {
+            const index = account.snapshots.findIndex(snapshot => snapshot.id === id && snapshot.projectId === projectId);
+            if (index < 0) return refused('not-found');
+            account.snapshots.splice(index, 1);
+            return { ok: true, value: null };
+          },
+          id,
+        ),
       exposePort: (sandboxId, port) =>
         call('exposePort', () => {
           const sandbox = found(projectId, sandboxId);
@@ -271,21 +300,48 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
           account.exposedPorts.push({ sandboxId, projectId, port, token, hostname, url: `https://${hostname}?lizard_token=${token}` });
           return { ok: true, value: { hostname, url: `https://${hostname}?lizard_token=${token}`, port, token } };
         }),
+      writeFile: (sandboxId, path, data) =>
+        call(
+          'writeFile',
+          () => {
+            const sandbox = found(projectId, sandboxId);
+            if (!sandbox) return refused('not-found');
+            if (sandbox.state !== 'running') return refused('conflict', 'SANDBOX_NOT_RUNNING');
+            account.files.push({ sandboxId, path, content: new Uint8Array(data) });
+            return { ok: true, value: null };
+          },
+          { sandboxId, path, bytes: data.byteLength },
+        ),
+      readFile: (sandboxId, path) =>
+        call(
+          'readFile',
+          () => {
+            const sandbox = found(projectId, sandboxId);
+            if (!sandbox) return refused('not-found');
+            const file = account.files.findLast(item => item.sandboxId === sandboxId && item.path === path);
+            return file ? { ok: true, value: { content: Buffer.from(file.content).toString('utf8') } } : refused('not-found');
+          },
+          { sandboxId, path },
+        ),
       run: (sandboxId, argv) =>
-        call('run', () => {
-          const sandbox = found(projectId, sandboxId);
-          if (!sandbox) return refused('not-found');
-          if (sandbox.state !== 'running') return refused('conflict', 'SANDBOX_NOT_RUNNING');
-          if (argv.length === 0) return refused('conflict', 'COMMAND_REQUIRED');
-          const command = account.commands[argv[0] ?? ''] ?? { exitCode: 0 };
-          const seconds = command.seconds ?? 0;
-          if (seconds > commandSeconds) return refused('limit', 'COMMAND_ABOVE_LIMIT');
-          account.clock.now += seconds * 1000;
-          settle();
-          if (!found(projectId, sandboxId)) return refused('not-found');
-          const result: LizardCommandResult = { exitCode: command.exitCode, stdout: command.stdout ?? '', stderr: command.stderr ?? '' };
-          return { ok: true, value: result };
-        }),
+        call(
+          'run',
+          () => {
+            const sandbox = found(projectId, sandboxId);
+            if (!sandbox) return refused('not-found');
+            if (sandbox.state !== 'running') return refused('conflict', 'SANDBOX_NOT_RUNNING');
+            if (argv.length === 0) return refused('conflict', 'COMMAND_REQUIRED');
+            const command = account.commands[argv[0] ?? ''] ?? { exitCode: 0 };
+            const seconds = command.seconds ?? 0;
+            if (seconds > commandSeconds) return refused('limit', 'COMMAND_ABOVE_LIMIT');
+            account.clock.now += seconds * 1000;
+            settle();
+            if (!found(projectId, sandboxId)) return refused('not-found');
+            const result: LizardCommandResult = { exitCode: command.exitCode, stdout: command.stdout ?? '', stderr: command.stderr ?? '' };
+            return { ok: true, value: result };
+          },
+          { sandboxId, argv },
+        ),
     };
     projects.set(created, projectId);
     return created;
@@ -323,6 +379,18 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
       const id = `snap_${++sequence}`;
       account.snapshots.push({ id, name, status: 'ready', region: 'us-east-1', projectId, sandboxId: 'sbx_build', readyAt: account.clock.now });
       return id;
+    },
+    /**
+     * A file the software of a Sandbox wrote into its filesystem: the progress of a build, its log, the id of the image it built. It is
+     * what the Factory reads while it polls.
+     */
+    write(sandboxId: string, path: string, content: string) {
+      account.files.push({ sandboxId, path, content: new Uint8Array(Buffer.from(content, 'utf8')) });
+    },
+    /** What a Sandbox's filesystem holds at `path`, as the last write left it; `null` when nothing wrote it. */
+    fileOf(sandboxId: string, path: string): string | null {
+      const file = account.files.findLast(item => item.sandboxId === sandboxId && item.path === path);
+      return file ? Buffer.from(file.content).toString('utf8') : null;
     },
     /** Deletes a Sandbox from outside the Factory (the Operator, or Lizard itself). */
     deleteFromOutside(id: string) {

@@ -149,3 +149,25 @@ test('a command runs in a running Sandbox to its end, and one past the platform 
   const listed = await lizard.listSandboxes();
   assert.deepEqual([await stateOf(lizard, running), listed.ok ? listed.value.map(item => item.id) : null], ['not-found', [starting]]);
 });
+
+test('a Sandbox keeps the files the Factory writes and the files its software writes, and an unwritten one is not found', async () => {
+  const fake = lizardAccountFake();
+  const lizard = fake.service({ apiKey: key, projectId: 'proj_acme' });
+  const running = await fake.sandbox(lizard, { state: 'running' });
+  const bytes = new Uint8Array([0, 1, 2, 255]);
+  assert.deepEqual(await lizard.writeFile(running, '/build/context.tar', bytes), { ok: true, value: null });
+  assert.deepEqual(
+    fake.account.files.map(file => [file.path, [...file.content]]),
+    [['/build/context.tar', [0, 1, 2, 255]]],
+  );
+  // What the Sandbox's own software writes is read back as text, and a file nothing wrote does not exist.
+  fake.write(running, '/build/state', 'rootfs\n');
+  assert.equal(fake.fileOf(running, '/build/state'), 'rootfs\n');
+  assert.deepEqual(await lizard.readFile(running, '/build/state'), { ok: true, value: { content: 'rootfs\n' } });
+  assert.deepEqual(failure(await lizard.readFile(running, '/build/log')), { kind: 'not-found' });
+  // A Sandbox that has not started takes no file, and neither does one of another project.
+  const starting = await fake.sandbox(lizard, { state: 'starting' });
+  assert.deepEqual(failure(await lizard.writeFile(starting, '/build/context.tar', bytes)), { kind: 'conflict', code: 'SANDBOX_NOT_RUNNING' });
+  const elsewhere = fake.service({ apiKey: key, projectId: 'proj_other' });
+  assert.deepEqual(failure(await elsewhere.readFile(running, '/build/state')), { kind: 'not-found' });
+});
