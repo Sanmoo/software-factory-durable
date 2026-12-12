@@ -830,8 +830,8 @@ export type ExecutionView = {
   /** `quota`: a hold by `WORKER_HARNESS_QUOTA_LIMIT` in a review round, the reset and credential its wait takes. */
   held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: HarnessQuota } | null;
   completion: { automatic: false; reason: string };
-  /** Review rounds of this Execution (ticket 12); absent when reviews are not composed. Reviewers never hold a Slot of their own.
-   * Ticket 13: `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation
+  /** Review rounds of this Execution; absent when reviews are not composed. Reviewers never hold a Slot of their own.
+   * `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation
    * check of opinions and treatments over the final captured content (never a semantic certification); the declared gates are recorded as
    * the Builder's declaration, never verified. */
   review?: { rounds: ReviewRoundView[]; firstRound?: number; verification?: VerificationView | null };

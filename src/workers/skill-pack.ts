@@ -9,7 +9,7 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * A published version is never edited in place; a change is a new version (v1 = ticket 09, v2 = ticket 10 ask_user/resume,
  * v3 = ticket 12: v2 plus the review handoff and the Factory commit identity rule; v4 = ticket 11: v3 plus continue/recovery
  * context, authorized scope changes and instruction precedence; v5 = ticket 13: v4 plus repeated review rounds with treatments of listed
- * findings and the gates the Builder declares; v6 = ticket 14: v5 plus the direct publication of a Factory-requested publish-only activation and the
+ * findings and the gates the Builder declares; v6 = v5 plus the direct publication of a Factory-requested publish-only activation and the
  * short Summary/Validation/Risk PR body; v7 = ticket 34: v6 plus `not-adopted` (never `fixed`) for a finding the reviewed content already
  * satisfies; v8 = ticket 46: v7 plus generous build/test Bash timeouts and Bash for files over the edit/write limits; v9 = ticket 53: v8
  * plus Ticket-named seams matching the repository as approved, answers already given never asked again, and Ticket change by title/body;

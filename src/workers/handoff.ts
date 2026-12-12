@@ -3,13 +3,13 @@ import type { ProposalHandoff } from '../contracts/index.js';
 
 /**
  * GUEST-ONLY constant program (never model-supplied, never run by the Factory on a host tree). The Builder worker HOST runs it through the
- * Builder's own confined Bash binding right after suspending the Builder (spec §5.6/§6.4): it writes the round's index and diffs into a NEW
+ * Builder's own confined Bash binding right after suspending the Builder: it writes the round's index and diffs into a NEW
  * `/artifacts/review/r<N>/` (exclusive: an existing round is never overwritten) and prints a small summary. Covers committed (base..HEAD),
  * staged, unstaged, new (untracked, not ignored) and removed paths, each with presence/mode/hash, plus HEAD/branch/base/merge-base and
  * the latest COMPLETE preserved request/instructions versions. No commit, clean tree, copy or snapshot is required. Git runs in the guest
  * with hooks/fsmonitor/pager/external diff disabled; this is a cooperative capture, not a freeze against concurrent writers.
  * argv: checkout artifacts round baseCommit checkoutView artifactsView [capture] [preserve].
- * Ticket 21: `preserve` (capture mode only) is the remote tip of the Work's branch whose concrete divergence the operator authorized to be
+ * `preserve` (capture mode only) is the remote tip of the Work's branch whose concrete divergence the operator authorized to be
  * incorporated; the summary then states whether that commit is an ancestor of HEAD (`git merge-base --is-ancestor`), computed by this
  * constant program, never declared by the model.
  */

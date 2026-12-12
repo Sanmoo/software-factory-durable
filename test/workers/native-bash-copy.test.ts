@@ -412,7 +412,7 @@ test('actual native trailing footer bridge never replaces lookalike stdout conta
   assert.ok(text.endsWith(`Full output: ${path}]`));
 });
 
-// Ticket 60 (pilot 2, #126): the copy of a truncated agent command is published, and the session continues.
+// The copy of a truncated agent command is published, and the session continues.
 test('truncated output publishes the copy and the session continues', async t => {
   await privateTemporary(t);
   const seen: string[] = [];
