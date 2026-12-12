@@ -2,17 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { GitHubScope } from '../../contracts/index.js';
 import type { StackMove, StackMoveInput } from '../../code-repository/index.js';
 import { attributed } from '../../contracts/index.js';
-import type {
-  AccessDependencies,
-  ConfiguredRepository,
-  CredentialWithdrawal,
-  DependencyEvaluation,
-  ExecutionView,
-  FactoryAppIdentity,
-  PublicationView,
-  AdapterExecutionPorts,
-} from '../types.js';
-import { githubOnly, workBranchName } from '../rules/admission.js';
+import type { AccessDependencies, CredentialWithdrawal, DependencyEvaluation, ExecutionView, FactoryAppIdentity, AdapterExecutionPorts } from '../types.js';
+import { workBranchName } from '../rules/admission.js';
 import {
   baseOfOthers,
   dispatchBlockers,
@@ -38,43 +29,26 @@ import type { TicketAccessOf } from './ticket-access.js';
 import { readSpacing } from '../rules/github-quota.js';
 import { readQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
-import {
-  attemptsOf,
-  baseMergeRefs,
-  decideDiscovery,
-  otherPublications,
-  otherWorkBranches,
-  otherWorkCleanups,
-  publicationAttempted,
-  publicationResumes,
-  publicationStep,
-  requiresBaseProtection,
-  descriptionVisualEvidenceOf,
-  type DiscoveryDecision,
-  type DiscoveryObservation,
-} from '../rules/publication.js';
+import { publicationAttempted, publicationResumes, publicationStep } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
-import { comparisonBase, knownRemote, preservationTips } from '../rules/divergence.js';
-import { preservedHeads } from '../rules/preservation-gate.js';
-import { evaluatePublication, leaveStack, recordDiscovery, recordStack, recordStackStop, retargetStack } from './publication.js';
-import { installationCapacity, recordedSandbox } from './adapters.js';
+import { evaluatePublication, leaveStack, recordStack, recordStackStop, retargetStack } from './publication.js';
+import { installationCapacity } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
-import { feedbackPublicationDue, fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
+import { fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
 import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation, settledOf } from './repair.js';
-import { baseMergeCommitUnread, deliveredBaseRefs, sameBaseMergeCommitUnread } from '../rules/base-merge.js';
-import { executionsOf } from '../rules/executions.js';
+import { baseMergeCommitUnread, sameBaseMergeCommitUnread } from '../rules/base-merge.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
 import { arrangedByPerson, pileStop, rightAbove, sameStop } from '../rules/stack-stops.js';
 import type { ObservedStackStop, StackStop } from '../types.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
 import { checksTarget, recordChecks } from './checks.js';
-import { completeBaseMerges, observeBaseMerge, recordBaseMergeWait } from './base-merge.js';
+import { completeBaseMerges, recordBaseMergeWait } from './base-merge.js';
 import { evaluateChecks } from '../rules/checks.js';
-import { visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
-import { createConductor, descriptionTicket, observedBranch, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
+import { createConductor, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
+import { createDiscovery } from './discovery.js';
 import { createOwnerStop } from './owner-stop.js';
 
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
@@ -98,55 +72,10 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
   );
 };
 
-type PublicationRead = Awaited<ReturnType<AccessDependencies['repository']['findPublication']>>;
-type ObservedPublicationRead = Extract<PublicationRead, { kind: 'observed' }>;
 /** The Work's own published pull request in its configured repository. */
 type OwnPull = { configured: GitHubScope; pullRequest: number };
 /** The top of a stack as another Work of the Factory: its work_id, Ticket, pull request and branch. */
 type Top = { base: string; ticket: string; basePullRequest: number; branch: string };
-
-/**
- * The discovery observation of one publication read. Jira ticket 08: a Jira Work's own PR candidates are those of its own branch only;
- * a GitHub Work's, those of its issue.
- */
-function discoveryObservation(read: PublicationRead, ticket: WorkRecord['ticket'], branch: string, jira: boolean): DiscoveryObservation {
-  if (read.kind !== 'observed') return { kind: 'incomplete', code: read.code };
-  const branchCandidates = jira ? read.branchCandidates?.[branch] : undefined;
-  const issue = jira
-    ? branchCandidates
-      ? { completeness: 'complete' as const, candidates: branchCandidates }
-      : undefined
-    : read.issues[String(githubOnly(ticket).number)];
-  if (!issue) return { kind: 'incomplete', code: 'PUBLICATION_NOT_REPORTED' };
-  if (issue.completeness === 'incomplete') return { kind: 'incomplete', code: issue.code };
-  return { kind: 'observed', repositoryId: read.repositoryId, candidates: issue.candidates, ...observedRemoteFacts(read, branch) };
-}
-
-/** The base whose protection a discovery reads: none where the Operator turned the requirement off (no call, no denied read on each pass). */
-const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (requiredBaseProtection(configured) ? { base } : {});
-/** The requirement of the configuration in force (a repository no longer configured decides nothing: its discovery is incomplete). */
-const requiredBaseProtection = (configured: ConfiguredRepository | undefined) => requiresBaseProtection(configured?.requireBaseProtection);
-
-/** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
-const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
-
-/** The own branch tip, refs, base protection and comparisons a complete publication read reported (unknown, never absent, when not). */
-function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
-  const tip = read.branches[branch];
-  return {
-    branch: !tip ? { state: 'unknown' as const, code: 'BRANCH_NOT_REPORTED' } : tip.state === 'unknown' ? { state: 'unknown' as const, code: tip.code } : tip,
-    refs: !read.refs
-      ? { state: 'unknown' as const, code: 'REFS_NOT_REPORTED' }
-      : read.refs.state === 'complete'
-        ? read.refs
-        : { state: 'unknown' as const, code: read.refs.code },
-    baseProtection: !read.baseProtection ? { state: 'unknown' as const, code: 'BASE_PROTECTION_NOT_REPORTED' } : read.baseProtection,
-    ...(read.comparison ? { comparison: read.comparison } : {}),
-    ...(read.activity ? { activity: read.activity } : {}),
-    ...(read.ancestry ? { ancestry: read.ancestry } : {}),
-    ...(read.refActivity ? { refActivity: read.refActivity } : {}),
-  };
-}
 
 /**
  * Dispatch inside the existing owner loop (no scheduler/broker): after a polling iteration, while a Slot is free, the FIFO-selected Work is
@@ -214,9 +143,11 @@ export function createDispatcher(deps: {
    * basis, then discover the own publication (Git remote ref + correlated pull requests) with a safe read and record the decision. Never
    * while an activity of the Work is running; an incomplete read decides nothing and is simply read again on a later cycle.
    */
-  // Pinned Factory App identity (review MED 3), resolved lazily by a safe read and kept for this process; unknown = nothing is own.
+  // Pinned Factory App identity, resolved lazily by a safe read and kept for this process; unknown = nothing is own.
   let factoryApp: FactoryAppIdentity | null = null;
   const appIdentity = async () => (factoryApp ??= (await deps.access.factoryApp?.().catch(() => null)) ?? null);
+  /** The Discovery of a Work's own publication: the dispatcher says when, the operation reads, decides and records. */
+  const discovery = createDiscovery({ session, access: deps.access, ports, appIdentity });
   /** At most this many discovery reads (each a few GitHub requests) per tick; the rest wait for a later cycle. */
   const discoveriesPerTick = 4;
   /** At most this many deliveries read again per tick to complete a Base's merge commit (one GitHub request each). */
@@ -279,108 +210,6 @@ export function createDispatcher(deps: {
     const recorded = await recordBaseMergeWait(session, work.work_id, unread);
     if (recorded === 'waiting' || recorded === 'lifted') observe(work.work_id, `base-merge-unread-${recorded}`, unread ? [unread.branch] : []);
   }
-  /** The single attempt of the verified head pushed (expected the branch absent): one PR-only continuation is still possible. */
-  const prOnlyRecovery = (publication: NonNullable<WorkRecord['publication']>) => {
-    const attempts = publication.verified ? attemptsOf(publication, publication.verified.head) : [];
-    return attempts.length === 1 && attempts[0]!.expectedRemote?.state === 'absent';
-  };
-  /**
-   * One discovery read of the Work's own publication (Git remote ref + correlated pull requests) and the pure decision over it. Shared by
-   * the discovery pass after cessation and by the same-boot publication of a live basis (v2 ticket 06); it records nothing.
-   */
-  async function discover(
-    work: WorkRecord,
-    publication: PublicationView & { verified: NonNullable<PublicationView['verified']> },
-    attempted: boolean,
-    listing: readonly WorkRecord[],
-  ) {
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const app = await appIdentity();
-    // The Factory's own remote history and the reconciliation in force (its basis must be the reconciliation Execution).
-    const inForce = reconciliationInForce(publication);
-    const basis = [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])].find(
-      item => item.executionId === publication.basisExecutionId,
-    );
-    // v2 ticket 07: commits a preservation gate confirmed on `origin` are the Factory's own history on the Work branch (never a human change).
-    // v2 ticket 13 (Operator decision 8): a rewritten tip the Factory FOLLOWED at a resume is the history the Work now builds on, by that
-    // decision: it is published on top of (lease on it), never taken for an unknown change.
-    const preserved = [...preservedHeads(work), ...(work.originDivergence?.kind === 'history-rewritten' ? [work.originDivergence.current] : [])];
-    const known = knownRemote(publication, attempted, Boolean(inForce && basis?.request.reconciliation?.divergenceId === inForce.divergenceId), preserved);
-    const compareFrom = comparisonBase(known);
-    let observation: DiscoveryObservation;
-    let observedAt: string | null = null;
-    if (!configured) observation = { kind: 'incomplete', code: 'REPOSITORY_NOT_CONFIGURED' };
-    else {
-      try {
-        // Jira ticket 08 (spec §5): a Jira Work's own PR is correlated by its own branch only (branch-only read: the complete listing's
-        // pull requests of that branch in this repository), never by an issue number, a mirror issue's timeline or a closing keyword.
-        const jira = work.ticket.tracker === 'jira';
-        const read = await deps.access.repository.findPublication({
-          repo: configured,
-          issueNumbers: jira ? [] : [githubOnly(work.ticket).number],
-          knownBranches: [publication.branch],
-          refs: true,
-          // A stacked pull request targets its Base's branch, but its protection is the trunk's: GitHub evaluates rules against the trunk.
-          ...baseProtectionRead(configured, work.repository.base),
-          ...(compareFrom ? { compareFrom } : {}),
-          preserve: preservationTips(known),
-          // Who moved each ref changed since the request's snapshot: only a change the guest may have made blocks.
-          ...refsSinceOf(attempted, publication),
-        });
-        observedAt = read.observedAt;
-        observation = discoveryObservation(read, work.ticket, publication.branch, jira);
-      } catch {
-        observation = { kind: 'incomplete', code: 'PUBLICATION_QUERY_FAILED' };
-      }
-    }
-    const visualEvidence = await readVisualEvidence(work, publication.verified.head, configured);
-    const decision = decideDiscovery({
-      visualEvidence: descriptionVisualEvidenceOf(work.repository.repository, visualEvidence.visualEvidence),
-      expect: {
-        workId: work.work_id,
-        ...descriptionTicket(work.ticket),
-        branch: publication.branch,
-        base: publication.base,
-        repositoryId: work.repository.repositoryId,
-        head: publication.verified.head,
-        app,
-      },
-      attempted: attempted,
-      previousHeads: [...(publication.linkedHeads ?? []), ...preserved],
-      prOnlyRecovery: prOnlyRecovery(publication),
-      known,
-      preservedHeads: preserved,
-      wipPushes: recordedSandbox(ports, basis) !== null,
-      refsBefore: publication.refsBefore ?? null,
-      observation,
-      // Ticket 61: the other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
-      others: otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
-      otherBranches: otherWorkBranches(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
-      // The branches Control's own Cleanup deleted (or is deleting) in the same repository: what it recorded explains the deletion.
-      cleanups: otherWorkCleanups(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
-      baseMerge: baseMergeRefs(publication.baseMerge),
-      // The Base whose branch the publication targets, once Delivered: its merge may have deleted that branch during the attempt.
-      deliveredBase: deliveredBaseRefs(publication.base, work.repository, listing),
-      // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
-      requireBaseProtection: requiredBaseProtection(configured),
-      // A developer's request publishes its Visual evidence and description even when its basis added no commit to the own PR.
-      feedbackPublication: feedbackPublicationDue({ correction: work.correction, publication, executions: executionsOf(work) }),
-    });
-    return { observation, observedAt, decision, visualEvidence };
-  }
-  /**
-   * Visual evidence on: what the Work's evidence ref of the verified head holds, read at every discovery (a re-read after a block checks
-   * the body against it as the read after the attempt did). The description check compares the body's own raw links with it. Nothing
-   * when not read (off, or a port without the read).
-   */
-  async function readVisualEvidence(work: WorkRecord, head: string, configured: ConfiguredRepository | undefined) {
-    const repository = deps.access.repository;
-    if (!configured || !repository.readVisualEvidence || !visualEvidenceOf(configured)) return {};
-    const visualEvidence = await repository
-      .readVisualEvidence({ repo: configured, repositoryId: work.repository.repositoryId, workId: work.work_id, head })
-      .catch(() => ({ state: 'unknown' as const, code: 'VISUAL_EVIDENCE_QUERY_FAILED' }));
-    return { visualEvidence };
-  }
   /**
    * A Stacked Work's published own pull request not yet on its native stack, and the Base it goes right above: the Base it started over,
    * or, once retargeted to the stack's top, that top as soon as the Work contains the top's current head. A Base that is itself stacked
@@ -425,7 +254,8 @@ export function createDispatcher(deps: {
     revalidateAuthorization,
     freshEvaluation,
     appIdentity,
-    discover,
+    discover: discovery.discover,
+    observeDiscovery: discovery.observe,
     configuredScope,
   });
   /**
@@ -681,14 +511,6 @@ export function createDispatcher(deps: {
         item.publication?.state === 'published' &&
         item.publication.pullRequest?.number === number,
     );
-  /** A base change that is GitHub's rebase after the Base's merge is adopted, never a block: the next discovery reads on the trunk. */
-  async function adoptedBaseMerge(work: WorkRecord, decision: DiscoveryDecision, listing: readonly WorkRecord[]): Promise<boolean> {
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    if (decision.outcome !== 'base-changed' || !configured) return false;
-    const adopted = await observeBaseMerge({ session, repository: deps.access.repository, repo: configured, work, works: listing, pull: decision.pullRequest });
-    if (adopted?.outcome === 'adopted') observe(work.work_id, 'publication-base-merge-adopted', []);
-    return adopted?.outcome === 'adopted';
-  }
   /** Returns whether a discovery read was made. */
   /** `listing`: every Work of the installation, read BEFORE this Work's remote read — another Work's attempt is recorded at its activation
    * commit, before any push, so each concurrent own publication the read can observe is already in it (ticket 61). */
@@ -708,21 +530,14 @@ export function createDispatcher(deps: {
     const work = await readWork(session, listed.work_id);
     const publication = work?.publication;
     if (!work || !publication?.verified || handles.has(work.work_id)) return false;
-    const verifiedPublication = { ...publication, verified: publication.verified };
-    const { observation, observedAt, decision, visualEvidence } = await discover(work, verifiedPublication, step.attempted, listing);
-    if (await adoptedBaseMerge(work, decision, listing)) return true;
-    const recorded = await recordDiscovery(session, work.work_id, {
-      basisExecutionId: publication.basisExecutionId,
-      executionId: work.execution?.executionId ?? null,
-      trigger: step.trigger,
-      observedAt,
-      ...descriptionTicket(work.ticket),
-      decision,
-      branch: observedBranch(observation),
-      ...visualEvidence,
-    });
-    observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
-    spaceDiscovery(work.work_id, decision);
+    const outcome = await discovery.discover(
+      { ...work, publication: { ...publication, verified: publication.verified } },
+      { trigger: step.trigger, attempted: step.attempted, live: false, listing },
+    );
+    // The Base's merge was adopted: nothing is recorded over it, and the next discovery reads the trunk.
+    if (outcome.kind === 'base-merge-adopted') return (observe(work.work_id, 'publication-base-merge-adopted', []), true);
+    observe(work.work_id, outcome.kind === 'stale' ? 'publication-stale' : `publication-${outcome.decision.outcome}`, outcome.decision.reasons);
+    spaceDiscovery(work.work_id, outcome.decision);
     return true;
   }
 

@@ -3,7 +3,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ChannelReport, PinnedEnvironment } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation } from '../../contracts/index.js';
-import type { TicketRef } from '../../issue-tracker/index.js';
 import { inheritedFindings, inheritedRounds } from '../rules/review.js';
 import { recordVerification } from './review.js';
 import { heldRoundStop } from '../rules/review-recovery.js';
@@ -18,8 +17,8 @@ import type {
   FactoryAppIdentity,
   OriginObservation,
   PreservationOccasion,
-  HarnessQuota,
   PublicationView,
+  HarnessQuota,
   AdapterExecutionPorts,
   PollingClock,
 } from '../types.js';
@@ -27,6 +26,8 @@ import { stackedBase, startable } from '../rules/dependencies.js';
 import { recordEnvironment } from './admission.js';
 import { currentExecution, guardedChange, readWork, type WorkRecord } from './work-record.js';
 import type { OwnerStop } from './owner-stop.js';
+import { discoveryWork } from './discovery.js';
+import type { DiscoveryOutcome, DiscoveryReading, DiscoveryRun, DiscoveryWork } from './discovery.js';
 import {
   beginRenewal,
   blockBeforeStart,
@@ -75,9 +76,6 @@ import {
   publicationReviewerNotes,
   publicationPrompt,
   preservedTip,
-  type DescriptionTicket,
-  type DiscoveryDecision,
-  type DiscoveryObservation,
 } from '../rules/publication.js';
 import {
   descriptionCheckOf,
@@ -104,7 +102,6 @@ import {
   blockLivePublication,
   evaluateLivePublication,
   recordDescription,
-  recordDiscovery,
   settleLivePublication,
   publicationRemote,
 } from './publication.js';
@@ -127,10 +124,6 @@ import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } fro
 import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
 
-/** Jira ticket 04 -> 08 seam: own-PR correlation of a Jira Work (by publication marker and branch) arrives with ticket 08. */
-/** What a Work's PR description must refer to: `Closes #N` for a GitHub issue, the readable Card reference for a Jira Card (ticket 08). */
-export const descriptionTicket = (ticket: TicketRef): DescriptionTicket =>
-  ticket.tracker === 'jira' ? { card: { key: ticket.key, url: ticket.url } } : { ticketNumber: ticket.number };
 /** Publish-only Builder policies (review HIGH 1): the same pack/budget/output policy, without the edit tool (and never the handoff). */
 export const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['builder'] => {
   const { editSourceMaxBytes: _edit, ...rest } = policies;
@@ -361,10 +354,6 @@ const leftSessionOf = async (ports: Pick<ExecutionPorts, 'workers' | 'reviews'>,
   ])) ?? null;
 /** The evidence policy of a publication activation: the Work whose evidence ref it may write, only with Visual evidence on. */
 const visualEvidencePolicy = (on: boolean, workId: string) => (on ? { visualEvidenceWork: workId } : {});
-/** The own branch as the discovery read it. */
-export const observedBranch = (observation: DiscoveryObservation) =>
-  observation.kind === 'observed' ? observation.branch : { state: 'unknown' as const, code: observation.code };
-
 /** The dispatcher's dependencies and the owner-stop seam the conductor of an Execution runs on. */
 export type ConductorDependencies = {
   session: Session;
@@ -382,12 +371,10 @@ export type ConductorDependencies = {
   revalidateAuthorization(work: WorkRecord): Promise<{ ok: true; observedAt: string } | { ok: false; reasons: string[] }>;
   freshEvaluation(work: WorkRecord): Promise<{ attemptId: string; evaluation: DependencyEvaluation }>;
   appIdentity(): Promise<FactoryAppIdentity | null>;
-  discover(
-    work: WorkRecord,
-    publication: PublicationView & { verified: NonNullable<PublicationView['verified']> },
-    attempted: boolean,
-    listing: readonly WorkRecord[],
-  ): Promise<{ observation: DiscoveryObservation; observedAt: string | null; decision: DiscoveryDecision }>;
+  /** The Discovery of the Publication context: the boot says when a live basis is discovered, never how. */
+  discover(work: DiscoveryWork, run: DiscoveryRun): Promise<DiscoveryOutcome>;
+  /** The same read and decision of that Discovery, recorded by nothing: what the Description gate reduces to the own PR's description. */
+  observeDiscovery(work: DiscoveryWork, run: DiscoveryRun): Promise<DiscoveryReading>;
   configuredScope(work: WorkRecord): ConfiguredRepository | undefined;
 };
 
@@ -1384,7 +1371,7 @@ const endsExecution = (action: PhaseAction): action is EndingAction => action in
 
 /** The conductor's effects over the dispatcher's dependencies, and how it opens each Execution. */
 function conductorOf(deps: ConductorDependencies) {
-  const { session, ports, clock, ownerStop, observe, appIdentity, discover, configuredScope } = deps;
+  const { session, ports, clock, ownerStop, observe, appIdentity, discover, observeDiscovery, configuredScope } = deps;
   /** The guest's workspace as the sandbox's fixed program observes it for the preservation gate; it never throws. */
   async function observePreservation(
     work: WorkRecord,
@@ -1888,24 +1875,21 @@ function conductorOf(deps: ConductorDependencies) {
      * basis), null when nothing is published. An undecided read cannot be repeated after the stop (`origin` will not have the commit): the
      * publication is blocked explicitly, never queued.
      */
-    const recordedLivePublication = async (fresh: WorkRecord, publication: PublicationView & { verified: NonNullable<PublicationView['verified']> }) => {
-      const { observation, observedAt, decision } = await discover(fresh, publication, false, await deps.readWorks());
-      const recorded = await recordDiscovery(session, work.work_id, {
-        basisExecutionId: executionId,
-        executionId,
-        trigger: 'verified',
-        observedAt,
-        ...descriptionTicket(fresh.ticket),
-        decision,
-        live: true,
-        branch: observedBranch(observation),
-      });
-      observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
-      if (recorded === 'stale') return null;
-      if (recorded.state === 'requested' && recorded.verified && recorded.expectedRemote) return recorded;
-      if (recorded.state === 'awaiting-discovery') await blockLivePublication(session, work.work_id, executionId, decision.reasons);
-      return null;
+    /**
+     * The discovery read of the live basis, recorded by the Discovery operation of the Publication context: the publication of the boot when
+     * it asked for one (nothing is queued for a live basis), null when nothing is published. An undecided read of a live basis is blocked by
+     * the operation itself: never queued for after the stop.
+     */
+    const recordedLivePublication = async (fresh: WorkRecord): Promise<PublicationView | null> => {
+      const target = discoveryWork(fresh);
+      if (!target) return null;
+      const outcome = await discover(target, { trigger: 'verified', attempted: false, live: true, listing: await deps.readWorks() });
+      observe(work.work_id, outcome.kind === 'stale' ? 'publication-stale' : `publication-${outcome.decision.outcome}`, outcome.decision.reasons);
+      if (outcome.kind !== 'recorded') return null;
+      const recorded = outcome.publication;
+      return recorded.state === 'requested' && recorded.verified && recorded.expectedRemote ? recorded : null;
     };
+    
     /**
      * The publish-only Builder activation of this boot, launched and awaited: how its end is recorded, and the session that published.
      * Null: it succeeded without a session to continue (the Description gate then opens a fresh one). Undefined: anything else, which
@@ -1972,7 +1956,7 @@ function conductorOf(deps: ConductorDependencies) {
       }
       const fresh = await readWork(session, work.work_id);
       if (!fresh?.publication?.verified || !state.environment || !state.boot) return;
-      const recorded = await recordedLivePublication(fresh, { ...fresh.publication, verified: fresh.publication.verified });
+      const recorded = await recordedLivePublication(fresh);
       if (!recorded?.verified || !recorded.expectedRemote) return;
       const prompt = publicationPrompt({
         reason: 'SAME_BOOT_PUBLICATION',
@@ -2166,8 +2150,15 @@ function conductorOf(deps: ConductorDependencies) {
       try {
         const fresh = await readWork(session, work.work_id);
         if (!fresh?.publication?.verified) return { outcome: 'undecided', code: 'PUBLICATION_VERIFIED_COMMIT_UNKNOWN' };
-        const publication = fresh.publication as PublicationView & { verified: NonNullable<PublicationView['verified']> };
-        const { decision } = await discover(fresh, publication, publicationAttempted(fresh), await deps.readWorks());
+        const target = discoveryWork(fresh);
+        if (!target) return { outcome: 'undecided', code: 'PUBLICATION_VERIFIED_COMMIT_UNKNOWN' };
+        // A reading, never a recording: the gate reads the description of the own pull request, the discovery of the pass records.
+        const { decision } = await observeDiscovery(target, {
+          trigger: 'verified',
+          attempted: publicationAttempted(fresh),
+          live: true,
+          listing: await deps.readWorks(),
+        });
         return descriptionCheckOf(decision);
       } catch (error) {
         if (interrupted() || ownerStop.signal.aborted) throw error;
