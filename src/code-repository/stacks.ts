@@ -15,6 +15,23 @@ export type StackRead =
 export type PullBaseChange =
   { kind: 'changed'; observedAt: string } | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 /**
+ * A pile of pull requests moved onto the top of another stack, or where the move stopped: `step`, the write that did not conclude (nothing
+ * after it was sent); `left`, the pull requests GitHub kept on the pile's stack when the move stopped at its unstack.
+ */
+export type StackMove =
+  | { kind: 'moved'; observedAt: string; stack: number }
+  | {
+      kind: 'known-failure' | 'unknown';
+      observedAt: string;
+      code: string;
+      waitSeconds?: number;
+      nextStep: string;
+      step: 'unstack' | 'base' | 'add';
+      left?: number[];
+    };
+/** The pile on native stack `stack`, bottom to top, goes right above `ontoPullRequest`, whose branch `base` its bottom pull request targets. */
+export type StackMoveInput = { stack: number; pullRequests: number[]; base: string; ontoPullRequest: number };
+/**
  * One `from...to` comparison as the base merge adoption needs it: where the compared commits sit (`mergeBase`, `behindBy`) and the
  * identity of their patch (sha256 of every file's name, status and diff, without the hunks' line numbers). A file without a diff (binary or too large) or a capped file
  * list leaves the patch unknown.
@@ -99,6 +116,15 @@ function patchOf(from: string, to: string, body: unknown): PatchRead {
     patch: createHash('sha256').update(JSON.stringify(identity)).digest('hex'),
   };
 }
+const invalidPayload = (observedAt: string) =>
+  failed('unknown', { observedAt, code: 'INVALID_GITHUB_PAYLOAD', nextStep: 'The stack may have changed: read it again.' });
+/** An unstack that left pull requests on the stack: GitHub keeps there the ones queued for merge. */
+const lockedOn = (stack: number, left: number[], observedAt: string) => ({
+  code: 'STACK_LOCKED',
+  left,
+  observedAt,
+  nextStep: `GitHub kept pull requests ${left.map(number => `#${number}`).join(', ')} on stack ${stack}, as it does with those queued for merge.`,
+});
 const unavailable = (read: { observedAt: string; code: string; waitSeconds?: number; nextStep: string }): BaseMergeObservation => ({
   ...failed('known-failure', read),
   kind: 'unavailable',
@@ -147,6 +173,37 @@ export function stackOperations(options: { github: GitHubAccess }) {
     async changePullBase(repo: GitHubScope, input: { pullRequest: number; base: string }): Promise<PullBaseChange> {
       const written = await options.github.pullBaseWrite(repo, input.pullRequest, input.base);
       return written.ok ? { kind: 'changed', observedAt: written.observedAt } : failed(written.outcome, written);
+    },
+    /**
+     * Moves a pile onto the top of another stack, as GitHub allows it (#870): the unstack of the pile's stack (a pull request on a stack keeps
+     * its base), the PATCH of its bottom pull request's base, one GET of the top's stack and the pile added on it in one batch (or a new stack
+     * over the top). The first write that does not conclude ends it.
+     */
+    async moveStack(repo: GitHubScope, input: StackMoveInput): Promise<StackMove> {
+      const unstacked = await options.github.stackWrite(repo, { kind: 'unstack', stack: input.stack });
+      if (!unstacked.ok) {
+        // shortcut: GitHub's REST API does not show a pull request queued for merge, so a 4xx of the unstack (422: none can leave) is read as one; read the queue once the API shows it.
+        const locked = unstacked.outcome === 'known-failure' && unstacked.code === 'GITHUB_QUERY_FAILED';
+        return { ...failed(unstacked.outcome, unstacked), step: 'unstack', ...(locked ? lockedOn(input.stack, input.pullRequests, unstacked.observedAt) : {}) };
+      }
+      if (unstacked.value !== null) {
+        const kept = stackSchema.safeParse(unstacked.value);
+        if (!kept.success) return { ...invalidPayload(unstacked.observedAt), step: 'unstack' };
+        return { ...failed('known-failure', lockedOn(input.stack, kept.data.pull_requests.map(item => item.number), unstacked.observedAt)), step: 'unstack', left: kept.data.pull_requests.map(item => item.number) };
+      }
+      const retargeted = await options.github.pullBaseWrite(repo, input.pullRequests[0]!, input.base);
+      if (!retargeted.ok) return { ...failed(retargeted.outcome, retargeted), step: 'base' };
+      const read = await options.github.read(repo, 'repository-read', session => stackOf(session, repo, input.ontoPullRequest));
+      if (!read.ok) return { ...failed('known-failure', read), step: 'add' };
+      const top = read.value;
+      const write = top
+        ? { kind: 'add' as const, stack: top.number, pullRequests: input.pullRequests }
+        : { kind: 'create' as const, pullRequests: [input.ontoPullRequest, ...input.pullRequests] };
+      const written = await options.github.stackWrite(repo, write);
+      if (!written.ok) return { ...failed(written.outcome, written), step: 'add' };
+      const parsed = stackSchema.safeParse(written.value);
+      if (!parsed.success) return { ...invalidPayload(written.observedAt), step: 'add' };
+      return { kind: 'moved', observedAt: written.observedAt, stack: parsed.data.number };
     },
     /** Puts the pull request on a native stack right above its Base's: two GETs of the stacks API, then at most one POST. */
     async joinStack(repo: GitHubScope, input: Join): Promise<StackJoin> {
