@@ -1,5 +1,14 @@
 import { z } from 'zod';
-import { bootFields, installationName, marginIssue, marginLeavesABoot } from '../profile-fields.js';
+import {
+  adapterProfileRefusals,
+  bootFieldNextSteps,
+  bootFields,
+  credentialKeyStep,
+  installationFieldNextStep,
+  installationName,
+  marginIssue,
+  marginLeavesABoot,
+} from '../profile-fields.js';
 
 /**
  * The Daytona adapter's OWN profile. The API key is never part of it: `apiKeyFile` names a private file under the installation's
@@ -22,31 +31,20 @@ export const daytonaProfileSchema = z
   .refine(marginLeavesABoot, marginIssue);
 export type DaytonaProfile = z.infer<typeof daytonaProfileSchema>;
 
-const keyStep =
-  'the Daytona API key is never written in the configuration. Write it to a private file under `credentials/` and name that file in `apiKeyFile`.';
+const keyStep = credentialKeyStep('Daytona');
 /** What the Operator does about each refused field of the profile; the refused value is never repeated (it may be the key). */
 const nextSteps: Record<string, string> = {
   adapter: 'Name the adapter `daytona`.',
   schemaVersion: 'Set `schemaVersion: 1`.',
-  installation: 'Name the installation with 1 to 20 lowercase letters, digits or hyphens, starting and ending with a letter or digit.',
+  installation: installationFieldNextStep,
   apiKeyFile: `Name a file under \`credentials/\`, for example \`credentials/daytona-api-key\`: ${keyStep}`,
   cpu: 'Give the vCPUs of each Sandbox as a positive whole number (default 2).',
   memoryGiB: 'Give the memory of each Sandbox in GiB as a positive whole number (default 4).',
   diskGiB: 'Give the disk of each Sandbox in GiB as a positive whole number (default 10).',
-  maxBootSeconds: 'Give the maximum duration of one boot in whole seconds from 1 to 28800 (default 28200).',
-  rotationMarginSeconds: 'Give whole seconds below `maxBootSeconds` (default 1800).',
-  observationIntervalSeconds: 'Give whole seconds from 1 to 3600 (default 30).',
+  ...bootFieldNextSteps,
 };
 
 /** The refusals of a Daytona profile at `path`, each naming its field and the next step. */
 export function daytonaProfileRefusals(path: string, issues: readonly z.core.$ZodIssue[]) {
-  return issues.flatMap(issue => {
-    if (issue.code === 'unrecognized_keys')
-      return issue.keys.map(key => ({
-        path: [path, key].join('.'),
-        message: /key|token|secret/i.test(key) ? `Remove \`${key}\`: ${keyStep}` : `Remove \`${key}\`: the daytona profile has no such field.`,
-      }));
-    const field = String(issue.path[0] ?? '');
-    return [{ path: [path, ...issue.path.map(String)].join('.'), message: nextSteps[field] ?? 'Correct the daytona profile.' }];
-  });
+  return adapterProfileRefusals({ adapter: 'daytona', keyStep, path, issues, nextSteps });
 }

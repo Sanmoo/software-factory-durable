@@ -13,7 +13,7 @@ export const bootFields = {
   rotationMarginSeconds: z.number().int().positive().safe().default(1800),
   observationIntervalSeconds: z.number().int().positive().max(3600).default(30),
 };
-type BootProfile = { maxBootSeconds: number; rotationMarginSeconds: number };
+export type BootProfile = { maxBootSeconds: number; rotationMarginSeconds: number };
 /** The refinement of a profile with `bootFields`, `.refine(marginLeavesABoot, marginIssue)`: the margin must leave a boot. */
 export const marginLeavesABoot = (profile: BootProfile) => profile.maxBootSeconds < 1 || profile.rotationMarginSeconds < profile.maxBootSeconds;
 export const marginIssue = { path: ['rotationMarginSeconds'], message: 'The margin must leave a boot' };
@@ -42,4 +42,44 @@ export function bootDurationCheck(adapter: string, profile: BootProfile): Diagno
         message: `Maximum boot duration ${profile.maxBootSeconds} s with a rotation margin of ${profile.rotationMarginSeconds} s (proven up to ${provenMaxBootSeconds} s).`,
         nextStep: 'None.',
       };
+}
+
+/** The next step about the key file of an adapter whose profile names it: the key is never written in the configuration. */
+export function credentialKeyStep(adapterName: string): string {
+  return `the ${adapterName} API key is never written in the configuration. Write it to a private file under \`credentials/\` and name that file in \`apiKeyFile\`.`;
+}
+/** The next step of `installation`, the name every profile labels its account's resources with. */
+export const installationFieldNextStep = 'Name the installation with 1 to 20 lowercase letters, digits or hyphens, starting and ending with a letter or digit.';
+/** The next step of the fields every profile shares (`bootFields`), which take the same values in every adapter. */
+export const bootFieldNextSteps: Record<string, string> = {
+  maxBootSeconds: 'Give the maximum duration of one boot in whole seconds from 1 to 28800 (default 28200).',
+  rotationMarginSeconds: 'Give whole seconds below `maxBootSeconds` (default 1800).',
+  observationIntervalSeconds: 'Give whole seconds from 1 to 3600 (default 30).',
+};
+
+/**
+ * The refusals of one adapter's profile at `path`: an unknown field is refused with what to do with it (a field that looks like the key
+ * says where the key goes instead), and each known field with its next step. The refused value is never repeated, because it may be the key.
+ */
+export function adapterProfileRefusals(input: {
+  /** The adapter's own name in the messages, as the profile writes it (`daytona`, `lizard`). */
+  adapter: string;
+  /** The next step about this adapter's key file; profiles without one never pass it. */
+  keyStep?: string;
+  path: string;
+  issues: readonly z.core.$ZodIssue[];
+  nextSteps: Record<string, string>;
+}) {
+  return input.issues.flatMap(issue => {
+    if (issue.code === 'unrecognized_keys')
+      return issue.keys.map(key => ({
+        path: [input.path, key].join('.'),
+        message:
+          /key|token|secret/i.test(key) && input.keyStep !== undefined
+            ? `Remove \`${key}\`: ${input.keyStep}`
+            : `Remove \`${key}\`: the ${input.adapter} profile has no such field.`,
+      }));
+    const field = String(issue.path[0] ?? '');
+    return [{ path: [input.path, ...issue.path.map(String)].join('.'), message: input.nextSteps[field] ?? `Correct the ${input.adapter} profile.` }];
+  });
 }
