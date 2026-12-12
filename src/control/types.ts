@@ -1885,7 +1885,7 @@ export type StackStop =
       /** The pile's pull requests, bottom to top, and the top of the Dependency's pile they were going onto. */
       pile: number[];
       top: number;
-      step?: 'unstack' | 'base' | 'add';
+      step?: 'unstack' | 'base';
       left?: number[];
       since: string;
     };

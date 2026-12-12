@@ -14,11 +14,14 @@ import type {
 } from '../types.js';
 import { githubOnly, workBranchName } from '../rules/admission.js';
 import {
+  baseOfOthers,
   dispatchBlockers,
+  pileMoveStop,
   publishedOverTrunk,
   selectNext,
   stackedBase,
   startBranch,
+  trunkPlace,
   type StackDependencies,
   type OwnCycleFacts,
   type StackPlace,
@@ -53,7 +56,7 @@ import {
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import { comparisonBase, knownRemote, preservationTips } from '../rules/divergence.js';
 import { preservedHeads } from '../rules/preservation-gate.js';
-import { evaluatePublication, recordDiscovery, recordStack, recordStackStop, retargetStack } from './publication.js';
+import { evaluatePublication, leaveStack, recordDiscovery, recordStack, recordStackStop, retargetStack } from './publication.js';
 import { installationCapacity, recordedSandbox } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
@@ -97,6 +100,10 @@ const reconciliationInterrupted = (work: WorkRecord, previous: ExecutionView) =>
 
 type PublicationRead = Awaited<ReturnType<AccessDependencies['repository']['findPublication']>>;
 type ObservedPublicationRead = Extract<PublicationRead, { kind: 'observed' }>;
+/** The Work's own published pull request in its configured repository. */
+type OwnPull = { configured: GitHubScope; pullRequest: number };
+/** The top of a stack as another Work of the Factory: its work_id, Ticket, pull request and branch. */
+type Top = { base: string; ticket: string; basePullRequest: number; branch: string };
 
 /**
  * The discovery observation of one publication read. Jira ticket 08: a Jira Work's own PR candidates are those of its own branch only;
@@ -439,6 +446,22 @@ export function createDispatcher(deps: {
     return joinStack(work, listing);
   }
   /**
+   * Whether the Work is still on its stack in the record (this pass's listing may predate a move of its pile), with no Work below it that
+   * stopped such a move: the stack a move left midway was not undone by a person.
+   */
+  async function keptOnStack(work: WorkRecord): Promise<boolean> {
+    let item = await readWork(session, work.work_id);
+    if (item?.stack?.stack == null) return false;
+    const seen = new Set<string>();
+    while (item && !seen.has(item.work_id)) {
+      if (item.stackStop?.cause === 'pile-not-moved') return false;
+      seen.add(item.work_id);
+      const base = stackedBase(item);
+      item = base ? await readWork(session, base) : undefined;
+    }
+    return true;
+  }
+  /**
    * A Work blocked because its Base's branch is gone from `origin`, on each pass: the block lifts once the Work starts over another branch
    * (its Dependencies changed, its Base Delivered) or once that branch is back. Returns whether `origin` was asked.
    */
@@ -464,7 +487,7 @@ export function createDispatcher(deps: {
    */
   async function checkOnStack(work: WorkRecord, listing: readonly WorkRecord[]) {
     const target = stackReadTarget(work, listing);
-    if (!target) return;
+    if (!target || !(await keptOnStack(work))) return;
     const read = await target.readStack(target.configured, target.pullRequest).catch(() => null);
     if (read?.kind !== 'observed') return observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
     const { pullRequest, basePullRequest } = target;
@@ -523,8 +546,7 @@ export function createDispatcher(deps: {
     const number = await stackTop(work, configured, base.pullRequest);
     const top = number === null ? null : ownTop(work, listing, number);
     if (top) {
-      await (isBase(work, listing) ? movePile(work, listing, configured, top) : retargetToTop(work, configured, pullRequest, top));
-      await settleStackStop(work, null, ['join-refused']);
+      if (await placeOnTop(work, listing, { configured, pullRequest }, top)) await settleStackStop(work, null, ['join-refused']);
     } else if (number !== null)
       await settleStackStop(work, { cause: 'join-refused', code: 'BASE_NOT_STACK_TOP', pullRequest, basePullRequest: base.pullRequest, top: number }, []);
     return true;
@@ -545,37 +567,57 @@ export function createDispatcher(deps: {
   };
   /** Whether the Work may leave the trunk for a pile now: published over it, settled between Executions, and its pile never refused a move. */
   const movable = (work: WorkRecord) => publishedOverTrunk(work) && settledOf(work) && work.stackStop?.cause !== 'pile-not-moved';
-  /** Whether another open Work stands on this one in a pile: the whole pile moves with it. */
-  const isBase = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.some(item => item.result === 'open' && stackedBase(item) === work.work_id);
+  /**
+   * The Work goes onto the top alone, or with the pile it is the Base of (its stack read again); a pile holding a person's pull request
+   * stops it. Returns whether its pull request was retargeted to the top.
+   */
+  async function placeOnTop(work: WorkRecord, listing: readonly WorkRecord[], own: OwnPull, top: Top): Promise<boolean> {
+    let stack: { number: number; pullRequests: number[] } | null = null;
+    if (baseOfOthers(work.work_id, listing)) {
+      const read = await deps.access.repository.readStack!(own.configured, own.pullRequest).catch(() => null);
+      if (read?.kind !== 'observed') {
+        observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
+        return false;
+      }
+      stack = read.stack;
+    }
+    const isOwn = (number: number) => Boolean(ownWorkOf(work.repository.repositoryId, listing, number));
+    const place = trunkPlace({ pullRequest: own.pullRequest, pile: stack?.pullRequests ?? null, own: isOwn });
+    if (place.place === 'enter') return retargetToTop(work, own.configured, own.pullRequest, top);
+    const stop = { cause: 'pile-not-moved' as const, pullRequest: own.pullRequest, pile: stack!.pullRequests, top: top.basePullRequest };
+    if (place.place === 'not-stacked') {
+      await settleStackStop(work, { ...stop, code: place.code }, []);
+      return false;
+    }
+    return movePile(work, listing, { ...own, stack: stack!.number, pile: place.pile }, top, stop);
+  }
   /**
    * A Work published over the trunk that is the Base of others moves its whole pile onto the top of its Dependency's (ADR 0024): its stack is
-   * read again, then undone, its pull request retargeted to the top's branch and the pile added there in one batch; it records that top as
-   * its Base, as a retargeted sibling does, and the Works above follow by the stack rebase cascade. Not on a stack yet, it goes alone. A pile
-   * with a pull request the Factory did not stack there, one GitHub keeps on the stack (queued for merge) or a move that stops midway stops
-   * the Work, which waits for the Done of its Dependencies: nothing tries the move again.
+   * undone and its pull request retargeted to the top's branch; the Works above leave that stack in the record, and the Work records the top
+   * as its Base, as a retargeted sibling does. Each then joins the top's stack once it contains the head below it, after the stack rebase
+   * Repair and its cascade. A stack GitHub keeps (queued for merge) or a move that stops midway stops the Work, which waits for the Done of
+   * its Dependencies: nothing tries the move again.
    */
-  async function movePile(work: WorkRecord, listing: readonly WorkRecord[], configured: GitHubScope, top: NonNullable<ReturnType<typeof ownTop>>) {
-    const pullRequest = work.publication!.pullRequest!.number;
-    const read = await deps.access.repository.readStack!(configured, pullRequest).catch(() => null);
-    if (read?.kind !== 'observed') return observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
-    if (!read.stack) return retargetToTop(work, configured, pullRequest, top);
-    const pile = read.stack.pullRequests;
-    const stop = { cause: 'pile-not-moved' as const, pullRequest, pile, top: top.basePullRequest };
-    if (!stackedByFactory(work, listing, pile)) return settleStackStop(work, { ...stop, code: 'PILE_HAS_PERSON_PULL_REQUEST' }, []);
-    const moved = await moveStack(configured, { stack: read.stack.number, pullRequests: pile, base: top.branch, ontoPullRequest: top.basePullRequest });
+  async function movePile(
+    work: WorkRecord,
+    listing: readonly WorkRecord[],
+    own: OwnPull & { stack: number; pile: number[] },
+    top: Top,
+    stop: Omit<Extract<ObservedStackStop, { cause: 'pile-not-moved' }>, 'code'>,
+  ): Promise<boolean> {
+    const moved = await moveStack(own.configured, { stack: own.stack, pullRequests: own.pile, base: top.branch });
     if (moved.kind === 'moved') {
-      const recorded = await retargetStack(session, work.work_id, { ...top, pullRequest });
-      return observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-moved', [`${moved.stack}`]);
+      for (const number of own.pile.slice(1)) {
+        const above = ownWorkOf(work.repository.repositoryId, listing, number);
+        if (above) await leaveStack(session, above.work_id, own.stack);
+      }
+      return retargeted(work, own.pullRequest, top);
     }
-    if (untouched(moved)) return observe(work.work_id, 'stack-not-moved', [moved.code]);
-    await settleStackStop(work, { ...stop, ...unmoved(moved) }, []);
+    const stopped = pileMoveStop(moved);
+    if (stopped) await settleStackStop(work, { ...stop, ...stopped }, []);
+    else observe(work.work_id, 'stack-not-moved', [moved.code]);
+    return false;
   }
-  /** Whether the pile on the Work's stack is the Factory's: the Work's pull request at its bottom, and only the Works' own above it. */
-  const stackedByFactory = (work: WorkRecord, listing: readonly WorkRecord[], pile: readonly number[]) =>
-    pile[0] === work.publication!.pullRequest!.number && pile.every(number => ownWorkOf(work.repository.repositoryId, listing, number));
-  /** A move refused before the stack changed (a rate limit, the access): tried again on a later pass. */
-  const untouched = (moved: Exclude<StackMove, { kind: 'moved' }>) =>
-    moved.step === 'unstack' && moved.kind === 'known-failure' && moved.code !== 'STACK_LOCKED';
   /** The move of a pile through the repository port; a throw is an outcome not known from its first write on. */
   const moveStack = (configured: GitHubScope, input: StackMoveInput): Promise<StackMove> =>
     deps.access.repository.moveStack
@@ -583,11 +625,6 @@ export function createDispatcher(deps: {
           .moveStack(configured, input)
           .catch(() => ({ kind: 'unknown', observedAt: '', code: 'STACK_MOVE_FAILED', nextStep: '', step: 'unstack' }))
       : Promise.resolve({ kind: 'known-failure', observedAt: '', code: 'STACK_MOVE_NOT_COMPOSED', nextStep: '', step: 'unstack' });
-  /** What stopped a move: GitHub kept pull requests on the pile's stack (queued for merge), or the step it stopped at. */
-  const unmoved = (moved: Exclude<StackMove, { kind: 'moved' }>) =>
-    moved.code === 'STACK_LOCKED'
-      ? { code: 'PILE_LOCKED' as const, ...(moved.left ? { left: moved.left } : {}) }
-      : { code: 'PILE_MOVE_FAILED' as const, step: moved.step };
   /** A refused join: retargeted to a top of the Factory, stopped by a stack a person arranged, or observed to be tried again. */
   async function refusedJoin(
     work: WorkRecord,
@@ -597,8 +634,8 @@ export function createDispatcher(deps: {
   ) {
     const top = joined.code === 'BASE_NOT_STACK_TOP' ? ownTop(work, listing, joined.top) : null;
     if (top) {
-      await retargetToTop(work, join.configured, join.pullRequest, top);
-      return settleStackStop(work, null, ['join-refused']);
+      if (await retargetToTop(work, join.configured, join.pullRequest, top)) await settleStackStop(work, null, ['join-refused']);
+      return;
     }
     const code = joined.code;
     if (joined.kind !== 'known-failure' || !arrangedByPerson(code)) return observe(work.work_id, 'stack-not-joined', [code]);
@@ -610,15 +647,21 @@ export function createDispatcher(deps: {
    * between the PATCH and the record leaves nothing recorded: the next pass, before any discovery or start of this Work, is refused on the
    * same top and repeats the same PATCH.
    */
-  async function retargetToTop(work: WorkRecord, configured: GitHubScope, pullRequest: number, top: NonNullable<ReturnType<typeof ownTop>>) {
+  async function retargetToTop(work: WorkRecord, configured: GitHubScope, pullRequest: number, top: Top): Promise<boolean> {
     const changed = deps.access.repository.changePullBase
       ? await deps.access.repository
           .changePullBase(configured, { pullRequest, base: top.branch })
           .catch(() => ({ kind: 'unknown' as const, code: 'PULL_BASE_CHANGE_FAILED' }))
       : { kind: 'known-failure' as const, code: 'PULL_BASE_CHANGE_NOT_COMPOSED' };
-    if (changed.kind !== 'changed') return observe(work.work_id, 'stack-not-retargeted', [changed.code]);
+    if (changed.kind === 'changed') return retargeted(work, pullRequest, top);
+    observe(work.work_id, 'stack-not-retargeted', [changed.code]);
+    return false;
+  }
+  /** Records the top the Work's pull request now targets as its Base; returns whether it was recorded. */
+  async function retargeted(work: WorkRecord, pullRequest: number, top: Top): Promise<boolean> {
     const recorded = await retargetStack(session, work.work_id, { ...top, pullRequest });
     observe(work.work_id, recorded === 'stale' ? 'stack-stale' : 'stack-retargeted', []);
+    return recorded === 'recorded';
   }
   /** The stack's top pull request as another open Work of the Factory in the same repository; null when it is not (a person's pull request, left as it is). */
   const ownTop = (work: WorkRecord, listing: readonly WorkRecord[], number: number | undefined) => {

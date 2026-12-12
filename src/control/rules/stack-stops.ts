@@ -94,10 +94,9 @@ export function stackStopStep(stop: StackStop): string {
 
 const pulls = (numbers: readonly number[]) => `[${numbers.map(number => `#${number}`).join(', ')}]`;
 /** Where the stack of a pile stands after the step its move stopped at. */
-const leftAt: Record<NonNullable<Extract<StackStop, { cause: 'pile-not-moved' }>['step']>, (pile: readonly number[], top: number) => string> = {
+const leftAt: Record<NonNullable<Extract<StackStop, { cause: 'pile-not-moved' }>['step']>, (pile: readonly number[]) => string> = {
   unstack: pile => `the unstack of ${pulls(pile)} did not conclude: it may still be a stack, with #${pile[0]} over the trunk`,
   base: pile => `${pulls(pile)} is no longer a stack and pull request #${pile[0]} may still target the trunk`,
-  add: (pile, top) => `${pulls(pile)} is no longer a stack and pull request #${pile[0]} targets the branch of #${top}, off its stack`,
 };
 /** What a move of the Work's own pile that was refused or stopped left on GitHub. */
 export function pileNotMoved(stop: Extract<StackStop, { cause: 'pile-not-moved' }>): string {
@@ -108,5 +107,5 @@ export function pileNotMoved(stop: Extract<StackStop, { cause: 'pile-not-moved' 
     return `GitHub kept ${pulls(stop.left ?? stop.pile)} on the stack of pull request #${stop.pullRequest}, as it keeps a pull request queued for merge: the stack ${pulls(stop.pile)} was not moved ${onto}.${
       stop.left && stop.left.length < stop.pile.length ? ' The others are no longer on that stack.' : ''
     }`;
-  return `Moving the stack ${pulls(stop.pile)} ${onto} stopped: ${leftAt[stop.step ?? 'unstack'](stop.pile, stop.top)}; the Software Factory does not try it again.`;
+  return `Moving the stack ${pulls(stop.pile)} ${onto} stopped: ${leftAt[stop.step ?? 'unstack'](stop.pile)}; the Software Factory does not try it again.`;
 }

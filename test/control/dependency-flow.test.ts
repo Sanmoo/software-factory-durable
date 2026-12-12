@@ -2640,6 +2640,24 @@ test('a Dependency linked to a published Work stacks it over the Dependency: ret
   );
 });
 
+test('a refused join from the trunk is lifted only once the pull request was retargeted to the top, not by a retarget GitHub refused', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  remote.nativeStacks = [[7, 99]];
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, works => works[2]!.stackStop?.cause === 'join-refused', "stopped by a person's pull request on top");
+  // A person arranges A's stack, but B's own pull request is on a stack of theirs: GitHub refuses its retarget.
+  remote.nativeStacks = [[7], [8, 98]];
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.ok(
+    h.github.calls.some(call => call.method === 'changePullBase'),
+    'the retarget was tried',
+  );
+  assert.equal((await h.byNumber())[2]!.stackStop?.cause, 'join-refused', 'still stopped');
+  remote.nativeStacks = [[7], []];
+  await until(h, works => !works[2]!.stackStop, 'lifted once retargeted');
+  assert.equal(targets(remote, 8), 'factory/1-a');
+});
+
 test('a published Work stacks over a Dependency not ready for human review', async t => {
   const { h, remote } = await publishedOnTrunk(t, { stacked: {}, failingBase: true });
   assert.notEqual((await h.byNumber())[1]!.readiness?.internal, 'ready', 'A is not ready');
@@ -2862,7 +2880,18 @@ test("a published Work that is the Base of another moves its whole pile onto the
   link();
   await until(h, () => remote.nativeStacks![0]!.length === 4, 'the pile moved');
   assert.deepEqual(remote.nativeStacks, [[7, 8, 11, 12], []]);
-  assert.deepEqual(moves(h), [{ stack: 2, pullRequests: [11, 12], base: 'factory/2-b', ontoPullRequest: 8 }], 'unstack, PATCH and add, once');
+  assert.deepEqual(moves(h), [{ stack: 2, pullRequests: [11, 12], base: 'factory/2-b' }], 'unstack and PATCH, once');
+  assert.deepEqual(
+    h.github.calls
+      .filter(call => call.method === 'joinStack')
+      .slice(-2)
+      .map(call => call.args),
+    [
+      { basePullRequest: 8, pullRequest: 11, baseOnStack: true },
+      { basePullRequest: 11, pullRequest: 12, baseOnStack: true },
+    ],
+    'B joins on C, then D on B',
+  );
   assert.deepEqual([targets(remote, 11), targets(remote, 12)], ['factory/2-b', 'factory/5-e'], "B's Base is C; D's is still B");
   for (let round = 0; round < 2; round++) await h.cycle();
   const works = await h.byNumber();
@@ -2871,48 +2900,34 @@ test("a published Work that is the Base of another moves its whole pile onto the
   assert.equal(allComments(remote), comments, 'no comment');
 });
 
-test('after the pile moved, B is rebased onto C by a free Repair, and D follows B by the cascade', async t => {
-  const [rebased, above] = ['6'.repeat(40), '7'.repeat(40)];
+test('after the pile left its stack, B joins C only once rebased onto it by a free Repair, and D follows B by the cascade', async t => {
+  const [rebased, above, again] = ['6'.repeat(40), '7'.repeat(40), '8'.repeat(40)];
   const { h, ids, remote, link } = await twoPiles(t, {
     heads: { 5: divergedHead, 6: above },
-    graph: { [above]: [divergedHead], [rebased]: ['d'.repeat(40)] },
+    graph: { [above]: [divergedHead], [rebased]: ['d'.repeat(40)], [again]: [rebased] },
   });
   link();
-  await until(h, () => remote.nativeStacks![0]!.length === 4, 'the pile moved');
+  await until(h, () => targets(remote, 11) === 'factory/2-b', 'B retargeted to C');
+  assert.deepEqual(remote.nativeStacks, [[7, 8], []], 'the pile left its stack; nothing joins C before B contains its head');
   for (let round = 0; round < 4 && !(await correctionOf(h, ids[5]!)); round++) await h.cycle();
   assert.deepEqual(
     (await correctionOf(h, ids[5]!))?.reasons?.map(item => [item.code, item.subject]),
     [['BASE_UPDATE_REQUIRED', 'factory/2-b']],
   );
   assert.equal(await correctionOf(h, ids[6]!), null, 'D waits for B');
-  // B's Repair publishes its head rebased onto C, and B is ready for human review again there.
-  await h.stop();
-  const opened = await openStore(h.storagePath);
-  await seedReady(opened.session, ids[5]!, work => {
-    const repaired = readyPublication(work.work_id, { headSha: rebased });
-    Object.assign(work, {
-      previousExecutions: [...work.previousExecutions, work.execution],
-      execution: basisExecution('repaired', rebased),
-      publication: { ...repaired, basisExecutionId: 'repaired', verified: { ...repaired.verified!, executionId: 'repaired' } },
-      correction: null,
-      questions: [],
-    });
-    Object.assign(work.publication!, { branch: 'factory/5-e', base: 'factory/2-b' });
-    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9011, nodeId: 'PR_node11', number: 11, headRef: 'factory/5-e', base: 'factory/2-b' });
-    work.execution!.request.base = 'factory/2-b';
-  });
-  await opened.close();
-  const observed = observedOf(remote, 11);
-  observed.pullRequest = { ...observed.pullRequest, headSha: rebased };
-  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, headSha: rebased };
-  await (await h.start()).time.sleeping();
+  assert.deepEqual(remote.nativeStacks, [[7, 8], []]);
+  await rebasedTo(h, remote, ids[5]!, 11, rebased);
+  await until(h, works => works[5]!.stack?.stack === 1, 'B, containing C, joins its stack');
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 11], []]);
   for (let round = 0; round < 8 && !(await correctionOf(h, ids[6]!)); round++) await h.cycle();
   assert.deepEqual(
     (await correctionOf(h, ids[6]!))?.reasons?.map(item => [item.code, item.subject, item.baseTip]),
     [['BASE_UPDATE_REQUIRED', 'factory/5-e', rebased]],
   );
-  await until(h, works => works[5]!.stack?.stack === 1, 'B, containing C, joins the stack it is already on');
+  await rebasedTo(h, remote, ids[6]!, 12, again);
+  await until(h, works => works[6]!.stack?.stack === 1, 'D, containing B, joins above it');
   assert.deepEqual(remote.nativeStacks, [[7, 8, 11, 12], []]);
+  assert.deepEqual((await h.byNumber())[6]!.stackStop ?? null, null, 'D was never stopped');
 });
 
 test("a pile holding a person's pull request is not moved: B waits with DEPENDENCY_PENDING and a stop for the developer; removing the Dependency resumes it", async t => {
@@ -2973,8 +2988,11 @@ test('a pile partly queued for merge stops B naming what GitHub kept on the stac
   remote.mergeQueue = [11];
   link();
   await until(h, works => pileStop(works[5]!) !== null, 'stopped');
-  const work = (await h.byNumber())[5]!;
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const works = await h.byNumber();
+  const work = works[5]!;
   assert.deepEqual([pileStop(work)?.code, pileStop(work)?.left], ['PILE_LOCKED', [11]]);
+  assert.deepEqual(works[6]!.stackStop ?? null, null, 'D, off the stack, is not told a person took it off');
   assert.match(work.impediments.find(item => item.code === 'STACK_STOPPED')!.nextStep, /GitHub kept \[#11\] .* The others are no longer on that stack\./);
   assert.deepEqual(remote.nativeStacks, [[7, 8], [11]]);
 });
@@ -2995,24 +3013,17 @@ test('an inconclusive evaluation between pending ones keeps the stop of a pile t
   assert.equal(moves(h).length, 1, 'not tried again');
 });
 
-test('a move that stops midway stops B with the state the stack was left in, and is never tried again', async t => {
-  for (const [step, base, state] of [
-    ['base', 'main', /no longer a stack and pull request #11 may still target the trunk/],
-    ['add', 'factory/2-b', /no longer a stack and pull request #11 targets the branch of #8, off its stack/],
-  ] as const) {
-    const { h, remote, link } = await twoPiles(t);
-    remote.stackMoveFault = step;
-    link();
-    await until(h, works => pileStop(works[5]!) !== null, `${step}: stopped`);
-    for (let round = 0; round < 4; round++) await h.cycle();
-    const work = (await h.byNumber())[5]!;
-    assert.deepEqual([pileStop(work)?.code, pileStop(work)?.step], ['PILE_MOVE_FAILED', step], step);
-    assert.match(work.impediments.find(item => item.code === 'STACK_STOPPED')!.nextStep, state, step);
-    assert.ok(
-      work.impediments.some(item => item.code === 'DEPENDENCY_PENDING'),
-      step,
-    );
-    assert.deepEqual([moves(h).length, remote.nativeStacks, targets(remote, 11)], [1, [[7, 8], []], base], `${step}: not tried again`);
-    await h.stop();
-  }
+test('a move that stops midway stops B with the state the stack was left in, and is never tried again; D is not stopped', async t => {
+  const { h, remote, link } = await twoPiles(t);
+  remote.stackMoveFault = 'base';
+  link();
+  await until(h, works => pileStop(works[5]!) !== null, 'stopped');
+  for (let round = 0; round < 4; round++) await h.cycle();
+  const works = await h.byNumber();
+  const work = works[5]!;
+  assert.deepEqual([pileStop(work)?.code, pileStop(work)?.step], ['PILE_MOVE_FAILED', 'base']);
+  assert.match(work.impediments.find(item => item.code === 'STACK_STOPPED')!.nextStep, /no longer a stack and pull request #11 may still target the trunk/);
+  assert.ok(work.impediments.some(item => item.code === 'DEPENDENCY_PENDING'));
+  assert.deepEqual([moves(h).length, remote.nativeStacks, targets(remote, 11)], [1, [[7, 8], []], 'main'], 'not tried again');
+  assert.deepEqual(works[6]!.stackStop ?? null, null, "D, taken off the stack by B's move, is not told a person did it");
 });

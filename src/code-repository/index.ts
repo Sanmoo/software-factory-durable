@@ -153,7 +153,7 @@ export interface CodeRepository {
   readStack?(repo: GitHubScope, pullRequest: number): Promise<StackRead>;
   /** A Stacked Work's own `pullRequest` retargeted to `base`, the branch of the stack's top it joins next (refused: `BASE_NOT_STACK_TOP`). */
   changePullBase?(repo: GitHubScope, input: { pullRequest: number; base: string }): Promise<PullBaseChange>;
-  /** A pile of the Factory's pull requests moved onto the top of another stack: unstack, retarget of its bottom one, add in one batch. */
+  /** A pile of the Factory's pull requests taken off its stack, its bottom one retargeted to the top of another stack it joins next. */
   moveStack?(repo: GitHubScope, input: StackMoveInput): Promise<StackMove>;
   /** What tells GitHub's rebase of a stacked pull request after its Base's merge from a person's push (timeline and two comparisons). */
   readBaseMerge?(repo: GitHubScope, query: BaseMergeQuery): Promise<BaseMergeObservation>;

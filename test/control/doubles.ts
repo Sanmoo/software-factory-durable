@@ -207,8 +207,8 @@ export type Remote = {
   nativeStacks?: number[][];
   /** Pull requests queued for merge: the unstack of `moveStack` leaves them on their stack (refused when it would leave every one). */
   mergeQueue?: number[];
-  /** The write of `moveStack` that does not conclude (unknown outcome), after the ones before it applied. */
-  stackMoveFault?: 'base' | 'add';
+  /** The write of `moveStack` that does not conclude (unknown outcome), after the unstack applied. */
+  stackMoveFault?: 'base';
   /**
    * `readOwnMerge` reads `pullRequests` (absent: the double has no delivery read); `mergedAt` per merged pull request number; `unavailable`:
    * the pull requests whose read does not conclude.
@@ -690,6 +690,8 @@ export function githubDoubles(remote: Remote) {
     // The real mapping over this double's graph: the flows see the neutral observation the Control judges.
     readDependencies: async ref => githubDependencyObservation(await tracker.readDependencyGraph(ref)),
   };
+  // The pull requests whose base the Factory changed.
+  const retargeted = new Set<number>();
   const changeBase = (input: { pullRequest: number; base: string }): PullBaseChange => {
     if ((remote.nativeStacks ?? []).some(stack => stack.includes(input.pullRequest)))
       return {
@@ -699,11 +701,20 @@ export function githubDoubles(remote: Remote) {
         nextStep: 'Cannot change the base branch because the pull request is part of a stack.',
       };
     const found = remote.pullRequests?.[input.pullRequest];
+    retargeted.add(input.pullRequest);
     if (found?.kind === 'observed') {
       found.pullRequest = { ...found.pullRequest, baseRef: input.base };
       if (found.recheck.state === 'complete') found.recheck.value = { ...found.recheck.value, baseRef: input.base };
     }
     return { kind: 'changed', observedAt: observedAt() };
+  };
+  const headOf = (number: number) => {
+    const found = remote.pullRequests?.[number];
+    return found?.kind === 'observed' ? found.pullRequest.headSha : undefined;
+  };
+  const containsBase = (pullRequest: number, basePullRequest: number) => {
+    const [head, base] = [headOf(pullRequest), headOf(basePullRequest)];
+    return !head || !base || head === base || reachable(remote, base, head);
   };
   const repository: CodeRepository = {
     checkAccess() {
@@ -721,6 +732,7 @@ export function githubDoubles(remote: Remote) {
       ),
     // As GitHub's stacks API: already right above the Base is joined, on another stack or under a Base off the stack it joined is refused;
     // otherwise a new native stack [Base, top], or the top added on the stack whose top is the Base (a Base below the top is refused, naming it).
+    // A pull request retargeted to the Base's branch was only seen accepted once it contains the Base's head: one that does not is refused.
     joinStack: (_repo, input) =>
       track(
         'joinStack',
@@ -742,6 +754,7 @@ export function githubDoubles(remote: Remote) {
           if (found < 0 && input.baseOnStack) return refused('BASE_NOT_IN_STACK');
           const top = stacks[found]?.at(-1);
           if (top !== undefined && top !== input.basePullRequest) return refused('BASE_NOT_STACK_TOP', top);
+          if (retargeted.has(input.pullRequest) && !containsBase(input.pullRequest, input.basePullRequest)) return refused('PULL_REQUEST_NOT_OVER_BASE');
           if (found >= 0) stacks[found]!.push(input.pullRequest);
           else stacks.push([input.basePullRequest, input.pullRequest]);
           return { kind: 'joined' as const, observedAt: observedAt(), stack: (found >= 0 ? found : stacks.length - 1) + 1 };
@@ -762,15 +775,14 @@ export function githubDoubles(remote: Remote) {
         },
         pullRequest,
       ),
-    // The observed pull request targets the new base (its recheck too); as on GitHub (#870), never one on a native stack.
+    // The observed pull request targets the new base (its recheck too); as on GitHub, never one on a native stack.
     changePullBase: (_repo, input) => track('changePullBase', () => changeBase(input), input),
-    // As GitHub's stacks API (#870): the pile's stack undone (those queued for merge stay; none leaving is refused), its bottom pull request
-    // retargeted, the pile added on the top's stack in one batch (its first base the top's head) or a new stack over the top.
+    // As GitHub's stacks API: the pile's stack undone (those queued for merge stay; none leaving is refused), then its bottom pull request retargeted.
     moveStack: (_repo, input) =>
       track(
         'moveStack',
         (): StackMove => {
-          const failed = (step: 'unstack' | 'base' | 'add', kind: 'known-failure' | 'unknown', code: string, left?: number[]) => ({
+          const failed = (step: 'unstack' | 'base', kind: 'known-failure' | 'unknown', code: string, left?: number[]) => ({
             kind,
             observedAt: observedAt(),
             code,
@@ -778,8 +790,7 @@ export function githubDoubles(remote: Remote) {
             step,
             ...(left ? { left } : {}),
           });
-          const stacks = (remote.nativeStacks ??= []);
-          const pile = stacks[input.stack - 1];
+          const pile = (remote.nativeStacks ??= [])[input.stack - 1];
           if (!pile) return failed('unstack', 'known-failure', 'GITHUB_NOT_FOUND_OR_HIDDEN');
           const kept = pile.filter(number => remote.mergeQueue?.includes(number));
           if (kept.length === pile.length) return failed('unstack', 'known-failure', 'STACK_LOCKED', kept);
@@ -787,18 +798,7 @@ export function githubDoubles(remote: Remote) {
           if (kept.length) return failed('unstack', 'known-failure', 'STACK_LOCKED', kept);
           if (remote.stackMoveFault === 'base') return failed('base', 'unknown', 'GITHUB_WRITE_FAILED');
           const changed = changeBase({ pullRequest: input.pullRequests[0]!, base: input.base });
-          if (changed.kind !== 'changed') return failed('base', changed.kind, changed.code);
-          if (remote.stackMoveFault === 'add') return failed('add', 'unknown', 'GITHUB_WRITE_FAILED');
-          const onto = stacks.findIndex(stack => stack.includes(input.ontoPullRequest));
-          const top = onto < 0 ? input.ontoPullRequest : stacks[onto]!.at(-1)!;
-          const observed = (number: number) => {
-            const found = remote.pullRequests?.[number];
-            return found?.kind === 'observed' ? found.pullRequest : undefined;
-          };
-          if (observed(input.pullRequests[0]!)?.baseRef !== observed(top)?.headRef) return failed('add', 'known-failure', 'GITHUB_QUERY_FAILED');
-          if (onto >= 0) stacks[onto]!.push(...input.pullRequests);
-          else stacks.push([input.ontoPullRequest, ...input.pullRequests]);
-          return { kind: 'moved', observedAt: observedAt(), stack: (onto >= 0 ? onto : stacks.length - 1) + 1 };
+          return changed.kind === 'changed' ? { kind: 'moved', observedAt: observedAt() } : failed('base', changed.kind, changed.code);
         },
         input,
       ),

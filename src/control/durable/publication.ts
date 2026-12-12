@@ -250,6 +250,18 @@ export async function retargetStack(
 }
 
 /**
+ * A Work above in a pile its Base moved: its pull request left native stack `stack` with the pile, so it joins again right above its Base
+ * once it contains that Base's head, as a retargeted one does. Recorded only while it is still recorded on that stack.
+ */
+export async function leaveStack(session: Session, work_id: string, stack: number): Promise<'recorded' | 'stale'> {
+  return onWork(session, work_id, work => {
+    if (work.stack?.stack !== stack) return 'stale' as const;
+    work.stack = { ...work.stack, stack: null };
+    return 'recorded' as const;
+  });
+}
+
+/**
  * The stop of an open Stacked Work, with its `STACK_STOPPED` Impediment, or none: a stop that persists keeps its instant (and so its
  * Notice); `null` lifts only a stop of one of the `lifts` causes, the ones the caller's read can see gone.
  */
