@@ -455,13 +455,22 @@ export function createPoller(deps: {
     let failed = false;
     for (const work of (await deps.published?.(listing.repositoryId)) ?? []) {
       if (waitSeconds !== undefined) break;
-      const listed = work.ticket.tracker === 'github' ? listing.dependencySummaries[work.ticket.issueId] : undefined;
-      if (!listed || !dependenciesMayHaveChanged(listed, work.dependencies?.latest?.summary)) continue;
+      const listed = rereadDue(work, listing.dependencySummaries);
+      if (!listed) continue;
       const evaluated = await evaluateAndRecord(work, attemptId, listed);
       waitSeconds = widerWait(waitSeconds, evaluated.waitSeconds);
       failed ||= evaluated.failed;
     }
     return { ...(waitSeconds !== undefined ? { waitSeconds } : {}), failed };
+  }
+
+  /** The listing's summary of a published Work's Ticket when its Dependencies must be read again. */
+  function rereadDue(
+    work: { ticket: TicketRef; dependencies?: { latest: { summary?: DependencySummary } | null } },
+    summaries: Record<number, DependencySummary>,
+  ): DependencySummary | undefined {
+    const listed = work.ticket.tracker === 'github' ? summaries[work.ticket.issueId] : undefined;
+    return listed && dependenciesMayHaveChanged(listed, work.dependencies?.latest?.summary) ? listed : undefined;
   }
 
   /** One fresh evaluation of a Work's Dependencies, recorded with the listing's summary it answers; returns what its read contributes to the round. */
