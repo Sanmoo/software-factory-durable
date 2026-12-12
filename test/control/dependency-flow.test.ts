@@ -2761,3 +2761,47 @@ test("the Dependency's merge treats the Work moved onto its pile as any Stacked 
   assert.ok(!stacked.impediments.some(item => item.code === 'DEPENDENCY_PENDING'), 'not held by A, whose Ticket is not Done');
   assert.deepEqual([stacked.dependencies.latest?.conclusion, stacked.dependencies.latest?.released?.label], ['pending', '#1']);
 });
+
+/** Rewrites one Work in the store while the controller is stopped, then starts it again. */
+async function rewrite(h: Awaited<ReturnType<typeof publishedOnTrunk>>['h'], work_id: string, change: (work: WorkRecord) => void) {
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => change((await tx.doc(works, work_id, null)).work!), BACKGROUND_CONTEXT);
+  await opened.close();
+  await (await h.start()).time.sleeping();
+}
+
+test('a published Work waiting for its Dependency to publish stacks over it once it does, with no request for its Dependencies', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  const dependency = (await h.byNumber())[1]!.work_id;
+  let publication: WorkRecord['publication'];
+  await rewrite(h, dependency, work => {
+    publication = JSON.parse(JSON.stringify(work.publication)) as WorkRecord['publication'];
+    delete work.publication;
+  });
+  remote.issues[1]!.blockedBy = [1];
+  for (let round = 0; round < 4; round++) await h.cycle();
+  const waiting = (await h.byNumber())[2]!;
+  assert.deepEqual(waiting.dependencies.latest?.notStacked, { code: 'BASE_NOT_PUBLISHED' });
+  assert.deepEqual(
+    waiting.impediments.map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+  );
+  assert.equal(waiting.readiness?.flag.observed, 'draft');
+  assert.equal(targets(remote, 8), 'main');
+  const from = h.github.calls.length;
+  await rewrite(h, dependency, work => {
+    work.publication = publication!;
+  });
+  await until(h, () => (remote.nativeStacks ?? []).length > 0, 'stacked over A once it published', 2);
+  assert.deepEqual([targets(remote, 8), remote.nativeStacks], ['factory/1-a', [[7, 8]]]);
+  assert.equal((await h.byNumber())[2]!.dependencies.latest?.stackedOn?.label, '#1');
+  const calls = h.github.calls.slice(from);
+  const moved = calls.findIndex(call => call.method === 'changePullBase');
+  // After the move, the readiness desk reads them once before it takes the pull request out of draft, as for any recheck.
+  assert.deepEqual(
+    calls.slice(0, moved).filter(call => call.method === 'readDependencyGraph'),
+    [],
+    "B's place was judged again with no read of its Dependencies",
+  );
+});
