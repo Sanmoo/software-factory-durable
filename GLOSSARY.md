@@ -91,7 +91,7 @@ _Avoid_: evidência (sozinha), anexo
 A fábrica não admite um Ticket com a label de admissão enquanto um PR que não é dela o fecha por uma palavra de fechamento ou o vincula em Development e não foi abandonado (fechado sem merge; reaberto, volta a contar). Um PR que só cita o Ticket não recusa a admissão, em nenhum estado, porque a citação fica na timeline para sempre. Um PR mergeado que fecha ou vincula o Ticket continua recusando: o que fazer é decisão de uma pessoa. Também não admite um Ticket com sub-issues, abertas ou fechadas: a fábrica trabalha nas sub-issues, nunca na issue mãe, e um Work aberto cujo Ticket ganha sub-issues é cancelado como na retirada da label. A recusa é dita no Ticket por um Aviso e aparece em `status`, com o código e o próximo passo, enquanto durar; uma leitura incompleta das associações ou das sub-issues não admite nada e não é uma recusa dita.
 
 **Ready for human review** (Pronto para revisão humana):
-Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, validações atendidas e sem conflito ou Impediment conhecido; num Stacked Work que já contém a sua Base, um conflito só com o tronco não conta.
+Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, o conteúdo final revisado e sem conflito ou Impediment conhecido; as Validações são a declaração do Builder e não impedem nada. Num Stacked Work que já contém a sua Base, um conflito só com o tronco não conta.
 
 **Delivered** (Entregue):
 Work cujo merge foi confirmado no GitHub.
@@ -152,8 +152,9 @@ Ressalva de um Revisor que não o impede de julgar a Proposta, como não ter rod
 **Treatment** (Tratamento):
 Decisão que o Builder declara sobre um Achado (corrigido ou não adotado), com justificativa. É informativa e não bloqueia a publicação: vai para o PR, onde um Achado sem Tratamento aparece como "sem tratamento declarado".
 
-**Validation** (Validação):
-Comando documentado no repositório que o Builder roda sobre a sua Proposta e declara ao entregá-la. A fábrica confere o resultado; uma Validação que falhou impede a publicação.
+**Declared gate** (Validação):
+O gate do repositório tal como o Builder o declara ao entregar a sua Proposta: o que rodou e o resultado que declara (`passed`), o que rodou e falhou, ou o que não rodou, estes dois com o motivo. É `gate` no identificador e nos textos da fábrica (`DeclaredGate`, os `gates` da entrega, a seção "Gates declarados" do PR) e "Validação" em português. A fábrica confia na declaração e não confere se o comando foi executado: um gate declarado que falhou ou não rodou não impede a publicação, e vai para o PR, na sua própria seção, para quem revisa e faz o merge decidir. A qualidade é do quality gate do próprio projeto (a CI e os checks do PR) e da revisão humana do PR.
+_Avoid_: evidência de gate, prova de execução
 
 **Triager** (Triador):
 Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado de triagem.
