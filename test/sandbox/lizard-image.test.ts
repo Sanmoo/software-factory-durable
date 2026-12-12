@@ -57,6 +57,7 @@ const met = report('met', [
 
 type Installation = {
   build?: 'failed';
+  buildTimeoutSeconds?: number;
   snapshotTimeoutSeconds?: number;
   account?: Partial<FakeLizardAccount>;
   /** Runs once per wait of a Prepare, after the account's clock moved: what the world does while a Prepare waits. */
@@ -78,13 +79,15 @@ async function installation(t: TestContext, options: Installation = {}) {
     // Waiting only moves the account's time (never a real sleep); the build Sandbox's own docker is what finishes a build meanwhile.
     lizardImageWait: {
       intervalSeconds: 10,
-      buildTimeoutSeconds: 1800,
+      buildTimeoutSeconds: options.buildTimeoutSeconds ?? 1800,
       snapshotTimeoutSeconds: options.snapshotTimeoutSeconds ?? 1800,
       now: () => fake.account.clock.now,
       sleep: async milliseconds => {
         fake.advance(milliseconds / 1000);
         finishedBuild(fake, options);
         options.onSleep?.();
+        // The account's clock is injected, so a wait also yields to the event loop: the files a Prepare of the same key writes land.
+        await new Promise(resolve => setImmediate(resolve));
       },
     },
   });
@@ -286,6 +289,26 @@ test('a snapshot whose rootfs does not boot the agent is refused and deleted: it
     fake.account.sandboxes.map(sandbox => sandbox.state),
     ['deleted', 'deleted'],
   );
+});
+
+test('two Prepares of the same key started together build it once, and the identity keeps the id of the image that made the snapshot', async t => {
+  // A wait this long is never the account's: the second Prepare must see the snapshot the first one takes, whatever the interleaving.
+  const { fake, prepare, calls, sandboxes } = await installation(t, { buildTimeoutSeconds: 100_000 });
+  const [first, second] = await Promise.all([prepare(works.first), prepare(works.second)]);
+  const seen = JSON.stringify({ first, second, snapshots: fake.account.snapshots.map(item => [item.name, item.status]) });
+  assert.ok(first.status === 'success' && first.base, seen);
+  assert.ok(second.status === 'success' && second.base, seen);
+  assert.equal(first.base.base, second.base.base);
+  assert.equal(calls('takeSnapshot').length, 1, 'the key is built once, whatever the race of the claim');
+  assert.equal(
+    sandboxes().filter(request => request.snapshotId === undefined).length,
+    1,
+    'one build Sandbox: the Prepare that loses the claim waits for the snapshot',
+  );
+  // A later Work of the key reads the id of the image the build produced, whichever Prepare verified the key first.
+  const later = await prepare(works.third);
+  assert.ok(later.status === 'success' && later.base, JSON.stringify(later));
+  assert.equal(later.base.imageDigest, imageId);
 });
 
 test('a Work whose key another Prepare on this host is building waits for that build instead of building the key again', async t => {
