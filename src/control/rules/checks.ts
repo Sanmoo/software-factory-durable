@@ -104,7 +104,7 @@ export type ChecksObservation =
       final: { baseTip: Known<string>; classic: Known<Classic>; rules: Known<Rule[]> };
       limitations: string[];
     };
-/** The Work's linked own PR (ticket 14), the heads the Factory linked, and the local gates the Builder declared as GitHub required checks. */
+/** The Work's linked own PR, the heads the Factory linked, and the GitHub required checks the declared gates name. */
 export type ChecksExpectation = {
   own: { pullRequestId: number; nodeId: string; number: number; headRef: string; base: string; authorId: number };
   repositoryId: number;
@@ -119,7 +119,7 @@ const limitations = [
   'Separate GitHub reads between observedAt and completedAt: not an atomic snapshot of GitHub, its rules and CI; the explanation is valid only as observed.',
   'Results are correlated to the current head commit; results attached to the test merge commit are not read (merge queue is not supported).',
   'A commit status cannot be attributed to a GitHub App: a required check bound to an integration that also has a homonymous status is indeterminate.',
-  'A satisfied GitHub requirement (including skipped/neutral) never proves that a local gate ran; local gates are ticket 13 evidence.',
+  'A satisfied GitHub requirement (including skipped/neutral) never proves that a declared gate ran: the local gates are the Builder declaration, and the Factory never verifies them.',
   'This explanation is neither readiness (ticket 16) nor a repair decision (ticket 22).',
 ];
 /** Rule types that only govern creating, deleting, renaming or force-pushing a ref: a PR merge into the existing base is unaffected. */

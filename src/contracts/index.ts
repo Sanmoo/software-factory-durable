@@ -295,7 +295,7 @@ export type ProposalHandoff = {
   preserved?: { commit: string; ancestor: boolean };
 };
 /**
- * Ticket 13 (spec §6.3/§6.4): a concrete PRIOR authorization referenced by a treatment or a gate waiver: an answered Factory Question
+ * A concrete PRIOR authorization referenced by a treatment of a finding: an answered Factory Question
  * (correlated by Control to this Work) or a preserved request source (`/artifacts/spec/vN/...`, presence checked, never interpreted).
  */
 export type ConcreteAuthorization = { kind: 'question'; questionId: string } | { kind: 'preserved-source'; reference: string };
@@ -310,29 +310,26 @@ export type FindingTreatment = {
   authorization: ConcreteAuthorization | null;
 };
 /**
- * One documented gate as evidenced by the Builder HOST from its own protected Bash result (exit code + protected output reference), never
- * from output or status declared by the model. `declared` is what the Builder said; `outcome` is what the Host could establish:
- * `passed`/`failed` from the real exit code, `unknown` when the result was lost (effects/capture unknown), `unverified` when no matching
- * protected result exists, `not-run`/`waived` as declared. `current`: the declared cwd is the Host's real Bash cwd, both content snapshots
- * exist, the command itself changed nothing (before === after) and the captured proposal still has exactly that content (after === capture);
- * never decided by tool names/start order. `requiredCheck` names a GitHub required check the gate corresponds to: a waiver never satisfies it.
+ * One gate as the BUILDER DECLARES IT with its handoff: what it ran and the result it declares (`passed`/`failed`), or that it did not run
+ * and why (`not-run`). The Factory trusts the declaration and never verifies that the command ran (nothing observed is bound to it): the
+ * project's own quality gate (its CI and the PR checks) and the human review of the PR own quality. `requiredCheck` names a GitHub required
+ * check the gate corresponds to, still observed by the GitHub readiness.
  */
-export type GateEvidence = {
+export type DeclaredGate = {
   id: string;
   source: string;
   command: string;
   cwd: string;
   requiredCheck: string | null;
-  declared: 'run' | 'not-run' | 'waived';
-  outcome: 'passed' | 'failed' | 'unknown' | 'unverified' | 'not-run' | 'waived';
-  code: string | null;
-  exitCode: number | null;
-  output: { workId: string; id: string } | null;
-  sequence: number | null;
-  current: boolean;
+  outcome: 'passed' | 'failed' | 'not-run';
   reason: string | null;
-  authorization: ConcreteAuthorization | null;
 };
+/**
+ * What the Factory's records keep of one declared gate: its id, the result the Builder declared and the reason it gave for a failure or a
+ * gate not run. The result stays the recorded string, so a verification written by an earlier version is read as it stands; the publication
+ * request, the Work view and the dashboard carry this shape, so they agree by type.
+ */
+export type DeclaredGateResult = { id: string; outcome: string; reason: string | null };
 /** Why a Builder activation was interrupted, when its worker Host knows it (the end code stays the same). Bounded data for the recovery
  * prompt, never an instruction: the command is secret-filtered and cut at `effectDescriptionLimit`, and the call in flight carries only
  * its logical name and elapsed time. The kind says which path ended the session: the owner's signal, the invocation deadline, a model request
@@ -351,8 +348,8 @@ export type InterruptionCause = (
  * resolved and the human files it changed. Its word, told in the Incorporation report; never evidence of the content.
  */
 export type IncorporationSummary = { strategy: 'rebase' | 'merge'; conflictsResolved: string[]; humanFilesChanged: string[] };
-/** Treatments and gate evidence attached by the Builder host to one capture (handoff or closing), and a reconciliation's summary. */
-export type HandoffDeclarations = { treatments: FindingTreatment[]; gates: GateEvidence[]; incorporation?: IncorporationSummary };
+/** The Builder's declarations attached to one capture (handoff or closing), and a reconciliation's summary. */
+export type HandoffDeclarations = { treatments: FindingTreatment[]; gates: DeclaredGate[]; incorporation?: IncorporationSummary };
 /** Host-side identity of a handed-off proposal (hashes of every indexed path plus Git metadata), computed with confined reads. */
 /**
  * v2 ticket 07 (V2-06): what the fixed preservation program saw IN the guest: HEAD, the tracked changes, the untracked files that are not

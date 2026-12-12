@@ -9,7 +9,7 @@ import {
   planReviews,
   verifyExecution,
 } from '../../src/control/rules/review.js';
-import type { GateEvidence, HandoffDeclarations } from '../../src/contracts/index.js';
+import type { HandoffDeclarations } from '../../src/contracts/index.js';
 import type { ExecutionView, ReviewRoundView } from '../../src/control/types.js';
 import { exempt, gate, identity, opinion, questions, reviewer, round, sources, summary, verify, type RoundInput } from './review-rounds-fixture.js';
 
@@ -94,7 +94,7 @@ test("a new round continues the same role's previous session when known; the Bui
   assert.doesNotMatch(prompt, /Do not call handoff again/);
 });
 
-test('a fixed finding reviewed again, a non-adopted one justified, gates passed on the final content and an identical commit verify', () => {
+test('a fixed finding reviewed again, a non-adopted one justified, the declared gates recorded and an identical commit verify', () => {
   const rounds = [
     round(1, { findings: { spec: ['S1'], standards: ['H1'] } }),
     round(2, {
@@ -128,7 +128,7 @@ test('a fixed finding reviewed again, a non-adopted one justified, gates passed 
       [1, 'spec', 'S1', 'fixed'],
     ],
   );
-  assert.deepEqual(result.gates, [{ id: 'docs', outcome: 'passed', current: true, boundToFinalContent: true, requiredCheck: null }]);
+  assert.deepEqual(result.gates, [{ id: 'docs', outcome: 'passed', reason: null, requiredCheck: null }]);
 });
 
 test('untreated findings, a fix never reviewed and uncorrelated authorizations are recorded in the items; only an unknown finding is a reason', () => {
@@ -292,48 +292,33 @@ test('a fix declared and reviewed by the SAME capture is reviewed after the decl
   assert.deepEqual([result.status, result.treatments[0]!.divergences], ['verified', []], 'the first declaration fixes when the treatment happened');
 });
 
-test('failed, lost, unverified, stale, not run and unauthorized gates are distinct and never success; a waiver never satisfies a required check', () => {
-  const waived = (id: string, extra: Partial<GateEvidence>) => gate(id, 'waived', { reason: 'operator decided', ...extra });
+test('a gate the Builder declares failed or not run is recorded with its reason and never blocks the verification', () => {
   const result = verify([
     round(1, {
       declarations: {
         gates: [
-          gate('lint', 'failed', { exitCode: 2 }),
-          gate('e2e', 'unknown', { code: 'BASH_EFFECTS_OR_CAPTURE_UNKNOWN' }),
-          gate('types', 'unverified', { code: 'GATE_RESULT_NOT_FOUND' }),
-          gate('test', 'passed', { current: false, code: 'GATE_NOT_CURRENT' }),
-          gate('docs', 'not-run', { reason: 'no documented command' }),
-          waived('perf', {}),
-          waived('ci', { requiredCheck: 'ci/build', authorization: { kind: 'question', questionId: '22222222-2222-4333-8444-555555555555' } }),
-          waived('bench', { authorization: { kind: 'question', questionId: '22222222-2222-4333-8444-555555555555' } }),
+          gate('lint', 'failed', { reason: 'two lint errors I did not fix' }),
+          gate('e2e', 'not-run', { reason: 'the scenario needs a browser the sandbox does not have' }),
+          gate('test', 'passed'),
+          gate('ci', 'not-run', { requiredCheck: 'ci/build', reason: 'the job runs on GitHub only' }),
         ],
       },
     }),
     exempt(2, 'unchanged', 1, { closing: true }),
   ]);
-  assert.deepEqual(result.reasons, [
-    'GATE_FAILED:lint',
-    'GATE_RESULT_UNKNOWN:e2e',
-    'GATE_RESULT_UNVERIFIED:types',
-    'GATE_NOT_CURRENT:test',
-    'GATE_NOT_RUN:docs',
-    'WAIVER_NOT_AUTHORIZED:perf',
-    'WAIVER_CANNOT_BYPASS_REQUIRED_CHECK:ci',
+  assert.deepEqual([result.status, result.reasons], ['verified', []], 'a declared failure or a gate not run never makes the Execution unverified');
+  assert.deepEqual(result.gates, [
+    { id: 'lint', outcome: 'failed', reason: 'two lint errors I did not fix', requiredCheck: null },
+    { id: 'e2e', outcome: 'not-run', reason: 'the scenario needs a browser the sandbox does not have', requiredCheck: null },
+    { id: 'test', outcome: 'passed', reason: null, requiredCheck: null },
+    { id: 'ci', outcome: 'not-run', reason: 'the job runs on GitHub only', requiredCheck: 'ci/build' },
   ]);
-  assert.deepEqual(result.requiredChecks, ['ci/build'], 'the GitHub required check stays required');
-  assert.equal(
-    result.gates.find(item => item.id === 'bench')!.outcome,
-    'waived',
-    'an authorized waiver of a local gate is distinct from success but acceptable',
-  );
+  assert.deepEqual(result.requiredChecks, ['ci/build'], 'the GitHub required check stays observed by the GitHub readiness');
 });
 
-test('content changed after the reviewed round, gates bound to other content, a missing closing capture or a failed reviewer never verify; no declared gate is no reason', () => {
+test('content changed after the reviewed round, a missing closing capture or a failed reviewer never verify; no declared gate is no reason', () => {
   const gates = { gates: [gate('docs', 'passed')] };
-  assert.deepEqual(verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', content: '8', closing: true })]).reasons, [
-    'REVIEW_NOT_CURRENT',
-    'GATES_NOT_BOUND_TO_FINAL_CONTENT',
-  ]);
+  assert.deepEqual(verify([round(1, { declarations: gates }), round(2, { kind: 'exemption', content: '8', closing: true })]).reasons, ['REVIEW_NOT_CURRENT']);
   assert.deepEqual(verify([round(1, { declarations: gates })]).reasons, ['CONTENT_AFTER_LAST_CAPTURE_UNKNOWN']);
   assert.deepEqual(verify([round(1, { declarations: gates, closing: true })]).reasons, [], 'a closing capture reviewed by its own round');
   const failed = round(1, { declarations: gates, closing: true, conclusion: 'incomplete' });

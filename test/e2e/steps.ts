@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
 import { promptBudgetBytes, type QuestionView, type RefusedTicketView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
+import { failedGateReason } from '../control/publication-doubles.js';
 import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
@@ -142,7 +143,6 @@ const stopReasons = {
   'o orçamento de correções': 'its correction budget is exhausted',
   'o orçamento de custo': 'its cost budget is exhausted',
   'o tempo limite': 'its Execution reached its time limit',
-  'a proposta que não pode ser publicada': 'nothing was published: the result of its Execution is not verified',
 } as const;
 type StopReason = keyof typeof stopReasons;
 /** The reasons of a Repair as the scenarios name them. */
@@ -952,7 +952,7 @@ Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWor
   return ticketGetsQuestion(asked.get(this)!)(this);
 });
 Then(
-  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o orçamento de custo|o tempo limite|a proposta que não pode ser publicada)$/,
+  /^o Ticket recebe um comentário com a Pergunta da fábrica sobre (o orçamento de correções|o orçamento de custo|o tempo limite)$/,
   function (this: FactoryWorld, reason: StopReason) {
     return ticketGetsFactoryQuestion(reason)(this);
   },
@@ -1238,12 +1238,20 @@ When('o Builder não adota o achado, com a justificativa {string}', function (th
 When('o Builder encerra o turno sem tratar o achado', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderEndsWithoutTreating(this.until.bind(this));
 });
-When('o Builder entrega uma proposta com uma validação que falhou', async function (this: FactoryWorld) {
+When('o Builder entrega uma proposta declarando uma Validação que falhou', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderProposes(this.until.bind(this), { validation: 'failed' });
 });
-Then('o Ticket continua sem PR', async function (this: FactoryWorld) {
-  await this.fullCycle();
-  assert.deepEqual((await this.github()).pulls, [], 'o GitHub tem um PR');
+When('o Builder publica a proposta num PR rascunho, com os Gates declarados', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { gates: true });
+});
+Then('o PR traz a Validação {string} declarada como falha, com o motivo', async function (this: FactoryWorld, id: string) {
+  const body = (await this.pullRequest()).body ?? '';
+  const at = body.indexOf('## Gates declarados');
+  assert.ok(at >= 0, `o PR não traz a seção dos Gates declarados: ${body}`);
+  const section = body.slice(at);
+  assert.ok(section.includes(id), `o PR não traz a seção com a Validação ${id}: ${body}`);
+  assert.match(section, /falhou|failed/, `o PR não diz que a Validação falhou: ${body}`);
+  assert.ok(section.includes(failedGateReason), `o PR não traz o motivo que o Builder deu: ${body}`);
 });
 
 /**

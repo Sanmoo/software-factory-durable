@@ -22,16 +22,7 @@ import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import { builderBash } from './bash.js';
-import {
-  builderHandoff,
-  dueRound,
-  probeContent,
-  readGateSource,
-  reviewRound,
-  suspendable,
-  type BuilderDirective,
-  type HandoffEvent,
-} from './builder-handoff.js';
+import { builderHandoff, dueRound, reviewRound, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
 import {
   claudeCodeCredentialVariables,
   claudeCodeEnvironment,
@@ -42,7 +33,6 @@ import {
 } from './claude-code.js';
 import { builderMcp, mcpCallsOf, type BuilderMcp } from './builder-mcp.js';
 import { builderEdit } from './edit.js';
-import { createToolLedger } from './gates.js';
 import { invocationBudget, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
 import {
@@ -354,35 +344,24 @@ function builderTools(
   const swap = () => (yielded ||= options.bootSwap?.aborted === true && gate?.suspended() !== true);
   const { context, handoff } = invocation;
   const { sandbox } = options;
-  // The Host's record of the Builder's own calls and Bash results: the only source of gate evidence.
-  const ledger = handoff?.rounds ? createToolLedger() : undefined;
   let asked: AskedQuestion | undefined;
   const definitions: Record<string, () => ToolDefinition> = {
     write: () => builderWrite(context, sandbox, critical),
-    bash: () =>
-      builderBash(
-        context,
-        sandbox,
-        critical,
-        invocation.copyOutput === true,
-        ledger && ((callId, observation) => ledger.bash(callId, observation)),
-        ledger && (() => probeContent(context, sandbox, handoff!.baseCommit, signal)),
-        invocation.pushPolicy,
-      ),
+    bash: () => builderBash(context, sandbox, critical, invocation.copyOutput === true, invocation.pushPolicy),
     read: () => reviewerRead(context, sandbox, critical, invocation.imageSourceMaxBytes),
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
     ...(invocation.ticket && { read_ticket: () => readTicketTool(options.records, invocation.ticket!) }),
     ...(options.questions && { ask_user: () => recordedAskUser(context, options.records, options.questions!, question => (asked = question), critical) }),
   };
-  const gate = handoff && builderHandoff(handoff.rounds, ledger, handoff.rounds && (path => readGateSource(context, sandbox, path, signal)));
+  const gate = handoff && builderHandoff(handoff.rounds);
   // The binary runs a batch's calls in order and every call after an accepted handoff is refused, so the capture sees exactly the effects
   // before it: here the handoff need not be alone in its batch.
   gate?.batch(1);
   const names = builderToolNames({ ...invocation, handoff: false, ticket: invocation.ticket !== undefined }).filter(name => name in definitions);
   // The tools of the active MCP Profiles follow the same rules as the Builder's own: refused after a Question, at a boot swap and while
-  // suspended for review, and entered in the Host ledger.
-  const tools = [...names.map(name => definitions[name]!()), ...mcp].map(tool => afterQuestion(tool, () => asked, ledger, swap));
-  return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, ledger, asked: () => asked, swap, yielded: () => yielded };
+  // suspended for review.
+  const tools = [...names.map(name => definitions[name]!()), ...mcp].map(tool => afterQuestion(tool, () => asked, swap));
+  return { tools: gate ? [...tools.map(tool => suspendable(tool, gate)), gate.tool] : tools, gate, asked: () => asked, swap, yielded: () => yielded };
 }
 
 /**
@@ -396,7 +375,6 @@ function reviewerSessionTools(options: Options, invocation: Invocation, observer
   return {
     tools: [observedRead(read!, observer), ...bash, ...ticketTools(options.records, invocation.ticket)],
     gate: undefined,
-    ledger: undefined,
     asked: () => undefined,
     swap: () => false,
     yielded: () => false,
@@ -418,13 +396,8 @@ function lastAssistantText() {
   };
 }
 
-/** Refuses a call once a Question is asked, or once a boot swap is due, and enters every other tool call in the Host ledger. */
-function afterQuestion(
-  tool: ToolDefinition,
-  asked: () => AskedQuestion | undefined,
-  ledger: ReturnType<typeof createToolLedger> | undefined,
-  swap: () => boolean,
-): ToolDefinition {
+/** Refuses a call once a Question is asked, or once a boot swap is due. */
+function afterQuestion(tool: ToolDefinition, asked: () => AskedQuestion | undefined, swap: () => boolean): ToolDefinition {
   if (tool.name === 'ask_user') return tool;
   return {
     ...tool,
@@ -432,7 +405,6 @@ function afterQuestion(
       if (asked()) throw new Error('ACTIVATION_ENDED_AFTER_QUESTION');
       // A result, not an error: only after a call that did not fail does the binary let a hook end the turn.
       if (swap()) return { content: [{ type: 'text', text: bootSwapRefusal }], details: undefined };
-      ledger?.begin(tool.name, args[0]);
       return tool.execute(...args);
     },
   };
@@ -653,7 +625,6 @@ async function builderTurns(
   for (let due = dueAfter(result); gate && due; due = dueAfter(result)) {
     const directive = await reviewRound({
       gate,
-      ledger: builder.ledger,
       closing: due.closing,
       context: invocation.context,
       sandbox: options.sandbox,

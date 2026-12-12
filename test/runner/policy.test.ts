@@ -168,7 +168,7 @@ test('the canonical change sentinel judges the three code changes against 180 s 
     sentinel.canonicalChanges!.map(change => [change.files[0], change.limitSeconds, change.judged]),
     [
       ['src/control/rules/admission.ts', 180, true],
-      ['src/workers/gates.ts', 180, true],
+      ['src/workers/declarations.ts', 180, true],
       ['src/entrypoints/cli.ts', 180, true],
       ['docs/guides/testing-strategy.md', 180, false],
       ['GLOSSARY.md', 180, false],

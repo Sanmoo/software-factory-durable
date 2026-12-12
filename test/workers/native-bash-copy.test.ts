@@ -4,8 +4,6 @@ import { test } from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { builderBash, hostlessText, reviewerBash } from '../../src/workers/bash.js';
-import { probeContent } from '../../src/workers/builder-handoff.js';
-import type { BashObservation } from '../../src/workers/gates.js';
 import { createBashTool } from '#factory-pi';
 import { createSandbox, type ToolProjection, type ReadResult } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
@@ -414,11 +412,9 @@ test('actual native trailing footer bridge never replaces lookalike stdout conta
   assert.ok(text.endsWith(`Full output: ${path}]`));
 });
 
-// Ticket 60 (pilot 2, #126): with review rounds active the Host's content probe is a Bash command through the SAME binding; the copy of a
-// truncated agent command must still be published (the probe never invalidates the agent's capture), and the session continues.
-test('truncated output with an active content snapshot publishes the copy and the session continues', async t => {
+// The copy of a truncated agent command is published, and the session continues.
+test('truncated output publishes the copy and the session continues', async t => {
   await privateTemporary(t);
-  const sha = 'c'.repeat(64);
   const seen: string[] = [];
   let copies = 0;
   const f = await nativeOwner(
@@ -443,11 +439,8 @@ test('truncated output with an active content snapshot publishes the copy and th
           };
         }
         const command = argv.at(-1)!;
-        const probe = command.startsWith('exec /usr/bin/python3 -I -S - /workspace/checkout');
-        seen.push(probe ? 'probe' : command);
-        const data = Buffer.from(
-          probe ? JSON.stringify({ clean: true, headMatches: true, sha256: sha }) : command === 'big' ? 'line\n'.repeat(15000) : 'small\n',
-        );
+        seen.push(command);
+        const data = Buffer.from(command === 'big' ? 'line\n'.repeat(15000) : 'small\n');
         return {
           async *output() {
             yield { stream: 'stdout' as const, data };
@@ -464,14 +457,12 @@ test('truncated output with an active content snapshot publishes the copy and th
   const projection: ToolProjection = {
     async executeTool(...args) {
       const result = await sandbox.executeTool(...args);
-      if (args[1].name === 'bash' && !('operation' in args[1]) && result.status === 'success' && !args[1].callId.startsWith('probe-'))
-        references.push(result.reference);
+      if (args[1].name === 'bash' && !('operation' in args[1]) && result.status === 'success') references.push(result.reference);
       return result;
     },
   };
   const lifetime = new AbortController();
   let critical = 0;
-  const observations: BashObservation[] = [];
   const tool = builderBash(
     context,
     projection,
@@ -480,10 +471,6 @@ test('truncated output with an active content snapshot publishes the copy and th
       lifetime.abort();
     },
     true,
-    (_id, observation) => {
-      observations.push(observation);
-    },
-    () => probeContent(context, projection, 'a'.repeat(40), lifetime.signal),
   );
   const result = await tool.execute('model-id', { command: 'big' }, lifetime.signal, undefined, {} as never);
   assert.equal(critical, 0);
@@ -495,10 +482,6 @@ test('truncated output with an active content snapshot publishes the copy and th
     .map(c => c.text)
     .join('');
   assert.ok(text.endsWith(`Full output: ${details.fullOutputPath}]`));
-  assert.deepEqual(
-    observations.map(o => [o.command, o.code, o.contentBeforeSha, o.contentAfterSha]),
-    [['big', null, sha, sha]],
-  );
   // A capture is copied at most once: a repeated copy of the same reference stays denied.
   assert.deepEqual(await sandbox.executeTool(context, { name: 'bash', operation: 'copy-output', reference: references[0]!, callId: randomUUID() }), {
     status: 'failure',
@@ -514,13 +497,12 @@ test('truncated output with an active content snapshot publishes the copy and th
     status: 'failure',
     code: 'BASH_COPY_DENIED',
   });
-  assert.deepEqual(seen, ['probe', 'big', 'copy', 'probe', 'probe', 'small', 'probe', 'other']);
+  assert.deepEqual(seen, ['big', 'copy', 'small', 'other'], 'no content probe runs around the command');
 });
 
 test('a genuinely denied copy surfaces its own recorded code, never "Command aborted", even though critical() aborts the session', async t => {
   await privateTemporary(t);
   const lifetime = new AbortController();
-  const observations: BashObservation[] = [];
   const sandbox: ToolProjection = {
     async executeTool(_context, call, onData) {
       if ('operation' in call) return { status: 'failure', code: 'BASH_COPY_DENIED' };
@@ -544,16 +526,9 @@ test('a genuinely denied copy surfaces its own recorded code, never "Command abo
       lifetime.abort();
     },
     true,
-    (_id, observation) => {
-      observations.push(observation);
-    },
   );
   await assert.rejects(tool.execute('id', { command: 'big' }, lifetime.signal, undefined, {} as never), /^Error: BASH_COPY_DENIED$/);
   assert.equal(lifetime.signal.aborted, true);
-  assert.deepEqual(
-    observations.map(o => [o.exitCode, o.code]),
-    [[0, 'BASH_COPY_DENIED']],
-  );
 });
 
 for (const role of ['builder', 'standards'] as const)
