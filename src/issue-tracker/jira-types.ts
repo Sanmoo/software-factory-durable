@@ -1,4 +1,5 @@
 // Jira Cloud contract types of the issue tracker (spec §1-§5), re-exported by the module's index. Types only: the adapter is jira.ts.
+import type { DependencySummary } from '../contracts/index.js';
 
 /** Origin of Jira Tickets: one project of one configured Jira Cloud site, filtered by its entry label (identities by ID only). */
 /**
@@ -55,6 +56,8 @@ export type JiraCandidateObservation =
       label: string;
       completeness: 'complete';
       candidates: JiraTicketRef[];
+      /** What the search says of each candidate's links, by `issueId`, so that a published Work is read again only on a change. */
+      dependencySummaries: Record<string, DependencySummary>;
       limitations: string[];
     }
   | JiraUnavailable;

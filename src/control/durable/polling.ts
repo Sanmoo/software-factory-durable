@@ -95,6 +95,8 @@ export const systemClock: PollingClock = {
 type Unavailable = { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 type RepositoryState = { scope: ConfiguredRepository; dueAt: number; failures: number; view: RepositoryPollView };
 type JiraSource = Extract<TicketSource, { tracker: 'jira' }>;
+/** An open Work with its own pull request published, with the listing summary its last Dependency evaluation saw. */
+type PublishedWork = { work_id: string; ticket: TicketRef; dependencies?: { latest: { summary?: DependencySummary } | null } };
 type SourceState = { source: JiraSource; dueAt: number; failures: number; view: JiraSourcePollView };
 
 /**
@@ -147,11 +149,13 @@ export function createPoller(deps: {
   admit(evidence: AdmissionEvidence): Promise<AdmissionResult>;
   pending(repositoryId: number): Promise<PendingWork[]>;
   /** Open Works of the repository with their own pull request published and no pending queue work, with their last evaluation. */
-  published?(repositoryId: number): Promise<{ work_id: string; ticket: TicketRef; dependencies?: { latest: { summary?: DependencySummary } | null } }[]>;
+  published?(repositoryId: number): Promise<PublishedWork[]>;
   /** Whether the repository has an open Work (read only when the GitHub rate limit is in its reserve). */
   openWorks?(repository: string): Promise<boolean>;
   /** Jira ticket 04: open pending Works admitted from one Jira source; and the presentation update of a Work whose Card key changed. */
   pendingJira?(source: { siteId: string; projectId: string }): Promise<(PendingWork & { repository: { repository: string } })[]>;
+  /** Open Works admitted from one Jira source with their own pull request published and no pending queue work, with their last evaluation. */
+  publishedJira?(source: { siteId: string; projectId: string }): Promise<PublishedWork[]>;
   presentation?(work_id: string, fresh: JiraTicketRef): Promise<unknown>;
   /** Jira ticket 05: once per Jira source round, after its admissions: the round's evaluated Cards (notices on the Card, reconciliation). */
   noticeImpediments?(source: JiraSource, candidates: JiraCandidateEvaluation[]): Promise<unknown>;
@@ -438,7 +442,9 @@ export function createPoller(deps: {
       failed ||= evaluated.failed;
     }
     if (waitSeconds !== undefined) return { waitSeconds, failed };
-    const reread = await attributed(deps.access.github, 'dependency-rereads', () => rereadPublished(listing, attemptId));
+    const reread = await attributed(deps.access.github, 'dependency-rereads', async () =>
+      rereadPublished((await deps.published?.(listing.repositoryId)) ?? [], 'github', listing.dependencySummaries, attemptId),
+    );
     return { ...(reread.waitSeconds !== undefined ? { waitSeconds: reread.waitSeconds } : {}), failed: failed || reread.failed };
   }
 
@@ -448,14 +454,16 @@ export function createPoller(deps: {
    * A Work whose Ticket the listing did not show is left as it is.
    */
   async function rereadPublished(
-    listing: { repositoryId: number; dependencySummaries: Record<number, DependencySummary> },
+    published: PublishedWork[],
+    tracker: TicketRef['tracker'],
+    summaries: Record<number | string, DependencySummary>,
     attemptId: string,
   ): Promise<{ waitSeconds?: number; failed: boolean }> {
     let waitSeconds: number | undefined;
     let failed = false;
-    for (const work of (await deps.published?.(listing.repositoryId)) ?? []) {
+    for (const work of published) {
       if (waitSeconds !== undefined) break;
-      const listed = rereadDue(work, listing.dependencySummaries);
+      const listed = rereadDue(work, tracker, summaries);
       if (!listed) continue;
       const evaluated = await evaluateAndRecord(work, attemptId, listed);
       waitSeconds = widerWait(waitSeconds, evaluated.waitSeconds);
@@ -465,11 +473,9 @@ export function createPoller(deps: {
   }
 
   /** The listing's summary of a published Work's Ticket when its Dependencies must be read again. */
-  function rereadDue(
-    work: { ticket: TicketRef; dependencies?: { latest: { summary?: DependencySummary } | null } },
-    summaries: Record<number, DependencySummary>,
-  ): DependencySummary | undefined {
-    const listed = work.ticket.tracker === 'github' ? summaries[work.ticket.issueId] : undefined;
+  function rereadDue(work: PublishedWork, tracker: TicketRef['tracker'], summaries: Record<number | string, DependencySummary>): DependencySummary | undefined {
+    // A listing summarizes only its own tracker's Tickets (a Jira issue id and a GitHub one may be the same number).
+    const listed = work.ticket.tracker === tracker ? summaries[work.ticket.issueId] : undefined;
     return listed && dependenciesMayHaveChanged(listed, work.dependencies?.latest?.summary) ? listed : undefined;
   }
 
@@ -489,9 +495,10 @@ export function createPoller(deps: {
     await deps.record(work.work_id, summary ? { ...evaluation, summary } : evaluation);
     let waitSeconds: number | undefined;
     let failed = false;
+    const transientCodes = work.ticket.tracker === 'jira' ? jiraTransient : transient;
     for (const problem of observation.problems) {
       waitSeconds = widerWait(waitSeconds, problem.waitSeconds);
-      if (problem.observedCode && transient.has(problem.observedCode)) failed = true;
+      if (problem.observedCode && transientCodes.has(problem.observedCode)) failed = true;
     }
     return { waitSeconds, failed };
   }
@@ -781,7 +788,15 @@ export function createPoller(deps: {
     }
     const discovered = source.discover
       ? await jiraDiscovery(source, tracker, attemptId)
-      : { kind: 'observed' as const, observedAt: null, candidates: null, evaluatedCards: [], waitSeconds: undefined, failed: false };
+      : {
+          kind: 'observed' as const,
+          observedAt: null,
+          candidates: null,
+          dependencySummaries: {},
+          evaluatedCards: [],
+          waitSeconds: undefined,
+          failed: false,
+        };
     if (discovered.kind !== 'observed') {
       const { listing } = discovered;
       unavailable(
@@ -796,7 +811,7 @@ export function createPoller(deps: {
     }
     // Ticket 05: impediment notices of this round's evaluated Cards, after the admissions (one pass at a time, never overlapping).
     await notices(source, discovered.evaluatedCards);
-    const pending = await jiraPending(source, attemptId, discovered.waitSeconds);
+    const pending = await jiraPending(source, attemptId, discovered.waitSeconds, discovered.dependencySummaries);
     settleJiraRound(entry_, base, {
       ...pending,
       failed: discovered.failed || pending.failed,
@@ -832,14 +847,26 @@ export function createPoller(deps: {
       failed ||= Boolean(outcome.failed);
       candidates.push(outcome.view);
     }
-    return { kind: 'observed' as const, observedAt: listing.observedAt, candidates, evaluatedCards, waitSeconds, failed };
+    return {
+      kind: 'observed' as const,
+      observedAt: listing.observedAt,
+      candidates,
+      dependencySummaries: listing.dependencySummaries,
+      evaluatedCards,
+      waitSeconds,
+      failed,
+    };
   }
 
-  /** Pending Works of a Jira source: a FRESH Dependency evaluation of this round (tracking continues while paused or with discovery off). */
+  /**
+   * Pending Works of a Jira source: a FRESH Dependency evaluation of this round (tracking continues while paused or with discovery off); then
+   * its published Works whose Card's links in the listing changed (none without a listing).
+   */
   async function jiraPending(
     source: JiraSource,
     attemptId: string,
     waitSeconds: number | undefined,
+    summaries: Record<string, DependencySummary>,
   ): Promise<{ waitSeconds: number | undefined; failed: boolean }> {
     let failed = false;
     for (const work of (await deps.pendingJira?.(source)) ?? []) {
@@ -858,11 +885,14 @@ export function createPoller(deps: {
       );
       // The Card re-read by ID names it as Jira does now.
       if (observation.root) await deps.presentation?.(work.work_id, { ...work.ticket, key: observation.root.label, url: observation.root.url });
-      await deps.record(work.work_id, evaluation);
+      const summary = summaries[work.ticket.issueId];
+      await deps.record(work.work_id, summary ? { ...evaluation, summary } : evaluation);
       waitSeconds = widerWait(waitSeconds, waitOf(observation.problems));
       if (jiraTransientIn(observation.problems)) failed = true;
     }
-    return { waitSeconds, failed };
+    if (waitSeconds !== undefined) return { waitSeconds, failed };
+    const reread = await rereadPublished((await deps.publishedJira?.(source)) ?? [], 'jira', summaries, attemptId);
+    return { waitSeconds: reread.waitSeconds, failed: failed || reread.failed };
   }
 
   /** The observed view of a completed Jira source round and its next due time (backoff on a failed round, a service-indicated wait). */
