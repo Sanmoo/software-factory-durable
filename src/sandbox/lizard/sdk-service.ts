@@ -169,6 +169,13 @@ export const createLizardSdkService: LizardServiceFactory = ({ apiKey, projectId
         const { hostname, url, accessToken } = await (await lizard.connect(sandboxId)).exposePort(port);
         return { hostname, url, port, token: accessToken } satisfies LizardExposedPort;
       }),
+    writeFile: (sandboxId, path, data) =>
+      call(async lizard => {
+        // A string would be re-encoded; the bytes of the build context go in exactly as given.
+        await (await lizard.connect(sandboxId)).fs.write(path, data);
+        return null;
+      }),
+    readFile: (sandboxId, path) => call(async lizard => ({ content: await (await lizard.connect(sandboxId)).fs.read(path) })),
     run: (sandboxId, argv) =>
       call(async lizard => {
         const { stdout, stderr, exitCode, truncated } = await (
