@@ -124,7 +124,7 @@ test('listCandidates searches by project and label over every JQL page and colla
   assert.deepEqual(calls[0], {
     method: 'POST',
     path: '/rest/api/3/search/jql',
-    body: { jql: 'project = 10010 AND labels = "factory-ready"', fields: ['project'], maxResults: 100 },
+    body: { jql: 'project = 10010 AND labels = "factory-ready"', fields: ['project', 'issuelinks'], maxResults: 100 },
   });
   assert.deepEqual(
     calls.map(call => (call.body as { nextPageToken?: string }).nextPageToken),
@@ -145,6 +145,51 @@ test('listCandidates searches by project and label over every JQL page and colla
     url: 'https://equipe.atlassian.net/browse/PAG-17',
   });
   assert.ok(observation.limitations.length > 0, 'visible coverage only, never global completeness');
+});
+
+test("listCandidates summarizes each Card's links from the same search, so a changed link is noticed at no extra request", async () => {
+  const relates = { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to' };
+  const listed = (id: string, issuelinks?: unknown) => ({ id, key: `PAG-${id.slice(-2)}`, fields: { project: { id: '10010' }, issuelinks } });
+  const { transport } = recording(() =>
+    ok({
+      issues: [
+        listed('81017', [
+          { id: '812', type: blocksType, inwardIssue: { id: '70203', key: 'PAG-50' } },
+          { id: '811', type: blocksType, inwardIssue: { id: '70202', key: 'OPS-9' } },
+          { id: '813', type: relates, outwardIssue: { id: '70204', key: 'PAG-51' } },
+        ]),
+        listed('81018', []),
+        listed('81019'),
+        listed('81020', [{ id: '814', type: blocksType }]),
+      ],
+      isLast: true,
+    }),
+  );
+  const observation = await createJiraTracker({ scopes: [scope], transport: () => transport }).listCandidates(scope);
+  assert.equal(observation.kind, 'observed');
+  if (observation.kind !== 'observed') return;
+  const reordered = await createJiraTracker({
+    scopes: [scope],
+    transport: () =>
+      recording(() =>
+        ok({
+          issues: [
+            listed('81017', [
+              { id: '813', type: relates, outwardIssue: { id: '70204', key: 'PAG-51' } },
+              { id: '811', type: blocksType, inwardIssue: { id: '70202', key: 'OPS-9' } },
+              { id: '812', type: blocksType, inwardIssue: { id: '70203', key: 'PAG-50' } },
+            ]),
+          ],
+          isLast: true,
+        }),
+      ).transport,
+  }).listCandidates(scope);
+  const summary = observation.dependencySummaries['81017'];
+  assert.equal(summary?.kind, 'read');
+  assert.deepEqual(reordered.kind === 'observed' && reordered.dependencySummaries['81017'], summary, 'the order Jira returns links in changes nothing');
+  assert.deepEqual(observation.dependencySummaries['81018'], { kind: 'read', value: '' });
+  assert.deepEqual(observation.dependencySummaries['81019'], { kind: 'absent' });
+  assert.deepEqual(observation.dependencySummaries['81020'], { kind: 'unreadable' });
 });
 
 test('a missing, failed, looping or malformed JQL page makes the listing unavailable, never a shorter list', async () => {

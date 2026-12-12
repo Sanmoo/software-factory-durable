@@ -8,6 +8,7 @@ import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../s
 import { openStore } from '../../src/control/durable/store.js';
 import { observedPull, seedReady } from './readiness-seed.js';
 import { executionDoubles } from './publication-doubles.js';
+import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { blockedBy, blocksType, card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 
@@ -61,7 +62,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, jira: JiraRe
     for (let round = 0; round < rounds && !predicate(await byKey()); round++) await cycle();
     assert.ok(predicate(await byKey()), label);
   }
-  return { doubles, start, stop, byKey, until, storagePath };
+  return { doubles, remote, start, stop, byKey, cycle, until, storagePath };
 }
 const latest = (work: WorkView) => {
   const evaluation = work.dependencies.latest!;
@@ -161,4 +162,57 @@ test('a Card with a pending or inconclusive Dependency is admitted pending, with
   await h.until(works => Boolean(works['PAG-1']?.execution), 'Done releases PAG-1 and it starts');
   assert.deepEqual(latest((await h.byKey())['PAG-1']!), ['satisfied', []]);
   assert.deepEqual(h.doubles.comments, {});
+});
+
+/** PAG-1 admitted without links and published with its own pull request #7, ready for human review; OPS-9 is another project's Card. */
+async function publishedCard(t: { after(fn: () => Promise<void>): void }) {
+  const pag = card('70001', 'PAG-1');
+  const ops9 = card('70202', 'OPS-9', { projectId: '10099', labels: [], statusCategory: 'indeterminate' });
+  const h = await harness(t, { cards: [pag, ops9] });
+  await h.start();
+  await h.until(works => works['PAG-1']?.dependencies.latest?.conclusion === 'satisfied', 'PAG-1 is admitted with no Dependency');
+  const id = (await h.byKey())['PAG-1']!.work_id;
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, id);
+  await opened.close();
+  await h.start();
+  await h.until(works => works['PAG-1']!.readiness?.flag.observed === 'ready', 'PAG-1 is ready for human review');
+  await h.cycle();
+  // Every Dependency read is recorded as a new evaluation; the Card's other re-reads by ID (authorization) are not Dependency reads.
+  const evaluation = async () => (await h.byKey())['PAG-1']!.dependencies.latest!.evaluationId;
+  return { h, pag, evaluation, searches: () => h.doubles.calls.filter(call => call.method === 'listCandidates').length };
+}
+
+test('a blocker linked to a Card whose Work has its pull request open holds it with DEPENDENCY_PENDING and in draft from the next cycle', async t => {
+  const { h, pag } = await publishedCard(t);
+  assert.deepEqual((await h.byKey())['PAG-1']!.impediments, []);
+  pag.links = [blockedBy('911', '70202', 'OPS-9')];
+  await h.cycle();
+  const work = (await h.byKey())['PAG-1']!;
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+  );
+  assert.deepEqual(latest(work), ['pending', ['EXTERNAL_BLOCKER_NOT_DONE']]);
+  assert.equal(work.readiness?.flag.observed, 'draft');
+  assert.equal((h.remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.draft, true, 'the pull request is in draft');
+});
+
+test("with the Card's links stable, no cycle reads its Dependencies again nor searches more than once", async t => {
+  const { h, pag, evaluation, searches } = await publishedCard(t);
+  const [read, searched] = [await evaluation(), searches()];
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.deepEqual([await evaluation(), searches()], [read, searched + 3], 'one search per cycle and no Dependency read');
+  pag.links = [blockedBy('911', '70202', 'OPS-9')];
+  await h.cycle();
+  assert.notEqual(await evaluation(), read, 'a changed link has the Dependencies read again');
+  for (let round = 0; round < 2; round++) await h.cycle();
+  const settled = await evaluation();
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.equal(await evaluation(), settled, 'held, with the new links stable');
+  assert.deepEqual(
+    (await h.byKey())['PAG-1']!.impediments.map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+  );
 });

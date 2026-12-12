@@ -13,6 +13,7 @@ import {
   type JiraTriageWrite,
   type JiraVisibleComment,
   type TriageWriteResult,
+  type DependencySummary,
 } from '../../src/issue-tracker/index.js';
 import type { JiraOriginTracker, TicketSource } from '../../src/control/types.js';
 import { isClaimComment } from '../../src/control/rules/jira-notices.js';
@@ -33,6 +34,8 @@ export type JiraCard = {
   labelEvents?: JiraLabelEvent[];
   /** The Card's component changes as its changelog reports them. */
   componentEvents?: JiraComponentEvent[];
+  /** What the listing says of the Card's links, instead of the one its `links` give (`null` links: absent). */
+  dependencySummary?: DependencySummary;
 };
 /**
  * How one writeTriage goes wrong. `unknown-applied`/`unknown-not-applied`: no answer, applied or not. `failed`: a
@@ -147,6 +150,19 @@ export const refOf = (item: Pick<JiraCard, 'issueId' | 'key'>): JiraTicketRef =>
 });
 export const blockedBy = (linkId: string, issueId: string, key: string): JiraLink => ({ linkId, type: blocksType, end: 'inward', issue: { issueId, key } });
 
+/** The listing's summary of a Card's links, as the adapter makes it (every link by type, end and neighbour, sorted). */
+const listedSummary = (item: JiraCard | undefined): DependencySummary =>
+  item?.dependencySummary ??
+  (item?.links
+    ? {
+        kind: 'read',
+        value: item.links
+          .map(link => `${link.type.id}:${link.end}:${link.issue.issueId}`)
+          .sort()
+          .join(','),
+      }
+    : { kind: 'absent' });
+
 export function jiraDoubles(remote: JiraRemote) {
   const calls: { method: string; args?: unknown }[] = [];
   const observedAt = () => new Date().toISOString();
@@ -189,6 +205,7 @@ export function jiraDoubles(remote: JiraRemote) {
         label: scope.label,
         completeness: 'complete',
         candidates: structuredClone(candidates),
+        dependencySummaries: Object.fromEntries(candidates.map(ref => [ref.issueId, listedSummary(find(ref.issueId))])),
         limitations: ['synthetic'],
       };
     },

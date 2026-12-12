@@ -1,7 +1,7 @@
 // Jira Cloud adapter of the issue tracker (spec §1-§5), re-exported by the module's index.
 import { z } from 'zod';
 import { jiraInputOrder } from '../contracts/index.js';
-import type { DependencyReads, IssueTracker, TriageWriteResult } from './tracker-types.js';
+import type { DependencyReads, DependencySummary, IssueTracker, TriageWriteResult } from './tracker-types.js';
 import { readJiraDependencies } from './jira-dependencies.js';
 import type {
   JiraBlockerReads,
@@ -96,7 +96,9 @@ const jiraContentSchema = z.object({
 const maxDescriptionChars = 64000;
 const jiraLinkTypesSchema = z.object({ issueLinkTypes: z.array(jiraLinkTypeSchema).max(500) });
 const jiraSearchPageSchema = z.object({
-  issues: z.array(z.object({ id: jiraId, key: jiraKey, fields: z.object({ project: z.object({ id: jiraId }) }) })).max(5000),
+  issues: z
+    .array(z.object({ id: jiraId, key: jiraKey, fields: z.object({ project: z.object({ id: jiraId }), issuelinks: z.unknown().optional() }) }))
+    .max(5000),
   nextPageToken: z.string().min(1).max(4096).optional(),
   isLast: z.boolean(),
 });
@@ -255,7 +257,7 @@ const configuredAs = (configured: JiraTrackerScope | undefined, scope: JiraTrack
   configured !== undefined && configured.projectId === scope.projectId && configured.label === scope.label;
 const searchBody = (jql: string, token: string | undefined) => ({
   jql,
-  fields: ['project'],
+  fields: ['project', 'issuelinks'],
   maxResults: 100,
   ...(token === undefined ? {} : { nextPageToken: token }),
 });
@@ -265,11 +267,33 @@ function searchPageOf(body: unknown, projectId: string) {
   if (!parsed.success || parsed.data.issues.some(item => item.fields.project.id !== projectId)) return null;
   return parsed.data;
 }
-/** First sighting wins: an issue repeated on a later page is listed once. */
-function addCandidates(seen: Map<string, JiraTicketRef>, issues: readonly { id: string; key: string }[], configured: JiraTrackerScope) {
+/** First sighting wins: an issue repeated on a later page is listed once, with the links of that sighting. */
+function addCandidates(
+  seen: Map<string, JiraTicketRef>,
+  summaries: Record<string, DependencySummary>,
+  issues: readonly { id: string; key: string; fields: { issuelinks?: unknown } }[],
+  configured: JiraTrackerScope,
+) {
   for (const item of issues)
-    if (!seen.has(item.id))
+    if (!seen.has(item.id)) {
       seen.set(item.id, { tracker: 'jira', siteId: configured.siteId, issueId: item.id, key: item.key, url: `${configured.url}/browse/${item.key}` });
+      summaries[item.id] = listedLinkSummary(item.fields.issuelinks);
+    }
+}
+/**
+ * What a listed Card's links say of its Dependencies, for the Control to notice a change without reading them: every link (type, end,
+ * neighbour), sorted. Wider than the "is blocked by" ones, since a custom blocking type is only known with the catalogue: a changed
+ * non-blocking link costs one full read, never a missed Dependency.
+ */
+function listedLinkSummary(raw: unknown): DependencySummary {
+  if (raw === undefined || raw === null) return { kind: 'absent' };
+  const links = z.array(jiraLinkSchema).max(1000).safeParse(raw);
+  if (!links.success) return { kind: 'unreadable' };
+  const value = links.data
+    .map(link => (link.inwardIssue ? `${link.type.id}:inward:${link.inwardIssue.id}` : `${link.type.id}:outward:${link.outwardIssue!.id}`))
+    .sort()
+    .join(',');
+  return { kind: 'read', value };
 }
 /** A next page token not seen before (a repeated or absent one would not reach the end). */
 const freshToken = (token: string | undefined, tokens: ReadonlySet<string>): token is string => token !== undefined && !tokens.has(token);
@@ -432,6 +456,7 @@ export function createJiraTracker(options: {
       if (!configured) return notConfigured(scope.siteId);
       const jql = `project = ${scope.projectId} AND labels = ${jqlString(scope.label)}`;
       const seen = new Map<string, JiraTicketRef>();
+      const dependencySummaries: Record<string, DependencySummary> = {};
       const tokens = new Set<string>();
       let token: string | undefined;
       let observedAt = '';
@@ -452,7 +477,7 @@ export function createJiraTracker(options: {
         observedAt ||= answer.observedAt;
         const page = searchPageOf(answer.body, scope.projectId);
         if (!page) return invalid(scope.siteId, answer.observedAt);
-        addCandidates(seen, page.issues, configured);
+        addCandidates(seen, dependencySummaries, page.issues, configured);
         if (page.isLast) break;
         token = page.nextPageToken;
         if (!freshToken(token, tokens))
@@ -473,6 +498,7 @@ export function createJiraTracker(options: {
         label: scope.label,
         completeness: 'complete',
         candidates: [...seen.values()],
+        dependencySummaries,
         limitations: [visibleOnly],
       };
     },

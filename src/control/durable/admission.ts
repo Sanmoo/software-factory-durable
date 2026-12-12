@@ -513,6 +513,20 @@ export async function pendingJiraWorks(session: Session, source: { siteId: strin
   );
 }
 
+/** Open Works admitted from one Jira source (site + project) with their own pull request published and no pending queue work, by admission sequence. */
+export async function publishedJiraWorks(session: Session, source: { siteId: string; projectId: string }): Promise<WorkRecord[]> {
+  return (await readWorks(session)).filter(
+    work =>
+      work.ticket.tracker === 'jira' &&
+      work.ticket.siteId === source.siteId &&
+      work.authorization.source === 'jira-rest' &&
+      work.authorization.basis.projectId === source.projectId &&
+      work.result === 'open' &&
+      !work.queue.pending &&
+      work.publication?.state === 'published',
+  );
+}
+
 /**
  * The current cycle of a listed Ticket as polling sees it: `relabeled` when the admission label on it may ask for another cycle (it ended
  * and the label's exit was confirmed), so the Ticket is read and evaluated as for an admission.

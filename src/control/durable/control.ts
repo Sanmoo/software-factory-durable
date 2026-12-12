@@ -45,6 +45,7 @@ import {
   stackBaseFor,
   pendingJiraWorks,
   pendingWorks,
+  publishedJiraWorks,
   publishedWorks,
   recordTicketPresentation,
   readForgotten,
@@ -586,6 +587,7 @@ export async function openControl(input: {
           openWorks: async repository =>
             (await readWorks(state)).some(work => work.result === 'open' && work.repository.repository.toLowerCase() === repository.toLowerCase()),
           pendingJira: source => pendingJiraWorks(state, source),
+          publishedJira: source => publishedJiraWorks(state, source),
           // The refusals of this round's evaluated Cards (needs the Jira adapter); the conversation seam tells them.
           noticeImpediments: async (source, candidates) => {
             if (!options.access?.trackers?.jira) return;
