@@ -170,7 +170,7 @@ test('the correction instruction names the reasons, the pull request, the exact 
   assert.match(prompt, /\/artifacts\/factory\/skill-pack\/factory-skills-v6\/skills\/pr\/SKILL\.md with the read tool/);
   assert.match(prompt, /write the corrected body to \/artifacts\/publication\/pr-body\.md/);
   assert.ok(prompt.includes(`\`\`\`\n${facts.marker}\n\`\`\``), 'the marker is the first line of the body, fenced as data');
-  assert.match(prompt, /The body must it must contain "Closes #3", keep the sections/);
+  assert.match(prompt, /The body must contain "Closes #3", keep the sections `## Summary`, `## Validation` and `## Risk`/);
   assert.match(prompt, /present no local path \(/);
   assert.match(prompt, /hold no transcript or long command output/);
   assert.ok(prompt.includes('```\ngh pr edit 4 --repo acme/project --body-file /artifacts/publication/pr-body.md\n```'));
@@ -189,7 +189,7 @@ test('the correction instruction names the reasons, the pull request, the exact 
   assert.ok(jira.includes('Jira Card PAG-42 https://acme.atlassian.net/browse/PAG-42'));
   assert.match(
     jira,
-    /The body must it must contain the readable Card reference "Jira Card PAG-42: https:\/\/acme\.atlassian\.net\/browse\/PAG-42" and no GitHub closing keyword/,
+    /The body must contain the readable Card reference "Jira Card PAG-42: https:\/\/acme\.atlassian\.net\/browse\/PAG-42" and no GitHub closing keyword/,
   );
   assert.doesNotMatch(jira, /Closes #/);
 });

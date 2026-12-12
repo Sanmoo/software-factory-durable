@@ -1405,14 +1405,17 @@ function pushStep(input: { branch: string; head: string; expectedRemote: BranchO
   return ['2. Push exactly the verified commit with this explicit lease (the remote branch must not exist yet), once:', pushCommand];
 }
 
-/** How the publication request (and a correction of the description) names the ticket, and the link its description must carry. */
+/**
+ * How the publication request (and a correction of the description) names the ticket: `reference` names it, `requirement` is what the body
+ * must carry, and `link` is that requirement in the sentence the publication request builds ("and it must contain ...").
+ */
 export function publicationTicketWording(ticket: { tracker?: 'github'; number: number; url: string } | { tracker: 'jira'; key: string; url: string }) {
-  if (ticket.tracker === 'jira')
-    return {
-      reference: `Jira Card ${ticket.key} ${ticket.url}`,
-      link: `it must contain the readable Card reference "Jira Card ${ticket.key}: ${ticket.url}" and no GitHub closing keyword (Closes/Fixes/Resolves)`,
-    };
-  return { reference: `Ticket #${ticket.number} ${ticket.url}`, link: `it must contain "Closes #${ticket.number}"` };
+  if (ticket.tracker === 'jira') {
+    const requirement = `must contain the readable Card reference "Jira Card ${ticket.key}: ${ticket.url}" and no GitHub closing keyword (Closes/Fixes/Resolves)`;
+    return { reference: `Jira Card ${ticket.key} ${ticket.url}`, requirement, link: `it ${requirement}` };
+  }
+  const requirement = `must contain "Closes #${ticket.number}"`;
+  return { reference: `Ticket #${ticket.number} ${ticket.url}`, requirement, link: `it ${requirement}` };
 }
 
 type WorkFacts = { result: string; execution: ExecutionView | null; previousExecutions?: ExecutionView[]; publication?: PublicationView | null };
