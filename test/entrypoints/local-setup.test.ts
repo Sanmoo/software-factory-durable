@@ -85,3 +85,17 @@ test('CLI rejects unknown commands and malformed arguments without filesystem ch
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('the configuration setup writes lists only the Lambda Sandbox adapter', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-setup-sandboxes-'));
+  try {
+    const run = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const written = await readFile(join(root, 'config.yaml'), 'utf8');
+    // An installation starts on the adapter every release runs; another one is the Operator's explicit choice.
+    assert.match(written, /^sandboxes:\n {2}- adapter: lambda\n/m);
+    assert.doesNotMatch(written, /- adapter: (?:daytona|lizard)\b/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
