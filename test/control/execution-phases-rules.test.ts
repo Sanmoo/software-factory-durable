@@ -161,10 +161,32 @@ test('the preparation and the boot declare, for the record, the durable pair the
   });
 });
 
+test('the confirmation of the activation declares, for the record, the pair it takes and leaves', () => {
+  const activation = { from: { state: 'reserved', phase: 'booted' }, to: { state: 'reserved', phase: 'activation-requested' } };
+  assert.deepEqual(durableChangeOf('credential', { kind: 'credential-confirmed', resume: false }), activation);
+  assert.deepEqual(durableChangeOf('credential', { kind: 'credential-confirmed', resume: true }), activation);
+});
+
+test('the confirmation of the start declares, for the record, the pair it takes and leaves', () => {
+  assert.deepEqual(durableChangeOf('activate', { kind: 'activated' }), {
+    from: { state: 'reserved', phase: 'activation-requested' },
+    to: { state: 'started', phase: 'started' },
+  });
+});
+
+test('the refusal of the preserved session guards the activation pair without changing it', () => {
+  const requested = { from: { state: 'reserved', phase: 'activation-requested' }, to: { state: 'reserved', phase: 'activation-requested' } };
+  assert.deepEqual(durableChangeOf('activate', { kind: 'session-refused' }), requested);
+});
+
 test('an event the phase does not accept writes no durable pair', () => {
   assert.throws(() => durableChangeOf('start', { kind: 'prepared' }), refused);
   assert.throws(() => durableChangeOf('prepare', { kind: 'booted' }), refused);
   assert.throws(() => durableChangeOf('revalidate', { kind: 'booted' }), refused);
+  assert.throws(() => durableChangeOf('started', { kind: 'activated' }), refused);
+  assert.throws(() => durableChangeOf('credential', { kind: 'activated' }), refused);
+  assert.throws(() => durableChangeOf('revalidate', { kind: 'credential-confirmed', resume: false }), refused);
+  assert.throws(() => durableChangeOf('credential', { kind: 'session-refused' }), refused);
 });
 
 test('a record that changed under the Execution ends it in the phase it was in, with nothing recorded but the observation', () => {

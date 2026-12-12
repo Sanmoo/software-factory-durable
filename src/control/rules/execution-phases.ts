@@ -93,8 +93,19 @@ export type DurablePair = { state: DurableState; phase: DurablePhase };
 /** What a transition that writes does to the record: the pair it expects there and the pair it leaves. */
 export type DurableChange = { from: DurablePair; to: DurablePair };
 
-/** The events whose transition writes the durable pair; the rest of the machine only changes the phase in memory. */
-export type RecordingEvent = { kind: 'prepared' } | { kind: 'booted' };
+/**
+ * The events whose transition declares, for the record, the durable pair it expects and the one it leaves; the rest of the machine only
+ * changes the phase in memory. A transition that keeps the pair (a refusal a preserved session falls back from) only guards it.
+ */
+export type RecordingEvent =
+  | { kind: 'prepared' }
+  | { kind: 'booted' }
+  /** The credential was issued and confirmed: `resume` for a resumption of the session a previous Execution preserved. */
+  | { kind: 'credential-confirmed'; resume: boolean }
+  /** The start receipt of the working Builder was consumed: the Execution is started. */
+  | { kind: 'activated' }
+  /** The Workers refused the preserved session: the same activation opens a new one, in the pair it already holds. */
+  | { kind: 'session-refused' };
 
 type Transition = {
   name: string;
@@ -104,7 +115,7 @@ type Transition = {
   /** null: a stop or an interruption leaves the phase as it was, which is what the end records. */
   to: ExecutionPhase | null;
   action: PhaseAction;
-  /** The pair the record holds on entry and the one it takes; absent: the transition writes no pair. */
+  /** The pair the record holds on entry and the one it leaves, the same one when the transition only guards it; absent: no pair. */
   durable?: DurableChange;
 };
 
@@ -116,11 +127,11 @@ type Transition = {
  * | prepare | reserved / reserved |
  * | start | reserved / prepared |
  * | revalidate, credential | reserved / booted |
- * | activate, started | reserved / activation-requested |
- * | review, swap, publish, completed | started / started |
+ * | activate | reserved / activation-requested |
+ * | started, review, swap, publish, completed | started / started |
  * | stop | ended / completed |
  *
- * The names that coincide are not the same pair: `started` in memory reads as `activation-requested` recorded, and `completed` in memory as
+ * The names that coincide are not the same pair: `activate` in memory reads as `activation-requested` recorded, and `completed` in memory as
  * `started` recorded. A hold and the release before the start change the state and keep the recorded phase.
  */
 const transitions: readonly Transition[] = [
@@ -141,12 +152,40 @@ const transitions: readonly Transition[] = [
     durable: { from: { state: 'reserved', phase: 'prepared' }, to: { state: 'reserved', phase: 'booted' } },
   },
   { name: 'issue-credential', on: 'revalidated', from: ['revalidate'], to: 'credential', action: 'issue-credential' },
-  { name: 'open-session', on: 'credential-confirmed:new', from: ['credential'], to: 'activate', action: 'launch-new-session' },
+  {
+    name: 'open-session',
+    on: 'credential-confirmed:new',
+    from: ['credential'],
+    to: 'activate',
+    action: 'launch-new-session',
+    durable: { from: { state: 'reserved', phase: 'booted' }, to: { state: 'reserved', phase: 'activation-requested' } },
+  },
   // ADR-0016: a Recovery on a preserved environment continues the session the previous Execution recorded.
-  { name: 'resume-preserved-session', on: 'credential-confirmed:resume', from: ['credential'], to: 'activate', action: 'launch-preserved-session' },
-  // ADR-0016: the Workers refused the preserved session; the same activation opens a new one.
-  { name: 'fall-back-to-new-session', on: 'session-refused', from: ['activate'], to: 'activate', action: 'launch-new-session' },
-  { name: 'await-start', on: 'activated', from: ['activate'], to: 'started', action: 'confirm-start' },
+  {
+    name: 'resume-preserved-session',
+    on: 'credential-confirmed:resume',
+    from: ['credential'],
+    to: 'activate',
+    action: 'launch-preserved-session',
+    durable: { from: { state: 'reserved', phase: 'booted' }, to: { state: 'reserved', phase: 'activation-requested' } },
+  },
+  // ADR-0016: the Workers refused the preserved session; the same activation opens a new one and the record keeps its pair.
+  {
+    name: 'fall-back-to-new-session',
+    on: 'session-refused',
+    from: ['activate'],
+    to: 'activate',
+    action: 'launch-new-session',
+    durable: { from: { state: 'reserved', phase: 'activation-requested' }, to: { state: 'reserved', phase: 'activation-requested' } },
+  },
+  {
+    name: 'await-start',
+    on: 'activated',
+    from: ['activate'],
+    to: 'started',
+    action: 'confirm-start',
+    durable: { from: { state: 'reserved', phase: 'activation-requested' }, to: { state: 'started', phase: 'started' } },
+  },
   { name: 'open-review', on: 'working:review', from: ['started'], to: 'review', action: 'review-handoffs' },
   { name: 'await-completion', on: 'working:alone', from: ['started'], to: 'completed', action: 'await-completion' },
   // The planned swap of the boot continues the same session in a new boot: the loop goes round to a new activation.
@@ -198,8 +237,9 @@ export function advance(phase: ExecutionPhase, event: PhaseEvent): PhaseStep {
 }
 
 /**
- * The durable pair `event` writes from `phase`: the pair the record must hold and the one it takes. An event the phase does not accept is
- * refused with `PHASE_TRANSITION_REFUSED`; a recording event whose row declares no pair is a broken table, refused the same way.
+ * The durable pair `event` writes from `phase`: the pair the record must hold and the one it leaves, the same one for a transition that only
+ * guards it. An event the phase does not accept is refused with `PHASE_TRANSITION_REFUSED`; a recording event whose row declares no pair is
+ * a broken table, refused the same way.
  */
 export function durableChangeOf(phase: ExecutionPhase, event: RecordingEvent): DurableChange {
   const found = take(phase, event);
