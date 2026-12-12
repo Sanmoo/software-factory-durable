@@ -1,7 +1,6 @@
 import type { Diagnostic } from '../../contracts/index.js';
 import type { EvidenceExport } from '../evidence-export.js';
-import type { HostToolProbe } from '../host-tools.js';
-import { createHostToolProbe } from '../host-tools.js';
+import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
 import type { createLambdaSandbox } from '../lambda/adapter.js';
 import type { EnvironmentRef } from '../prepare.js';
 import type { RemoveResult } from '../remove.js';
@@ -17,7 +16,7 @@ import { validateLizardInstallation } from './validate.js';
 export type LizardSandboxOptions = { root: string; lizardService?: LizardServiceFactory; hostTool?: HostToolProbe };
 
 /** The Lizard adapter runs no Work yet: every operation on an environment refuses, and the controller refuses to start with it. */
-export const lizardNotRunnable = 'SANDBOX_ADAPTER_NOT_RUNNABLE';
+const lizardNotRunnable = 'SANDBOX_ADAPTER_NOT_RUNNABLE';
 const notRunnable = async (): Promise<never> => {
   throw new Error(lizardNotRunnable);
 };
