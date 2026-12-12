@@ -49,7 +49,7 @@ import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest } from './admission.js';
-import { guardedChange, loadWork, openCurrentWork, reconcilableWork, type WorkRecord } from './work-record.js';
+import { allOf, currentExecution, guardedChange, loadWork, openCurrentWork, reconcilableWork, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -996,3 +996,74 @@ export async function acceptPublicationReevaluation(
 /** Ticket 21/18: the ONE remote token of the publish-only instruction and of the Builder push policy (same value, never two forms). */
 /** The configured repository's URL (ticket 18: never the guest-writable `origin`). */
 export const publicationRemote = (repository: string) => `https://github.com/${repository}.git`;
+
+/** What the {@link recordDescription} commit records: a refusal of the description, its correction, or the block of three in a row. */
+type DescriptionRecord =
+  | { kind: 'refused'; attempt: number; reasons: readonly string[]; pullRequest: { number: number; url: string } }
+  | { kind: 'correction'; invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null }
+  | { kind: 'blocked'; reasons: readonly string[] };
+
+/** The Description gate of the publication in this boot, as the Execution records it (the whole object is replaced, never mutated in place). */
+const gatedDescription = (work: WorkRecord) => work.execution!.inBootPublication!.description ?? { attempts: [] };
+
+/** A refusal of the description, or the correction it was returned to: the attempt of the same invocation, recorded once it ended. */
+function recordDescriptionAttempt(
+  work: WorkRecord,
+  executionId: string,
+  input: Extract<DescriptionRecord, { kind: 'refused' | 'correction' }>,
+): 'recorded' | 'stale' {
+  const boot = work.execution!.inBootPublication!;
+  const gated = gatedDescription(work);
+  const at = new Date().toISOString();
+  if (input.kind === 'refused') {
+    boot.description = {
+      ...gated,
+      attempts: [...gated.attempts, { at, reasons: [...input.reasons], pullRequest: { ...input.pullRequest } }],
+    };
+    history(work, 'publication-description-refused', executionId, input.reasons.join('+'));
+    return 'recorded' as const;
+  }
+  const last = gated.attempts.at(-1);
+  if (!last || (last.correction && last.correction.invocationId !== input.invocationId)) return 'stale' as const;
+  const correction = {
+    invocationId: input.invocationId,
+    ...(input.status ? { status: input.status } : {}),
+    ...(input.code !== undefined ? { code: input.code } : {}),
+  };
+  boot.description = { ...gated, attempts: [...gated.attempts.slice(0, -1), { ...last, correction }] };
+  if (input.status) history(work, 'publication-description-corrected', executionId, `${input.invocationId}:${input.status}`);
+  return 'recorded' as const;
+}
+
+/**
+ * Three refusals in a row: the publication is blocked with the reasons of the description, exactly as the ordinary discovery blocks it —
+ * the same Impediment, the same next step and the same Question, with `continue` reading the remote again.
+ */
+function blockGatedDescription(work: WorkRecord, executionId: string, reasons: readonly string[]): 'recorded' | 'stale' {
+  const publication = work.publication;
+  if (!publication || publication.state !== 'awaiting-discovery' || publication.basisExecutionId !== executionId) return 'stale' as const;
+  const at = new Date().toISOString();
+  work.execution!.inBootPublication!.description = { ...gatedDescription(work), blocked: { at, reasons: [...reasons] } };
+  publication.state = 'blocked';
+  publication.reasons = [...reasons].slice(0, 16);
+  publication.updatedAt = at;
+  publication.nextStep = blockedNextStep(reasons, { workId: work.work_id, marker: publication.marker });
+  if (!work.impediments.some(item => item.code === publicationImpediment))
+    work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
+  history(work, 'publication-blocked', executionId, reasons.join(','));
+  return 'recorded' as const;
+}
+
+/**
+ * The Description gate of the publication Control requested in this boot: one refusal of the description of the own pull request, recorded
+ * with the Execution it was returned to, or the block of three refusals in a row (the same Impediment and the same Question the ordinary
+ * discovery puts). It applies only while that publication is still the one the boot is waiting on.
+ */
+export async function recordDescription(session: Session, work_id: string, executionId: string, input: DescriptionRecord) {
+  return guardedChange(
+    session,
+    work_id,
+    allOf(currentExecution(executionId), work => !work.execution!.end && Boolean(work.execution!.inBootPublication)),
+    work => (input.kind === 'blocked' ? blockGatedDescription(work, executionId, input.reasons) : recordDescriptionAttempt(work, executionId, input)),
+  );
+}

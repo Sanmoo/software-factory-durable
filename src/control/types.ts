@@ -940,6 +940,19 @@ export type ExecutionView = {
     pullRequest: number | null;
     requestedAt: string;
     outcome?: { at: string; status: 'completed' | 'failure' | 'not-started'; code: string | null };
+    /**
+     * The Description gate of this publication: every refusal of the description of the own pull request Control recorded, in order, with the
+     * Builder activation it was returned to, and the block of three refusals in a row.
+     */
+    description?: {
+      attempts: {
+        at: string;
+        reasons: string[];
+        pullRequest: { number: number; url: string };
+        correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
+      }[];
+      blocked?: { at: string; reasons: string[] };
+    };
   };
   /**
    * v2 ticket 07 (V2-05..V2-07): the preservation gate of THIS Execution before it returned control: every check Control made, in order,
@@ -2485,7 +2498,10 @@ export type WorkView = {
           /** The attempt left no pull request because the Base was delivered and its branch deleted: the Repair onto the trunk follows. */
           | 'publication-base-delivered'
           | 'incorporation-report-recorded'
-          | 'incorporation-report-published';
+          | 'incorporation-report-published'
+          /* the Description gate of the publication in the boot: a refusal of the description, and the correction it was returned to */
+          | 'publication-description-refused'
+          | 'publication-description-corrected';
         origin: 'controller-publication';
         executionId: string | null;
         detail: string;

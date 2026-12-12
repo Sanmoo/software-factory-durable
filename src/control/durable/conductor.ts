@@ -70,6 +70,7 @@ import {
 } from '../rules/boot-notice.js';
 import { guestCheckoutPath } from '../rules/continuation.js';
 import {
+  publicationAttempted,
   publicationFindings,
   publicationReviewerNotes,
   publicationPrompt,
@@ -78,6 +79,15 @@ import {
   type DiscoveryDecision,
   type DiscoveryObservation,
 } from '../rules/publication.js';
+import {
+  descriptionCheckOf,
+  descriptionCorrectionPrompt,
+  descriptionGate,
+  type DescriptionCheck,
+  type DescriptionCorrected,
+  type DescriptionCorrection,
+  type DescriptionCorrectionRefusal,
+} from '../rules/description-gate.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
 import { bootRotation, bootSchedule, continuedBy, type SwapEffects } from '../rules/boot-rotation.js';
@@ -93,6 +103,7 @@ import {
   beginLivePublication,
   blockLivePublication,
   evaluateLivePublication,
+  recordDescription,
   recordDiscovery,
   settleLivePublication,
   publicationRemote,
@@ -107,7 +118,7 @@ import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '.
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
 import { budgetExhaustedCode } from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
-import type { HandoffEvent, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
+import type { HandoffEvent, PushPolicy, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
 import { createReviewRound } from './review-round.js';
@@ -1855,20 +1866,21 @@ function conductorOf(deps: ConductorDependencies) {
      * THIS Execution (own invocation, the one leased push, `gh` for the draft pull request). Its effects are never assumed: the ordinary
      * discovery after cessation links the pull request only at exactly the verified head.
      */
-    const publishInBoot = async (checkoutPath: string) => {
-      const evaluated = await liveBasis();
-      if (evaluated === 'stale' || evaluated.state !== 'awaiting-discovery' || !evaluated.verified) {
-        observe(work.work_id, 'publication-evaluated', evaluated === 'stale' ? ['STALE'] : evaluated.reasons);
-        return;
-      }
-      const fresh = await readWork(session, work.work_id);
-      if (!fresh?.publication?.verified || !state.environment || !state.boot) return;
-      const { observation, observedAt, decision } = await discover(
-        fresh,
-        { ...fresh.publication, verified: fresh.publication.verified },
-        false,
-        await deps.readWorks(),
-      );
+    /** The one push a publication activation (and every correction of its description) allows: the exact lease, and the evidence ref. */
+    const publicationPushPolicy = (request: { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } }) => ({
+      branch: request.branch,
+      head: request.head,
+      remote: publicationRemote(work.repository.repository),
+      expected: request.expectedRemote.state === 'present' ? request.expectedRemote.sha : null,
+      ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
+    });
+    /**
+     * The discovery read of the live basis and its record: the publication of the boot when it asked for one (nothing is queued for a live
+     * basis), null when nothing is published. An undecided read cannot be repeated after the stop (`origin` will not have the commit): the
+     * publication is blocked explicitly, never queued.
+     */
+    const recordedLivePublication = async (fresh: WorkRecord, publication: PublicationView & { verified: NonNullable<PublicationView['verified']> }) => {
+      const { observation, observedAt, decision } = await discover(fresh, publication, false, await deps.readWorks());
       const recorded = await recordDiscovery(session, work.work_id, {
         basisExecutionId: executionId,
         executionId,
@@ -1880,12 +1892,78 @@ function conductorOf(deps: ConductorDependencies) {
         branch: observedBranch(observation),
       });
       observe(work.work_id, recorded === 'stale' ? 'publication-stale' : `publication-${decision.outcome}`, decision.reasons);
-      if (recorded === 'stale') return;
-      if (recorded.state !== 'requested' || !recorded.verified || !recorded.expectedRemote) {
-        // An undecided read cannot be repeated after the stop: `origin` will not have the commit. Explicit block, never a queued publication.
-        if (recorded.state === 'awaiting-discovery') await blockLivePublication(session, work.work_id, executionId, decision.reasons);
+      if (recorded === 'stale') return null;
+      if (recorded.state === 'requested' && recorded.verified && recorded.expectedRemote) return recorded;
+      if (recorded.state === 'awaiting-discovery') await blockLivePublication(session, work.work_id, executionId, decision.reasons);
+      return null;
+    };
+    /**
+     * The publish-only Builder activation of this boot, launched and awaited: how its end is recorded, and the session that published (null:
+     * a publication that did not succeed; undefined: one that never started, which nothing gates).
+     */
+    const runPublication = async (input: {
+      invocationId: string;
+      prompt: string;
+      grant: NonNullable<NonNullable<typeof state.lifecycle>['current']>;
+      pushPolicy: PushPolicy;
+    }): Promise<SessionRef | null | undefined> => {
+      const invoke = {
+        context: {
+          workId: work.work_id,
+          executionId,
+          invocationId: input.invocationId,
+          role: 'builder' as const,
+          environmentRef: state.environment!,
+          bootRef: state.boot!,
+          phaseId: 'builder-publication',
+        },
+        prompt: input.prompt,
+        signal: activitySignal,
+        ...publishOnly(ports.builder),
+        ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
+        pushPolicy: input.pushPolicy,
+      };
+      let publisher: Handle;
+      try {
+        publisher = await ports.workers.activate(invoke, { credential: input.grant.delivery });
+      } catch (error) {
+        if (interrupted() || ownerStop.signal.aborted) throw error;
+        await settleLivePublication(session, work.work_id, executionId, { status: 'not-started', code: codeOf(error, 'PUBLICATION_ACTIVATION_FAILED') });
+        return undefined;
+      }
+      // Renewals of the grant now reach the publishing Builder.
+      await state.lifecycle!.attach(publisher.worker);
+      try {
+        await wait(publisher.started);
+        await activity('publication-activation-started');
+        const result = await wait(state.lifecycle!.renewWhile(publisher.completed));
+        await settleLivePublication(session, work.work_id, executionId, {
+          status: result.status === 'success' ? 'completed' : 'failure',
+          code: result.status === 'failure' ? result.code : result.status === 'question' ? 'PUBLICATION_ACTIVATION_ASKED' : null,
+        });
+        observe(work.work_id, 'in-boot-publication-ended', [result.status]);
+        return result.status === 'success' ? (result.session ?? null) : null;
+      } finally {
+        publisher.close();
+      }
+    };
+    /**
+     * v2 ticket 06 (Operator decision 1A): the publication of a LIVE basis in the boot that verified it. Evaluate the basis, discover the
+     * own publication with Control's read of `origin`, and when nothing is published request it from a publish-only Builder activation of
+     * THIS Execution (own invocation, the one leased push, `gh` for the draft pull request). Its effects are never assumed: the ordinary
+     * discovery after cessation links the pull request only at exactly the verified head. When that activation succeeded, the Description
+     * gate reads the description of the own pull request and returns a refusal to it while its Builder can still correct it.
+     */
+    const publishInBoot = async (checkoutPath: string) => {
+      const evaluated = await liveBasis();
+      if (evaluated === 'stale' || evaluated.state !== 'awaiting-discovery' || !evaluated.verified) {
+        observe(work.work_id, 'publication-evaluated', evaluated === 'stale' ? ['STALE'] : evaluated.reasons);
         return;
       }
+      const fresh = await readWork(session, work.work_id);
+      if (!fresh?.publication?.verified || !state.environment || !state.boot) return;
+      const recorded = await recordedLivePublication(fresh, { ...fresh.publication, verified: fresh.publication.verified });
+      if (!recorded?.verified || !recorded.expectedRemote) return;
       const prompt = publicationPrompt({
         reason: 'SAME_BOOT_PUBLICATION',
         executionId,
@@ -1916,52 +1994,9 @@ function conductorOf(deps: ConductorDependencies) {
       const invocationId = randomUUID();
       const request = await beginLivePublication(session, work.work_id, executionId, invocationId);
       if (request === 'stale') return;
-      let publisher: Handle;
-      try {
-        publisher = await ports.workers.activate(
-          {
-            context: {
-              workId: work.work_id,
-              executionId,
-              invocationId,
-              role: 'builder',
-              environmentRef: state.environment,
-              bootRef: state.boot,
-              phaseId: 'builder-publication',
-            },
-            prompt: prompt.prompt,
-            signal: activitySignal,
-            ...publishOnly(ports.builder),
-            ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-            pushPolicy: {
-              branch: request.branch,
-              head: request.head,
-              remote: publicationRemote(work.repository.repository),
-              expected: request.expectedRemote.state === 'present' ? request.expectedRemote.sha : null,
-              ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
-            },
-          },
-          { credential: grant.delivery },
-        );
-      } catch (error) {
-        if (interrupted() || ownerStop.signal.aborted) throw error;
-        await settleLivePublication(session, work.work_id, executionId, { status: 'not-started', code: codeOf(error, 'PUBLICATION_ACTIVATION_FAILED') });
-        return;
-      }
-      // Renewals of the grant now reach the publishing Builder.
-      await state.lifecycle!.attach(publisher.worker);
-      try {
-        await wait(publisher.started);
-        await activity('publication-activation-started');
-        const result = await wait(state.lifecycle!.renewWhile(publisher.completed));
-        await settleLivePublication(session, work.work_id, executionId, {
-          status: result.status === 'success' ? 'completed' : 'failure',
-          code: result.status === 'failure' ? result.code : result.status === 'question' ? 'PUBLICATION_ACTIVATION_ASKED' : null,
-        });
-        observe(work.work_id, 'in-boot-publication-ended', [result.status]);
-      } finally {
-        publisher.close();
-      }
+      const pushPolicy = publicationPushPolicy(request);
+      const published = await runPublication({ invocationId, prompt: prompt.prompt, grant, pushPolicy });
+      if (published !== undefined) await gateDescription({ checkoutPath, marker: request.marker, head: request.head, pushPolicy, session: published });
     };
     /**
      * The Builder activation a refusal of the gate is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the
@@ -2028,6 +2063,107 @@ function conductorOf(deps: ConductorDependencies) {
       if (continuing && result.status !== 'failure' && result.session) return continuedBy(continuing, result.session);
       if (continuing && result.status === 'failure' && sessionRefusal(result.code)) return null;
       return returned;
+    };
+    /**
+     * The Builder activation a refusal of the Description gate is returned to, in THIS Execution and boot: the same tools and the same push
+     * policy as the publication activation (own invocation, no handoff), continuing the session that published when the Host preserved it and
+     * a fresh session with the same self-contained instruction when it cannot be continued.
+     */
+    const correctDescription = async (
+      request: DescriptionCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>> & { pushPolicy: PushPolicy },
+    ): Promise<DescriptionCorrected> => {
+      const { invocationId, grant, pushPolicy } = request;
+      const launch = (session: SessionRef | null) =>
+        ports.workers.activate(
+          {
+            context: {
+              workId: work.work_id,
+              executionId,
+              invocationId,
+              role: 'builder',
+              environmentRef: state.environment!,
+              bootRef: state.boot!,
+              phaseId: 'builder-publication',
+            },
+            prompt: request.prompt,
+            signal: activitySignal,
+            ...publishOnly(ports.builder),
+            ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
+            pushPolicy,
+            ...(session ? { continuation: { session } } : {}),
+          },
+          { credential: grant.delivery },
+        );
+      let continuing = request.session;
+      const launched = await launch(continuing)
+        .catch(error => {
+          if (!continuing || interrupted() || ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
+          observe(work.work_id, 'description-correction-fresh-session', [codeOf(error, 'CONTINUATION_REFUSED')]);
+          continuing = null;
+          return launch(null);
+        })
+        .catch(error => {
+          if (interrupted() || ownerStop.signal.aborted) throw error;
+          return codeOf(error, 'DESCRIPTION_CORRECTION_ACTIVATION_FAILED');
+        });
+      if (typeof launched === 'string') return { status: 'not-started', code: launched, session: request.session };
+      await state.lifecycle!.attach(launched.worker);
+      try {
+        await wait(launched.started);
+        await activity('description-correction-started');
+        const result = await wait(state.lifecycle!.renewWhile(launched.completed));
+        return {
+          status: result.status === 'success' ? 'completed' : result.status === 'boot-swap' ? 'failure' : result.status,
+          code: result.status === 'failure' ? result.code : null,
+          session: correctedSession(continuing, request.session, result),
+        };
+      } finally {
+        launched.close();
+      }
+    };
+    /**
+     * The Description gate of the publication the Builder made in this boot (`description-gate.ts`): Control reads the description of the
+     * own pull request with the same discovery read the ordinary pass makes and, when it is outside the conformance rules, returns the reasons
+     * to the session that published (a fresh one when it cannot be continued) until the description conforms or three refusals in a row block
+     * the publication as the ordinary discovery does, Impediment and Question included.
+     */
+    const gateDescription = async (input: { checkoutPath: string; marker: string; head: string; pushPolicy: PushPolicy; session: SessionRef | null }) => {
+      const facts = {
+        workId: work.work_id,
+        repository: work.repository.repository,
+        base: execution.request.base,
+        branch: execution.request.branch,
+        head: input.head,
+        marker: input.marker,
+        ticket: work.ticket,
+        skillDirectory: `/artifacts/factory/skill-pack/${execution.request.policies.skillPack ?? 'factory-skills-v2'}`,
+        checkout: input.checkoutPath,
+      };
+      const outcome = await descriptionGate<NonNullable<NonNullable<typeof state.lifecycle>['current']>>({
+        check: () => descriptionRead(),
+        recordRefusal: refusal => recordDescription(session, work.work_id, executionId, { kind: 'refused', ...refusal }),
+        recordCorrection: correction => recordDescription(session, work.work_id, executionId, { kind: 'correction', ...correction }),
+        recordBlocked: reasons => recordDescription(session, work.work_id, executionId, { kind: 'blocked', reasons }),
+        grant: () => state.lifecycle?.current ?? null,
+        correct: request => correctDescription({ ...request, pushPolicy: input.pushPolicy }),
+        wait,
+        checkStop: ownerStop.check,
+        id: randomUUID,
+        activity,
+      }).gate({ session: input.session, prompt: (request: DescriptionCorrectionRefusal) => descriptionCorrectionPrompt({ ...request, facts }) });
+      observe(work.work_id, `publication-description-${outcome.outcome}`, 'code' in outcome ? [outcome.code] : []);
+    };
+    /** The discovery read of the own publication, reduced to what it decided about the description of the own pull request. */
+    const descriptionRead = async (): Promise<DescriptionCheck> => {
+      try {
+        const fresh = await readWork(session, work.work_id);
+        const verified = fresh?.publication?.verified;
+        if (!fresh || !verified) return { outcome: 'undecided', code: 'PUBLICATION_VERIFIED_COMMIT_UNKNOWN' };
+        const { decision } = await discover(fresh, { ...fresh.publication!, verified }, publicationAttempted(fresh), await deps.readWorks());
+        return descriptionCheckOf(decision);
+      } catch {
+        return { outcome: 'undecided', code: 'DESCRIPTION_READ_FAILED' };
+      }
     };
     /**
      * The preservation gate before this Execution returns control with its boot about to end (`preservation-gate.ts`). The same function
