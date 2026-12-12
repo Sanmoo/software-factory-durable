@@ -32,6 +32,10 @@ export type DiscoveryWork = WorkRecord & {
   publication: PublicationView & { verified: NonNullable<PublicationView['verified']> };
 };
 
+/** The Work as the operation takes it, or null when Control verified no basis for it: nothing is discovered and nothing is recorded. */
+export const discoveryWork = (work: WorkRecord): DiscoveryWork | null =>
+  work.publication?.verified ? { ...work, publication: { ...work.publication, verified: work.publication.verified } } : null;
+
 /** One discovery of a Work, as its caller schedules it: what triggered it, whether it was attempted, whether the basis is still live. */
 export type DiscoveryRun = {
   trigger: PublicationDiscovery['trigger'];
@@ -99,10 +103,10 @@ function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
 }
 
 /** The own branch as the discovery read it. */
-export const observedBranch = (observation: DiscoveryObservation) =>
+const observedBranch = (observation: DiscoveryObservation) =>
   observation.kind === 'observed' ? observation.branch : { state: 'unknown' as const, code: observation.code };
 /** What a Work's PR description must refer to: `Closes #N` for a GitHub issue, the readable Card reference for a Jira Card. */
-export const descriptionTicket = (ticket: TicketRef): DescriptionTicket =>
+const descriptionTicket = (ticket: TicketRef): DescriptionTicket =>
   ticket.tracker === 'jira' ? { card: { key: ticket.key, url: ticket.url } } : { ticketNumber: ticket.number };
 /** The single attempt of the verified head pushed (expected the branch absent): one PR-only continuation is still possible. */
 const prOnlyRecovery = (publication: PublicationView) => {

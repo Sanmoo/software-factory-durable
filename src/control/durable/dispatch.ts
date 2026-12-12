@@ -48,7 +48,7 @@ import { completeBaseMerges, recordBaseMergeWait } from './base-merge.js';
 import { evaluateChecks } from '../rules/checks.js';
 import { codeOf } from '../rules/effect-failures.js';
 import { createConductor, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
-import { createDiscovery } from './discovery.js';
+import { createDiscovery, discoveryWork } from './discovery.js';
 import { createOwnerStop } from './owner-stop.js';
 
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
@@ -152,8 +152,8 @@ export function createDispatcher(deps: {
   const discoveriesPerTick = 4;
   /** At most this many deliveries read again per tick to complete a Base's merge commit (one GitHub request each). */
   const completionsPerPass = 4;
-  /** The discovery pass, its GitHub requests counted as the publication's. */
-  const attributedPublications = () => attributed(deps.access.github, 'publication', reconcilePublications);
+  /** The pass over the Works' own publications, its GitHub requests counted as the publication's. */
+  const attributedPublications = () => attributed(deps.access.github, 'publication', publicationPass);
   /** Per Work: a Work whose discoveries keep ending the same waits for a person or an external event, and is read less and less often. */
   const discoverySpacing = readSpacing();
   /**
@@ -181,7 +181,7 @@ export function createDispatcher(deps: {
   };
   const spaceDiscovery = (work_id: string, decision: { outcome: string; reasons: readonly string[] }) =>
     discoverySpacing.read(work_id, `${decision.outcome}:${decision.reasons.join(',')}`);
-  async function reconcilePublications() {
+  async function publicationPass() {
     let reads = 0;
     let listing = await deps.readWorks();
     // The merge commit of a Delivered Base an open Stacked Work depends on is completed on demand, before anything is decided from it.
@@ -194,7 +194,7 @@ export function createDispatcher(deps: {
         if (await superviseBaseAbsent(listed)) reads++;
         await settleBaseMergeWait(listed, listing);
         if (await superviseStack(listed, listing)) reads++;
-        if (await reconcileOne(listed, listing)) reads++;
+        if (await discoverOne(listed, listing)) reads++;
       } catch (error) {
         observe(listed.work_id, 'publication-reconcile-failed', [codeOf(error, 'PUBLICATION_RECONCILE_FAILED')]);
       }
@@ -511,10 +511,12 @@ export function createDispatcher(deps: {
         item.publication?.state === 'published' &&
         item.publication.pullRequest?.number === number,
     );
-  /** Returns whether a discovery read was made. */
-  /** `listing`: every Work of the installation, read BEFORE this Work's remote read — another Work's attempt is recorded at its activation
-   * commit, before any push, so each concurrent own publication the read can observe is already in it (ticket 61). */
-  async function reconcileOne(listed: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
+  /**
+   * The discovery of one Work of the pass, and whether it read GitHub. `listing`: every Work of the installation, read BEFORE this Work's
+   * remote read — another Work's attempt is recorded at its activation commit, before any push, so each concurrent own publication the read
+   * can observe is already in it.
+   */
+  async function discoverOne(listed: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
     let step = publicationStep(listed);
     if (step.kind === 'evaluate') {
       discoverySpacing.forget(listed.work_id);
@@ -528,12 +530,10 @@ export function createDispatcher(deps: {
     }
     if (!discoveryDue(listed, step, listing)) return false;
     const work = await readWork(session, listed.work_id);
-    const publication = work?.publication;
-    if (!work || !publication?.verified || handles.has(work.work_id)) return false;
-    const outcome = await discovery.discover(
-      { ...work, publication: { ...publication, verified: publication.verified } },
-      { trigger: step.trigger, attempted: step.attempted, live: false, listing },
-    );
+    if (!work || handles.has(work.work_id)) return false;
+    const target = discoveryWork(work);
+    if (!target) return false;
+    const outcome = await discovery.discover(target, { trigger: step.trigger, attempted: step.attempted, live: false, listing });
     // The Base's merge was adopted: nothing is recorded over it, and the next discovery reads the trunk.
     if (outcome.kind === 'base-merge-adopted') {
       observe(work.work_id, 'publication-base-merge-adopted', []);

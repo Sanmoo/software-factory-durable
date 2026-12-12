@@ -16,7 +16,7 @@ import {
   recordPhase,
   releaseAfterCessation,
 } from '../../src/control/durable/execution.js';
-import { createDiscovery, type DiscoveryOutcome, type DiscoveryRun } from '../../src/control/durable/discovery.js';
+import { createDiscovery, discoveryWork, type DiscoveryOutcome, type DiscoveryRun } from '../../src/control/durable/discovery.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, PublicationView } from '../../src/control/types.js';
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
@@ -154,12 +154,9 @@ async function scenario(
   const work = async () => (await readWork(session, work_id))!;
   /** The operation through its interface: the Work as Control holds it, read for this discovery. */
   const discover = async (run: Partial<DiscoveryRun> = {}): Promise<DiscoveryOutcome> => {
-    const listed = await work();
-    const publication = listed.publication!;
-    return discovery.discover(
-      { ...listed, publication: { ...publication, verified: publication.verified! } },
-      { trigger: 'verified', attempted: false, live: Boolean(options.live), listing: [listed], ...run },
-    );
+    const target = discoveryWork(await work());
+    assert.ok(target, 'Control verified a basis for this Work');
+    return discovery.discover(target, { trigger: 'verified', attempted: false, live: Boolean(options.live), listing: [await work()], ...run });
   };
   const listing = async () => [await work()];
   return { session, work_id, branch, executionId, work, listing, discover, remote: options.remote };
