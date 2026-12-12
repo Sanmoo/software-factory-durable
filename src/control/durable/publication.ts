@@ -1004,7 +1004,7 @@ type DescriptionRecord =
   | { kind: 'blocked'; reasons: readonly string[] };
 
 /** The Description gate of the publication in this boot, as the Execution records it (the whole object is replaced, never mutated in place). */
-const gatedDescription = (work: WorkRecord) => work.execution!.inBootPublication!.description ?? { attempts: [] };
+const gatedDescription = (work: WorkRecord) => work.execution!.inBootPublication!.descriptionGate ?? { attempts: [] };
 
 /** A refusal of the description, or the correction it was returned to: the attempt of the same invocation, recorded once it ended. */
 function recordDescriptionAttempt(
@@ -1016,7 +1016,7 @@ function recordDescriptionAttempt(
   const gated = gatedDescription(work);
   const at = new Date().toISOString();
   if (input.kind === 'refused') {
-    boot.description = {
+    boot.descriptionGate = {
       ...gated,
       attempts: [...gated.attempts, { at, reasons: [...input.reasons], pullRequest: { ...input.pullRequest } }],
     };
@@ -1030,7 +1030,7 @@ function recordDescriptionAttempt(
     ...(input.status ? { status: input.status } : {}),
     ...(input.code !== undefined ? { code: input.code } : {}),
   };
-  boot.description = { ...gated, attempts: [...gated.attempts.slice(0, -1), { ...last, correction }] };
+  boot.descriptionGate = { ...gated, attempts: [...gated.attempts.slice(0, -1), { ...last, correction }] };
   if (input.status) history(work, 'publication-description-corrected', executionId, `${input.invocationId}:${input.status}`);
   return 'recorded' as const;
 }
@@ -1043,7 +1043,7 @@ function blockGatedDescription(work: WorkRecord, executionId: string, reasons: r
   const publication = work.publication;
   if (!publication || publication.state !== 'awaiting-discovery' || publication.basisExecutionId !== executionId) return 'stale' as const;
   const at = new Date().toISOString();
-  work.execution!.inBootPublication!.description = { ...gatedDescription(work), blocked: { at, reasons: [...reasons] } };
+  work.execution!.inBootPublication!.descriptionGate = { ...gatedDescription(work), blocked: { at, reasons: [...reasons] } };
   publication.state = 'blocked';
   publication.reasons = [...reasons].slice(0, 16);
   publication.updatedAt = at;

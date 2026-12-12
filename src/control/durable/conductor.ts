@@ -1860,12 +1860,6 @@ function conductorOf(deps: ConductorDependencies) {
       observe(work.work_id, 'publication-base-delivered', [execution.request.base]);
       return 'stale' as const;
     };
-    /**
-     * v2 ticket 06 (Operator decision 1A): the publication of a LIVE basis in the boot that verified it. Evaluate the basis, discover the
-     * own publication with Control's read of `origin`, and when nothing is published request it from a publish-only Builder activation of
-     * THIS Execution (own invocation, the one leased push, `gh` for the draft pull request). Its effects are never assumed: the ordinary
-     * discovery after cessation links the pull request only at exactly the verified head.
-     */
     /** The one push a publication activation (and every correction of its description) allows: the exact lease, and the evidence ref. */
     const publicationPushPolicy = (request: { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } }) => ({
       branch: request.branch,
@@ -2000,62 +1994,99 @@ function conductorOf(deps: ConductorDependencies) {
       if (published !== undefined) await gateDescription({ checkoutPath, publication: request, pushPolicy, session: published });
     };
     /**
-     * The Builder activation a refusal of the gate is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the
-     * session that returned control when the Host preserved it; when that session cannot be continued (none was returned, or the Host
-     * refuses the continuation) a fresh session gets the same self-contained instruction. Returns how it ended and the session that
-     * returned control as the correction left it.
+     * The Builder activation a gate refusal is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the session
+     * that returned control when the Host preserved it; when that session cannot be continued (none was returned, or the Host refuses the
+     * continuation) a fresh session gets the same self-contained instruction.
      */
-    const correctPreservation = async (request: GateCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>>): Promise<GateCorrected> => {
-      const { invocationId, grant } = request;
+    const gateCorrection = async (input: {
+      invocationId: string;
+      prompt: string;
+      session: SessionRef | null;
+      grant: NonNullable<NonNullable<typeof state.lifecycle>['current']>;
+      phaseId: 'builder-preservation' | 'builder-publication';
+      /** The Builder policies of the session: the working ones, or the publish-only ones a publication activation has. */
+      policies: ExecutionPorts['builder'];
+      /** The activation carries the whole Ticket (the working session reads it), or nothing of it. */
+      ticket: boolean;
+      pushPolicy: PushPolicy;
+      /** How the Work sees the correction: the fresh session it opened, when it started, and the code of a failure. */
+      freshEvent: string;
+      startedEvent: string;
+      failureCode: string;
+    }): Promise<GateCorrected> => {
       const launch = (session: SessionRef | null) =>
         ports.workers.activate(
           {
             context: {
               workId: work.work_id,
               executionId,
-              invocationId,
+              invocationId: input.invocationId,
               role: 'builder',
               environmentRef: state.environment!,
               bootRef: state.boot!,
-              phaseId: 'builder-preservation',
+              phaseId: input.phaseId,
             },
-            prompt: request.prompt,
+            prompt: input.prompt,
             signal: activitySignal,
-            ...ports.builder,
+            ...input.policies,
             ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-            pushPolicy: request.pushPolicy,
-            ...workingTicket(work, execution.request),
+            pushPolicy: input.pushPolicy,
+            ...(input.ticket ? workingTicket(work, execution.request) : {}),
             ...(session ? { continuation: { session } } : {}),
           },
-          { credential: grant.delivery },
+          { credential: input.grant.delivery },
         );
-      let continuing = request.session;
+      let continuing = input.session;
       const launched = await launch(continuing)
         .catch(error => {
           if (!continuing || interrupted() || ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
-          observe(work.work_id, 'preservation-correction-fresh-session', [codeOf(error, 'CONTINUATION_REFUSED')]);
+          observe(work.work_id, input.freshEvent, [codeOf(error, 'CONTINUATION_REFUSED')]);
           continuing = null;
           return launch(null);
         })
         .catch(error => {
           if (interrupted() || ownerStop.signal.aborted) throw error;
-          return codeOf(error, 'PRESERVATION_ACTIVATION_FAILED');
+          return codeOf(error, input.failureCode);
         });
-      if (typeof launched === 'string') return { status: 'not-started', code: launched, session: request.session };
+      if (typeof launched === 'string') return { status: 'not-started', code: launched, session: input.session };
       await state.lifecycle!.attach(launched.worker);
       try {
         await wait(launched.started);
-        await activity('preservation-correction-started');
+        await activity(input.startedEvent);
         const result = await wait(state.lifecycle!.renewWhile(launched.completed));
         return {
           status: result.status === 'success' ? 'completed' : result.status === 'boot-swap' ? 'failure' : result.status,
           code: result.status === 'failure' ? result.code : null,
-          session: correctedSession(continuing, request.session, result),
+          session: correctedSession(continuing, input.session, result),
         };
       } finally {
         launched.close();
       }
     };
+    /** A refusal of the preservation gate, returned to the working session with its own push policy; the correction reads the Ticket. */
+    const correctPreservation = (request: GateCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>>): Promise<GateCorrected> =>
+      gateCorrection({
+        ...request,
+        phaseId: 'builder-preservation',
+        policies: ports.builder,
+        ticket: true,
+        freshEvent: 'preservation-correction-fresh-session',
+        startedEvent: 'preservation-correction-started',
+        failureCode: 'PRESERVATION_ACTIVATION_FAILED',
+      });
+    /** A refusal of the Description gate: the same tools and the same push policy the publication activation had, never the Ticket. */
+    const correctDescription = (
+      request: DescriptionCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>> & { pushPolicy: PushPolicy },
+    ): Promise<DescriptionCorrected> =>
+      gateCorrection({
+        ...request,
+        phaseId: 'builder-publication',
+        policies: publishOnly(ports.builder),
+        ticket: false,
+        freshEvent: 'description-correction-fresh-session',
+        startedEvent: 'description-correction-started',
+        failureCode: 'DESCRIPTION_CORRECTION_ACTIVATION_FAILED',
+      });
     /**
      * The session that returned control, as a correction left it: the correction is part of that session from here on (only when it was
      * the one continued), and a session the Host could not continue is not tried again (the next refusal goes to a fresh one).
@@ -2064,63 +2095,6 @@ function conductorOf(deps: ConductorDependencies) {
       if (continuing && result.status !== 'failure' && result.session) return continuedBy(continuing, result.session);
       if (continuing && result.status === 'failure' && sessionRefusal(result.code)) return null;
       return returned;
-    };
-    /**
-     * The Builder activation a refusal of the Description gate is returned to, in THIS Execution and boot: the same tools and the same push
-     * policy as the publication activation (own invocation, no handoff), continuing the session that published when the Host preserved it and
-     * a fresh session with the same self-contained instruction when it cannot be continued.
-     */
-    const correctDescription = async (
-      request: DescriptionCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>> & { pushPolicy: PushPolicy },
-    ): Promise<DescriptionCorrected> => {
-      const { invocationId, grant, pushPolicy } = request;
-      const launch = (session: SessionRef | null) =>
-        ports.workers.activate(
-          {
-            context: {
-              workId: work.work_id,
-              executionId,
-              invocationId,
-              role: 'builder',
-              environmentRef: state.environment!,
-              bootRef: state.boot!,
-              phaseId: 'builder-publication',
-            },
-            prompt: request.prompt,
-            signal: activitySignal,
-            ...publishOnly(ports.builder),
-            ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-            pushPolicy,
-            ...(session ? { continuation: { session } } : {}),
-          },
-          { credential: grant.delivery },
-        );
-      let continuing = request.session;
-      const launched = await launch(continuing)
-        .catch(error => {
-          if (!continuing || interrupted() || ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
-          observe(work.work_id, 'description-correction-fresh-session', [codeOf(error, 'CONTINUATION_REFUSED')]);
-          continuing = null;
-          return launch(null);
-        })
-        .catch(error => {
-          if (interrupted() || ownerStop.signal.aborted) throw error;
-          return codeOf(error, 'DESCRIPTION_CORRECTION_ACTIVATION_FAILED');
-        });
-      if (typeof launched === 'string') return { status: 'not-started', code: launched, session: request.session };
-      await state.lifecycle!.attach(launched.worker);
-      try {
-        await wait(launched.started);
-        await activity('description-correction-started');
-        const result = await wait(state.lifecycle!.renewWhile(launched.completed));
-        return {
-          status: result.status === 'success' ? 'completed' : result.status === 'boot-swap' ? 'failure' : result.status,
-          code: result.status === 'failure' ? result.code : null,
-          session: correctedSession(continuing, request.session, result),
-        };
-      } finally {
-        launched.close();
-      }
     };
     /**
      * The Description gate of the publication the Builder made in this boot (`description-gate.ts`): Control reads the description of the

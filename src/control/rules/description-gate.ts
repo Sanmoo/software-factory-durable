@@ -76,7 +76,7 @@ export function descriptionCorrectionPrompt(input: DescriptionCorrectionRefusal 
     `1. Read ${facts.skillDirectory}/skills/pr/SKILL.md with the read tool and write the corrected body to /artifacts/publication/pr-body.md: the same ` +
       'content, with the reasons above corrected. Its FIRST line must be:',
     fenced(facts.marker),
-    `   The body must ${wording.link}, keep the sections \`## Summary\`, \`## Validation\` and \`## Risk\`, present no local path (/artifacts/..., ` +
+    `   The body ${wording.requirement}, keep the sections \`## Summary\`, \`## Validation\` and \`## Risk\`, present no local path (/artifacts/..., ` +
       '/workspace/..., file://) as a link, and hold no transcript or long command output.',
     '2. Update ONLY the description of the existing pull request, once, with this exact command (never create a pull request):',
     fenced(edit),

@@ -207,7 +207,7 @@ test('Visual evidence: the Description gate refuses a body whose evidence link p
   let work = await h.work();
   assert.deepEqual([work.publication!.state, work.publication!.reasons], ['blocked', ['DESCRIPTION_NONCONFORMANT:VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT']]);
   assert.deepEqual(
-    work.execution!.inBootPublication!.description!.attempts.map(item => [item.reasons, item.correction?.status]),
+    work.execution!.inBootPublication!.descriptionGate!.attempts.map(item => [item.reasons, item.correction?.status]),
     [
       [['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], 'completed'],
       [['VISUAL_EVIDENCE_LINK_OUTSIDE_COMMIT'], 'completed'],

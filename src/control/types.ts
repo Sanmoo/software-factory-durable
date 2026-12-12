@@ -942,7 +942,7 @@ export type ExecutionView = {
      * The Description gate of this publication: every refusal of the description of the own pull request Control recorded, in order, with the
      * Builder activation it was returned to, and the block of three refusals in a row.
      */
-    description?: {
+    descriptionGate?: {
       attempts: {
         at: string;
         reasons: string[];

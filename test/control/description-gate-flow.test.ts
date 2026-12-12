@@ -110,7 +110,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
 const phasesOf = (activations: Activation[]) => activations.map(item => item.phaseId);
 /** The session a correction continues (null: it opened a fresh one). */
 const correctionOf = (activation: Activation | undefined) => activation?.continuation as { session: ReturnType<typeof sessionRef> } | null;
-const attemptsOf = (execution: ExecutionView | null | undefined) => execution?.inBootPublication?.description?.attempts ?? [];
+const attemptsOf = (execution: ExecutionView | null | undefined) => execution?.inBootPublication?.descriptionGate?.attempts ?? [];
 
 test('a description with a local path is refused, the session that published corrects it, and the Work reaches its linked PR without a block or a Question', async t => {
   const h = await harness(t, [
