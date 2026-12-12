@@ -96,11 +96,11 @@ Work cujo merge foi confirmado no GitHub.
 Work encerrado sem entrega por decisão de uma pessoa: o desenvolvedor tirou a label de admissão, fechou o Ticket ou respondeu `end`, ou o operador o cancelou na instalação.
 
 **Stacked Work** (Trabalho empilhado):
-Work que começou sobre o PR aberto da sua Dependency pendente, em vez de esperar o merge dela, e entra na pilha dela pelo topo. Empilhar não satisfaz a Dependency. Quando a Base é entregue, ele sai da pilha: sem PR, é publicado sobre o tronco; com PR, o PR segue contra o tronco.
+Work que está sobre o PR aberto da sua Dependency pendente, em vez de esperar o merge dela, e entra na pilha dela pelo topo: ao começar sobre esse PR ou, já publicado sobre o tronco, quando a Dependency é ligada depois. Empilhar não satisfaz a Dependency. Quando a Base é entregue, ele sai da pilha: sem PR, é publicado sobre o tronco; com PR, o PR segue contra o tronco.
 _Avoid_: stacked PR, que é só o efeito visível no GitHub
 
 **Base**:
-Work logo abaixo de um Stacked Work na pilha; antes de ele entrar na pilha, a Dependency sobre cujo PR ele começou. Pode não ser a sua Dependency: um Work que entrou na pilha antes dele. Não é a branch `base` do repositório nem o tronco da stack no GitHub.
+Work logo abaixo de um Stacked Work na pilha; antes de ele entrar na pilha, a Dependency sobre cujo PR ele começou ou para cuja pilha ele foi movido. Pode não ser a sua Dependency: um Work que entrou na pilha antes dele. Não é a branch `base` do repositório nem o tronco da stack no GitHub.
 
 **Cleanup** (Limpeza):
 Remoção dos recursos próprios de um Work encerrado: o ambiente e a branch. Não inclui o histórico do Work, que tem retenção própria.
