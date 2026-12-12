@@ -305,7 +305,7 @@ test('only a Jira Question whose state is failed is withdrawn that way: a publis
   assert.equal(github.state, 'failed');
 });
 
-test('a Jira comment in doubt keeps its wait under `uncertain`, and a state the seam knows keeps its name', () => {
+test('a Jira comment in doubt is uncertain, and a state the seam knows keeps its name', () => {
   const plain: StoredJiraComment = { ...comment('e1', { kind: 'notice', workId: 'w1' }, at), state: 'unknown' };
   assert.equal(jiraPublication(plain).state, 'uncertain');
   assert.equal(jiraPublication({ ...plain, state: 'pending' }).state, 'uncertain');
