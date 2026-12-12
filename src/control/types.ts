@@ -2794,8 +2794,12 @@ export type MergeFacts = {
   number: number;
   url: string;
   /** Whether GitHub sent `merge_commit_sha` in the read that confirmed the merge (absent on records written before this field). */
-  mergeCommitShaReport?: 'value' | 'null' | 'absent';
+  mergeCommitShaReport?: MergeCommitShaReport;
 };
+/** What one read of a pull request says of `merge_commit_sha`: it sent the value, it sent an explicit null, or it sent no key at all. */
+export type MergeCommitShaReport = 'value' | 'null' | 'absent';
+/** The merge commit a later read of a Delivered Base's own pull request completes: which pull request, the commit, and where it came from. */
+export type MergeCommitCompletion = { number: number; commit: string; origin: MergeCommitOrigin | null; reported: MergeCommitShaReport };
 export type DeliveryView = {
   state: 'watching' | 'delivered';
   pullRequest: OwnPullRequestIdentity;

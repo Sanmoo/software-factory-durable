@@ -1,6 +1,5 @@
 import type { GitHubScope } from '../../contracts/index.js';
-import type { MergeCommitOrigin } from '../../code-repository/index.js';
-import type { AccessDependencies } from '../types.js';
+import type { AccessDependencies, MergeCommitCompletion } from '../types.js';
 import {
   baseMergeCandidate,
   baseMergeCommitUnreadStep,
@@ -69,10 +68,7 @@ export async function completeBaseMerges(input: BaseCompletion): Promise<number>
  * The merge commit a delivery read of `base`'s own pull request reports, with its origin and what GitHub sent: null when the read did not
  * conclude or did not bring the commit (the delivery stays as it is and the next pass reads it again).
  */
-async function mergeCommitOf(
-  input: BaseCompletion,
-  base: WorkRecord,
-): Promise<{ number: number; commit: string; origin: MergeCommitOrigin | null; reported: 'value' | 'null' | 'absent' } | null> {
+async function mergeCommitOf(input: BaseCompletion, base: WorkRecord): Promise<MergeCommitCompletion | null> {
   const target = ownMergeTarget(base, input.access.repositories);
   const observation = target ? await readOwnMergeOf(input.access.repository, target) : null;
   const pull = observation?.kind === 'observed' ? observation.pullRequest : null;
