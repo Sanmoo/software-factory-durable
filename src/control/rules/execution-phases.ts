@@ -304,12 +304,10 @@ export const durablePairAfter = (change: DurableChange, pair: DurablePair): Dura
 
 /**
  * The change `write` makes to a record holding `pair`: the first row whose origin the pair is. `null` when no row accepts it — the record is
- * never written, exactly as for one another process changed. A write the table does not declare is a broken caller: `PHASE_TRANSITION_REFUSED`.
+ * never written, exactly as for one another process changed.
  */
 export function durableWriteOf(write: DurableWrite, pair: DurablePair): DurableChange | null {
-  const rows = durableWrites[write.kind];
-  if (!rows) throw new Error('PHASE_TRANSITION_REFUSED');
-  return rows.find(({ from }) => durablePairAccepted(from, pair)) ?? null;
+  return durableWrites[write.kind].find(({ from }) => durablePairAccepted(from, pair)) ?? null;
 }
 
 /** The code a failure in `phase` is held under. */
