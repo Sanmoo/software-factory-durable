@@ -234,9 +234,6 @@ async function inProcess(
   // The Workers facade records the Ticket in the protected Records before the launch; the session serves it from there.
   const ticket = policies.ticket === undefined ? undefined : await recordTicketDocument(f.records, started.context, policies.ticket);
   const invocation = { ...started, ...(ticket && { ticket }), signal: policies.signal ?? new AbortController().signal };
-  // The deadline is the injected time when the test gives it: the platform's timer is then the signal the test holds, so the test fires the
-  // end of the session itself rather than racing a duration.
-  if (policies.deadline) t.mock.method(AbortSignal, 'timeout', () => policies.deadline!);
   const receipt = await startWorker(profile, f.records, invocation, harness);
   const oauth = {
     factoryRoot: f.root,
@@ -252,7 +249,10 @@ async function inProcess(
     oauth,
     ...(policies.bootSwap === undefined ? {} : { bootSwap: policies.bootSwap }),
   };
+  // The deadline is the injected time when the test gives it: the platform's timer is the signal the test holds for this session, so the test
+  // fires the end of the session itself rather than racing a duration. Only that mock is given back, and only because of it.
+  const timer = policies.deadline ? t.mock.method(AbortSignal, 'timeout', () => policies.deadline!) : undefined;
   const result = (await harness.workerSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
-  t.mock.restoreAll();
+  timer?.mock.restore();
   return { result, disk, harness: { ...log } };
 }
