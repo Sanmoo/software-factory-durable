@@ -60,32 +60,44 @@ stacks; nos demais casos, o Trabalho espera o merge da Dependência.
 ## Estado
 
 Projeto experimental, mantido por uma pessoa. A fábrica já entrega Trabalhos de ponta a ponta com Sandboxes na AWS Lambda
-e no Daytona, Harnesses Pi e Claude Code e Tickets do GitHub Issues ou do Jira. Ainda não há release publicada: a
-instalação é feita a partir do código-fonte.
+e no Daytona, Harnesses Pi e Claude Code e Tickets do GitHub Issues ou do Jira. As Releases publicadas ficam nas
+[GitHub Releases](https://github.com/Sanmoo/software-factory-durable/releases), e a instalação parte delas.
 
 ## Instalação
 
 Uma instalação pertence a um Operador e roda no host e nas contas dele; não é um SaaS. Ela precisa de:
 
-- um host Linux com Node 24;
+- um host Linux **x64**, a única plataforma suportada (arm64 e macOS não são), com Node 24;
 - uma GitHub App própria, instalada nos repositórios que a fábrica vai atender, com a branch base protegida;
 - uma conta AWS com Lambda MicroVMs ou uma organização no Daytona, onde rodam os Sandboxes;
 - acesso a um provedor de modelo pelo Pi ou uma assinatura da Anthropic para o Claude Code;
 - opcionalmente, um projeto do Jira Cloud como fonte de Tickets.
 
+Baixe da GitHub Release o `.tar`, o `.tar.sha256` e o `build-report.json`, confira o archive e extraia numa raiz nova:
+
+```sh
+sha256sum -c software-factory-<versão>.tar.sha256   # no diretório do arquivo; só extraia com "OK"
+tar -xpkf software-factory-<versão>.tar -C <raiz>
+<raiz>/factory setup --json
+<raiz>/factory doctor --json
+```
+
 O passo a passo começa no [guia de instalação](docs/local-installation.md) e segue nos guias de
 [Lambda](docs/lambda-installation.md), [Daytona](docs/daytona-installation.md) e [Jira](docs/jira-installation.md).
-Cada repositório atendido declara o seu ambiente conforme o [Contrato de ambiente](docs/environment-contract.md).
+Cada repositório atendido declara o seu ambiente conforme o [Contrato de ambiente](docs/environment-contract.md). A partir da
+`v0.1.0`, uma Release nova atualiza a instalação da anterior com `upgrade`; uma instalação anterior à `v0.1.0` reinstala uma vez,
+numa raiz nova.
 
 ## Documentação
 
-| Documento                              | Para quê                                                                         |
-| -------------------------------------- | -------------------------------------------------------------------------------- |
-| [Arquitetura](docs/architecture.md)    | Atores, processos, módulos, ciclo de vida de um Trabalho e recuperação de falhas |
-| [Glossário](GLOSSARY.md)               | O vocabulário do produto e o nome de cada termo no código                        |
-| [ADRs](docs/adr/)                      | Decisões de arquitetura e de engenharia, com o contexto e as alternativas        |
-| [Features](features/)                  | Comportamento esperado, em Gherkin                                               |
-| [Desenvolvimento](docs/development.md) | Baseline de desenvolvimento, gates e grafo executável                            |
+| Documento                                            | Para quê                                                                         |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Arquitetura](docs/architecture.md)                  | Atores, processos, módulos, ciclo de vida de um Trabalho e recuperação de falhas |
+| [Glossário](GLOSSARY.md)                             | O vocabulário do produto e o nome de cada termo no código                        |
+| [ADRs](docs/adr/)                                    | Decisões de arquitetura e de engenharia, com o contexto e as alternativas        |
+| [Features](features/)                                | Comportamento esperado, em Gherkin                                               |
+| [Desenvolvimento](docs/development.md)               | Baseline de desenvolvimento, gates e grafo executável                            |
+| [Publicação de Release](docs/release-publication.md) | O processo do mantenedor: validação, comando, recusas, rascunho e ensaios        |
 
 ## Desenvolvimento
 

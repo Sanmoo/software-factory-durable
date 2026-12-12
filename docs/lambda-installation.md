@@ -27,8 +27,8 @@ esse repositório, e o `show` e o Painel do Trabalho dizem que a branch base nã
 A Visual evidence vem ligada em cada repositório (`visualEvidence`, [configuração](local-installation.md)): o comando que a publica traz o
 programa da fábrica inline e roda com o `python3` do guest, sem nada a instalar.
 
-O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a release se
-constrói e se instala como descrito em [release](local-installation.md#release).
+O outro adapter de Sandbox é o `daytona` ([instalação Daytona](daytona-installation.md)); a Release se instala como descrito em
+[release](local-installation.md#release), e quem a constrói e publica segue o [guia de publicação](release-publication.md).
 A unidade de serviço do controlador é a mesma; como a Instalação avisa o time e como alertar sobre o controlador
 parado está em [Avisos e alertas](local-installation.md#avisos-e-alertas-quem-fica-sabendo-do-quê).
 

@@ -667,44 +667,20 @@ autorizada antes da operação.
 
 ## Release
 
-Pré-requisito do host: Node **>= 24.21.0 e < 25** no `PATH` (a faixa que o campo `node` do manifesto declara). A release
-não traz Node ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)): o launcher executa o `node` do `PATH`, sem
-`NODE_OPTIONS`, `NODE_PATH` e `NODE_COMPILE_CACHE`. Fora da faixa, todo comando termina com `RELEASE_NODE_UNSUPPORTED`
-(exit 3), a versão encontrada e a faixa exigida. Duas exceções rodam assim mesmo, porque as duas relatam o estado da
-instalação: o `doctor`, que mostra `release:node: blocked`, e o `alert` da unidade de alerta, que publica o motivo no
+A instalação parte do artefato publicado na GitHub Release da versão: o `.tar`, o `.tar.sha256` e o `build-report.json`. Quem constrói
+e publica a Release é o mantenedor, com o [guia de publicação](release-publication.md); nenhum passo daqui compila o código.
+
+Pré-requisito do host: Linux **x64**. A Release leva o binário nativo do Claude Code da plataforma em que foi publicada, e linux-x64 é
+a única plataforma suportada como host: arm64 e macOS não são. O Node é o do host, **>= 24.21.0 e < 25** no `PATH` (a faixa que o
+campo `node` do manifesto declara). A release não traz Node ([ADR 0015](adr/0015-release-runs-on-the-host-node.md)): o launcher
+executa o `node` do `PATH`, sem `NODE_OPTIONS`, `NODE_PATH` e `NODE_COMPILE_CACHE`. Fora da faixa, todo comando termina com
+`RELEASE_NODE_UNSUPPORTED` (exit 3), a versão encontrada e a faixa exigida. Duas exceções rodam assim mesmo, porque as duas relatam o
+estado da instalação: o `doctor`, que mostra `release:node: blocked`, e o `alert` da unidade de alerta, que publica o motivo no
 webhook (ver [o alerta](#controlador-parado) e o [ADR 0024](adr/0024-the-alert-runs-outside-the-release-node-range.md)).
 
-A release é construída **fora** do host operador por
-`dist/src/entrypoints/release-build.js` (ferramenta de desenvolvimento; nunca roda em produção):
-
-```sh
-node dist/src/entrypoints/release-build.js --release <id> --output <diretório-exclusivo-novo>
-```
-
-A construção compila o binário estático da fábrica, `factory-agent` ([agent/](../agent), o doctor do
-[Contrato de ambiente](environment-contract.md)), para `linux-amd64` e `linux-arm64`, em
-`releases/<id>/agent/<plataforma>/factory-agent`, e fixa o SHA-256 de cada um no campo `agent` do manifesto. Ela exige o
-`go` fixado em [mise.toml](../mise.toml) (`FACTORY_GO`, ou o `go` do `PATH`); outra versão é `RELEASE_GO_NOT_PINNED`, e o
-toolchain nunca é baixado (`GOTOOLCHAIN=local`, `GOPROXY=off`).
-
-O diretório de saída não pode existir (`RELEASE_OUTPUT_EXISTS`); a construção o cria exclusivamente. Toda
-entrada distribuída sob `node_modules` precisa pertencer à closure calculada do lockfile (inclusive o pacote do pi, que os
-Workers carregam como é publicado); dependências ausentes são recusadas, e só opcionais ficam de
-fora: aqueles cujo `os`/`cpu`/`libc` exclui a plataforma e aqueles construídos por um script de instalação (um
-addon nativo), que o npm deixa de instalar, com o que só ele precisa, quando a
-construção falha por falta de compilador (registrados em `metadata.runtime.omittedEdges`, com o motivo).
-
-Ela copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do
-`package-lock.json`, o link relativo `pi-sdk` para o pacote do pi instalado, os skill packs (`assets/skill-pack`) e o
-template da conta Lambda (`assets/lambda`), grava ao lado da `LICENSE` o `THIRD-PARTY-NOTICES` (nome, versão,
-licença declarada e textos de licença e de aviso de cada pacote copiado) e grava
-`release-manifest.json` com a identidade da release, a faixa de Node (major e piso, do Node que roda o build), os pins de
-Pi/Durable/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O resultado é um
-`software-factory-<id>.tar` determinístico, seu `.sha256` e `build-report.json`. Não há bundler, `npm`
-nem download na construção.
-
-Instalação: conferir o archive contra o checksum do build e extraí-lo em uma raiz canônica **nova**; a Factory
-não confere o conteúdo da release depois da extração ([ADR 0014](adr/0014-factory-does-not-check-installed-release-content.md)):
+Baixar os três artefatos da Release, conferir o archive contra o checksum publicado e extraí-lo em uma raiz canônica **nova**; a
+Factory não confere o conteúdo da release depois da extração
+([ADR 0014](adr/0014-factory-does-not-check-installed-release-content.md)):
 
 ```sh
 sha256sum -c software-factory-<id>.tar.sha256   # no diretório do archive; só extrair com "OK"
@@ -721,37 +697,57 @@ tar -xpkf software-factory-<id>.tar -C <raiz>
 <raiz>/factory run                     # mesmo controlador/lock do serviço
 ```
 
-O upgrade é rodado pela release nova com o `node` do host:
-`node <raiz>/releases/<id novo>/dist/src/entrypoints/cli.js upgrade check`. Uma Installation feita com uma release que
-trazia Node não é atualizada: `upgrade check` bloqueia em `upgrade:previous`, e o caminho é instalar de novo numa raiz nova.
+O archive traz o launcher `factory` e a release em `releases/<id>`. O `build-report.json` publicado traz o `archiveSha256` do `.tar`
+e o `manifestSha256` do manifesto, o mesmo que o `doctor` mostra em `release:manifest`.
 
-`doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o
-`manifestSha256` do `build-report.json`, e confere a localização (`releases/<id>` desta raiz), a seleção explícita
-pelo `factory` desta raiz (sha do launcher), se o Node em execução atende à faixa da release (`release:node`) e o diretório privado
-`releases/`. `release:qualification` sai `unverified`: o manifesto declara a identidade e a composição exata do que é
-distribuído e não afirma cobertura funcional, então boot de MicroVM, Docker/TLS, GitHub e modelos reais continuam provas
-separadas, feitas numa qualificação autorizada sobre a composição final. Para o Operador, `unverified` não é `blocked`:
-nada pede ação e o `run` parte com esse check; com os outros checks `ok`, o `doctor` sai com `RUNTIME_UNQUALIFIED`
-(exit 0), que diz que o diagnóstico não é runtime qualificado, e só um check `blocked` recusa a partida. Nenhuma linha
-afirma que os arquivos da release foram conferidos: um arquivo alterado depois da extração não bloqueia nada. No
-`doctor`, uma release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
-manifesto legível é `RELEASE_MANIFEST_MISSING` e nunca é tratada como checkout de desenvolvimento (só o
-marcador versionado `development-checkout.json`, fora de `releases/<id>`, identifica um checkout). O
-controlador faz as mesmas verificações antes de abrir o storage. Uma release executa somente a
-própria raiz (`RELEASE_ROOT_MISMATCH`); não há descoberta, troca implícita de release nem relocação por
-cópia.
+O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não** qualificação
+funcional: ele não substitui as provas separadas, feitas numa qualificação autorizada sobre a composição final. Host operador não
+precisa de TypeScript, ESLint, dependency-cruiser nem `npm`.
 
-A partida compõe a Execution e, onde a Triagem está ligada, também a Triagem, a partir da configuração: uma composição
-recusada recusa a partida inteira, antes de abrir o storage, sem fallback. A recusa é `CONFIGURATION_UNSUPPORTED`, com
-o motivo em `reason` e os papéis recusados em `roles`: `WORKER_PROFILE_UNSUPPORTED` quando um papel pede um
-`provider`/`model` que a release não distribui (os papéis da Execution — `builder`, `standards`, `spec` — ou o papel
-`triager` da Triagem) e `SANDBOX_CONFIGURATION_INVALID` quando a lista `sandboxes` não elege um adapter que esta release
-componha (`roles` vazio). A `message` da recusa diz que o storage não foi aberto e, quando o motivo é o perfil, nomeia o
-que a release aceita.
+`doctor` mostra o id da release e o SHA-256 do manifesto dela (`release:manifest`), para comparar com o `manifestSha256` do
+`build-report.json` publicado, e confere a localização (`releases/<id>` desta raiz), a seleção explícita pelo `factory` desta raiz (sha
+do launcher), se o Node em execução atende à faixa da release (`release:node`) e o diretório privado `releases/`.
+`release:qualification` sai `unverified`: o manifesto declara a identidade e a composição exata do que é distribuído e não afirma
+cobertura funcional, então boot de MicroVM, Docker/TLS, GitHub e modelos reais continuam provas separadas, feitas numa qualificação
+autorizada sobre a composição final. Para o Operador, `unverified` não é `blocked`: nada pede ação e o `run` parte com esse check; com
+os outros checks `ok`, o `doctor` sai com `RUNTIME_UNQUALIFIED` (exit 0), que diz que o diagnóstico não é runtime qualificado, e só um
+check `blocked` recusa a partida. Nenhuma linha afirma que os arquivos da release foram conferidos: um arquivo alterado depois da
+extração não bloqueia nada. No `doctor`, uma release bloqueada é o código de topo `RELEASE_INVALID` (exit 3); uma release sem
+manifesto legível é `RELEASE_MANIFEST_MISSING` e nunca é tratada como checkout de desenvolvimento (só o marcador versionado
+`development-checkout.json`, fora de `releases/<id>`, identifica um checkout). O controlador faz as mesmas verificações antes de abrir
+o storage. Uma release executa somente a própria raiz (`RELEASE_ROOT_MISMATCH`); não há descoberta, troca implícita de release nem
+relocação por cópia.
 
-O checksum do archive prova que ele é o que o build produziu, **não autenticidade** (não há assinatura) e **não**
-qualificação funcional: ele não substitui as provas separadas, feitas numa qualificação autorizada sobre a composição
-final. Host operador não precisa de TypeScript, ESLint, dependency-cruiser nem `npm`.
+A partida compõe a Execution e, onde a Triagem está ligada, também a Triagem, a partir da configuração: uma composição recusada recusa
+a partida inteira, antes de abrir o storage, sem fallback. A recusa é `CONFIGURATION_UNSUPPORTED`, com o motivo em `reason` e os papéis
+recusados em `roles`: `WORKER_PROFILE_UNSUPPORTED` quando um papel pede um `provider`/`model` que a release não distribui (os papéis da
+Execution — `builder`, `standards`, `spec` — ou o papel `triager` da Triagem) e `SANDBOX_CONFIGURATION_INVALID` quando a lista
+`sandboxes` não elege um adapter que esta release componha (`roles` vazio). A `message` da recusa diz que o storage não foi aberto e,
+quando o motivo é o perfil, nomeia o que a release aceita.
+
+### Upgrade entre Releases
+
+A partir da `v0.1.0`, uma Release nova atualiza a instalação da anterior com `upgrade`, sem reinstalar e sem perder dados. O artefato
+novo é extraído ao lado do anterior, nunca sobre ele, e o upgrade roda com a release nova e o `node` do host:
+
+```sh
+<raiz>/factory pause                   # com a release atual; depois pare o controlador e confirme a saída limpa
+tar -xpkf software-factory-<id novo>.tar -C <raiz> releases/<id novo>
+node <raiz>/releases/<id novo>/dist/src/entrypoints/cli.js upgrade check
+node <raiz>/releases/<id novo>/dist/src/entrypoints/cli.js upgrade apply [--migrate <id>]
+<raiz>/factory run                     # a instalação continua pausada; confira o estado e faça `factory unpause`
+```
+
+O `upgrade check` é read-only e lista as checagens de compatibilidade antes de mudar qualquer coisa, entre elas `upgrade:storage`, que
+aceita o formato de armazenamento da release anterior quando o manifesto da nova o declara em `migratesFrom`; o `apply` só executa uma
+migração pedida explicitamente com `--migrate <id>`, cujo id o próprio check nomeia. O upgrade nunca edita o `config.yaml`, o
+`factory.yaml`, a cópia aplicada nem a branch dela: `upgrade:definition` e `upgrade:configuration` decidem com eles antes de trocar a
+seleção. Toda interrupção fica no journal: o controlador não parte até `upgrade resume` completar o upgrade ou `upgrade rollback`
+reselecionar a release anterior, o que só é possível enquanto o armazenamento estiver num formato que a anterior opere.
+
+A promessa começa na `v0.1.0`: uma instalação anterior a ela não é atualizada. Uma release daquelas trazia o próprio Node, e o
+`upgrade check` bloqueia em `upgrade:previous` porque nenhum upgrade atravessa essa mudança; o caminho é instalar a Release publicada
+numa raiz nova, uma vez, como o primeiro externo.
 
 ## Painel (`factory web`)
 
