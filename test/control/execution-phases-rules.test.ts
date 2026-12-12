@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, durableChangeOf, phaseCode, type ExecutionPhase } from '../../src/control/rules/execution-phases.js';
+import {
+  advance,
+  durableChangeOf,
+  durablePairAccepted,
+  durablePairAfter,
+  durableWriteOf,
+  phaseCode,
+  type ExecutionPhase,
+} from '../../src/control/rules/execution-phases.js';
 
 // The phase machine of one Execution through its interface: from the current phase and an event, the named transition, the next phase
 // and the next action. Every expected step is written out by hand, never computed the way the module does.
@@ -270,4 +278,52 @@ test('an unexpected error holds the Execution from any phase, in the phase it ha
 test('a failure is held under the name of the phase it happened in', () => {
   assert.equal(phaseCode('prepare', 'SANDBOX_REFUSED'), 'PREPARE_SANDBOX_REFUSED');
   assert.equal(phaseCode('activate', 'UNEXPECTED_FAILURE'), 'ACTIVATE_UNEXPECTED_FAILURE');
+});
+
+test('the end declares the pair it accepts and the pair it leaves: only a started Execution ends', () => {
+  assert.deepEqual(durableWriteOf({ kind: 'end' }, { state: 'started', phase: 'started' }), {
+    from: { state: 'started', phase: 'started' },
+    to: { state: 'ended', phase: 'completed' },
+  });
+  const others = [
+    { state: 'started', phase: 'completed' },
+    { state: 'reserved', phase: 'activation-requested' },
+    { state: 'reserved', phase: 'booted' },
+    { state: 'ended', phase: 'completed' },
+    { state: 'held', phase: 'started' },
+    { state: 'released', phase: 'prepared' },
+  ] as const;
+  for (const pair of others) assert.equal(durableWriteOf({ kind: 'end' }, pair), null, `a record ${pair.state}/${pair.phase} never ends`);
+});
+
+test('the hold declares the states it accepts and keeps the phase the record holds', () => {
+  for (const state of ['reserved', 'started', 'held'] as const) {
+    const change = durableWriteOf({ kind: 'hold' }, { state, phase: 'booted' });
+    assert.deepEqual(change, { from: { state, phase: 'kept' }, to: { state: 'held', phase: 'kept' } });
+    assert.deepEqual(durablePairAfter(change!, { state, phase: 'booted' }), { state: 'held', phase: 'booted' });
+  }
+  // An Execution that already ended keeps it, in the phase the hold copies to its own record.
+  const ended = durableWriteOf({ kind: 'hold' }, { state: 'ended', phase: 'started' });
+  assert.deepEqual(durablePairAfter(ended!, { state: 'ended', phase: 'started' }), { state: 'ended', phase: 'started' });
+  assert.equal(durableWriteOf({ kind: 'hold' }, { state: 'released', phase: 'booted' }), null);
+});
+
+test('the release before the start declares the reservation it releases and keeps its phase', () => {
+  const change = durableWriteOf({ kind: 'release-before-start' }, { state: 'reserved', phase: 'prepared' });
+  assert.deepEqual(change, { from: { state: 'reserved', phase: 'kept' }, to: { state: 'released', phase: 'kept' } });
+  assert.deepEqual(durablePairAfter(change!, { state: 'reserved', phase: 'prepared' }), { state: 'released', phase: 'prepared' });
+  const others = [
+    { state: 'started', phase: 'started' },
+    { state: 'held', phase: 'booted' },
+    { state: 'ended', phase: 'completed' },
+    { state: 'released', phase: 'booted' },
+  ] as const;
+  for (const pair of others) assert.equal(durableWriteOf({ kind: 'release-before-start' }, pair), null);
+});
+
+test('a side accepts the state it names and the phase it names, or every phase it keeps', () => {
+  assert.equal(durablePairAccepted({ state: 'started', phase: 'started' }, { state: 'started', phase: 'started' }), true);
+  assert.equal(durablePairAccepted({ state: 'started', phase: 'started' }, { state: 'started', phase: 'completed' }), false);
+  assert.equal(durablePairAccepted({ state: 'reserved', phase: 'kept' }, { state: 'reserved', phase: 'booted' }), true);
+  assert.equal(durablePairAccepted({ state: 'reserved', phase: 'kept' }, { state: 'released', phase: 'booted' }), false);
 });

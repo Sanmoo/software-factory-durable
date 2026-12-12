@@ -4,8 +4,12 @@ import { dispatchBlockers, startable } from '../rules/dependencies.js';
 import {
   advance,
   durableChangeOf,
+  durablePairAccepted,
+  durablePairAfter,
+  durableWriteOf,
   type DurableChange,
   type DurablePair,
+  type DurableWrite,
   type ExecutionPhase,
   type PhaseStep,
   type RecordingEvent,
@@ -97,8 +101,15 @@ const note = (work: WorkRecord, event: DispatchEvent, executionId: string, at: s
  */
 function pairChangeOf(execution: ExecutionView, transition: Pick<PhaseEventWrite, 'phase' | 'event'>): DurableChange | null {
   const change = durableChangeOf(transition.phase, transition.event);
-  const pair = pairOf(execution);
-  return pair.state === change.from.state && pair.phase === change.from.phase ? change : null;
+  return durablePairAccepted(change.from, pairOf(execution)) ? change : null;
+}
+
+/** The record leaves `change`, from the pair it holds, at `at`: the state, the recorded phase and the write stamp of the record. */
+function takePair(execution: ExecutionView, change: DurableChange, pair: DurablePair, at: string) {
+  const to = durablePairAfter(change, pair);
+  execution.state = to.state;
+  execution.dispatch.phase = to.phase;
+  execution.dispatch.updatedAt = at;
 }
 
 /**
@@ -108,9 +119,21 @@ function pairChangeOf(execution: ExecutionView, transition: Pick<PhaseEventWrite
 export function applyPhaseTransition(execution: ExecutionView, transition: Pick<PhaseEventWrite, 'phase' | 'event'>, at: string): 'applied' | 'stale' {
   const change = pairChangeOf(execution, transition);
   if (!change) return 'stale';
-  execution.state = change.to.state;
-  execution.dispatch.phase = change.to.phase;
-  execution.dispatch.updatedAt = at;
+  takePair(execution, change, pairOf(execution), at);
+  return 'applied';
+}
+
+/**
+ * The write applied to the record inside a commit the caller already holds, from wherever the machine in memory is: the pair the table
+ * declares must be the record's own, which then takes the destination pair at `at` — the hold and the release keep the phase the record
+ * carries, which the caller copies to its own record afterwards. `stale` writes nothing: the table does not hold this record, which is what
+ * another process changing it leaves.
+ */
+export function applyDurableWrite(execution: ExecutionView, write: DurableWrite, at: string): 'applied' | 'stale' {
+  const pair = pairOf(execution);
+  const change = durableWriteOf(write, pair);
+  if (!change) return 'stale';
+  takePair(execution, change, pair, at);
   return 'applied';
 }
 
