@@ -440,10 +440,14 @@ export const discoveryAhead = (publication: { state: string } | null | undefined
 
 /**
  * The update method a Repair records and follows: `rebase` when the repository accepts only rebase, whatever the configuration says — a merge
- * would fix `mergeable` and leave the pull request unreplayable —, and otherwise the configured method (absent: `rebase` by default).
+ * would fix `mergeable` and leave the pull request unreplayable —, and otherwise the configured method (absent: `rebase` by default). A branch
+ * holding a commit someone else pushed keeps the configured method, for the reason its prompt merges the base: that commit is never rewritten.
  */
-export const recordedRepairUpdate = (configured: RepairUpdate | undefined, accepted: AcceptedMergeMethods | undefined): RepairUpdate | undefined =>
-  rebaseOnly(accepted) ? 'rebase' : configured;
+export const recordedRepairUpdate = (
+  configured: RepairUpdate | undefined,
+  accepted: AcceptedMergeMethods | undefined,
+  human = false,
+): RepairUpdate | undefined => (rebaseOnly(accepted) && !human ? 'rebase' : configured);
 /**
  * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule; always a rebase
  * onto a Stacked Work's Base, as GitHub's native stack requires. A branch holding a commit someone else pushed (`human`) is always updated
