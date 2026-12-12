@@ -33,6 +33,8 @@ import {
   loadWork,
   openCurrentWork,
   readTicketIndex,
+  workExists,
+  type WorkPredicate,
   type WorkRecord,
   type WorkTx,
 } from './work-record.js';
@@ -604,6 +606,30 @@ export function releaseReservation(work: WorkRecord, execution: ExecutionView, a
   budgetHistory(work, 'budget-released', execution.executionId, charge.counter);
 }
 
+/** The record a commit of this module leaves, with the step it took; `stale`: the commit wrote nothing. */
+type WriteResult = { kind: 'advanced'; execution: ExecutionView } | { kind: 'stale' };
+
+/** The record as its commit leaves it, detached from the document: what a caller reads when it only needs the step. */
+const committedRecord = (execution: ExecutionView) => JSON.parse(JSON.stringify(execution)) as ExecutionView;
+
+/**
+ * One commit on the current Execution of the Work, shared by every writer of this module: `predicate` must still hold inside it, `change`
+ * receives the record with the write stamp it takes and the transaction, and a commit that does not find the record is `stale` — nothing
+ * written.
+ */
+async function commitOnCurrent<T extends { kind: string }>(
+  session: Session,
+  work_id: string,
+  executionId: string,
+  predicate: WorkPredicate,
+  change: (execution: ExecutionView, work: WorkRecord, at: string, tx: WorkTx) => T | Promise<T>,
+): Promise<T | { kind: 'stale' }> {
+  const changed = await guardedChange<T>(session, work_id, allOf(currentExecution(executionId), predicate), async (work, tx) =>
+    change(work.execution!, work, new Date().toISOString(), tx),
+  );
+  return changed === 'stale' ? { kind: 'stale' } : changed;
+}
+
 type Expect = { state: ExecutionView['state']; phases: ExecutionView['dispatch']['phase'][] };
 /** Phase transition only when the Execution is still the Work's current one in the expected state/phase (currency check in the commit). */
 export async function advance(
@@ -614,22 +640,17 @@ export async function advance(
   mutate: (execution: ExecutionView, work: WorkRecord, facts: { paused: boolean }) => void | string[],
 ): Promise<{ kind: 'advanced'; execution: ExecutionView } | { kind: 'stale' } | { kind: 'refused'; reasons: string[] }> {
   const expected = ({ execution }: WorkRecord) => execution!.state === expect.state && expect.phases.includes(execution!.dispatch.phase);
-  const advanced = await guardedChange(session, work_id, allOf(currentExecution(executionId), expected), async (work, tx) => {
-    const execution = work.execution!;
+  return commitOnCurrent(session, work_id, executionId, expected, async (execution, work, at, tx) => {
     const refused = mutate(execution, work, { paused: installationPaused(await installationIn(tx)) });
     if (refused?.length) return { kind: 'refused' as const, reasons: refused };
-    execution.dispatch.updatedAt = new Date().toISOString();
-    return { kind: 'advanced' as const, execution: JSON.parse(JSON.stringify(execution)) as ExecutionView };
+    execution.dispatch.updatedAt = at;
+    return { kind: 'advanced' as const, execution: committedRecord(execution) };
   });
-  return advanced === 'stale' ? { kind: 'stale' as const } : advanced;
 }
 
-/** What a write of the phase table's durable rows leaves: the record the commit wrote, or `stale` when the table does not hold its pair. */
-type WriteResult = { kind: 'advanced'; execution: ExecutionView } | { kind: 'stale' };
-
 /**
- * One write of the phase table's durable rows to the Work's current Execution, in one commit: the pair the table declares is the guard, and
- * the caller's change follows it with the write stamp. A record in another pair — another process changed it — is `stale` and nothing is
+ * One write of the phase table's durable rows to the current Execution of the Work: the pair the table declares is the guard, and the
+ * caller's change follows it with the write stamp. A record in another pair — another process changed it — is `stale` and nothing is
  * written, history included.
  */
 async function recordWrite(
@@ -639,14 +660,11 @@ async function recordWrite(
   write: DurableWrite,
   change: (execution: ExecutionView, work: WorkRecord, at: string, tx: WorkTx) => void | Promise<void>,
 ): Promise<WriteResult> {
-  const written = await guardedChange<WriteResult>(session, work_id, currentExecution(executionId), async (work, tx) => {
-    const execution = work.execution!;
-    const at = new Date().toISOString();
+  return commitOnCurrent(session, work_id, executionId, workExists, async (execution, work, at, tx) => {
     if (applyDurableWrite(execution, write, at) === 'stale') return { kind: 'stale' as const };
     await change(execution, work, at, tx);
-    return { kind: 'advanced' as const, execution: JSON.parse(JSON.stringify(execution)) as ExecutionView };
+    return { kind: 'advanced' as const, execution: committedRecord(execution) };
   });
-  return written === 'stale' ? { kind: 'stale' } : written;
 }
 /** The fixed grant purpose of an activity (spec §8): publication activations publish; every other Builder activation only reads. */
 /** v2 ticket 06 (decision 1A): an Execution that publishes in its own boot holds the write grant from its start (the Builder Host refuses every push but the one leased push). */
