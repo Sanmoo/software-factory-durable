@@ -130,10 +130,10 @@ export function createActivationPlan(deps: {
     | { kind: 'insufficient'; reasons: string[] };
   /** A recovery resumes the session when it is compatible, with the new-session plan as its fallback; otherwise it starts the new session. */
   function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumedPrompt: string | null, freshPrompt: string): Plan {
-    if (decision.mode === 'continue' && resumedPrompt)
+    if (decision.mode === 'continue')
       return {
         kind: 'ready',
-        prompt: resumedPrompt,
+        prompt: resumedPrompt ?? freshPrompt,
         resume: null,
         decision,
         continuation: decision.previous,
@@ -301,16 +301,16 @@ export function createActivationPlan(deps: {
               cause: endCause(previous),
             }),
       );
-      // Ticket 28 (spec §5.6): the preserved review state of the interrupted Execution, context only (a delivery to the old session is not
-      // proof it was consumed); its valid opinions are carried at the next handoff when the proposal is unchanged. It always goes in.
+      // The preserved review state of the interrupted Execution, context only (a delivery to the old session is not proof it was consumed);
+      // its valid opinions are carried at the next handoff when the proposal is unchanged. It always goes in.
       // (A substitute after a loss gets none: the captures those opinions were about died with the environment.)
       const review = ports.reviews?.partialRecovery && !packaged ? preservedReviewContext(previous.review?.rounds ?? [], 6000, { carry: true }) : null;
-      const bounded = (text: string) => (review ? `${text}\n\n${review}` : text);
+      const withReview = (text: string) => (review ? `${text}\n\n${review}` : text);
       // A preserved environment resumes the session the interrupted Execution recorded; a loss or a diverged `origin` replaces it.
       const decision = await decideSession(work, execution, previous, current, prepared, pack);
       const resumedPrompt =
         decision.mode === 'continue'
-          ? bounded(
+          ? withReview(
               framed(
                 interruptionResumptionPrompt({
                   executionId: execution.executionId,
@@ -324,7 +324,7 @@ export function createActivationPlan(deps: {
               ),
             )
           : null;
-      return recoveryPlan(decision, resumedPrompt, bounded(prompt));
+      return recoveryPlan(decision, resumedPrompt, withReview(prompt));
     }
     if (!resume) {
       // Bounded like every resumption prompt: an over-large initial prompt blocks explicitly instead of being truncated.
