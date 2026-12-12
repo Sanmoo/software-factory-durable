@@ -100,7 +100,18 @@ test('a conflicting pull request that contains its open Base head is a trunk con
   assert.match(found!.nextStep, /after the Base factory\/1-a is merged/);
   assert.equal(stackTrunkConflict(conflicting(contained), base(), later, found)?.since, at, 'still the same heads');
   assert.equal(stackTrunkConflict(conflicting({ ...contained, baseHead: head }), base({ head }), later, found)?.since, later, 'another Base head');
+  assert.equal(
+    stackTrunkConflict(conflicting(contained), base(), later, { ...found!, head: '9'.repeat(40) })?.since,
+    later,
+    'the same Base head at another own head starts the wait again',
+  );
+  assert.equal(
+    found!.nextStep,
+    'The pull request conflicts only with the trunk: it already contains the head of its Base, and GitHub computes the conflict of a ' +
+      'stacked pull request against the trunk. The Factory resolves it after the Base factory/1-a is merged; nothing to do meanwhile.',
+  );
   assert.equal(stackTrunkConflict(conflicting(null), base({ head }), at)?.code, 'STACK_TRUNK_CONFLICT', 'the Base head itself, no comparison needed');
+  assert.equal(stackTrunkConflict({ ...conflicting(contained), stack: null }, base(), at), null, 'a Work that is not on a stack has no trunk conflict');
 });
 
 test('no trunk conflict without a recorded contained comparison of the current heads, nor without a conflict at the linked head', () => {

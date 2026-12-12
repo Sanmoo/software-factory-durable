@@ -778,7 +778,16 @@ test('a charged correction with a human request needs a publication activation o
   assert.equal(due({ correction: open([reason('HUMAN_CHANGES_REQUESTED', 'review-1')], false) }), false, 'not charged');
   assert.equal(due({ correction: null }), false, 'no correction');
   assert.equal(due({ executions: [implementation('r1', 'c9')] }), false, 'a basis of another correction');
+  assert.equal(due({ executions: [{ executionId: 'r1', request: {} }] }), false, 'a basis that was never charged with any correction');
   assert.equal(due({ executions: [] }), false, 'an unknown basis');
+  assert.equal(
+    due({ correction: open([reason('HUMAN_CHANGES_REQUESTED', 'review-1'), reason('MERGE_CONFLICT', 'main')], true) }),
+    true,
+    'a developer request among observed ones is still a request',
+  );
+  const { reasons: _reasons, ...withoutReasons } = open([], true);
+  assert.equal(due({ correction: withoutReasons }), false, 'a charged correction without reasons carries no request');
+  assert.equal(due({ publication: { basisExecutionId: 'r1', verified: published.verified } }), true, 'a publication that recorded no attempt is due');
   assert.equal(due({ publication: { ...published, verified: null } }), false, 'nothing verified');
   assert.equal(due({ publication: null }), false);
 });

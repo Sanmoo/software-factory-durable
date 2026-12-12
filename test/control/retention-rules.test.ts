@@ -380,6 +380,11 @@ test('every protection is named exactly and only while it holds; a settled Work 
       state,
     );
   for (const state of ['intended', 'published', 'withdrawn']) assert.deepEqual(retentionProtections(commented(state), none), [], state);
+  // The Delivery report of the Work is one more comment of its own: an unsettled send keeps the Work and names the effect.
+  const reported = (state: string) => work({ deliveryReport: { publication: { effectId: 'd-1', state } } } as unknown as Partial<WorkView>);
+  for (const state of ['attempting', 'uncertain', 'conflict', 'failed'])
+    assert.deepEqual(retentionProtections(reported(state), none), ['EFFECT_UNSETTLED:delivery-report:d-1'], state);
+  for (const state of ['intended', 'published', 'withdrawn']) assert.deepEqual(retentionProtections(reported(state), none), [], state);
   assert.deepEqual(retentionProtections(work({ cancellation: { state: 'stopping' } }), none), ['CANCELLATION_STOPPING']);
   assert.deepEqual(retentionProtections(work({ result: 'closed-unmerged', pendingRecovery: {} }), none), ['RECOVERY_PENDING']);
   assert.deepEqual(retentionProtections(work({ result: 'delivered', pendingRecovery: {} }), none), [], 'a delivered cycle continues no recovery');

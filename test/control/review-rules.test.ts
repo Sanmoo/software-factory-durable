@@ -300,6 +300,7 @@ test('a refused verdict note names each field over its limit, and nothing more w
 test('a proposal without changed files lists none beside the required inputs', () => {
   const [standards] = planReviews({ executionId: 'x', round: 1, attempt: 1, handoff });
   assert.doesNotMatch(reviewContext({ round: 1, attempt: 1, handoff }), /Changed files/);
+  assert.equal(reviewContext({ round: 1, attempt: 1, handoff }), 'Review context of review round 1 (attempt 1).\n', 'nothing else to list');
   assert.match(
     standards!.prompt,
     /never count\): \/artifacts\/review\/r1\/index\.json, \/artifacts\/review\/r1\/context-a1\.md, \/artifacts\/instructions\/v2\/sources\.json\.\n\nRead the index first/,
@@ -670,6 +671,18 @@ test('the delivered results carry the notes of each opinion, also in the reduced
   const reduced = deliveryPrompt(input, size(prompt) - 1);
   const bodies = JSON.parse(reduced.slice(reduced.indexOf('['))) as { role: string; notes?: { detail: string }[] }[];
   assert.deepEqual(bodies.find(item => item.role === 'spec')!.notes, [{ detail: 'A revisão é somente de leitura: não rodei o build.' }]);
+  // A note longer than the cut of the bounded results is delivered cut, so the reduced form still fits.
+  const lengthy = {
+    ...input,
+    reviewers: {
+      standards: { opinion: roundOpinion('standards', 2), failure: null },
+      spec: { opinion: { ...noted, notes: [{ detail: 'n'.repeat(250) }] }, failure: null },
+    },
+  };
+  const whole = deliveryPrompt(lengthy);
+  const cut = deliveryPrompt(lengthy, size(whole) - 1);
+  const cutBodies = JSON.parse(cut.slice(cut.indexOf('['))) as { role: string; notes?: { detail: string }[] }[];
+  assert.deepEqual(cutBodies.find(item => item.role === 'spec')!.notes, [{ detail: 'n'.repeat(200) }]);
 });
 
 test('the multi-round delivery tells the Builder exactly how to hand off again', () => {

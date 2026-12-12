@@ -234,14 +234,32 @@ test("a reviewer whose provider refused its key or its request for good stops th
   assert.match(credential?.[1] ?? '', /The API answered 403: "OpenCode Go subscription required\."/);
   assert.match(credential?.[1] ?? '', /`factory login --provider opencode-go --root <root>`/);
   const refused = roundStopOf(refusedRound('WORKER_PROVIDER_REFUSED', { status: 400, message: 'Model blocked' }), false, () => null);
-  assert.equal(refused?.[0], 'REVIEWER_PROVIDER_REFUSED');
-  assert.match(refused?.[1] ?? '', /The API answered 400: "Model blocked"\..*region Global in Settings › Privacy/);
+  assert.deepEqual(refused, [
+    'REVIEWER_PROVIDER_REFUSED',
+    "The model's provider refused the request of a reviewer for good; nothing is retried. The own boot is stopped now. The API answered 400: " +
+      '"Model blocked". Check the model of the role and the privacy settings of the OpenCode workspace (DeepSeek requires the region Global in ' +
+      'Settings › Privacy); then decide: `factory resume <work> --new-review-round --request-id <id>` or `factory cancel <work>`.',
+  ]);
   assert.deepEqual(classifyInterruption('REVIEWER_PROVIDER_REFUSED'), { kind: 'blocking', code: 'REVIEWER_PROVIDER_REFUSED' });
   const end = { outcome: 'failure', code: 'REVIEWER_PROVIDER_REFUSED' };
   assert.equal(blocksReturnedFailure({ result: 'open', cancelling: false, pendingRecovery: false, impediments: [], end, decided: false }), null);
-  const { code, nextStep } = reviewerProviderRefusedImpediment('w-1', [{ role: 'spec', status: 400, message: 'Model blocked' }], '2026-12-10T10:00:00.000Z');
+  const refusedImpediment = (refusals: { role: 'standards' | 'spec'; status: number; message: string }[]) =>
+    reviewerProviderRefusedImpediment('w-1', refusals, '2026-12-10T10:00:00.000Z');
+  const { code, nextStep, scope } = refusedImpediment([{ role: 'spec', status: 400, message: 'Model blocked' }]);
   assert.equal(code, 'RECOVERY_BLOCKED');
+  assert.equal(scope, 'work');
   assert.match(nextStep, /refused the request of the spec reviewer for good \(REVIEWER_PROVIDER_REFUSED\).*The API answered 400: "Model blocked"/);
+  const both = refusedImpediment([
+    { role: 'standards', status: 400, message: 'Model blocked' },
+    { role: 'spec', status: 403, message: 'Region not allowed' },
+  ]).nextStep;
+  assert.match(both, /refused the request of the standards reviewer and the spec reviewer for good \(REVIEWER_PROVIDER_REFUSED\)/);
+  assert.match(both, /The API answered 400: "Model blocked"\. The API answered 403: "Region not allowed"\. Check the model of the role/);
+  assert.match(
+    refusedImpediment([]).nextStep,
+    /The model's provider refused the request of a reviewer for good \(REVIEWER_PROVIDER_REFUSED\); its own boot was stopped and nothing is retried automatically\. Check the model of the role/,
+    'without a recorded refusal the reviewer is unnamed and nothing of the provider is quoted',
+  );
   assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);
   const stopped = { held: { code: 'REVIEWER_PROVIDER_REFUSED' }, end: { outcome: 'failure', code: 'REVIEWER_PROVIDER_REFUSED', cessation: 'confirmed' } };
   assert.equal(decided(facts({}, stopped)), 'accept');

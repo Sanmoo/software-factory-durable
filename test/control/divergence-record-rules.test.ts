@@ -231,6 +231,14 @@ test('only an open Question about a remote change of the publication is withdraw
   for (const value of kept) assert.equal(questionOneToTwo(value), value);
   assert.deepEqual(currentQuestion(1, question({})), question({ state: 'withdrawn' }));
   assert.deepEqual(currentQuestion(3, question({})), question({}), 'the current version is never converted again');
+  const publication = { effectId: 'p-1', state: 'ambiguous', updatedAt: detectedAt, comment: null };
+  const older = { question: { questionId, publication } };
+  assert.deepEqual(
+    currentQuestion(2, older),
+    { question: { questionId, publication: { effectId: 'p-1', state: 'uncertain', failures: 0, comment: null, code: null, updatedAt: detectedAt } } },
+    'version 2 still takes the conversation seam',
+  );
+  assert.equal(currentQuestion(3, older), older, 'the current version is kept as it is');
 });
 
 test('a discard honoured from an answer waives the compared commits too, keeps the last 100 waived, and leases exactly that tip', () => {
@@ -290,4 +298,11 @@ test('a Work runs exactly the conversions after its version', () => {
   assert.deepEqual(latestOf(currentWork(2, work())), { ...unconverted, access }, 'version 2 is not rewritten as version 1');
   const three = work();
   assert.equal(currentWork(3, three), three, 'version 3 keeps its evaluation as it is');
+  const ambiguous = { work: { work_id: 'w1', notices: [{ noticeId: 'n-1', publication: { state: 'ambiguous' } }] } };
+  assert.deepEqual(
+    currentWork(4, ambiguous),
+    { work: { work_id: 'w1', notices: [{ noticeId: 'n-1', publication: { state: 'uncertain' } }] } },
+    'version 4 still takes the conversation seam',
+  );
+  assert.equal(currentWork(5, ambiguous), ambiguous, 'the current version is kept as it is');
 });
