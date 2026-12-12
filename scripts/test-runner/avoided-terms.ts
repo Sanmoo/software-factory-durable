@@ -32,8 +32,12 @@ export function findAvoided(file: string, text: string, terms: readonly string[]
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
       const identifier = node.text;
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      for (const term of terms) if (words(identifier).includes(term)) found.push({ rule: `avoided:${term}`, location: `${file}:${line} ${identifier}` });
+      // A whole word of the identifier is also a substring of it: only those terms need the split, and only a match needs the line.
+      const candidates = terms.filter(term => identifier.toLowerCase().includes(term));
+      const split = candidates.length ? words(identifier) : [];
+      for (const term of candidates)
+        if (split.includes(term))
+          found.push({ rule: `avoided:${term}`, location: `${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} ${identifier}` });
     }
     ts.forEachChild(node, visit);
   };
