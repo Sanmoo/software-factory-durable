@@ -132,7 +132,7 @@
       "file": "src/control/durable/conductor.ts",
       "function": "conductorOf > execute > publishInBoot",
       "complexity": 21,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createConductor` no módulo `conductor.ts`, sem mudar (#717). O #759 renomeou o contêiner para `conductorOf`, que `createConductor` e o `openExecution` dos testes compartilham, sem mudar a função. Baixou para 21 no #923: a descoberta da publicação viva e a ativação de publicação do boot saíram para `recordedLivePublication` e `runPublication`, e a política de push para `publicationPushPolicy`, que o Description gate reusa."
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createConductor` no módulo `conductor.ts`, sem mudar (#717). O #759 renomeou o contêiner para `conductorOf`, que `createConductor` e o `openExecution` dos testes compartilham, sem mudar a função. Baixou para 21 no #923: a descoberta da publicação viva e a ativação de publicação do boot saíram para `recordedLivePublication` e `runPublication`, e a política de push para `publicationPushPolicy`, que o Description gate reusa. A gravação da Discovery do boot (com a Visual evidence lida) e o bloqueio da Publication passaram para a operação do módulo de Discovery (#809)."
     },
     {
       "file": "src/control/durable/conductor.ts",
@@ -256,12 +256,6 @@
     },
     {
       "file": "src/control/durable/dispatch.ts",
-      "function": "createDispatcher > discover",
-      "complexity": 14,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27."
-    },
-    {
-      "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > dispatchOne",
       "complexity": 83,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 91."
@@ -269,8 +263,8 @@
     {
       "file": "src/control/durable/dispatch.ts",
       "function": "createDispatcher > reconcileOne",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
+      "complexity": 14,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20. Baixou para 14 quando a leitura, a decisão e a gravação da Discovery saíram para a operação do módulo de Discovery, que o dispatcher só chama."
     },
     {
       "file": "src/control/durable/dispatch.ts",
