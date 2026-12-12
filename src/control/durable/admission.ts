@@ -411,9 +411,9 @@ function lastCompleteOf(evaluation: DependencyEvaluation, previous: NonNullable<
     : previous;
 }
 
-/** A pile that could not move waits for the Done of its Dependencies: once nothing is pending, its stop lifts and the Work goes on. */
+/** A pile that could not move waits for the Done of its Dependencies: once they are satisfied, its stop lifts and the Work goes on. */
 function liftUnmovedPile(work: WorkRecord, evaluation: DependencyEvaluation) {
-  if (work.stackStop?.cause !== 'pile-not-moved' || evaluation.conclusion === 'pending') return;
+  if (work.stackStop?.cause !== 'pile-not-moved' || evaluation.conclusion !== 'satisfied') return;
   work.stackStop = null;
   work.impediments = work.impediments.filter(item => item.code !== stackStopImpediment);
   work.history.push({ at: evaluation.evaluatedAt, event: 'stack-resumed', origin: 'controller-publication', executionId: null, detail: 'pile-not-moved' });
