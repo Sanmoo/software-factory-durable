@@ -59,7 +59,7 @@ export const promptsOf = (ticket: TicketBrief) => {
   };
 };
 /** The reference, the summary up to its bound and the read_ticket instruction, in all four prompts. */
-export const assertBriefWithinBudget = (ticket: TicketBrief) => {
+export const assertTicketBriefInPrompts = (ticket: TicketBrief) => {
   for (const [label, prompt] of Object.entries(promptsOf(ticket))) {
     assert.ok(prompt.includes(`Ticket: ${ticket.tracker === 'jira' ? 'Jira Card' : 'GitHub issue'} ${ticket.reference} ${ticket.url}.`), label);
     assert.ok(prompt.includes(`${ticket.title}\n`) && prompt.includes(longBody.slice(0, ticketSummaryChars)), label);

@@ -12,7 +12,7 @@ import {
   ticketSummaryChars,
 } from '../../src/control/rules/continuation.js';
 import { recoveryPrompt } from '../../src/control/rules/questions.js';
-import { assertBriefWithinBudget, issue, readWhole } from './ticket-brief-prompts.js';
+import { assertTicketBriefInPrompts, issue, readWhole } from './ticket-brief-prompts.js';
 
 // Rule level (R): pure decisions of ticket 11 (spec §5.5/§6.1/§6.2/§11.3). No I/O.
 const ref = {
@@ -202,7 +202,7 @@ test('AC1: continue carries the answer/scope reason in the same session; it is n
   );
 });
 
-test('AC4: the initial prompt carries every authorized scope change, the many and the long included, never a reduced form', () => {
+test('the initial prompt carries every authorized scope change, the many and the long included, never a reduced form', () => {
   const base = {
     ticketUrl: 'u',
     repository: 'r',
@@ -494,7 +494,7 @@ test('the initial prompt is exactly the implement line with the Work context, th
 });
 
 test('initial, recovery, interruption and reconciliation prompts carry the reference and the summary of a long issue', () => {
-  assertBriefWithinBudget(issue);
+  assertTicketBriefInPrompts(issue);
 });
 
 test('the issue section of a Builder prompt: reference, title, the beginning of the body, read_ticket and gh; no section without a Ticket', () => {
