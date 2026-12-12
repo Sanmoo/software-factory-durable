@@ -146,3 +146,63 @@ test('what bash shows never covers a required source', () => {
   const summary = observer.summary(['/workspace/checkout/docs/A.md']);
   assert.deepEqual([summary.bashCalls, summary.requiredNotFullyRead], [1, ['/workspace/checkout/docs/A.md']]);
 });
+
+// A reviewer consults context that lives outside the checkout and the round's artifacts, such as the guest's SDKs, and the confined read never
+// reaches it: the refusal is an answer, never an unreadable source that costs a clean opinion its conclusion.
+test('a failed read outside the checkout and the round artifacts is an answer, whatever its code, never a failed source', () => {
+  const observer = createReadObserver();
+  observer.observe({ path: '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart' }, { error: new Error('READ_PATH_DENIED') });
+  observer.observe({ path: '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart', offset: 3 }, { error: new Error('GUEST_READ_FAILED') });
+  // The spelling of the path does not matter: `..` is resolved before the decision.
+  observer.observe({ path: '/workspace/../sdks/x.dart' }, { error: new Error('READ_PATH_DENIED') });
+  // A window past the end of a file never read to its end is no exception.
+  observer.observe({ path: '/sdks/lib/box_shadow.dart', offset: 900 }, beyond(900, 20));
+  observer.observe({ path: '/host/notes.txt' }, { error: new Error('READ_BINARY_UNSUPPORTED') });
+  const summary = observer.summary([]);
+  assert.deepEqual([summary.reads, summary.failedReads], [5, []]);
+});
+
+test('a path under /workspace or /artifacts keeps its failed read: the checkout, the round artifacts and their denials are unchanged', () => {
+  const observer = createReadObserver();
+  observer.observe({ path: '/workspace/checkout/src/Denied.java' }, { error: new Error('READ_PATH_DENIED') });
+  observer.observe({ path: '/artifacts/factory-output-other/x.json' }, { error: new Error('READ_PATH_DENIED') });
+  observer.observe({ path: '/workspace/checkout/src/Gone.java' }, { error: new Error('GUEST_READ_FAILED') });
+  assert.deepEqual(observer.summary([]).failedReads, [
+    { path: '/workspace/checkout/src/Denied.java', code: 'READ_PATH_DENIED' },
+    { path: '/artifacts/factory-output-other/x.json', code: 'READ_PATH_DENIED' },
+    { path: '/workspace/checkout/src/Gone.java', code: 'GUEST_READ_FAILED' },
+  ]);
+});
+
+test('an opinion whose only failed reads are outside the checkout stays clean; a required input never read still makes it incomplete', () => {
+  const version = 'e'.repeat(64);
+  const opinion = (observer: ReturnType<typeof createReadObserver>, required: string[]) =>
+    composeOpinion({
+      role: 'spec',
+      invocationId: 'spec-x',
+      status: 'completed',
+      sessionFile: null,
+      finalText: JSON.stringify({
+        role: 'spec',
+        conclusion: 'clean',
+        coverage: { scope: 'broad', justification: 'judged with the SDK context read through bash', examined: ['/workspace/checkout/src/box-shadow.ts'] },
+        findings: [],
+        limitations: [],
+      }),
+      review: { round: 7, attempt: 1, handoffIndexSha256: version, required, missing: [] },
+      model: { providerId: 'openai', modelId: 'gpt-6-luna' },
+      profile: { id: 'p', modelBudget: 'reviewer-v1' },
+      host: observer.summary(required),
+    });
+  const outside = createReadObserver();
+  outside.observe({ path: '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart' }, { error: new Error('READ_PATH_DENIED') });
+  outside.observe({ path: '/sdks/lib/box_shadow.dart', offset: 900 }, beyond(900, 20));
+  const clean = opinion(outside, []);
+  assert.deepEqual([clean.conclusion, clean.hostChecks.downgraded, clean.hostChecks.failedReads], ['clean', [], []]);
+  const unread = opinion(outside, ['/artifacts/review/r7/index.json']);
+  assert.deepEqual(
+    [unread.conclusion, unread.hostChecks.downgraded],
+    ['incomplete', ['REQUIRED_INPUT_NOT_FULLY_READ']],
+    'a required input never read is still incomplete, whatever failed outside',
+  );
+});

@@ -249,6 +249,36 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
   let count = 0;
   let bashCount = 0;
   const normalize = (path: unknown) => (typeof path === 'string' ? posix.normalize(path.startsWith('/') ? path : `/workspace/${path}`) : '');
+  // The reviewer's read reaches the checkout and the round's artifacts alone; a path outside them is context it consults with bash, where no
+  // required input lives. A failure there is therefore an answer, never an unreadable source of the opinion.
+  const outsideRound = (path: string) => path !== '' && !(path.startsWith('/workspace/') || path.startsWith('/artifacts/'));
+  /**
+   * Whether a failed read is an answer the reviewer can act on rather than a failed source: a directory, an absent path, or a path outside the
+   * checkout and the round's artifacts, which only bash reaches.
+   */
+  const answered = (path: string, error: unknown) =>
+    (error instanceof Error && (error.message.startsWith('READ_IS_DIRECTORY') || error.message.startsWith('READ_NOT_FOUND'))) || outsideRound(path);
+  /** The offset the failed read asked for, when it is a whole line number; the file is then read again from there. */
+  const offsetOf = (input: { offset?: unknown }) =>
+    typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset > 0 ? { offset: input.offset } : {};
+  /** The failed read of the opinion, bounded, with the code of the failure and the offset of the window it asked for. */
+  const failureOf = (path: string, offset: { offset: number } | Record<string, never>, error: unknown): FailedRead => ({
+    path: path.slice(0, 1024),
+    code: error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : 'READ_FAILED',
+    ...offset,
+  });
+  /** A read that failed: an answer is dropped here, a window past the end waits for the summary, and anything else is a failed read of the opinion. */
+  const refused = (path: string, input: { offset?: unknown }, error: unknown, content: readonly { text?: string }[] | undefined) => {
+    if (answered(path, error)) return;
+    const message = error instanceof Error ? error.message : (content ?? []).map(block => block.text ?? '').join('');
+    const offset = offsetOf(input);
+    if (pastEndMessage.test(message)) {
+      // Decided at the summary: it is a failed read only if the file was never read to its last line.
+      if (pastEnd.length < 50) pastEnd.push({ path: path.slice(0, 1024), code: 'READ_BEYOND_END', ...offset });
+      return;
+    }
+    if (failures.length < 50) failures.push(failureOf(path, offset, error));
+  };
   return {
     /** A `bash` call of the reviewer: counted for the opinion, never a read (nothing it shows covers a required input). */
     observeBash() {
@@ -260,24 +290,7 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
       const path = normalize(input.path);
       // An isError result is a failed read (never coverage), exactly like a thrown one.
       if ('error' in outcome || outcome.isError === true) {
-        const error = 'error' in outcome ? outcome.error : undefined;
-        // Ticket 13: reading a directory is an answer (READ_IS_DIRECTORY), never a failed source read and never coverage.
-        if (error instanceof Error && error.message.startsWith('READ_IS_DIRECTORY')) return;
-        // Ticket 14: an absent path is an answer too; a REQUIRED input that is absent is still never fully read (incomplete).
-        if (error instanceof Error && error.message.startsWith('READ_NOT_FOUND')) return;
-        const message = error instanceof Error ? error.message : ('content' in outcome ? (outcome.content ?? []) : []).map(block => block.text ?? '').join('');
-        const offset = typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset > 0 ? { offset: input.offset } : {};
-        if (pastEndMessage.test(message)) {
-          // Decided at the summary: it is a failed read only if the file was never read to its last line.
-          if (pastEnd.length < 50) pastEnd.push({ path: path.slice(0, 1024), code: 'READ_BEYOND_END', ...offset });
-          return;
-        }
-        if (failures.length < 50)
-          failures.push({
-            path: path.slice(0, 1024),
-            code: error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : 'READ_FAILED',
-            ...offset,
-          });
+        refused(path, input, 'error' in outcome ? outcome.error : undefined, 'content' in outcome ? outcome.content : undefined);
         return;
       }
       const offset = typeof input.offset === 'number' && input.offset > 0 ? input.offset : 1;

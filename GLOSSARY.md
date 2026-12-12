@@ -144,7 +144,7 @@ _Avoid_: pedido de correção (a correção é a do Preservation gate)
 Problema que um Reviewer aponta numa Proposta, com a sua base e o seu local.
 
 **Limitation** (Limitação):
-O que impediu um Revisor de julgar a Proposta por inteiro, como uma fonte ilegível, uma leitura truncada ou contexto insuficiente. Torna a Opinião incompleta.
+O que impediu um Revisor de julgar a Proposta por inteiro, como uma fonte ilegível, uma leitura truncada ou contexto insuficiente. Torna a Opinião incompleta. Um arquivo de fora do repositório e dos artefatos da rodada que não pôde ser lido não é Limitação.
 
 **Reviewer note** (Observação):
 Ressalva de um Revisor que não o impede de julgar a Proposta, como não ter rodado as Validações. Vai para o Builder e para o PR, não pede Tratamento e não bloqueia nada.
