@@ -4,7 +4,6 @@ import {
   continuationPrompt,
   guestCheckoutPath,
   initialPrompt,
-  promptBudgetBytes,
   recoveryContext,
   scopeReasonDecision,
   scopeUpdateDecision,
@@ -203,7 +202,7 @@ test('AC1: continue carries the answer/scope reason in the same session; it is n
   );
 });
 
-test('AC4: the initial prompt is bounded exactly like the resumption prompts (too-large blocks instead of truncating)', () => {
+test('AC4: the initial prompt carries every authorized scope change, the many and the long included, never a reduced form', () => {
   const base = {
     ticketUrl: 'u',
     repository: 'r',
@@ -222,7 +221,9 @@ test('AC4: the initial prompt is bounded exactly like the resumption prompts (to
   const withReviews = initialPrompt({ ...base, reviews: true, scopeUpdates: [] });
   assert.ok(withReviews.kind === 'prompt' && /reviews=factory-handoff/.test(withReviews.prompt));
   const huge = initialPrompt({ ...base, scopeUpdates: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ scopeUpdateId: `s${n}`, reason: '€'.repeat(2000) })) });
-  assert.equal(huge.kind, 'too-large');
+  assert.equal(huge.kind, 'prompt');
+  assert.ok(huge.kind === 'prompt' && Buffer.byteLength(huge.prompt) > 15000);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.ok(huge.kind === 'prompt' && huge.prompt.includes(`Authorized scope change s${n}`), `s${n}`);
 });
 
 test('Visual evidence: the initial prompt names the evidence directory in the execution context only when the repository has it on', () => {
@@ -441,16 +442,20 @@ test('the continue message is exactly the protocol line, the answer, the scope c
       ].join('\n'),
     },
   );
-  const sized = (bytes: number) => {
-    const probe = continuationPrompt({ ...input, repair: [''] });
-    const length = probe.kind === 'prompt' ? new TextEncoder().encode(probe.prompt).length : 0;
-    return continuationPrompt({ ...input, repair: ['x'.repeat(bytes - length)] });
-  };
-  assert.equal(sized(promptBudgetBytes).kind, 'prompt');
-  assert.deepEqual(sized(promptBudgetBytes + 1), { kind: 'insufficient', reasons: ['CONTINUATION_TOO_LARGE'] });
+  // No size of its own: the whole answer, scope change and repair go in the `continue`, however large it is.
+  const large = continuationPrompt({
+    ...input,
+    answer: { questionId: 'q1', text: 'Use a.md'.repeat(2000), author: 'Sanmoo', origin: 'github-comment' },
+    scopeUpdates: [{ scopeUpdateId: 's1', reason: 'Also the CHANGELOG. '.repeat(800) }],
+    repair: [`REPAIR ${'x'.repeat(20000)}`],
+  });
+  assert.equal(large.kind, 'prompt');
+  const whole = large.kind === 'prompt' ? large.prompt : '';
+  assert.ok(new TextEncoder().encode(whole).length > 50000, 'far past the removed budget');
+  assert.ok(whole.includes('Use a.md'.repeat(2000)) && whole.includes('Also the CHANGELOG. '.repeat(800)) && whole.includes(`REPAIR ${'x'.repeat(20000)}`));
 });
 
-test('the initial prompt is exactly the implement line with the Work context, then the scope changes, and is bounded', () => {
+test('the initial prompt is exactly the implement line with the Work context, then the scope changes, whole', () => {
   const base = {
     ticketUrl: 'u',
     repository: 'r',
@@ -478,16 +483,17 @@ test('the initial prompt is exactly the implement line with the Work context, th
       'Before implementing a scope change, preserve a NEW request version that records it (never edit an earlier version).',
     ].join('\n'),
   });
-  const sized = (bytes: number) => {
-    const probe = initialPrompt({ ...base, scopeUpdates: [], ticketUrl: '' });
-    const length = probe.kind === 'prompt' ? new TextEncoder().encode(probe.prompt).length : 0;
-    return initialPrompt({ ...base, scopeUpdates: [], ticketUrl: 'x'.repeat(bytes - length) });
-  };
-  assert.equal(sized(promptBudgetBytes).kind, 'prompt');
-  assert.deepEqual(sized(promptBudgetBytes + 1), { kind: 'too-large', bytes: promptBudgetBytes + 1 });
+  const large = initialPrompt({
+    ...base,
+    scopeUpdates: Array.from({ length: 8 }, (_value, index) => ({ scopeUpdateId: `s${index}`, reason: `Concrete change ${index}: ${'€'.repeat(1900)}` })),
+  });
+  assert.equal(large.kind, 'prompt');
+  const whole = large.kind === 'prompt' ? large.prompt : '';
+  assert.ok(new TextEncoder().encode(whole).length > 15000, 'the scope changes the operator authorized are never cut');
+  for (let index = 0; index < 8; index++) assert.ok(whole.includes(`Concrete change ${index}: ${'€'.repeat(1900)}`), `scope change ${index}`);
 });
 
-test('initial, recovery, interruption and reconciliation prompts carry the reference and the summary of a long issue, within the budget', () => {
+test('initial, recovery, interruption and reconciliation prompts carry the reference and the summary of a long issue', () => {
   assertBriefWithinBudget(issue);
 });
 

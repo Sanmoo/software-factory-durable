@@ -7,7 +7,6 @@ import { withNotice, type RecreatedContext } from '../rules/boot-notice.js';
 import {
   continuationPrompt,
   initialPrompt,
-  promptBudgetBytes,
   recoveryContext,
   scopeSection,
   sessionDecision,
@@ -136,8 +135,8 @@ export function createActivationPlan(deps: {
       }
     | { kind: 'refused'; reasons: string[] }
     | { kind: 'insufficient'; reasons: string[] };
-  /** A recovery resumes the session when its prompt fits, with the new-session plan as its fallback; otherwise it starts the new session. */
-  function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumedPrompt: string | null, freshPrompt: string | null): Plan {
+  /** A recovery resumes the session when it is compatible, with the new-session plan as its fallback; otherwise it starts the new session. */
+  function recoveryPlan(decision: NonNullable<ExecutionView['request']['session']>, resumedPrompt: string | null, freshPrompt: string): Plan {
     if (decision.mode === 'continue' && resumedPrompt)
       return {
         kind: 'ready',
@@ -145,11 +144,9 @@ export function createActivationPlan(deps: {
         resume: null,
         decision,
         continuation: decision.previous,
-        ...(freshPrompt ? { fallback: { prompt: freshPrompt, decision: { ...decision, mode: 'replace' as const } } } : {}),
+        fallback: { prompt: freshPrompt, decision: { ...decision, mode: 'replace' as const } },
       };
-    if (!freshPrompt) return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
-    const replaced = decision.mode === 'continue' ? { ...decision, mode: 'replace' as const, reason: 'CONTINUATION_TOO_LARGE' } : decision;
-    return { kind: 'ready', prompt: freshPrompt, resume: null, decision: replaced, continuation: null };
+    return { kind: 'ready', prompt: freshPrompt, resume: null, decision, continuation: null };
   }
   /**
    * Whether the next activation continues the session `previous` recorded or replaces it (`sessionDecision`). A lost environment or a branch
@@ -312,14 +309,10 @@ export function createActivationPlan(deps: {
             }),
       );
       // Ticket 28 (spec §5.6): the preserved review state of the interrupted Execution, context only (a delivery to the old session is not
-      // proof it was consumed); its valid opinions are carried at the next handoff when the proposal is unchanged. Dropped under the bound.
+      // proof it was consumed); its valid opinions are carried at the next handoff when the proposal is unchanged. It always goes in.
       // (A substitute after a loss gets none: the captures those opinions were about died with the environment.)
       const review = ports.reviews?.partialRecovery && !packaged ? preservedReviewContext(previous.review?.rounds ?? [], 6000, { carry: true }) : null;
-      const bounded = (text: string) => {
-        const withReview = review ? `${text}\n\n${review}` : text;
-        if (new TextEncoder().encode(withReview).length <= promptBudgetBytes) return withReview;
-        return new TextEncoder().encode(text).length <= promptBudgetBytes ? text : null;
-      };
+      const bounded = (text: string) => (review ? `${text}\n\n${review}` : text);
       // A preserved environment resumes the session the interrupted Execution recorded; a loss or a diverged `origin` replaces it.
       const decision = await decideSession(work, execution, previous, current, prepared, pack);
       const resumedPrompt =
@@ -357,7 +350,6 @@ export function createActivationPlan(deps: {
         ticket: ticketBriefOf(work.ticket, execution.request),
         visualEvidence: visualEvidenceOf(configuredScope(work)),
       });
-      if (initial.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
       return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt, ...moved]).join('\n'), resume: null, decision: null, continuation: null };
     }
     if (resume.reason === 'PUBLICATION_REQUESTED') return publicationPlan(work, execution, prepared, pack, current ?? null, skillDirectory);
@@ -463,7 +455,6 @@ export function createActivationPlan(deps: {
           })
         : null,
     });
-    if (recovered.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     return { kind: 'ready', prompt: recovered.prompt, resume, decision, continuation: null };
   }
   /**
@@ -635,7 +626,6 @@ export function createActivationPlan(deps: {
       notes: publicationReviewerNotes(current, requested.verified.executionId),
       visualEvidence: visualEvidenceOf(configuredScope(work)),
     });
-    if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
   }
 
@@ -714,7 +704,6 @@ export function createActivationPlan(deps: {
       recreated: prepared.recreated?.notice ?? null,
       ticket: ticketBriefOf(work.ticket, execution.request),
     });
-    if (prompt.kind === 'too-large') return { kind: 'insufficient', reasons: ['PROMPT_TOO_LARGE'] };
     return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
   }
 

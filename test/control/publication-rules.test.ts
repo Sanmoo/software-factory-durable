@@ -1245,11 +1245,9 @@ test('the publication request states every fact and step exactly, and is refused
     steps(lines(publicationPrompt({ ...input, expectedRemote: { state: 'present', sha: head } })))[0],
     `2. The remote branch ${branch} already holds the verified commit ${head}: do NOT push.`,
   );
-  const bytes = (value: ReturnType<typeof publicationPrompt>) => (value.kind === 'prompt' ? new TextEncoder().encode(value.prompt).length : value.bytes);
-  const filler = 15000 - bytes(publicationPrompt({ ...input, reason: '' }));
-  const atBudget = publicationPrompt({ ...input, reason: 'x'.repeat(filler) });
-  assert.deepEqual([atBudget.kind, bytes(atBudget)], ['prompt', 15000]);
-  assert.deepEqual(publicationPrompt({ ...input, reason: 'x'.repeat(filler + 1) }), { kind: 'too-large', bytes: 15001 });
+  // No size of its own: a long reason and the whole lists of findings and notes still make one publication instruction.
+  const long = publicationPrompt({ ...input, reason: 'x'.repeat(20000) });
+  assert.deepEqual([long.kind, long.kind === 'prompt' && new TextEncoder().encode(long.prompt).length > 20000], ['prompt', true]);
 });
 
 const findingsInput = {

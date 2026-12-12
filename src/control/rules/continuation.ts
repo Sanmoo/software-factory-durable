@@ -166,8 +166,6 @@ export function scopeSection(updates: readonly ScopeText[]): string[] {
     fenced(update.reason),
   ]);
 }
-export const promptBudgetBytes = 15000;
-const bytes = (text: string) => new TextEncoder().encode(text).length;
 /**
  * The `continue` message to the SAME compatible session (spec §5.5: "Sessão compatível: `continue` com resposta/feedback/motivo"). It never
  * restarts `/implement`; it carries the accepted answer and/or the authorized scope changes, and refuses to be empty. It cites only the
@@ -186,7 +184,7 @@ export function continuationPrompt(input: {
   repair?: readonly string[];
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
-}): { kind: 'prompt'; prompt: string } | { kind: 'insufficient'; reasons: ['RESUME_TRIGGER_MISSING' | 'CONTINUATION_TOO_LARGE'] } {
+}): { kind: 'prompt'; prompt: string } | { kind: 'insufficient'; reasons: ['RESUME_TRIGGER_MISSING'] } {
   if (!input.answer && input.scopeUpdates.length === 0 && !input.repair?.length) return { kind: 'insufficient', reasons: ['RESUME_TRIGGER_MISSING'] };
   const prompt = withNotice(input.recreated, [
     'continue',
@@ -210,7 +208,6 @@ export function continuationPrompt(input: {
       : []),
     ...(input.repair ?? []),
   ]).join('\n');
-  if (bytes(prompt) > promptBudgetBytes) return { kind: 'insufficient', reasons: ['CONTINUATION_TOO_LARGE'] };
   return { kind: 'prompt', prompt };
 }
 
@@ -251,8 +248,8 @@ export function ticketSummaryLines(brief: TicketBrief): string[] {
   ];
 }
 /**
- * The Ticket section of every first prompt of a Builder session: its reference and a bounded summary, never the whole text, so the size of
- * the Ticket never blocks an activation. The Builder reads the whole Ticket, comments included, with the Factory's `read_ticket` tool.
+ * The Ticket section of every first prompt of a Builder session: its reference and a bounded summary, never the whole text (the Ticket is
+ * read whole with `read_ticket`, never quoted). The Builder reads the whole Ticket, comments included, with the Factory's `read_ticket` tool.
  */
 export function ticketBriefSection(brief: TicketBrief | null | undefined): string[] {
   if (!brief) return [];
@@ -265,7 +262,7 @@ export function ticketBriefSection(brief: TicketBrief | null | undefined): strin
   ];
 }
 
-/** First prompt of an initial Builder activation: `/implement <ticket>` plus the authorized scope changes, bounded (never a silent truncation). */
+/** First prompt of an initial Builder activation: `/implement <ticket>` plus every authorized scope change, whole. */
 export function initialPrompt(input: {
   ticketUrl: string;
   repository: string;
@@ -283,7 +280,7 @@ export function initialPrompt(input: {
   ticket?: TicketBrief | null;
   /** The repository has Visual evidence on: the context names the directory the Factory publishes (the `implement` skill reads it). */
   visualEvidence?: boolean;
-}): { kind: 'prompt'; prompt: string } | { kind: 'too-large'; bytes: number } {
+}): { kind: 'prompt'; prompt: string } {
   const prompt = [
     [
       `/implement ${input.ticketUrl}`,
@@ -308,6 +305,5 @@ export function initialPrompt(input: {
       : []),
     ...ticketBriefSection(input.ticket),
   ].join('\n');
-  const size = bytes(prompt);
-  return size <= promptBudgetBytes ? { kind: 'prompt', prompt } : { kind: 'too-large', bytes: size };
+  return { kind: 'prompt', prompt };
 }

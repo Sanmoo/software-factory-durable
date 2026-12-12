@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
-import { promptBudgetBytes, type QuestionView, type RefusedTicketView } from '../../src/control/index.js';
+import type { QuestionView, RefusedTicketView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { failedGateReason } from '../control/publication-doubles.js';
 import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
@@ -610,14 +610,13 @@ When(
     return builderProposes(this);
   },
 );
-/** The specification the developer writes in a comment of a long Ticket: well above the budget of a Builder's prompt. */
+/** The specification the developer writes in a comment of a long Ticket: far more text than a Builder's prompt could carry. */
 const longSpecification = `## Especificação\n${Array.from({ length: 240 }, (_, line) => `- Regra ${line + 1}: o upload repete com espera crescente.`).join('\n')}`;
 /** The Builder reads the whole long Ticket with read_ticket, while its prompt carries only the Ticket's reference and summary. */
 const builderReadsLongSpecification: Step = async world => {
   const read = await (await world.factory()).agents.builderReadsTicket(world.until.bind(world));
   assert.ok(read.ticket.includes(longSpecification), 'o Builder não leu a especificação inteira do Ticket');
   assert.ok(!read.prompt.includes(longSpecification), 'o prompt do Builder traz a especificação inteira');
-  assert.ok(Buffer.byteLength(read.prompt) <= promptBudgetBytes, 'o prompt do Builder passa do orçamento');
 };
 Given('um Ticket no GitHub com uma especificação longa num comentário do desenvolvedor', async function (this: FactoryWorld) {
   await ticket(this);
