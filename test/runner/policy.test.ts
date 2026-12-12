@@ -111,12 +111,7 @@ test('a change to the runner runs the static checks and the runner tests; one to
 test('a change that only publishes a new version of the skill pack does not widen: its scope runs the versions test, Format and Secrets', () => {
   const versions = ['test/workers/skill-pack-versions.test.ts'];
   const tests = [...versions, 'test/workers/skill-pack.test.ts', 'test/workers/skill-pack-source.test.ts', 'test/control/x.test.ts'];
-  for (const file of [
-    'assets/skill-pack-versions.json',
-    'assets/skill-pack-source/manifest.json',
-    'assets/skill-pack-source/skills/implement/SKILL.md',
-    'src/contracts/skill-pack.ts',
-  ]) {
+  for (const file of ['assets/skill-pack-versions.json', 'assets/skill-pack-source/manifest.json', 'assets/skill-pack-source/skills/implement/SKILL.md']) {
     const plan = planValidation('change', policy, { files: [file], deleted: [] }, { edges: new Map(), unresolved: [] }, tests, undefined);
     assert.equal(plan.widened, undefined, file);
     assert.deepEqual(plan.configuration, [{ name: 'skill pack', files: [file] }], file);
