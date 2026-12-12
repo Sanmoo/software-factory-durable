@@ -17,43 +17,14 @@ import {
   unpublishedBeforeStop,
   unpublishedBeforeStopStep,
   verifiedHeadOnOrigin,
-  type CandidateFacts,
 } from '../../src/control/rules/publication.js';
 import type { ExecutionView, PublicationView } from '../../src/control/types.js';
+import { app, expectOf, main, observed, own, type Side } from './publication-discovery-fixture.js';
 
 // Rule level (R), ticket 61: a concurrent OWN publication of another Work of this installation (its own branch at a head Control recorded for
 // that Work's publication) is not an unexpected ref change; anything else still is. No I/O: the other Works' records are plain data.
-const app = { login: 'factory-app[bot]', id: 41898282 };
-const protectedBase = { state: 'pull-request-required' as const, sources: ['ruleset:1'] };
-const main = { 'refs/heads/main': 'b'.repeat(40) };
-type Side = { workId: string; ticket: number; branch: string; head: string; pull: number };
 const a: Side = { workId: '2dd8c691-0000-4000-8000-000000000124', ticket: 124, branch: 'factory/124-2dd8c691', head: '3'.repeat(40), pull: 131 };
 const b: Side = { workId: 'f4f421b6-0000-4000-8000-000000000125', ticket: 125, branch: 'factory/125-f4f421b6', head: 'c'.repeat(40), pull: 130 };
-const expectOf = (side: Side) => ({ workId: side.workId, ticketNumber: side.ticket, branch: side.branch, base: 'main', repositoryId: 3, head: side.head, app });
-const own = (side: Side): CandidateFacts => ({
-  pullRequestId: 9000 + side.pull,
-  nodeId: `PR_${side.pull}`,
-  number: side.pull,
-  url: `https://github.com/acme/project/pull/${side.pull}`,
-  state: 'open',
-  merged: false,
-  draft: true,
-  headRef: side.branch,
-  headSha: side.head,
-  baseRef: 'main',
-  headRepositoryId: 3,
-  author: { id: app.id, login: app.login, type: 'Bot' },
-  body: [publicationMarker(side.workId), '## Summary', `Closes #${side.ticket}`, '## Validation', 'Gate passed.', '## Risk', 'Low.'].join('\n'),
-  association: ['closing-reference', 'known-branch'],
-});
-const observed = (side: Side, refs: Record<string, string>) => ({
-  kind: 'observed' as const,
-  repositoryId: 3,
-  candidates: [own(side)],
-  branch: { state: 'present' as const, sha: side.head },
-  refs: { state: 'complete' as const, refs },
-  baseProtection: protectedBase,
-});
 /** A Work record as the dispatcher lists it (only the fields the rule reads). */
 const record = (side: Side, publication: Partial<PublicationView> | null, repositoryId = 3) => ({
   work_id: side.workId,

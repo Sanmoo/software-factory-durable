@@ -123,6 +123,8 @@ export type DescriptionVisualEvidence = { repository: string; observation: NonNu
 export const descriptionVisualEvidenceOf = (repository: string, observation: PublicationDiscovery['visualEvidence']): DescriptionVisualEvidence | undefined =>
   observation && { repository, observation };
 type Expect = { workId: string; branch: string; base: string; repositoryId: number; head: string; app: FactoryAppIdentity | null } & DescriptionTicket;
+/** The same expectation once the guard past the App identity established it: everything below it may name the guest's App. */
+type ExpectWithApp = Expect & { app: FactoryAppIdentity };
 /** Work ids named by marker lines of a body (a marker of another Work never correlates). */
 const markersOf = (body: string | null) => (body ?? '').split(/\r?\n/).map(line => markerLine.exec(line.trim())?.[1]);
 
@@ -477,8 +479,7 @@ export function unsettledConcurrentPushes(changed: readonly string[], now: Recor
 function refChangeDecision(
   input: Parameters<typeof decideDiscovery>[0],
   observation: Extract<DiscoveryObservation, { kind: 'observed' }>,
-  expect: Expect,
-  app: FactoryAppIdentity,
+  expect: ExpectWithApp,
   ownPullRequest: CandidateFacts | null,
   candidates: Summary,
 ): DiscoveryDecision | null {
@@ -489,7 +490,7 @@ function refChangeDecision(
     before: input.refsBefore,
     now: refs.refs,
     activity: observation.refActivity,
-    app,
+    app: expect.app,
     otherBranches: input.otherBranches,
     cleanups: input.cleanups,
   }).slice(0, 16);
@@ -764,10 +765,11 @@ export function decideDiscovery(input: {
   feedbackPublication?: boolean;
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
-  const { expect, observation } = input;
+  const { expect: expectation, observation } = input;
   if (observation.kind === 'incomplete') return { outcome: 'incomplete', reasons: [observation.code], candidates: [] };
   // Without the pinned App identity nothing can be recognized as own: decide nothing (resolved again on a later cycle).
-  if (!expect.app) return { outcome: 'incomplete', reasons: ['FACTORY_APP_IDENTITY_UNKNOWN'], candidates: [] };
+  if (!expectation.app) return { outcome: 'incomplete', reasons: ['FACTORY_APP_IDENTITY_UNKNOWN'], candidates: [] };
+  const expect: ExpectWithApp = { ...expectation, app: expectation.app };
   const classified = observation.candidates.map(candidate => ({ candidate, ...classifyCandidate(candidate, expect) }));
   const candidates: Summary = classified.map(item => ({ number: item.candidate.number, url: item.candidate.url, own: item.own, reasons: item.reasons }));
   // Ticket 21: the LINKED own PR (same immutable id) whose only difference is its base: a target-branch change, never "another PR".
@@ -814,7 +816,7 @@ export function decideDiscovery(input: {
     : [];
   const stopped = attemptStop(input, observation, own, unknownPulls, blocked);
   if (stopped) return { ...stopped, candidates };
-  const refsDecided = refChangeDecision(input, observation, expect, expect.app, own[0] ?? null, candidates);
+  const refsDecided = refChangeDecision(input, observation, expect, own[0] ?? null, candidates);
   if (refsDecided) return refsDecided;
   if (unknownPulls.length) return { outcome: 'held', reasons: unknownPulls, candidates };
   const tip = observation.branch;

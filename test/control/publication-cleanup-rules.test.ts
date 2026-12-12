@@ -1,44 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decideDiscovery, otherWorkCleanups, publicationMarker, type CandidateFacts, type PushActivity } from '../../src/control/rules/publication.js';
+import { decideDiscovery, otherWorkCleanups, type PushActivity } from '../../src/control/rules/publication.js';
 import type { PublicationView } from '../../src/control/types.js';
+import { app, expectOf, main, observed, type Side } from './publication-discovery-fixture.js';
 
 // Rule level (R): the Cleanup of a Delivered Work deletes that Work's own branch, and GitHub's push activity names the Factory App for it (the
 // App of Control and the App of the guest are the same). Another Work's publication window is not the guest's effect just because of that:
 // what Control's own Cleanup recorded explains the deletion — the resource `remote-branch:<branch>` of that Work at exactly the merged own
 // pull request head, with a `removed` attempt. No I/O: the other Works' records are plain data.
-const app = { login: 'factory-app[bot]', id: 41898282 };
-const protectedBase = { state: 'pull-request-required' as const, sources: ['ruleset:1'] };
-const main = { 'refs/heads/main': 'b'.repeat(40) };
-type Side = { workId: string; ticket: number; branch: string; head: string; pull: number };
 const a: Side = { workId: '2dd8c691-0000-4000-8000-000000000815', ticket: 815, branch: 'factory/815-2dd8c691', head: '3'.repeat(40), pull: 141 };
 const b: Side = { workId: 'f4f421b6-0000-4000-8000-000000000138', ticket: 138, branch: 'factory/138-f4f421b6', head: 'c'.repeat(40), pull: 137 };
-const expectOf = (side: Side) => ({ workId: side.workId, ticketNumber: side.ticket, branch: side.branch, base: 'main', repositoryId: 3, head: side.head, app });
-const own = (side: Side): CandidateFacts => ({
-  pullRequestId: 9000 + side.pull,
-  nodeId: `PR_${side.pull}`,
-  number: side.pull,
-  url: `https://github.com/acme/project/pull/${side.pull}`,
-  state: 'open',
-  merged: false,
-  draft: true,
-  headRef: side.branch,
-  headSha: side.head,
-  baseRef: 'main',
-  headRepositoryId: 3,
-  author: { id: app.id, login: app.login, type: 'Bot' },
-  body: [publicationMarker(side.workId), '## Summary', `Closes #${side.ticket}`, '## Validation', 'Gate passed.', '## Risk', 'Low.'].join('\n'),
-  association: ['closing-reference', 'known-branch'],
-});
-const observed = (side: Side, refs: Record<string, string>, activity?: Record<string, PushActivity>) => ({
-  kind: 'observed' as const,
-  repositoryId: 3,
-  candidates: [own(side)],
-  branch: { state: 'present' as const, sha: side.head },
-  refs: { state: 'complete' as const, refs },
-  baseProtection: protectedBase,
-  ...(activity ? { refActivity: activity } : {}),
-});
 /** The snapshot of Work A's request, taken while Work B's branch was still there at its merged own pull request head. */
 const snapshot = { ...main, [`refs/heads/${b.branch}`]: b.head };
 /** The read after Work B's Cleanup deleted its branch: the ref is gone from the listing. */
