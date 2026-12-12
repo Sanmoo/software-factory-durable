@@ -88,8 +88,13 @@ export function parseManifest(value: unknown, exists: (file: string) => boolean)
   return entries;
 }
 
+/**
+ * Lanes of the test pass. fast leaves half the cores to the session that runs it. ci/full run one lane more than the cores: a test file waits
+ * on the disk (SQLite commits), on timers and on the processes it starts for part of its time, and with one lane per core those waits left
+ * a quarter of two cores idle.
+ */
 export function concurrencyFor(tier: Tier, cpus: number): number {
-  return Math.max(1, tier === 'fast' ? Math.floor(cpus / 2) : cpus);
+  return tier === 'fast' ? Math.max(1, Math.floor(cpus / 2)) : cpus + 1;
 }
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

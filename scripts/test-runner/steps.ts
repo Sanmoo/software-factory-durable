@@ -516,9 +516,11 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
           : { imports: ['dist/test/e2e/steps.js'], tags: 'not @release' }),
       }),
     runFile: async (file, run, signal) => {
+      // One file per process already: the file runs in the process the runner starts, not in a second one node:test would start for it.
       const args = [
         '--experimental-test-module-mocks',
         '--test',
+        '--test-isolation=none',
         '--test-reporter=tap',
         ...(run.randomSeed === undefined ? [] : ['--test-randomize', `--test-random-seed=${run.randomSeed}`]),
         distFile(file),
