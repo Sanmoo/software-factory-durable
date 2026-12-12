@@ -763,11 +763,14 @@ function reviewerMissing(reviewer: ReviewerView, file: string | null): UsageSubj
   return !file ? { state: 'unknown', code: 'SESSION_NOT_RECORDED' } : null;
 }
 
+/**
+ * Where the usage of one activity is read: the Builder's recorded session with its hash, a Reviewer's recorded file, or the invocation to
+ * look the session up by (a lost boot, a worker that ended without returning it).
+ */
+export type SessionLocator = { ref: string; sha256: string } | { file: string } | { invocation: { executionId: string; invocationId: string } };
+
 /** Session `file` of a subject (reviewers) or the Builder ref, for the usage port; null when nothing can be read. */
-export function sessionLocator(
-  work: Work,
-  subject: UsageSubject,
-): { ref: string; sha256: string } | { file: string } | { invocation: { executionId: string; invocationId: string } } | null {
+export function sessionLocator(work: Work, subject: UsageSubject): SessionLocator | null {
   if (subject.missing) return null;
   const execution = executionsOf(work).find(item => item.executionId === subject.executionId);
   if (!execution) return null;
@@ -796,7 +799,7 @@ function builderLocator(
 export function sessionCopy(
   work: Work,
   subject: UsageSubject,
-  locator: { ref: string; sha256: string } | { file: string } | { invocation: object } | null,
+  locator: SessionLocator | null,
 ): { copy: { name: string; sha256: string; usage?: { sha256: string } } | null; removal: 'expired' | 'removed' | null } {
   const sessions = work.retention?.sessions ?? [];
   const preserved = sessions.find(

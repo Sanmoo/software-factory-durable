@@ -109,13 +109,7 @@ export function applyGrant(
   counter.granted += grant.amount;
   budget.grants.push({ at, ...grant, before, after: copy(counter) });
   if (availableOf(counter) > 0) work.impediments = work.impediments.filter(item => item.code !== exhaustionCodes[grant.counter]);
-  work.history.push({
-    at,
-    event: 'budget-granted',
-    origin: grantOrigin(grant),
-    executionId: null,
-    detail: `${grant.counter}:+${grant.amount}:${grant.request_id}`,
-  });
+  recordGrant(work, { at, ...grant }, `${grant.counter}:+${grant.amount}:${grant.request_id}`);
   return counter;
 }
 
@@ -134,13 +128,7 @@ export function applyCostGrant(
   cost.grantedUsd += grant.amountUsd;
   cost.grants.push({ at, ...grant });
   work.impediments = work.impediments.filter(item => item.code !== costLimitCode);
-  work.history.push({
-    at,
-    event: 'budget-granted',
-    origin: grantOrigin(grant),
-    executionId: null,
-    detail: `cost:+${grant.amountUsd}:${grant.request_id}`,
-  });
+  recordGrant(work, { at, ...grant }, `cost:+${grant.amountUsd}:${grant.request_id}`);
   return cost;
 }
 
@@ -150,6 +138,13 @@ export function applyCostGrant(
  */
 const grantOrigin = (grant: { origin: BudgetGrant['origin']; answer?: unknown }) =>
   grant.origin === 'local-cli' && !grant.answer ? 'local-cli' : 'controller-budget';
+
+/**
+ * The audit entry both grant verbs leave in the Work's history, in the caller's commit: who granted, and the counter or the cost ceiling
+ * with its amount and the request that asked for it.
+ */
+const recordGrant = (work: WorkRecord, grant: { at: string; origin: BudgetGrant['origin']; answer?: unknown }, detail: string) =>
+  work.history.push({ at: grant.at, event: 'budget-granted', origin: grantOrigin(grant), executionId: null, detail });
 
 type Opened = 'opened' | 'requested' | 'already-open' | 'refused';
 /** Shared commit of the charge triggers: open, current Work without an active Execution; pending again in its SAME queue position. */
