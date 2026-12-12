@@ -875,7 +875,7 @@ export function createDispatcher(deps: {
     /** External wait / cancellation entry (tickets 10/25): withdraws the active Execution's credentials and attempts their revocation. */
     /** Ticket 17: whether an Execution of this Work runs in THIS owner (cleanup never touches a Work in use). */
     running: (work_id: string) => handles.has(work_id),
-    /** Ticket 17: a confirmed delivery interrupts the Work's running activity (before activation, the confirmation refuses it). */
+    /** A confirmed delivery interrupts the Work's running activity; before the activation the confirmation refuses it. */
     interruptDelivered(work_id: string): 'interrupted' | 'not-running' {
       return handles.get(work_id)?.interrupt('delivered') ?? 'not-running';
     },
