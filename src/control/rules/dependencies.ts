@@ -115,6 +115,10 @@ type StackInput = {
   bases: Record<string, BaseFacts | undefined>;
   /** Whether the Work's last Execution started over another branch than the trunk. */
   started: boolean;
+  /** Whether the Work's own pull request is published over the trunk, off any stack: it joins the pile from there, as one that started. */
+  published?: boolean;
+  /** Whether the Work's own pull request went on a native stack: it contains every Base below it, as one that started over them does. */
+  joined?: boolean;
   /** The branches, other than the trunk, any Execution of the Work started over. */
   startedOver: readonly string[];
 };
@@ -129,8 +133,9 @@ const pileOf = (bases: StackInput['bases'], work_id: string) => {
  * Where a Work (in a repository with `stackedPullRequests` on) stands on a stack. It may start over the open pull request of its Dependency:
  * every pending direct Dependency an own Work, all in the same pile, and the highest of them (which contains the others) of the same
  * destination with its own pull request open and ready for human review. Ready decides only the start: once the Work started stacked
- * (`started`), it stays stacked. A Work that started stacked over a Base now Delivered is released instead (`release`). Otherwise the
- * pending Work is not stacked, with the first condition that failed; any other conclusion has no place (null).
+ * (`started`), it stays stacked, and a Work published over the trunk (`published`) joins the pile without it. A Work that started stacked
+ * over a Base now Delivered is released instead (`release`). Otherwise the pending Work is not stacked, with the first condition that
+ * failed; any other conclusion has no place (null).
  */
 export function stackBase(input: StackInput): StackPlace | null {
   if (input.result.conclusion !== 'pending') return null;
@@ -144,7 +149,7 @@ export function stackBase(input: StackInput): StackPlace | null {
   if (!base?.open) return refused('BASE_NOT_OPEN');
   if (!base.pullRequest) return refused('BASE_NOT_PUBLISHED');
   if (base.repositoryId !== input.repositoryId) return refused('BASE_OTHER_REPOSITORY');
-  if (!base.ready && !input.started) return { notStacked: { code: 'BASE_NOT_READY' } };
+  if (!base.ready && !input.started && !input.published) return { notStacked: { code: 'BASE_NOT_READY' } };
   return {
     stackedOn: {
       work_id: blocker.work_id!,
@@ -157,15 +162,15 @@ export function stackBase(input: StackInput): StackPlace | null {
 }
 /**
  * The delivery of the Base frees the Work that started stacked over it, without satisfying the Dependency: a pending own Dependency of the
- * same destination, Delivered, whose branch an Execution of the Work started over, releases the pending Dependencies of its pile. Those stay
- * pending (their Tickets still not Done) but hold the Work no longer; a pending Dependency out of that pile still holds it, and a Work that
- * never started over it waits for the Done (ADR 0020).
+ * same destination, Delivered, whose branch an Execution of the Work started over (or any, once the Work joined a stack), releases the
+ * pending Dependencies of its pile. Those stay pending (their Tickets still not Done) but hold the Work no longer; a pending Dependency out
+ * of that pile still holds it, and a Work that never started over it nor joined a stack waits for the Done (ADR 0020).
  */
 function release(input: StackInput): StackPlace | null {
   const pending = input.result.blockers.filter(item => !item.satisfied && item.classification === 'own');
   const delivered = pending.find(item => {
     const base = input.bases[item.work_id!];
-    return base?.delivered && base.repositoryId === input.repositoryId && input.startedOver.some(branch => branch === base.branch);
+    return base?.delivered && base.repositoryId === input.repositoryId && (input.joined || input.startedOver.some(branch => branch === base.branch));
   });
   if (!delivered) return null;
   const pile = pileOf(input.bases, delivered.work_id!);
@@ -179,19 +184,22 @@ export const stackedBase = (work: {
 }) => work.stack?.base ?? work.dependencies?.latest?.stackedOn?.work_id ?? null;
 /**
  * The branch an Execution of the Work starts over: the trunk once the delivery of its Base released it (that Base's branch may be gone);
- * else, once on a stack (or retargeted to its top), the branch its own pull request targets; else, while it is stacked, its Base's branch;
- * else the trunk.
+ * else, once on a stack (or retargeted to its top), the branch its own pull request targets; else the trunk while its pull request is
+ * published over it (the Work joins the pile between Executions); else, while it is stacked, its Base's branch; else the trunk.
  */
 export function startBranch(work: {
   repository: { base: string };
   stack?: unknown;
-  publication?: { base: string } | null;
+  publication?: { base: string; state?: string } | null;
   dependencies?: { latest: { stackedOn?: StackBase | undefined; released?: StackRelease | undefined } | null } | null | undefined;
 }): string {
   const latest = work.dependencies?.latest;
-  if (latest?.released) return work.repository.base;
+  if (latest?.released || publishedOverTrunk(work)) return work.repository.base;
   return work.stack && work.publication ? work.publication.base : (latest?.stackedOn?.branch ?? work.repository.base);
 }
+/** Whether the Work's own pull request is published over the trunk, off any stack: the pile it may join is joined from there. */
+export const publishedOverTrunk = (work: { repository: { base: string }; stack?: unknown; publication?: { base: string; state?: string } | null }) =>
+  !work.stack && work.publication?.state === 'published' && work.publication.base === work.repository.base;
 /** Whether an evaluation lets the Work start: its Dependencies satisfied, or pending with a Base to stack on or with none left holding it. */
 export const startable = (evaluation: Holding & { conclusion: DependencyConclusion['conclusion'] }) =>
   evaluation.conclusion === 'satisfied' ||

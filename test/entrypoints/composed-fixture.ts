@@ -34,8 +34,8 @@ export const observationIntervalSeconds = 20;
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
 const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
-/** What a scenario changes in the configured repository: its correction limit, its cost ceiling, its Execution timeout. */
-export type RepositoryChange = { correctionLimit?: number; costLimitUsd?: number; timeoutSeconds?: number };
+/** What a scenario changes in the configured repository: its correction limit, its cost ceiling, its Execution timeout, its stacked pull requests. */
+export type RepositoryChange = { correctionLimit?: number; costLimitUsd?: number; timeoutSeconds?: number; stackedPullRequests?: boolean };
 export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],

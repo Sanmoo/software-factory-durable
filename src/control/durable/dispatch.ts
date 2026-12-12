@@ -12,7 +12,16 @@ import type {
   AdapterExecutionPorts,
 } from '../types.js';
 import { githubOnly, workBranchName } from '../rules/admission.js';
-import { dispatchBlockers, selectNext, stackedBase, startBranch, type StackDependencies, type OwnCycleFacts, type StackPlace } from '../rules/dependencies.js';
+import {
+  dispatchBlockers,
+  publishedOverTrunk,
+  selectNext,
+  stackedBase,
+  startBranch,
+  type StackDependencies,
+  type OwnCycleFacts,
+  type StackPlace,
+} from '../rules/dependencies.js';
 import { evaluateWorkDependencies } from './polling.js';
 import { recordTicketPresentation } from './admission.js';
 import { readWork, type WorkRecord } from './work-record.js';
@@ -48,7 +57,7 @@ import { installationCapacity, recordedSandbox } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
 import { feedbackPublicationDue, fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
-import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
+import { baseHeadOf, observeRepair, ontoTrunkDue, recordRepairRevalidation, settledOf } from './repair.js';
 import { baseMergeCommitUnread, deliveredBaseRefs, sameBaseMergeCommitUnread } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
 import { retargetedJoin } from '../rules/stack-rebase.js';
@@ -479,8 +488,9 @@ export function createDispatcher(deps: {
    */
   async function joinStack(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
     const join = stackToJoin(work, listing);
+    if (!join) return joinFromTrunk(work, listing);
     const configured = configuredScope(work);
-    if (!join || !configured || !deps.access.repository.joinStack) return false;
+    if (!configured || !deps.access.repository.joinStack) return false;
     const joined = await deps.access.repository
       .joinStack(configured, { basePullRequest: join.base.pullRequest, pullRequest: join.pullRequest, baseOnStack: join.baseOnStack })
       .catch(() => ({ kind: 'unknown' as const, code: 'STACK_JOIN_FAILED', top: undefined }));
@@ -499,6 +509,35 @@ export function createDispatcher(deps: {
     await refusedJoin(work, listing, { configured, pullRequest: join.pullRequest, basePullRequest: join.base.pullRequest }, joined);
     return true;
   }
+  /**
+   * A Work published over the trunk that may stack on its Dependency goes onto the top of that Dependency's pile, between its Executions:
+   * the stack is read again and the pull request retargeted to its top, as a sibling refused on it is; the stack rebase Repair and the
+   * join follow. A person's pull request on top stops the Work, as a refused join does. Returns whether GitHub was read.
+   */
+  async function joinFromTrunk(work: WorkRecord, listing: readonly WorkRecord[]): Promise<boolean> {
+    const base = work.dependencies?.latest?.stackedOn;
+    const pull = work.publication?.state === 'published' ? work.publication.pullRequest : null;
+    const configured = configuredScope(work);
+    const readStack = deps.access.repository.readStack?.bind(deps.access.repository);
+    if (!base || !pull || !configured || !readStack || !publishedOverTrunk(work) || !settledOf(work) || isBase(work, listing)) return false;
+    const read = await readStack(configured, base.pullRequest).catch(() => null);
+    if (read?.kind !== 'observed') {
+      observe(work.work_id, 'stack-not-read', [read?.code ?? 'STACK_READ_FAILED']);
+      return true;
+    }
+    const number = read.stack?.pullRequests.at(-1) ?? base.pullRequest;
+    const top = ownTop(work, listing, number);
+    if (!top) {
+      const stop = { cause: 'join-refused' as const, code: 'BASE_NOT_STACK_TOP' as const, pullRequest: pull.number, basePullRequest: base.pullRequest };
+      await settleStackStop(work, { ...stop, top: number }, []);
+      return true;
+    }
+    await retargetToTop(work, configured, pull.number, top);
+    await settleStackStop(work, null, ['join-refused']);
+    return true;
+  }
+  /** Whether another open Work stands on this one in a pile. shortcut: such a Work stays over the trunk, until its whole pile can move. */
+  const isBase = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.some(item => item.result === 'open' && stackedBase(item) === work.work_id);
   /** A refused join: retargeted to a top of the Factory, stopped by a stack a person arranged, or observed to be tried again. */
   async function refusedJoin(
     work: WorkRecord,

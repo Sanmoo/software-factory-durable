@@ -26,6 +26,7 @@ import {
   dependencyImpediments,
   ownCycleFor,
   stackBase,
+  publishedOverTrunk,
   stackedBase,
   type BaseFacts,
   type OwnCycle,
@@ -365,7 +366,14 @@ export async function stackBaseFor(
 ): Promise<StackPlace | null> {
   const work = await readWork(session, work_id);
   if (!work) return null;
-  return stackOver(session, { repositoryId: work.repository.repositoryId, started: startedStacked(work), startedOver: stackedStarts(work) }, result, support);
+  const target = {
+    repositoryId: work.repository.repositoryId,
+    started: startedStacked(work),
+    startedOver: stackedStarts(work),
+    published: publishedOverTrunk(work),
+    joined: work.stack?.stack != null,
+  };
+  return stackOver(session, target, result, support);
 }
 /** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
 async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
@@ -378,7 +386,7 @@ async function withOwnWorks(session: Session, blockers: StackDependencies['block
 }
 async function stackOver(
   session: Session,
-  target: { repositoryId: number; started: boolean; startedOver: readonly string[] },
+  target: { repositoryId: number; started: boolean; startedOver: readonly string[]; published: boolean; joined: boolean },
   result: StackDependencies,
   support: () => Promise<StackSupportObservation | undefined>,
 ): Promise<StackPlace | null> {

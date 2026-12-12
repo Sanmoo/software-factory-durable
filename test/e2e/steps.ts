@@ -214,6 +214,13 @@ async function workOf(world: FactoryWorld, name?: string) {
 }
 
 type Step = (world: FactoryWorld, name?: string) => Promise<unknown>;
+/** The PR of the Work of the Ticket `name` on GitHub. */
+async function pullOf(world: FactoryWorld, name: string) {
+  const number = (await shown(world, 'com o seu PR', work => Boolean(work.pullRequest), name)).pullRequest!.number;
+  const found = (await world.github()).pulls.find(item => item.number === number);
+  if (!found) throw new Error(`o GitHub não tem o PR #${number}`);
+  return found;
+}
 // The scenario's only Ticket, #3, is in the world the factory starts with.
 const ticket: Step = (world, name) => (name === undefined ? world.factory() : world.namedTicket(name));
 const developerMarksReady: Step = (world, name) => world.developerMarksReady(name);
@@ -452,6 +459,20 @@ Given('um PR de outra pessoa, já mergeado, que só cita o Ticket {string}', fun
 Given('um PR de outra pessoa que fecha o Ticket {string}', function (this: FactoryWorld, name: string) {
   return this.otherPersonOpensPullRequest({ claims: true, merged: false }, name);
 });
+
+Given('um repositório com PRs empilhados ligados', function (this: FactoryWorld) {
+  this.configureRepository({ stackedPullRequests: true });
+});
+Given(
+  'os Tickets {string} e {string} no GitHub, cada um com o seu Trabalho e o seu PR aberto contra o tronco',
+  async function (this: FactoryWorld, first: string, second: string) {
+    for (const name of [first, second]) await ticket(this, name);
+    for (const name of [first, second])
+      for (const step of [developerMarksReady, showsExecuting, builderProposes, reviewersFindNothing, builderPublishes, showsReady]) await step(this, name);
+    for (const name of [first, second])
+      assert.equal((await pullOf(this, name)).base?.ref ?? 'main', 'main', `o PR do Ticket "${name}" não aponta para o tronco`);
+  },
+);
 
 When('o desenvolvedor marca o Ticket como pronto para agente', function (this: FactoryWorld) {
   return developerMarksReady(this);
@@ -696,6 +717,33 @@ Then('a CLI mostra a limpeza do Trabalho do Ticket {string} concluída no lambda
   const work = await shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
   // The Limpeza leaves its mark in the records of each adapter it removed the Work's environment from.
   assert.deepEqual(await this.removedFrom(work.execution!.dispatch.environment!), ['lambda', 'daytona'], 'a limpeza não passou pelos dois adapters');
+});
+When('o Ticket {string} ganha o Ticket {string} como Dependência', function (this: FactoryWorld, name: string, dependency: string) {
+  return this.linksDependency(name, dependency);
+});
+Then(
+  'o PR do Trabalho do Ticket {string} passa a apontar para a branch do PR do Trabalho do Ticket {string}',
+  async function (this: FactoryWorld, name: string, base: string) {
+    const branch = (await pullOf(this, base)).head.ref;
+    await this.until(
+      () => `o PR do Ticket "${name}" não aponta para ${branch}`,
+      async () => ((await pullOf(this, name)).base?.ref === branch ? true : undefined),
+    );
+  },
+);
+Then('os dois PRs formam uma stack nativa, com o do Ticket {string} embaixo', async function (this: FactoryWorld, bottom: string) {
+  const below = (await pullOf(this, bottom)).number;
+  const numbers = (await this.github()).pulls.map(item => item.number);
+  const expected = [below, ...numbers.filter(number => number !== below)];
+  let last: unknown;
+  await this.until(
+    () => `o GitHub não tem a stack ${JSON.stringify(expected)}: ${JSON.stringify(last)}`,
+    async () => ((last = await this.nativeStacks()), JSON.stringify(last) === JSON.stringify([expected]) ? true : undefined),
+  );
+});
+Then('a CLI mostra o Trabalho do Ticket {string} empilhado sobre o do Ticket {string}', function (this: FactoryWorld, name: string, base: string) {
+  const label = `#${this.ticketNumber(base)}`;
+  return shown(this, `empilhado sobre ${label}`, work => work.stack?.ticket === label, name);
 });
 Then('a CLI mostra o Trabalho do Ticket {string} como Pronto para revisão humana', function (this: FactoryWorld, name: string) {
   return showsReady(this, name);

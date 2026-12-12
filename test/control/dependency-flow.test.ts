@@ -476,6 +476,8 @@ async function publishedPair(
     over?: 1 | 2;
     /** #4, another sibling over #1, published with #10 over #1's branch. */
     fourth?: boolean;
+    /** #5, without Dependencies, published with #11 over the trunk. */
+    trunk?: boolean;
     execution?: (remote: Remote) => AdapterExecutionPorts;
     /** The head of each Work's pull request by Ticket number (default: the fixtures' head for all). */
     heads?: Record<number, string>;
@@ -491,12 +493,14 @@ async function publishedPair(
       remoteIssue(2, { blockedBy: [1] }),
       ...(options.top ? [remoteIssue(3, { blockedBy: [over] })] : []),
       ...(options.fourth ? [remoteIssue(4, { blockedBy: [1] })] : []),
+      ...(options.trunk ? [remoteIssue(5)] : []),
     ],
     pullRequests: {
       7: pull(7, 'factory/1-a', 'main', options.heads?.[1]),
       8: pull(8, 'factory/2-b', 'factory/1-a', options.heads?.[2]),
       ...(options.top === 'published' ? { 9: pull(9, 'factory/3-c', below, options.heads?.[3]) } : {}),
       ...(options.fourth ? { 10: pull(10, 'factory/4-d', 'factory/1-a', options.heads?.[4]) } : {}),
+      ...(options.trunk ? { 11: pull(11, 'factory/5-e', 'main', options.heads?.[5]) } : {}),
     },
   };
   const h = await harness(t, remote, { ...scope, stackedPullRequests: true, ...options.configured }, options.execution?.(remote));
@@ -517,12 +521,15 @@ async function publishedPair(
   await seedReady(opened.session, ids[2]!, published(8, 'factory/2-b', 'factory/1-a'));
   if (options.top === 'published') await seedReady(opened.session, ids[3]!, published(9, 'factory/3-c', below));
   if (options.fourth) await seedReady(opened.session, ids[4]!, published(10, 'factory/4-d', 'factory/1-a'));
+  if (options.trunk) await seedReady(opened.session, ids[5]!, published(11, 'factory/5-e', 'main'));
   await opened.close();
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 6; round++) {
     const works = await h.byNumber();
     if (
-      [1, 2, ...(options.top === 'published' ? [3] : []), ...(options.fourth ? [4] : [])].every(number => works[number]!.readiness?.flag.observed === 'ready')
+      [1, 2, ...(options.top === 'published' ? [3] : []), ...(options.fourth ? [4] : []), ...(options.trunk ? [5] : [])].every(
+        number => works[number]!.readiness?.flag.observed === 'ready',
+      )
     )
       break;
     await h.cycle();
@@ -1620,6 +1627,7 @@ async function siblings(
     merges?: boolean;
     configured?: { correctionLimit?: number };
     graph?: Remote['graph'];
+    trunk?: boolean;
   } = {},
 ) {
   let shared: Remote | undefined;
@@ -2454,23 +2462,43 @@ test("a read of origin or of the Base's pull request that does not conclude rele
  * #1 and #2 admitted without Dependencies, each published with its own pull request against the trunk (#7, #8) and taken out of draft by
  * the readiness desk: both are ready for human review.
  */
-async function publishedOnTrunk(t: { after(fn: () => Promise<void>): void }, consumption?: (calls: readonly unknown[]) => GitHubConsumption) {
+async function publishedOnTrunk(
+  t: { after(fn: () => Promise<void>): void },
+  options: {
+    consumption?: (calls: readonly unknown[]) => GitHubConsumption;
+    /** The repository with `stackedPullRequests` on, and the Builder's Executions doubled. */
+    stacked?: { correctionLimit?: number };
+    /** The head of each Work's pull request by Ticket number (default: the fixtures' head for both). */
+    heads?: Record<number, string>;
+    /** #3, published over the trunk as well, with pull request #9. */
+    third?: boolean;
+    /** A required check of #1's pull request failed from the start: it is never ready for human review. */
+    failingBase?: boolean;
+  } = {},
+) {
   const remote: Remote = {
     pulls: {},
-    issues: [remoteIssue(1), remoteIssue(2)],
-    pullRequests: { 7: pull(7, 'factory/1-a', 'main'), 8: pull(8, 'factory/2-b', 'main') },
+    issues: [remoteIssue(1), remoteIssue(2), ...(options.third ? [remoteIssue(3)] : [])],
+    pullRequests: {
+      7: pull(7, 'factory/1-a', 'main', options.heads?.[1]),
+      8: pull(8, 'factory/2-b', 'main', options.heads?.[2]),
+      ...(options.third ? { 9: pull(9, 'factory/3-c', 'main', options.heads?.[3]) } : {}),
+    },
   };
-  const h = await harness(t, remote, scope, undefined, undefined, consumption);
+  if (options.failingBase) failing(remote, 7);
+  const configured = options.stacked ? { ...scope, stackedPullRequests: true, ...options.stacked } : scope;
+  const execution = options.stacked ? executionDoubles(remote, []).ports : undefined;
+  const h = await harness(t, remote, configured, execution, undefined, options.consumption);
   await (await h.start()).time.sleeping();
   const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
   await h.stop();
   const opened = await openStore(h.storagePath);
-  for (const [number, branch] of [
-    [1, 'factory/1-a'],
-    [2, 'factory/2-b'],
-  ] as const)
+  const published: [number, string][] = [[1, 'factory/1-a'], [2, 'factory/2-b'], ...(options.third ? [[3, 'factory/3-c'] as [number, string]] : [])];
+  for (const [number, branch] of published)
     await seedReady(opened.session, ids[number]!, work => {
       const pullRequest = 6 + number;
+      const own = options.heads?.[number];
+      if (own) Object.assign(work, { publication: readyPublication(work.work_id, { headSha: own }), execution: basisExecution(undefined, own) });
       Object.assign(work.publication!, { branch, base: 'main' });
       Object.assign(work.publication!.pullRequest!, {
         pullRequestId: 9000 + pullRequest,
@@ -2485,7 +2513,7 @@ async function publishedOnTrunk(t: { after(fn: () => Promise<void>): void }, con
   await (await h.start()).time.sleeping();
   for (let round = 0; round < 6; round++) {
     const works = await h.byNumber();
-    if ([1, 2].every(number => works[number]!.readiness?.flag.observed === 'ready')) break;
+    if (published.every(([number]) => (number === 1 && options.failingBase) || works[number]!.readiness?.flag.observed === 'ready')) break;
     await h.cycle();
   }
   await h.cycle();
@@ -2553,7 +2581,7 @@ test('a summary absent from the listing or unreadable has the Dependencies read 
 });
 
 test("the reads a changed summary asks for are shown in status, under GitHub's consumption", async t => {
-  const { h, remote } = await publishedOnTrunk(t, countedConsumption);
+  const { h, remote } = await publishedOnTrunk(t, { consumption: countedConsumption });
   const rereads = async () => ((await h.control().inspect({ kind: 'status' })) as ControlStatus).github?.byOrigin['dependency-rereads']?.requests;
   const before = await rereads();
   await h.cycle();
@@ -2563,4 +2591,173 @@ test("the reads a changed summary asks for are shown in status, under GitHub's c
   assert.equal(await rereads(), before! + 1, "the read of #2's Dependencies");
   for (let round = 0; round < 3; round++) await h.cycle();
   assert.equal(await rereads(), before! + 1, "the readiness desk's own read before the draft keeps the summary the listing gave");
+});
+
+/** The pull request `number` of the doubled GitHub targets `base`. */
+const targets = (remote: Remote, number: number) => observedOf(remote, number).pullRequest.baseRef;
+/** Every comment on the doubled GitHub's Tickets and pull requests. */
+const allComments = (remote: Remote) => Object.values(remote.comments ?? {}).flat().length;
+
+test('a Dependency linked to a published Work stacks it over the Dependency: retargeted, on a native stack above it, held by nothing and with no comment', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  const comments = allComments(remote);
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, () => (remote.nativeStacks ?? []).length > 0, 'the two pull requests form a native stack');
+  for (let round = 0; round < 2; round++) await h.cycle();
+  assert.equal(targets(remote, 8), 'factory/1-a', "B's pull request targets the branch of A's");
+  assert.deepEqual(remote.nativeStacks, [[7, 8]], 'A at the bottom');
+  const works = await h.byNumber();
+  const work = works[2]!;
+  assert.deepEqual([work.stack?.ticket, work.dependencies.latest?.stackedOn?.label], ['#1', '#1'], 'shown stacked over A');
+  assert.deepEqual([work.impediments, work.readiness?.flag.observed], [[], 'ready'], 'not held: it stays ready for human review');
+  assert.equal((await showOf(h, work.work_id)).correction, null, 'it already contained the head of A: nothing to rebase');
+  assert.equal(allComments(remote), comments, 'no comment on the pull request nor on the Ticket');
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'changePullBase').map(call => call.args),
+    [{ pullRequest: 8, base: 'factory/1-a' }],
+  );
+});
+
+test('a published Work stacks over a Dependency not ready for human review', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {}, failingBase: true });
+  assert.notEqual((await h.byNumber())[1]!.readiness?.internal, 'ready', 'A is not ready');
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, () => (remote.nativeStacks ?? []).length > 0, 'stacked over A');
+  assert.deepEqual([targets(remote, 8), remote.nativeStacks], ['factory/1-a', [[7, 8]]]);
+  assert.notEqual((await h.byNumber())[1]!.readiness?.internal, 'ready', 'A still not ready');
+});
+
+test('a published Work that does not contain the head of the Dependency is rebased onto it by a free Repair before it joins', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: { correctionLimit: 0 }, heads: { 2: divergedHead } });
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, () => targets(remote, 8) === 'factory/1-a', 'retargeted');
+  const work_id = (await h.byNumber())[2]!.work_id;
+  for (let round = 0; round < 4 && !(await correctionOf(h, work_id)); round++) await h.cycle();
+  const correction = await correctionOf(h, work_id);
+  assert.deepEqual(
+    correction?.reasons?.map(item => [item.code, item.subject, item.headSha]),
+    [['BASE_UPDATE_REQUIRED', 'factory/1-a', divergedHead]],
+  );
+  assert.match(correction?.nextStep ?? '', /not charged to the corrections budget/);
+  assert.equal((await showOf(h, work_id)).budget?.corrections.consumed, 0);
+  assert.equal(remote.nativeStacks, undefined, 'it joins only once it contains the head of A');
+});
+
+test('a published Work whose pull request conflicts with the Dependency it was retargeted to gets the conflict Repair of today', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {}, heads: { 2: divergedHead } });
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, () => targets(remote, 8) === 'factory/1-a', 'retargeted');
+  conflicting(remote, 8);
+  const work_id = (await h.byNumber())[2]!.work_id;
+  for (let round = 0; round < 4 && !(await correctionOf(h, work_id))?.reasons?.some(item => item.code === 'MERGE_CONFLICT'); round++) await h.cycle();
+  const reasons = (await correctionOf(h, work_id))?.reasons?.map(item => [item.code, item.subject]);
+  assert.ok(
+    reasons?.some(([code, subject]) => code === 'MERGE_CONFLICT' && subject === 'factory/1-a'),
+    JSON.stringify(reasons),
+  );
+});
+
+test('with siblings already over the Dependency, the published Work goes onto the top of the pile, whose Work becomes its Base', async t => {
+  for (const blockedBy of [[1], [1, 2]]) {
+    const { h, ids, remote } = await siblings(t, { trunk: true });
+    assert.deepEqual(remote.nativeStacks, [[7, 8, 9]]);
+    remote.issues.find(issue => issue.ref.number === 5)!.blockedBy = blockedBy;
+    await until(h, () => remote.nativeStacks![0]!.length === 4, `${blockedBy}: on top of the stack`);
+    assert.deepEqual(remote.nativeStacks, [[7, 8, 9, 11]], `${blockedBy}`);
+    assert.equal(targets(remote, 11), 'factory/3-c', `${blockedBy}`);
+    const work = (await h.byNumber())[5]!;
+    assert.deepEqual([work.stack?.base, work.stack?.ticket], [ids[3], '#3'], `${blockedBy}: its Base is the top, not its Dependency`);
+    await h.stop();
+  }
+});
+
+test('a published Work whose Dependencies are in different piles, or which stacks are off for, waits with DEPENDENCY_PENDING and is not moved', async t => {
+  for (const [label, options, blockedBy, notStacked] of [
+    ['two piles', { stacked: {}, third: true }, [1, 2], { code: 'NOT_ONE_PILE' }],
+    ['stacks off', {}, [1], undefined],
+  ] as const) {
+    const { h, remote } = await publishedOnTrunk(t, options);
+    const last = remote.issues.at(-1)!;
+    last.blockedBy = [...blockedBy];
+    for (let round = 0; round < 4; round++) await h.cycle();
+    const work = Object.values(await h.byNumber()).at(-1)!;
+    assert.deepEqual(work.dependencies.latest?.notStacked, notStacked, label);
+    assert.deepEqual(
+      work.impediments.map(item => item.code),
+      ['DEPENDENCY_PENDING'],
+      label,
+    );
+    assert.equal(work.readiness?.flag.observed, 'draft', label);
+    assert.equal(targets(remote, 6 + work.ticket.number!), 'main', `${label}: still over the trunk`);
+    assert.equal(remote.nativeStacks, undefined, label);
+    await h.stop();
+  }
+});
+
+test('a published Work with its own work under way is moved only once that work is over', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  const work_id = (await h.byNumber())[2]!.work_id;
+  // Paused, the Factory starts no Execution: the pending queue entry stays under way until the test ends it.
+  await h.control().accept({ request_id: 'pause-1', operation: 'pause', origin: 'local-cli' });
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    work.queue = { ...work.queue, pending: true };
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  remote.issues[1]!.blockedBy = [1];
+  for (let round = 0; round < 4; round++) await h.cycle();
+  assert.equal((await h.byNumber())[2]!.dependencies.latest?.stackedOn?.label, '#1', 'it may stack');
+  assert.equal(targets(remote, 8), 'main', 'not moved while its own work is under way');
+  await h.stop();
+  const reopened = await openStore(h.storagePath);
+  await reopened.session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    work.queue = { ...work.queue, pending: false };
+  }, BACKGROUND_CONTEXT);
+  await reopened.close();
+  await (await h.start()).time.sleeping();
+  await until(h, () => (remote.nativeStacks ?? []).length > 0, 'moved after it');
+  assert.equal(targets(remote, 8), 'factory/1-a');
+});
+
+test('a Dependency removed after the published Work stacked leaves it on the stack', async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, () => (remote.nativeStacks ?? []).length > 0, 'stacked');
+  remote.issues[1]!.blockedBy = [];
+  for (let round = 0; round < 4; round++) await h.cycle();
+  const work = (await h.byNumber())[2]!;
+  assert.equal(work.dependencies.latest?.conclusion, 'satisfied');
+  assert.deepEqual([work.stack?.ticket, targets(remote, 8), remote.nativeStacks], ['#1', 'factory/1-a', [[7, 8]]]);
+});
+
+test("the Dependency's merge treats the Work moved onto its pile as any Stacked Work: GitHub's rebase adopted, released while A is not Done", async t => {
+  const { h, remote } = await publishedOnTrunk(t, { stacked: {} });
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  remote.issues[1]!.blockedBy = [1];
+  await until(h, () => (remote.nativeStacks ?? []).length > 0, 'stacked');
+  for (let round = 0; round < 2; round++) await h.cycle();
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => deliver((await tx.doc(works, ids[1]!, null)).work!, mergeCommit), BACKGROUND_CONTEXT);
+  await opened.close();
+  const observed = observedOf(remote, 8);
+  observed.pullRequest = { ...observed.pullRequest, baseRef: 'main', headSha: rebasedHead, mergeable: false };
+  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, baseRef: 'main', headSha: rebasedHead };
+  remote.baseMerges = { 8: githubRebase };
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) await h.cycle();
+  const stacked = (await h.byNumber())[2]!;
+  const work = await showOf(h, stacked.work_id);
+  assert.equal(work.publication?.base, 'main');
+  assert.ok(work.history.some(item => item.event === 'publication-base-merge-adopted'));
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => item.code),
+    ['MERGE_CONFLICT'],
+  );
+  assert.ok(!stacked.impediments.some(item => item.code === 'DEPENDENCY_PENDING'), 'not held by A, whose Ticket is not Done');
+  assert.deepEqual([stacked.dependencies.latest?.conclusion, stacked.dependencies.latest?.released?.label], ['pending', '#1']);
 });
