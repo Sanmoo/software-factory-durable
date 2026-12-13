@@ -43,21 +43,23 @@ import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 // check, two Slots and a Painel with no credential. Its Ticket source asks for Triage, with the default labels and a Triage capacity of 1.
 // A "Dado" says only what departs from it.
 
-/** Where one boot's machine lives in an adapter's account, and how that machine dies on its own. */
-type AdapterMachines = { ofBoot(boot: string | null): string | undefined; dies(id: string): void };
+/** Where a boot's machine lives in an adapter's account, and how that machine dies on its own. */
+type AdapterMachines = { ofBoot(boot: string | null): string | undefined; live(): string | undefined; dies(id: string): void };
 /** The machine of each boot in the AWS account: a MicroVM carries no boot label, so the live one is the Builder's. */
-const lambdaMachines = (fake: ReturnType<typeof lambdaAccountFake>): AdapterMachines => ({
-  ofBoot: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
-  dies: id => fake.kill(id),
-});
+const lambdaMachines = (fake: ReturnType<typeof lambdaAccountFake>): AdapterMachines => {
+  const live = () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId;
+  return { ofBoot: live, live, dies: id => fake.kill(id) };
+};
 /** The machine of each boot in the Daytona organization, by the boot label the Factory puts on the Sandbox. */
 const daytonaMachines = (fake: ReturnType<typeof daytonaAccountFake>): AdapterMachines => ({
   ofBoot: boot => fake.account.sandboxes.find(item => item.labels['software-factory-boot'] === boot && item.state !== 'destroyed')?.id,
+  live: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id,
   dies: fake.deleteFromOutside,
 });
 /** The machine of each boot in the Lizard project, by the boot label the Factory puts on the Sandbox's metadata. */
 const lizardMachines = (fake: ReturnType<typeof lizardAccountFake>): AdapterMachines => ({
   ofBoot: boot => fake.account.sandboxes.find(item => item.metadata['software-factory-boot'] === boot && item.state !== 'deleted')?.id,
+  live: () => fake.account.sandboxes.find(item => item.state === 'running')?.id,
   dies: fake.deleteFromOutside,
 });
 
@@ -408,23 +410,23 @@ export class FactoryWorld {
     if (this.onDaytona) {
       const daytona = await daytonaWorld(this, input);
       const { fake } = daytona;
+      const machines: Partial<Record<SandboxAdapter, AdapterMachines>> = { daytona: daytonaMachines(fake) };
       return {
         ...daytona,
-        liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id,
-        machineDies: fake.deleteFromOutside,
+        liveMachine: () => machines.daytona?.live(),
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
-        machines: { daytona: daytonaMachines(fake) } as Partial<Record<SandboxAdapter, AdapterMachines>>,
+        machines,
       };
     }
     if (this.onLizard) {
       const lizard = await lizardWorld(this, input);
       const { fake } = lizard;
+      const machines: Partial<Record<SandboxAdapter, AdapterMachines>> = { lizard: lizardMachines(fake) };
       return {
         ...lizard,
-        liveMachine: () => fake.account.sandboxes.find(item => item.state === 'running')?.id,
-        machineDies: fake.deleteFromOutside,
+        liveMachine: () => machines.lizard?.live(),
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
-        machines: { lizard: lizardMachines(fake) } as Partial<Record<SandboxAdapter, AdapterMachines>>,
+        machines,
       };
     }
     const lambda = this.combined.length > 0 ? await combinedWorld(this, input, { adapters: this.combined }) : await lambdaWorld(this, input);
@@ -435,10 +437,11 @@ export class FactoryWorld {
     if (this.combined.length === 0 || this.combined.includes('lambda')) machines.lambda = lambdaMachines(fake);
     if ('daytona' in lambda) machines.daytona = daytonaMachines(lambda.daytona);
     if ('lizard' in lambda) machines.lizard = lizardMachines(lambda.lizard);
+    // The installation's first adapter is the one a scenario that names no adapter means.
+    const first = this.combined.length === 0 ? 'lambda' : this.combined[0]!;
     return {
       ...lambda,
-      liveMachine: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
-      machineDies: (id: string) => fake.kill(id),
+      liveMachine: () => machines[first]?.live(),
       machineVanishes: (id: string) => void vanishes(fake.account.microvms, item => item.microvmId === id),
       machines,
     };
