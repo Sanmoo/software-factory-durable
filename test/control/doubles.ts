@@ -1150,7 +1150,12 @@ const refActivityBound = 32;
  */
 function changedActivityOf(
   remote: Remote,
-  correlation: { refs?: boolean; refsSince?: Record<string, string>; knownBranches: string[]; refsExplained?: { ref: string; tips: (string | null)[] }[] },
+  correlation: {
+    refs?: boolean;
+    refsSince?: Record<string, string>;
+    knownBranches: string[];
+    refsExplained?: { ref: string; tips: readonly (string | null)[] }[];
+  },
 ) {
   if (!correlation.refs || !correlation.refsSince || remote.refsUnknown) return {};
   const since = correlation.refsSince;

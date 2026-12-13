@@ -82,7 +82,7 @@ export type PublicationCorrelation = {
   /** Refs Control's own records already explain, with the tips that explain each one (`null`: the ref is gone): another Work's own branch at
    * a head recorded for its publication, the trunk at an adopted merge of the Base, the Base's branch that merge deleted. Their activity is
    * never read and never counted, so an explained ref uses up no reading of the pass. */
-  refsExplained?: { ref: string; tips: (string | null)[] }[];
+  refsExplained?: { ref: string; tips: readonly (string | null)[] }[];
 };
 /** Review HIGH: push activity of a branch as GitHub reports it (who moved it from which tip to which). */
 export type BranchActivity =

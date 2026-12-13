@@ -4,6 +4,7 @@ import {
   baseMergeRefs,
   correctableOnGitHub,
   decideDiscovery,
+  explainedRefs,
   guestEffectOutOfScope,
   liveBasisRecoverable,
   otherPublications,
@@ -653,6 +654,15 @@ test('a pass cut short by the reading limit blocks by the reading it could not f
   const pushed = decide({ ...readByPeople(32), [ref(5)]: complete(byApp(zero, tip(5))) });
   assert.deepEqual([pushed.outcome, pushed.reasons], ['blocked', [`UNEXPECTED_REF_CHANGE:${ref(5)}`, 'REF_ACTIVITY_INCOMPLETE:32/33']]);
   assert.deepEqual(guestEffectOutOfScope(pushed.reasons), [`UNEXPECTED_REF_CHANGE:${ref(5)}`], 'a ref read and unexplained still counts');
+
+  // The refs Control's own records already explain, with the tips that explain them: exactly what the pass leaves out of its reading.
+  const other = otherPublications([record(a, attempted(a)), record(b, attempted(b))], { workId: a.workId, repositoryId: 3 });
+  assert.deepEqual(explainedRefs(other, null), [{ ref: `refs/heads/${b.branch}`, tips: [b.head] }]);
+  assert.deepEqual(explainedRefs(other, { trunk: 'main', mergeCommit: 'f'.repeat(40), baseBranch: 'factory/9-base' }), [
+    { ref: `refs/heads/${b.branch}`, tips: [b.head] },
+    { ref: 'refs/heads/main', tips: ['f'.repeat(40)] },
+    { ref: 'refs/heads/factory/9-base', tips: [null] },
+  ]);
 
   // More changed refs than sixteen, every one read and explained: nothing is left to block the publication.
   const many = Object.fromEntries(created(20).map((name, index) => [name, tip(index + 1)]));

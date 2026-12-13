@@ -453,16 +453,11 @@ export function unexpectedRefChanges(
  * head recorded for that Work's publication, the trunk at the merge commit of an adopted merge of the Base, the Base's branch that merge
  * deleted. It is no change of anyone's window, so nothing is read of it and it costs no reading of the pass.
  */
-export type ExplainedRef = { ref: string; tips: (string | null)[] };
+export type ExplainedRef = { ref: string; tips: readonly (string | null)[] };
 export function explainedRefs(others: readonly OtherPublication[], baseMerge: BaseMergeRefs | null | undefined): ExplainedRef[] {
-  const byRef = new Map<string, (string | null)[]>();
-  const add = (ref: string, tips: readonly (string | null)[]) => byRef.set(ref, [...new Set([...(byRef.get(ref) ?? []), ...tips])]);
-  for (const other of others) add(`refs/heads/${other.branch}`, other.heads);
-  if (baseMerge) {
-    add(`refs/heads/${baseMerge.trunk}`, [baseMerge.mergeCommit]);
-    add(`refs/heads/${baseMerge.baseBranch}`, [null]);
-  }
-  return [...byRef].map(([ref, tips]) => ({ ref, tips }));
+  const explained: ExplainedRef[] = others.map(other => ({ ref: `refs/heads/${other.branch}`, tips: [...other.heads] }));
+  if (!baseMerge) return explained;
+  return [...explained, { ref: `refs/heads/${baseMerge.trunk}`, tips: [baseMerge.mergeCommit] }, { ref: `refs/heads/${baseMerge.baseBranch}`, tips: [null] }];
 }
 /** Every ref change `unexpectedRefChanges` reports, unbounded: the Work's own branch and the refs Control's records explain are no change. */
 function changedRefs(
