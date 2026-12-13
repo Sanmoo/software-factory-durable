@@ -111,7 +111,7 @@ test('a Card admitted under a source label keeps it when the source gives anothe
   await h.start();
   const [admitted] = (await h.list()).works;
   assert.deepEqual(admitted!.authorization.source === 'jira-rest' && admitted!.authorization.basis.label, { name: 'factory-ready' });
-  options.sources = [jiraSource({ label: 'factory-next' })];
+  options.sources = [jiraSource({ label: 'factory:ready-for-agent' })];
   await h.stop();
   await h.start();
   for (let cycle = 0; cycle < 3; cycle++) await h.poll();

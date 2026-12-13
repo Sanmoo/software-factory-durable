@@ -162,7 +162,7 @@ test('a Work admitted under a label keeps it when the definition gives the repos
   await time.sleeping();
   const [admitted] = (await h.list()).works;
   assert.deepEqual(admitted!.authorization.basis, { repositoryConfigured: true, issueState: 'open', label: { id: 55, name: 'ready-for-agent' } });
-  h.repositories[0] = { ...scope, label: 'ready-for-dev' };
+  h.repositories[0] = { ...scope, label: 'factory:ready-for-agent' };
   await h.stop();
   ({ time } = await h.start());
   await time.sleeping();
@@ -192,11 +192,11 @@ test('the label the definition gives now admits new Tickets only: one marked wit
   const h = await harness(t, remote);
   let { time } = await h.start();
   await time.sleeping();
-  h.repositories[0] = { ...scope, label: 'ready-for-dev' };
+  h.repositories[0] = { ...scope, label: 'factory:ready-for-agent' };
   await h.stop();
   ({ time } = await h.start());
   await time.sleeping();
-  remote.issues.push(remoteIssue(2, { labels: [{ id: 56, name: 'ready-for-dev' }] }), remoteIssue(3));
+  remote.issues.push(remoteIssue(2, { labels: [{ id: 56, name: 'factory:ready-for-agent' }] }), remoteIssue(3));
   time.advance();
   await time.sleeping();
   assert.deepEqual(
@@ -216,7 +216,7 @@ test('the cycle of a Work admitted under a label takes that label off the Ticket
   let { time } = await h.start();
   await time.sleeping();
   const [admitted] = (await h.list()).works;
-  h.repositories[0] = { ...scope, label: 'ready-for-dev' };
+  h.repositories[0] = { ...scope, label: 'factory:ready-for-agent' };
   await h.stop();
   ({ time } = await h.start());
   await time.sleeping();
