@@ -185,15 +185,16 @@ function noteStackLeft(work: WorkRecord, base: string, executionId: string) {
 export const activeExecution = (execution: ExecutionView | null) =>
   execution !== null && execution.state !== 'released' && !(execution.state === 'ended' && !execution.slot.held);
 
-/**
- * "Admitir Execução" (spec §3.4): in ONE commit, the Work is still open, pending and the Ticket's current cycle; the global pause is off;
- * it has no impediment; the native dependency evaluation is the one produced by THIS dispatch attempt and is satisfied; a Slot is free.
- * Writes the Execution identity, its Slot, the dispatch intent and the Work's own branch. Nothing external happens before this commit.
- */
 /** The Execution record with the Factory definition commit it fixed at its dispatch (absent: a record written before it, never inferred). */
 const withDefinitionCommit = (execution: ExecutionView, commit: string | undefined): ExecutionView =>
   commit === undefined ? execution : { ...execution, definitionCommit: commit };
 
+/**
+ * "Admitir Execução": in ONE commit, the Work is still open, pending and the Ticket's current cycle; the global pause is off; it has no
+ * impediment; the native dependency evaluation is the one produced by THIS dispatch attempt and is satisfied; a Slot is free. Writes the
+ * Execution identity, its Slot, the dispatch intent, the Factory definition it fixes and the Work's own branch. Nothing external happens
+ * before this commit.
+ */
 export async function admitExecution(
   session: Session,
   input: {

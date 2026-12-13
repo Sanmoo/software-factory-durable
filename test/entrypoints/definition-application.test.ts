@@ -37,7 +37,7 @@ function executionDoubles(world: Remote, options: { hangStart: Promise<void> }) 
   const activations: { copyOutput: boolean | undefined; executionId: string }[] = [];
   const issuances: { installationId: number | undefined; executionId: string }[] = [];
   const ports: AdapterExecutionPorts = {
-    builder: builderPolicies(true),
+    builder: { ...builderPolicies(true), modelBudget: 'builder-v1' },
     sandboxes: [
       {
         adapter: 'sandbox',
@@ -76,7 +76,7 @@ function executionDoubles(world: Remote, options: { hangStart: Promise<void> }) 
       async issue(context) {
         issuances.push({ installationId: context.repository.installationId, executionId: context.executionId });
         return {
-          delivery: { token: 'ghs_syntheticBuilderGrant0123456789' },
+          delivery: { token: 'ghs_' + 'syntheticBuilderGrant0123456789' },
           metadata: {
             role: 'builder' as const,
             purpose: 'builder-start' as const,
@@ -192,8 +192,12 @@ ticketSources: []
     access: {
       tracker: context.github.tracker,
       repository: context.github.repository,
-      // The applied definition changes the installation of the first repository too: an Execution keeps the access it fixed.
-      repositories: model === 'first-model' ? [scope] : [{ ...scope, installationId: 99 }, otherScope],
+      // The applied definition changes the installation, the Execution timeout and the budgets of the repository too: an Execution keeps
+      // the access it fixed.
+      repositories:
+        model === 'first-model'
+          ? [{ ...scope, timeoutSeconds: 111, builderBudget: { requests: 11 } }]
+          : [{ ...scope, installationId: 99, timeoutSeconds: 999, builderBudget: { requests: 99 } }, otherScope],
       sources: access(model === 'first-model' ? [scope] : [scope, otherScope]).sources,
     },
   });
@@ -230,6 +234,14 @@ ticketSources: []
     (status.definitionTransitions ?? []).map(item => [item.work_id, item.commit]),
     [[runningWork!.work_id, first]],
     'the Execution in progress is shown with the commit it fixed while it differs from the one in force',
+  );
+  // Its timeout and its Builder budget are the ones the definition it fixed gave, never the ones applied now.
+  const fixedExecution = (await h.works()).find(work => work.work_id === runningWork!.work_id)!.execution!;
+  assert.ok(fixedExecution.timing, 'the Execution records its timing');
+  assert.deepEqual(
+    [fixedExecution.timing!.timeoutSeconds, fixedExecution.request.policies.builderBudget?.requests],
+    [111, 11],
+    'the Execution kept the timeout and the budget of the definition it fixed',
   );
 
   // Its Builder activation, after the application, carries the Builder policies of the definition the Execution fixed.

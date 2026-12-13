@@ -1585,7 +1585,7 @@ Then(
     const previous = which === 'do último merge' ? this.definitionCommits.at(-1) : this.definitionCommits.at(-2);
     assert.equal(status.definition?.commit, previous, 'a CLI não mostra a Definição da fábrica anterior como aplicada');
     assert.equal(status.paused, false, 'a CLI mostra a fábrica pausada');
-    assert.equal(this.relaunches, 0, 'a fábrica reiniciou');
+    assert.equal(this.runIds.size, 1, `a fábrica reiniciou: ${[...this.runIds].join(', ')}`);
   },
 );
 Then('a CLI mostra a Definição da fábrica do merge anterior na Execução em andamento do Ticket {string}', function (this: FactoryWorld, name: string) {
@@ -1609,8 +1609,9 @@ Then('a CLI mostra a transição da Execução do Ticket {string} para a Defini�
     (status.definitionTransitions ?? []).some(item => item.commit === this.definitionCommits.at(-2)),
   );
 });
-Then('a fábrica não reiniciou', function (this: FactoryWorld) {
-  assert.equal(this.relaunches, 0, 'a fábrica reiniciou para aplicar a Definição da fábrica');
+Then('a fábrica não reiniciou', async function (this: FactoryWorld) {
+  await this.status();
+  assert.equal(this.runIds.size, 1, `a fábrica reiniciou: ${[...this.runIds].join(', ')}`);
 });
 Then('a CLI mostra a fábrica pausada pelo operador', function (this: FactoryWorld) {
   return statusShown(this, 'a fábrica pausada pelo operador', status => status.paused);
