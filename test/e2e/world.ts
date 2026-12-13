@@ -27,6 +27,11 @@ import { migrated } from '../entrypoints/configuration-migration.fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
+import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
+import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
+import { lizardAccountFake } from '../sandbox/lizard-service-fake.js';
+import type { SandboxAdapter } from '../../src/sandbox/index.js';
+import { sandboxAdapters } from '../../src/sandbox/index.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest (or,
@@ -37,6 +42,24 @@ import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 // the App installed, the developer's account recognized by the installation through its association with the repository, no required
 // check, two Slots and a Painel with no credential. Its Ticket source asks for Triage, with the default labels and a Triage capacity of 1.
 // A "Dado" says only what departs from it.
+
+/** Where one boot's machine lives in an adapter's account, and how that machine dies on its own. */
+type AdapterMachines = { ofBoot(boot: string | null): string | undefined; dies(id: string): void };
+/** The machine of each boot in the AWS account: a MicroVM carries no boot label, so the live one is the Builder's. */
+const lambdaMachines = (fake: ReturnType<typeof lambdaAccountFake>): AdapterMachines => ({
+  ofBoot: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
+  dies: id => fake.kill(id),
+});
+/** The machine of each boot in the Daytona organization, by the boot label the Factory puts on the Sandbox. */
+const daytonaMachines = (fake: ReturnType<typeof daytonaAccountFake>): AdapterMachines => ({
+  ofBoot: boot => fake.account.sandboxes.find(item => item.labels['software-factory-boot'] === boot && item.state !== 'destroyed')?.id,
+  dies: fake.deleteFromOutside,
+});
+/** The machine of each boot in the Lizard project, by the boot label the Factory puts on the Sandbox's metadata. */
+const lizardMachines = (fake: ReturnType<typeof lizardAccountFake>): AdapterMachines => ({
+  ofBoot: boot => fake.account.sandboxes.find(item => item.metadata['software-factory-boot'] === boot && item.state !== 'deleted')?.id,
+  dies: fake.deleteFromOutside,
+});
 
 /** Polling cycles the factory may take to fall asleep before a step looks at it: a bound against a factory that never settles. */
 export const maxCycles = 200;
@@ -159,7 +182,7 @@ export class FactoryWorld {
   /** The installation's one Sandbox adapter is `lizard`, instead of the `lambda` one. */
   private onLizard = false;
   /** The adapters the installation combines, in the order given and one Slot each, instead of the `lambda` one alone. */
-  private combined: readonly ('lambda' | 'daytona' | 'lizard')[] = [];
+  private combined: readonly SandboxAdapter[] = [];
   /** The Lizard API does not answer when the factory starts: its Slots stay closed, and the other adapters go on. */
   private lizardDown = false;
   /** The runtime inventory the controller takes at start over the world's accounts: the production composition's, not an empty one. */
@@ -268,7 +291,7 @@ export class FactoryWorld {
   }
 
   /** The installation has one Slot on each adapter named, in that order, before the factory starts. */
-  combinesAdapters(adapters: readonly ('lambda' | 'daytona' | 'lizard')[] = ['lambda', 'daytona']) {
+  combinesAdapters(adapters: readonly SandboxAdapter[] = ['lambda', 'daytona']) {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.combined = adapters;
     this.slots = 1;
@@ -390,6 +413,7 @@ export class FactoryWorld {
         liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id,
         machineDies: fake.deleteFromOutside,
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
+        machines: { daytona: daytonaMachines(fake) } as Partial<Record<SandboxAdapter, AdapterMachines>>,
       };
     }
     if (this.onLizard) {
@@ -400,17 +424,23 @@ export class FactoryWorld {
         liveMachine: () => fake.account.sandboxes.find(item => item.state === 'running')?.id,
         machineDies: fake.deleteFromOutside,
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
+        machines: { lizard: lizardMachines(fake) } as Partial<Record<SandboxAdapter, AdapterMachines>>,
       };
     }
     const lambda = this.combined.length > 0 ? await combinedWorld(this, input, { adapters: this.combined }) : await lambdaWorld(this, input);
     const { fake } = lambda;
     // The Lizard API is down when the factory starts: the key it has is refused by nothing answering.
     if (this.lizardDown && 'lizard' in lambda) lambda.lizard.account.reachable = false;
+    const machines: Partial<Record<SandboxAdapter, AdapterMachines>> = {};
+    if (this.combined.length === 0 || this.combined.includes('lambda')) machines.lambda = lambdaMachines(fake);
+    if ('daytona' in lambda) machines.daytona = daytonaMachines(lambda.daytona);
+    if ('lizard' in lambda) machines.lizard = lizardMachines(lambda.lizard);
     return {
       ...lambda,
       liveMachine: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
       machineDies: (id: string) => fake.kill(id),
       machineVanishes: (id: string) => void vanishes(fake.account.microvms, item => item.microvmId === id),
+      machines,
     };
   }
 
@@ -619,24 +649,11 @@ export class FactoryWorld {
   async sandboxDies(name?: string): Promise<string> {
     const started = await this.factory();
     const execution = await this.startedExecution(name);
-    if (execution?.adapter === 'daytona' && 'daytona' in started) {
-      const sandbox = started.daytona.account.sandboxes.find(
-        item => item.labels['software-factory-boot'] === execution.dispatch.boot && item.state !== 'destroyed',
-      );
-      if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do daytona');
-      started.daytona.deleteFromOutside(sandbox.id);
-    } else if (execution?.adapter === 'lizard' && 'lizard' in started) {
-      const sandbox = started.lizard.account.sandboxes.find(
-        item => item.metadata['software-factory-boot'] === execution.dispatch.boot && item.state !== 'deleted',
-      );
-      if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do lizard');
-      started.lizard.deleteFromOutside(sandbox.id);
-    } else {
-      // The live machine is the Builder's: the installation has one adapter, or one Work alone on lambda.
-      const machine = started.liveMachine();
-      if (!machine) throw new Error('nenhum Builder trabalhando num Sandbox vivo');
-      started.machineDies(machine);
-    }
+    const adapter = (execution.adapter ?? 'lambda') as SandboxAdapter;
+    const account = started.machines[adapter];
+    const machine = account?.ofBoot(execution.dispatch.boot);
+    if (!account || !machine) throw new Error(`nenhum Builder trabalhando num Sandbox vivo do ${adapter}`);
+    account.dies(machine);
     // Each live boot's watch observes once: the dead one's among them.
     for (let watching = started.watch.pending(); watching > 0; watching -= 1) await started.watch.expire();
     return execution.executionId;
@@ -645,12 +662,7 @@ export class FactoryWorld {
   /** The branch the checkout of the live Sandbox of the Execution's boot holds, in the account of the adapter it names (null: none). */
   async checkoutBranch(execution: { adapter?: string | undefined; dispatch: { boot: string | null } }): Promise<string | null> {
     const started = await this.factory();
-    const machine =
-      execution.adapter === 'daytona' && 'daytona' in started
-        ? started.daytona.account.sandboxes.find(item => item.labels['software-factory-boot'] === execution.dispatch.boot && item.state === 'started')?.id
-        : execution.adapter === 'lizard' && 'lizard' in started
-          ? started.lizard.account.sandboxes.find(item => item.metadata['software-factory-boot'] === execution.dispatch.boot && item.state === 'running')?.id
-          : started.liveMachine();
+    const machine = started.machines[(execution.adapter ?? 'lambda') as SandboxAdapter]?.ofBoot(execution.dispatch.boot);
     return (machine && started.guests.guestOf(machine)?.repository?.branch) ?? null;
   }
 
@@ -658,7 +670,7 @@ export class FactoryWorld {
   async removedFrom(environment: string): Promise<string[]> {
     const { world } = await this.factory();
     const marked = await Promise.all(
-      ['lambda', 'daytona', 'lizard'].map(adapter =>
+      sandboxAdapters.map(adapter =>
         access(join(world.root, adapter, 'works', environment, 'removal.json')).then(
           () => [adapter],
           () => [],

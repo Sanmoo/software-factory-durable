@@ -16,7 +16,7 @@ import {
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
-import type { LambdaServiceFactory, BootWorkerLauncher } from '../../src/sandbox/index.js';
+import type { LambdaServiceFactory, BootWorkerLauncher, SandboxAdapter } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { guestFake, lambdaGuestFake, lambdaGuestHost, testGuestAgentSource, type FakeGuestHost } from '../sandbox/lambda-guest-fake.js';
@@ -242,7 +242,7 @@ export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: Profi
  * whether a boot runs on a MicroVM, on a Daytona Sandbox or on a Lizard Sandbox. `fake` is the AWS account, as in `lambdaWorld`; `daytona`
  * and `lizard`, those accounts.
  */
-export async function combinedWorld(t: Cleanup, input: WorldInput, options: { adapters?: readonly CombinedAdapter[] } = {}) {
+export async function combinedWorld(t: Cleanup, input: WorldInput, options: { adapters?: readonly SandboxAdapter[] } = {}) {
   const adapters = options.adapters ?? ['lambda', 'daytona'];
   const ticket = await ticketWorld(t, input);
   const fake = lambdaAccountFake();
@@ -264,9 +264,6 @@ export async function combinedWorld(t: Cleanup, input: WorldInput, options: { ad
   });
   return { ...ticket, fake, daytona, ...(lizard ? { lizard } : {}), guests, clock, watch, composition };
 }
-
-/** The Sandbox adapters a combined world can compose, in the order the configuration lists them. */
-type CombinedAdapter = 'lambda' | 'daytona' | 'lizard';
 
 /** The guest hosts of the accounts as one: each endpoint belongs to the host that knows its machine. All run on the same account time. */
 function anyGuestHost(hosts: readonly FakeGuestHost[]): FakeGuestHost {
