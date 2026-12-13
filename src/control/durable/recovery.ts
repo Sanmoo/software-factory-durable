@@ -11,9 +11,10 @@ import type {
   AdapterExecutionPorts,
 } from '../types.js';
 import { recordLossFrom } from './loss.js';
+import { recordNotesOf } from './builder-notes.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
-import type { QuestionObservation } from '../../workers/index.js';
+import type { BuilderNotesObservation, QuestionObservation } from '../../workers/index.js';
 import { blockedRequestReference, harnessOf } from '../../contracts/index.js';
 import { classifyOverrun, overrunNotExcludedImpediment, timeoutImpediment } from '../rules/budget.js';
 import {
@@ -213,6 +214,8 @@ export async function settleInterruption(
     reviewerReceipts?: Record<string, StartObservation>;
     /** Ticket 27: the Builder's preserved `ask_user` request of this invocation (Records), when its notification/ACK may have been lost. */
     question?: QuestionObservation | null;
+    /** The Notas do Builder the Execution preserved: an Execution this settlement ends as a loss publishes them. */
+    notes?: BuilderNotesObservation | null;
   },
 ): Promise<RecoveryRecord['decision'] | 'stale'> {
   return guardedChange(
@@ -461,6 +464,7 @@ export async function settleInterruption(
         reofferUnlessCompleted(work, execution.executionId, outcome, now);
         decision = endDecision(outcome);
       }
+      recordLostNotes(work, execution, input.notes, now);
       // Shared with the live release (ticket 11 scope consumption/requeue, question/timeout/stop positions, ONE operational recovery).
       const answered = applyConfirmedCessation(work, execution, occupancy, { returned });
       if (execution.end.outcome === 'failure') {
@@ -483,6 +487,12 @@ export async function settleInterruption(
       return record(startRecord, decision, code);
     },
   );
+}
+
+/** A loss publishes the Notas do Builder the Execution preserved, in the commit that records its end, as the live loss does. */
+function recordLostNotes(work: WorkRecord, execution: ExecutionView, notes: BuilderNotesObservation | null | undefined, at: string) {
+  if (execution.end?.outcome !== 'failure') return;
+  recordNotesOf(work, { executionId: execution.executionId, observation: notes ?? null, at });
 }
 
 /** The Impediment of a settled failure that blocks. A reviewer stop names its two operator decisions (new review round, cancel). */
@@ -550,6 +560,7 @@ export async function reconcileExecution(
       if (asked.kind !== 'uncertain' || questionRecordFound(asked.code)) break;
     }
   }
+  const notes = await notesOf(deps, work, ceased);
   return {
     cessation: ceased,
     decision: await settleInterruption(deps.session, {
@@ -561,8 +572,22 @@ export async function reconcileExecution(
       controllerRunId: deps.controllerRunId,
       reviewerReceipts,
       question: asked,
+      notes,
     }),
   };
+}
+
+/**
+ * The Notas do Builder one Execution preserved (Records), read only once its cessation is confirmed and only where a worker could have run: the
+ * same reading serves the live loss, so an Execution lost before its restart still publishes what the Builder recorded.
+ */
+async function notesOf(deps: Omit<RecoveryDeps, 'live'>, work: WorkRecord, ceased: Cessation): Promise<BuilderNotesObservation | null> {
+  const { observeBuilderNotes } = deps.ports.workers;
+  if (ceased.result !== 'confirmed' || !observeBuilderNotes || ['reserved', 'prepared'].includes(work.execution!.dispatch.phase)) return null;
+  return observeBuilderNotes({ workId: work.work_id, executionId: work.execution!.executionId }).catch(() => ({
+    kind: 'uncertain' as const,
+    code: 'BUILDER_NOTES_UNREADABLE',
+  }));
 }
 
 /**

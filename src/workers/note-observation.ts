@@ -1,6 +1,7 @@
 import type { createRecords } from '../records/index.js';
 import { builderNoteMaxChars, builderNotesPerExecution, builderNoteTextCode } from '../contracts/index.js';
 import { builderNoteSha256 } from './builder-note.js';
+import { readCapture } from './capture-read.js';
 
 /** Bound of one builder-note record read (a note of at most 10,000 characters plus the record envelope). */
 const noteRecordMaxBytes = 64 * 1024;
@@ -24,22 +25,6 @@ export type ObservedBuilderNote = {
  */
 export type BuilderNotesObservation = { kind: 'notes'; notes: ObservedBuilderNote[] } | { kind: 'absent' } | { kind: 'uncertain'; code: string };
 
-/** The bytes of one note record, bounded; `code` says why they are not a complete record of this Execution. */
-async function readRecord(records: Records, reference: { workId: string; id: string }) {
-  const chunks: Buffer[] = [];
-  let offset = 0;
-  for (;;) {
-    const page = await records.read({ reference, offset, limit: 65536 });
-    if (page.state !== 'complete') return { code: 'BUILDER_NOTE_RECORD_INCOMPLETE' } as const;
-    chunks.push(page.data);
-    if (page.bytes > noteRecordMaxBytes) return { code: 'BUILDER_NOTE_RECORD_INVALID' } as const;
-    if (page.nextOffset >= page.bytes) break;
-    if (page.nextOffset <= offset) return { code: 'BUILDER_NOTE_RECORD_INVALID' } as const;
-    offset = page.nextOffset;
-  }
-  return { text: Buffer.concat(chunks).toString('utf8') } as const;
-}
-
 type Stored = { context?: Record<string, unknown>; event?: Record<string, unknown> };
 /** The record is this Execution's, of the invocation that wrote it, of the note it names, with the identity the tool assigned. */
 const ownRecord = (context: Record<string, unknown>, event: Record<string, unknown>, input: { workId: string; executionId: string }) =>
@@ -61,8 +46,9 @@ const intactText = (event: Record<string, unknown>) =>
 
 /** One note as its record stored it, with its invocation and the reference of that record, or the code that makes the observation uncertain. */
 async function readNote(records: Records, capture: { reference: { workId: string; id: string } }, input: { workId: string; executionId: string }) {
-  const read = await readRecord(records, capture.reference);
-  if ('code' in read) return read;
+  const read = await readCapture(records, capture.reference, noteRecordMaxBytes);
+  if (read.kind === 'incomplete') return { code: 'BUILDER_NOTE_RECORD_INCOMPLETE' } as const;
+  if (read.kind === 'invalid') return { code: 'BUILDER_NOTE_RECORD_INVALID' } as const;
   const stored = JSON.parse(read.text) as Stored;
   const context = stored.context ?? {};
   const event = stored.event ?? {};

@@ -94,8 +94,9 @@ const conversationOf = (ticket: GitHubTicketRef): Conversation => ({
   path: ticket.url.toLowerCase() === `https://github.com/${ticket.repository}/pull/${ticket.number}`.toLowerCase() ? 'pull' : 'issues',
 });
 /**
- * Each comment kind: its identity, whether the effect correlates to it, its marker and its write grant (a Notice and a Claim go under the
- * Notice's; a Question and a reply under the Question's).
+ * Each comment kind: its identity, whether the effect correlates to it, its marker and the write grant it borrows (the Factory writes every
+ * comment with a reduced `issues:write` credential of another kind: a Notice and a Claim under the Notice's, a Question, a reply and a Nota do
+ * Builder under the Question's).
  */
 function commentIdentity(comment: QuestionComment, effect: CommentEffect) {
   const question = 'question-publish' as const;
@@ -106,10 +107,13 @@ function commentIdentity(comment: QuestionComment, effect: CommentEffect) {
     return { id: comment.replyId, correlated: 'replyId' in effect && effect.replyId === comment.replyId, marker: replyMarker, grant: question };
   if (comment.kind === 'notice')
     return { id: comment.noticeId, correlated: 'noticeId' in effect && effect.noticeId === comment.noticeId, marker: noticeMarker, grant: notice };
-  return ownIdentified(comment, effect);
+  return claimOrNoteIdentity(comment, effect);
 }
-/** The comments the Factory writes under a grant of their own, each under its own marker: the Claim and a Nota do Builder. */
-function ownIdentified(comment: QuestionComment, effect: CommentEffect) {
+/**
+ * The Claim and the Nota do Builder: each has its own marker but borrows another kind's write grant (the Claim the Notice's, the note the
+ * Question's), because those are the Factory's comment credentials this installation holds.
+ */
+function claimOrNoteIdentity(comment: QuestionComment, effect: CommentEffect) {
   if (comment.kind === 'claim')
     return {
       id: comment.claimId,

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
 import type { AdapterExecutionPorts, SandboxPort } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
+import { builderNoteSha256 } from '../../src/workers/index.js';
 import { createWorkers, type Invocation, type WorkerQuestion, type WorkerSessionRef } from '../../src/workers/index.js';
 import { lambdaSandbox, type Remote, writtenContext } from './doubles.js';
 
@@ -46,6 +47,8 @@ export type RecoveryScript =
       /** The worker DOES notify, with a request the Control refuses (hash mismatch): the live refusal must stand at boot. */
       notifyInvalid?: boolean;
     }
+  /** The worker PRESERVES a Nota do Builder in Records (same record as the ticket_note tool) and then waits for its boot to end. */
+  | { kind: 'note-preserved'; text: string }
   /** Hands off ONE captured round to the Factory reviewers (who then run until their boot stops), then waits. */
   | { kind: 'handoff' };
 
@@ -196,6 +199,26 @@ export function recoveryDoubles(
     const reference = await records.record({ ...context, callId: `ask-user-${script.questionId}` }, event);
     log('question-preserved', { questionId: script.questionId, reference: reference.id });
   }
+  /** The ticket_note record (callId `ticket-note-<id>`), as the Builder's own tool writes it. */
+  async function preserveNoteNow(invocation: Invocation, script: Extract<RecoveryScript, { kind: 'note-preserved' }>) {
+    const records = await createRecords({ root: dir });
+    const { phaseId, ...context } = invocation.context;
+    const noteId = randomUUID();
+    const reference = await records.record(
+      { ...context, callId: `ticket-note-${noteId}` },
+      {
+        version: 1,
+        kind: 'builder-note',
+        noteId,
+        text: script.text,
+        sha256: builderNoteSha256(script.text),
+        recordedAt: new Date().toISOString(),
+        phaseId,
+        toolCallId: 'call-note',
+      },
+    );
+    log('note-preserved', { noteId, reference: reference.id });
+  }
   async function writeReceiptNow(invocation: Invocation) {
     const records = await createRecords({ root: dir });
     const { phaseId: _phase, ...context } = invocation.context;
@@ -218,6 +241,7 @@ export function recoveryDoubles(
   const writeOpinion = (invocation: Invocation) => tracked(writeOpinionNow(invocation));
   const preserveQuestion = (invocation: Invocation, script: Extract<RecoveryScript, { kind: 'ask-preserved' }>) =>
     tracked(preserveQuestionNow(invocation, script));
+  const preserveNote = (invocation: Invocation, script: Extract<RecoveryScript, { kind: 'note-preserved' }>) => tracked(preserveNoteNow(invocation, script));
   const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + readHost(dir).calendarOffsetMs },
     ...(options.reviews ? { reviews: { reviewer: { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5242880 } } } : {}),
@@ -487,6 +511,7 @@ export function recoveryDoubles(
               if (script.hangAfterAck) await finished;
               return { status: 'question' as const, receipt: start.receipt, question: { ...question, acknowledged: ack.status === 'recorded' } };
             }
+            if (script.kind === 'note-preserved') await preserveNote(invocation, script);
             await finished;
             return { status: 'success' as const, receipt: start.receipt };
           }),
@@ -557,6 +582,11 @@ export function recoveryDoubles(
       observeQuestion: (input: { workId: string; executionId: string; invocationId: string }) => {
         log('observe-question', input);
         return workers.observeQuestion(input);
+      },
+      // The REAL notes facet (Records): the Notas do Builder the Execution preserved, read when Control records its end.
+      observeBuilderNotes: (input: { workId: string; executionId: string }) => {
+        log('observe-builder-notes', input);
+        return workers.observeBuilderNotes(input);
       },
       ...(options.review28
         ? {
