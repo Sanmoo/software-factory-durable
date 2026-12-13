@@ -95,6 +95,33 @@ test('a Builder records three notes per Execution; the fourth is refused with th
   assert.deepEqual(observed.kind === 'notes' ? observed.notes.map(note => note.text) : [], notes);
 });
 
+test('the fourth note of the SAME Execution is refused even when another Builder invocation of it recorded the first three', async t => {
+  const f = await nativeOwner(builder, {
+    exec() {
+      return { async *output() {}, result: Promise.resolve({ exitCode: 0 }) };
+    },
+  });
+  t.after(() => f.close());
+  const first = ['Causa: a fila cresceu.', 'Medição antes: 1,2 s.', 'Medição depois: 0,3 s.'];
+  offlineProvider(t, turns([...first, 'Continuei.']));
+  const one = await offlineSession(f, builder, secrets);
+  assert.equal((await one.activate('Implement the Ticket.')).status, 'completed');
+  // Another invocation of the same Execution (a swap or a correction opens one): the bound of three is the Execution's.
+  const later = { ...builder, invocationId: 'note-invocation-2', phaseId: 'builder-preservation' };
+  offlineProvider(t, turns(['A quarta nota da mesma Execution.']));
+  const two = await offlineSession(f, later, secrets);
+  const result = await two.activate('Record the note.');
+  assert.equal(result.status, 'completed');
+  const results = await toolResults(result.sessionFile, two.directory);
+  assert.ok(
+    results.some(text => text.includes('BUILDER_NOTE_LIMIT_REACHED:')),
+    results.join('\n'),
+  );
+  const records = await createRecords({ root: two.recordsRoot });
+  const observed = await observeBuilderNoteRecords(records, builder);
+  assert.deepEqual(observed.kind === 'notes' ? observed.notes.map(note => note.text) : [], first, 'the fourth note was never preserved');
+});
+
 test('a reviewer session is never offered ticket_note, and the Builder always is', async t => {
   const offered: string[][] = [];
   const f = await nativeOwner(

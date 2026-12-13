@@ -42,3 +42,11 @@ Funcionalidade: Notas do Builder no Ticket
     Então o Ticket recebe um comentário com a Nota do Builder "O check de CI falhou duas vezes antes da correção."
     Quando o operador reinicia a fábrica
     Então o Ticket continua com uma Nota do Builder "O check de CI falhou duas vezes antes da correção."
+
+  Cenário: A Execution que termina em perda do Sandbox publica a nota que o Builder já registrou
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder registra a nota "Causa: o cache não era invalidado na escrita." e continua trabalhando
+    E o Sandbox do Builder morre
+    Então a CLI mostra a perda do Sandbox do Trabalho
+    E o Ticket recebe um comentário com a Nota do Builder "Causa: o cache não era invalidado na escrita."

@@ -1204,6 +1204,8 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, execution.executionId, state.boot, observed).catch(() => {});
   // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
   await ports.bootClock.noteEnd('loss');
+  // A loss publishes the Notas do Builder the Execution preserved: what the Builder recorded is a fact, like a measurement already made.
+  await carryBuilderNotes({ session, work, execution, workers: ports.adapter.workers });
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'failure', environmentEndedCode, null, ports.elapsed()).catch(() => ({
     kind: 'stale' as const,
   }));

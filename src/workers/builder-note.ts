@@ -16,7 +16,7 @@ const refusals = {
   BUILDER_NOTE_TOO_LONG: `the note has more than ${builderNoteMaxChars} characters: summarize it instead of pasting a transcript.`,
   BUILDER_NOTE_CONTROL_CHARACTERS: 'the note carries control characters: write it as plain, readable text.',
   BUILDER_NOTE_CONTAINS_SECRET: 'the note carries a known secret: never record a credential or a token on the Ticket.',
-  BUILDER_NOTE_LIMIT_REACHED: `this Execution already recorded ${builderNotesPerExecution} notes: one note per recorded result, never a running report.`,
+  BUILDER_NOTE_LIMIT_REACHED: `this Execution already holds ${builderNotesPerExecution} notes: one note per recorded result, never a running report.`,
 } as const;
 
 /**
@@ -28,10 +28,11 @@ export function builderTicketNote(
   hooks: {
     preserve(note: RecordedBuilderNote, toolCallId: string): Promise<{ workId: string; id: string }>;
     containsSecret(text: string): boolean;
+    /** The notes this Execution already holds, from every invocation of it: its bound is the Execution's, not an activation's. */
+    alreadyRecorded(): Promise<number>;
     onCritical(): void;
   },
 ): ToolDefinition {
-  let recorded = 0;
   return {
     name: 'ticket_note',
     label: 'ticket_note',
@@ -61,6 +62,9 @@ export function builderTicketNote(
       const invalid = builderNoteTextCode(text);
       if (invalid) throw new Error(`${invalid}: ${refusals[invalid]}`);
       if (hooks.containsSecret(text)) throw new Error(`BUILDER_NOTE_CONTAINS_SECRET: ${refusals.BUILDER_NOTE_CONTAINS_SECRET}`);
+      const recorded = await hooks.alreadyRecorded().catch(() => null);
+      if (recorded === null)
+        throw new Error('BUILDER_NOTE_RECORDS_UNREADABLE: the notes this Execution already holds could not be read; go on without this note.');
       if (recorded >= builderNotesPerExecution) throw new Error(`BUILDER_NOTE_LIMIT_REACHED: ${refusals.BUILDER_NOTE_LIMIT_REACHED}`);
       const note: RecordedBuilderNote = {
         noteId: randomUUID(),
@@ -74,8 +78,7 @@ export function builderTicketNote(
         hooks.onCritical();
         throw new Error('BUILDER_NOTE_NOT_PRESERVED: the note could not be preserved with the records of this Work; record it again.');
       }
-      recorded += 1;
-      const left = builderNotesPerExecution - recorded;
+      const left = Math.max(0, builderNotesPerExecution - recorded - 1);
       return {
         content: [
           {
@@ -97,7 +100,7 @@ export function builderTicketNote(
  */
 export function recordedTicketNote(
   context: ToolContext,
-  records: Pick<Awaited<ReturnType<typeof createRecords>>, 'record' | 'filterText'>,
+  records: Pick<Awaited<ReturnType<typeof createRecords>>, 'record' | 'filterText' | 'find'>,
   onCritical: () => void,
 ): ToolDefinition {
   const { phaseId, ...recordContext } = context;
@@ -110,6 +113,11 @@ export function recordedTicketNote(
       return { workId: reference.workId, id: reference.id };
     },
     containsSecret: text => records.filterText(text) !== text,
+    alreadyRecorded: async () => {
+      const found = await records.find({ workId: context.workId, executionId: context.executionId });
+      if (found.completeness !== 'complete') throw new Error('BUILDER_NOTE_LISTING_INCOMPLETE');
+      return found.captures.filter(capture => capture.context.callId?.startsWith('ticket-note-')).length;
+    },
     onCritical,
   });
 }

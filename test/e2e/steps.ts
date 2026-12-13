@@ -548,6 +548,9 @@ When('o Builder registra a nota {string} e entrega uma proposta', function (this
 When('o Builder registra a nota {string} e entrega outra proposta', function (this: FactoryWorld, text: string) {
   return builderRegistersNote(text, true)(this);
 });
+When('o Builder registra a nota {string} e continua trabalhando', async function (this: FactoryWorld, text: string) {
+  await (await this.factory()).agents.builderNotesAndWorks(this.until.bind(this), text);
+});
 When('o Builder pergunta {string} e para', function (this: FactoryWorld, question: string) {
   return builderAsks(question)(this);
 });

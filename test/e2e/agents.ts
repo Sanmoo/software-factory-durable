@@ -527,6 +527,23 @@ export function narratedAgents(input: {
     },
 
     /**
+     * The Builder registers a Nota do Builder and keeps working: the call stays held, so the scenario narrates what ends it (the Sandbox
+     * dying, a restart). The step fails when the tool refuses the note.
+     */
+    async builderNotesAndWorks(until: Until, text: string) {
+      const call = await take(until, 'o Builder');
+      await call.act(async () => {
+        const ticketNote = recordedTicketNote(call.request.context, await createRecords({ root: input.root }), () => {
+          throw new Error('a nota não foi preservada nos Records');
+        });
+        const noted = await ticketNote.execute('ticket-note-1', { text }, undefined, undefined, undefined as never);
+        if (noted.details === undefined || !JSON.stringify(noted.details).includes('noteId'))
+          throw new Error(`a ferramenta ticket_note não aceitou a nota: ${JSON.stringify(noted.content)}`);
+        return 'waits';
+      });
+    },
+
+    /**
      * The Builder treats every finding of the last review and hands its proposal to review again: a fix in a new commit, or the same
      * content when it does not adopt them. The step fails when the factory did not call the Builder to treat findings.
      */

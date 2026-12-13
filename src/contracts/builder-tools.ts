@@ -1,7 +1,7 @@
 /**
  * The exact tool set of a Factory Builder session for its Host policies, the one rule the worker applies when it offers the tools and the
- * Host applies when it observes the session the worker preserved (#789: two copies of this rule diverged on `read_ticket`, and the Host
- * withheld every session of a Builder served the Ticket). write and bash; read with copied outputs or its pack; edit with an edit bound;
+ * Host applies when it observes the session the worker preserved: two copies of this rule once diverged on `read_ticket`, and the Host
+ * withheld every session of a Builder served the Ticket. write and bash; read with copied outputs or its pack; edit with an edit bound;
  * ask_user (questions); ticket_note (the Nota do Builder, which no other role receives); handoff with the review policy; read_ticket when the
  * Host serves the Ticket. Sorted.
  */
