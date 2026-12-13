@@ -9,11 +9,11 @@ import { confinedMount, confinedTemporary, confinementArguments, ownEtc, runBoun
 import {
   defaultOutputBytes,
   investigationUnit,
-  occupantPattern,
+  occupantKindPattern,
   type InvestigationAttemptRef,
   type InvestigationEnvironmentPort,
   type InvestigationIntent,
-  type InvestigationOccupant,
+  type InvestigationOccupantKind,
   type InvestigationOpened,
   type InvestigationRecord,
   type InvestigationShell,
@@ -113,20 +113,20 @@ function unitArguments(unit: string, limits: z.infer<typeof limitsSchema>) {
 
 /**
  * First implementation of the port: one transient unit of the user manager per attempt holds the agent and its commands;
- * each command is a new bubblewrap. `root` is the private directory of the attempts of this occupant and `factoryRoot` the installation
+ * each command is a new bubblewrap. `root` is the private directory of the attempts of this kind of occupant and `factoryRoot` the installation
  * root that no command may see. `shell` is called by the process running INSIDE the unit; everything else by the Control.
  */
 export function createInvestigationEnvironment(options: {
-  occupant: InvestigationOccupant;
+  occupantKind: InvestigationOccupantKind;
   root: string;
   factoryRoot: string;
   stopWaitMs?: number;
 }): InvestigationEnvironmentPort {
-  const { occupant } = options;
-  if (!occupantPattern.test(occupant)) throw new Error('INVESTIGATION_OCCUPANT_INVALID');
+  const { occupantKind } = options;
+  if (!occupantKindPattern.test(occupantKind)) throw new Error('INVESTIGATION_OCCUPANT_INVALID');
   if (!isAbsolute(options.root) || !isAbsolute(options.factoryRoot)) throw new Error('INVESTIGATION_ROOT_INVALID');
   const directoryOf = (attempt: InvestigationAttemptRef) => {
-    investigationUnit(occupant, attempt);
+    investigationUnit(occupantKind, attempt);
     return join(options.root, attempt);
   };
   const mountsFile = (attempt: InvestigationAttemptRef) => join(directoryOf(attempt), 'mounts.json');
@@ -173,7 +173,7 @@ export function createInvestigationEnvironment(options: {
     if (!limits.success) return { status: 'failure', code: 'INVESTIGATION_LIMITS_INVALID' };
     if (!isAbsolute(agent.executable) || !Object.keys(agent.env).every(name => variableName.test(name)))
       return { status: 'failure', code: 'INVESTIGATION_AGENT_INVALID' };
-    if (intent.unit !== investigationUnit(occupant, intent.attempt) || intent.hostBoot !== (await hostBootNow()))
+    if (intent.unit !== investigationUnit(occupantKind, intent.attempt) || intent.hostBoot !== (await hostBootNow()))
       return { status: 'failure', code: 'INVESTIGATION_INTENT_STALE' };
     try {
       await prepare(intent, limits.data);
@@ -237,7 +237,7 @@ export function createInvestigationEnvironment(options: {
   }
 
   async function observe(record: InvestigationRecord): Promise<InvestigationStop> {
-    const expectedCgroup = unitCgroup(investigationUnit(occupant, record.attempt));
+    const expectedCgroup = unitCgroup(investigationUnit(occupantKind, record.attempt));
     let hostBoot: string;
     try {
       hostBoot = await hostBootNow();
@@ -245,7 +245,7 @@ export function createInvestigationEnvironment(options: {
       return { cessationConfirmed: false, code: 'INVESTIGATION_MANAGER_UNAVAILABLE' };
     }
     if (hostBoot !== record.hostBoot) return stopConfirmation(record, { hostBoot, expectedCgroup, manager: 'unavailable', cgroup: 'unreadable' });
-    if (record.unit !== investigationUnit(occupant, record.attempt)) return { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' };
+    if (record.unit !== investigationUnit(occupantKind, record.attempt)) return { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' };
     return stopConfirmation(record, { hostBoot, expectedCgroup, manager: await managerFact(record.unit), cgroup: await cgroupFact(expectedCgroup) });
   }
 
@@ -279,8 +279,8 @@ export function createInvestigationEnvironment(options: {
   }
 
   return {
-    occupant,
-    plan: async attempt => ({ attempt, unit: investigationUnit(occupant, attempt), hostBoot: await hostBootNow() }),
+    occupantKind,
+    plan: async attempt => ({ attempt, unit: investigationUnit(occupantKind, attempt), hostBoot: await hostBootNow() }),
     open,
     mountReadOnly(attempt, mount) {
       const added = mounting.then(() => addMount(attempt, mount));

@@ -14,10 +14,10 @@ import { promisify } from 'node:util';
 import {
   createInvestigationEnvironment,
   investigationEnvironmentRoot,
-  triageOccupant,
+  triageOccupantKind,
   type InvestigationCommandResult,
   type InvestigationLimits,
-  type InvestigationOccupant,
+  type InvestigationOccupantKind,
   type InvestigationRecord,
 } from '../../src/sandbox/index.js';
 import { until, untilHolds } from '../runner/budget.js';
@@ -34,19 +34,19 @@ after(async () => {
  * One real attempt: a Factory root (shared when two occupants of one installation are opened), the port of its occupant over that
  * occupant's own directory, and the fixture agent running inside the attempt's unit.
  */
-async function openAttempt(limits: InvestigationLimits, options: { occupant?: InvestigationOccupant; reference?: string; factoryRoot?: string } = {}) {
-  const occupant = options.occupant ?? triageOccupant;
+async function openAttempt(limits: InvestigationLimits, options: { occupantKind?: InvestigationOccupantKind; reference?: string; factoryRoot?: string } = {}) {
+  const occupantKind = options.occupantKind ?? triageOccupantKind;
   const factoryRoot = options.factoryRoot ?? (await mkdtemp(join(tmpdir(), 'fie-')));
-  const root = investigationEnvironmentRoot(occupant, factoryRoot);
-  const port = createInvestigationEnvironment({ occupant, root, factoryRoot });
+  const root = investigationEnvironmentRoot(occupantKind, factoryRoot);
+  const port = createInvestigationEnvironment({ occupantKind, root, factoryRoot });
   const attempt = options.reference ?? `t${randomBytes(6).toString('hex')}-1`;
-  const socket = join(factoryRoot, `agent-${occupant}-${attempt}.sock`);
+  const socket = join(factoryRoot, `agent-${occupantKind}-${attempt}.sock`);
   const intent = await port.plan(attempt);
   const opened = await port.open(intent, {
     limits,
     agent: {
       executable: process.execPath,
-      argv: [fixture, root, factoryRoot, occupant, attempt, socket],
+      argv: [fixture, root, factoryRoot, occupantKind, attempt, socket],
       env: { GH_TOKEN: credential, FACTORY_MCP_TOKEN: credential },
     },
   });
@@ -213,7 +213,7 @@ test('an attempt of another occupant mounts a Host directory that is not a clone
   const reference = `t${randomBytes(6).toString('hex')}-1`;
   const limits = { memoryGiB: 2, processes: 512, commandSeconds: 120 };
   const triage = await openAttempt(limits, { factoryRoot, reference });
-  const retrospection = await openAttempt(limits, { occupant: 'retrospection', factoryRoot, reference });
+  const retrospection = await openAttempt(limits, { occupantKind: 'retrospection', factoryRoot, reference });
   assert.equal(triage.record.unit, `factory-triage-${reference}.service`);
   assert.equal(retrospection.record.unit, `factory-retrospection-${reference}.service`);
   assert.deepEqual([await readdir(triage.root), await readdir(retrospection.root)], [[reference], [reference]]);

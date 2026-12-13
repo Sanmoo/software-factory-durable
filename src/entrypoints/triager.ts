@@ -1,4 +1,4 @@
-import { createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupant } from '../sandbox/index.js';
+import { createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupantKind } from '../sandbox/index.js';
 import { runTriagerAgent } from '../workers/index.js';
 
 // The fixed agent of one Triager attempt. The Investigation Environment starts it as the main process of the
@@ -13,8 +13,8 @@ try {
     signal: lifetime.signal,
     shell: (attempt, factoryRoot) =>
       createInvestigationEnvironment({
-        occupant: triageOccupant,
-        root: investigationEnvironmentRoot(triageOccupant, factoryRoot),
+        occupantKind: triageOccupantKind,
+        root: investigationEnvironmentRoot(triageOccupantKind, factoryRoot),
         factoryRoot,
       }).shell(attempt),
   });

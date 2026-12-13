@@ -1,22 +1,22 @@
 /**
- * The port of the Investigation Environment. One environment per type of occupant, local to the Control's Host in every installation:
- * the one of the Triager of Triage requests, and the one of any other occupant an installation runs, each with its own units, its own
- * directories and the limits of whoever opens it. It never goes through `sandbox.adapter`: that selector is the lifecycle of a Work's
+ * The port of the Investigation Environment. One environment per kind of occupant, local to the Control's Host in every installation:
+ * the one of the Triager of Triage requests, and the one of any other kind of occupant an installation runs, each with its own units, its
+ * own directories and the limits of whoever opens it. It never goes through `sandbox.adapter`: that selector is the lifecycle of a Work's
  * environment. Types only; the first implementation is `systemd.ts` (bubblewrap inside a transient unit of the user manager).
  */
 
-/**
- * The type of occupant of an environment: `triage` for the Triager of one Triage request, and the name its caller gives to any other
- * occupant. It names the units and the private directories of the attempts of its type, so the attempts of two types never collide.
- */
-export type InvestigationOccupant = string;
+import { triageAttemptPattern } from '../../contracts/index.js';
 
-/** The occupant of a Triage request's Triager: its attempts keep the unit names they always had (`factory-triage-<attempt>.service`). */
-export const triageOccupant: InvestigationOccupant = 'triage';
-/** The type travels in a unit name and in a directory: lowercase letters and digits, starting with a letter, at most 32. */
-export const occupantPattern = /^[a-z][a-z0-9]{0,31}$/;
-/** The shape of an attempt reference, whichever occupant names it: lowercase letters, digits and single hyphens, at most 64. */
-export const investigationAttemptPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/**
+ * The kind of occupant of an environment: `triage` for the Triager of one Triage request, and the name its caller gives to any other
+ * kind of occupant. It names the units and the private directories of the attempts of its kind, so the attempts of two kinds never collide.
+ */
+export type InvestigationOccupantKind = string;
+
+/** The kind of the Triager of Triage requests: its attempts keep the unit names they always had (`factory-triage-<attempt>.service`). */
+export const triageOccupantKind: InvestigationOccupantKind = 'triage';
+/** The kind travels in a unit name and in a directory: lowercase letters and digits, starting with a letter, at most 32. */
+export const occupantKindPattern = /^[a-z][a-z0-9]{0,31}$/;
 
 /** Names the attempt: lowercase letters, digits and single hyphens, at most 64. Never reused: the unit name is derived from it. */
 export type InvestigationAttemptRef = string;
@@ -82,8 +82,8 @@ export interface InvestigationShell {
 }
 
 export interface InvestigationEnvironmentPort {
-  /** The type of the occupant of this environment: the units and the attempt directories of no other type are ever named after it. */
-  readonly occupant: InvestigationOccupant;
+  /** The kind of occupant of this environment: the units and the attempt directories of no other kind are ever named after it. */
+  readonly occupantKind: InvestigationOccupantKind;
   /** Pure derivation plus the Host boot read: nothing is created. The Control records the result, then calls `open`. */
   plan(attempt: InvestigationAttemptRef): Promise<InvestigationIntent>;
   open(intent: InvestigationIntent, options: { limits: InvestigationLimits; agent: InvestigationAgent }): Promise<InvestigationOpened>;
@@ -106,8 +106,10 @@ export interface InvestigationEnvironmentPort {
 }
 
 export const defaultOutputBytes = 65536;
-export const investigationUnit = (occupant: InvestigationOccupant, attempt: InvestigationAttemptRef) => {
-  if (!occupantPattern.test(occupant)) throw new Error('INVESTIGATION_OCCUPANT_INVALID');
-  if (attempt.length > 64 || !investigationAttemptPattern.test(attempt)) throw new Error('INVESTIGATION_ATTEMPT_INVALID');
-  return `factory-${occupant}-${attempt}.service`;
+export const investigationUnit = (occupantKind: InvestigationOccupantKind, attempt: InvestigationAttemptRef) => {
+  if (!occupantKindPattern.test(occupantKind)) throw new Error('INVESTIGATION_OCCUPANT_INVALID');
+  // The Control writes its attempt references in this shape; an occupant of another kind names its attempts the same way, so every unit
+  // and directory the environment builds from one is a single, safe name.
+  if (attempt.length > 64 || !triageAttemptPattern.test(attempt)) throw new Error('INVESTIGATION_ATTEMPT_INVALID');
+  return `factory-${occupantKind}-${attempt}.service`;
 };
