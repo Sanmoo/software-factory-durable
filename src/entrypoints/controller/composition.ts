@@ -475,12 +475,14 @@ export type ComposedFactoryDefinition = {
   triage?: TriagePorts;
   access: AccessDependencies;
 };
-/** What the composition reads of a validated Factory definition: the installation's configuration with the definition's blocks over it. */
+/** What the composition reads of a validated Factory definition: everything Control uses of it, and nothing of the installation's own. */
+export type FactoryDefinitionCompositionEffective = Parameters<typeof composeProductionExecution>[0]['effective'] &
+  Omit<Parameters<typeof composeProductionTriage>[0]['effective'], 'triage'> &
+  Omit<Parameters<typeof composeProductionAccess>[0]['effective'], 'triage'>;
+/** What composes a validated Factory definition: the definition over the installation's configuration, and what stands under its adapters. */
 export type FactoryDefinitionCompositionInput = {
   root: string;
-  effective: Parameters<typeof composeProductionExecution>[0]['effective'] &
-    Omit<Parameters<typeof composeProductionTriage>[0]['effective'], 'triage'> &
-    Omit<Parameters<typeof composeProductionAccess>[0]['effective'], 'triage'>;
+  effective: FactoryDefinitionCompositionEffective;
   github: GitHubAccess;
   /** The running release; absent in a development checkout, which composes no Execution and no Triage. */
   release?: string | undefined;

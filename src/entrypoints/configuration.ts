@@ -222,6 +222,7 @@ export async function readConfiguration<Composed = undefined>(
       configuration: { valid: false as const, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] },
       checks: [] as Diagnostic[],
       versions: {} as Record<string, string | null>,
+      composition: undefined as Composed | undefined,
     };
   }
   const input = read.document;

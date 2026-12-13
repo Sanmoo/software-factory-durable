@@ -1501,13 +1501,16 @@ Given('uma instalação com a Definição da fábrica num repositório', functio
   this.definitionInRepository();
 });
 When('o desenvolvedor faz o merge de uma Definição da fábrica válida', function (this: FactoryWorld) {
-  return this.mergesDefinition(true);
+  return this.mergesDefinition('valid');
 });
 When('o desenvolvedor faz o merge de outra Definição da fábrica válida', function (this: FactoryWorld) {
-  return this.mergesDefinition(true);
+  return this.mergesDefinition('valid');
 });
 When('o desenvolvedor faz o merge de uma Definição da fábrica inválida', function (this: FactoryWorld) {
-  return this.mergesDefinition(false);
+  return this.mergesDefinition('invalid');
+});
+When('o desenvolvedor faz o merge de uma Definição da fábrica que a composição recusa', function (this: FactoryWorld) {
+  return this.mergesDefinition('uncomposable');
 });
 When('o operador pausa a fábrica pela CLI', async function (this: FactoryWorld) {
   const result = await (await this.factory()).cli('pause');
@@ -1552,6 +1555,27 @@ Then('o Painel mostra a Definição da fábrica do merge como inválida, com o c
     page =>
       installationValue(page, 'status.definition.tip.commit')?.includes(lastMerge(this)) === true &&
       installationValue(page, 'status.definition.tip.errors.0.code') !== undefined,
+  );
+});
+Then('a CLI mostra a Definição da fábrica do merge como recusada pela composição, com o commit e o motivo', function (this: FactoryWorld) {
+  return statusShown(this, `a Definição da fábrica ${lastMerge(this)} recusada pela composição, com o commit e o motivo`, status => {
+    const tip = status.definition?.tip;
+    return (
+      tip !== undefined &&
+      'commit' in tip &&
+      tip.commit === lastMerge(this) &&
+      tip.errors.some(error => error.code === 'WORKER_PROFILE_UNSUPPORTED') &&
+      status.definition?.commit === this.definitionCommits.at(-2)
+    );
+  });
+});
+Then('o Painel mostra a Definição da fábrica do merge como recusada pela composição, com o commit e os erros', function (this: FactoryWorld) {
+  return homeShown(
+    this,
+    `o Painel não mostra a Definição da fábrica ${lastMerge(this)} recusada pela composição`,
+    page =>
+      installationValue(page, 'status.definition.tip.commit')?.includes(lastMerge(this)) === true &&
+      installationValue(page, 'status.definition.tip.errors.0.code')?.includes('WORKER_PROFILE_UNSUPPORTED') === true,
   );
 });
 Then('a CLI continua mostrando a Definição da fábrica anterior como aplicada, sem pausa e sem reinício', async function (this: FactoryWorld) {

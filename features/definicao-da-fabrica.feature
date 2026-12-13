@@ -37,6 +37,14 @@ Funcionalidade: Aplicação da Definição da fábrica pelo merge
     Então o Painel mostra a Definição da fábrica do merge como inválida, com o commit e os erros
     E a CLI continua mostrando a Definição da fábrica anterior como aplicada, sem pausa e sem reinício
 
+  Cenário: Um merge que a composição recusa não aplica nem reinicia a fábrica
+    Dado uma instalação com a Definição da fábrica num repositório
+    E um Ticket no GitHub
+    Quando o desenvolvedor faz o merge de uma Definição da fábrica que a composição recusa
+    Então a CLI mostra a Definição da fábrica do merge como recusada pela composição, com o commit e o motivo
+    E o Painel mostra a Definição da fábrica do merge como recusada pela composição, com o commit e os erros
+    E a CLI continua mostrando a Definição da fábrica anterior como aplicada, sem pausa e sem reinício
+
   Cenário: A pausa do operador continua valendo depois da aplicação
     Dado uma instalação com a Definição da fábrica num repositório
     E um Trabalho em execução
