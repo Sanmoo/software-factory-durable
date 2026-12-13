@@ -15,11 +15,11 @@ Builder tem o token de escrita durante a Execução, e quem impede escrita fora 
 
 ## 1. A conta e o projeto
 
-1. Crie a conta na Lizard e, nela, **um projeto para esta instalação**. O projeto é mais do que organização: a Factory só cria
-   Sandboxes e snapshots no projeto que `projectId` nomeia, e um snapshot só restaura no projeto e na região em que foi tirado. Um
-   projeto por instalação deixa a conta de Slots, os snapshots e os Sandboxes de cada fábrica separados; um projeto compartilhado
-   funciona, mas cada Factory passa a enxergar a lista do outro (as labels da Installation dizem o que é de quem, e nada de outra
-   instalação é tocado).
+1. Crie a conta na Lizard e, nela, **um projeto dedicado a esta instalação** (recomendado). O projeto não é só organização: a
+   Factory só cria Sandboxes e snapshots no projeto que `projectId` nomeia, e um snapshot só restaura no projeto e na região em que
+   foi tirado. Um projeto por instalação deixa a conta de Slots, os snapshots e os Sandboxes de cada fábrica separados; um projeto
+   compartilhado funciona, mas cada Factory passa a enxergar a lista do outro (as labels da Installation dizem o que é de quem, e
+   nada de outra instalação é apagado).
 2. Anote o **id do projeto** (a API também aceita o slug e o nome): é o valor de `projectId`.
 3. Escolha a **região** dos Sandboxes, no catálogo da Lizard; `us-east-1` é o padrão do perfil.
 
@@ -84,10 +84,11 @@ a saída de rede da conta, e é ela que decide se um `docker build` da Declaraç
 
 ## 5. Plano e conta de Slots
 
-**O uso normal exige o plano Pro.** O trial da Lizard limita a vida de um Sandbox a 1 h e deixa rodar um `small` por vez. O perfil
-padrão pede `maxBootSeconds` de 7 h 50 min, então o trial recusa a criação do Sandbox de boot (`TRIAL_SANDBOX_LIFETIME`), e a
-preparação do ambiente precisa de um build Sandbox e de um Sandbox de verificação além do boot, o que o trial também recusa. Um
-perfil com `maxBootSeconds` de 1 h ou menos cabe no trial, com um Trabalho `small` por vez e sem a folga do build.
+**O uso normal exige o plano Pro.** O trial da Lizard limita a vida de um Sandbox a 1 h e deixa rodar um `small` por vez. Duas
+recusas vêm daí: o perfil padrão pede `maxBootSeconds` de 7 h 50 min, e o trial recusa a criação do Sandbox de boot com
+`TRIAL_SANDBOX_LIFETIME`; e a preparação do ambiente precisa de um build Sandbox e de um Sandbox de verificação além do boot, o que
+não cabe com um `small` por vez. Um perfil com `maxBootSeconds` de 55 min ou menos (o prazo do Sandbox é `maxBootSeconds` mais 300 s)
+cabe na vida de 1 h do trial, com um Trabalho por vez.
 
 A conta do Pro dá **40 vCPU simultâneos**, no máximo **20 `small`** ao mesmo tempo. O orçamento é dividido entre três usos:
 
