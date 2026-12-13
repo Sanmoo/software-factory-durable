@@ -215,7 +215,7 @@ test('the reviewer prompt says the read serves what its own guest user reads, an
     assert.match(plan.prompt, /reads whatever your own guest user can read, wherever the path is, the same files your bash reaches/);
     assert.match(
       plan.prompt,
-      /A read answered READ_PATH_DENIED means the tool refuses the shape of that path \(a \.\. segment, an unprintable character\) or a copy of the Builder output the round did not select for you/,
+      /A read answered READ_PATH_DENIED means the tool refuses a \.\. segment in that path, or a copy of the Builder output the round did not select for you/,
     );
     assert.match(plan.prompt, /a file your guest user cannot open fails as a guest read failure/);
     assert.match(plan.prompt, /A read that fails outside \/workspace and \/artifacts is NOT a limitation and never makes your opinion incomplete/);
@@ -351,10 +351,10 @@ const notFound =
   'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).';
 const pathDenied =
   'Your read tool reads whatever your own guest user can read, wherever the path is, the same files your bash reaches: an SDK or a library ' +
-  'installed in the guest is read with it, with pagination and the truncation notice. A read answered READ_PATH_DENIED means the tool refuses ' +
-  'the shape of that path (a .. segment, an unprintable character) or a copy of the Builder output the round did not select for you, never the ' +
-  'place the path is in; a file your guest user cannot open fails as a guest read failure. A read that fails outside /workspace and /artifacts ' +
-  'is NOT a limitation and never makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is (SOURCE_UNREADABLE).';
+  'installed in the guest is read with it, with pagination and the truncation notice. A read answered READ_PATH_DENIED means the tool refuses a ' +
+  '.. segment in that path, or a copy of the Builder output the round did not select for you, never the place the path is in; a file your ' +
+  'guest user cannot open fails as a guest read failure. A read that fails outside /workspace and /artifacts is NOT a limitation and never ' +
+  'makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is (SOURCE_UNREADABLE).';
 const specAxis =
   'Judge the proposal ONLY against the preserved request (the Ticket and the documents it explicitly references): requirements missing or partial, ' +
   'behaviour not asked for, and requirements that look wrong. Every finding has basis "requirement" and references the preserved source (path#section). ' +
