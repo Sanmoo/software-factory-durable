@@ -59,8 +59,9 @@ type Rule = {
 };
 /** V-09.f: classic protection settings that can block the human merge; null = no classic protection on the base (read fact). */
 type ClassicSettings = { lockBranch: boolean; requiredSignatures: boolean; requiredLinearHistory: boolean; pushRestrictions: boolean };
-/** The merge methods the repository's own settings allow (read fact; the accepted ones also depend on its pull request rules). */
-type MergeSettings = { mergeCommit: boolean; squash: boolean; rebase: boolean };
+/** The merge methods the repository's own settings allow (read fact; the accepted ones also depend on its pull request rules). It keeps the
+ * adapter's name for the fact: the pure rules mirror the shape and never import the module. */
+type RepositoryMergeSettings = { mergeCommit: boolean; squash: boolean; rebase: boolean };
 type Classic = ({ kind: 'none'; evidence: string } | { kind: 'required'; strict: boolean; enforcement: string; checks: Check[] }) & {
   settings: ClassicSettings | null;
 };
@@ -109,13 +110,13 @@ export type ChecksObservation =
       baseTip: Known<string>;
       classic: Known<Classic>;
       rules: Known<Rule[]>;
-      mergeSettings: Known<MergeSettings>;
+      mergeSettings: Known<RepositoryMergeSettings>;
       checkRuns: Known<Run[]>;
       statuses: Known<Status[]>;
       comparison: Known<{ status: string; aheadBy: number; behindBy: number }> | null;
       recheck: Known<{ headSha: string; baseRef: string; state: 'open' | 'closed'; merged: boolean }>;
       /** Requirements re-read at the end of the collection (spec §9.2 step 6). */
-      final: { baseTip: Known<string>; classic: Known<Classic>; rules: Known<Rule[]>; mergeSettings: Known<MergeSettings> };
+      final: { baseTip: Known<string>; classic: Known<Classic>; rules: Known<Rule[]>; mergeSettings: Known<RepositoryMergeSettings> };
       limitations: string[];
     };
 /** The Work's linked own PR, the heads the Factory linked, and the GitHub required checks the declared gates name. */
@@ -241,7 +242,7 @@ export function interpretBaseRules(rules: Rule[]): (ModalityView & Required<Pick
  * The merge methods the repository ACCEPTS: the ones its own settings allow and its pull request rules also allow. One source unknown makes
  * them unknown (a method an unread source might allow never counts as accepted), and an empty list is a repository that accepts none.
  */
-export function acceptedMergeMethods(settings: Known<MergeSettings>, rules: Known<Rule[]>): AcceptedMergeMethods {
+export function acceptedMergeMethods(settings: Known<RepositoryMergeSettings>, rules: Known<Rule[]>): AcceptedMergeMethods {
   if (settings.state === 'unknown') return settings;
   if (rules.state === 'unknown') return rules;
   const allowed = allowedByRules(rules.value);
