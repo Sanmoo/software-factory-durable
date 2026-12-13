@@ -42,7 +42,7 @@ export {
  */
 export type TriageAvailability = { status: 'off' } | { status: 'on' } | { status: 'unavailable'; missing: InvestigationPrerequisite[] };
 /** `sources`: how many Ticket sources carry a `triage` block. The Host is probed only when one does. */
-export async function triageAvailability(sources: number, probe: InvestigationHostProbe): Promise<TriageAvailability> {
+async function triageAvailability(sources: number, probe: InvestigationHostProbe): Promise<TriageAvailability> {
   if (sources === 0) return { status: 'off' };
   const missing = await probe();
   return missing.length === 0 ? { status: 'on' } : { status: 'unavailable', missing };

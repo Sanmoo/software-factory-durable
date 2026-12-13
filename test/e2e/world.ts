@@ -12,7 +12,7 @@ import {
   type FactoryDefinitionSource,
 } from '../../src/entrypoints/factory-definition.js';
 import { composeFactoryDefinition, composeProductionTriage, type ComposedFactoryDefinition } from '../../src/entrypoints/controller/composition.js';
-import { effectiveDefinition, triageOfDefinition, type InstallationEffective } from '../../src/entrypoints/configuration.js';
+import { definitionComposer, type InstallationEffective } from '../../src/entrypoints/configuration.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
@@ -601,17 +601,17 @@ export class FactoryWorld {
     });
     const root = sandboxed.world.root;
     const readTip = () => readFactoryDefinitionTip(sandboxed.github, definitionSource);
-    const compose: FactoryDefinitionComposer<ComposedFactoryDefinition> = async definition => {
-      const composed = effectiveDefinition(installation, definition);
-      return composeFactoryDefinition({
+    // The composer the controller builds: each definition over the installation's configuration, with the Triage it asks of this Host.
+    const compose: FactoryDefinitionComposer<ComposedFactoryDefinition> = definitionComposer(installation, hostWithoutTriage, (effective, triage) =>
+      composeFactoryDefinition({
         root,
-        effective: composed,
-        triage: await triageOfDefinition(composed, hostWithoutTriage),
+        effective,
+        triage,
         github: sandboxed.github,
         release: 'release-under-test',
         ...(lambda ? { lambda } : {}),
-      });
-    };
+      }),
+    );
     return async () =>
       watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip, false, compose)).report, readTip, compose);
   }
