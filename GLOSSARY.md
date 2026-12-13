@@ -33,10 +33,16 @@ Capacidade de um Sandbox adapter para uma Execution ativa de Builder; não inclu
 _Avoid_: seat
 
 **Triage request** (Pedido de Triagem):
-Registro durável de um pedido de Triage de um Ticket, feito por um desenvolvedor com a label de triagem da Ticket source; distinto da Triage, que é a avaliação.
+Registro durável de um pedido de Triage de um Ticket, feito com a label de triagem da Ticket source por um desenvolvedor ou pela fábrica, ao publicar um Candidato; distinto da Triage, que é a avaliação.
 
 **Triage capacity** (Capacidade de Triagem):
 Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot.
+
+**Difficult Work** (Work difícil):
+Work encerrado com ao menos um sinal de que os agentes sofreram nele, como uma Correção, uma Perda, uma Pergunta ou um Orçamento esgotado. São os únicos Works que uma Retro lê.
+
+**Retro report** (Relatório da Retro):
+Registro de uma Retro para o operador: o que ela concluiu de cada Work difícil, os Candidatos publicados, os não publicados com o motivo e os Candidatos da fábrica. Fica na Installation e nunca sai dela por ato da fábrica. Não é um Relato, que é um comentário publicado.
 
 **Repair** (Reparo):
 Execution motivada por conflito, check obrigatório, review humano ou comando autorizado de correção.
@@ -178,7 +184,7 @@ Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado 
 Avaliação de um Ticket pelo Triager, anterior a qualquer Work e distinta de uma Execution.
 
 **Harness**:
-Runtime de agente substituível em que Builder, Revisores e Triager rodam, escolhido por papel: Pi ou Claude Code. As ferramentas executam no Sandbox, não no Harness.
+Runtime de agente substituível em que Builder, Revisores, Triager e Retrospector rodam, escolhido por papel: Pi ou Claude Code. As ferramentas executam no Sandbox, não no Harness.
 
 **MCP Profile** (Perfil MCP):
 Seleção nomeada de ferramentas de um servidor MCP que um agente usa depois de ativada: o Triager numa Triage, o Builder numa Execution.
@@ -188,6 +194,17 @@ Conclusão que o Triager registra para uma Triage, com o desfecho recomendado e 
 
 **Triage outcome** (Desfecho):
 Estado que um Parecer recomenda para o Ticket: pronto para agente, precisa de esclarecimentos, requer implementação humana ou não será implementado.
+
+**Retrospector**:
+Agente que faz uma Retro sozinho e registra os Candidatos dela.
+
+**Retro** (Retrospectiva):
+Avaliação periódica, pelo Retrospector, dos Works encerrados de um repositório, que propõe mudanças no ambiente em que os agentes trabalham, nunca no código do produto. Não é uma Triage nem uma Execution, e não pertence a um Work.
+_Avoid_: post-mortem, review periódica
+
+**Candidate** (Candidato):
+Mudança de ambiente que uma Retro propõe, para o repositório ou para a fábrica, com os Works e os momentos que a sustentam. O do repositório vira um Ticket com Pedido de Triagem; o da fábrica fica no Relatório da Retro. Não é um Achado.
+_Avoid_: achado (da Retro), sugestão
 
 ## sandbox
 
@@ -203,7 +220,7 @@ O ambiente de uma vida do Sandbox: o que um Sandbox adapter prepara a partir da 
 Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o Sandbox acabou durante ela.
 
 **Investigation Environment** (Ambiente de Investigação):
-Ambiente isolado e descartável em que o Ocupante lê o material que a fábrica lhe entrega; não é um Sandbox e não pertence a um Work.
+Ambiente isolado e descartável em que o Ocupante lê o material que a fábrica lhe entrega; não é um Sandbox e não pertence a um Work. O Triager lê código ali durante uma Triage, e o Retrospector lê código e sessões durante uma Retro.
 
 **Investigation occupant** (Ocupante):
 O que vive num Ambiente de Investigação, com o identificador das suas tentativas e o nome das suas unidades próprio do seu tipo: hoje o Triager de um Pedido de Triagem. Unidades e diretórios de Ocupantes de tipos diferentes nunca colidem, e parar ou fechar a tentativa de um nunca alcança o outro.
