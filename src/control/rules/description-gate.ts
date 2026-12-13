@@ -2,10 +2,11 @@ import type { SessionRef } from '../types.js';
 import { fenced } from './continuation.js';
 import { descriptionNonconformantPrefix, descriptionNonconformantReason, publicationTicketWording, type DiscoveryDecision } from './publication.js';
 
-// The Description gate of a publication Control requested in the boot that verified the content: the check of the description of the Work's
-// own pull request right after the Builder published it. A refusal goes back to the Builder that published, which corrects the body of the
-// existing pull request; three refusals in a row block the publication as the ordinary discovery does, Impediment and Question included.
-// Everything that touches the world is an injected function; no I/O, clock or randomness of its own.
+// The Description gate of ONE publication: the check of the description of the Work's own pull request right after the Builder published
+// it, in the boot that verified the content or in an Execution that exists only to publish it. A refusal goes back to the Builder that
+// published, which corrects the body of the existing pull request; three refusals in a row block the publication as the ordinary discovery
+// does, Impediment and Question included. The count belongs to the publication the caller gates. Everything that touches the world is an
+// injected function; no I/O, clock or randomness of its own.
 
 /** Refusals in a row, in the same publication, after which the Work is blocked instead of corrected again. */
 export const descriptionGateRefusalLimit = 3;
