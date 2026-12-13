@@ -11,11 +11,6 @@ import type { DaytonaService, DaytonaServiceFactory, DaytonaServiceFailure } fro
 import { readApiKey } from '../api-key-file.js';
 
 /**
- * The machine of a Daytona boot is a Sandbox: not persistent, created from the Work's image in the image's region, deleted when the boot
- * ends. Each boot is a new Sandbox; none is ever stopped and started again, so no stale disk is reused and no stopped Sandbox keeps costing.
- * There is no terminate hook (a delete does not tell the guest), so no loss marker either.
- */
-/**
  * How long the host reuses a preview token before asking a new one (the channel renews it 5 min before). A token Daytona refuses earlier is
  * renewed at once; an open connection outlives its token.
  */
@@ -54,7 +49,13 @@ function previewHost(url: string): string | null {
   }
 }
 
-/** The Sandbox a Daytona boot record names, reached again with the key read from the record's key FILE at each call. */
+/**
+ * The machine of a Daytona boot is a Sandbox: not persistent, created from the Work's image in the image's region, deleted when the boot
+ * ends. Each boot is a new Sandbox; none is ever stopped and started again, so no stale disk is reused and no stopped Sandbox keeps costing.
+ * There is no terminate hook (a delete does not tell the guest), so no loss marker either.
+ *
+ * It is reached again with the key read from the record's key FILE at each call.
+ */
 export const daytonaMachine =
   (root: string, factory: DaytonaServiceFactory) =>
   (record: BootRecord): BootMachine | null => {

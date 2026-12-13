@@ -444,7 +444,10 @@ type CompositionRefusal =
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
   | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
 
-/** The Sandbox option each key of `AdapterUnder` reaches, after the adapter's prefix (`clock` is the adapter's boot clock). */
+/**
+ * The Sandbox option each key of `AdapterUnder` reaches, after the adapter's prefix (`clock` is the adapter's boot clock). `satisfies`
+ * makes a field added to `AdapterUnder` without its entry here a compile error, instead of an option silently named `<adapter>undefined`.
+ */
 const optionSuffixes = {
   agent: 'Agent',
   service: 'Service',
@@ -453,7 +456,7 @@ const optionSuffixes = {
   imageWait: 'ImageWait',
   workerLauncher: 'WorkerLauncher',
   observationTimer: 'ObservationTimer',
-} as const;
+} as const satisfies Record<keyof AdapterUnder<unknown, unknown>, string>;
 type OptionSuffix<Key extends string> = Key extends keyof typeof optionSuffixes ? (typeof optionSuffixes)[Key] : never;
 /** What `adapterOptions` builds: the options of a Sandbox under the adapter's prefix, exactly as `createSandbox` takes them. */
 type PrefixedOptions<Prefix extends string, Under> = { [Key in keyof Under & string as `${Prefix}${OptionSuffix<Key>}`]?: Under[Key] };
