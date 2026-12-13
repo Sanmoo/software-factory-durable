@@ -9,9 +9,12 @@ import { readWork } from '../../src/control/durable/work-record.js';
 import { heldSlots } from '../../src/control/durable/execution.js';
 import { checksTarget, createChecksTracker, recordChecks } from '../../src/control/durable/checks.js';
 import { evaluateChecks } from '../../src/control/rules/checks.js';
+import { evaluateReadiness } from '../../src/control/rules/readiness.js';
+import type { ChecksEvaluation } from '../../src/control/types.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, scope, ticket, type Remote } from './doubles.js';
 import { ownHead, seedPublished } from './checks-seed.js';
+import { basisExecution, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 15 flow level (S): real Pi Durable/SQLite commits and the real tracker; GitHub is doubled at the CodeRepository contract.
 // Not evidence of the real GitHub boundary (see test/entrypoints/github-checks-*.test.ts and the real-run recipe).
@@ -75,7 +78,11 @@ function observed(
   };
 }
 
-async function world(t: { after(fn: () => Promise<void>): void }, remote: Partial<Remote> = {}, options: { window?: { ms: number; reads: number } } = {}) {
+async function world(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Partial<Remote> = {},
+  options: { window?: { ms: number; reads: number }; stableIntervalMs?: number } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-checks-flow-'));
   const opened = await openStore(join(dir, 'c.sqlite'));
   t.after(async () => {
@@ -112,7 +119,7 @@ async function world(t: { after(fn: () => Promise<void>): void }, remote: Partia
     perPass: 2,
     clock: { monotonic: () => now },
     minIntervalMs: 60000,
-    stableIntervalMs: 600000,
+    stableIntervalMs: options.stableIntervalMs ?? 600000,
     ...(options.window ? { window: options.window } : {}),
   });
   const reads = () => github.calls.filter(call => call.method === 'readPullRequest');
@@ -294,4 +301,123 @@ test('a merge rule that blocks readiness is re-read every polling interval, with
   await other.pass(60000);
   await other.pass(60000);
   assert.equal(other.reads().length, 2, 'the frequent full reads still respect the window');
+});
+
+// GitHub recomputes the mergeability of every open PR when the base moves, so the full read taken right after a neighbouring merge often
+// finds `mergeable: null`. That unknown mergeability is transient evidence: it is re-read on the next polling cycle, and only a run of
+// unknown reads backs off (one, two, four and eight cycles, never past the stable interval), so a conflict reaches readiness in seconds
+// instead of after the stable interval.
+const mergeability = (value: boolean | null): Extract<PullRequestObservation, { kind: 'observed' }> =>
+  observed([{ id: 1, name: 'build' }], {
+    pullRequest: { ...observed([]).pullRequest, mergeable: value, mergeableState: value === null ? null : value ? 'clean' : 'dirty' },
+  });
+const isFull = (read: { args?: unknown }) => (read.args as { unless?: unknown }).unless === undefined;
+const fullReads = (h: { reads(): { args?: unknown }[] }) => h.reads().filter(isFull).length;
+/** Readiness of the Work's own PR from the recorded explanation, with every other condition of the record satisfied. */
+const readinessOf = (workId: string, checks: ChecksEvaluation) => {
+  const at = new Date().toISOString();
+  return evaluateReadiness({
+    at,
+    source: 'recorded',
+    facts: {
+      result: 'open',
+      current: true,
+      publication: readyPublication(workId),
+      execution: basisExecution(),
+      previousExecutions: [],
+      impediments: [],
+      dependencies: {
+        latest: {
+          evaluationId: 'd',
+          attemptId: 'p',
+          source: 'github-rest',
+          observedAt: at,
+          evaluatedAt: at,
+          access: [],
+          completeness: 'complete',
+          conclusion: 'satisfied',
+          blockers: [],
+          reasons: [],
+          limitations: [],
+        },
+        lastComplete: null,
+      },
+      queue: { pending: false },
+      correction: null,
+      pendingRecovery: null,
+    },
+    checks,
+    installation: 'settled',
+  });
+};
+const conflictReasons = (evaluation: ReturnType<typeof readinessOf>) =>
+  evaluation.reasons.filter(reason => reason.area === 'conflict').map(reason => [reason.certainty, reason.code]);
+
+test('unknown mergeability is re-read by a FULL read on the next cycle: the confirmed conflict reaches readiness, the confirmed merge clears it', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: mergeability(null) } };
+  const h = await world(t, remote);
+  const id = await h.admit(3);
+  await seedPublished(h.session, id);
+  await h.pass(0);
+  const unknown = (await readWork(h.session, id))!.checks!.latest;
+  assert.deepEqual([unknown.outcome, unknown.conflict], ['satisfied', 'unknown'], 'a stable explanation with unknown mergeability');
+  assert.deepEqual(conflictReasons(readinessOf(id, unknown)), [['uncertain', 'MERGEABILITY_UNKNOWN']]);
+  remote.pullRequests![7] = mergeability(false);
+  await h.pass(60000);
+  assert.ok(isFull(h.reads().at(-1)!), 'the cycle after the unknown read is a full one, not a light read of the PR alone');
+  const conflicted = (await readWork(h.session, id))!.checks!.latest;
+  const readiness = readinessOf(id, conflicted);
+  assert.deepEqual(
+    [conflicted.conflict, conflictReasons(readiness), readiness.decision],
+    ['conflict', [['confirmed', 'MERGE_CONFLICT']], 'not-ready'],
+    'a confirmed conflict is a confirmed readiness reason: the Repair is what follows it',
+  );
+
+  const joinedConflict: Partial<Remote> = { pullRequests: { 7: mergeability(null) } };
+  const other = await world(t, joinedConflict);
+  const otherId = await other.admit(3);
+  await seedPublished(other.session, otherId);
+  await other.pass(0);
+  joinedConflict.pullRequests![7] = mergeability(true);
+  await other.pass(60000);
+  assert.ok(isFull(other.reads().at(-1)!), 'the same full read one cycle later');
+  const merged = (await readWork(other.session, otherId))!.checks!.latest;
+  assert.deepEqual(
+    [merged.conflict, conflictReasons(readinessOf(otherId, merged)), readinessOf(otherId, merged).decision],
+    ['none', [], 'ready'],
+    'a confirmed mergeability returns the readiness',
+  );
+});
+
+test('a run of unknown mergeabilities backs off one, two, four and eight cycles, never past the stable interval, within the window', async t => {
+  const cycles = async (h: Awaited<ReturnType<typeof world>>, count: number) => {
+    const full: number[] = [];
+    for (let cycle = 0; cycle < count; cycle++) {
+      await h.pass(cycle === 0 ? 0 : 60000);
+      if (isFull(h.reads().at(-1)!)) full.push(cycle);
+    }
+    return full;
+  };
+  const remote: Partial<Remote> = { pullRequests: { 7: mergeability(null) } };
+  const h = await world(t, remote, { window: { ms: 3600000, reads: 40 } });
+  await seedPublished(h.session, await h.admit(3));
+  assert.deepEqual(await cycles(h, 16), [0, 1, 3, 7, 15], 'one, two, four and eight polling cycles apart');
+
+  // A shorter stable interval is a ceiling: the run never schedules a full read past it.
+  const capped: Partial<Remote> = { pullRequests: { 7: mergeability(null) } };
+  const ceiling = await world(t, capped, { window: { ms: 3600000, reads: 40 }, stableIntervalMs: 180000 });
+  await seedPublished(ceiling.session, await ceiling.admit(3));
+  assert.deepEqual(await cycles(ceiling, 16), [0, 1, 3, 6, 9, 12, 15], 'three cycles apart once the backoff passes the ceiling');
+
+  // The installation's window of full collections still bounds the re-reads: the light reads continue, the full ones wait.
+  const windowed: Partial<Remote> = { pullRequests: { 7: mergeability(null) } };
+  const bounded = await world(t, windowed, { window: { ms: 3600000, reads: 2 } });
+  await seedPublished(bounded.session, await bounded.admit(3));
+  await bounded.pass(0);
+  await bounded.pass(60000);
+  assert.equal(fullReads(bounded), 2);
+  await bounded.pass(60000);
+  assert.deepEqual([fullReads(bounded), bounded.reads().length], [2, 3], 'a due full read waits for the window; the light read runs');
+  await bounded.pass(60000);
+  assert.deepEqual([fullReads(bounded), bounded.reads().length], [2, 3], 'nothing is read while the full read is due and the window is full');
 });
