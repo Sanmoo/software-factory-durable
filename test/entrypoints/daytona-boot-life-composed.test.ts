@@ -1,90 +1,18 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkView } from '../../src/control/index.js';
-import { launchToolNames, observePreservedSession, workerRuntimeDirectory, type HostSessionRef } from '../../src/platform/host/index.js';
-import { createSandbox, type BootRef, type EnvironmentRef, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
+import type { BootRef, EnvironmentRef, ReadResult } from '../../src/sandbox/index.js';
 import { executionClock } from '../control/budget-doubles.js';
-import type { guestFake } from '../sandbox/lambda-guest-fake.js';
-import { builderGh, daytonaWorld, executionsOf, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
+import { bootLifeWorkers, preservedSession, publishTo } from './boot-life-workers.js';
+import { daytonaWorld, executionsOf, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
 
 // The life of a Daytona boot the Factory did not end, and the planned swap, over the shared composed setup (`composed-fixture.ts`;
 // the journey without either is `daytona-journey-composed.test.ts`): what the boot owner makes of each state Daytona reports for the
 // Sandbox of a working Builder, the Loss and the substitute session that continues from the Work branch, and the swap before the boot's
 // limit with the durations of the profile. Dublê não comprova fronteira substituída.
 const wip = 'e'.repeat(40);
-
-type Guests = ReturnType<typeof guestFake>;
-type Command = Guests['world']['commands'][string];
-type Launch = { phaseId: string; boot: string; prompt: string };
-type Request = Parameters<BootWorkerLauncher>[0];
-type Turn = (input: {
-  launch: Launch;
-  request: Request;
-  /** One bash call through the owner's tool endpoint; `handler` is what the command does in the guest. */
-  bash: (command: string, handler: Command) => Promise<ReadResult>;
-  signal: AbortSignal;
-  /** Resolves when the Host delivers the `boot-swap` directive to this invocation. */
-  swap: Promise<void>;
-}) => Promise<{ status: 'success' } | { status: 'failure'; code: string } | { status: 'boot-swap'; session?: HostSessionRef }>;
-
-/** The worker processes: each launch runs the turn of its phase with the tool endpoint the owner bound for it; a phase without one waits. */
-function workers(root: string, guests: Guests, turns: Record<string, Turn>) {
-  const launched: Launch[] = [];
-  const launcher: BootWorkerLauncher = async (request, endpoint, signal) => {
-    const context = request.context;
-    const launch = { phaseId: context.phaseId, boot: context.bootRef, prompt: request.prompt };
-    launched.push(launch);
-    const tools = createSandbox({ adapter: 'daytona', root, toolEndpoint: endpoint });
-    let calls = 0;
-    const bash = (command: string, handler: Command) => {
-      guests.world.commands[command] = handler;
-      return tools.executeTool(context, { callId: `call-${(calls += 1)}`, name: 'bash', command } as ToolCall, () => {}, new AbortController().signal);
-    };
-    let swapped!: () => void;
-    const swap = new Promise<void>(resolve => {
-      swapped = resolve;
-    });
-    const receipt = { workId: context.workId, id: randomUUID() };
-    const waits: Turn = () =>
-      new Promise(resolve => signal.addEventListener('abort', () => resolve({ status: 'failure', code: 'WORKER_INTERRUPTED' }), { once: true }));
-    const completed = (turns[context.phaseId] ?? waits)({ launch, request, bash, signal, swap }).then(end => ({ ...end, receipt }));
-    return {
-      started: Promise.resolve({ receipt, invocation: { executionId: context.executionId, invocationId: context.invocationId } }),
-      completed: completed as Awaited<ReturnType<BootWorkerLauncher>>['completed'],
-      deliver: async directive => {
-        if ((directive as { kind?: string }).kind !== 'boot-swap') return false;
-        swapped();
-        return true;
-      },
-    };
-  };
-  return { launcher, launched };
-}
-
-/**
- * The session a Builder invocation leaves on the Host when it yields, as the worker launch observes it: a session file in the private
- * directory of its worker in the boot's runtime tree, with the tool set of its launch.
- */
-async function preservedSession(root: string, request: Request) {
-  const sessions = join(workerRuntimeDirectory(root, request.context.bootRef), 'w-scripted1', 'profile', 'sessions');
-  await mkdir(sessions, { recursive: true, mode: 0o700 });
-  const file = join(sessions, 'session.jsonl');
-  await writeFile(file, `${JSON.stringify({ type: 'session', version: 3, id: 'scripted-1', timestamp: 't', cwd: '/workspace' })}\n`, { mode: 0o600 });
-  return observePreservedSession(root, sessions, file, launchToolNames({ ...request, handoff: request.handoff !== undefined }), request);
-}
-
-/** The push of `sha` to the Work branch `branch` with the token of the Builder's process: the branch is created on the GitHub world. */
-const pushTo =
-  (daytona: Awaited<ReturnType<typeof daytonaWorld>>, branch: string, sha: string): Command =>
-  async (guest, run) => {
-    guest.repository = { ...guest.repository!, commit: sha };
-    daytona.guests.world.origins[remoteUrl]!.commits.push(sha);
-    const status = await builderGh(daytona.gh, run.environment.GH_TOKEN ?? '', '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha });
-    return status === 201 ? 0 : 1;
-  };
 
 /**
  * A Builder at work in its Sandbox: it pushes a work-in-progress commit to the Work branch with the token of its process (the scripted
@@ -98,11 +26,11 @@ async function builderAtWork(t: { after(fn: () => Promise<void> | void): void })
   const results: string[] = [];
   let aborted = false;
   const outcome = (result: ReadResult) => (result.status === 'success' ? 'success' : result.code);
-  const scripted = workers(world.root, guests, {
+  const scripted = bootLifeWorkers(world.root, guests, 'daytona', {
     'builder-initial': async ({ launch, bash, signal }) => {
       signal.addEventListener('abort', () => (aborted = true), { once: true });
       const branch = /branch=(\S+)/.exec(launch.prompt)![1]!;
-      results.push(`push:${outcome(await bash(`git -C /workspace/checkout push origin HEAD:refs/heads/${branch}`, pushTo(daytona, branch, wip)))}`);
+      results.push(`push:${outcome(await bash(`git -C /workspace/checkout push origin HEAD:refs/heads/${branch}`, publishTo(daytona, branch, wip)))}`);
       const deploy = bash('mvn deploy', async (_guest, run) => {
         results.push('deploy:started');
         await run.disconnected;
@@ -224,7 +152,7 @@ test("on Daytona, the planned swap comes from Control's boot calendar with the d
   guests.world.origins[remoteUrl] = { commits: [tip], token: token => token.startsWith('synthetic-installation-secret-'), tip: daytona.branchTip };
   const mono = executionClock();
   let working = false;
-  const scripted = workers(world.root, guests, {
+  const scripted = bootLifeWorkers(world.root, guests, 'daytona', {
     // The working session yields at the Host's directive, with nothing concluded.
     'builder-initial': async ({ request, swap }) => {
       working = true;
@@ -237,7 +165,7 @@ test("on Daytona, the planned swap comes from Control's boot calendar with the d
         /^- Then publish with exactly this command, ALONE as its own bash call \(any other push is refused\): (git -C \/workspace\/checkout push \S+ HEAD:refs\/heads\/(\S+))$/m.exec(
           launch.prompt,
         )!;
-      await bash(push[1]!, pushTo(daytona, push[2]!, wip));
+      await bash(push[1]!, publishTo(daytona, push[2]!, wip));
       return { status: 'success' };
     },
   });

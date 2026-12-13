@@ -183,11 +183,15 @@ const lizardParts = (
   };
 };
 
+/** The boot durations a scenario gives the entry of the adapter under test (the rest of the profile stays the fixture's). */
+type ProfileDurations = { maxBootSeconds?: number; rotationMarginSeconds?: number };
+
 /**
  * The same world with the installation's one Sandbox adapter the `lizard` one: the in-memory Lizard account, the key file of its profile,
- * the guests behind the hostnames of the published bridge port and the manual watch of the boots.
+ * the guests behind the hostnames of the published bridge port and the manual watch of the boots. `profile` changes the boot durations of
+ * the entry.
  */
-export async function lizardWorld(t: Cleanup, input: WorldInput) {
+export async function lizardWorld(t: Cleanup, input: WorldInput, profile: ProfileDurations = {}) {
   const ticket = await ticketWorld(t, input);
   const fake = await lizardOrganization(ticket.world.root);
   const guests = lizardGuestFake(fake);
@@ -204,7 +208,7 @@ export async function lizardWorld(t: Cleanup, input: WorldInput) {
     settleLizardBuild(fake);
   });
   const composition = (launcher: BootWorkerLauncher) => ({
-    sandboxes: [lizardEntry],
+    sandboxes: [{ ...lizardEntry, configuration: { ...lizardEntry.configuration, ...profile } }],
     lizard: lizardParts(fake, { guests, watch }, launcher),
   });
   return { ...ticket, fake, guests, clock, watch, composition };
@@ -214,7 +218,7 @@ export async function lizardWorld(t: Cleanup, input: WorldInput) {
  * The same world with the installation's one Sandbox adapter the `daytona` one: the in-memory Daytona organization, the key file of its
  * profile, the guests behind the preview URLs and the manual watch of the boots. `profile` changes the boot durations of the entry.
  */
-export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: { maxBootSeconds?: number; rotationMarginSeconds?: number } = {}) {
+export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: ProfileDurations = {}) {
   const ticket = await ticketWorld(t, input);
   const fake = await daytonaOrganization(ticket.world.root);
   const guests = daytonaGuestFake(fake);

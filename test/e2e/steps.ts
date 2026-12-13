@@ -1156,6 +1156,9 @@ Given('um Trabalho que aguarda a quota do Harness', function (this: FactoryWorld
 Given('uma instalação com os Sandboxes no Daytona', function (this: FactoryWorld) {
   this.sandboxesOnDaytona();
 });
+Given('uma instalação com os Sandboxes no Lizard', function (this: FactoryWorld) {
+  this.sandboxesOnLizard();
+});
 Given('uma instalação com os Revisores no Harness Claude Code', function (this: FactoryWorld) {
   this.reviewersOnClaudeCode();
 });

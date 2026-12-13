@@ -17,6 +17,7 @@ import {
   daytonaWorld,
   effective,
   lambdaWorld,
+  lizardWorld,
   remoteUrl,
   runComposedControl,
   tip,
@@ -29,9 +30,9 @@ import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest
-// (or, when a "Dado" says so, the `daytona` adapter over the fake Daytona organization and the same guest),
-// the GitHub world answering in memory, the manual polling clock, the manual clock of the Executions, and the real CLI talking to the
-// controller over its socket.
+// (or, when a "Dado" says so, the `daytona` adapter over the fake Daytona organization, or the `lizard` one over the fake Lizard account,
+// each with its own guest), the GitHub world answering in memory, the manual polling clock, the manual clock of the Executions, and the real
+// CLI talking to the controller over its socket.
 // The default world: one configured repository (three corrections, three recoveries, no Execution timeout), `main` protected by a PR rule,
 // the App installed, the developer's account recognized by the installation through its association with the repository, no required
 // check, two Slots and a Painel with no credential. Its Ticket source asks for Triage, with the default labels and a Triage capacity of 1.
@@ -155,6 +156,8 @@ export class FactoryWorld {
   private claudeCodeReviewers = false;
   /** The installation's Sandboxes are on Daytona instead of Lambda. */
   private onDaytona = false;
+  /** The installation's one Sandbox adapter is `lizard`, instead of the `lambda` one. */
+  private onLizard = false;
   /** The installation combines the `lambda` and `daytona` adapters, one Slot each, instead of the `lambda` one alone. */
   private combined = false;
   /** What the scenario's repository changes from the default world's: its correction limit, its cost ceiling, its Execution timeout. */
@@ -252,6 +255,12 @@ export class FactoryWorld {
   sandboxesOnDaytona() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.onDaytona = true;
+  }
+
+  /** The installation's one Sandbox adapter is `lizard`, before the factory starts. */
+  sandboxesOnLizard() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.onLizard = true;
   }
 
   /** The installation has one Slot on `lambda` and one on `daytona`, in that order, before the factory starts. */
@@ -368,6 +377,16 @@ export class FactoryWorld {
       return {
         ...daytona,
         liveMachine: () => fake.account.sandboxes.find(item => item.state !== 'destroyed')?.id,
+        machineDies: fake.deleteFromOutside,
+        machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
+      };
+    }
+    if (this.onLizard) {
+      const lizard = await lizardWorld(this, input);
+      const { fake } = lizard;
+      return {
+        ...lizard,
+        liveMachine: () => fake.account.sandboxes.find(item => item.state === 'running')?.id,
         machineDies: fake.deleteFromOutside,
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
       };
