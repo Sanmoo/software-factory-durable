@@ -178,8 +178,7 @@ async function own(root: string): Promise<number> {
     factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
     composeFactoryDefinition: composeDefinition,
   });
-  const installation = validated.installation;
-  if (!validated.configuration.valid || !installation) {
+  if (!validated.configuration.valid) {
     console.error(
       JSON.stringify({
         code: 'CONFIGURATION_INVALID',
@@ -228,7 +227,8 @@ async function own(root: string): Promise<number> {
   const report = validated.definition;
   // A new tip is read each cycle and composed before it is applied: the same composition its validation runs, over the installation's
   // configuration and the Triage the tip asks of this Host.
-  const composeDefinitionInForce = definitionComposer(installation, createInvestigationHostProbe(), composeDefinition);
+  // A valid reading is one over an installation's own configuration (an unreadable config.yaml has none).
+  const composeDefinitionInForce = definitionComposer(validated.installation!, createInvestigationHostProbe(), composeDefinition);
   const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composeDefinitionInForce);
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
