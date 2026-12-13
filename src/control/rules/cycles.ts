@@ -25,8 +25,8 @@ export const hasImpediment = (work: Pick<Work, 'impediments'>, code: string) => 
 
 /**
  * The label an open Work follows, for its authorization and for its withdrawal: the one recorded in its admission basis, so a `label` the
- * definition gives the repository afterwards authorizes new admissions only. A record that carries no label in the basis, as one written
- * before the admission label was kept, follows the configured label, as every Work did before.
+ * definition gives the repository afterwards authorizes new admissions only. A record that carries no label there follows the configured
+ * one.
  */
 export function admissionLabel(work: Pick<WorkView, 'authorization'>, configuredLabel: string | undefined): string | undefined {
   const basis: { label?: { name?: string } } | null | undefined = work.authorization?.basis;
