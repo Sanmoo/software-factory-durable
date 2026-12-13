@@ -99,7 +99,7 @@ export function createDispatcher(deps: {
   /** The composition of the definition in force, for the cycle-level decisions of the passes. */
   ports: AdapterExecutionPorts;
   /**
-   * The Factory definition of the repository (spec #967): each Execution fixes the definition in force at its dispatch and keeps its
+   * The Factory definition of the repository: each Execution fixes the definition in force at its dispatch and keeps its
    * composition until it ends. Absent: every Execution runs `ports`.
    */
   definition?: FactoryDefinitionPort | undefined;
@@ -272,11 +272,15 @@ export function createDispatcher(deps: {
   /** The composition each Execution runs: the one it fixed, never the definition applied after its dispatch. */
   const portsFor = (execution: ExecutionView) =>
     (execution.definitionCommit ? deps.definition?.fixed(execution.definitionCommit)?.execution : undefined) ?? ports;
+  /** The repository access each Execution uses: the one of the definition it fixed, with its scope and its installation. */
+  const accessFor = (execution: ExecutionView) =>
+    (execution.definitionCommit ? deps.definition?.fixed(execution.definitionCommit)?.access : undefined) ?? deps.access;
   const conduct = createConductor({
     session,
     access: deps.access,
     ports,
     portsFor,
+    accessFor,
     readWorks: () => deps.readWorks(),
     paused: () => deps.paused(),
     ...(deps.questionRecorded ? { questionRecorded: deps.questionRecorded } : {}),
@@ -963,7 +967,7 @@ export function createDispatcher(deps: {
       observe(work.work_id, 'refused', ticketText.reasons);
       return true;
     }
-    // Spec #967: the Execution fixes the definition in force NOW and runs it until it ends; a newer definition never reaches it.
+    // The Execution fixes the definition in force NOW and runs it until it ends; a newer definition never reaches it.
     const fixation = fixationInForce();
     const fixed = fixation.ports;
     const configuredScope = fixation.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
@@ -1018,7 +1022,7 @@ export function createDispatcher(deps: {
       return true;
     }
     observe(work.work_id, 'reserved');
-    // Spec #967: the composition the Execution fixed stays in memory while it runs (never in the storage), and is dropped after it ends.
+    // The composition the Execution fixed stays in memory while it runs (never in the storage), and is dropped after it ends.
     keepFixation(fixation.commit);
     // Ticket 24: the dispatch pass that reserved the Execution is handed to Sandbox.start as evidence.
     const handle = conduct(work, admission.execution, pass);

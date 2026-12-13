@@ -150,7 +150,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
   const delivery = createDeliveryDesk({
     session,
     repository: repository.repository,
-    repositories: [scope],
+    repositories: () => [scope],
     cleanup,
     running: id => running.has(id),
     interrupt: async () => {},

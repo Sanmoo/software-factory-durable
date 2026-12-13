@@ -38,7 +38,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     createDeliveryDesk({
       session,
       repository: code,
-      repositories: [scope],
+      repositories: () => [scope],
       cleanup,
       running: id => running.has(id),
       interrupt: async id => {
@@ -297,7 +297,7 @@ test('AC6: a failed branch cleanup is retried by the boot sweep and the daily sw
   const desk = createDeliveryDesk({
     session: h.session,
     repository: h.repository.repository,
-    repositories: [scope],
+    repositories: () => [scope],
     cleanup: ports,
     running: () => false,
     interrupt: async () => {},
@@ -359,7 +359,7 @@ test("one Work's failure never stops the cycle; a failing read of the Works neve
   const desk = createDeliveryDesk({
     session,
     repository,
-    repositories: [scope],
+    repositories: () => [scope],
     running: () => false,
     interrupt: async () => {},
     readWorks: works,
@@ -374,7 +374,7 @@ test("one Work's failure never stops the cycle; a failing read of the Works neve
   const throwing = createDeliveryDesk({
     session,
     repository,
-    repositories: [scope],
+    repositories: () => [scope],
     running: () => false,
     interrupt: async () => {},
     readWorks: async () => {

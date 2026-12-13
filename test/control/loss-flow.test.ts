@@ -265,7 +265,7 @@ test("V2-02 Remover: the cleanup of a Work deletes its loss marker refs and reco
   const desk = createDeliveryDesk({
     session,
     repository: repository.repository,
-    repositories: [scope],
+    repositories: () => [scope],
     cleanup: realCleanupPorts(root, log),
     running: () => false,
     interrupt: async () => {},

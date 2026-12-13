@@ -228,7 +228,7 @@ export async function admitExecution(
     interruption?: NonNullable<ExecutionView['interruption']>;
     /** Ticket 26: calendar instant of this attempt (ms), against the persisted recovery wait. */
     now?: number;
-    /** The commit of the Factory definition in force at this dispatch (spec #967): the composition the Execution fixes until it ends. */
+    /** The commit of the Factory definition in force at this dispatch: the composition the Execution fixes until it ends. */
     definitionCommit?: string | undefined;
   },
 ): Promise<Admission> {
@@ -445,7 +445,7 @@ export async function admitExecution(
       },
       interruption: input.interruption ?? null,
     };
-    // Spec #967: the Execution fixes the definition in force at this dispatch; a record written before it names none.
+    // The Execution fixes the definition in force at this dispatch; a record written before it names none.
     const execution = withDefinitionCommit(reserved, input.definitionCommit);
     chosen.occupancy.held[executionId] = input.work_id;
     if (work.execution) work.previousExecutions = [...(work.previousExecutions ?? []), work.execution];

@@ -356,10 +356,12 @@ export type ConductorDependencies = {
   /** The composition of the definition in force: what a cycle of the owner uses until the next application replaces it. */
   ports: AdapterExecutionPorts;
   /**
-   * The composition the Execution FIXED at its dispatch (spec #967): an Execution runs, to its end, the models, the Harness, the timeouts, the
-   * budgets and the MCP Profiles it fixed, even when a newer definition was applied meanwhile. Absent: `ports`.
+   * The composition the Execution FIXED at its dispatch: an Execution runs, to its end, the models, the Harness, the timeouts, the budgets,
+   * the MCP Profiles and the repository access it fixed, even when a newer definition was applied meanwhile. Absent: `ports`.
    */
   portsFor?(execution: ExecutionView): AdapterExecutionPorts;
+  /** The repository access of the definition the Execution fixed; absent: `access`. */
+  accessFor?(execution: ExecutionView): AccessDependencies;
   readWorks(): Promise<WorkRecord[]>;
   paused(): Promise<boolean>;
   questionRecorded?(): void;
@@ -1411,14 +1413,20 @@ function conductorOf(deps: ConductorDependencies) {
       .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
   }
   /** The gate's own read of `origin`: a read that did not conclude is the Work branch tip `unknown`, with GitHub's cause and window. */
-  async function readGateOrigin(work: WorkRecord, branch: string, read: { compareFrom: string | undefined; activity: boolean }): Promise<GateOriginRead> {
-    const result = await readOrigin(work, branch, read.compareFrom, work.repository.base, { activity: read.activity }).catch(() => null);
+  async function readGateOrigin(
+    access: AccessDependencies,
+    work: WorkRecord,
+    branch: string,
+    read: { compareFrom: string | undefined; activity: boolean },
+  ): Promise<GateOriginRead> {
+    const result = await readOrigin(access)(work, branch, read.compareFrom, work.repository.base, { activity: read.activity }).catch(() => null);
     if (result?.kind === 'observed') return { origin: result.branch, comparison: result.comparison, activity: result.activity };
     const origin: OriginObservation = result ? { state: 'unknown', code: result.code, ...causeOf(result) } : { state: 'unknown', code: 'ORIGIN_NOT_READ' };
     return { origin, comparison: null, activity: undefined };
   }
   /** v2 ticket 12 (V2-16/V2-17): the loss of the environment of `execution`, recorded from Control's own reads of `origin` (`loss.ts`). */
   async function recordLossOf(
+    access: AccessDependencies,
     work: WorkRecord,
     execution: ExecutionView,
     at: { environment: string | null; boot: string },
@@ -1426,22 +1434,15 @@ function conductorOf(deps: ConductorDependencies) {
     executionMs: number | null,
     cause?: LossRecord['cause'],
   ) {
-    const recorded = await recordLossFrom({ session, access: deps.access }, work, execution, at, observed, executionMs, cause);
+    const recorded = await recordLossFrom({ session, access }, work, execution, at, observed, executionMs, cause);
     if (recorded.outcome === 'recorded') observe(work.work_id, 'loss-recorded', [at.boot, recorded.marker]);
     return recorded.outcome;
   }
-  const readOrigin = (work: WorkRecord, branch: string, compareFrom?: string, base = work.repository.base, options: { activity?: boolean } = {}) =>
-    readOriginOf(deps.access, work, branch, compareFrom, base, options.activity);
+  const readOrigin =
+    (access: AccessDependencies) =>
+    (work: WorkRecord, branch: string, compareFrom?: string, base = work.repository.base, options: { activity?: boolean } = {}) =>
+      readOriginOf(access, work, branch, compareFrom, base, options.activity);
 
-  const reviewRound = createReviewRound({
-    session,
-    access: deps.access,
-    ports,
-    readWorks: () => deps.readWorks(),
-    clock,
-    ownerStop,
-    observe,
-  });
   /**
    * A Work whose Base was delivered while its commits stood only on its branch continues that branch onto the trunk: reviewed against the
    * Base's merge commit, where its own commits are replayed. `before`: its earlier Executions, oldest first;
@@ -1581,9 +1582,21 @@ function conductorOf(deps: ConductorDependencies) {
     const { executionId } = execution;
     // The composition this Execution fixed at its dispatch: a later application never reaches it.
     const fixation = () => deps.portsFor?.(execution) ?? deps.ports;
+    // The repository access of the definition it fixed: its scope, its installation and its credentials are the ones of the dispatch.
+    const access = () => deps.accessFor?.(execution) ?? deps.access;
     // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
     const ports = onAdapter(fixation(), execution.adapter);
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
+    const configured = access().repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
+    // The review round of this Execution runs the Reviewer profiles and the access it fixed, never the ones applied later.
+    const reviewRound = createReviewRound({
+      session,
+      access: access(),
+      ports: fixation(),
+      readWorks: () => deps.readWorks(),
+      clock,
+      ownerStop,
+      observe,
+    });
     const earlier = earlierExecutions(work, executionId);
     const state: ExecutionState = {
       phase: 'prepare',
@@ -1785,9 +1798,9 @@ function conductorOf(deps: ConductorDependencies) {
       effects: {
         observe: () =>
           observePreservation(work, { environment: state.environment!, boot: state.boot!, branch: execution.request.branch, adapter: execution.adapter }),
-        readOrigin: read => readGateOrigin(work, execution.request.branch, read),
+        readOrigin: read => readGateOrigin(access(), work, execution.request.branch, read),
         compare: (from, base) =>
-          readOrigin(work, execution.request.branch, from, base).then(
+          readOrigin(access())(work, execution.request.branch, from, base).then(
             read => (read.kind === 'observed' ? read.comparison : null),
             () => null,
           ),
@@ -1858,6 +1871,7 @@ function conductorOf(deps: ConductorDependencies) {
       const lost = state.unpublished as { reason: string } | null;
       if (lost && state.boot)
         await recordLossOf(
+          access(),
           work,
           execution,
           { environment: state.environment ?? null, boot: state.boot },
@@ -2215,6 +2229,7 @@ function conductorOf(deps: ConductorDependencies) {
       await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
       if (state.boot && ended.kind === 'advanced')
         await recordLossOf(
+          access(),
           work,
           execution,
           { environment: state.environment ?? null, boot: state.boot },
@@ -2272,7 +2287,7 @@ function conductorOf(deps: ConductorDependencies) {
           state.interruption = 'environment-ended';
           interrupt.abort();
         },
-        readTip: () => readOrigin(work, execution.request.branch, undefined, execution.request.base),
+        readTip: () => readOrigin(access())(work, execution.request.branch, undefined, execution.request.base),
         endSwap: outcome => endSwap(session, work.work_id, executionId, outcome),
         recordBootEnd: entry => recordBootEnd(session, work.work_id, entry, execution.request.branch),
         at: () => new Date().toISOString(),
@@ -2316,7 +2331,7 @@ function conductorOf(deps: ConductorDependencies) {
       // v2 ticket 08 (V2-11): continuity is a fact of `origin`. With a commit the preservation gate confirmed, the Work branch tip must be
       // that commit or descend from it (whoever pushed on top of it); the boot then starts at the tip.
       const preserved = work.preservation ?? null;
-      const origin = await readOrigin(
+      const origin = await readOrigin(access())(
         work,
         execution.request.branch,
         preserved?.branch === execution.request.branch ? preserved.commit : undefined,
@@ -2600,7 +2615,7 @@ function conductorOf(deps: ConductorDependencies) {
       },
       withdraw: () => state.lifecycle!.withdraw('ended', { notifyWorker: false }),
       release: () => releaseAfterCessation(session, work.work_id, executionId, 'confirmed'),
-      readFrom: commit => readOrigin(work, execution.request.branch, commit),
+      readFrom: commit => readOrigin(access())(work, execution.request.branch, commit),
       start: commit =>
         ports.sandbox.start({
           environment: state.environment!,
@@ -2694,9 +2709,9 @@ function conductorOf(deps: ConductorDependencies) {
       swapEffects,
       releaseActivation,
       administrativeStop: forced => administrativeStop(work, executionId, state.environment!, state.boot!, forced),
-      recordLoss: (at, observed, cause) => recordLossOf(work, execution, at, observed, elapsed(), cause),
+      recordLoss: (at, observed, cause) => recordLossOf(access(), work, execution, at, observed, elapsed(), cause),
       workspaceNote,
-      readBranch: () => readOrigin(work, execution.request.branch, undefined, execution.request.base),
+      readBranch: () => readOrigin(access())(work, execution.request.branch, undefined, execution.request.base),
     };
     /** One step of the phase machine: the phase change, then the action it names. Null once a terminal action ended the Execution. */
     const step = async (event: PhaseEvent): Promise<PhaseEvent | null> => {

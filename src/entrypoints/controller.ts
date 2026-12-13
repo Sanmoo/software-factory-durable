@@ -49,7 +49,7 @@ async function launch(root: string, upgrade: string[] | undefined): Promise<numb
         running.once('error', reject);
         running.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
       });
-      // The owner is never recreated by the launcher: an applied Factory definition already runs in the owner (spec #967), and a restart of
+      // The owner is never recreated by the launcher: an applied Factory definition already runs in the owner, and a restart of
       // the Operator starts a new chain. A start that takes the lock in the meantime makes this flock exit 73, passed on below. Never two owners.
       if (code === 73)
         console.error(JSON.stringify({ code: 'CONTROLLER_ALREADY_RUNNING', message: 'Canonical storage already has an owner; do not remove the lock file.' }));

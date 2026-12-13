@@ -221,7 +221,7 @@ async function own(root: string): Promise<number> {
   });
   const effective = validated.configuration.effective;
   // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one becomes the definition in
-  // force at the end of that cycle, with no pause and no restart (spec #967).
+  // force at the end of that cycle, with no pause and no restart.
   const report = validated.definition;
   // A new tip is read each cycle and composed before it is applied: the same composition its validation runs, over the installation's
   // configuration and the Triage the tip asks of this Host.

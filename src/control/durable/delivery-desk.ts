@@ -37,7 +37,8 @@ const readsPerCycle = 8;
 export function createDeliveryDesk(deps: {
   session: Session;
   repository: CodeRepository;
-  repositories: ConfiguredRepository[];
+  /** The executable repositories of the definition in force, read at the time the desk reads them (an application replaces them). */
+  repositories: () => readonly ConfiguredRepository[];
   cleanup?: CleanupPorts | undefined;
   running(work_id: string): boolean;
   interrupt(work_id: string): Promise<unknown>;
@@ -51,7 +52,7 @@ export function createDeliveryDesk(deps: {
   const retryMs = (deps.cleanup?.retrySeconds ?? 86400) * 1000;
   // Works swept by THIS owner process (memory only): a restart sweeps every pending cleanup once more (boot sweep).
   const swept = new Set<string>();
-  const configured = (repository: string) => deps.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
+  const configured = (repository: string) => deps.repositories().find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
 
   // In-memory failures of this owner (bounded): one Work's unexpected failure is recorded here and never stops the cycle.
   const failures: { at: string; work_id: string | null; step: string; code: string }[] = [];
@@ -79,7 +80,7 @@ export function createDeliveryDesk(deps: {
   }
   async function observeOne(work: WorkRecord) {
     const own = ownPullRequestOf(work)!;
-    const target = ownMergeTarget(work, deps.repositories);
+    const target = ownMergeTarget(work, deps.repositories());
     const observation =
       (target ? await readOwnMergeOf(deps.repository, target) : null) ??
       ({ kind: 'unavailable' as const, code: 'DELIVERY_READ_FAILED', observedAt: null } satisfies { kind: 'unavailable'; code: string; observedAt: null });

@@ -276,7 +276,7 @@ export function createTriageInvestigations(deps: {
     let record = intent;
     let activation: Activation | undefined;
     let end: AttemptEnd = { code: 'TRIAGE_ATTEMPT_FAILED', transcript: null };
-    // Spec #967: the attempt FIXES the Triager's profile (its model, its Harness and its MCP Profiles) of its start, and uses it to its
+    // The attempt FIXES the Triager's profile (its model, its Harness and its MCP Profiles) of its start, and uses it to its
     // end; the Triage that follows uses the definition in force then. The snapshot never reaches the storage.
     const fixed: TriagePorts = { ...ports };
     const stop = () => fixed.environment.stop(record).catch(() => unconfirmed);

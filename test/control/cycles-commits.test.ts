@@ -80,7 +80,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
   const deliveryDesk = createDeliveryDesk({
     session,
     repository,
-    repositories: [scope],
+    repositories: () => [scope],
     running: () => false,
     interrupt: async id => {
       interrupts.push(id);

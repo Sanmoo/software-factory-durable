@@ -229,7 +229,7 @@ export function createPoller(deps: {
   /** The identity of a Jira source: its site and its project. */
   const sourceKeyOf = (source: JiraSource) => `${source.siteId}:${source.projectId}`;
   /**
-   * Spec #967: the repositories and Ticket sources polled are the ones of the definition in force, read again at every cycle. A repository
+   * The repositories and Ticket sources polled are the ones of the definition in force, read again at every cycle. A repository
    * (or a source) the definition adds is admitted from the cycle after its application; one it removes stops being polled. What stays keeps
    * its due time, its failures and its last view.
    */
@@ -1036,7 +1036,7 @@ export function createPoller(deps: {
       const nextDueAt = () => nextDueSeconds(pollingSomething, repositories, sources);
       try {
         while (!signal.aborted) {
-          // The definition in force decides what is polled: an application may bring the first repository, or another source (spec #967).
+          // The definition in force decides what is polled: an application may bring the first repository, or another source.
           syncDefinitionInForce();
           if (pollingSomething()) {
             state = 'polling';
