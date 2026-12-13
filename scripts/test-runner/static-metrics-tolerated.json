@@ -503,7 +503,7 @@
     {
       "file": "src/control/durable/recovery.ts",
       "function": "settleInterruption > arrow#2",
-      "complexity": 93,
+      "complexity": 91,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 108."
     },
     {
