@@ -40,7 +40,8 @@ export const githubTicketAccess =
       const configured = configuration.repositories.find(scope => scope.repository.toLowerCase() === repository);
       const facts = await tracker.readTicket(ticket).catch(() => null);
       if (!facts) return { kind: 'unknown', code: 'TICKET_READ_UNAVAILABLE', reasons: ['TICKET_READ_UNAVAILABLE'] };
-      const label = admissionLabel(work, configured?.label);
+      // A repository the definition no longer has concludes nothing, as before: the label alone never decides there.
+      const label = configured ? admissionLabel(work, configured.label) : undefined;
       const conclusion = authorizationFacts({ label, ticket, facts });
       if (conclusion.kind === 'authorized') return { kind: 'authorized', observedAt: facts.kind === 'observed' ? facts.observedAt : new Date().toISOString() };
       // The dispatch records every hold of the entry rule; the conclusion keeps what withdraws or holds it.
