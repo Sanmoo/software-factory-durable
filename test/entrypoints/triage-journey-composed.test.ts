@@ -187,7 +187,15 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   /** The Builder publishes with ITS grant through the world's gh: its branch at the verified commit, then one draft PR closing the issue. */
   const publish = async (_remote: Remote, activation: Activation) => {
     const { workId, branch, head } = facts(activation.prompt);
-    const body = [`<!-- software-factory:work:${workId} -->`, '## Summary', 'Subtracts the coupon. Closes #7', '## Validation', 'Gate t1 passed.'].join('\n');
+    const body = [
+      `<!-- software-factory:work:${workId} -->`,
+      '## Summary',
+      'Subtracts the coupon. Closes #7',
+      '## Validation',
+      'Gate t1 passed.',
+      '## Risk',
+      'Low: one total.',
+    ].join('\n');
     assert.equal(await builderGh(world.executable, activation.token, '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: head }), 201);
     assert.equal(
       await builderGh(world.executable, activation.token, '/repos/acme/project/pulls', {
@@ -356,6 +364,8 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
       `Jira Card PAG-42: ${cardUrl}`,
       '## Validation',
       'Gate t1 passed.',
+      '## Risk',
+      'Low: one total.',
     ];
     remote.pulls[0] = [ownPull(workId, branch, head, { association: ['known-branch'], body: body.join('\n') })];
   };
