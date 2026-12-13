@@ -39,5 +39,6 @@ export const factorySkillPackIds = [
   'factory-skills-v25',
   'factory-skills-v26',
   'factory-skills-v27',
+  'factory-skills-v28',
 ] as const;
 export type FactorySkillPackId = (typeof factorySkillPackIds)[number];

@@ -110,11 +110,13 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
   never commit them to the repository and never open a Question about where to publish them. If you leave images in that directory,
   open each one with `read` and check that the screen shows what it should before you hand off. Without that key, nothing
   publishes evidence: follow the repository's instructions as before.
-- **A Nota do Builder, only when a result must appear on the Ticket.** When the Ticket, a human review or the repository's instructions ask
-  you to register something on the Ticket (a cause, a measurement, the evidence of a before and after), call the `ticket_note` tool with the
-  text and nothing else: it validates and preserves the note and the Factory publishes it as a comment on the Ticket of this Work when the
-  Execution ends. Never use it for progress news, and never expect it on another issue or on the pull request. A refused note says what to
-  correct and the activation goes on; at most three notes are recorded in one Execution.
+- **A Nota do Builder, only when a record must appear on the Ticket.** `ticket_note` is how you register something on the Ticket, and it
+  does nothing else: it validates the note and preserves it, and the Factory publishes each preserved note as a comment of its own on the
+  Ticket of this Work when the Execution ends. Call it only when the Ticket, a human review or the repository's `AGENTS.md` ask for a record
+  on the Ticket: a cause, a measurement, the evidence of a before and after, the result of a research. Never as progress news: what you are
+  doing, what you already did and what comes next belong to your final message and to the gates you declare. One note per recorded result, at
+  most three notes per Execution, and the tool takes no target: nothing goes to another issue or to the pull request. A refused note says what
+  to correct and the activation goes on.
 - Commits use the fixed Factory identity set for your commands (`Software Factory Builder`).
   Never configure, copy or reuse a human's name or email for commits (no `git config user.*`, `--author` or `-c user.*`, from history or anywhere else).
 - Reviews are run by the Factory (Standards and Spec reviewers), not by you; do not simulate them. You may read `code-review` to
