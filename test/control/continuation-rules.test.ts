@@ -377,7 +377,7 @@ test('the recovery context accepts a new base only for a Work restarted from the
   assert.equal(guestCheckoutPath, '/workspace/checkout');
 });
 
-test('the continue message is exactly the protocol line, the answer, the scope changes and the repair, and is bounded', () => {
+test('the continue message is exactly the protocol line, the answer, the scope changes and the repair, whole however large', () => {
   const input = { executionId: 'e2', previousExecutionId: 'e1', skillDirectory: '/s', answer: null, scopeUpdates: [] };
   const header = [
     'continue',

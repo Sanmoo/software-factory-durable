@@ -498,7 +498,7 @@ test('a recreated environment starts with its notice and claims no preservation;
   ]);
 });
 
-test('a recovery instruction carries every effect, the context of the Question and the preserved review state, whatever its size', () => {
+test('a recovery instruction carries the context of the Question, the preserved review state and the latest effects, whatever its size', () => {
   const known = {
     previousExecutions: Array.from({ length: 22 }, (_, index) => ({ executionId: `e${index}`, outcome: 'failure', at: index % 2 ? null : `T${index}` })),
     questions: Array.from({ length: 21 }, (_, index) => ({ questionId: `q${index}`, state: 'answered', comment: null })),
@@ -520,12 +520,15 @@ test('a recovery instruction carries every effect, the context of the Question a
   assert.ok(lines.includes(`x${'z'.repeat(20000)}`), 'the whole answer is there');
   assert.ok(
     lines.some(line => line.startsWith('- Earlier Execution e21: failure')),
-    'every earlier Execution is listed',
+    'the latest earlier Execution is listed',
   );
   assert.ok(
     lines.some(line => line.startsWith('- Question q20: answered')),
-    'every Question is listed',
+    'the latest Question is listed',
   );
+  // The bound of the part itself: the latest twenty, so the two oldest Executions and the oldest Question stay out.
+  assert.ok(!lines.some(line => /^- Earlier Execution e[01]: /.test(line)), 'only the latest twenty Executions are listed');
+  assert.ok(!lines.some(line => line.startsWith('- Question q0: ')), 'only the latest twenty Questions are listed');
 });
 
 test('the short form `/factory q<n>: <answer>` names a Question by its reference; without a reference nothing answers', () => {
