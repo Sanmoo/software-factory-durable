@@ -219,7 +219,10 @@ const lizardInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['l
   ...(under?.clock ? { lizardBootClock: under.clock } : {}),
 });
 
-/** Each configured adapter's part of the inventory, by its own means (for Lambda, its account; for Daytona, its organization). */
+/**
+ * Each configured adapter's part of the inventory, by its own means (for Lambda, its account; for Daytona, its organization; for Lizard, its
+ * project, whose Sandboxes its list gives without metadata).
+ */
 async function adapterInventory(input: Parameters<typeof composeRuntimeInventory>[0]) {
   const inventory = {
     environments: [] as RuntimeInventory['environments'],
