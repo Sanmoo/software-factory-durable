@@ -1,6 +1,8 @@
 // Jira ticket 04: an in-memory Jira site behind the Jira tracker contract (JiraOriginTracker). Every call is recorded, unexpected ones
 // included (a Proxy records any method not modelled and answers unavailable), so a test can assert absence of comments/writes.
 import {
+  jiraCommentBody,
+  jiraCommentText,
   jiraInputsOf,
   readJiraDependencies,
   type JiraLinkTypeIndication,
@@ -258,6 +260,8 @@ export function jiraDoubles(remote: JiraRemote) {
         truncated: false,
       };
     },
+    // The Card keeps the ADF the send carried and shows its projection on a read, as Jira does.
+    commentText: comment => jiraCommentText(comment),
     publishComment: async (ticket, comment) => {
       if (isClaimComment(comment.lines[0] ?? '')) {
         claimSends.push(ticket.issueId);
@@ -267,7 +271,7 @@ export function jiraDoubles(remote: JiraRemote) {
         if (outcome === 'rate-limited') return { kind: 'failed', observedAt: at, code: 'JIRA_RATE_LIMITED', waitSeconds: 60, nextStep: 'synthetic' };
         if (outcome === 'unknown-not-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'synthetic lost answer' };
         const commentId = String((commentSequence += 1));
-        const text = comment.lines.join('\n');
+        const text = jiraCommentText(comment);
         (claims[ticket.issueId] ??= []).push({ commentId, authorAccountId: 'acc-factory', text, createdAt: at, updatedAt: at, restricted: false });
         if (outcome === 'unknown-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'synthetic lost answer' };
         return {
@@ -279,7 +283,7 @@ export function jiraDoubles(remote: JiraRemote) {
           url: `${ticket.url}?focusedCommentId=${commentId}`,
         };
       }
-      calls.push({ method: 'publishComment', args: { issueId: ticket.issueId, lines: comment.lines } });
+      calls.push({ method: 'publishComment', args: { issueId: ticket.issueId, lines: comment.lines, ...(comment.markdown ? { markdown: true } : {}) } });
       const outcome = remote.down ? 'down' : (remote.commentOutcomes?.shift() ?? 'published');
       if (outcome === 'down') return { kind: 'unknown', observedAt: observedAt(), code: 'JIRA_UNAVAILABLE', nextStep: 'synthetic' };
       if (outcome === 'refused') return { kind: 'failed', observedAt: observedAt(), code: 'JIRA_REQUEST_REFUSED', nextStep: 'synthetic' };
@@ -290,7 +294,7 @@ export function jiraDoubles(remote: JiraRemote) {
       (comments[ticket.issueId] ??= []).push({
         commentId,
         authorAccountId: 'acc-factory',
-        text: comment.lines.join('\n'),
+        text: jiraCommentText(comment),
         createdAt: at,
         updatedAt: at,
         restricted: false,
@@ -300,7 +304,7 @@ export function jiraDoubles(remote: JiraRemote) {
         comments[ticket.issueId]!.push({
           commentId: copy,
           authorAccountId: 'acc-factory',
-          text: comment.lines.join('\n'),
+          text: jiraCommentText(comment),
           createdAt: at,
           updatedAt: at,
           restricted: false,
@@ -319,7 +323,7 @@ export function jiraDoubles(remote: JiraRemote) {
     },
     // The comment or the one edit of a Triage publication, applied as the Factory's account would.
     writeTriage: async (ticket, write): Promise<TriageWriteResult> => {
-      calls.push({ method: 'writeTriage', args: { issueId: ticket.issueId, write } });
+      calls.push({ method: 'writeTriage', args: { issueId: ticket.issueId, write, ...(write.kind === 'comment' ? { body: jiraCommentBody(write) } : {}) } });
       const fault = remote.triageWrites?.shift();
       const found = find(ticket.issueId);
       const refused = { failed: 'JIRA_RATE_LIMITED', forbidden: 'JIRA_FORBIDDEN', rejected: 'JIRA_REQUEST_REJECTED' }[fault as string];
@@ -327,7 +331,7 @@ export function jiraDoubles(remote: JiraRemote) {
       if (fault !== 'unknown-not-applied' && fault !== 'retained') {
         if (write.kind === 'comment') {
           const at = observedAt();
-          const text = write.lines.join('\n');
+          const text = jiraCommentText(write);
           (comments[ticket.issueId] ??= []).push({
             commentId: String((commentSequence += 1)),
             authorAccountId: 'acc-factory',

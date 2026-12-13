@@ -236,3 +236,64 @@ test('a comment without author or with a body that is not an ADF document is rep
   ]);
   assert.deepEqual(inputs.kind === 'observed' && inputs.cursor, { tracker: 'jira', createdAt: '2026-11-21T10:03:00.000+0000', commentId: '103' });
 });
+
+test('a comment flagged as Markdown is POSTed converted, and its re-read is the projection the Control compares with', async () => {
+  const lines = ['<!-- software-factory:triage:7 -->', '## Parecer', '', '- **fato** em `src/jira.ts`', '- ver [a issue](https://example.org/1)'];
+  const converted = {
+    type: 'doc',
+    version: 1,
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: '<!-- software-factory:triage:7 -->' }] },
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Parecer' }] },
+      {
+        type: 'bulletList',
+        content: [
+          {
+            type: 'listItem',
+            content: [
+              {
+                type: 'paragraph',
+                content: [
+                  { type: 'text', text: 'fato', marks: [{ type: 'strong' }] },
+                  { type: 'text', text: ' em ' },
+                  { type: 'text', text: 'src/jira.ts', marks: [{ type: 'code' }] },
+                ],
+              },
+            ],
+          },
+          {
+            type: 'listItem',
+            content: [
+              {
+                type: 'paragraph',
+                content: [
+                  { type: 'text', text: 'ver ' },
+                  { type: 'text', text: 'a issue', marks: [{ type: 'link', attrs: { href: 'https://example.org/1' } }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const { calls, transport } = recording(() =>
+    calls.length === 1
+      ? answer({ id: '10042', created: at, author: { accountId: 'acc-factory' } }, 201)
+      : answer({ startAt: 0, total: 1, comments: [{ id: '10042', author: { accountId: 'acc-factory' }, body: converted, created: at, updated: at }] }),
+  );
+  const tracker = createJiraTracker({ scopes: [scope], transport: () => transport });
+  assert.equal((await tracker.publishComment(ref, { lines, markdown: true })).kind, 'published');
+  assert.deepEqual(calls[0]!.body, { body: converted });
+  assert.equal(tracker.commentText({ lines, markdown: true }), '<!-- software-factory:triage:7 -->\nParecer\nfato em src/jira.ts\nver a issue');
+  const listing = await tracker.listComments(ref);
+  assert.deepEqual(listing.kind === 'observed' && listing.comments.map(item => item.text), [
+    '<!-- software-factory:triage:7 -->\nParecer\nfato em src/jira.ts\nver a issue',
+  ]);
+});
+
+test('a comment without the flag is projected as it always was: one line per paragraph', async () => {
+  const tracker = createJiraTracker({ scopes: [scope], transport: () => recording(() => answer({})).transport });
+  const lines = ['[Software Factory · Impedimento I-1]', 'Primeira.', '', 'Terceira.'];
+  assert.deepEqual(tracker.commentText({ lines }), lines.join('\n'));
+});
