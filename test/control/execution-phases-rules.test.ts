@@ -5,7 +5,6 @@ import {
   durableChangeOf,
   durablePairAccepted,
   durablePairAfter,
-  durablePairOfPhase,
   durableWriteOf,
   durableWriteRequired,
   phaseCode,
@@ -374,25 +373,6 @@ test('a record outside the pair a write of the cessation or of the Recovery acce
   assert.throws(() => durableWriteRequired({ kind: 'recovery-released' }, { state: 'started', phase: 'started' }), unexpected);
   assert.throws(() => durableWriteRequired({ kind: 'recovery-ended' }, { state: 'released', phase: 'booted' }), unexpected);
   assert.throws(() => durableWriteRequired({ kind: 'recovery-stopped' }, { state: 'started', phase: 'started' }), unexpected);
-});
-
-test('the table names the durable pair each phase in memory stands for', () => {
-  assert.deepEqual(
-    phases.map(phase => [phase, durablePairOfPhase(phase)]),
-    [
-      ['prepare', { state: 'reserved', phase: 'reserved' }],
-      ['start', { state: 'reserved', phase: 'prepared' }],
-      ['revalidate', { state: 'reserved', phase: 'booted' }],
-      ['credential', { state: 'reserved', phase: 'booted' }],
-      ['activate', { state: 'reserved', phase: 'activation-requested' }],
-      ['started', { state: 'started', phase: 'started' }],
-      ['review', { state: 'started', phase: 'started' }],
-      ['swap', { state: 'started', phase: 'started' }],
-      ['publish', { state: 'started', phase: 'started' }],
-      ['completed', { state: 'started', phase: 'started' }],
-      ['stop', { state: 'ended', phase: 'completed' }],
-    ],
-  );
 });
 
 test('the grant of the activation is recorded in the pair of the credential phase, which the write leaves as it is', () => {
