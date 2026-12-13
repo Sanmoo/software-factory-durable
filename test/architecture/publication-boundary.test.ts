@@ -96,7 +96,8 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   assert.equal((github.match(/issue\(scope, 'branch-cleanup'\)/g) ?? []).length, 1, 'one fresh cleanup grant site');
   assert.equal((github.match(/'POST', 'graphql'/g) ?? []).length, 1, 'one GraphQL call site');
   assert.doesNotMatch(github, /mergePullRequest|addPullRequestReview|submitPullRequestReview|approve|enablePullRequestAutoMerge|\/merge['`]|\/reviews['`]/i);
-  assert.match(github, /'readiness-write': \{ metadata: 'read', pull_requests: 'write' \}/);
+  // The two draft/ready mutations need Contents W besides Pull requests W on a private repository, so the set is fixed as it is.
+  assert.match(github, /'readiness-write': \{ metadata: 'read', contents: 'write', pull_requests: 'write' \}/);
   const reader = files.find(item => item.path === 'src/code-repository/pull-request.ts')!.text;
   assert.doesNotMatch(reader, /comment\(|transient\(|revoke\(|'POST'|'PATCH'|'PUT'|'DELETE'/, 'readPullRequest never writes');
   assert.match(

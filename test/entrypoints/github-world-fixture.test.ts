@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { remainingMs } from '../runner/budget.js';
-import { githubWorld, issue } from './github-world-fixture.js';
+import { githubWorld, issue, pull } from './github-world-fixture.js';
 
 const token = 'synthetic-installation-secret-1-r3';
 
-function gh(executable: string, method: string, endpoint: string, body?: object): Promise<{ code: number; stdout: string }> {
+function gh(executable: string, method: string, endpoint: string, body?: object, credential = token): Promise<{ code: number; stdout: string }> {
   return new Promise(resolve => {
     const child = execFile(
       executable,
@@ -23,7 +23,7 @@ function gh(executable: string, method: string, endpoint: string, body?: object)
         '--',
         endpoint,
       ],
-      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, encoding: 'utf8', timeout: remainingMs() },
+      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: credential }, encoding: 'utf8', timeout: remainingMs() },
       (error, stdout) => resolve({ code: error ? Number(error.code) : 0, stdout }),
     );
     child.stdin?.end(body === undefined ? undefined : JSON.stringify(body));
@@ -98,3 +98,59 @@ test(
     );
   },
 );
+
+const readyMutation =
+  'mutation($id: ID!, $cid: String) { markPullRequestReadyForReview(input: {pullRequestId: $id, clientMutationId: $cid}) { clientMutationId pullRequest { id number isDraft headRefOid } } }';
+const toDraftMutation =
+  'mutation($id: ID!, $cid: String) { convertPullRequestToDraft(input: {pullRequestId: $id, clientMutationId: $cid}) { clientMutationId pullRequest { id number isDraft headRefOid } } }';
+const answer = (stdout: string) =>
+  JSON.parse(stdout.split('\r\n\r\n')[1]!) as {
+    data?: Record<string, { pullRequest: { isDraft: boolean } } | null>;
+    errors?: { type: string; message: string }[];
+    draft?: boolean;
+  };
+const FORBIDDEN = [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }];
+const publicWorld = { issues: [], pulls: [pull(7, { draft: true }), pull(8, { draft: false })], checks: {} };
+
+// Measured on the real service in a private repository: Pull requests W alone, and with Contents R, are refused with FORBIDDEN; with
+// Contents W both draft/ready mutations apply. The double answers the same, so an under-privileged grant fails a test.
+test(
+  'num repositório privado, as duas mutations de draft/ready exigem contents W: sem ela respondem FORBIDDEN e o PR não muda',
+  { timeout: remainingMs() },
+  async t => {
+    const world = await githubWorld(t, { ...publicWorld, repositories: [{ name: 'acme/project', id: 3, installation: 2, private: true }] });
+    const narrow = await world.mint({ metadata: 'read', pull_requests: 'write' });
+    const reading = await world.mint({ metadata: 'read', contents: 'read', pull_requests: 'write' });
+    const attempts = [
+      await gh(world.executable, 'POST', 'graphql', { query: readyMutation, variables: { id: 'PR_node7', cid: 'c-980-1' } }, narrow),
+      await gh(world.executable, 'POST', 'graphql', { query: toDraftMutation, variables: { id: 'PR_node8', cid: 'c-980-2' } }, narrow),
+      await gh(world.executable, 'POST', 'graphql', { query: readyMutation, variables: { id: 'PR_node7', cid: 'c-980-3' } }, reading),
+    ];
+    for (const attempt of attempts) {
+      assert.equal(attempt.code, 1, 'the answer carries GraphQL errors, as the real service answers them');
+      assert.match(attempt.stdout, /^HTTP\/2\.0 200 Test\r\n/);
+      assert.deepEqual(answer(attempt.stdout).errors, FORBIDDEN);
+    }
+    const readPull = async (number: number) => answer((await gh(world.executable, 'GET', `/repos/acme/project/pulls/${number}`, undefined, narrow)).stdout);
+    assert.deepEqual([(await readPull(7)).draft, (await readPull(8)).draft], [true, false], 'refused: both pull requests stay as they were');
+    const gaining = await world.mint({ metadata: 'read', contents: 'write', pull_requests: 'write' });
+    const ready = await gh(world.executable, 'POST', 'graphql', { query: readyMutation, variables: { id: 'PR_node7', cid: 'c-980-4' } }, gaining);
+    assert.deepEqual([ready.code, answer(ready.stdout).data!.markPullRequestReadyForReview!.pullRequest.isDraft], [0, false]);
+  },
+);
+
+test('num repositório público, um token só com pull requests W continua aplicando as duas mutations de draft/ready', { timeout: remainingMs() }, async t => {
+  const world = await githubWorld(t, publicWorld);
+  const narrow = await world.mint({ metadata: 'read', pull_requests: 'write' });
+  const ready = await gh(world.executable, 'POST', 'graphql', { query: readyMutation, variables: { id: 'PR_node7', cid: 'c-980-5' } }, narrow);
+  const toDraft = await gh(world.executable, 'POST', 'graphql', { query: toDraftMutation, variables: { id: 'PR_node8', cid: 'c-980-6' } }, narrow);
+  assert.deepEqual(
+    [
+      ready.code,
+      answer(ready.stdout).data!.markPullRequestReadyForReview!.pullRequest.isDraft,
+      toDraft.code,
+      answer(toDraft.stdout).data!.convertPullRequestToDraft!.pullRequest.isDraft,
+    ],
+    [0, false, 0, true],
+  );
+});

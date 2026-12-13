@@ -413,11 +413,14 @@ exit "\${response%%"
   if (!field || Object.keys(request).sort().join() !== 'query,variables' || Object.keys(request.variables ?? {}).sort().join() !== 'cid,id') process.exit(22);
   const target = world.pulls.find(p => p.node_id === request.variables.id && token.split('-').at(-1) === 'r3');
   const granted = known?.permissions ?? {};
+  // As on the real service: a private repository needs Contents W for the two draft/ready mutations, a public one implies the read, and
+  // the grant's repository is the one its token was minted for. Pull requests W alone, and with Contents R, are refused there as FORBIDDEN.
+  const privateRepository = repositories.find(r => token.split('-').at(-1) === 'r' + r.id)?.private === true;
   const fault = world.graphqlFault;
   const draft = field === 'convertPullRequestToDraft';
   const apply = () => { target.draft = draft; const detail = world.checks?.details?.[target.number]; if (detail) detail.draft = draft; saveWorld(world); };
   if (!target) { graphqlErrors = true; body = { data: { [field]: null }, errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a node' }] }; }
-  else if (granted.pull_requests !== 'write') { graphqlErrors = true; body = { data: { [field]: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] }; }
+  else if (granted.pull_requests !== 'write' || (privateRepository && granted.contents !== 'write')) { graphqlErrors = true; body = { data: { [field]: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] }; }
   else if (fault) {
     if (fault.applied) apply();
     status = fault.status;
@@ -784,7 +787,7 @@ child.on('exit',code=>{process.exitCode=code??1;});
 `,
     { mode: 0o700 },
   );
-  const files = { root, executable, revokedFile, traceFile };
+  const files = { root, executable, revokedFile, traceFile, issuedFile };
   if (options.inProcess) {
     // The same answers inside the test process: one queue serializes each invocation and the test's update, as the server does.
     // The responder's own text, compiled here with its file functions given explicitly (its module form is for the processes).
@@ -886,17 +889,31 @@ class WorldExit {
 
 /** `gh`: the in-process port of the world, present only when the world answers inside the test process. */
 function worldHandle(
-  files: { root: string; executable: string; revokedFile: string; traceFile: string },
+  files: { root: string; executable: string; revokedFile: string; traceFile: string; issuedFile: string },
   native: ReturnType<typeof installNativeAppFixture>['observation'],
   gh: GhPort | undefined,
   rewrite: (change: (world: World) => void) => Promise<void>,
 ) {
-  const { root, executable, revokedFile, traceFile } = files;
+  const { root, executable, revokedFile, traceFile, issuedFile } = files;
   return {
     root,
     executable,
     gh,
     native,
+    /** An installation token minted with exactly `permissions` (any subset of the installation's), as the access-token creation of the
+     * installation mints one: every request made with it carries those permissions, whatever the client asks for. It lets a test hold an
+     * under-privileged grant, which the Factory's own issuance never produces on purpose. */
+    async mint(permissions: Record<string, string>, repositoryId = 3): Promise<string> {
+      let ledger = '';
+      try {
+        ledger = await readFile(issuedFile, 'utf8');
+      } catch {
+        // no token issued yet
+      }
+      const token = `synthetic-installation-secret-${ledger.split('\n').filter(Boolean).length + 1}-r${repositoryId}`;
+      appendFileSync(issuedFile, JSON.stringify({ token, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), permissions }) + '\n');
+      return token;
+    },
     async update(change: (world: World) => void) {
       await rewrite(change);
     },

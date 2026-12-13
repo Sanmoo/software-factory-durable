@@ -73,8 +73,10 @@ const permissions = {
   // comparison (Contents R), classic required status checks (Administration R), check-runs (Checks R), commit statuses (Statuses R).
   'checks-read': { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' },
   // Ticket 16 readiness conversion (spec §9.2 step 7/§9.3), a controller effect: ONE draft/ready GraphQL mutation of the own PR, fresh grant
-  // per conversion, used for that mutation only and revoked right after. Pull requests W is the narrowest App permission carrying it.
-  'readiness-write': { metadata: 'read', pull_requests: 'write' },
+  // per conversion, used for that mutation only and revoked right after. Pull requests W carries the mutation; Contents W is required
+  // beside it because on a PRIVATE repository the service refuses both draft/ready mutations with FORBIDDEN without it (Contents R is
+  // not enough), while a public repository implies the read. Still narrower than the publishing grant: no issue, admin or list access.
+  'readiness-write': { metadata: 'read', contents: 'write', pull_requests: 'write' },
   // A Stacked Work's pull request joins its Base's in a native stack: ONE POST to the stacks API (create, or add on top), or ONE PATCH of its
   // own pull request's base to the stack's top branch; nothing else.
   'stack-write': { metadata: 'read', pull_requests: 'write' },

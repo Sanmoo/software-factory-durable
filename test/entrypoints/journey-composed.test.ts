@@ -592,8 +592,16 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   assert.deepEqual([ready.queue.pending, ready.impediments], [false, []]);
   const readyTrace = await world.trace();
   const grants = readyTrace.filter(entry => entry.endpoint.endsWith('/access_tokens'));
-  assert.equal(grants.filter(entry => entry.permissions?.contents === 'write').length, 2, 'each Execution publishes in its boot with its own grant');
-  const conversion = grants.filter(entry => JSON.stringify(entry.permissions) === JSON.stringify({ metadata: 'read', pull_requests: 'write' }));
+  const publicationGrant = { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' };
+  assert.equal(
+    grants.filter(entry => JSON.stringify(entry.permissions) === JSON.stringify(publicationGrant)).length,
+    2,
+    'each Execution publishes in its boot with its own grant',
+  );
+  // The readiness grant carries Contents W, which a private repository needs for the draft/ready conversion.
+  const conversion = grants.filter(
+    entry => JSON.stringify(entry.permissions) === JSON.stringify({ metadata: 'read', contents: 'write', pull_requests: 'write' }),
+  );
   assert.equal(conversion.length, 1, 'one fresh readiness grant');
   assert.deepEqual(
     readyTrace.filter(entry => entry.grant === conversion[0]!.sequence).map(entry => [entry.method, entry.endpoint]),
