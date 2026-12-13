@@ -53,6 +53,9 @@ export const terms = {
   // Any Question of the factory on the Ticket (its marker first), whatever its reason.
   'Pergunta da fábrica': (comment: string) => /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment),
   // A Nota do Builder on the Ticket: its own marker first, then the fixed header that names the Work and the Execution, then the note.
+  // A Nota do Builder on a Jira Card: the factory's reserved header first, then the note as the Builder wrote it.
+  'Nota do Builder no card': (comment: string, text: string) =>
+    /^\[Software Factory · Nota do Builder N-\d+\]\n/.test(comment) && comment.endsWith(`\n${text}`),
   'Nota do Builder': (comment: string, text: string) =>
     /^<!-- software-factory:builder-note:[0-9a-f-]+ -->\n\*\*Nota do Builder, gerada por IA\*\* — Work `[^`]+`, Execution `[^`]+`,/.test(comment) &&
     comment.endsWith(`\n\n${text}`),
@@ -275,9 +278,11 @@ const ticketGetsQuestion =
     );
 const showsAwaitingAnswer: Step = world =>
   shown(world, 'aguardando resposta, sem ocupar Slot', work => terms['aguardando resposta'](work) && terms['sem ocupar Slot'](work));
-/** The Notas do Builder the factory published on the Ticket. */
+/** The Notas do Builder the factory published on the Ticket: GitHub's own marker, or the Card's reserved header. */
 const builderNotesOnTicket = async (world: FactoryWorld) =>
-  (await world.ticketComments()).filter(comment => comment.startsWith('<!-- software-factory:builder-note:'));
+  (await world.ticketComments()).filter(
+    comment => comment.startsWith('<!-- software-factory:builder-note:') || /^\[Software Factory · Nota do Builder N-\d+\]\n/.test(comment),
+  );
 /** The Builder registers a Nota do Builder and hands its proposal to review; a Repair's note comes with its new commit. */
 const builderRegistersNote =
   (text: string, again = false): Step =>
@@ -288,7 +293,10 @@ const ticketGetsBuilderNote =
   world =>
     world.until(
       () => `o Ticket não recebeu a Nota do Builder "${text}"`,
-      async () => ((await builderNotesOnTicket(world)).some(comment => terms['Nota do Builder'](comment, text)) ? true : undefined),
+      async () =>
+        (await builderNotesOnTicket(world)).some(comment => (world.inJira ? terms['Nota do Builder no card'] : terms['Nota do Builder'])(comment, text))
+          ? true
+          : undefined,
     );
 const ticketGetsFactoryQuestion = (reason: StopReason) => (world: FactoryWorld) =>
   world.until(
@@ -976,6 +984,9 @@ Then('a CLI mostra o Trabalho sem recuperação gasta', function (this: FactoryW
   return shown(this, 'sem recuperação gasta', terms['sem recuperação gasta']);
 });
 Then('o Ticket recebe um comentário com a Nota do Builder {string}', function (this: FactoryWorld, text: string) {
+  return ticketGetsBuilderNote(text)(this);
+});
+Then('o card recebe um comentário com a Nota do Builder {string}', function (this: FactoryWorld, text: string) {
   return ticketGetsBuilderNote(text)(this);
 });
 Then('o Ticket continua com uma Nota do Builder {string}', async function (this: FactoryWorld, text: string) {
