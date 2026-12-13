@@ -75,6 +75,24 @@ Funcionalidade: Sandboxes combinados
     Então a CLI mostra o Trabalho do Ticket "D" esperando um Slot
     E a CLI mostra o Trabalho do Ticket "C" em execução no lizard
 
+  Cenário: Numa instalação com lizard, a Recuperação volta ao adapter da Execução anterior quando há Slot livre nele
+    Dado uma fábrica com um Slot no lambda, um Slot no daytona e um Slot no lizard
+    E um Ticket "A" no GitHub
+    E um Ticket "B" no GitHub
+    E um Ticket "C" no GitHub
+    Quando o desenvolvedor marca o Ticket "A" como pronto para agente
+    Então a CLI mostra o Trabalho do Ticket "A" em execução no lambda
+    Quando o desenvolvedor marca o Ticket "B" como pronto para agente
+    Então a CLI mostra o Trabalho do Ticket "B" em execução no daytona
+    Quando o desenvolvedor marca o Ticket "C" como pronto para agente
+    Então a CLI mostra o Trabalho do Ticket "C" em execução no lizard
+    Quando o Builder do Ticket "A" entrega uma proposta
+    E os Revisores do Ticket "A" não apontam achados
+    E o Builder do Ticket "A" publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho do Ticket "A" como Pronto para revisão humana
+    Quando o Sandbox do Builder do Ticket "C" morre
+    Então a CLI mostra a Recuperação do Trabalho do Ticket "C" em execução no lizard, sem Migração
+
   Esquema do Cenário: Numa instalação com lizard, a Recuperação migra do <anterior> para o <destino> quando o <anterior> não tem Slot livre
     Dado uma fábrica com um Slot no lambda, um Slot no daytona e um Slot no lizard
     E um Ticket "A" no GitHub
