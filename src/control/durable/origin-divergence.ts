@@ -2,30 +2,19 @@ import { impediment } from '../rules/impediment-owner.js';
 import { randomUUID } from 'node:crypto';
 import type { Session } from './store.js';
 import { guardedChange, type WorkRecord } from './work-record.js';
-import { releaseReservation, settleCancelled, slotsOf } from './execution.js';
+import { releaseUnstarted, unstartedReservation } from './execution.js';
 import { applyRecoveryRequest } from './recovery-request.js';
 import { questions, questionSha256 } from './questions.js';
 import { branchAbsentAnswer, branchAbsentKeywords, branchAbsentQuestion } from '../rules/origin-divergence.js';
 import { validateQuestionRequest } from '../rules/questions.js';
-import type { ExecutionView } from '../types.js';
 
 // v2 ticket 13, Operator decision 8 of 2026-11-21 (amends V2-11 where the sandbox keeps no disk): what Control records and decides when,
 // at a resume, the Work branch on `origin` no longer continues the commit a preservation gate confirmed. Every function is ONE commit
 // on the reserved Execution that found it, BEFORE any boot: nothing was started and nothing is written to the repository.
 
-/** The reserved Execution never ran: Slot and reservation are released and the Work keeps its queue position (the body of `releaseBeforeStart`). */
-function release(work: WorkRecord, execution: ExecutionView, occupancy: { held: Record<string, string> }, code: string, nextStep: string, at: string) {
-  delete occupancy.held[execution.executionId];
-  execution.state = 'released';
-  execution.slot = { ...execution.slot, held: false, releasedAt: at };
-  execution.held = { code, phase: execution.dispatch.phase, at, nextStep };
-  releaseReservation(work, execution, at);
-  work.queue = { ...work.queue, pending: true };
-  work.history.push({ at, event: 'execution-released', origin: 'controller-dispatch', executionId: execution.executionId, detail: code });
-  settleCancelled(work, at);
-}
+/** The Work's current Execution, still the reservation the table releases before its start: that row is the guard, never a state written here. */
 const reserved = (work: WorkRecord, executionId: string) =>
-  work.execution && work.execution.executionId === executionId && work.execution.state === 'reserved' && !work.execution.start ? work.execution : null;
+  work.execution && work.execution.executionId === executionId && unstartedReservation(work) ? work.execution : null;
 const reservedFor = (executionId: string) => (work: WorkRecord) => Boolean(reserved(work, executionId));
 
 /**
@@ -62,14 +51,12 @@ export async function followRewrittenHistory(
         detail: `${input.branch}:${input.confirmed}->${input.current}`,
       });
     if (execution.charge?.kind === 'recovery') return 'followed' as const;
-    release(
-      work,
-      execution,
-      await slotsOf(tx, execution),
-      'ORIGIN_HISTORY_REWRITTEN',
-      `The history of ${input.branch} on origin was rewritten (${input.confirmed} is not an ancestor of ${input.current}); the Factory follows the remote with a substitute session on one operational recovery.`,
-      at,
-    );
+    // Released by the phase table, in this commit: the predicate above is its own `release-before-start` row, so the write always applies.
+    await releaseUnstarted(execution, work, at, tx, {
+      code: 'ORIGIN_HISTORY_REWRITTEN',
+      nextStep: `The history of ${input.branch} on origin was rewritten (${input.confirmed} is not an ancestor of ${input.current}); the Factory follows the remote with a substitute session on one operational recovery.`,
+      detail: 'ORIGIN_HISTORY_REWRITTEN',
+    });
     applyRecoveryRequest(work, { executionId, code: 'ORIGIN_HISTORY_REWRITTEN', at, reason: `origin-history-rewritten:${input.confirmed}->${input.current}` });
     return 'requeued' as const;
   });
@@ -89,7 +76,6 @@ export async function settleBranchAbsent(
   const outcome = await guardedChange(session, work_id, reservedFor(executionId), async (work, tx) => {
     const execution = reserved(work, executionId)!;
     const at = new Date().toISOString();
-    const occupancy = await slotsOf(tx, execution);
     const known =
       work.originDivergence?.kind === 'branch-absent' && work.originDivergence.branch === input.branch && work.originDivergence.confirmed === input.confirmed
         ? work.originDivergence
@@ -97,7 +83,11 @@ export async function settleBranchAbsent(
     if (known?.state === 'awaiting-answer') {
       const question = (await tx.doc(questions, known.questionId, null)).question;
       if (!question || question.state !== 'answered' || !question.answer) {
-        release(work, execution, occupancy, 'ORIGIN_BRANCH_ABSENT', `Question ${known.questionId} is not answered yet.`, at);
+        await releaseUnstarted(execution, work, at, tx, {
+          code: 'ORIGIN_BRANCH_ABSENT',
+          nextStep: `Question ${known.questionId} is not answered yet.`,
+          detail: 'ORIGIN_BRANCH_ABSENT',
+        });
         return { kind: 'waiting' as const, questionId: known.questionId };
       }
       const decision = branchAbsentAnswer(question.answer.text);
@@ -107,7 +97,11 @@ export async function settleBranchAbsent(
     }
     if (known?.state === 'restart-authorized') return { kind: 'restart' as const, questionId: known.questionId };
     if (known?.state === 'end-authorized') {
-      release(work, execution, occupancy, 'ORIGIN_BRANCH_ABSENT', `The answer to Question ${known.questionId} ended the Work.`, at);
+      await releaseUnstarted(execution, work, at, tx, {
+        code: 'ORIGIN_BRANCH_ABSENT',
+        nextStep: `The answer to Question ${known.questionId} ended the Work.`,
+        detail: 'ORIGIN_BRANCH_ABSENT',
+      });
       return { kind: 'end' as const, questionId: known.questionId };
     }
     const questionId = randomUUID();
@@ -170,14 +164,11 @@ export async function settleBranchAbsent(
       executionId,
       detail: `${input.branch}:${input.confirmed}:${questionId}`,
     });
-    release(
-      work,
-      execution,
-      occupancy,
-      'ORIGIN_BRANCH_ABSENT',
-      `The Work branch ${input.branch} no longer exists on origin; Question ${questionId} asks whether to restart from the base or end the Work.`,
-      at,
-    );
+    await releaseUnstarted(execution, work, at, tx, {
+      code: 'ORIGIN_BRANCH_ABSENT',
+      nextStep: `The Work branch ${input.branch} no longer exists on origin; Question ${questionId} asks whether to restart from the base or end the Work.`,
+      detail: 'ORIGIN_BRANCH_ABSENT',
+    });
     return { kind: 'asked' as const, questionId };
   });
   return outcome === 'stale' ? { kind: 'stale' as const } : outcome;

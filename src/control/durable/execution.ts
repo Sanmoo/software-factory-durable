@@ -43,7 +43,7 @@ import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
 import { applyDurableWrite } from './execution-phases.js';
-import type { DurableWrite } from '../rules/execution-phases.js';
+import { durableWriteOf, type DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
@@ -1189,20 +1189,31 @@ export async function holdExecution(
 }
 
 /** What a reservation released before its start records: the hold code, the next step and the history detail. */
-type ReleasedBeforeStart = { code: string; nextStep: string; detail: string };
+export type ReleasedBeforeStart = { code: string; nextStep: string; detail: string };
 
 /**
- * The release of a reservation that never started, inside the commit of the write: the Slot goes back, the hold record says why, the reserved
- * budget is released without consumption, and the Work returns to its queue turn. `also` records what the caller adds, before the turn.
+ * The reservation the table releases before its start: the record's pair is the origin its `release-before-start` row declares, and the phase
+ * is the one the row keeps. A record whose start was confirmed is never in it: the confirmed start records `started` in the same commit, so
+ * the state alone says it, and every caller declares this guard instead of writing the state by hand.
  */
-async function releasedBeforeStart(
+export const unstartedReservation = (work: Pick<WorkRecord, 'execution'>): boolean =>
+  Boolean(work.execution) && durableWriteOf({ kind: 'release-before-start' }, { state: work.execution!.state, phase: work.execution!.dispatch.phase }) !== null;
+
+/**
+ * The release of a reservation that never started, applied inside a commit the caller already holds: the pair comes from the table — the
+ * `release-before-start` row, in the phase the record carries — and the effects follow it: the Slot goes back, the hold record says why, the
+ * reserved budget is released without consumption, and the Work returns to its queue turn. `also` records what the caller adds, before the
+ * turn. A record the table does not accept is `stale`, and nothing of the release is written: another process changed it.
+ */
+export async function releaseUnstarted(
   execution: ExecutionView,
   work: WorkRecord,
   at: string,
   tx: WorkTx,
   released: ReleasedBeforeStart,
   also?: (work: WorkRecord, at: string) => void,
-) {
+): Promise<'released' | 'stale'> {
+  if (applyDurableWrite(execution, { kind: 'release-before-start' }, at) === 'stale') return 'stale';
   const occupancy = await slotsOf(tx, execution);
   delete occupancy.held[execution.executionId];
   execution.slot = { ...execution.slot, held: false, releasedAt: at };
@@ -1213,13 +1224,26 @@ async function releasedBeforeStart(
   work.queue = { ...work.queue, pending: true };
   history(work, 'execution-released', execution.executionId, released.detail);
   settleCancelled(work, at);
+  return 'released';
+}
+
+/** One commit of the release before the start: `releaseUnstarted` applies the table's row inside it. */
+async function releaseCommit(
+  session: Session,
+  work_id: string,
+  executionId: string,
+  released: ReleasedBeforeStart,
+  also?: (work: WorkRecord, at: string) => void,
+): Promise<WriteResult> {
+  return commitOnCurrent(session, work_id, executionId, workExists, async (execution, work, at, tx) => {
+    if ((await releaseUnstarted(execution, work, at, tx, released, also)) === 'stale') return { kind: 'stale' as const };
+    return { kind: 'advanced' as const, execution: committedRecord(execution) };
+  });
 }
 
 /** Activation refused by revalidation BEFORE any worker request, after the own boot ceased: release Slot, Work back to its FIFO turn. */
 export async function releaseBeforeStart(session: Session, work_id: string, executionId: string, reasons: string[], code = 'ACTIVATION_REVALIDATION_REFUSED') {
-  const released = await recordWrite(session, work_id, executionId, { kind: 'release-before-start' }, (execution, work, at, tx) =>
-    releasedBeforeStart(execution, work, at, tx, { code, nextStep: reasons.join(', '), detail: reasons.join(',') }),
-  );
+  const released = await releaseCommit(session, work_id, executionId, { code, nextStep: reasons.join(', '), detail: reasons.join(',') });
   return released.kind === 'advanced' ? ('released' as const) : ('stale' as const);
 }
 
@@ -1237,12 +1261,10 @@ export async function blockBeforeStart(
   /** What else the block records on the Work, in the same commit. */
   mark?: (work: WorkRecord, at: string) => void,
 ) {
-  const blocked = await recordWrite(session, work_id, executionId, { kind: 'release-before-start' }, (execution, work, at, tx) =>
-    releasedBeforeStart(execution, work, at, tx, { code, nextStep, detail: code }, (record, since) => {
-      if (!record.impediments.some(item => item.code === code)) record.impediments.push(impediment({ code, scope: 'work', since, nextStep }));
-      mark?.(record, since);
-    }),
-  );
+  const blocked = await releaseCommit(session, work_id, executionId, { code, nextStep, detail: code }, (record, since) => {
+    if (!record.impediments.some(item => item.code === code)) record.impediments.push(impediment({ code, scope: 'work', since, nextStep }));
+    mark?.(record, since);
+  });
   return blocked.kind === 'advanced' ? ('blocked' as const) : ('stale' as const);
 }
 

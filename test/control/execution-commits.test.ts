@@ -19,6 +19,7 @@ import {
   releaseBeforeStart,
 } from '../../src/control/durable/execution.js';
 import { applyDurableWrite, applyPhaseTransition, recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
+import { followRewrittenHistory, settleBranchAbsent } from '../../src/control/durable/origin-divergence.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
 
@@ -733,4 +734,41 @@ test('the release before the start applies to the reservation alone, keeping its
     return [applied, pair, ended, held];
   }, BACKGROUND_CONTEXT);
   assert.deepEqual(release, ['applied', ['released', 'reserved'], 'stale', 'stale']);
+});
+
+test('the release a rewritten history asks for goes by the table: released in the phase the record carries, with the write stamp', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  const divergence = { branch: request.branch, confirmed: 'a'.repeat(40), current: 'b'.repeat(40) };
+  assert.equal(await followRewrittenHistory(session, work_id, execution.executionId, divergence), 'requeued');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['released', 'prepared']);
+  assert.deepEqual([work.execution!.held!.code, work.execution!.held!.phase], ['ORIGIN_HISTORY_REWRITTEN', 'prepared']);
+  assert.equal(work.execution!.dispatch.updatedAt, work.execution!.held!.at, 'the table stamps the record it writes');
+  assert.deepEqual([work.execution!.slot.held, work.queue.pending], [false, true], 'the Slot and the queue turn go in the same commit');
+});
+
+test('the release an absent branch asks for goes by the same row, with its Question and its queue turn', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  const asked = await settleBranchAbsent(session, work_id, execution.executionId, { branch: request.branch, confirmed: 'a'.repeat(40), base: 'main' });
+  assert.equal(asked.kind, 'asked');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.held!.phase], ['released', 'prepared', 'prepared']);
+  assert.equal(work.execution!.dispatch.updatedAt, work.execution!.held!.at, 'the table stamps the record it writes');
+  assert.deepEqual([work.execution!.slot.held, work.queue.pending], [false, true]);
+});
+
+test('a divergence never releases a started Execution: the table leaves the record as it is', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await startedExecution(session, work_id);
+  const before = JSON.stringify(await readWork(session, work_id));
+  const divergence = { branch: request.branch, confirmed: 'a'.repeat(40), current: 'b'.repeat(40) };
+  assert.equal(await followRewrittenHistory(session, work_id, execution.executionId, divergence), 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'nothing written, the divergence record included');
 });
