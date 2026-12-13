@@ -202,7 +202,10 @@ export async function triageInProcess(
 }
 
 type Started = Omit<Parameters<typeof startWorker>[2], 'signal'>;
-/** The session of `started` on the doubled Harness, started and run as the worker composition does, with the guest disk bound by `binding`. */
+/**
+ * The session of `started` on the doubled Harness, started and run as the worker composition does, with the guest disk bound by `binding`,
+ * and the worker's Records, where the fact a tool preserved is read back.
+ */
 async function inProcess(
   t: TestContext,
   turns: HarnessTurn[],
@@ -256,5 +259,5 @@ async function inProcess(
   const timer = policies.deadline ? t.mock.method(AbortSignal, 'timeout', () => policies.deadline!) : undefined;
   const result = (await harness.workerSession(sessionOptions, invocation, receipt)) as Record<string, unknown>;
   timer?.mock.restore();
-  return { result, disk, harness: { ...log } };
+  return { result, disk, records: f.records, harness: { ...log } };
 }
