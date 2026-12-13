@@ -1865,11 +1865,6 @@ function conductorOf(deps: ConductorDependencies) {
       ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
     });
     /**
-     * The discovery read of the live basis and its record: the publication of the boot when it asked for one (nothing is queued for a live
-     * basis), null when nothing is published. An undecided read cannot be repeated after the stop (`origin` will not have the commit): the
-     * publication is blocked explicitly, never queued.
-     */
-    /**
      * The discovery read of the live basis, recorded by the Discovery operation of the Publication context: the publication of the boot when
      * it asked for one (nothing is queued for a live basis), null when nothing is published. An undecided read of a live basis is blocked by
      * the operation itself: never queued for after the stop.
