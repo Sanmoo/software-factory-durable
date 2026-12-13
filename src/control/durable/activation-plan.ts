@@ -103,6 +103,8 @@ export function createActivationPlan(deps: {
    */
   type Prepared = {
     checkout: { baseCommit: string; branch: string; path: string; reused: boolean };
+    /** The repository's scope in the definition this Execution fixed (absent: the one in force now). */
+    configured?: ConfiguredRepository | undefined;
     /** The move onto the trunk of a Work whose Base was delivered before its pull request existed: its checkout's base is the merge commit. */
     trunkMove?: TrunkMove | null;
     recreated?: {
@@ -114,6 +116,8 @@ export function createActivationPlan(deps: {
       artifactsLost?: boolean;
     } | null;
   };
+  /** The repository's scope in the definition the Execution fixed, or the one in force now (an activation asked outside an Execution). */
+  const scopeFor = (prepared: Pick<Prepared, 'configured'>, work: WorkRecord) => prepared.configured ?? configuredScope(work);
   const recreatedOf = (prepared: Prepared, interruption = false) =>
     prepared.recreated ? { recreated: { continuity: prepared.recreated.continuity, interruption } } : {};
   type Plan =
@@ -333,7 +337,7 @@ export function createActivationPlan(deps: {
         scopeUpdates: updates,
         reviewRounds: Boolean(ports.reviews?.rounds),
         ticket: ticketBriefOf(work.ticket, execution.request),
-        visualEvidence: visualEvidenceOf(configuredScope(work)),
+        visualEvidence: visualEvidenceOf(scopeFor(prepared, work)),
       });
       return { kind: 'ready', prompt: withNotice(recreated, [initial, ...moved]).join('\n'), resume: null, decision: null, continuation: null };
     }
@@ -609,7 +613,7 @@ export function createActivationPlan(deps: {
       recreated: prepared.recreated?.notice ?? null,
       findings: publicationFindings(current, requested.verified.executionId),
       notes: publicationReviewerNotes(current, requested.verified.executionId),
-      visualEvidence: visualEvidenceOf(configuredScope(work)),
+      visualEvidence: visualEvidenceOf(scopeFor(prepared, work)),
     });
     return { kind: 'ready', prompt, resume, decision, continuation: null };
   }

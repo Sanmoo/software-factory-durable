@@ -249,8 +249,8 @@ export class FactoryWorld {
   private dashboardBase: Promise<string> | undefined;
   /** The commits merged on the branch of the Factory definition, the one the factory starts with first; none without its repository. */
   definitionCommits: string[] = [];
-  /** How many times the launcher started a new controller to apply a Factory definition: an application never restarts it. */
-  relaunches = 0;
+  /** The controller runs the CLI answered in this scenario: an applied Factory definition never starts another one. */
+  runIds = new Set<string>();
 
   after(fn: () => Promise<void> | void) {
     this.cleanups.push(fn);
@@ -371,7 +371,9 @@ export class FactoryWorld {
     const { cli } = await this.factory();
     const result = await cli('status');
     if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
-    return result.json as ControlStatus;
+    const shown = result.json as ControlStatus;
+    this.runIds.add(shown.controller_run_id);
+    return shown;
   }
 
   /** The number of the Ticket `name`; without a name, the scenario's only Ticket, refused when the scenario names its Tickets. */

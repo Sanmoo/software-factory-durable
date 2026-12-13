@@ -581,7 +581,7 @@ function planActivation(state: ExecutionState, ports: PhasePorts, noticed: BootN
     artifactsLost: artifactsLostIn(state.artifacts),
   };
   const pack = state.pack ? { name: state.pack.name, manifestSha256: state.pack.manifestSha256 } : null;
-  return ports.activationPlan(ports.work, ports.execution, { checkout, trunkMove: move, recreated }, pack);
+  return ports.activationPlan(ports.work, ports.execution, { checkout, trunkMove: move, recreated, configured: ports.configured }, pack);
 }
 
 /**
@@ -1549,31 +1549,31 @@ function conductorOf(deps: ConductorDependencies) {
    * The Base this Stacked Work starts over, whether it is merged on GitHub (any method): Delivered in Control's record, else its own pull
    * request read now. Null when that is not known: no Base on record, or a read that did not conclude.
    */
-  async function baseMerged(work: WorkRecord): Promise<{ merged: boolean; label: string } | null> {
+  async function baseMerged(access: AccessDependencies, work: WorkRecord): Promise<{ merged: boolean; label: string } | null> {
     const id = stackedBase(work);
     const base = (await deps.readWorks()).find(item => item.work_id === id);
     if (!base) return null;
-    const merged = base.result === 'delivered' ? true : await ownMerged(base);
+    const merged = base.result === 'delivered' ? true : await ownMerged(access, base);
     return merged === null ? null : { merged, label: work.stack?.ticket ?? work.dependencies?.latest?.stackedOn?.label ?? base.ticket.url };
   }
   /** Whether the Work's own pull request is merged on GitHub, by a read now; null when it does not conclude. */
-  async function ownMerged(work: WorkRecord): Promise<boolean | null> {
-    const target = ownMergeTarget(work, deps.access.repositories);
-    const read = target ? await readOwnMergeOf(deps.access.repository, target) : null;
+  async function ownMerged(access: AccessDependencies, work: WorkRecord): Promise<boolean | null> {
+    const target = ownMergeTarget(work, access.repositories);
+    const read = target ? await readOwnMergeOf(access.repository, target) : null;
     return read?.kind === 'observed' ? read.pullRequest.merged : null;
   }
   /** The Base of this Stacked Work whose branch `branch` (not the trunk) is gone from `origin`, when that Base is known and not merged. */
-  async function unmergedBaseOf(work: WorkRecord, branch: string): Promise<string | null> {
+  async function unmergedBaseOf(access: AccessDependencies, work: WorkRecord, branch: string): Promise<string | null> {
     if (branch === work.repository.base) return null;
-    const merge = await baseMerged(work);
+    const merge = await baseMerged(access, work);
     return merge && !merge.merged ? merge.label : null;
   }
   /**
    * A read of `origin` that did not observe the start: a refusal before the start, a block when the Base's branch is gone and the Base not
    * merged. A merged Base, or one not known, is a refusal: the Base's delivery moves the Work onto the trunk.
    */
-  async function originUnread(work: WorkRecord, branch: string, code: string): Promise<PhaseEvent> {
-    const base = code === 'ORIGIN_BASE_ABSENT' ? await unmergedBaseOf(work, branch) : null;
+  async function originUnread(access: AccessDependencies, work: WorkRecord, branch: string, code: string): Promise<PhaseEvent> {
+    const base = code === 'ORIGIN_BASE_ABSENT' ? await unmergedBaseOf(access, work, branch) : null;
     return base ? { kind: 'blocked', origin: { cause: 'base-absent', branch, base } } : { kind: 'refused', reasons: [code] };
   }
 
@@ -1903,7 +1903,7 @@ function conductorOf(deps: ConductorDependencies) {
       head: request.head,
       remote: publicationRemote(work.repository.repository),
       expected: request.expectedRemote.state === 'present' ? request.expectedRemote.sha : null,
-      ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
+      ...visualEvidencePolicy(visualEvidenceOf(configured), work.work_id),
     });
     /**
      * The discovery read of the live basis, recorded by the Discovery operation of the Publication context: the publication of the boot when
@@ -2007,7 +2007,7 @@ function conductorOf(deps: ConductorDependencies) {
         verified: { reviewedRound: recorded.verified.reviewedRound, gates: recorded.verified.gates, requiredChecks: recorded.verified.requiredChecks },
         findings: publicationFindings(fresh, recorded.verified.executionId),
         notes: publicationReviewerNotes(fresh, recorded.verified.executionId),
-        visualEvidence: visualEvidenceOf(configuredScope(work)),
+        visualEvidence: visualEvidenceOf(configured),
       });
       const grant = state.lifecycle?.current;
       if (!grant) {
@@ -2337,7 +2337,7 @@ function conductorOf(deps: ConductorDependencies) {
         preserved?.branch === execution.request.branch ? preserved.commit : undefined,
         execution.request.base,
       );
-      if (origin.kind !== 'observed') return originUnread(work, execution.request.base, origin.code);
+      if (origin.kind !== 'observed') return originUnread(access(), work, execution.request.base, origin.code);
       // A checkout that starts from the base starts at the commit its declaration was read at.
       const startBase = pinned?.commit ?? origin.base;
       const read = originContinuity({ preserved, branch: execution.request.branch, origin: origin.branch, comparison: origin.comparison });
@@ -2477,7 +2477,7 @@ function conductorOf(deps: ConductorDependencies) {
                 head: execution.request.publication.head,
                 remote: publicationRemote(work.repository.repository),
                 expected: execution.request.publication.expectedRemote.state === 'present' ? execution.request.publication.expectedRemote.sha : null,
-                ...visualEvidencePolicy(visualEvidenceOf(configuredScope(work)), work.work_id),
+                ...visualEvidencePolicy(visualEvidenceOf(configured), work.work_id),
               },
             }
           : {}),
@@ -2654,7 +2654,7 @@ function conductorOf(deps: ConductorDependencies) {
     };
     const phasePorts: PhasePorts = {
       session,
-      access: deps.access,
+      access: access(),
       ownerStop,
       observe,
       revalidateAuthorization: current => deps.revalidateAuthorization(current),
