@@ -211,10 +211,12 @@ API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-
 
 `sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Os adapters são
 `lambda`, `daytona` e `lizard`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do
-adapter) e o perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
-[instalação Daytona](daytona-installation.md) (API key do Operador). O `lizard` roda os Trabalhos da instalação como os
-outros e é diagnosticado do mesmo jeito: o `doctor` e o começo da partida leem o arquivo da key e consultam a API com ela
-([ADR 0025](adr/0025-lizard-adapter-rootfs-in-snapshot-and-boot-in-chroot.md)). A capacidade da instalação é a soma dos Slots. São
+adapter) e o perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador),
+[instalação Daytona](daytona-installation.md) (API key do Operador) e [instalação Lizard](lizard-installation.md) (conta, projeto e
+API key do Operador, no plano Pro). O `lizard` roda os Trabalhos da instalação como os outros e é diagnosticado do mesmo jeito: o
+`doctor` e o começo da partida leem o arquivo da key e consultam a API com ela
+([ADR 0025](adr/0025-lizard-adapter-rootfs-in-snapshot-and-boot-in-chroot.md); um `lizard` que não responde fecha só os Slots dele). A
+capacidade da instalação é a soma dos Slots. São
 recusados, com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
 (`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou desconhecido e perfil inválido
 (`SANDBOX_CONFIGURATION_INVALID`).

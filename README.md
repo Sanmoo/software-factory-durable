@@ -84,7 +84,8 @@ tar -xpkf software-factory-<versão>.tar -C <raiz>
 ```
 
 O passo a passo começa no [guia de instalação](docs/local-installation.md) e segue nos guias de
-[Lambda](docs/lambda-installation.md), [Daytona](docs/daytona-installation.md) e [Jira](docs/jira-installation.md).
+[Lambda](docs/lambda-installation.md), [Daytona](docs/daytona-installation.md), [Lizard](docs/lizard-installation.md) e
+[Jira](docs/jira-installation.md).
 Cada repositório atendido declara o seu ambiente conforme o [Contrato de ambiente](docs/environment-contract.md). A partir da
 `v0.1.0`, uma Release nova atualiza a instalação da anterior com `upgrade`; uma instalação anterior à `v0.1.0` reinstala uma vez,
 numa raiz nova.
