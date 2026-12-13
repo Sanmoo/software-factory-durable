@@ -12,6 +12,7 @@ import {
   type ConversationSent,
 } from '../rules/conversation.js';
 import { claimOwed, claimPending } from '../rules/claims.js';
+import { builderNoteOwed } from '../rules/builder-notes.js';
 import { noticeDestination } from '../rules/notices.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
 import { loadWork, type WorkRecord } from './work-record.js';
@@ -35,9 +36,9 @@ import type { Session } from './store.js';
 export type ConversationComment = {
   /**
    * `refusal`: the Notice of a refused admission; `cancellation`: the reply to `/factory cancel` on a Jira Card; `delivery`: the Delivery
-   * report of a Jira Work.
+   * report of a Jira Work; `note`: a Nota do Builder on the Work's Ticket.
    */
-  kind: 'claim' | 'question' | 'notice' | 'refusal' | 'reply' | 'cancellation' | 'report' | 'delivery';
+  kind: 'claim' | 'question' | 'notice' | 'refusal' | 'reply' | 'cancellation' | 'report' | 'delivery' | 'note';
   id: string;
   effectId: string;
   body: string;
@@ -45,6 +46,8 @@ export type ConversationComment = {
 };
 /** What a Question's comment says, which each adapter writes in its destination's terms under the Question's short reference. */
 export type QuestionText = { questionId: string; workId: string; executionId: string; question: string; context: string; ref: string | null };
+/** What a Nota do Builder's comment says, which each adapter writes in its destination's terms, under the note's short reference. */
+export type NoteText = { workId: string; executionId: string; text: string; ref: string | null };
 /** A Work's own pull request on GitHub, where its Incorporation report goes. */
 export type PullRequestDestination = Extract<ReportTarget, { kind: 'pull-request' }> & { tracker: 'github' };
 /**
@@ -69,6 +72,8 @@ export type ConversationAdapter = {
   send(destination: ConversationDestination, comment: ConversationComment): Promise<ConversationSent>;
   /** The text of a Question's comment on this adapter's destination. */
   questionBody(text: QuestionText): string;
+  /** The text of a Nota do Builder's comment on this adapter's destination. */
+  noteBody(text: NoteText): string;
 };
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
@@ -229,12 +234,38 @@ const reports: ArtifactKind = {
     };
   },
 };
+/**
+ * The Notas do Builder, on the Work's Ticket (a Jira Card too): one comment each, owed until the Work is cancelled and never edited. A note
+ * whose Work was cancelled is withdrawn before anything is sent.
+ */
+const builderNotes: ArtifactKind = {
+  prefix: 'N',
+  pending: async work =>
+    (work.builderNotes ?? []).flatMap(note => {
+      const held = builderNoteOwed(work);
+      return pendingComment(
+        'note',
+        note.noteId,
+        { publication: note.publication, body: note.text, ...(note.ref ? { ref: note.ref } : {}) },
+        work.ticket,
+        held,
+      ).map(listed => ({
+        ...listed,
+        compose: (adapter: ConversationAdapter) =>
+          adapter.noteBody({ workId: work.work_id, executionId: note.executionId, text: note.text, ref: note.ref ?? null }),
+      }));
+    }),
+  locate: async (_tx, work, id) => {
+    const note = (work.builderNotes ?? []).find(item => item.noteId === id);
+    return note ? { publication: note.publication, owed: builderNoteOwed(work), holder: note } : null;
+  },
+};
 /** The Delivery report of a Jira Work, on its Card, headed by the Work's reference: once per Work, always owed, never withdrawn. */
 const deliveries: ArtifactKind = {
   pending: async work => (work.deliveryReport ? pendingComment('delivery', work.work_id, work.deliveryReport, work.ticket, true) : []),
   locate: async (_tx, work) => (work.deliveryReport ? { publication: work.deliveryReport.publication, owed: true } : null),
 };
-const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, replies, cardReplies, reports, deliveries];
+const artifacts: readonly ArtifactKind[] = [claims, questionComments, notices, replies, cardReplies, reports, deliveries, builderNotes];
 
 /** The comments of a Work still to publish or decide, each found again in its Work inside a commit. */
 async function workComments(work: WorkRecord, session: Session): Promise<Owed[]> {

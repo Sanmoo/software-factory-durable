@@ -110,6 +110,11 @@ between instructions, a decision the Ticket leaves to the operator). Ask one com
   never commit them to the repository and never open a Question about where to publish them. If you leave images in that directory,
   open each one with `read` and check that the screen shows what it should before you hand off. Without that key, nothing
   publishes evidence: follow the repository's instructions as before.
+- **A Nota do Builder, only when a result must appear on the Ticket.** When the Ticket, a human review or the repository's instructions ask
+  you to register something on the Ticket (a cause, a measurement, the evidence of a before and after), call the `ticket_note` tool with the
+  text and nothing else: it validates and preserves the note and the Factory publishes it as a comment on the Ticket of this Work when the
+  Execution ends. Never use it for progress news, and never expect it on another issue or on the pull request. A refused note says what to
+  correct and the activation goes on; at most three notes are recorded in one Execution.
 - Commits use the fixed Factory identity set for your commands (`Software Factory Builder`).
   Never configure, copy or reuse a human's name or email for commits (no `git config user.*`, `--author` or `-c user.*`, from history or anywhere else).
 - Reviews are run by the Factory (Standards and Spec reviewers), not by you; do not simulate them. You may read `code-review` to

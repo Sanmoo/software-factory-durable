@@ -7,7 +7,7 @@ import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
-import { readTicketTool } from '../../src/workers/index.js';
+import { readTicketTool, recordedTicketNote } from '../../src/workers/index.js';
 import { gate, summary } from '../control/publication-doubles.js';
 import { builderGh } from '../entrypoints/composed-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
@@ -503,6 +503,25 @@ export function narratedAgents(input: {
       await call.act(async tools => {
         const round = call.request.handoff?.rounds?.first ?? 1;
         afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate(validation)] } }, commit), round);
+        return 'waits';
+      });
+    },
+
+    /**
+     * The Builder registers a Nota do Builder through its own tool, then hands its proposal to review at `commit`. The step fails when the
+     * tool refuses the note or the factory did not call the Builder to do the work.
+     */
+    async builderNotes(until: Until, { text, workId, commit = proposalHead }: { text: string; workId?: string | undefined; commit?: string | undefined }) {
+      const call = await take(until, 'o Builder', workId);
+      await call.act(async tools => {
+        const ticketNote = recordedTicketNote(call.request.context, await createRecords({ root: input.root }), () => {
+          throw new Error('a nota não foi preservada nos Records');
+        });
+        const noted = await ticketNote.execute('ticket-note-1', { text }, undefined, undefined, undefined as never);
+        if (noted.details === undefined || !JSON.stringify(noted.details).includes('noteId'))
+          throw new Error(`a ferramenta ticket_note não aceitou a nota: ${JSON.stringify(noted.content)}`);
+        const round = call.request.handoff?.rounds?.first ?? 1;
+        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }, commit), round);
         return 'waits';
       });
     },

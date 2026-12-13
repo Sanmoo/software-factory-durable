@@ -40,6 +40,7 @@ type Work = Pick<
   | 'incorporationReports'
   | 'cardReplies'
   | 'deliveryReport'
+  | 'builderNotes'
 > & { feedback?: { replies?: FeedbackView['replies'] } | null | undefined };
 type Facts = {
   running: boolean;
@@ -100,7 +101,9 @@ export function retentionProtections(work: Work, facts: Facts): string[] {
 }
 
 /** Each comment of the Work whose send may have gone out, conflicts or was refused: the comment is owed, so its Work is kept. */
-const conversationProtections = (work: Pick<Work, 'claim' | 'notices' | 'incorporationReports' | 'feedback' | 'cardReplies' | 'deliveryReport'>) => [
+const conversationProtections = (
+  work: Pick<Work, 'claim' | 'notices' | 'incorporationReports' | 'feedback' | 'cardReplies' | 'deliveryReport' | 'builderNotes'>,
+) => [
   ...(work.claim && conversationUnsettled(work.claim.publication) ? [`EFFECT_UNSETTLED:claim:${work.claim.claimId}`] : []),
   ...(work.notices ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:notice:${item.noticeId}`),
   ...[...(work.feedback?.replies ?? []), ...(work.cardReplies ?? [])]
@@ -110,7 +113,12 @@ const conversationProtections = (work: Pick<Work, 'claim' | 'notices' | 'incorpo
   ...(work.deliveryReport && conversationUnsettled(work.deliveryReport.publication)
     ? [`EFFECT_UNSETTLED:delivery-report:${work.deliveryReport.publication.effectId}`]
     : []),
+  ...builderNoteProtections(work.builderNotes),
 ];
+
+/** The Notas do Builder still owed or to decide: while one is unsettled, the Work's details are kept. */
+const builderNoteProtections = (notes: Pick<Work, 'builderNotes'>['builderNotes']) =>
+  (notes ?? []).filter(item => conversationUnsettled(item.publication)).map(item => `EFFECT_UNSETTLED:builder-note:${item.noteId}`);
 
 /** A resource cleanup still in progress: waiting, an automatically retried resource, or an explicit plan not swept yet. */
 function cleanupPending(cleanup: Work['cleanup']): boolean {

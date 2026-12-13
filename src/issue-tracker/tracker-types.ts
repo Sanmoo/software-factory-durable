@@ -199,7 +199,9 @@ export type QuestionComment =
   /** The Notice of an Impediment of the Work (marker `software-factory:notice:<id>`), on the Work's Ticket. */
   | { kind: 'notice'; noticeId: string; body: string }
   /** The Claim of the Work (marker `software-factory:claim:<id>`), on the Work's Ticket. */
-  | { kind: 'claim'; claimId: string; body: string };
+  | { kind: 'claim'; claimId: string; body: string }
+  /** A Nota do Builder (marker `software-factory:builder-note:<id>`), on the Work's Ticket. */
+  | { kind: 'note'; noteId: string; body: string };
 /** Where an Incorporation report goes on GitHub: the Work's own pull request, in a configured repository, or the Work's Ticket issue. */
 export type ReportTarget = { kind: 'pull-request'; repository: string; repositoryId: number; number: number } | { kind: 'ticket'; ticket: GitHubTicketRef };
 /** The Incorporation report's text (the adapter prepends the stable marker for `reportId`) and its persisted effect. */
@@ -210,7 +212,8 @@ export type CommentEffect =
   | { effectId: string; questionId: string }
   | { effectId: string; replyId: string }
   | { effectId: string; noticeId: string }
-  | { effectId: string; claimId: string };
+  | { effectId: string; claimId: string }
+  | { effectId: string; noteId: string };
 /** Known success, known failure (nothing was created) or unknown outcome (the comment may exist: discover before republishing). */
 /** `revocation`: what happened to the single-use write credential after the attempt (never claimed when not observed). */
 export type CommentResult = (
@@ -339,6 +342,8 @@ export interface IssueTracker<P extends TrackerKind = 'github'> {
   findNotice?(ticket: TrackerContracts[P]['ticket'], noticeId: string): Promise<TrackerContracts[P]['search']>;
   /** GitHub only: comments of THIS installation's App carrying the Claim marker; several candidates are reported, never chosen. */
   findClaim?(ticket: TrackerContracts[P]['ticket'], claimId: string): Promise<TrackerContracts[P]['search']>;
+  /** GitHub only: comments of THIS installation's App carrying the Nota do Builder marker; several candidates are reported, never chosen. */
+  findNote?(ticket: TrackerContracts[P]['ticket'], noteId: string): Promise<TrackerContracts[P]['search']>;
   /**
    * GitHub only: the Incorporation report as ONE comment on the Work's own pull request (GitHub's issue comment endpoint serves pull requests)
    * or on its Ticket, under the Notice's grant. Never retried; `unknown` means it may exist: discover before any new POST.

@@ -1,0 +1,44 @@
+# language: pt
+Funcionalidade: Notas do Builder no Ticket
+  O Builder registra uma Nota do Builder durante a Execution, com a ferramenta `ticket_note`, e a fábrica publica
+  cada nota como um comentário no Ticket do Work quando a Execution termina, com o cabeçalho fixo e o marcador
+  próprio da nota. Uma nota de Reparo sai como comentário novo, e a mesma nota nunca sai duas vezes.
+
+  Cenário: A nota que o Builder registra sai no Ticket quando a Execution termina
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder registra a nota "Causa: o cache não era invalidado na escrita." e entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o Ticket recebe um comentário com a Nota do Builder "Causa: o cache não era invalidado na escrita."
+
+  Cenário: A nota de um Reparo sai como comentário novo, e a primeira nota não muda
+    Dado um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder registra a nota "Medição antes: 1,2 s." e entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o Ticket recebe um comentário com a Nota do Builder "Medição antes: 1,2 s."
+    Quando o desenvolvedor pede mudanças no review do PR: "Meça também o depois"
+    E o Builder registra a nota "Medição depois: 0,3 s." e entrega outra proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta no mesmo PR
+    Então o Ticket recebe um comentário com a Nota do Builder "Medição depois: 0,3 s."
+    E o Ticket continua com uma Nota do Builder "Medição antes: 1,2 s."
+    E o Ticket tem duas Notas do Builder
+
+  Cenário: A falha do GitHub não segura o Trabalho e a mesma nota sai uma só vez
+    Dado um Ticket no GitHub
+    E o GitHub recusa os comentários da fábrica
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder registra a nota "O check de CI falhou duas vezes antes da correção." e entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o Ticket continua sem Nota do Builder
+    Quando o GitHub volta a aceitar os comentários da fábrica
+    Então o Ticket recebe um comentário com a Nota do Builder "O check de CI falhou duas vezes antes da correção."
+    Quando o operador reinicia a fábrica
+    Então o Ticket continua com uma Nota do Builder "O check de CI falhou duas vezes antes da correção."

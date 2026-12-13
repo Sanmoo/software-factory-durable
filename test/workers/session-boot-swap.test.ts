@@ -94,7 +94,7 @@ test(
     assert.deepEqual(order, ['command-started', 'command-returned']);
     assert.equal(yielded.executed.length, 1, 'the call in flight ran to its end, exactly once');
     assert.equal(yielded.requests.length, 1, 'no model request after the call returned');
-    assert.deepEqual(yielded.result!.sessionTools, ['ask_user', 'bash', 'read', 'read_ticket', 'write']);
+    assert.deepEqual(yielded.result!.sessionTools, ['ask_user', 'bash', 'read', 'read_ticket', 'ticket_note', 'write']);
     // The owner observes the preserved session of a launch that serves the Ticket (#789: it withheld it, so the swap had no session),
     // and the result of the call that returned is in it.
     const launch = {

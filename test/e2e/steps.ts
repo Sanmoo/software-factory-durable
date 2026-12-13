@@ -52,6 +52,10 @@ export const terms = {
     /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment) && comment.includes(reason) && / continue\n/.test(comment) && / end\n/.test(comment),
   // Any Question of the factory on the Ticket (its marker first), whatever its reason.
   'Pergunta da fábrica': (comment: string) => /^<!-- software-factory:question:[0-9a-f-]+ -->\n/.test(comment),
+  // A Nota do Builder on the Ticket: its own marker first, then the fixed header that names the Work and the Execution, then the note.
+  'Nota do Builder': (comment: string, text: string) =>
+    /^<!-- software-factory:builder-note:[0-9a-f-]+ -->\n\*\*Nota do Builder, gerada por IA\*\* — Work `[^`]+`, Execution `[^`]+`,/.test(comment) &&
+    comment.endsWith(`\n\n${text}`),
   // `factory show` lists, on the Work's Question, the comments that did not apply as answers.
   ignorada: (question: QuestionView) => question.ignored.length > 0,
   // `factory show` lists, on an Execution of the Work, the finding with what the Builder declared about it.
@@ -271,6 +275,21 @@ const ticketGetsQuestion =
     );
 const showsAwaitingAnswer: Step = world =>
   shown(world, 'aguardando resposta, sem ocupar Slot', work => terms['aguardando resposta'](work) && terms['sem ocupar Slot'](work));
+/** The Notas do Builder the factory published on the Ticket. */
+const builderNotesOnTicket = async (world: FactoryWorld) =>
+  (await world.ticketComments()).filter(comment => comment.startsWith('<!-- software-factory:builder-note:'));
+/** The Builder registers a Nota do Builder and hands its proposal to review; a Repair's note comes with its new commit. */
+const builderRegistersNote =
+  (text: string, again = false): Step =>
+  async world =>
+    (await world.factory()).agents.builderNotes(world.until.bind(world), { text, ...(again ? { commit: nextRepairHead(world) } : {}) });
+const ticketGetsBuilderNote =
+  (text: string): Step =>
+  world =>
+    world.until(
+      () => `o Ticket não recebeu a Nota do Builder "${text}"`,
+      async () => ((await builderNotesOnTicket(world)).some(comment => terms['Nota do Builder'](comment, text)) ? true : undefined),
+    );
 const ticketGetsFactoryQuestion = (reason: StopReason) => (world: FactoryWorld) =>
   world.until(
     () => `o Ticket não recebeu um comentário com a Pergunta da fábrica sobre ${reason}`,
@@ -522,6 +541,12 @@ When('o Builder publica a proposta num PR rascunho, com os Achados dos Revisores
 });
 When('o Builder publica a proposta num PR rascunho, com as Observações dos Revisores', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderPublishes(this.until.bind(this), await workOf(this), { notes: true });
+});
+When('o Builder registra a nota {string} e entrega uma proposta', function (this: FactoryWorld, text: string) {
+  return builderRegistersNote(text)(this);
+});
+When('o Builder registra a nota {string} e entrega outra proposta', function (this: FactoryWorld, text: string) {
+  return builderRegistersNote(text, true)(this);
 });
 When('o Builder pergunta {string} e para', function (this: FactoryWorld, question: string) {
   return builderAsks(question)(this);
@@ -947,6 +972,22 @@ Then('a CLI mostra uma recuperação gasta', function (this: FactoryWorld) {
 });
 Then('a CLI mostra o Trabalho sem recuperação gasta', function (this: FactoryWorld) {
   return shown(this, 'sem recuperação gasta', terms['sem recuperação gasta']);
+});
+Then('o Ticket recebe um comentário com a Nota do Builder {string}', function (this: FactoryWorld, text: string) {
+  return ticketGetsBuilderNote(text)(this);
+});
+Then('o Ticket continua com uma Nota do Builder {string}', async function (this: FactoryWorld, text: string) {
+  await this.fullCycle();
+  const found = (await builderNotesOnTicket(this)).filter(comment => terms['Nota do Builder'](comment, text));
+  assert.equal(found.length, 1, `o Ticket não continua com a Nota do Builder "${text}"`);
+});
+Then('o Ticket continua sem Nota do Builder', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual(await builderNotesOnTicket(this), [], 'o Ticket recebeu uma Nota do Builder');
+});
+Then('o Ticket tem duas Notas do Builder', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.equal((await builderNotesOnTicket(this)).length, 2, 'o Ticket não tem duas Notas do Builder');
 });
 Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWorld) {
   return ticketGetsQuestion(asked.get(this)!)(this);

@@ -117,6 +117,9 @@ pede nem amplia acesso por conta própria.
   (`/factory cancelado não, siga`, `/factory CANCEL`), é texto livre: vale como resposta à pergunta
   aberta, nunca como cancelamento.
   Comandos globais (`pause`, `resume`, `forget`, `cleanup`, `new`…) continuam só na CLI local.
+- **Nota do Builder**: quando a Execution de um Trabalho termina, a Factory comenta `[Software Factory · Nota do Builder N-n]`,
+  em texto puro, com a nota que o Builder registrou durante a Execution. Um comentário por nota, e um Reparo publica a
+  sua como comentário novo, sem editar as anteriores; um Trabalho cancelado não publica a nota.
 - **PR**: a descrição do PR leva `Jira Card <CHAVE>: <url>` e nenhuma palavra de fechamento do GitHub.
   O Card recebe o _remote link_ `Trabalho T-n · …` (atualizado na entrega ou no fechamento sem merge) e,
   após o merge confirmado no GitHub, o aviso `[Software Factory · Entrega T-n]`.

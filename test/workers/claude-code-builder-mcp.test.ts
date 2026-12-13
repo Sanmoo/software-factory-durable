@@ -96,12 +96,17 @@ test(
     // The inventory checked before the first inference: the Builder's own tools and the Profile's selected one, never another of the source.
     const bodies = run.api.messages();
     for (const body of bodies)
-      assert.deepEqual(body.tools?.map(item => item.name).sort(), ['mcp__factory__bash', 'mcp__factory__mcp__fonte__buscar_erros', 'mcp__factory__write']);
+      assert.deepEqual(body.tools?.map(item => item.name).sort(), [
+        'mcp__factory__bash',
+        'mcp__factory__mcp__fonte__buscar_erros',
+        'mcp__factory__ticket_note',
+        'mcp__factory__write',
+      ]);
     assert.match(lastResult(bodies[1]!), /3 erros para buscar_erros/, 'the result of the source came back to the model');
     assert.deepEqual(source.calls, [{ name: 'buscar_erros', arguments: { consulta: 'cart' } }], 'the server registered the selected call only');
     assert.deepEqual([...source.authorizations], [`Bearer ${sourceToken}`], 'the token reached the server, from this process');
     // The profile a continuation is matched against stays the Builder's own tools; the calls per server are counted for the Execution.
-    assert.deepEqual([result.sessionTools, result.mcpCalls], [['bash', 'write'], { fonte: 1 }]);
+    assert.deepEqual([result.sessionTools, result.mcpCalls], [['bash', 'ticket_note', 'write'], { fonte: 1 }]);
   },
 );
 

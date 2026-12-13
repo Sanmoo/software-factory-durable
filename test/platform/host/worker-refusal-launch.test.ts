@@ -127,7 +127,7 @@ test('#670: a refusal after the start notice still ends the Execution with its c
 
 test('#789: a Builder that yields for a boot swap without a session the owner can observe completes `boot-swap` with the concrete reason', async t => {
   const receipt = started.receipt;
-  const yielded = { kind: 'worker-result', status: 'boot-swap', receipt, sessionTools: ['ask_user', 'bash', 'write'] };
+  const yielded = { kind: 'worker-result', status: 'boot-swap', receipt, sessionTools: ['ask_user', 'bash', 'ticket_note', 'write'] };
   assert.deepEqual(await launchWith(t, child => ended(child, started, { ...yielded, sessionFile: null })), {
     status: 'boot-swap',
     receipt,

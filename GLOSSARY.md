@@ -86,6 +86,10 @@ Comentário que a fábrica publica no PR do Work, ou no Ticket quando ainda não
 Comentário que a fábrica publica no Ticket quando o PR do Work é integrado, onde a integração não fecha o Ticket sozinha. Sai uma vez por Work e nunca é retirado, porque a entrega é um fato. Não é um Aviso, porque nada espera uma pessoa, nem uma Pergunta, porque não espera resposta.
 _Avoid_: aviso de entrega
 
+**Builder note** (Nota do Builder):
+Texto que o Builder registra durante uma Execution e que a fábrica publica no Ticket do Work quando a Execution termina, um comentário por nota, salvo quando o Work é Cancelado. Não é um Aviso nem uma Pergunta, porque nada espera uma pessoa.
+_Avoid_: observação, comentário do Builder
+
 **Publication** (Publicação):
 A branch própria de um Work e o PR próprio dele no repositório.
 _Avoid_: entrega, que é o merge (Delivered)

@@ -2,6 +2,7 @@ import type { CommentResult, IssueTracker, QuestionSearch, ReportTarget } from '
 import type { ConversationRead, ConversationSent } from '../rules/conversation.js';
 import { githubWaitDefaultSeconds } from '../rules/github-wait.js';
 import { questionCommentBody } from '../rules/questions.js';
+import { builderNoteCommentBody } from '../rules/builder-notes.js';
 import { sameCommentText } from '../rules/triage-publication.js';
 import type { ConversationAdapter, ConversationComment, ConversationDestination } from './conversation.js';
 
@@ -12,7 +13,7 @@ import type { ConversationAdapter, ConversationComment, ConversationDestination 
 /** GitHub documents no size for an issue comment; the adapter sends up to 60,000 characters, the marker line included. */
 const githubCommentLimit = 60000 - 100;
 
-type GitHubTracker = Pick<IssueTracker, 'postComment' | 'findClaim' | 'findQuestion' | 'findNotice' | 'findReply' | 'findReport' | 'postReport'>;
+type GitHubTracker = Pick<IssueTracker, 'postComment' | 'findClaim' | 'findQuestion' | 'findNotice' | 'findReply' | 'findReport' | 'postReport' | 'findNote'>;
 
 /**
  * GitHub's own wait (its rate limit or Retry-After), which holds the next send and is never a failure; a rate limit without a window waits the
@@ -50,6 +51,11 @@ function markedKinds(tracker: GitHubTracker): Partial<Record<ConversationComment
       find: (target, id) => onTicket(target, ticket => tracker.findQuestion(ticket, id)),
       post: (target, { id, effectId, body }) =>
         onTicket(target, ticket => tracker.postComment(ticket, { kind: 'question', questionId: id, body }, { effectId, questionId: id })),
+    },
+    note: {
+      find: (target, id) => onTicket(target, ticket => tracker.findNote?.(ticket, id)),
+      post: (target, { id, effectId, body }) =>
+        onTicket(target, ticket => tracker.postComment(ticket, { kind: 'note', noteId: id, body }, { effectId, noteId: id })),
     },
     notice,
     refusal: notice,
@@ -97,5 +103,6 @@ export function githubConversation(tracker: GitHubTracker): ConversationAdapter 
       return sentOf(await sent);
     },
     questionBody: questionCommentBody,
+    noteBody: ({ workId, executionId, text }) => builderNoteCommentBody({ workId, executionId, text }),
   };
 }

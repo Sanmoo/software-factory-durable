@@ -112,6 +112,7 @@ import { reconcileExecution } from './recovery.js';
 import type { HandoffEvent, PushPolicy, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
+import { recordBuilderNotes } from './builder-notes.js';
 import { createReviewRound } from './review-round.js';
 import { updateTarget } from '../rules/repair.js';
 import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
@@ -994,6 +995,25 @@ async function recordCompletedQuestion(ports: PhasePorts, request: WorkerQuestio
   );
   return outcome.code;
 }
+/**
+ * The Notas do Builder the Builder invocation preserved in the Work's Records, recorded on the Work as comments to publish before the end
+ * of the Execution. Informative: an unreadable set is recorded as well, and nothing here ever holds the Work, the pull request or the end.
+ */
+async function carryBuilderNotes(input: { session: Session; work: WorkRecord; execution: ExecutionView; workers: ExecutionPorts['workers'] }): Promise<void> {
+  const observe = input.workers.observeBuilderNotes;
+  if (!observe) return;
+  const { work, execution } = input;
+  const observation = await observe({ workId: work.work_id, executionId: execution.executionId, invocationId: execution.invocationId }).catch(() => ({
+    kind: 'uncertain' as const,
+    code: 'BUILDER_NOTES_UNREADABLE',
+  }));
+  await recordBuilderNotes(input.session, {
+    work_id: work.work_id,
+    executionId: execution.executionId,
+    invocationId: execution.invocationId,
+    observation,
+  }).catch(() => {});
+}
 /** A Builder that completed or failed: its end recorded once the gate accepted a completion and the Factory checked a failed boot. */
 async function endWithCompletion(state: ExecutionState, ports: PhasePorts, completed: Exclude<WorkerCompletion, { status: 'question' | 'boot-swap' }>) {
   const { session, work, execution } = ports;
@@ -1001,6 +1021,8 @@ async function endWithCompletion(state: ExecutionState, ports: PhasePorts, compl
   if (completed.status === 'success' && !(await gateAccepted(state, ports, 'ci-wait'))) return false;
   const failureCode = completed.status === 'success' ? null : await failureCodeOf(state, ports, completed);
   if (!(await checkFailedActivation(state, ports, failureCode))) return false;
+  // Only an Execution that ended normally publishes its notes; the ended activation's preserved ones are recorded first.
+  if (completed.status === 'success') await carryBuilderNotes({ session, work, execution, workers: ports.adapter.workers });
   ports.stopTimer();
   await recordEnd(
     session,
@@ -2182,6 +2204,7 @@ function conductorOf(deps: ConductorDependencies) {
       if (state.boot) await recordEnvironmentEnd(session, work.work_id, executionId, state.boot, { reason, terminatedAt: null }).catch(() => {});
       // v2 ticket 09 (V2-13, V2-14): a planned swap that was open ends as lost, and the lost boot enters the Work's ledger.
       await bootClock.noteEnd('loss', code);
+      await carryBuilderNotes({ session, work, execution, workers: ports.workers });
       const ended = await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed()).catch(() => ({ kind: 'stale' as const }));
       const stop = await bootClock.stop('loss');
       await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});

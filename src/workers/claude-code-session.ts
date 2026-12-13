@@ -21,6 +21,7 @@ import { profileSessionsDirectory, profileUsageRecord } from '../platform/host/i
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
+import { recordedTicketNote } from './builder-note.js';
 import { builderBash } from './bash.js';
 import { builderHandoff, dueRound, reviewRound, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
 import {
@@ -352,6 +353,7 @@ function builderTools(
     edit: () => builderEdit(context, sandbox, critical, invocation.editSourceMaxBytes),
     ...(invocation.ticket && { read_ticket: () => readTicketTool(options.records, invocation.ticket!) }),
     ...(options.questions && { ask_user: () => recordedAskUser(context, options.records, options.questions!, question => (asked = question), critical) }),
+    ticket_note: () => recordedTicketNote(context, options.records, critical),
   };
   const gate = handoff && builderHandoff(handoff.rounds);
   // The binary runs a batch's calls in order and every call after an accepted handoff is refused, so the capture sees exactly the effects
