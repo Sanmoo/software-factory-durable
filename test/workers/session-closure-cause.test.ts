@@ -269,7 +269,7 @@ test('an OAuth prompt fits its bound in UTF-8 bytes, not characters', () => {
   assert.equal(promptWithinLimits('π'.repeat(2049), oauthQualification), false, '2049 characters, 4098 bytes');
 });
 
-test('the Builder prompt has no byte bound of its own: the bootstrap file is what bounds it, and its launch refuses above 65.536 bytes', () => {
+test('the Builder qualification holds no byte bound on its prompt, even with a repository override, while the Reviewer keeps its own', () => {
   // What closes a qualified session before auth is `promptWithinLimits(invocation.prompt, invocationBudget(invocation))`.
   const builder = invocationBudget({ context: { role: 'builder' }, modelBudget: 'builder-v1' });
   assert.equal(builder.promptBytes, Number.POSITIVE_INFINITY);
