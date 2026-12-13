@@ -1578,11 +1578,11 @@ Then('o Painel mostra a Definição da fábrica do merge como recusada pela comp
   );
 });
 Then(
-  /^a CLI continua mostrando a Definição da fábrica (do último merge|anterior|do merge válido anterior) como aplicada, sem pausa e sem reinício$/,
-  async function (this: FactoryWorld, which: string) {
+  /^a CLI continua mostrando a Definição da fábrica (?:anterior|do merge válido anterior) como aplicada, sem pausa e sem reinício$/,
+  async function (this: FactoryWorld) {
     await this.fullCycle();
     const status = await this.status();
-    const previous = which === 'do último merge' ? this.definitionCommits.at(-1) : this.definitionCommits.at(-2);
+    const previous = this.definitionCommits.at(-2);
     assert.equal(status.definition?.commit, previous, 'a CLI não mostra a Definição da fábrica anterior como aplicada');
     assert.equal(status.paused, false, 'a CLI mostra a fábrica pausada');
     assert.equal(this.runIds.size, 1, `a fábrica reiniciou: ${[...this.runIds].join(', ')}`);
@@ -1619,10 +1619,6 @@ Then('a CLI mostra a fábrica pausada pelo operador', function (this: FactoryWor
 Then('a CLI continua sem mostrar Trabalho para o Ticket {string}', async function (this: FactoryWorld, name: string) {
   await this.fullCycle();
   assert.deepEqual(await worksOf(this, name), [], `a CLI mostra Trabalho para o Ticket "${name}"`);
-});
-Then('a CLI continua mostrando um Trabalho em execução', async function (this: FactoryWorld) {
-  await this.fullCycle();
-  return showsExecuting(this);
 });
 Then('a CLI continua mostrando um Trabalho em execução para o Ticket {string}', async function (this: FactoryWorld, name: string) {
   await this.fullCycle();
