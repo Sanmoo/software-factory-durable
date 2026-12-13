@@ -325,7 +325,7 @@ test('a proposal without changed files lists none beside the required inputs', (
     const ticket = { tracker: 'github' as const, reference: 'acme/project#3', url: 'https://github.com/acme/project/issues/3', title: 'Retry', body: 'Retry.' };
     const said = ' read_ticket returns the whole Ticket, by pages, and nothing else. Never ask for more tools.';
     for (const plan of planReviews({ executionId: 'x', round: 1, attempt: 1, handoff, ticket })) {
-      assert.ok(plan.prompt.includes('You have the read, bash and read_ticket tools. read (paths under /workspace'));
+      assert.ok(plan.prompt.includes('You have the read, bash and read_ticket tools. read (any path your own guest user reads'));
       assert.ok(plan.prompt.includes(`does not count as a required input read.${said}`));
     }
   });
@@ -336,8 +336,8 @@ test('a proposal without changed files lists none beside the required inputs', (
 const b40 = 'b'.repeat(40);
 const a40 = 'a'.repeat(40);
 const tools =
-  'You have the read and bash tools. read (paths under /workspace and /artifacts; use offset/limit to continue a truncated read; images are ' +
-  'supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory listing and git (log, ' +
+  'You have the read and bash tools. read (any path your own guest user reads, inside or outside /workspace and /artifacts; use offset/limit to ' +
+  'continue a truncated read; images are supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory listing and git (log, ' +
   'diff, blame): you cannot write to the checkout or the artifacts, use Docker or reach any credential, and a file you saw through bash does not ' +
   'count as a required input read. Never ask for more tools.';
 const reading =
