@@ -210,11 +210,11 @@ No Pi, o Builder e os Revisores também aceitam o `deepseek-v4.1-flash` do prove
 API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-nos-revisores).
 
 `sandboxes` (ADR 0011) lista os adapters da instalação, em ordem de preferência para Trabalhos novos. Os adapters são
-`lambda` e `daytona`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do adapter) e o
-perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
-[instalação Daytona](daytona-installation.md) (API key do Operador). O adapter `lizard` também se declara aqui, roda os
-Trabalhos da instalação como os outros e é diagnosticado do mesmo jeito: o `doctor` e o começo da partida leem o arquivo da key e
-consultam a API com ela. A capacidade da instalação é a soma dos Slots. São
+`lambda`, `daytona` e `lizard`: cada entrada tem `adapter`, `concurrency` (inteiro positivo, obrigatório: os Slots do
+adapter) e o perfil do adapter: ver [instalação Lambda](lambda-installation.md) (conta AWS preparada pelo Operador) e
+[instalação Daytona](daytona-installation.md) (API key do Operador). O `lizard` roda os Trabalhos da instalação como os
+outros e é diagnosticado do mesmo jeito: o `doctor` e o começo da partida leem o arquivo da key e consultam a API com ela
+([ADR 0025](adr/0025-lizard-adapter-rootfs-in-snapshot-and-boot-in-chroot.md)). A capacidade da instalação é a soma dos Slots. São
 recusados, com o caminho da entrada: lista vazia ou ausente (`SANDBOXES_EMPTY`), o mesmo tipo de adapter repetido
 (`SANDBOX_ADAPTER_REPEATED`), `concurrency` ausente ou inválido, adapter ausente ou desconhecido e perfil inválido
 (`SANDBOX_CONFIGURATION_INVALID`).
@@ -278,7 +278,7 @@ aceita o risco naquele repositório, e só nele: a proteção da branch `base` n
 mesmo sem regra de PR e mesmo quando a leitura seria negada com 403, como num repositório privado de uma conta
 gratuita do GitHub, que não tem rulesets nem branch protection. O risco é que a branch `base` fica sem barreira: o
 token de publicação da App **e o Builder**, que tem o token de escrita durante a Execução em qualquer adapter de
-Sandbox (`lambda` e `daytona`), conseguem fazer push ou merge direto nela. A fábrica continua sem fazer merge, e a
+Sandbox (`lambda`, `daytona` e `lizard`), conseguem fazer push ou merge direto nela. A fábrica continua sem fazer merge, e a
 conferência depois de cada ativação (`REFS_UNKNOWN`, `UNEXPECTED_REF_CHANGE`, `GUEST_EFFECT_OUT_OF_SCOPE`) continua
 bloqueando o Trabalho quando uma ref muda, a branch `base` inclusive, sem que nada da fábrica explique; ela vê o push,
 mas não o desfaz. O `doctor` avisa, sem mudar o código de saída, cada repositório com `false`

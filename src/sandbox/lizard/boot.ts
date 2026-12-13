@@ -1,7 +1,7 @@
 import type { EnvironmentRef } from '../prepare.js';
 import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../boot/life.js';
 import { bootLabelKey } from '../boot/records.js';
-import { bootWaits, type BootClock } from '../boot/cessation.js';
+import { bootDeleteSlackSeconds, bootWaits, type BootClock } from '../boot/cessation.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { ingressHost, type GuestIngress } from '../lambda/ssh-transport.js';
 import { guestSshPort, type IngressToken } from '../lambda/transport.js';
@@ -12,8 +12,6 @@ import { lizardEndedStates, readLizardWorkImage, type LizardWorkImage } from './
 import type { LizardProfile } from './profile.js';
 import type { LizardService, LizardServiceFactory, LizardServiceFailure } from './service.js';
 
-/** Beyond `maxBootSeconds`, before Lizard deletes the Sandbox on its own: a Sandbox orphaned by a dead host costs about one boot at most. */
-export const deleteSlackSeconds = 300;
 /** The template a Sandbox is created from; one restored from a snapshot boots that snapshot's rootfs whatever the template is. */
 const lizardTemplate = 'base';
 
@@ -107,7 +105,7 @@ async function restored(
     region: image.region,
     metadata: { [installationTagKey]: profile.installation, [workTagKey]: image.workId, [bootLabelKey]: boot },
     // Lizard deletes it at its deadline on its own, and it is never paused for being idle (that is Lizard's default, left off).
-    deleteAfterSeconds: profile.maxBootSeconds + deleteSlackSeconds,
+    deleteAfterSeconds: profile.maxBootSeconds + bootDeleteSlackSeconds,
   });
   if (!created.ok) {
     // An answer that never came does not prove that no Sandbox was created.
