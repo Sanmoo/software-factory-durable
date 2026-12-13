@@ -7,14 +7,8 @@ import type { Session } from './store.js';
 /** How many Notas do Builder one Work keeps (the most recent): a Repair never grows the record without a bound. */
 const notesKept = 50;
 
-/** What recording the notes of an ended Execution left on the Work. */
-export type NotesRecording = 'recorded' | 'none' | 'stale' | 'unreadable';
-
-/**
- * One Nota do Builder as the Work keeps it: its identity, the text, and the comment to publish on the Ticket. A note read again is never
- * recorded twice, and the same note is thus never published twice, whatever happened to the tracker or the controller.
- */
-function noted(work: { builderNotes?: { noteId: string }[] }, note: ObservedBuilderNote) {
+/** Whether the Work does not hold this note yet: the same note read again is never recorded twice, and so never published twice. */
+function notRecorded(work: { builderNotes?: { noteId: string }[] }, note: ObservedBuilderNote) {
   return !(work.builderNotes ?? []).some(item => item.noteId === note.noteId);
 }
 
@@ -26,17 +20,18 @@ function noted(work: { builderNotes?: { noteId: string }[] }, note: ObservedBuil
 export async function recordBuilderNotes(
   session: Session,
   input: { work_id: string; executionId: string; observation: BuilderNotesObservation | null },
-): Promise<NotesRecording> {
+): Promise<void> {
   const { observation } = input;
-  if (!observation || observation.kind === 'absent') return 'none';
-  return guardedChange(session, input.work_id, currentExecution(input.executionId), work => {
+  if (!observation || observation.kind === 'absent') return;
+  // `stale`: the Work is no longer this Execution's; nothing is recorded and nothing is published.
+  await guardedChange(session, input.work_id, currentExecution(input.executionId), work => {
     const at = new Date().toISOString();
     if (observation.kind === 'uncertain') {
       work.history.push({ at, event: 'builder-note-unrecorded', origin: 'controller-dispatch', executionId: input.executionId, detail: observation.code });
-      return 'unreadable' as const;
+      return;
     }
     const valid = observation.notes.filter(note => builderNoteRecordable(note));
-    const recorded = valid.filter(note => noted(work, note));
+    const recorded = valid.filter(note => notRecorded(work, note));
     for (const note of recorded) {
       work.builderNotes = [
         ...(work.builderNotes ?? []),
@@ -59,6 +54,5 @@ export async function recordBuilderNotes(
         executionId: input.executionId,
         detail: 'BUILDER_NOTE_NOT_RECORDABLE',
       });
-    return recorded.length > 0 ? ('recorded' as const) : ('none' as const);
   });
 }
