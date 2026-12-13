@@ -153,10 +153,10 @@ const facts = (pull: z.infer<typeof pullSchema>): PullRequestFacts => ({
 const rulesBranch = (query: PullRequestQuery, pull: { baseRef: string }) => query.requirementsBase ?? pull.baseRef;
 export function createPullRequestReader(options: { github: GitHubAccess }) {
   const read = <T>(repo: GitHubScope, inspect: (session: GitHubSession) => Promise<T>) => options.github.read(repo, 'checks-read', inspect);
-  /** The repository's own merge methods of ticket 15 (spec §9.2 "Métodos aceitos"). GitHub serves `allow_merge_commit`, `allow_squash_merge`
-   * and `allow_rebase_merge` only to a token whose grant has Contents W (a Contents R read gets the repository without them), so this ONE GET
-   * runs under its own `merge-settings-read` grant: the session sends GETs only, the token never leaves the Host, and the other reads keep
-   * their read-only permissions. */
+  /** The repository's own merge methods. GitHub serves `allow_merge_commit`, `allow_squash_merge` and `allow_rebase_merge` only to a token
+   * whose grant has Contents W (a Contents R read gets the repository without them), so this ONE GET runs under its own
+   * `merge-settings-read` grant: the session sends GETs only, the token never leaves the Host, and the other reads keep their read-only
+   * permissions. */
   const readMergeSettings = <T>(repo: GitHubScope, inspect: (session: GitHubSession) => Promise<T>) =>
     options.github.read(repo, 'merge-settings-read', inspect);
   /** Base branch: tip and the classic protection summary; strictness/integrations from the protection detail; then every active rule. */

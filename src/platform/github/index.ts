@@ -75,9 +75,8 @@ const permissions = {
   // Ticket 15 required-checks explanation (spec §9.2), GET only: the own PR (Pull requests R), base branch tip/protection summary and
   // comparison (Contents R), classic required status checks (Administration R), check-runs (Checks R), commit statuses (Statuses R).
   'checks-read': { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' },
-  // Merge methods: GitHub reports `allow_merge_commit`, `allow_squash_merge` and `allow_rebase_merge` only to a token whose grant has
-  // Contents W — a Contents R read gets the repository WITHOUT them, and every method would stay unknown — so this ONE GET of the
-  // repository has its own reduced grant with it. No other read borrows it: the session is GET-only and the token never leaves.
+  // The repository's merge methods, which GitHub reports only to a token whose grant has Contents W (a read grant gets the repository without
+  // them, and every method would stay unknown): ONE GET under the narrowest write grant, never borrowed by another read.
   'merge-settings-read': { metadata: 'read', contents: 'write' },
   // Readiness conversion, a controller effect: ONE draft/ready GraphQL mutation of the own PR, a fresh grant per conversion, used for that
   // mutation only and revoked right after. Pull requests W carries the mutation; Contents W is required beside it because on a PRIVATE
