@@ -288,6 +288,14 @@ reaplicável, então o Trabalho espera uma pessoa fazer o rebase e o `status` di
 humano, a atualização de um Trabalho empilhado sobre a nova ponta da Base é sempre por rebase. Uma release anterior a
 este campo recusa uma configuração que o declare: antes de um `upgrade rollback` para ela, remova `repairUpdate`.
 
+A leitura dos métodos aceitos é a única da fábrica que exige um grant com escrita em Contents (`contents:write`): o
+GitHub só devolve `allow_merge_commit`, `allow_squash_merge` e `allow_rebase_merge` a um token com essa escrita, e um
+token de leitura recebe o repositório sem os três campos. Por isso ela tem um grant próprio e reduzido, usado só nesse
+GET do repositório: a sessão continua só com GET, o token não sai do Host e nenhuma outra leitura ganha escrita. A
+GitHub App já tem `contents:write`, então não há permissão nova a instalar. Quando a leitura não traz os campos, os
+métodos aceitos ficam desconhecidos, a avaliação dá `MERGEABILITY_UNKNOWN` e o Work não fica Pronto, sem Reparo e sem
+Pergunta.
+
 `requireBaseProtection` diz se a publicação exige que a branch base do repositório exija pull request por uma
 regra (branch protection ou ruleset) que a GitHub App da Factory não contorna. Ausente ou `true`, nada muda: o
 Controle lê a proteção da branch `base` antes de cada pedido de publicação, espera enquanto a leitura não se completa

@@ -173,15 +173,14 @@ test('AC1: one read of the own PR covers identity/head/base/test merge/tri-state
   const operational = trace.filter(entry => entry.credential === 'installation');
   assert.ok(operational.length > 0 && operational.every(entry => entry.method === 'GET'), 'read-only: every installation request is a GET');
   const issued = trace.filter(entry => entry.endpoint.endsWith('/access_tokens'));
-  assert.equal(issued.length, 1, 'one reduced grant reused for the whole collection');
-  assert.deepEqual(issued[0]!.permissions, {
-    metadata: 'read',
-    contents: 'read',
-    pull_requests: 'read',
-    checks: 'read',
-    statuses: 'read',
-    administration: 'read',
-  });
+  assert.deepEqual(
+    issued.map(entry => entry.permissions),
+    [
+      { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' },
+      { metadata: 'read', contents: 'write' },
+    ],
+    'two reduced grants, each issued once and reused: the read-only one and the one the repository merge methods need',
+  );
   assert.ok(
     trace.some(entry => entry.endpoint.includes('/check-runs?filter=all&per_page=100&page=2')),
     'object-wrapped pages are followed',
@@ -207,6 +206,37 @@ test('the merge settings of the repository are read with the requirements, and a
   assert.ok(
     trace.filter(entry => entry.credential === 'installation' && entry.endpoint === '/repos/acme/project' && entry.method === 'GET').length >= 1,
     'the settings come from the repository read',
+  );
+  const settings = trace
+    .filter(entry => entry.endpoint.endsWith('/access_tokens'))
+    .filter(entry => JSON.stringify(entry.permissions) === JSON.stringify({ metadata: 'read', contents: 'write' }));
+  assert.equal(settings.length, 1, 'the repository settings are read under a grant of their own, never the read-only one');
+  const grant = (settings[0] as { sequence?: number }).sequence;
+  const used = trace.filter(entry => (entry as { grant?: number }).grant === grant);
+  assert.ok(
+    used.length >= 1 && used.every(entry => entry.method === 'GET' && entry.endpoint === '/repos/acme/project'),
+    'that grant sends GETs of the repository read, and nothing else',
+  );
+});
+
+// The regression these tests did not catch: the read once asked a grant GitHub serves the repository WITHOUT `allow_*_merge`, so every
+// evaluation saw unknown methods and no Work could become ready. The double now answers as GitHub does, so asking the wrong grant fails.
+test('the double serves the repository merge methods only to a grant with contents:write, so asking the read-only grant fails', async t => {
+  const world = await compose(t, { checks: checksWorld() });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const readOnly = await github.read(worldScope, 'checks-read', async session => (await session.get('/repos/acme/project')) as object);
+  assert.ok(readOnly.ok);
+  assert.deepEqual(
+    ['allow_merge_commit', 'allow_squash_merge', 'allow_rebase_merge'].filter(field => field in readOnly.value),
+    [],
+    'a read-only grant gets the repository without the merge methods',
+  );
+  const writes = await github.read(worldScope, 'merge-settings-read', async session => (await session.get('/repos/acme/project')) as object);
+  assert.ok(writes.ok);
+  assert.deepEqual(
+    ['allow_merge_commit', 'allow_squash_merge', 'allow_rebase_merge'].filter(field => field in writes.value),
+    ['allow_merge_commit', 'allow_squash_merge', 'allow_rebase_merge'],
+    'the merge-settings grant gets them, so the read that asks it can never stay unknown by permission',
   );
 });
 

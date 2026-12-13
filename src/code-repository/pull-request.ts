@@ -76,7 +76,8 @@ export type Requirements = {
   rules: Known<BranchRule[]>;
   mergeSettings: Known<RepositoryMergeSettings>;
 };
-/** Separate GET reads under one reduced `checks-read` grant: NOT an atomic snapshot; the PR and the requirements are re-read at the end. */
+/** Separate GET reads under two reduced grants (`checks-read`, and `merge-settings-read` for the repository's own merge methods): NOT an
+ * atomic snapshot; the PR and the requirements are re-read at the end. */
 export type PullRequestObservation =
   | { kind: 'unavailable'; source: 'github-rest'; observedAt: string; repository: string; code: string; waitSeconds?: number; nextStep: string }
   | { kind: 'unchanged'; source: 'github-rest'; observedAt: string; repository: string; headSha: string; baseRef: string }
@@ -152,6 +153,12 @@ const facts = (pull: z.infer<typeof pullSchema>): PullRequestFacts => ({
 const rulesBranch = (query: PullRequestQuery, pull: { baseRef: string }) => query.requirementsBase ?? pull.baseRef;
 export function createPullRequestReader(options: { github: GitHubAccess }) {
   const read = <T>(repo: GitHubScope, inspect: (session: GitHubSession) => Promise<T>) => options.github.read(repo, 'checks-read', inspect);
+  /** The repository's own merge methods of ticket 15 (spec §9.2 "Métodos aceitos"). GitHub serves `allow_merge_commit`, `allow_squash_merge`
+   * and `allow_rebase_merge` only to a token whose grant has Contents W (a Contents R read gets the repository without them), so this ONE GET
+   * runs under its own `merge-settings-read` grant: the session sends GETs only, the token never leaves the Host, and the other reads keep
+   * their read-only permissions. */
+  const readMergeSettings = <T>(repo: GitHubScope, inspect: (session: GitHubSession) => Promise<T>) =>
+    options.github.read(repo, 'merge-settings-read', inspect);
   /** Base branch: tip and the classic protection summary; strictness/integrations from the protection detail; then every active rule. */
   async function requirements(repo: GitHubScope, base: string): Promise<Requirements> {
     const branch = await read(repo, async session => parse(branchSchema, await session.get(`/repos/${repo.repository}/branches/${path(base)}`)));
@@ -179,8 +186,9 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
     const rules = known(
       await read(repo, async session => (await session.list(`/repos/${repo.repository}/rules/branches/${path(base)}`, { maxPages: 10 })).map(rule)),
     );
-    // The methods the repository's own settings allow: GitHub reports them only to a token with write access, so an absent field is unknown.
-    const mergeSettings = known(await read(repo, async session => valid(repositoryMergeSettings(await session.get(`/repos/${repo.repository}`)))));
+    // The methods the repository's own settings allow: GitHub reports them only to a token with Contents W (its own grant), so an absent
+    // field is unknown.
+    const mergeSettings = known(await readMergeSettings(repo, async session => valid(repositoryMergeSettings(await session.get(`/repos/${repo.repository}`)))));
     return { baseTip, classic, rules, mergeSettings };
   }
   return async function readPullRequest(query: PullRequestQuery): Promise<PullRequestObservation> {

@@ -75,6 +75,10 @@ const permissions = {
   // Ticket 15 required-checks explanation (spec §9.2), GET only: the own PR (Pull requests R), base branch tip/protection summary and
   // comparison (Contents R), classic required status checks (Administration R), check-runs (Checks R), commit statuses (Statuses R).
   'checks-read': { metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' },
+  // Merge methods: GitHub reports `allow_merge_commit`, `allow_squash_merge` and `allow_rebase_merge` only to a token whose grant has
+  // Contents W — a Contents R read gets the repository WITHOUT them, and every method would stay unknown — so this ONE GET of the
+  // repository has its own reduced grant with it. No other read borrows it: the session is GET-only and the token never leaves.
+  'merge-settings-read': { metadata: 'read', contents: 'write' },
   // Readiness conversion, a controller effect: ONE draft/ready GraphQL mutation of the own PR, a fresh grant per conversion, used for that
   // mutation only and revoked right after. Pull requests W carries the mutation; Contents W is required beside it because on a PRIVATE
   // repository the service refuses both draft/ready mutations with FORBIDDEN without it (Contents R is not enough), while a public
@@ -129,6 +133,7 @@ const origins: Record<Purpose, GitHubOrigin> = {
   'stack-write': 'publication',
   'pull-request-reopen': 'publication',
   'checks-read': 'readiness',
+  'merge-settings-read': 'readiness',
   'readiness-write': 'readiness',
   'feedback-read': 'feedback',
   'delivery-read': 'delivery',
@@ -150,12 +155,16 @@ export type ReadPurpose =
   | 'dependency-read'
   | 'publication-read'
   | 'checks-read'
+  | 'merge-settings-read'
   | 'delivery-read'
   | 'feedback-read'
   | 'environment-read'
   | 'definition-read';
-/** Token-free metadata of each reduced read grant (principal/scope evidence; never the token). */
-export const readPermissions: Readonly<Record<ReadPurpose, Readonly<Record<string, 'read'>>>> = {
+/** The read purposes whose grant is read-only: token-free metadata of each (principal/scope evidence; never the token).
+ * `merge-settings-read` is the one read whose grant carries a write level (GitHub serves the merge methods only to Contents W), so it is
+ * deliberately not listed here: a dependency/polling principal stays provably read-only. */
+type ReadOnlyPurpose = Exclude<ReadPurpose, 'merge-settings-read'>;
+export const readPermissions: Readonly<Record<ReadOnlyPurpose, Readonly<Record<string, 'read'>>>> = {
   'tracker-read': permissions['tracker-read'],
   'repository-read': permissions['repository-read'],
   'association-read': permissions['association-read'],
