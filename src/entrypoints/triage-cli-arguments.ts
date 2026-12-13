@@ -4,10 +4,9 @@
 // interventions `cancel`, `release` and `complete` also take a Ticket reference.
 import { triageAttemptPattern, triageReferencePattern } from '../contracts/index.js';
 import type { Envelope } from '../protocol/index.js';
+import { flagsOf as given, type FlagKind, type Given } from './command-flags.js';
 
 type Payload = Envelope['payload'];
-type Flags = Record<string, 'value' | 'flag'>;
-type Given = { positional: string[]; values: Map<string, string> };
 /** What one command line asks of the controller: a read-only view, or a change with its own identity. */
 export type TriageCommand =
   | { mode: 'inspect'; payload: Payload }
@@ -17,33 +16,18 @@ export type TriageCommand =
       /** A second request sent right after an accepted first one (`--yes`), under the identity `<id>-confirm`. */
       confirm?(receipt: Payload, requestId: string): Payload | null;
     };
-type Subcommand = { usage: string; flags: Flags; request(given: Given): TriageCommand | null };
+type Subcommand = { usage: string; flags: FlagKind; request(given: Given): TriageCommand | null };
 
 export const triageUsage =
   'triages [--cursor <n> --limit <n>]|triage <request id|owner/repo#number|JIRA-KEY>|triage transcript <request id> [--attempt <attempt> [--offset <n>]|--verdict]|' +
   'triage cleanup <request id> [--yes]|triage cleanup-confirm <request id> <plan>|triage cancel <request id|Ticket reference>|' +
   'triage release <request id|Ticket reference> --attempt <attempt> --reason <text>|triage complete <request id|Ticket reference> --impediment <reference>';
-const commonFlags: Flags = { '--root': 'value', '--json': 'flag', '--request-id': 'value' };
+const commonFlags: FlagKind = { '--root': 'value', '--json': 'flag', '--request-id': 'value' };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const identity = /^[a-zA-Z0-9_-]{1,128}$/;
 const natural = (value: string | undefined, max = Number.MAX_SAFE_INTEGER) =>
   value !== undefined && /^(0|[1-9][0-9]{0,15})$/.test(value) && Number(value) <= max ? Number(value) : undefined;
 
-/** Splits a command line into positional arguments and the known flags; an unknown or repeated flag, or a missing value, is invalid. */
-function given(args: string[], flags: Flags): Given | null {
-  const result: Given = { positional: [], values: new Map() };
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
-    const kind = Object.hasOwn(flags, arg) ? flags[arg] : undefined;
-    if (!kind && arg.startsWith('--')) return null;
-    if (!kind) result.positional.push(arg);
-    else if (result.values.has(arg)) return null;
-    else if (kind === 'flag') result.values.set(arg, '');
-    else if (args[index + 1] === undefined || args[index + 1]!.startsWith('--')) return null;
-    else result.values.set(arg, args[++index]!);
-  }
-  return result;
-}
 const one = (given: Given, pattern: RegExp) => (given.positional.length === 1 && pattern.test(given.positional[0]!) ? given.positional[0]! : null);
 
 /** `triage transcript <id>`: the only command that shows content, one page of an attempt's session or the Verdict text. */

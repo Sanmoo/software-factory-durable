@@ -14,12 +14,15 @@ const roles = (retroModel: boolean) => `  builder: {provider: example, model: bu
   spec: {provider: example, model: spec-model}
   triager: {provider: example, model: triager-model}
 ${retroModel ? '  retro: {provider: example, model: retro-model}\n' : ''}`;
-function definitionText({ retroModel = false, retro }: { retroModel?: boolean; retro?: string } = {}): string {
+function definitionText({
+  retroModel = false,
+  retro,
+  sources = '  - {tracker: github, repository: owner/project, discover: true}\n',
+}: { retroModel?: boolean; retro?: string; sources?: string } = {}): string {
   return `schemaVersion: 1
 models:
 ${roles(retroModel)}ticketSources:
-  - {tracker: github, repository: owner/project, discover: true}
-repositories:
+${sources}repositories:
   - {repository: owner/project, base: main, installationId: 456, workflows: false}
 ${retro === undefined ? '' : `retro: ${retro}\n`}`;
 }
@@ -77,6 +80,37 @@ test('AC2: the block accepts the fields of the spec with their types and refuses
     assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 3}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a boolean`);
   for (const field of ['everyDays', 'investigatedWorks', 'tickets', 'investigationMinutes', 'attempts'])
     assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 1.5}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a whole number`);
+});
+
+test('AC2: each Ticket source takes its own `retro` block, with the label default and, on Jira, the Card type it creates', () => {
+  const github = definitionOf({ sources: '  - {tracker: github, repository: owner/project, discover: true, retro: {}}\n' });
+  assert.equal(github.valid, true, JSON.stringify(github));
+  if (github.valid) assert.deepEqual(github.effective.ticketSources[0]?.retro, { label: 'factory:retro' });
+
+  const jira = `  - tracker: jira
+    discover: false
+    siteId: site-A
+    url: https://equipe.atlassian.net
+    email: fabrica@example.org
+    tokenFile: credentials/jira-token
+    projectId: '10010'
+    label: factory-ready
+    routes: [{componentId: '10021', repository: owner/project}]
+    retro: {issueTypeId: '10101'}
+`;
+  const typed = parseFactoryDefinition(configurationDocument(definitionText({ sources: jira })));
+  assert.equal(typed.valid, true, JSON.stringify(typed));
+  if (typed.valid) assert.deepEqual(typed.effective.ticketSources[0]?.retro, { label: 'factory:retro', issueTypeId: '10101' });
+  // Jira has no default Card type, and no unknown field is ever accepted in either source.
+  const missing = definitionOf({ sources: jira.replace("    retro: {issueTypeId: '10101'}\n", '    retro: {}\n') });
+  assert.equal(missing.valid, false);
+  if (!missing.valid)
+    assert.deepEqual(
+      missing.errors.map(error => [error.code, error.path]),
+      [['CONFIGURATION_INVALID', 'ticketSources.0.retro.issueTypeId']],
+    );
+  const unknown = definitionOf({ sources: '  - {tracker: github, repository: owner/project, discover: true, retro: {type: card}}\n' });
+  assert.equal(unknown.valid, false);
 });
 
 test('AC3: a period below 1 is refused at its own field', () => {

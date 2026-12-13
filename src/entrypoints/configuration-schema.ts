@@ -206,11 +206,17 @@ const triageLabels = (label: typeof text) =>
     readyForHuman: label.default('ready-for-human'),
     wontfix: label.default('wontfix'),
   });
+/**
+ * The `retro` block of a Ticket source: the label of the Tickets the factory creates from the Candidates of a Retro and, on Jira, the Card
+ * type it creates. Declaring it asks for nothing yet; its fields take effect with the publication of the Candidates.
+ */
+const sourceRetro = (label: typeof text) => z.strictObject({ label: label.default('factory:retro') });
 const githubSource = z.strictObject({
   tracker: z.literal('github'),
   repository: repository.shape.repository,
   discover: z.boolean(),
   triage: triageLabels(text).optional(),
+  retro: sourceRetro(text).optional(),
 });
 const jiraLabel = text.regex(/^\S+$/);
 const jiraSource = z.strictObject({
@@ -223,6 +229,8 @@ const jiraSource = z.strictObject({
   projectId: numericId,
   label: jiraLabel,
   triage: triageLabels(jiraLabel).optional(),
+  // Jira has no default Card type: the operator names the type the factory creates, and nothing else is guessed.
+  retro: z.strictObject({ label: jiraLabel.default('factory:retro'), issueTypeId: numericId }).optional(),
   routes: z
     .array(z.strictObject({ componentId: numericId, repository: repository.shape.repository }))
     .min(1)

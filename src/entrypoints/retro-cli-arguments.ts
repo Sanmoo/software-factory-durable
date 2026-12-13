@@ -1,35 +1,18 @@
 // What a `factory retros`/`factory retro ...` command line asks of the controller, and the exit code of its answer: decided on the
 // arguments and the answer alone. `retro run <owner/repo>` registers one Retro now; `retros` lists them and `retro <id>` shows one.
 import type { Envelope } from '../protocol/index.js';
+import { flagsOf, type FlagKind, type Given } from './command-flags.js';
 
 type Payload = Envelope['payload'];
-type Flags = Record<string, 'value' | 'flag'>;
-type Given = { positional: string[]; values: Map<string, string> };
 
 /** What one command line asks of the controller: a read-only view, or the registration of one Retro with its own identity. */
 export type RetroCommand = { mode: 'inspect'; payload: Payload } | { mode: 'accept'; payload(requestId: string): Payload };
 
 export const retroUsage = 'retros|retro <id>|retro run <owner/repo>';
-const commonFlags: Flags = { '--root': 'value', '--json': 'flag', '--request-id': 'value' };
+const commonFlags: FlagKind = { '--root': 'value', '--json': 'flag', '--request-id': 'value' };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const identity = /^[a-zA-Z0-9_-]{1,128}$/;
 const repository = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
-
-/** Splits a command line into positional arguments and the known flags; an unknown or repeated flag, or a missing value, is invalid. */
-function given(args: string[], flags: Flags): Given | null {
-  const result: Given = { positional: [], values: new Map() };
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
-    const kind = Object.hasOwn(flags, arg) ? flags[arg] : undefined;
-    if (!kind && arg.startsWith('--')) return null;
-    if (!kind) result.positional.push(arg);
-    else if (result.values.has(arg)) return null;
-    else if (kind === 'flag') result.values.set(arg, '');
-    else if (args[index + 1] === undefined || args[index + 1]!.startsWith('--')) return null;
-    else result.values.set(arg, args[++index]!);
-  }
-  return result;
-}
 
 type Decided = { request: RetroCommand; values: Map<string, string> };
 
@@ -56,7 +39,7 @@ function showCommand(name: string, { positional, values }: Given): Decided | nul
 /** The command a line asks for, with the flags it was given: `retros`, `retro <id>` or `retro run <owner/repo>`. */
 function commandOf(name: string, args: string[]): Decided | null {
   const running = name === 'retro' && args[0] === 'run';
-  const parsed = given(running ? args.slice(1) : args, commonFlags);
+  const parsed = flagsOf(running ? args.slice(1) : args, commonFlags);
   if (!parsed) return null;
   return running ? runCommand(parsed) : showCommand(name, parsed);
 }

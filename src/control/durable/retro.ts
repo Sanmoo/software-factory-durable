@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ticketLabel } from '../rules/admission.js';
 import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
-import { hardWorkSignals, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
+import { difficultWorkSignals, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
 import type {
   BudgetCounter,
   Control,
@@ -152,7 +152,7 @@ export async function acceptRetroRun(
   const chosen: RetroWorkView[] = settlement.chosen.map(work => ({
     work_id: work.work_id,
     ticket: work.ticket,
-    signals: hardWorkSignals(work),
+    signals: difficultWorkSignals(work),
     costUsd: work.costUsd,
   }));
   return session.commit(async tx => {
