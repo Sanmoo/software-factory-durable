@@ -191,7 +191,6 @@ export async function main(args: string[]): Promise<number> {
   }
   const command = args[0];
   const installation = releaseInstallationRoot();
-  // `triages` and `triage ...` have their own command table (triage-cli.ts).
   // `triages`/`triage ...` and `retros`/`retro ...` have command tables of their own.
   const own = await ownCommandLine(args, { installation, exchange });
   if (own !== null) return own;
