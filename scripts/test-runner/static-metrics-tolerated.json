@@ -845,8 +845,8 @@
     {
       "file": "src/control/rules/readiness.ts",
       "function": "evaluateReadiness",
-      "complexity": 66,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 69."
+      "complexity": 64,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 69; baixada a 64 ao extrair a decisão que as razões dão."
     },
     {
       "file": "src/control/rules/readiness.ts",
