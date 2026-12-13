@@ -290,7 +290,7 @@ test('a Jira Work is authorized by the label it follows on its ORIGIN source; on
   const source = { projectId: '10010' };
   const label = 'factory-ready';
   const observed = (labels: string[], projectId = '10010') => ({ kind: 'observed' as const, projectId, labels });
-  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['factory-ready', 'x']) }), { kind: 'authorized' });
+  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['factory-ready', 'x']) }), { kind: 'authorized', label: { name: label } });
   assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['x']) }), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
   // Labels are case-sensitive in Jira; another project, an unconfigured source or a failed read conclude nothing.
   assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['Factory-Ready']) }), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });

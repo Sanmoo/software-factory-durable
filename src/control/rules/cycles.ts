@@ -39,17 +39,22 @@ export function admissionLabel(work: Pick<WorkView, 'authorization'>, configured
   return recordedAdmissionLabel(work) ?? configuredLabel;
 }
 /**
- * One complete re-read of the Ticket against the label its Work follows (`admissionLabel`). `withdrawn`: the issue is closed or the label is
- * absent (never inferred from an absence in a listing); `authorized`: open + label, with the label the Ticket carries as the read matched it;
+ * What one complete re-read of a Ticket concludes about its authorization, for a GitHub issue and for a Jira Card: `authorized` names the
+ * label the read matched (`L`: a GitHub label carries its id, a Jira label only its name), `withdrawn` the codes that withdraw it, and
+ * `unknown` that the read concluded nothing.
+ */
+type AuthorizationConclusion<L extends { name: string } = { name: string }> =
+  { kind: 'authorized'; label: L } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string };
+/**
+ * One complete re-read of the issue against the label its Work follows (`admissionLabel`). `withdrawn`: the issue is closed or the label is
+ * absent (never inferred from an absence in a listing); `authorized`: open + label, with the label the issue carries as the read matched it;
  * `unknown` (unavailable, identity drift, pull request...): nothing concluded.
  */
-export type AuthorizationFacts =
-  { kind: 'authorized'; label: { id: number; name: string } } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string };
 export function authorizationFacts(input: {
   label: string | undefined;
   ticket: Parameters<typeof evaluateEntry>[0]['listed'];
   facts: TicketFacts;
-}): AuthorizationFacts {
+}): AuthorizationConclusion<{ id: number; name: string }> {
   if (input.facts.kind !== 'observed') return { kind: 'unknown', code: input.facts.code };
   if (input.label === undefined) return { kind: 'unknown', code: 'REPOSITORY_NOT_CONFIGURED' };
   const decision = evaluateEntry({ configuredLabel: input.label, listed: input.ticket, facts: input.facts });
@@ -65,12 +70,14 @@ export function jiraAuthorizationFacts(input: {
   source: { projectId: string } | undefined;
   label: string | undefined;
   observation: { kind: 'observed'; projectId: string; labels: string[] } | { kind: 'unavailable'; code: string };
-}): { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
+}): AuthorizationConclusion {
   if (input.observation.kind !== 'observed') return { kind: 'unknown', code: input.observation.code };
   // Without an origin source, or without any label to look for, nothing is concluded about the Card.
   if (!input.source || input.label === undefined) return { kind: 'unknown', code: 'JIRA_SOURCE_NOT_CONFIGURED' };
   if (input.observation.projectId !== input.source.projectId) return { kind: 'unknown', code: 'JIRA_PROJECT_CHANGED' };
-  return input.observation.labels.includes(input.label) ? { kind: 'authorized' } : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
+  return input.observation.labels.includes(input.label)
+    ? { kind: 'authorized', label: { name: input.label } }
+    : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
 }
 /** Only a CONFIRMED observation withdraws (issue closed, label absent, sub-issues counted in a complete read); any other code is transient. */
 export function confirmedWithdrawal(codes: string[]): { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
