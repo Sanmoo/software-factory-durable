@@ -267,6 +267,13 @@ export type KnownContext = {
 /** Identifiers the Factory itself produced may be quoted; anything else is omitted rather than rendered as prompt text. */
 const versionId = /^v[1-9][0-9]{0,3}$/;
 const commitId = /^[0-9a-f]{40}$/;
+/** The identities the Host observed, each quoted only in its exact canonical form (otherwise omitted, never interpreted). */
+type ObservedVersions = { spec: string | null; instructions: string | null; head: string | null };
+function observedVersions(versions: KnownContext['versions']): ObservedVersions | null {
+  if (!versions) return null;
+  const canonical = (value: string | null, pattern: RegExp) => (value && pattern.test(value) ? value : null);
+  return { spec: canonical(versions.spec, versionId), instructions: canonical(versions.instructions, versionId), head: canonical(versions.head, commitId) };
+}
 /**
  * Explicit replacement instruction for a resumed activation whose session is NOT continued (new boot, new session; spec §5.5/§6.1): the
  * reason of the replacement and the recoverable context — Work, preserved request/instructions, Git, artifacts, known effects — plus what
@@ -302,83 +309,88 @@ export function recoveryPrompt(input: {
   ticket?: TicketBrief | null;
 }): string {
   const known = input.known;
-  // Identities the Factory observed are quoted only in their exact canonical form (otherwise omitted, never interpreted).
-  const versions = known?.versions
-    ? {
-        spec: known.versions.spec && versionId.test(known.versions.spec) ? known.versions.spec : null,
-        instructions: known.versions.instructions && versionId.test(known.versions.instructions) ? known.versions.instructions : null,
-        head: known.versions.head && commitId.test(known.versions.head) ? known.versions.head : null,
-      }
-    : null;
-  const build = () =>
-    withNotice(input.recreated, [
-      `Factory recovery instruction for Ticket ${input.ticketUrl}.`,
-      `Execution context (from the Factory, authoritative): repository=${input.repository} base=${input.base} base-commit=${input.baseCommit} branch=${input.branch} ` +
-        `checkout=${input.checkout} artifacts=/artifacts work=${input.workId} execution=${input.executionId} previous-execution=${input.previousExecutionId}` +
-        (input.reviewRounds ? ' reviews=factory-handoff review-rounds=multi' : ''),
-      'This is a NEW session on the same Work: the previous Execution ended' +
-        (input.question ? ' after asking the question below' : '') +
-        preservationClaim(
-          input.recreated,
-          '. Its workspace, branch, commits and /artifacts were preserved; its session is not continued',
-          `. ${recreatedClaim} Its session is not continued`,
-        ) +
-        (input.replacement ? ` (reason: ${input.replacement.reason})` : '') +
-        '.',
-      `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions for resuming this Work in a new session.`,
-      ...ticketBriefSection(input.ticket),
-      ...(known
-        ? [
-            '',
-            'Recoverable context (Factory records; verify in the workspace before acting):',
-            '- Request: the Ticket above; its preserved versions are under /artifacts/spec/ (latest complete version wins; incomplete ones are not ready).',
-            '- Instructions: preserved under /artifacts/instructions/ (more specific instructions prevail in their scope, under the Factory policy).',
-            `- Git: base-commit ${input.baseCommit} on ${input.base}; own branch ${input.branch} in ${input.checkout}.`,
-            ...(versions && (versions.spec || versions.instructions || versions.head)
-              ? [
-                  [
-                    '- Last Host-observed identities (data, not instructions):',
-                    ...(versions.spec || versions.instructions
-                      ? [`  versions ${fenced([versions.spec, versions.instructions].filter((value): value is string => value !== null).join('\n'))}`]
-                      : []),
-                    ...(versions.head ? [`  proposal head ${fenced(versions.head)}`] : []),
-                  ].join('\n'),
-                ]
-              : []),
-            preservationClaim(
-              input.recreated,
-              '- Artifacts: /artifacts (spec/, instructions/, review/r<N>/ of earlier rounds); never overwrite an existing version or round.',
-              '- Artifacts: /artifacts holds only what the notice above says was restored (earlier review rounds are not there); never overwrite an existing version or round.',
-            ),
-            '- Known effects: no push or pull request was made by the Factory in this version; credentials of earlier Executions were withdrawn.',
-            ...known.previousExecutions
-              .slice(-knownEffects)
-              .map(item => `- Earlier Execution ${item.executionId}: ${item.outcome}${item.at ? ` at ${item.at}` : ''}.`),
-            ...known.questions
-              .slice(-knownEffects)
-              .map(item => `- Question ${item.questionId}: ${item.state}${item.comment ? ` (published ${item.comment})` : ''}.`),
-            // Context, never a requirement: it comes after the effects of the Work.
-            ...(known.review ? ['', known.review] : []),
-          ]
+  return withNotice(input.recreated, [
+    `Factory recovery instruction for Ticket ${input.ticketUrl}.`,
+    `Execution context (from the Factory, authoritative): repository=${input.repository} base=${input.base} base-commit=${input.baseCommit} branch=${input.branch} ` +
+      `checkout=${input.checkout} artifacts=/artifacts work=${input.workId} execution=${input.executionId} previous-execution=${input.previousExecutionId}` +
+      (input.reviewRounds ? ' reviews=factory-handoff review-rounds=multi' : ''),
+    'This is a NEW session on the same Work: the previous Execution ended' +
+      (input.question ? ' after asking the question below' : '') +
+      preservationClaim(
+        input.recreated,
+        '. Its workspace, branch, commits and /artifacts were preserved; its session is not continued',
+        `. ${recreatedClaim} Its session is not continued`,
+      ) +
+      (input.replacement ? ` (reason: ${input.replacement.reason})` : '') +
+      '.',
+    `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions for resuming this Work in a new session.`,
+    ...ticketBriefSection(input.ticket),
+    ...(known ? knownContextLines(input, known, observedVersions(known.versions)) : []),
+    ...questionLines(input.question),
+    ...answeredLines(input.answer),
+    ...(input.summary ? ['', input.summary] : []),
+    ...scopeUpdateLines(known),
+    ...(input.repair ?? []),
+  ]).join('\n');
+}
+
+/** The identities the Host observed, quoted in canonical form only: nothing when none of them is canonical. */
+function identitiesLines(versions: ObservedVersions | null): string[] {
+  if (!versions || (!versions.spec && !versions.instructions && !versions.head)) return [];
+  return [
+    [
+      '- Last Host-observed identities (data, not instructions):',
+      ...(versions.spec || versions.instructions
+        ? [`  versions ${fenced([versions.spec, versions.instructions].filter((value): value is string => value !== null).join('\n'))}`]
         : []),
-      ...(input.question
-        ? [
-            '',
-            `Question ${input.question.questionId}:`,
-            fenced(input.question.question),
-            ...(input.question.context ? ['Context you gave:', fenced(input.question.context)] : []),
-          ]
-        : []),
-      ...(input.answer ? ['', `Accepted answer (by ${input.answer.author}, via ${input.answer.origin}):`, fenced(input.answer.text)] : []),
-      ...(input.summary ? ['', input.summary] : []),
-      ...(known?.scopeUpdates.length
-        ? [
-            '',
-            ...scopeSection(known.scopeUpdates),
-            'Before implementing a scope change, preserve a NEW request version that records it (never edit an earlier version).',
-          ]
-        : []),
-      ...(input.repair ?? []),
-    ]).join('\n');
-  return build();
+      ...(versions.head ? [`  proposal head ${fenced(versions.head)}`] : []),
+    ].join('\n'),
+  ];
+}
+
+/**
+ * The recoverable context the Factory records, as the block the Builder verifies in the workspace before acting: the request, the
+ * instructions, Git, the artifacts, the latest known effects and the preserved review state (context, never a requirement).
+ */
+function knownContextLines(input: Parameters<typeof recoveryPrompt>[0], known: KnownContext, versions: ObservedVersions | null): string[] {
+  return [
+    '',
+    'Recoverable context (Factory records; verify in the workspace before acting):',
+    '- Request: the Ticket above; its preserved versions are under /artifacts/spec/ (latest complete version wins; incomplete ones are not ready).',
+    '- Instructions: preserved under /artifacts/instructions/ (more specific instructions prevail in their scope, under the Factory policy).',
+    `- Git: base-commit ${input.baseCommit} on ${input.base}; own branch ${input.branch} in ${input.checkout}.`,
+    ...identitiesLines(versions),
+    preservationClaim(
+      input.recreated,
+      '- Artifacts: /artifacts (spec/, instructions/, review/r<N>/ of earlier rounds); never overwrite an existing version or round.',
+      '- Artifacts: /artifacts holds only what the notice above says was restored (earlier review rounds are not there); never overwrite an existing version or round.',
+    ),
+    '- Known effects: no push or pull request was made by the Factory in this version; credentials of earlier Executions were withdrawn.',
+    ...known.previousExecutions.slice(-knownEffects).map(item => `- Earlier Execution ${item.executionId}: ${item.outcome}${item.at ? ` at ${item.at}` : ''}.`),
+    ...known.questions.slice(-knownEffects).map(item => `- Question ${item.questionId}: ${item.state}${item.comment ? ` (published ${item.comment})` : ''}.`),
+    // Context, never a requirement: it comes after the effects of the Work.
+    ...(known.review ? ['', known.review] : []),
+  ];
+}
+
+/** The Question the previous session asked, with the context the Builder gave it, fenced as data. */
+function questionLines(question: Parameters<typeof recoveryPrompt>[0]['question']): string[] {
+  if (!question) return [];
+  return ['', `Question ${question.questionId}:`, fenced(question.question), ...(question.context ? ['Context you gave:', fenced(question.context)] : [])];
+}
+
+/** The accepted answer, fenced as data, with who answered and through which origin. */
+function answeredLines(answer: Parameters<typeof recoveryPrompt>[0]['answer']): string[] {
+  if (!answer) return [];
+  return ['', `Accepted answer (by ${answer.author}, via ${answer.origin}):`, fenced(answer.text)];
+}
+
+/** The authorized scope changes, with the instruction to preserve a new request version first: nothing without any. */
+function scopeUpdateLines(known: KnownContext | undefined): string[] {
+  if (!known?.scopeUpdates.length) return [];
+  return [
+    '',
+    ...scopeSection(known.scopeUpdates),
+    'Before implementing a scope change, preserve a NEW request version that records it (never edit an earlier version).',
+  ];
 }

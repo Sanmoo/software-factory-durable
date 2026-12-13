@@ -21,7 +21,7 @@ test('the stops the Factory asks about: two boots without progress, a timeout an
   assert.deepEqual(stopsOf(facts(['PROMPT_TOO_LARGE'])), [], 'a code the Factory no longer produces stops nothing');
 });
 
-test('a blocked recovery is a stop only when the Execution returned a failure repeating may fix, or one of a context that does not fit', () => {
+test('a blocked recovery is a stop only when the Execution returned a failure repeating may fix, or one of a context that cannot be assembled', () => {
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], blocked('WORKER_SECRET_SYNC_SCHEMA'))), ['RECOVERY_BLOCKED'], 'the same failure twice');
   assert.deepEqual(
     stopsOf(facts(['RECOVERY_BLOCKED'], blocked('COMPLETED_PROMPT_TOO_LARGE'))),
