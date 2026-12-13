@@ -140,9 +140,10 @@ function unreadView(ticket: TicketRef, facts: Unread, latest: TriageRequest | un
 
 export function createTriageDiscovery(deps: { session: Session; access: AccessDependencies }) {
   const { session, access } = deps;
-  const configured = access.sources.filter(source => source.triage !== undefined);
+  /** The Ticket sources of the definition in force with a `triage` block, read when the discovery reads them (an application replaces them). */
+  const configured = () => access.sources.filter(source => source.triage !== undefined);
   const views = new Map<string, TriageSourcePollView>(
-    configured.map(source => [
+    configured().map(source => [
       triageSourceKey(refOf(source)),
       {
         source: refOf(source),
@@ -292,7 +293,7 @@ export function createTriageDiscovery(deps: { session: Session; access: AccessDe
   }
 
   const githubSource = (repository: string) =>
-    configured.find((source): source is GitHubSource => source.tracker === 'github' && source.repository.toLowerCase() === repository.toLowerCase());
+    configured().find((source): source is GitHubSource => source.tracker === 'github' && source.repository.toLowerCase() === repository.toLowerCase());
 
   return {
     views: (): TriageSourcePollView[] => [...views.values()],
@@ -303,7 +304,7 @@ export function createTriageDiscovery(deps: { session: Session; access: AccessDe
      * state, and nothing of it is published. A block that is configured but not available on this Host abandons nothing.
      */
     async sweep(): Promise<void> {
-      const authorized = new Set(configured.map(source => triageSourceKey(refOf(source))));
+      const authorized = new Set(configured().map(source => triageSourceKey(refOf(source))));
       for (const request of await liveTriageRequests(session))
         if (!authorized.has(triageSourceKey(request.source)))
           await transitionTriageRequest(session, request.triage_request_id, {

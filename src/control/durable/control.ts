@@ -443,11 +443,23 @@ const ceasedAndWaiting = (work: WorkRecord) =>
   !work.execution.slot.held &&
   (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
 
+/** A copy of a composition object: Control's own, safe to rewrite when a definition is applied. */
+const copyOf = <T extends object>(value: T | undefined): T | undefined => (value ? { ...value } : undefined);
+/**
+ * Control's own copies of the composition it is opened with: the objects a definition gives are never mutated, so the composition an
+ * Execution fixed still gives what it gave while the cycles read the definition in force.
+ */
+const ownedComposition = (input: { access?: AccessDependencies; execution?: AdapterExecutionPorts; triage?: TriagePorts }) => ({
+  execution: copyOf(adapterPorts(input.execution)),
+  ...(input.access ? { access: copyOf(input.access) } : {}),
+  ...(input.triage ? { triage: copyOf(input.triage) } : {}),
+});
+
 /**
  * The composition of the definition in force is replaced IN PLACE, field by field: every desk this Control built already holds these objects,
  * so each effect of the cycles that follow (admission, polling, Discovery, Dependencies and the decisions between Executions) reads the
  * definition in force at the time it reads it, without a restart. A desk that copied a field of the composition when it was built keeps the
- * copy until the controller restarts (the poller re-reads its tracker and code repository at every cycle, spec #967). An Execution never
+ * copy until the controller restarts (the poller re-reads its tracker and code repository at every cycle). An Execution never
  * reads it: it reads the composition it fixed, kept by the port.
  */
 function replaceComposition<T extends object>(target: T | undefined, source: T | undefined) {
@@ -519,7 +531,7 @@ export async function openControl(input: {
   /** The Factory definition of a repository: a valid tip not run yet is applied by draining and stopping. Absent: nothing is applied. */
   definition?: FactoryDefinitionPort | undefined;
 }): Promise<Control> {
-  const options = { ...input, execution: adapterPorts(input.execution) };
+  const options = { ...input, ...ownedComposition(input) };
   const adapters = adapterNames(options.execution);
   const slotsView = async (): Promise<SlotsView> => {
     const held = await heldSlotsOf(state, adapters);
@@ -776,7 +788,7 @@ export async function openControl(input: {
       ? createDeliveryDesk({
           session: state,
           repository: options.access.repository,
-          repositories: options.access.repositories,
+          repositories: () => options.access?.repositories ?? [],
           cleanup: options.execution?.cleanup,
           running: work_id => dispatcher?.running(work_id) ?? false,
           interrupt: async work_id => dispatcher?.interruptDelivered(work_id),

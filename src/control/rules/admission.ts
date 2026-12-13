@@ -261,7 +261,7 @@ export function pollDelaySeconds(input: {
 
 /** Admission, dispatch and new Triage investigations hold under either pause: the Operator's or the application's. */
 /**
- * The installation is paused only by the Operator (spec #967): an application of a Factory definition never pauses it, and a pause a former
+ * The installation is paused only by the Operator: an application of a Factory definition never pauses it, and a pause a former
  * release recorded for an application is discarded at the start (`recordRunStart`), never read as one.
  */
 export const installationPaused = (installation: { paused: boolean }) => installation.paused;

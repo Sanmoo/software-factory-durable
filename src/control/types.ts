@@ -186,7 +186,7 @@ export type FactoryDefinitionInForce = {
   access?: AccessDependencies;
 };
 /**
- * The Factory definition in force (spec #967), as the controller follows it: asked at the end of every polling cycle, `apply` turns a valid
+ * The Factory definition in force, as the controller follows it: asked at the end of every polling cycle, `apply` turns a valid
  * newer tip of the branch into the definition in force - written at once as the applied copy - and the controller goes on with it, with no
  * pause, no wait for Slots and no restart. No Execution in progress is touched: each Execution fixes the definition in force when it is
  * dispatched (`commit`) and keeps its composition until it ends (`hold`/`release`), so a Reviewer launched after an application still runs the
@@ -795,7 +795,7 @@ export type ExecutionView = {
   /** The Sandbox adapter this Execution runs on (ADR 0011), recorded with its Slot at admission; every Sandbox operation of the Execution
    * goes to it. Absent on an Execution recorded before storage format 5: never inferred. */
   adapter?: string;
-  /** The commit of the Factory definition this Execution fixed at its dispatch (spec #967): every activation of it, its Reviewers included,
+  /** The commit of the Factory definition this Execution fixed at its dispatch: every activation of it, its Reviewers included,
    * uses that composition until it ends. Absent on an Execution recorded before this change: never inferred. */
   definitionCommit?: string;
   slot: { held: boolean; capacity: number; reservedAt: string; releasedAt: string | null };

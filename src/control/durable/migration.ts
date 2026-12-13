@@ -264,7 +264,7 @@ export async function recordRunStart(session: Session, runId: string): Promise<C
         : null;
     const pending = previous !== null && (previous.end !== 'clean' || (previous as ControllerRunEnd).reconciliationPending === true);
     doc.lifecycle.current = { runId, startedAt: new Date().toISOString(), pendingReconciliation: pending };
-    // Spec #967: the automatic pause of a Factory definition application no longer exists. The record a former Release left is DISCARDED
+    // The automatic pause of a Factory definition application no longer exists. The record a former Release left is DISCARDED
     // here, at the start, so an upgrade from it leaves the Installation unpaused; the Operator's pause is never touched. Nothing is admitted
     // or dispatched before this run's boot reconciliation, so the start is still the normal one.
     delete (doc as Installation & { factoryDefinitionPause?: unknown }).factoryDefinitionPause;
