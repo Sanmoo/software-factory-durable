@@ -1,0 +1,242 @@
+import { randomUUID } from 'node:crypto';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
+import { z } from 'zod';
+import { ticketLabel } from '../rules/admission.js';
+import { availableOf } from '../rules/budget.js';
+import { executionsOf } from '../rules/executions.js';
+import { hardWorkSignals, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
+import type {
+  BudgetCounter,
+  Control,
+  ControlInput,
+  ControlQuery,
+  ControlReceipt,
+  ExecutionView,
+  RetroOptions,
+  RetroSummaryView,
+  RetroView,
+  RetroWorkView,
+  RetrosView,
+} from '../types.js';
+import { requestIn } from './documents.js';
+import { readWorks, type WorkRecord } from './work-record.js';
+import type { Session } from './store.js';
+
+// The Retro as the factory records it: one document per Retro, the installation-wide index of them, and the reading of both. Every rule
+// about WHICH Works a Retro takes is in rules/retro.ts; here the facts of each Work are taken from its record and the settled Retro is
+// written in ONE commit, idempotent by the identity of the operator's request.
+
+/** One Retro as it is recorded and shown: the repository, how it ended, why, and the Works it handed over with their signals. */
+export type RetroRecord = RetroSummaryView;
+
+/** The installation-wide index of the Retros: their arrival order and, per Work, the completed Retro that passed it. */
+export type RetroIndexRecord = { sequence: number; order: string[]; passed: Record<string, string> };
+
+/** One document per Retro, keyed by its identity. */
+export const retros = defineDocFamily<{ retro: RetroRecord | null }, null>({
+  kind: 'factory.retro',
+  version: 1,
+  scope: 'session',
+  family: true,
+  initial: () => ({ retro: null }),
+  checkpointWhen: () => true,
+});
+
+/** Arrival order, the Retro identities in it, and the Works a completed Retro passed (Work → Retro). */
+export const retroIndex = defineDoc<RetroIndexRecord>({
+  kind: 'factory.retro-index',
+  version: 1,
+  scope: 'session',
+  initial: () => ({ sequence: 0, order: [], passed: {} }),
+  checkpointWhen: () => true,
+});
+
+/** Every recorded Retro, in arrival order. */
+export async function readRetros(session: Session): Promise<RetroRecord[]> {
+  const index = await session.snapshot(retroIndex, BACKGROUND_CONTEXT);
+  const recorded: RetroRecord[] = [];
+  for (const retro_id of index?.order ?? []) {
+    const document = await session.snapshot(retros, retro_id, BACKGROUND_CONTEXT);
+    if (document?.retro) recorded.push(document.retro);
+  }
+  return recorded;
+}
+
+/** The Works a completed Retro already passed, as the index records them. */
+export const passedWorks = async (session: Session): Promise<ReadonlySet<string>> =>
+  new Set(Object.keys((await session.snapshot(retroIndex, BACKGROUND_CONTEXT))?.passed ?? {}));
+
+/** The repository a `retro run` names, when the installation serves it; otherwise the code of its refusal. */
+function servedRepository(options: RetroOptions | undefined, repository: string): { repository: string } | { refused: string } {
+  // Without the block, or with both outputs off, no repository has a Retro: no command registers anything.
+  if (!options || (!options.settings.repository && !options.settings.factory)) return { refused: 'RETRO_NOT_ENABLED' };
+  const served = options.repositories.find(name => name.toLowerCase() === repository.toLowerCase());
+  return served === undefined ? { refused: 'RETRO_REPOSITORY_NOT_SERVED' } : { repository: served };
+}
+
+/** Whether the Work exhausted what its Budget gave it: a counter with nothing left, or the spend that refused the next Execution. */
+function budgetExhausted(work: WorkRecord): boolean {
+  const exhausted = (counter: BudgetCounter | undefined) => counter !== undefined && availableOf(counter) === 0;
+  return work.costMeasurement != null || exhausted(work.budget?.corrections) || exhausted(work.budget?.recoveries) || exhausted(work.budget?.continuations);
+}
+
+/** The refusals of one gate across every Execution of the Work. */
+const refusedBy = (executions: readonly ExecutionView[], gate: (execution: ExecutionView) => number) =>
+  executions.reduce((total, execution) => total + gate(execution), 0);
+
+/** The refusals of the Preservation gate and of the Description gate of a Work, over every one of its Executions. */
+function gateRefusals(executions: readonly ExecutionView[]) {
+  const preservation = refusedBy(executions, execution => execution.preservationGate?.attempts.filter(attempt => attempt.outcome === 'refused').length ?? 0);
+  const description = refusedBy(
+    executions,
+    execution => (execution.publicationDescriptionGate?.attempts.length ?? 0) + (execution.inBootPublication?.descriptionGate?.attempts.length ?? 0),
+  );
+  return { preservation, description };
+}
+
+/** Whether the Work's details (logs and sessions) still exist: the retention or an explicit cleanup did not remove them. */
+const detailsExist = (work: WorkRecord) => work.retention?.state !== 'expired' && work.retention?.state !== 'explicitly-cleaned';
+/** The corrections of the Work: the closed ones and the one under way. */
+const correctionsOf = (work: WorkRecord) => (work.corrections?.length ?? 0) + (work.correction ? 1 : 0);
+/** The human changes the Factory incorporated into the Work. */
+const humanCommitsOf = (work: WorkRecord) => work.incorporationReports?.length ?? 0;
+
+/**
+ * What one Work tells a Retro, taken from its record: how it ended, whether its details still exist, whether a completed Retro passed it,
+ * the count behind each signal and what it spent.
+ */
+async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (work: WorkRecord) => Promise<number>): Promise<RetroWorkFacts> {
+  const gates = gateRefusals(executionsOf(work));
+  return {
+    work_id: work.work_id,
+    ticket: ticketLabel(work.ticket),
+    result: work.result,
+    details: detailsExist(work),
+    passed: passed.has(work.work_id),
+    corrections: correctionsOf(work),
+    losses: work.losses?.length ?? 0,
+    recoveries: work.previousExecutions.length,
+    questions: work.questions.length,
+    budgetExhausted: budgetExhausted(work),
+    preservationGateRefusals: gates.preservation,
+    descriptionGateRefusals: gates.description,
+    humanCommits: humanCommitsOf(work),
+    costUsd: await cost(work),
+  };
+}
+
+/** What a Retro needed from its caller to be registered: the block with the repositories it serves, the instant and the cost measured. */
+export type RetroAcceptDependencies = {
+  options: RetroOptions | undefined;
+  now: () => string;
+  /** What one Work spent, in dollars of the SDK's estimate: the tie-break between Works with the same number of signals. */
+  cost: (work: WorkRecord) => Promise<number>;
+};
+
+/**
+ * `factory retro run <owner/repo>`: the Works of the repository, the ones the Retro takes and what it settles, recorded in one commit with
+ * the operator's request identity (a repeated identity answers what was recorded, never a second Retro).
+ */
+export async function acceptRetroRun(
+  session: Session,
+  command: Extract<ControlInput, { operation: 'retro-run' }>,
+  deps: RetroAcceptDependencies,
+): Promise<ControlReceipt | { kind: 'refused'; code: string }> {
+  const target = servedRepository(deps.options, command.repository);
+  if ('refused' in target) return { kind: 'refused', code: target.refused };
+  const passed = await passedWorks(session);
+  const works = (await readWorks(session)).filter(work => work.repository.repository.toLowerCase() === target.repository.toLowerCase());
+  const facts = await Promise.all(works.map(work => factsOf(work, passed, deps.cost)));
+  const settlement = retroSettlement(facts);
+  const chosen: RetroWorkView[] = settlement.chosen.map(work => ({
+    work_id: work.work_id,
+    ticket: work.ticket,
+    signals: hardWorkSignals(work),
+    costUsd: work.costUsd,
+  }));
+  return session.commit(async tx => {
+    const request = await requestIn(tx, command.request_id);
+    if (request.input) {
+      if (request.input.operation !== 'retro-run' || request.input.repository.toLowerCase() !== target.repository.toLowerCase())
+        return { kind: 'refused' as const, code: 'REQUEST_ID_CONFLICT' };
+      return { ...(request.receipt as ControlReceipt) };
+    }
+    const index = await tx.doc(retroIndex);
+    const retro_id = randomUUID();
+    const record: RetroRecord = {
+      retro_id,
+      repository: target.repository,
+      registeredAt: deps.now(),
+      sequence: index.sequence + 1,
+      state: settlement.state,
+      code: settlement.code,
+      works: chosen,
+      passed: settlement.passing.length,
+    };
+    (await tx.doc(retros, retro_id, null)).retro = record;
+    index.sequence = record.sequence;
+    index.order.push(retro_id);
+    for (const work_id of settlement.passing) index.passed[work_id] = retro_id;
+    const receipt: ControlReceipt = {
+      kind: 'durable',
+      request_id: command.request_id,
+      operation: 'retro-run',
+      outcome: 'accepted',
+      repository: record.repository,
+      retro_id,
+      state: record.state,
+      code: record.code,
+      works: record.works,
+    };
+    request.input = command;
+    request.receipt = receipt;
+    return receipt;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The `retro-run` request as the controller accepts it: the identity, the repository as the operator typed it and the origin. */
+const retroRunRequest = z.strictObject({
+  request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+  operation: z.literal('retro-run'),
+  repository: z.string().regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
+  origin: z.literal('local-cli'),
+});
+
+/**
+ * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` is registered here and `retros`/`retro <id>` are
+ * read here; every other operation and query belongs to the installation's own tables.
+ */
+export function retroDesk(deps: { session: Session } & RetroAcceptDependencies) {
+  const { session } = deps;
+  return {
+    async inspect(query: ControlQuery, inner: Control['inspect']): ReturnType<Control['inspect']> {
+      if (query.kind === 'retros') return retroListView(await readRetros(session));
+      if (query.kind === 'retro') return retroDetailView(await readRetros(session), query.retro_id);
+      return inner(query);
+    },
+    async accept(input: ControlInput, inner: Control['accept']): ReturnType<Control['accept']> {
+      if (input.operation !== 'retro-run') return inner(input);
+      const parsed = retroRunRequest.safeParse(input);
+      return parsed.success ? acceptRetroRun(session, parsed.data, deps) : { kind: 'refused' as const, code: 'INVALID_COMMAND' };
+    },
+  };
+}
+
+/** The Retros as `factory retros` lists them, in arrival order. */
+export function retroListView(records: readonly RetroRecord[]): RetrosView {
+  return {
+    kind: 'retros',
+    scope: 'installation',
+    retros: [...records].sort((a, b) => a.sequence - b.sequence),
+    nextStep: records.length
+      ? 'Inspect one with `factory retro <id>`.'
+      : 'No Retro was registered yet: with the `retro` block in the Factory definition, `factory retro run <owner/repo>` registers one now.',
+  };
+}
+
+/** One Retro by identity, or the absence of one with that identity. */
+export function retroDetailView(records: readonly RetroRecord[], retro_id: string): RetroView {
+  const retro = records.find(record => record.retro_id === retro_id);
+  return retro ? { kind: 'retro', retro } : { kind: 'retro-not-found', retro_id, nextStep: 'No Retro with this identity; list them with `factory retros`.' };
+}

@@ -151,9 +151,9 @@ async function formatEight(state: string, code: string | null, orphan?: string) 
 async function migrated(state: string, code: string | null) {
   const { path, waiting, before, rewritten, bytes, options } = await formatEight(state, code);
   const result = await migrateStorage(path, options);
-  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
+  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9,factory-storage-9-to-10']);
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems], [9, 'ready', []]);
+  assert.deepEqual([after.format, after.operational, after.problems], [10, 'ready', []]);
   assert.deepEqual(after.preserved, before.preserved, 'every comment moved onto its artifact, and everything else, is kept');
   assert.deepEqual(storedBytesExceptInstallation(path, rewritten), bytes, 'every other document as stored, the Card evaluations too');
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied');

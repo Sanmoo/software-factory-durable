@@ -124,6 +124,13 @@ const command = z.union([
     impediment: z.uuid(),
     origin: z.literal('local-cli'),
   }),
+  // The Retro of one repository, registered now by the operator's command (`factory retro run <owner/repo>`).
+  z.strictObject({
+    request_id: requestId,
+    operation: z.literal('retro-run'),
+    repository: z.string().regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
+    origin: z.literal('local-cli'),
+  }),
   // Early removal of the details of one Triage request.
   z.strictObject({ request_id: requestId, operation: z.literal('triage-cleanup-plan'), triage_request_id: z.uuid(), origin: z.literal('local-cli') }),
   z.strictObject({

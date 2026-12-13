@@ -116,11 +116,11 @@ async function migratedWith(name: string, patch: Record<string, (value: JsonObje
   const bytes = storedBytesExceptInstallation(path, [...kinds, 'factory.jira-comment']);
   const options = { upgradeId: `up-9-${name}`, release: 'conversation-1', previousRelease: 'incorporation-1', expectedDigest: before.preserved!.digest };
   const result = await migrateStorage(path, options);
-  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
+  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9,factory-storage-9-to-10']);
   const after = storage(await inspectStorage(path));
   assert.deepEqual(
     [after.format, after.operational, after.problems, ...kinds.map(kind => after.documents[kind])],
-    [9, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 1, versions: { 3: 1 } }, { count: 1, versions: { 2: 1 } }],
+    [10, 'ready', [], { count: 2, versions: { 5: 2 } }, { count: 1, versions: { 3: 1 } }, { count: 1, versions: { 2: 1 } }],
   );
   assert.deepEqual(after.preserved, before.preserved, 'the Works, Questions and refusals compared in their current record, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, [...kinds, 'factory.jira-comment']), bytes, 'every other document as stored');
@@ -216,12 +216,12 @@ test('factory-storage-8-to-9 keeps every comment of the seam in each state of be
 
 test('after factory-storage-8-to-9 the current Control shows the Claim in doubt as uncertain, and a release before format 9 refuses the storage', async () => {
   const { path, work } = await migrated('ambiguous');
-  const { 9: _nine, ...beforeConversation } = controlStorageFormats;
+  const { 9: _nine, 10: _ten, ...beforeConversation } = controlStorageFormats;
   const refused = storage(await inspectStorage(path, beforeConversation));
   assert.deepEqual([refused.format, refused.operational], [null, 'incompatible']);
   assert.deepEqual(refused.problems[0], {
     code: 'STORAGE_DOCUMENT_VERSION_UNSUPPORTED',
-    detail: 'factory.installation version 9 is not part of any known format.',
+    detail: 'factory.installation version 10 is not part of any known format.',
   });
 
   const control = await openControl({ storagePath: path, runtimeInventory: 'unknown' });
@@ -231,7 +231,7 @@ test('after factory-storage-8-to-9 the current Control shows the Claim in doubt 
     const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
     assert.deepEqual(
       [status.storage.format, status.claims.uncertain, status.notices.uncertain, status.replies.uncertain, status.reports.uncertain],
-      [9, 1, 2, 1, 1],
+      [10, 1, 2, 1, 1],
       'the Notices count the refusal Notice too',
     );
     const listed = ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.work_id === work.work_id)!;
@@ -354,9 +354,9 @@ async function migratedJira(state: string, code: string | null, questioned = fal
     expectedDigest: before.preserved!.digest,
   };
   const result = await migrateStorage(path, options);
-  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9']);
+  assert.deepEqual([result.kind, result.kind === 'migrated' && result.migration], ['migrated', 'factory-storage-8-to-9,factory-storage-9-to-10']);
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems], [9, 'ready', []]);
+  assert.deepEqual([after.format, after.operational, after.problems], [10, 'ready', []]);
   assert.deepEqual(after.preserved, before.preserved, 'the Claim moved onto its Work, and everything else, are kept');
   assert.deepEqual(storedBytesExceptInstallation(path, rewritten), bytes, 'every other document as stored');
   assert.equal((await migrateStorage(path, options)).kind, 'already-applied');

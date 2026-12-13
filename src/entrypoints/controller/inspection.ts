@@ -45,6 +45,9 @@ export const inspectionQuery = z.discriminatedUnion('kind', [
   // The Triage requests (metadata) and, by name only, one page of a transcript or the Verdict text.
   z.strictObject({ kind: z.literal('triages'), ...page }),
   z.strictObject({ kind: z.literal('triage'), request: z.string().regex(triageReferencePattern) }),
+  // The Retros the factory registered and one of them by identity: metadata and the Works each chose, never session content.
+  z.strictObject({ kind: z.literal('retros') }),
+  z.strictObject({ kind: z.literal('retro'), retro_id: z.uuid() }),
   z.strictObject({
     kind: z.literal('triage-transcript'),
     triage_request_id: z.uuid(),

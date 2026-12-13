@@ -492,9 +492,10 @@ export function jiraInputOrder(a: { createdAt: string; commentId: string }, b: {
 // Format 9 (installation v9, `factory.work` v5, `factory.question` v3, `factory.admission-refusal` v2): the comments the conversation seam
 // publishes keep their publication in its states, every Jira comment moved out of `factory.jira-comment` (retired) onto its artifact, and the
 // installation counts the short references.
+// Format 10 (installation v10): the Retros (`factory.retro` and its index); every other document is kept as it is.
 export const controlStorageCompatibility = Object.freeze({
-  format: 9,
-  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]),
+  format: 10,
+  migratesFrom: Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]),
   migrations: Object.freeze([
     'factory-storage-1-to-2',
     'factory-storage-2-to-3',
@@ -504,9 +505,10 @@ export const controlStorageCompatibility = Object.freeze({
     'factory-storage-6-to-7',
     'factory-storage-7-to-8',
     'factory-storage-8-to-9',
+    'factory-storage-9-to-10',
   ]),
   documents: Object.freeze({
-    'factory.installation': 9,
+    'factory.installation': 10,
     'factory.request': 1,
     'factory.ticket-index': 1,
     // Format 9: the Claim's publication in the conversation seam's states.
@@ -526,6 +528,9 @@ export const controlStorageCompatibility = Object.freeze({
     'factory.triage-verdict': 1,
     // The admission refusals of Tickets without a Work, and the Notice each one owes its Ticket (format 9: in the conversation seam's states).
     'factory.admission-refusal': 2,
+    // One document per Retro, and the installation-wide index of them (arrival sequence, order and the Works a Retro passed). Format 10 only.
+    'factory.retro': 1,
+    'factory.retro-index': 1,
   }),
 });
 

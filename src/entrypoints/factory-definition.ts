@@ -7,7 +7,7 @@ import { configurationDocument, parseFactoryDefinition, type FactoryDefinition, 
 /** The credential files a Factory definition cites, each by the dotted path that cites it. */
 const citedCredentialFiles = (definition: FactoryDefinition): [path: string, file: string][] => [
   ...Object.entries(definition.models).flatMap(([role, model]): [string, string][] =>
-    model.credentialFile ? [[`models.${role}.credentialFile`, model.credentialFile]] : [],
+    model?.credentialFile ? [[`models.${role}.credentialFile`, model.credentialFile]] : [],
   ),
   ...definition.ticketSources.flatMap((source, index): [string, string][] =>
     source.tracker === 'jira' ? [[`ticketSources.${index}.tokenFile`, source.tokenFile]] : [],

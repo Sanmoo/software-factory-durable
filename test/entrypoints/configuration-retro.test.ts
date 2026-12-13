@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { readConfiguration } from '../../src/entrypoints/configuration.js';
+import { configurationDocument, parseFactoryDefinition } from '../../src/entrypoints/configuration-schema.js';
+import { writeMigratedConfiguration } from './configuration.fixture.js';
+
+// The `retro` block and `models.retro`: the fields, their defaults and the refusals of the Factory definition over the text alone, and the
+// period against the retention of the Work details, which only config.yaml declares and only the composed read decides.
+const roles = (retroModel: boolean) => `  builder: {provider: example, model: builder-model}
+  standards: {provider: example, model: standards-model}
+  spec: {provider: example, model: spec-model}
+  triager: {provider: example, model: triager-model}
+${retroModel ? '  retro: {provider: example, model: retro-model}\n' : ''}`;
+function definitionText({ retroModel = false, retro }: { retroModel?: boolean; retro?: string } = {}): string {
+  return `schemaVersion: 1
+models:
+${roles(retroModel)}ticketSources:
+  - {tracker: github, repository: owner/project, discover: true}
+repositories:
+  - {repository: owner/project, base: main, installationId: 456, workflows: false}
+${retro === undefined ? '' : `retro: ${retro}\n`}`;
+}
+const definitionOf = (options: Parameters<typeof definitionText>[0] = {}) => parseFactoryDefinition(configurationDocument(definitionText(options)));
+function errorsOf(options: Parameters<typeof definitionText>[0]) {
+  const result = definitionOf(options);
+  assert.equal(result.valid, false, 'the definition is refused');
+  if (result.valid) throw new Error('unreachable');
+  return result.errors.map(error => [error.code, error.path]);
+}
+
+test('AC1: a Factory definition without the `retro` block stays valid and no Retro field takes effect', () => {
+  const result = definitionOf();
+  assert.equal(result.valid, true, JSON.stringify(result));
+  if (!result.valid) return;
+  assert.equal(result.effective.retro, undefined);
+  assert.equal(result.effective.models.retro, undefined, 'models.retro is not required without the block');
+  assert.equal(definitionOf({ retroModel: true }).valid, true, 'a models.retro without the block is accepted');
+});
+
+test('AC2: the block alone takes every default of the spec, with the reasoning level of the Retrospector made explicit', () => {
+  const result = definitionOf({ retroModel: true, retro: '{}' });
+  assert.equal(result.valid, true, JSON.stringify(result));
+  if (!result.valid) return;
+  assert.deepEqual(result.effective.retro, {
+    everyDays: 7,
+    repository: true,
+    factory: true,
+    investigatedWorks: 5,
+    tickets: 3,
+    investigationMinutes: 60,
+    attempts: 2,
+  });
+  assert.deepEqual(result.effective.models.retro, { provider: 'example', model: 'retro-model', thinkingLevel: 'max' });
+});
+
+test('AC2: the block accepts the fields of the spec with their types and refuses a field it does not know', () => {
+  const declared = definitionOf({
+    retroModel: true,
+    retro: '{everyDays: 3, repository: false, factory: false, investigatedWorks: 9, tickets: 1, investigationMinutes: 20, attempts: 4}',
+  });
+  assert.equal(declared.valid, true, JSON.stringify(declared));
+  if (!declared.valid) return;
+  assert.deepEqual(declared.effective.retro, {
+    everyDays: 3,
+    repository: false,
+    factory: false,
+    investigatedWorks: 9,
+    tickets: 1,
+    investigationMinutes: 20,
+    attempts: 4,
+  });
+  assert.deepEqual(errorsOf({ retroModel: true, retro: '{everyDay: 3}' }), [['CONFIGURATION_INVALID', 'retro']], 'an unknown field is refused');
+  for (const field of ['repository', 'factory'])
+    assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 3}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a boolean`);
+  for (const field of ['everyDays', 'investigatedWorks', 'tickets', 'investigationMinutes', 'attempts'])
+    assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 1.5}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a whole number`);
+});
+
+test('AC3: a period below 1 is refused at its own field', () => {
+  for (const everyDays of [0, -3])
+    assert.deepEqual(errorsOf({ retroModel: true, retro: `{everyDays: ${everyDays}}` }), [['CONFIGURATION_INVALID', 'retro.everyDays']]);
+});
+
+test('AC4: the block is refused without `models.retro`, and `models.retro` is not required without the block', () => {
+  assert.deepEqual(errorsOf({ retro: '{}' }), [['CONFIGURATION_INVALID', 'models.retro']]);
+  assert.equal(definitionOf({ retroModel: true }).valid, true, 'a models.retro without the block is not a refusal');
+});
+
+/** The composed read of one schema 4 document, migrated into config.yaml and factory.yaml under a private root. */
+async function read(v4: string) {
+  const root = await mkdtemp(join(tmpdir(), 'factory-config-retro-'));
+  try {
+    await writeMigratedConfiguration(root, v4);
+    return await readConfiguration(root, { triageHost: async () => [] });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+const installation = (retentionDays: number, retro: string) => `schemaVersion: 4
+models:
+${roles(true)}githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
+sandboxes:
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
+retentionDays: ${retentionDays}
+ticketSources:
+  - {tracker: github, repository: owner/project, discover: true}
+repositories:
+  - {repository: owner/project, base: main, installationId: 456, workflows: false}
+${retro}
+`;
+
+test('AC3: a period equal to or above the retention of the Work details invalidates the configuration at the field', async () => {
+  for (const [days, retention] of [
+    [30, 30],
+    [45, 30],
+  ] as const) {
+    const result = await read(installation(retention, `retro: {everyDays: ${days}}`));
+    assert.equal(result.configuration.valid, false, `everyDays ${days} against retentionDays ${retention}`);
+    if (result.configuration.valid) continue;
+    assert.deepEqual(result.configuration.errors, [
+      {
+        code: 'RETRO_EVERY_DAYS_ABOVE_RETENTION',
+        path: 'retro.everyDays',
+        message: `everyDays must be smaller than retentionDays (${retention}), the retention of the Work details.`,
+      },
+    ]);
+  }
+  const accepted = await read(installation(30, 'retro: {everyDays: 29}'));
+  assert.equal(accepted.configuration.valid, true, JSON.stringify(accepted.configuration));
+  if (!accepted.configuration.valid) return;
+  assert.equal(accepted.configuration.effective.retro?.everyDays, 29);
+  assert.equal(accepted.configuration.effective.retentionDays, 30);
+});
+
+test('AC1: without the block nothing changes and no period is checked against the retention', async () => {
+  const result = await read(installation(1, ''));
+  assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
+  if (!result.configuration.valid) return;
+  assert.equal(result.configuration.effective.retro, undefined);
+});

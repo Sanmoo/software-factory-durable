@@ -16,6 +16,7 @@ import type {
   ListView,
   PollingOptions,
   FactoryDefinitionPort,
+  RetroOptions,
   PollingView,
   TriagePorts,
   TriageDetailPorts,
@@ -70,6 +71,7 @@ import { createTriagePublications, type TriagePublications } from './triage-publ
 import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
+import { retroDesk } from './retro.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -538,6 +540,8 @@ export async function openControl(input: {
    * dispatched. Absent: nothing is applied.
    */
   definition?: FactoryDefinitionPort | undefined;
+  /** The Retro of the installation: its `retro` block and the executable repositories it serves. Absent: no command registers a Retro. */
+  retro?: RetroOptions | undefined;
 }): Promise<Control> {
   const options = { ...input, ...ownedComposition(input) };
   const adapters = adapterNames(options.execution);
@@ -1458,5 +1462,16 @@ export async function openControl(input: {
   control.inspect = query => operator.inspect(query, inspectRecords);
   const acceptWorks = control.accept;
   control.accept = input => operator.accept(input, acceptWorks);
+  // The Retro's own commands, before the table of the operational ones: `retro run` is registered here, `retros`/`retro <id>` are read here.
+  const retro = retroDesk({
+    session: state,
+    options: options.retro,
+    now: () => new Date(calendar.now()).toISOString(),
+    cost: async work => (await workSpend(work, options.execution)).usd,
+  });
+  const inspectRetros = control.inspect;
+  control.inspect = query => retro.inspect(query, inspectRetros);
+  const acceptRetro = control.accept;
+  control.accept = input => retro.accept(input, acceptRetro);
   return control;
 }

@@ -1,4 +1,5 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
+import type { RetroSignal } from './rules/retro.js';
 import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
@@ -254,7 +255,9 @@ export type ControlInput =
   | { request_id: string; operation: 'repair'; work_id: string; reason: string; origin: 'local-cli' }
   /** Ticket 61: re-evaluate ONE publication blocked only by unexpected ref changes: the next discovery pass re-reads the remote (complete
    * read) and re-applies the discovery rule to the persisted window with the current Control state. Never repeats or adopts anything. */
-  | { request_id: string; operation: 'reevaluate-publication'; work_id: string; reason: string; origin: 'local-cli' };
+  | { request_id: string; operation: 'reevaluate-publication'; work_id: string; reason: string; origin: 'local-cli' }
+  /** The Retro of one repository, registered now by the operator's command (`factory retro run <owner/repo>`); never periodic yet. */
+  | { request_id: string; operation: 'retro-run'; repository: string; origin: 'local-cli' };
 /** `answer`: `accepted` removed only that Question's impediment; `not-applied` (already answered, unknown, closed Work...) changed nothing. */
 export type ControlReceipt =
   | { kind: 'durable'; request_id: string; operation: 'pause' | 'unpause'; paused: boolean; historySequence: number }
@@ -296,6 +299,18 @@ export type ControlReceipt =
       reason: string | null;
       scopeUpdateId: string | null;
       appliesAt: 'next-activation' | null;
+    }
+  /** The registered Retro: its identity, how it ended and the Works it chose, as `factory retro <id>` shows it afterwards. */
+  | {
+      kind: 'durable';
+      request_id: string;
+      operation: 'retro-run';
+      outcome: 'accepted';
+      repository: string;
+      retro_id: string;
+      state: RetroSummaryView['state'];
+      code: string | null;
+      works: RetroWorkView[];
     }
   /** `accepted`: recorded for the next conversion of that purpose (consumed once); `not-applied`: nothing to authorize, nothing changed. */
   | {
@@ -388,6 +403,9 @@ export type ControlQuery =
   | { kind: 'triage-requests' }
   /** The operator views of the Triage requests, metadata only. `request`: a request id or a Ticket reference. */
   | { kind: 'triages'; cursor?: number | undefined; limit?: number | undefined }
+  /** The Retros the factory registered, in arrival order, and one of them by its identity. Never session content. */
+  | { kind: 'retros' }
+  | { kind: 'retro'; retro_id: string }
   | { kind: 'triage'; request: string }
   /** The ONLY query that returns content of a Triage: one page of an attempt's session transcript, or the Verdict text. */
   | { kind: 'triage-transcript'; triage_request_id: string; attempt?: string | undefined; offset?: number | undefined; verdict?: boolean | undefined }
@@ -2915,7 +2933,8 @@ export type RecoveryView = {
   cache: { repositoryId: number | null; state: string; nextStep: string | null }[];
 };
 export interface Control {
-  accept(input: ControlInput): Promise<ControlReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' | 'INVALID_COMMAND' }>;
+  /** `refused`: nothing changed; `code` says why (`INVALID_COMMAND`, `REQUEST_ID_CONFLICT`, or the command's own reason). */
+  accept(input: ControlInput): Promise<ControlReceipt | { kind: 'refused'; code: string }>;
   inspect(
     query: ControlQuery,
   ): Promise<
@@ -2928,6 +2947,8 @@ export interface Control {
     | QuestionQueryView
     | TriageRequestsView
     | TriagesView
+    | RetrosView
+    | RetroView
     | TriageDetailView
     | TriageTranscriptView
     | { kind: 'triage-not-found'; request: string; nextStep: string }
@@ -4092,6 +4113,41 @@ export type TriageUsageView = {
   page: PageView;
   note: string;
 };
+// ---- The Retro: what the operator sees of the Retros the factory registered (spec: Retro registrada por comando) ----
+/** One Work a Retro handed to the Retrospector, with the signals that made it hard and what it spent. */
+export type RetroWorkView = { work_id: string; ticket: string; signals: RetroSignal[]; costUsd: number };
+/**
+ * One Retro as `factory retros` and `factory retro <id>` show it: the repository, how it ended, the code of its failure and the Works it
+ * chose with their signals. Never session content, never a log.
+ */
+export type RetroSummaryView = {
+  retro_id: string;
+  repository: string;
+  registeredAt: string;
+  /** Arrival order of the installation. */
+  sequence: number;
+  /** `completed`: it settled without investigation (no hard Work); `failed`: it ended because the Retrospector is not available yet. */
+  state: 'completed' | 'failed';
+  /** Why it failed; null when it completed. */
+  code: string | null;
+  works: RetroWorkView[];
+  /** How many eligible Works passed without investigation. */
+  passed: number;
+};
+export type RetrosView = { kind: 'retros'; scope: 'installation'; retros: RetroSummaryView[]; nextStep: string };
+export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
+/** The `retro` block of the Factory definition, as Control reads it (`factory.yaml` validated by the entry points). */
+export type RetroSettings = {
+  everyDays: number;
+  repository: boolean;
+  factory: boolean;
+  investigatedWorks: number;
+  tickets: number;
+  investigationMinutes: number;
+  attempts: number;
+};
+/** What Control needs to register a Retro: the block and the executable repositories it serves. Absent: no Retro is registered at all. */
+export type RetroOptions = { settings: RetroSettings; repositories: readonly string[] };
 export type TriageClock = { now(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
 export type TriageRequestsView = {
   kind: 'triage-requests';

@@ -166,7 +166,16 @@ export const configurationSchemaVersion = 5;
 /** The one factory.yaml schema version this release reads, declared in the release manifest (metadata.formats.factoryDefinition) and compared by `upgrade rollback`. */
 export const factoryDefinitionSchemaVersion = 1;
 /** The top-level blocks of the Factory definition (factory.yaml), besides its schemaVersion. */
-export const factoryDefinitionBlocks = ['models', 'repositories', 'dependencyRepositories', 'ticketSources', 'mcpServers', 'mcpProfiles', 'triager'] as const;
+export const factoryDefinitionBlocks = [
+  'models',
+  'repositories',
+  'dependencyRepositories',
+  'ticketSources',
+  'mcpServers',
+  'mcpProfiles',
+  'triager',
+  'retro',
+] as const;
 /** The top-level blocks of the Installation configuration (config.yaml), besides its schemaVersion. */
 const installationBlocks = ['githubApp', 'sandboxes', 'dashboard', 'alerts', 'pollingSeconds', 'retentionDays', 'definition'] as const;
 const exclusive = (value: { repositories: { repository: string }[]; dependencyRepositories: { repository: string }[] }) =>
@@ -281,6 +290,8 @@ function oneTrackerIssues(value: { ticketSources: TicketSourceConfiguration[] },
 const byId = (values: { id: string }[]) => unique(values.map(value => value.id));
 /** The `triager` role: configured like the others, with the reasoning level made explicit (default: the maximum; there is no `off`). */
 const triagerModel = model.extend({ thinkingLevel: z.enum(workerThinkingLevels).default(defaultWorkerThinkingLevel) });
+/** The `retro` role: the same form and the same explicit reasoning level as the Triager; required only when the `retro` block exists. */
+const retroModel = model.extend({ thinkingLevel: z.enum(workerThinkingLevels).default(defaultWorkerThinkingLevel) });
 /** An MCP server Ops already operates, reached by Streamable HTTP at its URL: no stdio, no command to start one, no legacy SSE transport. */
 const mcpServer = z.strictObject({
   id: identifier,
@@ -301,6 +312,20 @@ const mcpProfile = z.strictObject({
   tools: z.union([z.literal('all'), z.array(text).min(1).refine(unique, 'Each tool is named once')]),
 });
 /** The installation `triager` block: Triage capacity, the budget of one Triage request and the Investigation Environment limits. */
+/**
+ * The factory's `retro` block: off when absent. Every field takes effect on the Retro the factory registers; the fixed ceiling of Works one
+ * Retro hands to the Retrospector (20) is not configured here, and the period stays below the retention of the Work details, which only
+ * config.yaml declares.
+ */
+const retroSettings = z.strictObject({
+  everyDays: positive.default(7),
+  repository: z.boolean().default(true),
+  factory: z.boolean().default(true),
+  investigatedWorks: positive.default(5),
+  tickets: positive.default(3),
+  investigationMinutes: positive.default(60),
+  attempts: positive.default(2),
+});
 const triager = z.strictObject({
   capacity: positive.default(1),
   investigationMinutes: positive.default(15),
@@ -347,7 +372,7 @@ const credentialFileMessage = (model: { provider: string }) =>
 const definitionSchema = z
   .strictObject({
     schemaVersion: z.literal(factoryDefinitionSchemaVersion),
-    models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel }),
+    models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel, retro: retroModel.optional() }),
     repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
     dependencyRepositories: z
       .array(dependencyRepository)
@@ -357,12 +382,19 @@ const definitionSchema = z
     mcpServers: z.array(mcpServer).default([]).refine(byId, 'Each MCP server id is registered once'),
     mcpProfiles: z.array(mcpProfile).default([]).refine(byId, 'Each MCP Profile id is registered once'),
     triager: triager.prefault({}),
+    /** Off when absent: without the block nothing changes, and no command registers a Retro. */
+    retro: retroSettings.optional(),
   })
   .refine(exclusive, exclusiveIssue)
   .superRefine(sourceIssues)
   .superRefine(oneTrackerIssues)
   .superRefine((value, context) => {
+    // The Retrospector is configured only by an installation that turned the Retro on: without the block, no `models.retro` is required.
+    if (value.retro && !value.models.retro)
+      context.addIssue({ code: 'custom', path: ['models', 'retro'], message: 'The `retro` block requires `models.retro`, the model of the Retrospector.' });
     for (const [role, model] of Object.entries(value.models)) {
+      // Only a configured role has a model here: `models.retro` is absent unless the installation turned the Retro on.
+      if (!model) continue;
       // A Pi model the release does not run is accepted here and refused by the composition.
       const refusal = harnessConfigurationRefusal(model, role);
       if (refusal)
@@ -400,6 +432,7 @@ const definitionSchema = z
   .transform(({ schemaVersion: _schemaVersion, ...definition }) => definition);
 export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;
+export type RetroConfiguration = z.infer<typeof retroSettings>;
 export type McpServerConfiguration = z.infer<typeof mcpServer>;
 export type McpProfileConfiguration = z.infer<typeof mcpProfile>;
 
@@ -481,6 +514,25 @@ export function configurationDocument(text: string): unknown {
   const document = parseDocument(text, { uniqueKeys: true });
   if (document.errors.length || document.warnings.length) throw new Error('Invalid YAML');
   return document.toJS({ maxAliasCount: 0 });
+}
+
+/**
+ * The Retro period against the retention of the Work details: `everyDays` stays at least 1 (the schema's own rule) AND below the
+ * installation's `retentionDays`, so a Retro never hands over a Work the retention already erased. The retention is declared by
+ * config.yaml and the period by factory.yaml, so only a read of both files decides it; any refused file has its own errors already.
+ */
+export function retroRetentionErrors(installation: Parsed<InstallationConfiguration>, definition: Parsed<FactoryDefinition>): ConfigurationError[] {
+  if (!installation.valid || !definition.valid) return [];
+  const { retro } = definition.effective;
+  const { retentionDays } = installation.effective;
+  if (!retro || retro.everyDays < retentionDays) return [];
+  return [
+    {
+      code: 'RETRO_EVERY_DAYS_ABOVE_RETENTION',
+      path: 'retro.everyDays',
+      message: `everyDays must be smaller than retentionDays (${retentionDays}), the retention of the Work details.`,
+    },
+  ];
 }
 
 /** config.yaml against its schema: the Installation configuration, with the `sandboxes` list still unvalidated, or every error, never both. */

@@ -95,12 +95,12 @@ test('format 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9: the explicit migration
     [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
     [
       'migrated',
-      'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9',
+      'factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10',
     ],
   );
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems], [9, 'ready', []]);
-  assert.deepEqual(after.documents['factory.installation'], { count: 1, versions: { 9: 1 } });
+  assert.deepEqual([after.format, after.operational, after.problems], [10, 'ready', []]);
+  assert.deepEqual(after.documents['factory.installation'], { count: 1, versions: { 10: 1 } });
   // Counts, every preserved document (ids, GitHub keys, index and cycle memory after forget, FIFO, cursors, receipts, Questions, PRs, effects) and digest.
   assert.deepEqual(after.preserved, before.preserved);
   // The installation-wide Slots record is retired by factory-storage-4-to-5 (each adapter gets its own at its next start).
@@ -129,6 +129,7 @@ test('format 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9: the explicit migration
       ['up-3', 'factory-storage-6-to-7', 6, 7],
       ['up-3', 'factory-storage-7-to-8', 7, 8],
       ['up-3', 'factory-storage-8-to-9', 8, 9],
+      ['up-3', 'factory-storage-9-to-10', 9, 10],
     ],
   );
   assert.equal(
@@ -204,7 +205,7 @@ test('format 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9: the explicit migration
     assert.equal(shown.work.history.filter(item => item.event === 'question-answered').length, 1, `run ${run}: one transition`);
     assert.equal(shown.questions[0]!.answer!.text, 'Use docs/factory.md');
     const status = (await control.inspect({ kind: 'status' })) as ControlStatus;
-    assert.deepEqual([status.storage.format, status.works.total, status.questions.answered], [9, list.works.length, 1]);
+    assert.deepEqual([status.storage.format, status.works.total, status.questions.answered], [10, list.works.length, 1]);
     const memory = (await control.inspect({ kind: 'show', work_id: forgottenId })) as { kind: string; memory: ForgottenWork };
     assert.deepEqual([memory.kind, memory.memory], ['work-forgotten', forgotten], 'the cycle memory after forget is preserved');
     stop.abort();

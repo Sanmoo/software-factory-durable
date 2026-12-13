@@ -26,8 +26,8 @@ export type Installation = {
   history: History[];
   /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
    * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question, 9 since
-   * the conversation seam's publication states) and the record of every migration applied. */
-  storage: { format: 9; migrations: StorageMigration[] };
+   * the conversation seam's publication states, 10 since the Retro) and the record of every migration applied. */
+  storage: { format: 10; migrations: StorageMigration[] };
   /** Storage format 2 (ticket 33): `current` is the run that has not recorded its end (alive, or crashed); `last` the latest recorded end. */
   lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
   /** Per prefix, the last short reference the installation handed out (`Q-17`); never handed out again (format 9; absent: none yet). */
@@ -53,20 +53,22 @@ const installationSixToSeven = (value: Record<string, unknown>) => ({ ...value, 
 const installationSevenToEight = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 8 } });
 /** factory-storage-8-to-9: only the format identity changes in the installation (the migration itself rewrites every Work). */
 const installationEightToNine = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 9 } });
+/** factory-storage-9-to-10: only the format identity changes in the installation (the Retro documents are added by the format itself). */
+const installationNineToTen = (value: Record<string, unknown>) => ({ ...value, storage: { ...(value.storage as Record<string, unknown>), format: 10 } });
 /**
- * Version 9 = storage format 9 (the conversation seam's publication states; version 8 = format 8, no divergence waits for a Question; version 7 = format 7, access evidence as neutral text; version 6 = format 6, Dependency evaluations in the current record; version 5 = format 5, Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
+ * Version 10 = storage format 10 (the Retro; version 9 = format 9, the conversation seam's publication states; version 8 = format 8, no divergence waits for a Question; version 7 = format 7, access evidence as neutral text; version 6 = format 6, Dependency evaluations in the current record; version 5 = format 5, Slots per Sandbox adapter; version 4 = format 4, Triage; version 3 = format 3, Jira; version 2 =
  * format 2). Older storages are
  * NEVER migrated lazily: the operational open refuses them (STORAGE_MIGRATION_REQUIRED) and only the explicitly requested upgrade migration
  * commits this conversion, all at once. An older installation passes through exactly the conversions of its path, in order.
  */
 export const installation = defineDoc<Installation>({
   kind: 'factory.installation',
-  version: 9,
+  version: 10,
   scope: 'session',
-  initial: () => ({ paused: false, history: [], storage: { format: 9, migrations: [] }, lifecycle: { current: null, last: null } }),
+  initial: () => ({ paused: false, history: [], storage: { format: 10, migrations: [] }, lifecycle: { current: null, last: null } }),
   checkpointWhen: () => true,
   migrate: (value, fromVersion) => {
-    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(fromVersion)) throw new Error('STORAGE_FORMAT_UNSUPPORTED');
     const two = fromVersion === 1 ? installationOneToTwo(value as Record<string, unknown>) : (value as Record<string, unknown>);
     const three = fromVersion >= 3 ? two : installationTwoToThree(two);
     const four = fromVersion >= 4 ? three : installationThreeToFour(three);
@@ -74,7 +76,8 @@ export const installation = defineDoc<Installation>({
     const six = fromVersion >= 6 ? five : installationFiveToSix(five);
     const seven = fromVersion >= 7 ? six : installationSixToSeven(six);
     const eight = fromVersion >= 8 ? seven : installationSevenToEight(seven);
-    return installationEightToNine(eight) as unknown as Installation;
+    const nine = fromVersion >= 9 ? eight : installationEightToNine(eight);
+    return installationNineToTen(nine) as unknown as Installation;
   },
 });
 /** Identified ingresses (CLI request ids, `github-comment-<id>` for comments, `jira-comment-<site>-<issue>-<comment>` for Jira Card comments) with
