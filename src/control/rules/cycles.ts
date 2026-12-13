@@ -40,18 +40,20 @@ export function admissionLabel(work: Pick<WorkView, 'authorization'>, configured
 }
 /**
  * One complete re-read of the Ticket against the label its Work follows (`admissionLabel`). `withdrawn`: the issue is closed or the label is
- * absent (never inferred from an absence in a listing); `authorized`: open + label; `unknown` (unavailable, identity drift, pull request...):
- * nothing concluded.
+ * absent (never inferred from an absence in a listing); `authorized`: open + label, with the label the Ticket carries as the read matched it;
+ * `unknown` (unavailable, identity drift, pull request...): nothing concluded.
  */
+export type AuthorizationFacts =
+  { kind: 'authorized'; label: { id: number; name: string } } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string };
 export function authorizationFacts(input: {
   label: string | undefined;
   ticket: Parameters<typeof evaluateEntry>[0]['listed'];
   facts: TicketFacts;
-}): { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
+}): AuthorizationFacts {
   if (input.facts.kind !== 'observed') return { kind: 'unknown', code: input.facts.code };
   if (input.label === undefined) return { kind: 'unknown', code: 'REPOSITORY_NOT_CONFIGURED' };
   const decision = evaluateEntry({ configuredLabel: input.label, listed: input.ticket, facts: input.facts });
-  if (decision.authorized) return { kind: 'authorized' };
+  if (decision.authorized) return { kind: 'authorized', label: decision.label };
   return confirmedWithdrawal(decision.holds.map(hold => hold.code));
 }
 /**

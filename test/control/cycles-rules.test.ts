@@ -70,7 +70,11 @@ const observed = (state: 'open' | 'closed', labels: string[], extra: { pullReque
 test('authorization facts: only a confirmed closure or label absence withdraws; an unavailable read or unknown repository concludes nothing', () => {
   const facts = (f: Parameters<typeof authorizationFacts>[0]['facts'], label: string | undefined = 'ready-for-agent') =>
     authorizationFacts({ label, ticket: ticket(3), facts: f });
-  assert.deepEqual(facts(observed('open', ['Ready-For-Agent'])), { kind: 'authorized' });
+  assert.deepEqual(
+    facts(observed('open', ['Ready-For-Agent'])),
+    { kind: 'authorized', label: { id: 0, name: 'Ready-For-Agent' } },
+    'the label the Ticket carries',
+  );
   assert.deepEqual(facts(observed('closed', ['ready-for-agent'])), { kind: 'withdrawn', codes: ['TICKET_NOT_OPEN'] });
   assert.deepEqual(facts(observed('open', [])), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
   assert.deepEqual(
@@ -119,7 +123,7 @@ test('a complete read that finds sub-issues on the Ticket withdraws its authoriz
     authorizationFacts({ label: 'ready-for-agent', ticket: ticket(3), facts: observed('open', ['ready-for-agent'], { subIssues }) });
   assert.deepEqual(facts(1), { kind: 'withdrawn', codes: ['TICKET_HAS_SUB_ISSUES'] });
   assert.deepEqual(facts(null), { kind: 'unknown', code: 'SUB_ISSUES_UNKNOWN' });
-  assert.deepEqual(facts(0), { kind: 'authorized' });
+  assert.deepEqual(facts(0), { kind: 'authorized', label: { id: 0, name: 'ready-for-agent' } });
 });
 
 test('two complete reads in a row without authorization cancel the Work; a read with the label starts the count over', () => {
@@ -251,7 +255,7 @@ test('new cycle decision: only after delivery or a ceased cancellation; unreconc
     w: WorkView | null,
     keep = false,
     own = false,
-    authorization: Parameters<typeof newCycleDecision>[1]['authorization'] = { kind: 'authorized' },
+    authorization: Parameters<typeof newCycleDecision>[1]['authorization'] = { kind: 'authorized', label: { id: 55, name: 'ready-for-agent' } },
   ) => newCycleDecision(w, { keepPredecessorPullRequest: keep, ownPullRequest: own, authorization });
   assert.deepEqual(decide(null), { kind: 'refuse', code: 'TICKET_NOT_KNOWN' });
   assert.deepEqual(decide(work()), { kind: 'refuse', code: 'CYCLE_STILL_CURRENT' });
@@ -363,7 +367,11 @@ test('reopen names why it refuses, and is accepted again once an earlier reopen 
 
 test('a new cycle waits for a cancellation without its record, a requested publication and an own PR never observed', () => {
   const decide = (predecessor: WorkView, own = false) =>
-    newCycleDecision(predecessor, { keepPredecessorPullRequest: false, ownPullRequest: own, authorization: { kind: 'authorized' } });
+    newCycleDecision(predecessor, {
+      keepPredecessorPullRequest: false,
+      ownPullRequest: own,
+      authorization: { kind: 'authorized', label: { id: 55, name: 'ready-for-agent' } },
+    });
   const ceased = { request_id: 'c', requestedAt: at, state: 'ceased' as const, ceasedAt: at, executionId: null, nextStep: '' };
   assert.deepEqual(decide(work({ result: 'cancelled' })), { kind: 'refuse', code: 'PREDECESSOR_CESSATION_UNCONFIRMED' });
   assert.deepEqual(decide(work({ result: 'cancelled', cancellation: ceased, publication: { state: 'requested' } as NonNullable<WorkView['publication']> })), {
