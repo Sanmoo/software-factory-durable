@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type {
   ControlInput,
   ControlReceipt,
+  DescriptionGateView,
   DivergenceView,
   ExecutionView,
   PublicationDiscovery,
@@ -1003,8 +1004,24 @@ type DescriptionRecord =
   | { kind: 'correction'; invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null }
   | { kind: 'blocked'; reasons: readonly string[] };
 
-/** The Description gate of the publication in this boot, as the Execution records it (the whole object is replaced, never mutated in place). */
-const gatedDescription = (work: WorkRecord) => work.execution!.inBootPublication!.descriptionGate ?? { attempts: [] };
+/**
+ * The Description gate of the publication the Execution carries out, wherever its record keeps it: the publication of the boot that verified
+ * the content, or the publication of an Execution that exists only to publish (the whole object is replaced, never mutated in place).
+ */
+const gatedDescription = (execution: ExecutionView): DescriptionGateView =>
+  (execution.inBootPublication ? execution.inBootPublication.descriptionGate : execution.publicationDescriptionGate) ?? { attempts: [] };
+/** The same record written back where the publication of the Execution keeps it. */
+function setGatedDescription(execution: ExecutionView, gate: DescriptionGateView) {
+  if (execution.inBootPublication) execution.inBootPublication.descriptionGate = gate;
+  else execution.publicationDescriptionGate = gate;
+}
+/**
+ * The basis whose publication the Execution carries out: its own boot published the verified content it also verified, and an Execution of
+ * its own publication carries the basis that content was verified in.
+ */
+const publicationBasis = (execution: ExecutionView) => execution.request.publication?.basisExecutionId ?? execution.executionId;
+/** Whether the Execution carries out a publication the Description gate belongs to. */
+const gatesItsPublication = (execution: ExecutionView) => Boolean(execution.inBootPublication || execution.request.publication);
 
 /** A refusal of the description, or the correction it was returned to: the attempt of the same invocation, recorded once it ended. */
 function recordDescriptionAttempt(
@@ -1012,14 +1029,14 @@ function recordDescriptionAttempt(
   executionId: string,
   input: Extract<DescriptionRecord, { kind: 'refused' | 'correction' }>,
 ): 'recorded' | 'stale' {
-  const boot = work.execution!.inBootPublication!;
-  const gated = gatedDescription(work);
+  const execution = work.execution!;
+  const gated = gatedDescription(execution);
   const at = new Date().toISOString();
   if (input.kind === 'refused') {
-    boot.descriptionGate = {
+    setGatedDescription(execution, {
       ...gated,
       attempts: [...gated.attempts, { at, reasons: [...input.reasons], pullRequest: { ...input.pullRequest } }],
-    };
+    });
     history(work, 'publication-description-refused', executionId, input.reasons.join('+'));
     return 'recorded' as const;
   }
@@ -1030,7 +1047,7 @@ function recordDescriptionAttempt(
     ...(input.status ? { status: input.status } : {}),
     ...(input.code !== undefined ? { code: input.code } : {}),
   };
-  boot.descriptionGate = { ...gated, attempts: [...gated.attempts.slice(0, -1), { ...last, correction }] };
+  setGatedDescription(execution, { ...gated, attempts: [...gated.attempts.slice(0, -1), { ...last, correction }] });
   if (input.status) history(work, 'publication-description-corrected', executionId, `${input.invocationId}:${input.status}`);
   return 'recorded' as const;
 }
@@ -1041,9 +1058,10 @@ function recordDescriptionAttempt(
  */
 function blockGatedDescription(work: WorkRecord, executionId: string, reasons: readonly string[]): 'recorded' | 'stale' {
   const publication = work.publication;
-  if (!publication || publication.state !== 'awaiting-discovery' || publication.basisExecutionId !== executionId) return 'stale' as const;
+  const execution = work.execution!;
+  if (!publication || publication.state !== 'awaiting-discovery' || publication.basisExecutionId !== publicationBasis(execution)) return 'stale' as const;
   const at = new Date().toISOString();
-  work.execution!.inBootPublication!.descriptionGate = { ...gatedDescription(work), blocked: { at, reasons: [...reasons] } };
+  setGatedDescription(execution, { ...gatedDescription(execution), blocked: { at, reasons: [...reasons] } });
   publication.state = 'blocked';
   publication.reasons = [...reasons].slice(0, 16);
   publication.updatedAt = at;
@@ -1055,15 +1073,16 @@ function blockGatedDescription(work: WorkRecord, executionId: string, reasons: r
 }
 
 /**
- * The Description gate of the publication Control requested in this boot: one refusal of the description of the own pull request, recorded
- * with the Execution it was returned to, or the block of three refusals in a row (the same Impediment and the same Question the ordinary
- * discovery puts). It applies only while that publication is still the one the boot is waiting on.
+ * The Description gate of the publication the Execution carries out, in the boot that verified the content or in an Execution of its own: one
+ * refusal of the description of the own pull request, recorded with the Execution it was returned to, or the block of three refusals in a row
+ * (the same Impediment and the same Question the ordinary discovery puts). It applies only while that publication is still the one the
+ * Execution is publishing.
  */
 export async function recordDescription(session: Session, work_id: string, executionId: string, input: DescriptionRecord) {
   return guardedChange(
     session,
     work_id,
-    allOf(currentExecution(executionId), work => !work.execution!.end && Boolean(work.execution!.inBootPublication)),
+    allOf(currentExecution(executionId), work => !work.execution!.end && gatesItsPublication(work.execution!)),
     work => (input.kind === 'blocked' ? blockGatedDescription(work, executionId, input.reasons) : recordDescriptionAttempt(work, executionId, input)),
   );
 }

@@ -940,20 +940,15 @@ export type ExecutionView = {
     pullRequest: number | null;
     requestedAt: string;
     outcome?: { at: string; status: 'completed' | 'failure' | 'not-started'; code: string | null };
-    /**
-     * The Description gate of this publication: every refusal of the description of the own pull request Control recorded, in order, with the
-     * Builder activation it was returned to, and the block of three refusals in a row.
-     */
-    descriptionGate?: {
-      attempts: {
-        at: string;
-        reasons: string[];
-        pullRequest: { number: number; url: string };
-        correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
-      }[];
-      blocked?: { at: string; reasons: string[] };
-    };
+    /** The Description gate of this publication, as {@link DescriptionGateView} records it. */
+    descriptionGate?: DescriptionGateView;
   };
+  /**
+   * The Description gate of the publication THIS Execution carries out in an Execution of its own (a publish-only Execution): every refusal
+   * of the description of the own pull request Control recorded, in order, with the Builder activation it was returned to, and the block of
+   * three refusals in a row. Its count belongs to this publication, so a later publication Execution counts from zero.
+   */
+  publicationDescriptionGate?: DescriptionGateView;
   /**
    * v2 ticket 07 (V2-05..V2-07): the preservation gate of THIS Execution before it returned control: every check Control made, in order,
    * and the Builder activation each refusal was returned to. Three refusals in a row hold the Execution with the last diagnostic.
@@ -1267,6 +1262,19 @@ export type PublicationDiscovery = {
   candidates: { number: number; url: string; own: boolean; reasons: string[] }[];
   /** Visual evidence on, after a publication attempt: what Control found at the Work's evidence ref of the verified head (diagnosis only). */
   visualEvidence?: VisualEvidenceObservation;
+};
+/**
+ * The Description gate of ONE publication: every refusal of the description of the own pull request Control recorded, in order, with the
+ * Builder activation it was returned to (and how that activation ended), and the block of three refusals in a row.
+ */
+export type DescriptionGateView = {
+  attempts: {
+    at: string;
+    reasons: string[];
+    pullRequest: { number: number; url: string };
+    correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
+  }[];
+  blocked?: { at: string; reasons: string[] };
 };
 /**
  * Publication dimension of a Work (spec §3.3/§9.1, ticket 14). `not-publishable`: the basis Execution's content is not verified (its
