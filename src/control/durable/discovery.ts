@@ -142,11 +142,15 @@ export function createDiscovery(deps: {
     deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
 
   /**
-   * The refs Control's own records explain for this Work's comparison — another Work's own publication at a head recorded for it, and the
-   * adopted merge of the Base — so the read never spends one of its activity readings on them.
+   * What Control's own records say of a comparison's refs, computed once per discovery: the other Works' own publications (another Work's own
+   * branch at a recorded head is not a change), the adopted merge of the Base, and the refs those records explain — the very ones the read
+   * leaves out, so that the read and the rule never disagree about them.
    */
-  const explainedFor = (work: WorkRecord, listing: readonly WorkRecord[]) =>
-    explainedRefs(otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }), baseMergeRefs(work.publication?.baseMerge));
+  const recordedRefFacts = (work: WorkRecord, listing: readonly WorkRecord[]) => {
+    const others = otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId });
+    const baseMerge = baseMergeRefs(work.publication?.baseMerge);
+    return { others, baseMerge, explained: explainedRefs(others, baseMerge) };
+  };
 
   /** The commits that are the Factory's own history on the Work branch: a preservation gate's, and a rewritten tip it followed. */
   const ownHistory = (work: WorkRecord) => [
@@ -225,6 +229,8 @@ export function createDiscovery(deps: {
       preserved: readonly string[];
       observation: DiscoveryObservation;
       visualEvidence: Awaited<ReturnType<typeof readVisualEvidence>>;
+      /** The other Works' publications and adopted Base merge those records hold, as the same discovery's read received them. */
+      recorded: ReturnType<typeof recordedRefFacts>;
     } & DiscoveryRun,
   ) => {
     const { work, configured, known, preserved, observation } = facts;
@@ -249,11 +255,11 @@ export function createDiscovery(deps: {
       refsBefore: publication.refsBefore ?? null,
       observation,
       // The other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
-      others: otherPublications(facts.listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
+      others: facts.recorded.others,
       otherBranches: otherWorkBranches(facts.listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
       // The branches Control's own Cleanup deleted (or is deleting) in the same repository: what it recorded explains the deletion.
       cleanups: otherWorkCleanups(facts.listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }),
-      baseMerge: baseMergeRefs(publication.baseMerge),
+      baseMerge: facts.recorded.baseMerge,
       // The Base whose branch the publication targets, once Delivered: its merge may have deleted that branch during the attempt.
       deliveredBase: deliveredBaseRefs(publication.base, work.repository, facts.listing),
       // The configuration in force at each decision: a restart that changes it applies from its first cycle on.
@@ -303,7 +309,8 @@ export function createDiscovery(deps: {
     const configured = configuredScope(work);
     const preserved = ownHistory(work);
     const known = knownOf(work, run.attempted, preserved);
-    const { observation, observedAt } = await readPublication(work, configured, known, run.attempted, explainedFor(work, run.listing));
+    const recorded = recordedRefFacts(work, run.listing);
+    const { observation, observedAt } = await readPublication(work, configured, known, run.attempted, recorded.explained);
     const visualEvidence = await readVisualEvidence(work, work.publication.verified.head, configured);
     const decision = decisionOf({
       work,
@@ -312,6 +319,7 @@ export function createDiscovery(deps: {
       known,
       observation,
       visualEvidence,
+      recorded,
       attempted: run.attempted,
       trigger: run.trigger,
       live: run.live,
