@@ -49,6 +49,7 @@ function componentFact(effect: Extract<TriageIntendedEffect, { kind: 'add-compon
   const latest = observed.componentEvents.findLast(event => event.componentId === effect.componentId);
   return authored(observed.components?.includes(effect.componentId) ?? false, latest?.action === 'added' ? latest : undefined, observed, mark);
 }
+/** The comment of the request as the Card will read it back: the projection of the ADF the send carries, never the lines joined. */
 function commentFact(request: TriageRequest, expected: string, observed: Observed): EffectFact {
   const marker = triageCommentMarker(request.triage_request_id);
   // A comment of another account with the marker is not this request's effect, whatever it says.
@@ -78,7 +79,8 @@ function editOf(request: TriageRequest, group: readonly number[]): Extract<JiraT
   return effects.length ? edit : undefined;
 }
 function writeOf(request: TriageRequest, group: readonly number[], comment: string): JiraTriageWrite | undefined {
-  if (group.length === 1 && request.intended?.[group[0]!]?.kind === 'comment') return { kind: 'comment', lines: comment.split('\n') };
+  // The Verdict is written for a person to read on the Card: the agent's Markdown is converted, the marker stays literal.
+  if (group.length === 1 && request.intended?.[group[0]!]?.kind === 'comment') return { kind: 'comment', lines: comment.split('\n'), markdown: true };
   return editOf(request, group);
 }
 /** Refusals of the edit that are Jira's answer to what was asked (permission, field, component), not a passing condition of the site. */
@@ -128,8 +130,8 @@ export function jiraTriagePublisher(access: AccessDependencies): TriagePublisher
   }
   return {
     commentLimit: 32767,
-    // One paragraph per line, and the adapter reads back at most 2,000 blocks of a comment: a comment it could not read back would
-    // never be recognised as published.
+    // The comment is written as converted Markdown, and the adapter reads back at most 2,000 blocks of a comment: more lines than this
+    // could come back unreadable, and a comment it could not read back would never be recognised as published.
     commentMaxLines: 1900,
     caseSensitive: true,
     roles(request) {
@@ -166,7 +168,7 @@ export function jiraTriagePublisher(access: AccessDependencies): TriagePublisher
       // A component that was written is confirmed by the Card's components: a partial list says nothing of it.
       if (observed.components === null && intended.some(effect => effect.kind === 'add-component' && effect.attemptedAt !== undefined))
         return unavailable('JIRA_COMPONENTS_UNREADABLE');
-      const effects = intended.map(effect => effectFact(request, effect, comment, observed));
+      const effects = intended.map(effect => effectFact(request, effect, tracker.commentText({ lines: comment.split('\n'), markdown: true }), observed));
       return { kind: 'observed', facts: { open: observed.open, labels: observed.labels, effects } };
     },
     async write(request, group, comment) {

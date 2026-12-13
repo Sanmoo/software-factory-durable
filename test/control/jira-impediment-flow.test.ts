@@ -75,6 +75,7 @@ function jiraSite() {
     throw new Error(`unexpected Jira call ${name}`);
   };
   const tracker = {
+    commentText: (comment: { lines: string[] }) => comment.lines.join('\n'),
     async publishComment(ticket: JiraTicketRef, comment: { lines: string[] }): Promise<JiraCommentPost> {
       posts.push({ issueId: ticket.issueId, lines: comment.lines });
       const outcome = outcomes.shift() ?? 'ok';

@@ -219,6 +219,18 @@ contract('Jira', () => {
   };
 });
 
+test('Jira: a copy published before the conversion, in plain text, is still the exact one the factory reads back', async () => {
+  const pag = card('81017', 'PAG-42');
+  const doubles = jiraDoubles({ cards: [pag] });
+  const adapter = jiraConversation(doubles.tracker);
+  const body = 'Primeira linha.\n\nTerceira linha, com `código` e [um link](https://example.org).';
+  const comment = { ...claim, ref: 'R-7', body };
+  const plain = `[Software Factory · Reivindicação R-7]\n${body}`;
+  doubles.write(pag.issueId, plain);
+  const read = await adapter.read(refOf(pag), comment);
+  assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true], 'the blank line of the plain text is still the projection');
+});
+
 test('Jira: the factory recognises its copy by its account, the reserved header and the content; another account or reference is not its copy', async () => {
   const pag = card('81017', 'PAG-42');
   const doubles = jiraDoubles({ cards: [pag] });

@@ -11,10 +11,12 @@ import {
 import { cardStep, jiraQuestionBody, questionContent } from '../rules/jira-conversation.js';
 import type { ConversationAdapter, ConversationComment, QuestionText } from './conversation.js';
 
-// What Jira gives the conversation on a Card. The text is sent as ADF, one paragraph per line, led by the reserved header that names the
-// comment's short reference (`[Software Factory · Reivindicação R-17]`). Jira has no marker the factory alone can write: a comment is the
-// factory's when the factory's account wrote it under that header, and exact when its text is the one sent and nobody restricted it. A
-// read Jira refused for the factory's account is denied; any other unavailable read, or an account not read, is incomplete.
+// What Jira gives the conversation on a Card. The text of every comment this adapter composes is sent as ADF, one paragraph per line, led
+// by the reserved header that names the comment's short reference (`[Software Factory · Reivindicação R-17]`); a comment whose text is
+// written by an agent is sent converted instead, and its projection is what a read shows. Jira has no marker the factory alone can write:
+// a comment is the factory's when the factory's account wrote it under that header, and exact when the text read back is the projection of
+// the ADF the send carries and nobody restricted it. A read Jira refused for the factory's account is denied; any other unavailable read,
+// or an account not read, is incomplete.
 
 /** The header and lines of each kind of comment this adapter composes, as the Card shows them. */
 const contents: Partial<Record<ConversationComment['kind'], (ref: string, body: string) => FactoryCommentContent>> = {
@@ -36,7 +38,7 @@ const jiraCommentLimit = 32767 - 100;
 /** One paragraph per line, and the adapter reads back at most 2,000 blocks of a comment: a comment not read back is never recognised. */
 const jiraCommentMaxLines = 1900 - 1;
 
-export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments' | 'publishComment' | 'readAccount'>): ConversationAdapter {
+export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments' | 'publishComment' | 'commentText' | 'readAccount'>): ConversationAdapter {
   const accounts = new Map<string, string>();
   async function account(siteId: string): Promise<{ accountId: string } | { code: string }> {
     const known = accounts.get(siteId);
@@ -63,7 +65,8 @@ export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments'
       const own = await account(destination.siteId);
       if ('code' in own) return { kind: 'incomplete', code: own.code };
       const { header, lines } = content(comment.ref, comment.body);
-      const text = lines.join('\n');
+      // A copy is exact when its text is the one the send shows on the Card, which is the projection of the ADF it would carry.
+      const text = tracker.commentText({ lines });
       return {
         kind: 'complete',
         copies: listing.comments
