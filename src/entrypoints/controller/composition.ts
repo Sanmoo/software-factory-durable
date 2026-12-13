@@ -454,7 +454,7 @@ const compositionRefusalReason: Record<CompositionRefusal['code'], string> = {
   WORKER_PROFILE_UNSUPPORTED: `Every role must name a worker profile of the release explicitly: on the Pi, ${piModelsAccepted}.`,
   SANDBOX_CONFIGURATION_INVALID: 'The configured sandbox adapter cannot be composed by this release; there is no fallback to another sandbox.',
 };
-/** The refusal of the composition of a Factory definition: its code, its reason and one error per block of the definition to fix. */
+/** The refusal of the composition of a Factory definition: its code, its reason and one error per block to fix. */
 export type FactoryDefinitionRefusal = {
   status: 'refused';
   code: CompositionRefusal['code'];
