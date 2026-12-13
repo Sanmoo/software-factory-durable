@@ -53,7 +53,7 @@ import {
   spendRefusedAttempt,
 } from './execution.js';
 import { onAdapter, recordedSandbox } from './adapters.js';
-import { applyDurableOnlyWrite, durableOnlyWriteApplies } from './execution-pair.js';
+import { acceptsDurableWrite, applyDurableOnlyWrite } from './execution-pair.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -282,7 +282,7 @@ export async function settleInterruption(
         // Local uncertainty: this Work keeps its Slot and is blocked; independents with proven capacity may proceed.
         addImpediment(work, recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', input.cessation.basis, now));
         if (settlement.releaseReservation) releaseReservation(work, execution, now);
-        if (durableOnlyWriteApplies(execution, { kind: 'recovery-held' })) {
+        if (acceptsDurableWrite(execution, { kind: 'recovery-held' })) {
           applyDurableOnlyWrite(execution, { kind: 'recovery-held' });
           execution.held = {
             code: 'RECOVERY_CESSATION_UNCONFIRMED',

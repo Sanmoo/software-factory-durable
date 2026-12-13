@@ -5,6 +5,7 @@ import {
   durableChangeOf,
   durablePairAccepted,
   durablePairAfter,
+  durablePairOfPhase,
   durableWriteOf,
   durableWriteRequired,
   phaseCode,
@@ -373,4 +374,60 @@ test('a record outside the pair a write of the cessation or of the Recovery acce
   assert.throws(() => durableWriteRequired({ kind: 'recovery-released' }, { state: 'started', phase: 'started' }), unexpected);
   assert.throws(() => durableWriteRequired({ kind: 'recovery-ended' }, { state: 'released', phase: 'booted' }), unexpected);
   assert.throws(() => durableWriteRequired({ kind: 'recovery-stopped' }, { state: 'started', phase: 'started' }), unexpected);
+});
+
+test('the table names the durable pair each phase in memory stands for', () => {
+  assert.deepEqual(
+    phases.map(phase => [phase, durablePairOfPhase(phase)]),
+    [
+      ['prepare', { state: 'reserved', phase: 'reserved' }],
+      ['start', { state: 'reserved', phase: 'prepared' }],
+      ['revalidate', { state: 'reserved', phase: 'booted' }],
+      ['credential', { state: 'reserved', phase: 'booted' }],
+      ['activate', { state: 'reserved', phase: 'activation-requested' }],
+      ['started', { state: 'started', phase: 'started' }],
+      ['review', { state: 'started', phase: 'started' }],
+      ['swap', { state: 'started', phase: 'started' }],
+      ['publish', { state: 'started', phase: 'started' }],
+      ['completed', { state: 'started', phase: 'started' }],
+      ['stop', { state: 'ended', phase: 'completed' }],
+    ],
+  );
+});
+
+test('the grant of the activation is recorded in the pair of the credential phase, which the write leaves as it is', () => {
+  const booted = { state: 'reserved', phase: 'booted' } as const;
+  const change = durableWriteOf({ kind: 'credential-issuance' }, booted);
+  assert.deepEqual(change, { from: booted, to: booted });
+  assert.deepEqual(durablePairAfter(change!, booted), booted);
+  assert.equal(durableWriteOf({ kind: 'credential-issuance' }, { state: 'reserved', phase: 'prepared' }), null, 'no grant before the boot');
+  assert.equal(durableWriteOf({ kind: 'credential-issuance' }, { state: 'started', phase: 'started' }), null, 'no grant of the activation once started');
+});
+
+test('a renewal of the grant is recorded only while the record is the started pair the activity stands for', () => {
+  const started = { state: 'started', phase: 'started' } as const;
+  const change = durableWriteOf({ kind: 'credential-renewal' }, started);
+  assert.deepEqual(change, { from: started, to: started });
+  assert.equal(durableWriteOf({ kind: 'credential-renewal' }, { state: 'reserved', phase: 'activation-requested' }), null);
+  assert.equal(durableWriteOf({ kind: 'credential-renewal' }, { state: 'held', phase: 'started' }), null);
+  assert.equal(durableWriteOf({ kind: 'credential-renewal' }, { state: 'ended', phase: 'completed' }), null);
+});
+
+test('the record of a grant already issued is written from the boot on, in the phase the record carries', () => {
+  const keeps = (pair: {
+    state: 'reserved' | 'started' | 'held' | 'ended' | 'released';
+    phase: 'booted' | 'activation-requested' | 'started' | 'completed' | 'stopped';
+  }) => {
+    const change = durableWriteOf({ kind: 'credential-grant' }, pair);
+    assert.deepEqual(durablePairAfter(change!, pair), pair, `a grant is recorded while the record is ${pair.state}/${pair.phase}`);
+  };
+  keeps({ state: 'reserved', phase: 'booted' });
+  keeps({ state: 'reserved', phase: 'activation-requested' });
+  keeps({ state: 'started', phase: 'started' });
+  keeps({ state: 'held', phase: 'started' });
+  keeps({ state: 'ended', phase: 'completed' });
+  keeps({ state: 'ended', phase: 'stopped' });
+  keeps({ state: 'released', phase: 'booted' });
+  assert.equal(durableWriteOf({ kind: 'credential-grant' }, { state: 'reserved', phase: 'reserved' }), null, 'no grant before the boot');
+  assert.equal(durableWriteOf({ kind: 'credential-grant' }, { state: 'reserved', phase: 'prepared' }), null);
 });

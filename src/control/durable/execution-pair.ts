@@ -76,5 +76,8 @@ export function applyDurableOnlyWrite(execution: ExecutionView, write: DurableOn
   execution.dispatch.phase = to.phase;
 }
 
-/** Whether the record is one the row of `write` accepts, read without writing it: a settlement that row already made leaves the record as it is. */
-export const durableOnlyWriteApplies = (execution: ExecutionView, write: DurableOnlyWrite): boolean => durableWriteOf(write, pairOf(execution)) !== null;
+/**
+ * Whether the record is one the row of `write` accepts, read without writing it: a settlement that row already made leaves the record as it
+ * is, and a write that only guards the phase in which it is valid asks the table for its guard here, without writing a pair.
+ */
+export const acceptsDurableWrite = (execution: ExecutionView, write: DurableWrite): boolean => durableWriteOf(write, pairOf(execution)) !== null;
