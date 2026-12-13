@@ -9,7 +9,7 @@ import type { BootTools } from '../../src/sandbox/boot/tools.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 import { daytonaAccountFake } from './daytona-service-fake.js';
 import { daytonaGuestFake } from './daytona-guest-fake.js';
-import { lizardAccountFake, lizardPlan } from './lizard-service-fake.js';
+import { lizardAccountFake, lizardPlan, settleLizardBuild } from './lizard-service-fake.js';
 import { lizardGuestFake } from './lizard-guest-fake.js';
 import { guestFake, lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource, type FakeGuest } from './lambda-guest-fake.js';
 
@@ -108,17 +108,6 @@ async function daytonaBoot(root: string, records: Awaited<ReturnType<typeof crea
   return { guests, guest: guests.guestOf(sandboxOf.id)!, environment, boot, tools };
 }
 
-/** The build Sandbox's own docker finishes the build it was given, once, leaving what the snapshot's Prepare polls. */
-function lizardBuildFinished(fake: ReturnType<typeof lizardAccountFake>) {
-  const id = fake.account.sandboxes.find(
-    sandbox => sandbox.state === 'running' && fake.fileOf(sandbox.id, '/build/build.sh') !== null && fake.fileOf(sandbox.id, '/build/state') === null,
-  )?.id;
-  if (!id) return;
-  fake.write(id, '/build/image-id', `sha256:${'a'.repeat(64)}\n`);
-  fake.write(id, '/build/log', '#5 [2/3] RUN x\n');
-  fake.write(id, '/build/state', 'rootfs');
-}
-
 /** The same boot under the Lizard adapter, over the in-memory account and the guest reached by the published bridge port. */
 async function lizardBoot(root: string, records: Awaited<ReturnType<typeof createRecords>>, t: TestContext): Promise<Launched> {
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
@@ -130,7 +119,7 @@ async function lizardBoot(root: string, records: Awaited<ReturnType<typeof creat
     now: () => fake.account.clock.now,
     sleep: async (milliseconds: number) => {
       fake.advance(milliseconds / 1000);
-      lizardBuildFinished(fake);
+      settleLizardBuild(fake);
       await new Promise(resolve => setImmediate(resolve));
     },
   };
