@@ -191,25 +191,7 @@ type Transition = {
  *
  * The names that coincide are not the same pair: `activate` in memory reads as `activation-requested` recorded, and `completed` in memory as
  * `started` recorded. A hold and the release before the start change the state and keep the recorded phase.
- *
- * It is data too (`durablePairOfPhase`), for the writers that record other data and only ask which pair a phase in memory stands for.
  */
-const phasePairs: Readonly<Record<ExecutionPhase, DurablePair>> = {
-  prepare: { state: 'reserved', phase: 'reserved' },
-  start: { state: 'reserved', phase: 'prepared' },
-  revalidate: { state: 'reserved', phase: 'booted' },
-  credential: { state: 'reserved', phase: 'booted' },
-  activate: { state: 'reserved', phase: 'activation-requested' },
-  started: { state: 'started', phase: 'started' },
-  review: { state: 'started', phase: 'started' },
-  swap: { state: 'started', phase: 'started' },
-  publish: { state: 'started', phase: 'started' },
-  completed: { state: 'started', phase: 'started' },
-  stop: { state: 'ended', phase: 'completed' },
-};
-
-/** The pair the record holds while the machine in memory is in `phase`. */
-export const durablePairOfPhase = (phase: ExecutionPhase): DurablePair => phasePairs[phase];
 const transitions: readonly Transition[] = [
   {
     name: 'boot',
