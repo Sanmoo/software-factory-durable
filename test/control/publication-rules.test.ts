@@ -1336,7 +1336,10 @@ test('the finding list keeps its item limit and says how many were omitted; with
       divergences: ['fix-not-reviewed', 'authorization-not-correlated'],
     }),
   );
-  assert.ok(publicationPrompt({ ...findingsInput, findings: worst }).includes('Reviewer findings'), 'the longest list still fits the request');
+  assert.ok(
+    publicationPrompt({ ...findingsInput, findings: worst }).includes('Reviewer findings'),
+    'a list at its own limit is listed whole, whatever the length of its texts',
+  );
 });
 
 test('a finding recorded before its details existed is listed with them as unknown', () => {
@@ -1398,7 +1401,10 @@ test('a note is quoted as data, cut at its limit, and the note list keeps its it
     ),
   );
   const worst = Array.from({ length: publicationNoteLimit }, () => note('spec', 'é'.repeat(500)));
-  assert.ok(publicationPrompt({ ...findingsInput, notes: worst }).includes('Reviewer notes'), 'the longest list still fits the request');
+  assert.ok(
+    publicationPrompt({ ...findingsInput, notes: worst }).includes('Reviewer notes'),
+    'a list at its own limit is listed whole, whatever the length of its texts',
+  );
 });
 
 test('the notes of a publication are those of the verification of the Execution whose content it publishes', () => {

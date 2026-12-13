@@ -832,12 +832,6 @@
     },
     {
       "file": "src/control/rules/questions.ts",
-      "function": "recoveryPrompt > build",
-      "complexity": 20,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22. Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
-    },
-    {
-      "file": "src/control/rules/questions.ts",
       "function": "validateQuestionRequest",
       "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 11."
