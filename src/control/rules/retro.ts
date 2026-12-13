@@ -31,6 +31,7 @@ export type RetroWorkFacts = {
   passed: boolean;
   corrections: number;
   losses: number;
+  /** The Executions the Factory started alone after a failure: a Recovery, not every earlier Execution of the Work. */
   recoveries: number;
   questions: number;
   budgetExhausted: boolean;
