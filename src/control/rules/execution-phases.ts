@@ -113,9 +113,9 @@ export type RecordingEvent =
   | { kind: 'session-refused' };
 
 /**
- * The writes of the cessation, the boot reconciliation and the Recovery: the same kind of write, delivered by the code that settles an
- * interrupted Execution instead of by the Execution's own writers. A record outside the pair their row accepts is a broken invariant, not a
- * record another process changed, and is refused rather than answered `stale`.
+ * The writes of the cessation, the boot reconciliation and the Recovery: the same kind of write the table already declares, but one made
+ * against the record being settled, so a record outside the pair its row accepts is a broken invariant rather than a record another process
+ * changed: it is refused with `DURABLE_PAIR_UNEXPECTED`, never answered `stale`.
  */
 export type DurableOnlyWrite =
   /** The release after the cessation of the live Execution: its ended record is stopped, whatever phase it carries. */
