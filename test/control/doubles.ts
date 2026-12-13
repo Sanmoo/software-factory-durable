@@ -40,7 +40,8 @@ import type { PollingClock, SandboxPort } from '../../src/control/types.js';
 import { remainingMs } from '../runner/budget.js';
 import { resolveTicketAccess, unavailableTicketAccess } from '../../src/control/durable/ticket-access.js';
 import { githubTicketAccess } from '../../src/control/durable/ticket-access-github.js';
-import { reviewContextPath, type ChannelReport, type EnvironmentDeclarationRead } from '../../src/contracts/index.js';
+import { explainsRef, reviewContextPath, type ChannelReport, type EnvironmentDeclarationRead, type ExplainedRef } from '../../src/contracts/index.js';
+import { refActivityBound } from '../../src/code-repository/index.js';
 import type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubUsage } from '../../src/contracts/index.js';
 
 /** Ticket 44: the declaration every double repository reports by default (JDK 25 at the base tip 'b'*40). */
@@ -1142,20 +1143,13 @@ function comparisonOf(remote: Remote, from: string | undefined, branch: string |
   };
 }
 
-/** How many changed refs one pass reads the push activity of, as the adapter bounds it. */
-const refActivityBound = 32;
 /**
  * The push activity of each branch changed since `refsSince` (the known branches and the refs Control explains excluded), as the adapter
  * reports it with `refs`: in name order, up to the reading limit of one pass, and saying how far it went when it stopped.
  */
 function changedActivityOf(
   remote: Remote,
-  correlation: {
-    refs?: boolean;
-    refsSince?: Record<string, string>;
-    knownBranches: string[];
-    refsExplained?: { ref: string; tips: readonly (string | null)[] }[];
-  },
+  correlation: { refs?: boolean; refsSince?: Record<string, string>; knownBranches: string[]; refsExplained?: readonly ExplainedRef[] },
 ) {
   if (!correlation.refs || !correlation.refsSince || remote.refsUnknown) return {};
   const since = correlation.refsSince;
@@ -1165,9 +1159,10 @@ function changedActivityOf(
       .map(([name, sha]) => [`refs/heads/${name}`, sha]),
   );
   const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
-  const explained = (ref: string) => (correlation.refsExplained ?? []).some(item => item.ref === ref && item.tips.includes(now[ref] ?? null));
+  const explained = correlation.refsExplained ?? [];
+  const explainedAtTip = (ref: string) => explainsRef(explained, ref, now[ref] ?? null);
   const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])]
-    .filter(ref => ref.startsWith('refs/heads/') && since[ref] !== now[ref] && !known.has(ref) && !explained(ref))
+    .filter(ref => ref.startsWith('refs/heads/') && since[ref] !== now[ref] && !known.has(ref) && !explainedAtTip(ref))
     .sort();
   const read = changed.slice(0, refActivityBound);
   const activity = (ref: string) =>

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AccessDiagnostic, EnvironmentDeclarationRead, GitHubScope } from '../contracts/index.js';
+import { explainsRef, type AccessDiagnostic, type EnvironmentDeclarationRead, type ExplainedRef, type GitHubScope } from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
 import {
   stackOperations,
@@ -82,7 +82,7 @@ export type PublicationCorrelation = {
   /** Refs Control's own records already explain, with the tips that explain each one (`null`: the ref is gone): another Work's own branch at
    * a head recorded for its publication, the trunk at an adopted merge of the Base, the Base's branch that merge deleted. Their activity is
    * never read and never counted, so an explained ref uses up no reading of the pass. */
-  refsExplained?: { ref: string; tips: readonly (string | null)[] }[];
+  refsExplained?: readonly ExplainedRef[];
 };
 /** Review HIGH: push activity of a branch as GitHub reports it (who moved it from which tip to which). */
 export type BranchActivity =
@@ -98,7 +98,7 @@ export type RefsListing = { state: 'complete'; refs: Record<string, string> } | 
  * How many changed refs one pass reads the push activity of, in name order: a bound on the reads a busy repository costs, never a judgement
  * about the refs beyond it (the read that stops says so instead of naming an unread ref as a change nobody explains).
  */
-const refActivityBound = 32;
+export const refActivityBound = 32;
 /** An unavailable query never proves the absence of an associated or own pull request. */
 export type PublicationObservation =
   | {
@@ -355,11 +355,11 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     if (refs?.state !== 'complete' || !since) return {};
     const now = refs.refs;
     const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
-    const explained = correlation.refsExplained ?? [];
     // A ref is explained at the tip this listing shows, as Control's records explain it (an adopted merge, another Work's publication).
-    const alreadyExplained = (ref: string) => explained.some(item => item.ref === ref && item.tips.includes(now[ref] ?? null));
+    const explained: readonly ExplainedRef[] = correlation.refsExplained ?? [];
+    const explainedAtTip = (ref: string) => explainsRef(explained, ref, now[ref] ?? null);
     const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])]
-      .filter(ref => since[ref] !== now[ref] && !known.has(ref) && !alreadyExplained(ref))
+      .filter(ref => since[ref] !== now[ref] && !known.has(ref) && !explainedAtTip(ref))
       .sort();
     const read = changed.slice(0, refActivityBound);
     const activity: Record<string, BranchActivity> = {};
