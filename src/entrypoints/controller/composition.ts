@@ -461,8 +461,12 @@ export type FactoryDefinitionRefusal = {
   roles: (Role | 'triager')[];
   /** Why the composition refuses, in the Operator's terms. */
   reason: string;
-  /** One error per block to fix, each with the code of the refusal and the dotted path of the block. */
-  errors: { code: CompositionRefusal['code']; path: string; message: string }[];
+  /**
+   * One error per block to fix, each with the code of the refusal and the dotted path of the block; the block names its file when it belongs
+   * to another one than the definition (the installation's Sandbox adapters live in `config.yaml`), and the reading of a definition stamps
+   * its own file on the others.
+   */
+  errors: { code: CompositionRefusal['code']; path: string; file?: string; message: string }[];
 };
 /** Everything Control uses that the Factory definition decides: its Execution ports, its Triage ports where Triage is on, and its access. */
 export type ComposedFactoryDefinition = {
@@ -472,7 +476,7 @@ export type ComposedFactoryDefinition = {
   triage?: TriagePorts;
   access: AccessDependencies;
 };
-/** What the composition reads of a validated Factory definition: everything Control uses of it, and nothing of the installation's own. */
+/** What the composition reads of a validated Factory definition: the definition's blocks, over the installation's configuration they run on. */
 export type FactoryDefinitionCompositionEffective = Parameters<typeof composeProductionExecution>[0]['effective'] &
   Omit<Parameters<typeof composeProductionTriage>[0]['effective'], 'triage'> &
   Omit<Parameters<typeof composeProductionAccess>[0]['effective'], 'triage'>;
@@ -495,16 +499,16 @@ const adaptersUnder = ({ lambda, daytona, lizard }: FactoryDefinitionComposition
   ...(daytona ? { daytona } : {}),
   ...(lizard ? { lizard } : {}),
 });
-/** The refusal of the composition, with one error per block of the definition to fix. */
+/** The refusal of the composition, with one error per block to fix: a role's model in the definition, or the adapters of `config.yaml`. */
 function refuseComposition(refusal: CompositionRefusal): FactoryDefinitionRefusal {
   const reason = compositionRefusalReason[refusal.code];
-  const blocks = refusal.roles.length ? refusal.roles.map(role => `models.${role}`) : ['sandboxes'];
+  const blocks = refusal.roles.length ? refusal.roles.map(role => ({ path: `models.${role}` })) : [{ path: 'sandboxes', file: 'config.yaml' }];
   return {
     status: 'refused',
     code: refusal.code,
     roles: refusal.roles,
     reason,
-    errors: blocks.map(path => ({ code: refusal.code, path, message: reason })),
+    errors: blocks.map(block => ({ code: refusal.code, ...block, message: reason })),
   };
 }
 
@@ -742,10 +746,11 @@ export async function composeProductionExecution(input: ProductionInput): Promis
 }
 
 /**
- * The composition of everything the Factory definition decides (models, repositories and Ticket sources, MCP registrations and the
- * Triager), from a definition this Release validated: what Control uses of it, or the refusal that makes the definition invalid — the same
- * refusal the start and the `status` report. Nothing else composes what depends on the definition. The installation's own configuration
- * (its Sandbox adapters, its polling and its retention) is composed beside it, never here.
+ * The composition of everything the Factory definition decides (the profile of each role, the repositories and Ticket sources, the MCP
+ * registrations and the Triager), from a definition this Release validated: what Control uses of it, or the refusal that makes the
+ * definition invalid — the same refusal the start and the `status` report. It reads the installation's configuration (its Sandbox adapters,
+ * the retention of its details) as the frame the definition's blocks come over, and composes a Sandbox port for each adapter it lists; the
+ * host's own runtime inventory is observed together with the start, never here.
  */
 export async function composeFactoryDefinition(
   input: FactoryDefinitionCompositionInput,
