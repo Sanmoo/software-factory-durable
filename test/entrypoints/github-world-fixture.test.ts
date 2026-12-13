@@ -79,3 +79,22 @@ test('a request reads its input from stdin and answers with the status and the e
     ],
   );
 });
+
+test(
+  'the stacks listing pages like GitHub: past its page size it answers a Link with the next and last pages, by repository id',
+  { timeout: remainingMs() },
+  async t => {
+    const stacks = [1, 2].map(number => ({ id: 100 + number, number, open: true, base: { ref: 'main' }, pull_requests: [] }));
+    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': stacks } });
+    const listed = await gh(world.executable, 'GET', '/repos/acme/project/stacks?per_page=1');
+    assert.equal(listed.code, 0, listed.stdout);
+    assert.match(
+      listed.stdout,
+      /^link: <https:\/\/api\.github\.com\/repositories\/3\/stacks\?per_page=1&page=2>; rel="next", <https:\/\/api\.github\.com\/repositories\/3\/stacks\?per_page=1&page=2>; rel="last"\r$/m,
+    );
+    assert.deepEqual(
+      payload(listed.stdout).map(stack => stack.number),
+      [1],
+    );
+  },
+);
