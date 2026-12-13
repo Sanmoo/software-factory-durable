@@ -200,23 +200,12 @@ async function retiredActivity(root: string, configured: readonly string[]) {
   return undefined;
 }
 
-/** What stands under each adapter's inventory: its account or organization and its clock (the production ones when absent). */
-const inventoryServices = (input: Parameters<typeof composeRuntimeInventory>[0]) => ({
-  ...lambdaInventory(input.lambda),
-  ...daytonaInventory(input.daytona),
-  ...lizardInventory(input.lizard),
-});
-const lambdaInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['lambda']) => ({
-  ...(under?.service ? { lambdaService: under.service } : {}),
-  ...(under?.clock ? { lambdaBootClock: under.clock } : {}),
-});
-const daytonaInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['daytona']) => ({
-  ...(under?.service ? { daytonaService: under.service } : {}),
-  ...(under?.clock ? { daytonaBootClock: under.clock } : {}),
-});
-const lizardInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['lizard']) => ({
-  ...(under?.service ? { lizardService: under.service } : {}),
-  ...(under?.clock ? { lizardBootClock: under.clock } : {}),
+/** What stands under each adapter's inventory, under the prefix the Sandbox takes (`lambdaService`, `lizardBootClock`): one table names the
+ * options, so a field added to `AdapterUnder` reaches the inventory without a second map. */
+const inventoryServices = ({ lambda, daytona, lizard }: Parameters<typeof composeRuntimeInventory>[0]) => ({
+  ...adapterOptions('lambda', lambda ?? {}),
+  ...adapterOptions('daytona', daytona ?? {}),
+  ...adapterOptions('lizard', lizard ?? {}),
 });
 
 /**
