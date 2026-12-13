@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { builderNoteMaxChars } from '../../src/contracts/index.js';
 import type { TicketRef } from '../../src/issue-tracker/index.js';
 import { initialize } from '../../src/control/durable/admission.js';
 import { createConversation, type ConversationAdapter, type ConversationComment } from '../../src/control/durable/conversation.js';
@@ -238,4 +239,46 @@ test('Jira: the factory recognises its copy by its account, the reserved header 
   doubles.write(pag.issueId, text, { restricted: true });
   const read = await adapter.read(refOf(pag), comment);
   assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true, false], 'a restricted copy is not exact');
+});
+
+/** The identity a Nota do Builder carries when it reaches an adapter: its Note id and the publication effect the Control persisted. */
+const noteIdentity = { id: '7a1d3c2e-0000-4000-8000-000000000051', effectId: '7a1d3c2e-0000-4000-8000-000000000052' };
+
+test('Jira: the Nota do Builder goes under its reserved header, one plain paragraph per line, with the text as the Builder wrote it', async () => {
+  const pag = card('81017', 'PAG-42');
+  const doubles = jiraDoubles({ cards: [pag] });
+  const adapter = jiraConversation(doubles.tracker);
+  const text = '**Causa:** o `cache` não era invalidado na escrita.\n\n- Medição antes: 1,2 s.';
+  const comment = { kind: 'note' as const, ...noteIdentity, body: adapter.noteBody({ workId: 'work', executionId: 'execution', text, ref: 'N-3' }), ref: 'N-3' };
+  assert.deepEqual(await adapter.send(refOf(pag), comment), { kind: 'accepted' });
+  const [posted, ...more] = doubles.comments[pag.issueId]!;
+  assert.deepEqual(more, []);
+  assert.equal(
+    posted!.text,
+    `[Software Factory · Nota do Builder N-3]\n${text}`,
+    'the reserved header of the other factory comments, then the note: plain paragraphs, nothing of it turned into Jira markup',
+  );
+  const read = await adapter.read(refOf(pag), comment);
+  assert.deepEqual(read.kind === 'complete' && read.copies.map(copy => copy.exact), [true], 'the note the factory posted is its own copy');
+});
+
+test('Jira: the largest note the Builder may record fits the comment the adapter respects and is posted whole', async () => {
+  const pag = card('81017', 'PAG-42');
+  const doubles = jiraDoubles({ cards: [pag] });
+  const adapter = jiraConversation(doubles.tracker);
+  // One paragraph per line, as the Builder writes them, up to the characters the tool accepts: the whole note has to fit.
+  const text = Array.from({ length: 1000 }, (_, n) => `Medição ${String(n).padStart(4, '0')}`).join('\n').slice(0, builderNoteMaxChars);
+  assert.equal(text.length, builderNoteMaxChars);
+  const comment = { kind: 'note' as const, ...noteIdentity, body: adapter.noteBody({ workId: 'work', executionId: 'execution', text, ref: 'N-4' }), ref: 'N-4' };
+  const { commentLimit, commentMaxLines } = adapter;
+  assert.equal(comment.body.length <= commentLimit, true, `the note of ${comment.body.length} characters fits the comment of ${commentLimit}`);
+  assert.equal(comment.body.split('\n').length <= commentMaxLines!, true, 'one block per line fits the blocks the adapter reads back');
+  assert.deepEqual(await adapter.send(refOf(pag), comment), { kind: 'accepted' });
+  assert.equal(doubles.comments[pag.issueId]![0]!.text, `[Software Factory · Nota do Builder N-4]\n${text}`, 'the Card holds the whole note');
+  const read = await adapter.read(refOf(pag), comment);
+  assert.deepEqual(
+    read.kind === 'complete' && read.copies.map(copy => copy.exact),
+    [true],
+    'the note is read back whole, so the factory never posts it a second time',
+  );
 });

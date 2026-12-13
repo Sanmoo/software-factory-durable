@@ -995,6 +995,11 @@ Then('o Ticket continua com uma Nota do Builder {string}', async function (this:
   const found = (await builderNotesOnTicket(this)).filter(comment => terms['Nota do Builder'](comment, text));
   assert.equal(found.length, 1, `o Ticket não continua com a Nota do Builder "${text}"`);
 });
+Then('o card continua com uma Nota do Builder {string}', async function (this: FactoryWorld, text: string) {
+  await this.fullCycle();
+  const found = (await builderNotesOnTicket(this)).filter(comment => terms['Nota do Builder no card'](comment, text));
+  assert.equal(found.length, 1, `o card não continua com a Nota do Builder "${text}"`);
+});
 Then('o Ticket continua sem Nota do Builder', async function (this: FactoryWorld) {
   await this.fullCycle();
   assert.deepEqual(await builderNotesOnTicket(this), [], 'o Ticket recebeu uma Nota do Builder');

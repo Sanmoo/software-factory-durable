@@ -54,6 +54,8 @@ Funcionalidade: Notas do Builder no Ticket
     E o Builder publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho como Pronto para revisão humana
     E o card recebe um comentário com a Nota do Builder "Causa: o cache não era invalidado na escrita."
+    Quando o operador reinicia a fábrica
+    Então o card continua com uma Nota do Builder "Causa: o cache não era invalidado na escrita."
 
   Cenário: Um Trabalho cancelado não publica a nota, nem depois de o GitHub voltar a aceitar os comentários
     Dado um Ticket no GitHub
