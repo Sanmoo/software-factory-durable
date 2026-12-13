@@ -196,7 +196,7 @@ export function createDispatcher(deps: {
         if (await superviseStack(listed, listing)) reads++;
         if (await discoverOne(listed, listing)) reads++;
       } catch (error) {
-        observe(listed.work_id, 'publication-reconcile-failed', [codeOf(error, 'PUBLICATION_RECONCILE_FAILED')]);
+        observe(listed.work_id, 'publication-discovery-failed', [codeOf(error, 'PUBLICATION_DISCOVERY_FAILED')]);
       }
     }
   }
