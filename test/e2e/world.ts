@@ -612,8 +612,9 @@ export class FactoryWorld {
   }
 
   /**
-   * The Builder's Sandbox dies (of the Ticket `name`'s Work; without a name, the scenario's only Work): its MicroVM ends in the AWS account,
-   * or its Sandbox is deleted from the Daytona organization, and the factory learns it by its usual observation. The id of the Execution it ran.
+   * The Builder's Sandbox dies (of the Ticket `name`'s Work; without a name, the scenario's only Work), each adapter in its own way: the
+   * MicroVM ends in the AWS account, the Daytona Sandbox is deleted from the organization, and the Lizard Sandbox disappears as it does at
+   * its deadline. The factory learns it by its usual observation. The id of the Execution it ran.
    */
   async sandboxDies(name?: string): Promise<string> {
     const started = await this.factory();
@@ -642,7 +643,7 @@ export class FactoryWorld {
     return execution.executionId;
   }
 
-  /** The branch the checkout of the live Sandbox of the Execution's boot holds: its Daytona Sandbox, or the live MicroVM (null: none). */
+  /** The branch the checkout of the live Sandbox of the Execution's boot holds, in the account of the adapter it names (null: none). */
   async checkoutBranch(execution: { adapter?: string | undefined; dispatch: { boot: string | null } }): Promise<string | null> {
     const started = await this.factory();
     const machine =
