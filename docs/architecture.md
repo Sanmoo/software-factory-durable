@@ -39,8 +39,9 @@ flowchart LR
   de curta duração, escopado ao repositório.
 - **Provedor de Sandbox**: onde as ferramentas dos agentes rodam. Uma Installation combina adapters, cada um com os seus Slots
   ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)): `lambda` ([guia](lambda-installation.md)) e `daytona`
-  ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md), [guia](daytona-installation.md)). O `lizard` já se declara em
-  `sandboxes` e o `doctor` o diagnostica, mas ainda não roda Works: o controlador recusa a partida enquanto ele estiver listado.
+  ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md), [guia](daytona-installation.md)) e `lizard`
+  ([ADR 0025](adr/0025-lizard-adapter-rootfs-in-snapshot-and-boot-in-chroot.md)), que declara o seu perfil em `sandboxes`, roda os
+  Trabalhos como os outros adapters e é diagnosticado pelo `doctor`.
 
 É uma instalação de um operador, na própria conta e no próprio host. Não é um SaaS nem uma promessa de conter código
 deliberadamente hostil.
@@ -123,19 +124,19 @@ flowchart TB
 Todo módulo pode importar `contracts`, e quase todos `records`; essas setas foram omitidas. "tipos" marca arestas só por
 `import type`: a implementação chega pela composição em `entrypoints`.
 
-| Módulo | Responsabilidade |
-| --- | --- |
-| `control` | Ciclo de vida do Trabalho. `rules/` são regras puras, sem I/O nem relógio; `durable/` guarda o estado em SQLite via Pi Durable. Fala com os colaboradores só por tipos: as implementações chegam pela composição. |
-| `workers` | Sessões de agente (Builder, Revisores, Triager) no Pi ou no Claude Code; ferramentas, handoff, filtro de segredos e política de push. |
-| `sandbox` | Adapters `lambda`, `daytona` e `lizard`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação. |
-| `issue-tracker` | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações. |
-| `code-repository` | Fatos de branches, PRs, checks, pilhas (stacked PRs) e entrega no GitHub. |
-| `protocol` | Envelopes versionados dos canais locais (CLI ↔ Controlador, Controlador ↔ workers). |
-| `records` | Registros e evidências em disco, com redação de segredos; contexto, não um segundo banco de controle. |
-| `dashboard` | Painel web. |
-| `contracts` | Base neutra: identidades e tipos compartilhados, sem dependências. |
-| `platform/github`, `platform/host` | Zonas técnicas privadas: cliente do GitHub App; bootstrap de worker e IPC de segredos no host. |
-| `entrypoints` | Composição de produção, comandos `factory`, `setup`/`doctor` e build da Release. |
+| Módulo                             | Responsabilidade                                                                                                                                                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `control`                          | Ciclo de vida do Trabalho. `rules/` são regras puras, sem I/O nem relógio; `durable/` guarda o estado em SQLite via Pi Durable. Fala com os colaboradores só por tipos: as implementações chegam pela composição. |
+| `workers`                          | Sessões de agente (Builder, Revisores, Triager) no Pi ou no Claude Code; ferramentas, handoff, filtro de segredos e política de push.                                                                             |
+| `sandbox`                          | Adapters `lambda`, `daytona` e `lizard`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação.                                                                                   |
+| `issue-tracker`                    | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações.                                                                                                  |
+| `code-repository`                  | Fatos de branches, PRs, checks, pilhas (stacked PRs) e entrega no GitHub.                                                                                                                                         |
+| `protocol`                         | Envelopes versionados dos canais locais (CLI ↔ Controlador, Controlador ↔ workers).                                                                                                                               |
+| `records`                          | Registros e evidências em disco, com redação de segredos; contexto, não um segundo banco de controle.                                                                                                             |
+| `dashboard`                        | Painel web.                                                                                                                                                                                                       |
+| `contracts`                        | Base neutra: identidades e tipos compartilhados, sem dependências.                                                                                                                                                |
+| `platform/github`, `platform/host` | Zonas técnicas privadas: cliente do GitHub App; bootstrap de worker e IPC de segredos no host.                                                                                                                    |
+| `entrypoints`                      | Composição de produção, comandos `factory`, `setup`/`doctor` e build da Release.                                                                                                                                  |
 
 Cada SDK de terceiro tem um único dono: SQLite e Pi Durable em `control/durable`; Pi, MCP e Claude Agent SDK em `workers`;
 Octokit nas zonas do GitHub; SDK do Daytona em `sandbox/daytona`; SDK da Lizard em `sandbox/lizard`.
@@ -188,11 +189,11 @@ se o repositório ligar a opção ([ADR 0009](adr/0009-stacked-prs-use-the-githu
 
 Três registros guardam coisas diferentes, e nenhum substitui os outros:
 
-| Registro | Guarda | Exemplo |
-| --- | --- | --- |
-| **SQLite** (Pi Durable), no host | Decisões e esperas do Controlador | "estamos esperando a resposta da Pergunta Q-17" |
-| **Sessão do agente**, no host | Contexto para interpretar a resposta | a conversa do Builder até a Pergunta |
-| **Branch remota** no GitHub | O trabalho em andamento | o teste que o Builder escreveu |
+| Registro                         | Guarda                               | Exemplo                                         |
+| -------------------------------- | ------------------------------------ | ----------------------------------------------- |
+| **SQLite** (Pi Durable), no host | Decisões e esperas do Controlador    | "estamos esperando a resposta da Pergunta Q-17" |
+| **Sessão do agente**, no host    | Contexto para interpretar a resposta | a conversa do Builder até a Pergunta            |
+| **Branch remota** no GitHub      | O trabalho em andamento              | o teste que o Builder escreveu                  |
 
 A branch é a fonte da verdade do código: o disco de um Sandbox é cache, nunca o trabalho
 ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)). Daí as regras de falha:
@@ -210,25 +211,25 @@ A branch é a fonte da verdade do código: o disco de um Sandbox é cache, nunca
 
 ## 7. Pontos de extensão
 
-| Eixo | Hoje | Onde entra um novo |
-| --- | --- | --- |
+| Eixo            | Hoje                          | Onde entra um novo                                                                           |
+| --------------- | ----------------------------- | -------------------------------------------------------------------------------------------- |
 | Sandbox adapter | `lambda`, `daytona`, `lizard` | `src/sandbox/<adapter>/`, uma entrada em `sandboxes` na configuração com o seu `concurrency` |
-| Harness | Pi, Claude Code | ramo em `src/workers`, escolhido pelo campo `harness` do perfil de modelo de cada papel |
-| Issue tracker | GitHub Issues, Jira | `src/issue-tracker`, uma Ticket source na configuração ([guia Jira](jira-installation.md)) |
+| Harness         | Pi, Claude Code               | ramo em `src/workers`, escolhido pelo campo `harness` do perfil de modelo de cada papel      |
+| Issue tracker   | GitHub Issues, Jira           | `src/issue-tracker`, uma Ticket source na configuração ([guia Jira](jira-installation.md))   |
 
 Criar um módulo novo ou uma aresta nova entre módulos é uma decisão de arquitetura e pede um ADR
 ([Guide](guides/architecture.md#julgamento)).
 
 ## 8. Decisões registradas
 
-| Tema | ADRs |
-| --- | --- |
-| Engenharia e integração | [0001](adr/0001-local-supervisor-is-the-change-mode-ci.md), [0002](adr/0002-qualified-engineering-harness-terms.md), [0003](adr/0003-integration-by-pull-request.md), [0006](adr/0006-e2e-tests-local-with-third-party-doubles.md), [0012](adr/0012-validation-by-change-in-180-s-and-release-family-only-integral.md), [0013](adr/0013-composition-tests-selected-by-the-root.md) |
-| Release e instalação | [0005](adr/0005-skill-packs-built-from-git.md), [0014](adr/0014-factory-does-not-check-installed-release-content.md), [0015](adr/0015-release-runs-on-the-host-node.md), [0024](adr/0024-the-alert-runs-outside-the-release-node-range.md) |
-| Sandbox e ambiente | [0011](adr/0011-installation-combines-sandbox-adapters.md), [0015](adr/0015-repository-environment-is-a-free-dockerfile-verified-by-contract.md), [0017](adr/0017-environment-declaration-follows-the-base-of-each-execution.md), [0017](adr/0017-gondolin-removed-lambda-only-adapter.md), [0019](adr/0019-daytona-adapter-ssh-over-preview-url.md) |
-| Harness | [0008](adr/0008-claude-code-harness-loop-on-host-tools-by-mcp.md), [0017](adr/0017-pi-runs-as-published-without-sdk-patches.md) |
-| Ciclo do Trabalho | [0007](adr/0007-developer-unblocks-works-through-the-tracker.md), [0009](adr/0009-stacked-prs-use-the-github-native-stack.md), [0010](adr/0010-stacked-works-linearize-into-one-stack.md), [0011](adr/0011-dependency-satisfied-when-done.md), [0016](adr/0016-recovery-resumes-the-preserved-session.md), [0018](adr/0018-human-changes-incorporated-without-question.md), [0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md), [0021](adr/0021-trunk-only-conflict-of-stacked-work-waits-for-base-merge.md), [0026](adr/0026-the-factory-trusts-the-declared-gates.md) |
-| Painel | [0004](adr/0004-dashboard-server-rendered-without-javascript.md) |
+| Tema                    | ADRs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engenharia e integração | [0001](adr/0001-local-supervisor-is-the-change-mode-ci.md), [0002](adr/0002-qualified-engineering-harness-terms.md), [0003](adr/0003-integration-by-pull-request.md), [0006](adr/0006-e2e-tests-local-with-third-party-doubles.md), [0012](adr/0012-validation-by-change-in-180-s-and-release-family-only-integral.md), [0013](adr/0013-composition-tests-selected-by-the-root.md)                                                                                                                                                                                                                         |
+| Release e instalação    | [0005](adr/0005-skill-packs-built-from-git.md), [0014](adr/0014-factory-does-not-check-installed-release-content.md), [0015](adr/0015-release-runs-on-the-host-node.md), [0024](adr/0024-the-alert-runs-outside-the-release-node-range.md)                                                                                                                                                                                                                                                                                                                                                                 |
+| Sandbox e ambiente      | [0011](adr/0011-installation-combines-sandbox-adapters.md), [0015](adr/0015-repository-environment-is-a-free-dockerfile-verified-by-contract.md), [0017](adr/0017-environment-declaration-follows-the-base-of-each-execution.md), [0017](adr/0017-gondolin-removed-lambda-only-adapter.md), [0019](adr/0019-daytona-adapter-ssh-over-preview-url.md)                                                                                                                                                                                                                                                       |
+| Harness                 | [0008](adr/0008-claude-code-harness-loop-on-host-tools-by-mcp.md), [0017](adr/0017-pi-runs-as-published-without-sdk-patches.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Ciclo do Trabalho       | [0007](adr/0007-developer-unblocks-works-through-the-tracker.md), [0009](adr/0009-stacked-prs-use-the-github-native-stack.md), [0010](adr/0010-stacked-works-linearize-into-one-stack.md), [0011](adr/0011-dependency-satisfied-when-done.md), [0016](adr/0016-recovery-resumes-the-preserved-session.md), [0018](adr/0018-human-changes-incorporated-without-question.md), [0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md), [0021](adr/0021-trunk-only-conflict-of-stacked-work-waits-for-base-merge.md), [0026](adr/0026-the-factory-trusts-the-declared-gates.md) |
+| Painel                  | [0004](adr/0004-dashboard-server-rendered-without-javascript.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## 9. Estado e evidência
 
