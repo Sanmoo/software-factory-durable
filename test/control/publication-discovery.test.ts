@@ -165,6 +165,63 @@ async function scenario(
   return { session, work_id, branch, executionId, work, listing, discover, remote: options.remote };
 }
 
+test("the refs Control's own records explain cost no reading of the changed refs, and a pass that stops before reading them all never names an unread ref", async t => {
+  const zero = '0'.repeat(40);
+  const tip = (n: number) => n.toString(16).padStart(40, '0');
+  const person = { login: 'operator-one', id: 5 };
+  const push = (before: string, after: string) => ({ before, after, type: 'push', actor: person, at: 'x' });
+  const people = Array.from({ length: 31 }, (_, index) => `people-${String(index + 1).padStart(2, '0')}`);
+  // Another Work of this installation published its own branch and pushed it at a head Control recorded for it.
+  const otherHead = 'e'.repeat(40);
+  const otherWork = {
+    work_id: 'f0000000-0000-4000-8000-000000000001',
+    result: null,
+    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    ticket: ticket(1),
+    publication: {
+      state: 'published',
+      branch: 'factory/1-other',
+      attempts: [{ executionId: 'p-other', head: otherHead, at: 'x', expectedRemote: { state: 'absent' } }],
+      linkedHeads: [],
+    },
+  } as unknown as WorkRecord;
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await scenario(t, { remote, publication: { refsBefore: { 'refs/heads/main': 'b'.repeat(40) } } });
+  // Thirty-three refs differ from the request's snapshot: the trunk a person merged, thirty-one branches a person created, and that Work's
+  // own branch, which only Control's records explain.
+  remote.refs = {
+    [h.branch]: head,
+    main: 'c'.repeat(40),
+    'factory/1-other': otherHead,
+    ...Object.fromEntries(people.map((name, index) => [name, tip(index + 1)])),
+  };
+  remote.activity = {
+    main: [push('b'.repeat(40), 'c'.repeat(40))],
+    'factory/1-other': [push(zero, otherHead)],
+    ...Object.fromEntries(people.map((name, index) => [name, [push(zero, tip(index + 1))]])),
+  };
+
+  // Nothing explains that Work's branch here: the set is thirty-three refs, the pass reads its limit of thirty-two and says it stopped.
+  const alone = await h.discover({ attempted: true });
+  assert.deepEqual([alone.decision.outcome, alone.decision.reasons], ['blocked', ['REF_ACTIVITY_INCOMPLETE:32/33']]);
+  const blocked = (await h.work()).publication!;
+  assert.deepEqual([blocked.state, blocked.reasons], ['blocked', ['REF_ACTIVITY_INCOMPLETE:32/33']]);
+  assert.match(String(blocked.nextStep), /The reading limit of one pass was reached \(32\/33 changed refs whose push activity was read\)/);
+  assert.deepEqual(
+    (await h.work()).impediments.map(item => item.code),
+    ['PUBLICATION_BLOCKED'],
+    'a reading cut short is no effect of the guest out of scope',
+  );
+
+  // The same window with that Work in the listing: thirty-two refs left, every one read, every one a person's push, so none of them blocks.
+  const explained = await h.discover({ attempted: true, listing: [...(await h.listing()), otherWork] });
+  assert.deepEqual(
+    explained.decision.reasons.filter(reason => /^(REF_ACTIVITY_INCOMPLETE|UNEXPECTED_REF_CHANGE)/.test(reason)),
+    [],
+    'the explained ref used up no reading of the pass, so every changed ref was read and explained',
+  );
+});
+
 test('the discovery finds a GitHub Work own pull request by its issue number', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await scenario(t, { remote });

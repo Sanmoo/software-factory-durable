@@ -75,9 +75,14 @@ export type PublicationCorrelation = {
   preserve?: string[];
   /** Also list the push activity of the FIRST known branch, alone: none of the comparisons `preserve` makes. */
   activity?: boolean;
-  /** With `refs`: also list the push activity of each ref whose tip differs from this snapshot, other than the known branches (bounded:
-   * 16 refs, in name order; a ref beyond the bound is absent). Who moved a ref is a fact; Control decides. */
+  /** With `refs`: also list the push activity of each ref whose tip differs from this snapshot, other than the known branches and the refs
+   * Control explains (`refsExplained`), in name order and up to {@link refActivityBound} refs per pass; the refs beyond that limit are not
+   * read, and `refActivityIncomplete` says how far the read went. Who moved a ref is a fact; Control decides. */
   refsSince?: Record<string, string>;
+  /** Refs Control's own records already explain, with the tips that explain each one (`null`: the ref is gone): another Work's own branch at
+   * a head recorded for its publication, the trunk at an adopted merge of the Base, the Base's branch that merge deleted. Their activity is
+   * never read and never counted, so an explained ref uses up no reading of the pass. */
+  refsExplained?: { ref: string; tips: (string | null)[] }[];
 };
 /** Review HIGH: push activity of a branch as GitHub reports it (who moved it from which tip to which). */
 export type BranchActivity =
@@ -89,6 +94,11 @@ export type BranchActivity =
   | { state: 'unknown'; code: string };
 /** Repository-wide branch/tag tips (`refs/heads/x`, `refs/tags/y`) from complete listings; a failed or capped read is unknown. */
 export type RefsListing = { state: 'complete'; refs: Record<string, string> } | { state: 'unknown'; code: string };
+/**
+ * How many changed refs one pass reads the push activity of, in name order: a bound on the reads a busy repository costs, never a judgement
+ * about the refs beyond it (the read that stops says so instead of naming an unread ref as a change nobody explains).
+ */
+const refActivityBound = 32;
 /** An unavailable query never proves the absence of an associated or own pull request. */
 export type PublicationObservation =
   | {
@@ -110,6 +120,9 @@ export type PublicationObservation =
       activity?: BranchActivity;
       ancestry?: Record<string, BranchComparison>;
       refActivity?: Record<string, BranchActivity>;
+      /** The refs changed since the snapshot that this pass read NO activity of, because it reached {@link refActivityBound}: how many it
+       * read of how many it had to read. Absent when every changed ref was read. */
+      refActivityIncomplete?: { read: number; total: number };
     }
   | {
       kind: 'unavailable';
@@ -328,21 +341,30 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
       })),
     };
   }
-  /** The push activity of each ref changed since `correlation.refsSince`, other than the known branches (bounded: 16 refs); nothing
-   * without a snapshot or a complete listing. */
+  /**
+   * The push activity of each ref changed since `correlation.refsSince`, other than the known branches and the refs Control explains, in name
+   * order and up to {@link refActivityBound} refs; nothing without a snapshot or a complete listing. Past that limit the read stops and says
+   * how far it went, so a ref it never reached is never read as a change nobody explains.
+   */
   async function changedActivity(
     repo: GitHubScope,
     correlation: PublicationCorrelation,
     refs: RefsListing | undefined,
-  ): Promise<{ refActivity?: Record<string, BranchActivity> }> {
+  ): Promise<{ refActivity?: Record<string, BranchActivity>; refActivityIncomplete?: { read: number; total: number } }> {
     const since = correlation.refsSince;
     if (refs?.state !== 'complete' || !since) return {};
     const now = refs.refs;
     const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
-    const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])].filter(ref => since[ref] !== now[ref] && !known.has(ref)).sort();
+    const explained = correlation.refsExplained ?? [];
+    // A ref is explained at the tip this listing shows, as Control's records explain it (an adopted merge, another Work's publication).
+    const alreadyExplained = (ref: string) => explained.some(item => item.ref === ref && item.tips.includes(now[ref] ?? null));
+    const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])]
+      .filter(ref => since[ref] !== now[ref] && !known.has(ref) && !alreadyExplained(ref))
+      .sort();
+    const read = changed.slice(0, refActivityBound);
     const activity: Record<string, BranchActivity> = {};
-    for (const ref of changed.slice(0, 16)) activity[ref] = await activityOf(repo, ref);
-    return { refActivity: activity };
+    for (const ref of read) activity[ref] = await activityOf(repo, ref);
+    return { refActivity: activity, ...(read.length < changed.length ? { refActivityIncomplete: { read: read.length, total: changed.length } } : {}) };
   }
   /** Remote tip of one own branch: a complete matching-refs listing filtered to the exact ref (absence only from a complete listing). */
   async function branchRef(repo: GitHubScope, branch: string, repositoryId: number): Promise<BranchRef> {

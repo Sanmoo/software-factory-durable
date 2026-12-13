@@ -31,6 +31,7 @@ import {
   publicationStep,
   publishableContent,
   liveBasisRecoverable,
+  refActivityIncompletePrefix,
   correctableOnGitHub,
   reevaluableReasons,
   unfetchableCommits,
@@ -154,6 +155,14 @@ function blockHistory(work: WorkRecord, reevaluated: boolean, reasons: readonly 
   if (!reevaluated) history(work, 'publication-blocked', executionId, reasons.join(','));
   for (const commit of unfetchableCommits(reasons)) history(work, 'human-commit-unfetchable', executionId, commit);
 }
+/** What a block by a pass that reached its reading limit says: how far the pass read, and that no unread ref is named as a change. */
+const readingLimitStep = (reasons: readonly string[]) => {
+  const shortfalls = reasons.filter(reason => reason.startsWith(refActivityIncompletePrefix)).map(reason => reason.slice(refActivityIncompletePrefix.length));
+  return shortfalls.length
+    ? ` The reading limit of one pass was reached (${shortfalls.join(', ')} changed refs whose push activity was read): the refs beyond it are ` +
+        'named by no unexpected change, since nothing was read of them.'
+    : '';
+};
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
 function blockedNextStep(reasons: readonly string[], work: { workId: string; marker: string }) {
   const unfetchable = unfetchableCommits(reasons);
@@ -167,6 +176,7 @@ function blockedNextStep(reasons: readonly string[], work: { workId: string; mar
     (reevaluableReasons(reasons)
       ? ': the developer corrects it on GitHub.'
       : '. Operator must inspect the branch and pull requests on GitHub and decide explicitly.') +
+    readingLimitStep(reasons) +
     reevaluationGuidance(reasons, work)
   );
 }

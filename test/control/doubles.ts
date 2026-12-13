@@ -1145,8 +1145,16 @@ function comparisonOf(remote: Remote, from: string | undefined, branch: string |
   };
 }
 
-/** The push activity of each branch changed since `refsSince` (the known branches excluded), as the adapter reports it with `refs`. */
-function changedActivityOf(remote: Remote, correlation: { refs?: boolean; refsSince?: Record<string, string>; knownBranches: string[] }) {
+/** How many changed refs one pass reads the push activity of, as the adapter bounds it. */
+const refActivityBound = 32;
+/**
+ * The push activity of each branch changed since `refsSince` (the known branches and the refs Control explains excluded), as the adapter
+ * reports it with `refs`: in name order, up to the reading limit of one pass, and saying how far it went when it stopped.
+ */
+function changedActivityOf(
+  remote: Remote,
+  correlation: { refs?: boolean; refsSince?: Record<string, string>; knownBranches: string[]; refsExplained?: { ref: string; tips: (string | null)[] }[] },
+) {
   if (!correlation.refs || !correlation.refsSince || remote.refsUnknown) return {};
   const since = correlation.refsSince;
   const now: Record<string, string> = Object.fromEntries(
@@ -1155,14 +1163,19 @@ function changedActivityOf(remote: Remote, correlation: { refs?: boolean; refsSi
       .map(([name, sha]) => [`refs/heads/${name}`, sha]),
   );
   const known = new Set(correlation.knownBranches.map(branch => `refs/heads/${branch}`));
-  const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])].filter(
-    ref => ref.startsWith('refs/heads/') && since[ref] !== now[ref] && !known.has(ref),
-  );
+  const explained = (ref: string) => (correlation.refsExplained ?? []).some(item => item.ref === ref && item.tips.includes(now[ref] ?? null));
+  const changed = [...new Set([...Object.keys(since), ...Object.keys(now)])]
+    .filter(ref => ref.startsWith('refs/heads/') && since[ref] !== now[ref] && !known.has(ref) && !explained(ref))
+    .sort();
+  const read = changed.slice(0, refActivityBound);
   const activity = (ref: string) =>
     remote.activityUnknown
       ? { state: 'unknown' as const, code: 'GITHUB_QUERY_FAILED' }
       : { state: 'complete' as const, entries: structuredClone(remote.activity?.[ref.slice('refs/heads/'.length)] ?? []), truncated: false };
-  return { refActivity: Object.fromEntries(changed.map(ref => [ref, activity(ref)])) };
+  return {
+    refActivity: Object.fromEntries(read.map(ref => [ref, activity(ref)])),
+    ...(read.length < changed.length ? { refActivityIncomplete: { read: read.length, total: changed.length } } : {}),
+  };
 }
 /** Review HIGH: whether `ancestor` is reachable from `head` in the synthetic graph. */
 export function reachable(remote: Remote, ancestor: string, head: string): boolean {

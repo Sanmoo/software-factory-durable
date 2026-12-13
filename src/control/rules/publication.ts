@@ -187,6 +187,9 @@ export type DiscoveryObservation =
       ancestry?: Record<string, DivergenceComparison>;
       /** The push activity of each ref that differs from the request's refs snapshot (bounded; a ref beyond the bound is absent). */
       refActivity?: Record<string, PushActivity>;
+      /** How many of those changed refs the pass read the activity of, of how many it had to read, when it reached its bound and stopped:
+       * the refs beyond it were read by nobody, so nothing may be concluded about them. */
+      refActivityIncomplete?: { read: number; total: number };
     };
 /**
  * What Control knows of its own remote history. `heads`: every head the Factory linked or pushed (attributable); `expected`:
@@ -445,7 +448,23 @@ export function unexpectedRefChanges(
 ): string[] {
   return changedRefs(before, now, ownBranch, others, baseMerge).slice(0, 16);
 }
-/** Every ref change `unexpectedRefChanges` reports, unbounded. */
+/**
+ * A ref the records of Control itself already explain, with the tips that explain it (`null`: the ref is gone): another Work's own branch at a
+ * head recorded for that Work's publication, the trunk at the merge commit of an adopted merge of the Base, the Base's branch that merge
+ * deleted. It is no change of anyone's window, so nothing is read of it and it costs no reading of the pass.
+ */
+export type ExplainedRef = { ref: string; tips: (string | null)[] };
+export function explainedRefs(others: readonly OtherPublication[], baseMerge: BaseMergeRefs | null | undefined): ExplainedRef[] {
+  const byRef = new Map<string, (string | null)[]>();
+  const add = (ref: string, tips: readonly (string | null)[]) => byRef.set(ref, [...new Set([...(byRef.get(ref) ?? []), ...tips])]);
+  for (const other of others) add(`refs/heads/${other.branch}`, other.heads);
+  if (baseMerge) {
+    add(`refs/heads/${baseMerge.trunk}`, [baseMerge.mergeCommit]);
+    add(`refs/heads/${baseMerge.baseBranch}`, [null]);
+  }
+  return [...byRef].map(([ref, tips]) => ({ ref, tips }));
+}
+/** Every ref change `unexpectedRefChanges` reports, unbounded: the Work's own branch and the refs Control's records explain are no change. */
 function changedRefs(
   before: Record<string, string>,
   now: Record<string, string>,
@@ -454,15 +473,9 @@ function changedRefs(
   baseMerge: BaseMergeRefs | null | undefined,
 ): string[] {
   const own = `refs/heads/${ownBranch}`;
-  const attributable = (ref: string) => others.some(other => other.heads.includes(now[ref]!) && `refs/heads/${other.branch}` === ref);
-  // The merge of the Base moved the trunk to its merge commit, and the Base's branch may be gone after it.
-  const merged = (ref: string) =>
-    !!baseMerge &&
-    ((ref === `refs/heads/${baseMerge.trunk}` && now[ref] === baseMerge.mergeCommit) ||
-      (ref === `refs/heads/${baseMerge.baseBranch}` && now[ref] === undefined));
-  return [...new Set([...Object.keys(before), ...Object.keys(now)])]
-    .filter(ref => ref !== own && before[ref] !== now[ref] && !attributable(ref) && !merged(ref))
-    .sort();
+  const explained = explainedRefs(others, baseMerge);
+  const attributable = (ref: string) => explained.some(item => item.ref === ref && item.tips.includes(now[ref] ?? null));
+  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(ref => ref !== own && before[ref] !== now[ref] && !attributable(ref)).sort();
 }
 /** The ref changes an adopted merge of the Base explains: the trunk moved to its merge commit, the Base's branch deleted. */
 export type BaseMergeRefs = { trunk: string; mergeCommit: string; baseBranch: string };
@@ -479,6 +492,12 @@ export function unsettledConcurrentPushes(changed: readonly string[], now: Recor
 }
 
 /**
+ * The prefix of a block whose pass read the push activity of only some of the changed refs: how many it read of how many it had to read. The
+ * refs it read are decided as always; the rest are named by no unexpected change, since nothing was read of them.
+ */
+export const refActivityIncompletePrefix = 'REF_ACTIVITY_INCOMPLETE:';
+export const refActivityIncompleteReason = (shortfall: { read: number; total: number }) => `${refActivityIncompletePrefix}${shortfall.read}/${shortfall.total}`;
+/**
  * Contents W is repository-wide: after an attempt, another branch or tag changed since the request's snapshot blocks (explicit refs) unless
  * its push activity shows it is not the guest's effect; the changes another Work of this installation is still making decide nothing on this
  * read. Null when this read may decide as it always does (before any attempt, or with no snapshot of the window).
@@ -493,7 +512,8 @@ function refChangeDecision(
   if (!input.attempted || !input.refsBefore) return null;
   const refs = observation.refs;
   if (refs.state !== 'complete') return { outcome: 'incomplete', reasons: [`REFS_UNKNOWN:${refs.code}`], candidates };
-  const changed = guestReachableRefChanges(changedRefs(input.refsBefore, refs.refs, expect.branch, input.others ?? [], input.baseMerge), {
+  const changed = changedRefs(input.refsBefore, refs.refs, expect.branch, input.others ?? [], input.baseMerge);
+  const unexplained = guestReachableRefChanges(readRefChanges(changed, observation), {
     before: input.refsBefore,
     now: refs.refs,
     activity: observation.refActivity,
@@ -501,7 +521,7 @@ function refChangeDecision(
     otherBranches: input.otherBranches,
     cleanups: input.cleanups,
   }).slice(0, 16);
-  const unsettled = unsettledRefChangeReasons(changed, {
+  const unsettled = unsettledRefChangeReasons(unexplained, {
     before: input.refsBefore,
     now: refs.refs,
     others: input.others ?? [],
@@ -509,8 +529,20 @@ function refChangeDecision(
     wipPushes: input.wipPushes,
   });
   if (unsettled) return { outcome: 'incomplete', reasons: unsettled, candidates };
-  return changed.length ? { outcome: 'blocked', reasons: [`UNEXPECTED_REF_CHANGE:${changed.join(',')}`], pullRequest: ownPullRequest, candidates } : null;
+  const reasons = refChangeReasons(unexplained, observation.refActivityIncomplete);
+  return reasons.length ? { outcome: 'blocked', reasons, pullRequest: ownPullRequest, candidates } : null;
 }
+/**
+ * The changed refs this pass may decide: a pass reads the push activity of a bounded number of them, and the ones it never read are decided by
+ * nothing (a ref missing from the activity of a pass that stopped is not a change nobody explains).
+ */
+const readRefChanges = (changed: readonly string[], observation: Extract<DiscoveryObservation, { kind: 'observed' }>) =>
+  observation.refActivityIncomplete ? changed.filter(ref => observation.refActivity?.[ref] !== undefined) : changed;
+/** The reasons of a block by changed refs: each ref the pass read and nothing explains, and the reading it could not finish. */
+const refChangeReasons = (unexplained: readonly string[], shortfall: { read: number; total: number } | undefined) => [
+  ...(unexplained.length ? [`UNEXPECTED_REF_CHANGE:${unexplained.join(',')}`] : []),
+  ...(shortfall ? [refActivityIncompleteReason(shortfall)] : []),
+];
 
 /**
  * The changed refs this read may not decide on yet: another Work's own branch a live Builder may still be pushing (a sandbox without a

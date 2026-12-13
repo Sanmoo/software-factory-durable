@@ -34,7 +34,12 @@ export const own = (side: Side): CandidateFacts => ({
   association: ['closing-reference', 'known-branch'],
 });
 /** A complete observed read of that Work: its own PR, its own branch at the verified head, these refs and this base protection. */
-export const observed = (side: Side, refs: Record<string, string>, refActivity?: Record<string, PushActivity>) => ({
+export const observed = (
+  side: Side,
+  refs: Record<string, string>,
+  refActivity?: Record<string, PushActivity>,
+  refActivityIncomplete?: { read: number; total: number },
+) => ({
   kind: 'observed' as const,
   repositoryId: 3,
   candidates: [own(side)],
@@ -42,4 +47,5 @@ export const observed = (side: Side, refs: Record<string, string>, refActivity?:
   refs: { state: 'complete' as const, refs },
   baseProtection: protectedBase,
   ...(refActivity ? { refActivity } : {}),
+  ...(refActivityIncomplete ? { refActivityIncomplete } : {}),
 });
