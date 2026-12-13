@@ -224,6 +224,8 @@ export async function admitExecution(
     interruption?: NonNullable<ExecutionView['interruption']>;
     /** Ticket 26: calendar instant of this attempt (ms), against the persisted recovery wait. */
     now?: number;
+    /** The commit of the Factory definition in force at this dispatch (spec #967): the composition the Execution fixes until it ends. */
+    definitionCommit?: string | undefined;
   },
 ): Promise<Admission> {
   return session.commit(async tx => {
@@ -390,6 +392,7 @@ export async function admitExecution(
       mode: admissionMode(input),
       state: 'reserved',
       adapter: chosen.adapter,
+      ...(input.definitionCommit ? { definitionCommit: input.definitionCommit } : {}),
       slot: { held: true, capacity: chosen.capacity, reservedAt: now, releasedAt: null },
       admission: {
         attemptId: input.attemptId,

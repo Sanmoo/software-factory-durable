@@ -24,8 +24,6 @@ export type StorageMigration = { upgradeId: string; migration: string; from: num
 export type Installation = {
   paused: boolean;
   history: History[];
-  /** The automatic pause of the application of a Factory definition, apart from the Operator's: absent when none. Each start lifts it. */
-  factoryDefinitionPause?: { commit: string };
   /** Storage format identity (3 since the Jira origin, 4 since Triage, 5 since the Slots per Sandbox adapter, 6 since every Dependency
    * evaluation is in the current record, 7 since its access evidence is neutral text, 8 since no divergence waits for a Question, 9 since
    * the conversation seam's publication states) and the record of every migration applied. */

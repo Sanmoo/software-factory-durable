@@ -37,6 +37,7 @@ export type {
   PollingClock,
   PollingOptions,
   FactoryDefinitionPort,
+  FactoryDefinitionInForce,
   QuestionView,
   QuestionQueryView,
   RuntimeInventory,

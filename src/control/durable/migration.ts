@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { works } from './work-record.js';
-import { installation, type ControllerRunEnd } from './documents.js';
+import { installation, type ControllerRunEnd, type Installation } from './documents.js';
 import { defineDoc, type JsonObject } from '@earendil-works/pi-durable';
 import {
   askedQuestions,
@@ -264,9 +264,10 @@ export async function recordRunStart(session: Session, runId: string): Promise<C
         : null;
     const pending = previous !== null && (previous.end !== 'clean' || (previous as ControllerRunEnd).reconciliationPending === true);
     doc.lifecycle.current = { runId, startedAt: new Date().toISOString(), pendingReconciliation: pending };
-    // A start runs the Factory definition it read: the automatic pause of its application is lifted, never the Operator's. Nothing is
-    // admitted or dispatched before this run's boot reconciliation, so the start is still the normal one.
-    delete doc.factoryDefinitionPause;
+    // Spec #967: the automatic pause of a Factory definition application no longer exists. The record a former Release left is DISCARDED
+    // here, at the start, so an upgrade from it leaves the Installation unpaused; the Operator's pause is never touched. Nothing is admitted
+    // or dispatched before this run's boot reconciliation, so the start is still the normal one.
+    delete (doc as Installation & { factoryDefinitionPause?: unknown }).factoryDefinitionPause;
     return previous;
   }, BACKGROUND_CONTEXT);
 }

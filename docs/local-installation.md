@@ -119,24 +119,26 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
   ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
 - O `doctor` não acessa a rede: ele lê só a cópia.
 
-O merge na branch aplica a Factory definition sem comando do Operator. A cada ciclo de polling, o controlador lê a ponta
-da branch e, quando encontra um commit novo e válido:
+O merge na branch aplica a Factory definition sem comando do Operator, sem pausa e sem reiniciar o controlador. A cada ciclo de
+polling, o controlador lê a ponta da branch e, no fim do ciclo, um commit novo, válido e componível passa a ser a definição em
+vigor e é escrito logo como cópia aplicada: a admissão, o polling das Ticket sources, a Discovery, a leitura de Dependencies e as
+decisões entre Execuções que vêm depois usam essa definição, e um repositório ou uma Ticket source nova é atendida a partir do
+ciclo seguinte. Uma ponta mais nova substitui a anterior do mesmo jeito.
 
-1. entra numa pausa automática, separada da pausa do Operator: nenhum Trabalho novo é admitido, nenhuma Execução nova é
-   despachada e nenhum Pedido de Triagem novo é investigado;
-2. espera zero Slots ocupados e nenhum Pedido de Triagem em investigação, sem interromper nenhuma Execução (um Trabalho que
-   espera uma Pergunta não ocupa Slot). A espera não tem tempo limite além do Tempo limite de cada Execução;
-3. para do jeito limpo e escreve `FACTORY_DEFINITION_APPLYING` com o commit; o processo dono sai com o código 76, e o
-   lançador do `factory run` sobe outro, sob o systemd ou em primeiro plano;
-4. a partida nova lê a ponta, aplica a definição e desfaz só a pausa automática. Uma pausa do Operator, anterior ou feita
-   durante a espera, continua valendo.
+Nenhuma Execução em andamento é tocada. No despacho, cada Execução fixa a definição em vigor — os modelos e a Harness do Builder
+e dos Revisores, o Execution timeout, o `builderBudget` e o `reviewerBudget`, os MCP Profiles ativos com os seus servidores e o
+acesso ao repositório — e a usa em todas as suas ativações até terminar, inclusive nas rodadas de revisão lançadas depois da
+aplicação. O registro da Execução guarda o commit da definição que ela fixou (ausente nos registros anteriores), e o `factory show`
+mostra esse commit em cada Execução. Cada Triage fixa, no seu início, o modelo, a Harness e os MCP Profiles do Triager. O
+controlador guarda em memória cada definição antiga enquanto houver uma Execução em andamento que a fixou, e a descarta depois:
+nada de definição antiga vai para o armazenamento. Um reinício do controlador durante uma Execução segue a regra de hoje: a
+Execução é interrompida e a Recuperação é uma Execução nova, na definição em vigor.
 
-Durante a espera, o `factory status` mostra `factoryDefinitionApplication` (o commit e os Slots ainda ocupados), e o Painel avisa
-"Aplicando a Definição da fábrica `<commit>`". Um commit mais novo e válido que chega durante a espera substitui o anterior:
-a fábrica reinicia uma vez só, com a ponta mais nova. Uma ponta nova e inválida não pausa nem reinicia a fábrica: ela é
-recusada como na partida, e o `factory status` e o Painel mostram o commit e os erros em `definition.tip`. Vale também para
-uma ponta que a composição recusa: ela não é aplicada, a definição em vigor e a cópia aplicada continuam, e nenhuma pausa nem
-reinício acontece por causa dela.
+O `factory status` e o Painel mostram o commit em vigor e, para cada Execução em andamento cujo commit fixado é outro, esse commit
+(`definitionTransitions`), e não mostram mais uma aplicação esperando Slots. Uma ponta nova e inválida, ou que a composição
+recusa, não muda nada: ela é recusada como na partida, a definição em vigor e a cópia aplicada continuam, e o `factory status` e o
+Painel mostram o commit e os erros em `definition.tip`. A pausa do Operator continua valendo como antes, e uma troca de definição
+nunca a desfaz nem a cria; um registro de pausa automática deixado por uma Release anterior é descartado na partida.
 
 O `factory upgrade` confere a Factory definition contra a release nova (check `upgrade:definition`): a cópia aplicada e
 a ponta da branch, cada uma com o seu commit, pelo schema da release nova e pelas credenciais que ela cita — a composição

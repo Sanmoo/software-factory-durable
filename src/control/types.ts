@@ -176,11 +176,34 @@ export type PollingOptions = {
   /** Signalled at the end of every completed polling cycle, before the sleep: the unit's watchdog measures these, never the calendar. */
   heartbeat?: () => void;
 };
+/** What Control uses of ONE Factory definition: the composition of its blocks over the installation's configuration. */
+export type FactoryDefinitionInForce = {
+  /** The Execution boundaries the definition composes; absent: this Host composed none for it (a development checkout runs nothing). */
+  execution?: AdapterExecutionPorts;
+  /** The Triage the definition composes; absent: this Host composed none for it (Triage off, or a Host that cannot serve it). */
+  triage?: TriagePorts;
+  /** What the definition gives Control of the world: its repositories, Ticket sources and MCP registrations. */
+  access?: AccessDependencies;
+};
 /**
- * The Factory definition of a repository, as the controller follows it: asked each polling cycle, `pending` gives the commit of a valid
- * tip of its branch the controller does not run yet, otherwise null.
+ * The Factory definition in force (spec #967), as the controller follows it: asked at the end of every polling cycle, `apply` turns a valid
+ * newer tip of the branch into the definition in force - written at once as the applied copy - and the controller goes on with it, with no
+ * pause, no wait for Slots and no restart. No Execution in progress is touched: each Execution fixes the definition in force when it is
+ * dispatched (`commit`) and keeps its composition until it ends (`hold`/`release`), so a Reviewer launched after an application still runs the
+ * models, the Harness, the timeouts, the budgets and the MCP Profiles its Execution fixed.
  */
-export type FactoryDefinitionPort = { pending(): Promise<string | null> };
+export type FactoryDefinitionPort = {
+  /** The commit of the Factory definition in force. */
+  commit(): string;
+  /** The end of a polling cycle: the new definition applied (with the composition this Host has of it), or null. */
+  apply(): Promise<{ commit: string; composed: FactoryDefinitionInForce } | null>;
+  /** Keeps the composition of `commit` in memory while the Execution that fixed it runs (it never reaches the storage). */
+  hold(commit: string): void;
+  /** Drops the composition of `commit` once the last Execution that fixed it ended. */
+  release(commit: string): void;
+  /** The composition of `commit`, while the definition is in force or an Execution holds it. */
+  fixed(commit: string): FactoryDefinitionInForce | undefined;
+};
 export type ControlInput =
   | { request_id: string; operation: 'pause' | 'unpause'; origin: 'local-cli' }
   | { request_id: string; operation: 'answer'; question_id: string; text: string; origin: 'local-cli' }
@@ -772,6 +795,9 @@ export type ExecutionView = {
   /** The Sandbox adapter this Execution runs on (ADR 0011), recorded with its Slot at admission; every Sandbox operation of the Execution
    * goes to it. Absent on an Execution recorded before storage format 5: never inferred. */
   adapter?: string;
+  /** The commit of the Factory definition this Execution fixed at its dispatch (spec #967): every activation of it, its Reviewers included,
+   * uses that composition until it ends. Absent on an Execution recorded before this change: never inferred. */
+  definitionCommit?: string;
   slot: { held: boolean; capacity: number; reservedAt: string; releasedAt: string | null };
   admission: {
     attemptId: string;
@@ -2805,10 +2831,13 @@ export type ControlStatus = {
   /** The Triage section (absent while no Triage capacity is composed and no request exists). */
   triage?: TriageStatusView;
   controller_run_id: string;
-  /** The Operator's pause; the automatic pause of an application is `factoryDefinitionApplication`. */
+  /** The Operator's pause; an application of a Factory definition never pauses the installation by itself. */
   paused: boolean;
-  /** Absent unless the controller applies a Factory definition: the commit it applies once the Slots it still waits for are free. */
-  factoryDefinitionApplication?: { commit: string; heldSlots: number };
+  /**
+   * The in-progress Executions whose fixed Factory definition commit is not the one in force (absent: none in transition, or no definition
+   * of a repository). It shows the transition while it lasts; every Execution ends in the definition it fixed.
+   */
+  definitionTransitions?: { work_id: string; executionId: string; commit: string }[];
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
   slots: SlotsView;
@@ -2902,9 +2931,8 @@ export interface Control {
     | { kind: 'work-not-found'; work_id: string; nextStep: string }
     | { kind: 'work-forgotten'; work_id: string; memory: ForgottenWork; notRecoverable: string[]; nextStep: string }
   >;
-  /** `uncertain`: stopped, but some own activity is not confirmed ceased or not durably settled (cessation unconfirmed, Slot held); the next boot reconciles it and it is never a clean stop.
-   * `definition`: the run stopped to apply the Factory definition of that commit, and a new controller applies it at its start. */
-  run(signal: AbortSignal): Promise<{ kind: 'clean' | 'failed' | 'uncertain'; definition?: string }>;
+  /** `uncertain`: stopped, but some own activity is not confirmed ceased or not durably settled (cessation unconfirmed, Slot held); the next boot reconciles it and it is never a clean stop. A Factory definition is applied in the run, never by stopping it. */
+  run(signal: AbortSignal): Promise<{ kind: 'clean' | 'failed' | 'uncertain' }>;
 }
 
 // ---- Ticket 17: confirmed delivery and owned cleanup (spec §12.3) ----
@@ -3266,6 +3294,8 @@ export type ChainExecutionView = {
   cause: InterruptionCause | null;
   /** The Sandbox adapter the Execution runs on; null when it was recorded before storage format 5. */
   adapter: string | null;
+  /** The commit of the Factory definition the Execution fixed; null on an Execution recorded before it (never inferred). */
+  definitionCommit: string | null;
   environment: string | null;
   boot: string | null;
   startedAt: string | null;

@@ -46,7 +46,7 @@ function run(root: string) {
     },
   };
 }
-type Status = { controller_run_id: string; factoryDefinitionApplication?: unknown; definition?: { commit: string | null; tip?: { commit?: string } } };
+type Status = { controller_run_id: string; paused: boolean; definition?: { commit: string | null; tip?: { commit?: string } } };
 const status = async (root: string) => {
   const result = await runMain(['status', '--root', root, '--json']);
   return result.code === 0 ? (JSON.parse(result.stdout) as Status) : undefined;
@@ -100,7 +100,7 @@ test('without an applied copy and with GitHub out, factory run refuses the start
 });
 
 test(
-  'a valid new tip of the definition branch makes the owner stop to apply it and the launcher start another, which applies it; an invalid one changes nothing',
+  'a valid new tip of the definition branch becomes the definition in force in the same owner, with no pause and no restart; an invalid one changes nothing',
   { timeout: remainingMs() },
   async t => {
     const [invalid, next] = ['2'.repeat(40), '3'.repeat(40)];
@@ -134,13 +134,15 @@ test(
     );
     const refused = (await status(root))!;
     assert.equal(refused.controller_run_id, first, 'an invalid tip restarts nothing');
-    assert.equal(refused.factoryDefinitionApplication, undefined, 'an invalid tip pauses nothing');
+    assert.equal(refused.paused, false, 'an invalid tip pauses nothing');
 
     await world.update(state => {
       state.refs = { main: next };
     });
     await untilHolds('new tip applied', async () => (await status(root))?.definition?.commit === next, 50);
-    assert.notEqual((await status(root))!.controller_run_id, first, 'another owner applies the tip');
-    assert.match(factory.stderr(), new RegExp(`"code":"FACTORY_DEFINITION_APPLYING","commit":"${next}"`));
+    const applied = (await status(root))!;
+    assert.equal(applied.controller_run_id, first, 'the same owner applies the tip: the controller is never restarted');
+    assert.equal(applied.paused, false, 'an application never pauses the installation');
+    assert.doesNotMatch(factory.stderr(), /FACTORY_DEFINITION_APPLYING|stopped cleanly to apply/, 'the owner never stops to apply a definition');
   },
 );

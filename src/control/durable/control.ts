@@ -52,7 +52,6 @@ import {
   recordTicketPresentation,
   readForgotten,
   readForgottenWork,
-  recordFactoryDefinitionPause,
   recordDependencies,
   recordEnvironment,
 } from './admission.js';
@@ -71,7 +70,6 @@ import { createTriagePublications, type TriagePublications } from './triage-publ
 import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
-import { triageSettlement } from '../rules/triage-settlement.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -446,27 +444,52 @@ const ceasedAndWaiting = (work: WorkRecord) =>
   (work.execution.end?.outcome === 'question' || work.queue.pending || work.impediments.length > 0);
 
 /**
- * The application of a Factory definition, at the end of each polling cycle: a valid tip the controller does not run yet pauses the
- * installation automatically (a newer one replaces the commit). Once no Slot is held and no Triage request is under investigation, `apply`
- * stops the run cleanly; no Execution is interrupted, and there is no deadline beyond each Execution's own.
+ * The composition of the definition in force is replaced IN PLACE, field by field: every desk this Control built already holds these objects,
+ * so each effect of the cycles that follow (admission, polling, Discovery, Dependencies and the decisions between Executions) reads the
+ * definition in force at the time it reads it, without a restart. An Execution never reads it: it reads the composition it fixed, kept by the
+ * port (spec #967).
  */
-function factoryDefinitionApplication(session: Session, port: FactoryDefinitionPort | undefined, held: () => Promise<number>, apply: (commit: string) => void) {
-  return async () => {
-    if (!port) return;
-    const pending = await port.pending();
-    const current = (await readInstallation(session)).factoryDefinitionPause?.commit;
-    if (pending && pending !== current) await recordFactoryDefinitionPause(session, pending);
-    const commit = pending ?? current;
-    if (!commit || (await held()) > 0) return;
-    if (triageSettlement(await readTriageRequests(session)).requests.investigating === 0) apply(commit);
-  };
+function replaceComposition<T extends object>(target: T | undefined, source: T | undefined) {
+  if (!target || !source || target === source) return;
+  // The fields are read BEFORE the target is emptied: a source that shares them with the target keeps them.
+  const fields = { ...source };
+  for (const key of Object.keys(target)) delete (target as Record<string, unknown>)[key];
+  Object.assign(target, fields);
 }
 
-/** How a run ended; `definition`: the commit of the Factory definition it stopped to apply. */
-const runEnd = (kind: 'clean' | 'failed' | 'uncertain', definition: string | undefined) => (definition ? { kind, definition } : { kind });
-/** What `status` says of an application under way: its commit and the Slots it still waits for. */
-const applicationStatus = (pause: { commit: string } | undefined, slots: SlotsView) =>
-  pause ? { factoryDefinitionApplication: { commit: pause.commit, heldSlots: slots.held } } : {};
+/**
+ * The end of a polling cycle: a valid newer tip of the definition branch becomes the definition in force and is written at once as the applied
+ * copy. No pause, no wait for Slots, no Triage drained and no restart; no Execution in progress is touched.
+ */
+async function applyDefinitionInForce(options: {
+  access?: AccessDependencies | undefined;
+  execution?: AdapterExecutionPorts | undefined;
+  triage?: TriagePorts | undefined;
+  definition?: FactoryDefinitionPort | undefined;
+}) {
+  const applied = await options.definition?.apply();
+  if (!applied?.composed) return;
+  replaceComposition(options.access, applied.composed.access);
+  replaceComposition(options.execution, adapterPorts(applied.composed.execution));
+  replaceComposition(options.triage, applied.composed.triage);
+}
+
+/** How a run ended. */
+const runEnd = (kind: 'clean' | 'failed' | 'uncertain') => ({ kind });
+
+/** The in-progress Executions whose fixed definition commit is not the one in force: the transition, shown while it lasts. */
+function definitionTransitions(works: readonly WorkRecord[], port: FactoryDefinitionPort | undefined) {
+  if (!port) return {};
+  const inForce = port.commit();
+  const items = works.flatMap(work => {
+    const execution = work.execution;
+    if (!execution?.definitionCommit || execution.definitionCommit === inForce) return [];
+    return execution.state === 'reserved' || execution.state === 'started'
+      ? [{ work_id: work.work_id, executionId: execution.executionId, commit: execution.definitionCommit }]
+      : [];
+  });
+  return items.length ? { definitionTransitions: items } : {};
+}
 
 /** What `openStore` is told of the durability: the caller's choice, or nothing for the installed factory's own. */
 const storeDurability = (durability: StorageDurability | undefined) => (durability === undefined ? {} : { durability });
@@ -517,16 +540,6 @@ export async function openControl(input: {
   }
   let dispatcher: ReturnType<typeof createDispatcher> | undefined;
   let stopped = false;
-  /** The commit of the Factory definition this run stops to apply, once drained. */
-  let applied: string | undefined;
-  let apply: (commit: string) => void = () => {};
-  // An application stops the run as the Operator's stop does.
-  const applying = new Promise<'stop'>(resolve => {
-    apply = commit => {
-      applied ??= commit;
-      resolve('stop');
-    };
-  });
   let recovery: RecoveryView | null = null;
   const calendar = options.execution?.calendar ?? { now: () => Date.now() };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
@@ -708,7 +721,7 @@ export async function openControl(input: {
     () => stopped,
     { investigations, publications },
   );
-  const applyFactoryDefinition = factoryDefinitionApplication(state, options.definition, () => heldSlots(state, adapters), apply);
+  const applyFactoryDefinition = () => applyDefinitionInForce(options);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
@@ -733,6 +746,7 @@ export async function openControl(input: {
       heldSlots: () => heldSlots(state, adapters),
       questionRecorded: () => conversation?.kick(),
       controllerRunId: controller_run_id,
+      ...(options.definition ? { definition: options.definition } : {}),
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
       unavailableAdapters: unavailableAdapters(options.runtimeInventory),
     });
@@ -1218,7 +1232,7 @@ export async function openControl(input: {
       return {
         controller_run_id,
         paused: current.paused,
-        ...applicationStatus(current.factoryDefinitionPause, slots),
+        ...definitionTransitions(works, options.definition),
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
         slots,
@@ -1369,7 +1383,6 @@ export async function openControl(input: {
         if (poller) polling = poller.run(loop.signal);
         const outcome = await Promise.race([
           aborted,
-          applying,
           state.closed.then(() => 'closed' as const),
           ...(poller
             ? [
@@ -1395,7 +1408,7 @@ export async function openControl(input: {
         if (started) await recordRunEnd(state, controller_run_id, kind, { reconciled: recovery !== null });
         await state.close(BACKGROUND_CONTEXT);
         const end = await state.closed;
-        return runEnd(end.kind === 'closed' ? kind : 'failed', applied);
+        return runEnd(end.kind === 'closed' ? kind : 'failed');
       } catch {
         loop.abort();
         tracking.abort();
