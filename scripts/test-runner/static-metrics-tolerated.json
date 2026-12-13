@@ -202,7 +202,7 @@
     },
     {
       "file": "src/control/durable/cycles.ts",
-      "function": "acceptNewCycle > arrow#3",
+      "function": "acceptNewCycle > arrow#2",
       "complexity": 21,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 22."
     },

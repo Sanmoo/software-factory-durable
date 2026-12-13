@@ -526,16 +526,13 @@ export async function acceptNewCycle(
   let current = await currentCycleOf(session, snapshot, sameTicket);
   if (current && (current.result === 'open' || current.result === 'closed-unmerged')) current = null;
   let authorization: ReturnType<typeof authorizationFacts> = { kind: 'unknown', code: 'TICKET_NOT_READ' };
-  // The new cycle's authorization basis is the FRESH read (its label as observed now), never one copied or invented.
+  // The new cycle's authorization basis is the FRESH read (the label it matched, as the Ticket carries it), never one copied or invented.
   let freshLabel: { id: number; name: string } | null = null;
   if (current && current.ticket.tracker === 'github') {
     const ticket = current.ticket;
     const facts = await deps.tracker.readTicket(ticket).catch(() => ({ kind: 'unavailable' as const, code: 'TICKET_READ_FAILED', nextStep: '' }));
-    const configuredLabel = deps.configured(current.repository.repository)?.label;
-    authorization = authorizationFacts({ label: configuredLabel, ticket, facts });
-    // The entry rule matches label names case-insensitively: the basis keeps the name the Ticket carries, as its admission observed it.
-    if (facts.kind === 'observed')
-      freshLabel = facts.labels.find(item => configuredLabel !== undefined && item.name.toLowerCase() === configuredLabel.toLowerCase()) ?? null;
+    authorization = authorizationFacts({ label: deps.configured(current.repository.repository)?.label, ticket, facts });
+    freshLabel = authorization.kind === 'authorized' ? authorization.label : null;
   }
   const observedAt = new Date().toISOString();
   const limits = deps.configured;
