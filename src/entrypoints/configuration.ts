@@ -118,7 +118,6 @@ export async function readFactoryDefinition(root: string, file = 'factory.yaml')
   return definition.valid ? definition : { valid: false as const, errors: definition.errors.map(error => ({ file, ...error })) };
 }
 
-/** The Factory definition the installation runs: its repository's when config.yaml names one, otherwise its own factory.yaml. */
 /** The installation configuration of a `config.yaml`, as the schema validates it (its Sandbox adapters still unread by the Sandbox). */
 export type InstallationEffective = Extract<Awaited<ReturnType<typeof parseInstallationConfiguration>>, { valid: true }>['effective'];
 /** One configured Sandbox adapter of the installation: its Slots and its effective profile, interpreted by the Sandbox only. */
@@ -141,6 +140,7 @@ export type FactoryDefinitionCompositionFactory<Composed> = (
   sandboxes: readonly ConfiguredSandboxEntry[],
 ) => FactoryDefinitionComposer<Composed>;
 
+/** The Factory definition the installation runs: its repository's when config.yaml names one, otherwise its own factory.yaml. */
 async function factoryDefinitionOf<Composed>(
   root: string,
   input: unknown,
@@ -229,7 +229,8 @@ export async function readConfiguration<Composed = undefined>(
   const parsed = parseInstallationConfiguration(input);
   // The adapters the Sandbox selects, read before the definition: the composition of a definition runs over them.
   const selection = selectSandboxAdapters(input);
-  const sandboxes = selection.status === 'selected' ? selection.adapters.map(({ adapter, concurrency, configuration }) => ({ adapter, concurrency, configuration })) : [];
+  const sandboxes =
+    selection.status === 'selected' ? selection.adapters.map(({ adapter, concurrency, configuration }) => ({ adapter, concurrency, configuration })) : [];
   const { definition, report, composition } = await factoryDefinitionOf(root, input, parsed, {
     readTip: factoryDefinitionTip,
     readOnly,

@@ -1,5 +1,5 @@
 import { lstat, unlink } from 'node:fs/promises';
-import { inspectStorage, openControl, type AdapterExecutionPorts, type TriagePorts } from '../../control/index.js';
+import { inspectStorage, openControl } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import {
@@ -149,10 +149,11 @@ async function own(root: string): Promise<number> {
   // Loaded once the start is allowed: the Factory definition of a repository is read at the tip of its branch, through GitHub.
   const { createGitHubAccess } = await import('../../platform/github/index.js');
   const { readFactoryDefinitionTip, withFactoryDefinition } = await import('./factory-definition-tip.js');
+  const composeDefinition = composeFactoryDefinitionOf(paths.root, release, createGitHubAccess);
   // The composition of the definition is part of its validation: a tip it refuses is refused as an invalid tip.
   const validated = await readConfiguration(paths.root, {
     factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
-    composeFactoryDefinition: composeFactoryDefinitionOf(paths.root, release, createGitHubAccess),
+    composeFactoryDefinition: composeDefinition,
   });
   if (!validated.configuration.valid) {
     console.error(
@@ -211,7 +212,9 @@ async function own(root: string): Promise<number> {
   const effective = validated.configuration.effective;
   // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one is applied by a new owner.
   const report = validated.definition;
-  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composeFactoryDefinitionOf(paths.root, release, createGitHubAccess)(effective, effective.sandboxes));
+  // A new tip is read each cycle and composed before it is applied: the same composition its validation runs.
+  const composeDefinitionInForce = composeDefinition(effective, effective.sandboxes);
+  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composeDefinitionInForce);
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).

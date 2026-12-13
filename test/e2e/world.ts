@@ -5,7 +5,12 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
-import { repositoryFactoryDefinition, watchFactoryDefinition, type FactoryDefinitionComposer, type FactoryDefinitionSource } from '../../src/entrypoints/factory-definition.js';
+import {
+  repositoryFactoryDefinition,
+  watchFactoryDefinition,
+  type FactoryDefinitionComposer,
+  type FactoryDefinitionSource,
+} from '../../src/entrypoints/factory-definition.js';
 import {
   composeFactoryDefinition,
   composeProductionTriage,
@@ -160,8 +165,7 @@ ticketSources: []
 /** What a developer merges on the branch of the Factory definition: a definition the release applies, one the schema refuses, or one the
  * composition refuses. */
 export type DefinitionMerge = 'valid' | 'invalid' | 'uncomposable';
-const definitionOf = (merge: DefinitionMerge) =>
-  merge === 'valid' ? validDefinition : merge === 'invalid' ? invalidDefinition : uncomposableDefinition;
+const definitionOf = (merge: DefinitionMerge) => (merge === 'valid' ? validDefinition : merge === 'invalid' ? invalidDefinition : uncomposableDefinition);
 /** The definition the world's composition reads: the fixture's installation configuration under the definition's blocks. */
 const compositionEffective = (definition: FactoryDefinition): FactoryDefinitionCompositionEffective => ({
   models: definition.models,
@@ -606,7 +610,8 @@ export class FactoryWorld {
         // The Host probe of the world: the Investigation Environment is the scenario's, never the machine's.
         triageHost: async () => [],
       });
-    return async () => watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip, false, compose)).report, readTip, compose);
+    return async () =>
+      watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip, false, compose)).report, readTip, compose);
   }
 
   /**

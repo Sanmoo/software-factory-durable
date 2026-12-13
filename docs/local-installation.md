@@ -108,6 +108,10 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
   instalação): o texto do `factory.yaml` e o commit dele. O `factory status` e o Painel mostram o commit em `definition`.
 - Uma ponta inválida não impede a partida: a fábrica parte da cópia e escreve `FACTORY_DEFINITION_TIP_REFUSED` com o commit
   da ponta e os erros. O `doctor` (check `factory-definition`) e o Painel mostram o commit e os códigos de erro.
+- A validação da ponta inclui a composição: uma ponta que passa no schema e nas credenciais mas que a composição recusa (por
+  exemplo, um modelo que nenhuma Harness aceita para um papel) é recusada como uma inválida, com o commit e o motivo. A
+  composição de tudo o que a Definição da fábrica decide é uma função só da definição validada (os perfis de cada papel, as
+  fontes MCP, os escopos de repositório, as Ticket sources e o Triager).
 - Com o GitHub fora, a fábrica parte da cópia e escreve `FACTORY_DEFINITION_BRANCH_UNREAD` com o motivo.
 - Sem cópia, uma ponta inválida ou ilegível recusa a partida com `CONFIGURATION_INVALID`: os erros da ponta, com o commit,
   ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
@@ -128,7 +132,9 @@ da branch e, quando encontra um commit novo e válido:
 Durante a espera, o `factory status` mostra `factoryDefinitionApplication` (o commit e os Slots ainda ocupados), e o Painel avisa
 "Aplicando a Definição da fábrica `<commit>`". Um commit mais novo e válido que chega durante a espera substitui o anterior:
 a fábrica reinicia uma vez só, com a ponta mais nova. Uma ponta nova e inválida não pausa nem reinicia a fábrica: ela é
-recusada como na partida, e o `factory status` e o Painel mostram o commit e os erros em `definition.tip`.
+recusada como na partida, e o `factory status` e o Painel mostram o commit e os erros em `definition.tip`. Vale também para
+uma ponta que a composição recusa: ela não é aplicada, a definição em vigor e a cópia aplicada continuam, e nenhuma pausa nem
+reinício acontece por causa dela.
 
 O `factory upgrade` confere a Factory definition contra a release nova (check `upgrade:definition`): a cópia aplicada e
 a ponta da branch, cada uma com o seu commit. A release nova aplica a ponta se ela for válida e, se não, parte da cópia;
