@@ -184,7 +184,8 @@ export function createPoller(deps: {
   /** Triage requests of the sources with a `triage` block, discovered in the same sequential rounds. */
   triage?: TriageDiscovery;
 }) {
-  const { tracker, repository } = deps.access;
+  // The ticket tracker and code repository of the definition in force: re-read at every cycle, with the repositories and sources.
+  let { tracker, repository } = deps.access;
   const interval = deps.intervalSeconds;
   /** The polling state of one configured repository, due at once. */
   const repositoryState = (scope: ConfiguredRepository): RepositoryState => ({
@@ -233,6 +234,7 @@ export function createPoller(deps: {
    * its due time, its failures and its last view.
    */
   function syncDefinitionInForce() {
+    ({ tracker, repository } = deps.access);
     const configured = deps.access.repositories;
     for (let index = repositories.length - 1; index >= 0; index -= 1)
       if (!configured.some(scope => scope.repository.toLowerCase() === repositories[index]!.scope.repository.toLowerCase())) repositories.splice(index, 1);

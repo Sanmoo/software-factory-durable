@@ -446,8 +446,9 @@ const ceasedAndWaiting = (work: WorkRecord) =>
 /**
  * The composition of the definition in force is replaced IN PLACE, field by field: every desk this Control built already holds these objects,
  * so each effect of the cycles that follow (admission, polling, Discovery, Dependencies and the decisions between Executions) reads the
- * definition in force at the time it reads it, without a restart. An Execution never reads it: it reads the composition it fixed, kept by the
- * port (spec #967).
+ * definition in force at the time it reads it, without a restart. A desk that copied a field of the composition when it was built keeps the
+ * copy until the controller restarts (the poller re-reads its tracker and code repository at every cycle, spec #967). An Execution never
+ * reads it: it reads the composition it fixed, kept by the port.
  */
 function replaceComposition<T extends object>(target: T | undefined, source: T | undefined) {
   if (!target || !source || target === source) return;
