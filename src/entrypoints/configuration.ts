@@ -131,6 +131,17 @@ export type FactoryDefinitionEffective = InstallationEffective & FactoryDefiniti
 /** The installation's selected Sandbox adapters, in the Operator's order: each with its Slots and its effective profile. */
 const selectedSandboxes = (selection: ReturnType<typeof selectSandboxAdapters>): ConfiguredSandboxEntry[] =>
   selection.status === 'selected' ? selection.adapters.map(({ adapter, concurrency, configuration }) => ({ adapter, concurrency, configuration })) : [];
+/** The errors of a reading that is not valid: the installation configuration's, the Factory definition's and the Sandbox adapters'. */
+const readingErrors = (
+  parsed: ReturnType<typeof parseInstallationConfiguration>,
+  definition: { valid: true } | { valid: false; errors: readonly { code: string; path: string; message?: string }[] },
+  adapters: readonly { code: string; path: string; message?: string }[],
+) => [...(parsed.valid ? [] : parsed.errors), ...(definition.valid ? [] : definition.errors), ...adapters];
+/** The installation's configuration as the Controller reads it: the schema's, with the adapters the Sandbox selected; undefined when the schema refuses it. */
+const installationEffective = (
+  parsed: ReturnType<typeof parseInstallationConfiguration>,
+  selection: ReturnType<typeof selectSandboxAdapters>,
+): InstallationEffective | undefined => (parsed.valid ? { ...parsed.effective, sandboxes: selectedSandboxes(selection) } : undefined);
 /** The definition the composition reads: the installation's configuration under the definition's blocks. */
 export const effectiveDefinition = (installation: InstallationEffective, definition: FactoryDefinition): FactoryDefinitionEffective => ({
   ...installation,
@@ -268,7 +279,7 @@ export async function readConfiguration<Composed = undefined>(
   const parsed = parseInstallationConfiguration(input);
   // The adapters the Sandbox selects, read before the definition: the composition of a definition runs over them.
   const selection = selectSandboxAdapters(input);
-  const installation = parsed.valid ? { ...parsed.effective, sandboxes: selectedSandboxes(selection) } : undefined;
+  const installation = installationEffective(parsed, selection);
   // The Host's Triage prerequisites, probed once and asked for each definition read here.
   const probe = triageHost ?? createInvestigationHostProbe();
   const {
@@ -283,18 +294,16 @@ export async function readConfiguration<Composed = undefined>(
     probe,
   });
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
-  if (!installation || !definition.valid || selection.status !== 'selected' || errors.length > 0) {
-    const definitionErrors = definition.valid ? [] : definition.errors;
+  // The adapters the list names and the Sandbox's profile of each: a list it refuses refuses the reading.
+  const adaptersRefused = selection.status !== 'selected' || errors.length > 0;
+  if (!installation || !definition.valid || adaptersRefused) {
     return {
       checks,
       versions,
       definition: report,
       composition,
       installation,
-      configuration: {
-        valid: false as const,
-        errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors],
-      },
+      configuration: { valid: false as const, errors: readingErrors(parsed, definition, errors) },
     };
   }
   const effective = effectiveDefinition(installation, definition.effective);
