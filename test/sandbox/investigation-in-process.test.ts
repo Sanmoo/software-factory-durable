@@ -103,41 +103,52 @@ test('in-process port: an attempt of another occupant opens with its own unit, m
       retrospection: investigationEnvironmentRoot('retrospection', factoryRoot),
     };
     for (const root of Object.values(roots)) await mkdir(root, { recursive: true });
-    const triage = createInProcessInvestigationEnvironment({ root: roots.triage });
-    const retrospection = createInProcessInvestigationEnvironment({ occupant: 'retrospection', root: roots.retrospection });
+    // One Host, two occupants: the same boot, as the real port reads.
+    const boot = 'in-process-one-host';
+    const triage = createInProcessInvestigationEnvironment({ root: roots.triage, boot });
+    const retrospection = createInProcessInvestigationEnvironment({ occupant: 'retrospection', root: roots.retrospection, boot });
     // The same reference under the two types: each type names its own unit, and its own attempt directory.
     const reference = 't1-1-0a1b2c3d';
     const triageOpened = await triage.open(await triage.plan(reference), { limits, agent });
     const otherOpened = await retrospection.open(await retrospection.plan(reference), { limits, agent });
     assert.ok(triageOpened.status === 'success' && otherOpened.status === 'success');
-    assert.deepEqual(
-      [triage.occupant, triageOpened.record.unit, retrospection.occupant, otherOpened.record.unit],
-      [triageOccupant, `factory-triage-${reference}.service`, 'retrospection', `factory-retrospection-${reference}.service`],
-    );
-    assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[reference], [reference]]);
+    try {
+      assert.deepEqual(
+        [triage.occupant, triageOpened.record.unit, retrospection.occupant, otherOpened.record.unit],
+        [triageOccupant, `factory-triage-${reference}.service`, 'retrospection', `factory-retrospection-${reference}.service`],
+      );
+      assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[reference], [reference]]);
 
-    // A Host directory that is not a clone: the caller names it, and the commands get the path they see.
-    const sessions = join(factoryRoot, 'sessions', 'work-1');
-    await mkdir(sessions, { recursive: true });
-    await writeFile(join(sessions, 'session.jsonl'), 'one turn\n');
-    const mounted = await retrospection.mountReadOnly(reference, { name: 'work-1', source: sessions });
-    const shell = await retrospection.shell(reference);
-    assert.deepEqual(await shell.exec({ command: 'cat session.jsonl', cwd: mounted.path }), {
-      status: 'completed',
-      exitCode: 0,
-      signal: null,
-      output: 'one turn\n',
-    });
+      // A Host directory that is not a clone: the caller names it, and the commands get the path they see.
+      const sessions = join(factoryRoot, 'sessions', 'work-1');
+      await mkdir(sessions, { recursive: true });
+      await writeFile(join(sessions, 'session.jsonl'), 'one turn\n');
+      const mounted = await retrospection.mountReadOnly(reference, { name: 'work-1', source: sessions });
+      const shell = await retrospection.shell(reference);
+      assert.deepEqual(await shell.exec({ command: 'cat session.jsonl', cwd: mounted.path }), {
+        status: 'completed',
+        exitCode: 0,
+        signal: null,
+        output: 'one turn\n',
+      });
 
-    // The stop and the close of one type never reach the unit of the other.
-    assert.deepEqual(await retrospection.stop(triageOpened.record), { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' });
-    assert.deepEqual(await retrospection.close(triageOpened.record), { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' });
-    assert.deepEqual(triage.controls.active(), [reference], 'the Triage attempt goes on');
-    assert.deepEqual(await triage.stop(triageOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-    assert.deepEqual(await triage.close(triageOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-    assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[], [reference]], 'only its own directory went');
-    assert.deepEqual(retrospection.controls.active(), [reference], 'the other occupant goes on');
-    assert.deepEqual(await retrospection.stop(otherOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-    assert.deepEqual(await retrospection.close(otherOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-    assert.deepEqual(await readdir(roots.retrospection), []);
+      // The stop and the close of one type never reach the unit of the other.
+      assert.deepEqual(await retrospection.stop(triageOpened.record), { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' });
+      assert.deepEqual(await retrospection.close(triageOpened.record), { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' });
+      assert.deepEqual(triage.controls.active(), [reference], 'the Triage attempt goes on');
+      assert.deepEqual(await triage.stop(triageOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+      assert.deepEqual(await triage.close(triageOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+      assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[], [reference]], 'only its own directory went');
+      assert.deepEqual(retrospection.controls.active(), [reference], 'the other occupant goes on');
+      assert.deepEqual(await retrospection.stop(otherOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+      assert.deepEqual(await retrospection.close(otherOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+      assert.deepEqual(await readdir(roots.retrospection), []);
+    } finally {
+      // A failed assertion must not leave an agent of either occupant running.
+      for (const [port, record] of [
+        [triage, triageOpened.record],
+        [retrospection, otherOpened.record],
+      ] as const)
+        await port.stop(record).catch(() => {});
+    }
   }));

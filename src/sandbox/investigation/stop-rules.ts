@@ -21,7 +21,7 @@ function sameInvocation(record: InvestigationRecord, manager: Exclude<StopFacts[
 
 /**
  * The stop is confirmed with the unit inactive in the same invocation and its cgroup empty; a different Host boot also
- * confirms. An unanswering manager or a divergent invocation never confirms: the Triage capacity stays held.
+ * confirms. An unanswering manager or a divergent invocation never confirms: whatever the opener counts on the attempt stays held.
  */
 export function stopConfirmation(record: InvestigationRecord, facts: StopFacts): InvestigationStop {
   if (facts.hostBoot !== record.hostBoot) return { cessationConfirmed: true, evidence: 'host-rebooted' };

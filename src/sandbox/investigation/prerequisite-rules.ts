@@ -1,6 +1,6 @@
 /**
- * Installation validation: what the Host needs before an Investigation Environment can exist on it. The environment is a
- * bubblewrap confinement inside a transient user systemd unit, and the Triager reads code in it with `git` and `rg`.
+ * Installation validation: what the Host needs before an Investigation Environment can exist on it, whichever occupant it holds. The
+ * environment is a bubblewrap confinement inside a transient user systemd unit, and the occupant reads code in it with `git` and `rg`.
  */
 const investigationPrerequisites = ['linux', 'bwrap', 'unprivileged-namespaces', 'systemd-user', 'git', 'rg'] as const;
 export type InvestigationPrerequisite = (typeof investigationPrerequisites)[number];
