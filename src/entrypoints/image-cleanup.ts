@@ -12,12 +12,13 @@ import {
 
 /**
  * v2 ticket 15 (V2-33): `factory cleanup-images [<image name>] [--yes]`, the explicit cleanup of the installation's images (Lambda MicroVM
- * images, Daytona images, Lizard snapshots). It is an installation command (images are shared by Works with the same environment key), run by the CLI itself
- * like `doctor`, with the installation's validated configuration. Without `--yes` it shows the plan and changes nothing; with it, every
+ * images, Daytona images, Lizard snapshots). It is an installation command (images are shared by Works with the same environment key), run by
+ * the CLI itself like `doctor`, with the installation's validated configuration. Without `--yes` it shows the plan and changes nothing; with it, every
  * removable image (or the named one) is deleted. An image in use is never deleted: naming one is refused with `IMAGE_IN_USE`. Each
  * configured adapter with images answers, and the report joins their answers; each image names its adapter.
  *
- * `lambdaService`, `daytonaService`, `lizardService`: composition input (the `aws` CLI and the Daytona SDK by default, the in-memory accounts in tests).
+ * `lambdaService`, `daytonaService`, `lizardService`: composition input (the `aws` CLI and the adapters' SDKs by default, the in-memory
+ * accounts in tests).
  */
 export type ImageCleanupReport =
   | (Omit<ImageCleanupResult, 'images'> & { root: string; images: (ImageCleanupItem & { adapter: string })[] })

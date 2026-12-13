@@ -62,7 +62,7 @@ export async function reconcileLizardRuntime({
 }
 
 /**
- * What the Lizard adapter is composed with besides what what every boot of the SSH channel takes (`BootSandboxOptions`); `lizardService`: how it
+ * What the Lizard adapter is composed with besides what every boot of the SSH channel takes (`BootSandboxOptions`); `lizardService`: how it
  * reaches the account of the key inside the profile's project, the Lizard SDK by default; `lizardAgent`: the Factory agent copied into a new
  * snapshot (the release's by default); `lizardImageWait`: how Prepare waits on Lizard.
  */
