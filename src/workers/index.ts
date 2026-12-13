@@ -401,10 +401,11 @@ export function createWorkers(configuration?: Configuration) {
       return observeQuestionRecord(records, input);
     },
     /**
-     * The notes facet of `observe`: the Notas do Builder one Builder invocation validated and preserved in the Work's Records, read by the
-     * Control when the Execution ends. Read-only; a partial, corrupt or unreadable listing is uncertain, never "nothing was noted".
+     * The notes facet of `observe`: the Notas do Builder the Builder invocations of ONE Execution validated and preserved in the Work's
+     * Records, read by the Control when the Execution ends. Read-only; a partial, corrupt or unreadable listing is uncertain, never "nothing
+     * was noted".
      */
-    async observeBuilderNotes(input: { workId: string; executionId: string; invocationId: string }): Promise<BuilderNotesObservation> {
+    async observeBuilderNotes(input: { workId: string; executionId: string }): Promise<BuilderNotesObservation> {
       if (!configuration) return { kind: 'uncertain', code: 'WORKER_EXECUTION_NOT_ENABLED' };
       const records = await protectedRecords(configuration.root);
       if (!records) return { kind: 'uncertain', code: 'RECORDS_UNAVAILABLE' };
