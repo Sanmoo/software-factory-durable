@@ -714,7 +714,17 @@ exit "\${response%%"
   const listed = Object.hasOwn(stacks, repo.name) ? stacks[repo.name] : [];
   const member = url.searchParams.get('pull_request');
   if (listed === null) { status = 404; body = { message: 'Not Found' }; }
-  else body = listed.filter(item => member === null || item.pull_requests.some(pull => pull.number === Number(member))).slice(0, Number(url.searchParams.get('per_page') ?? '30'));
+  else {
+  // The stacks listing pages like GitHub: the page asked for, and a Link to the next and the last one while stacks remain.
+  const matching = listed.filter(item => member === null || item.pull_requests.some(pull => pull.number === Number(member)));
+  const size = Number(url.searchParams.get('per_page') ?? '30');
+  const current = Number(url.searchParams.get('page') ?? '1');
+  body = matching.slice((current - 1) * size, current * size);
+  if (current * size < matching.length) {
+  const href = number => { const next = new URL('https://api.github.com/repositories/' + repo.id + '/stacks'); for (const [key, value] of url.searchParams) next.searchParams.set(key, value); next.searchParams.set('page', String(number)); return next.href; };
+  headers += 'link: <' + href(current + 1) + '>; rel="next", <' + href(Math.ceil(matching.length / size)) + '>; rel="last"\\r\\n';
+  }
+  }
   } else if (rest === '/activity' && repo.id === 3) {
   // Push activity of a branch (none recorded by this fixture unless given).
   body = page((world.activity ?? {})[url.searchParams.get('ref') ?? ''] ?? [], true);
