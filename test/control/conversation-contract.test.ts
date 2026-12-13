@@ -249,7 +249,12 @@ test('Jira: the Nota do Builder goes under its reserved header, one plain paragr
   const doubles = jiraDoubles({ cards: [pag] });
   const adapter = jiraConversation(doubles.tracker);
   const text = '**Causa:** o `cache` não era invalidado na escrita.\n\n- Medição antes: 1,2 s.';
-  const comment = { kind: 'note' as const, ...noteIdentity, body: adapter.noteBody({ workId: 'work', executionId: 'execution', text, ref: 'N-3' }), ref: 'N-3' };
+  const comment = {
+    kind: 'note' as const,
+    ...noteIdentity,
+    body: adapter.noteBody({ workId: 'work', executionId: 'execution', text, ref: 'N-3' }),
+    ref: 'N-3',
+  };
   assert.deepEqual(await adapter.send(refOf(pag), comment), { kind: 'accepted' });
   const [posted, ...more] = doubles.comments[pag.issueId]!;
   assert.deepEqual(more, []);
@@ -267,9 +272,16 @@ test('Jira: the largest note the Builder may record fits the comment the adapter
   const doubles = jiraDoubles({ cards: [pag] });
   const adapter = jiraConversation(doubles.tracker);
   // One paragraph per line, as the Builder writes them, up to the characters the tool accepts: the whole note has to fit.
-  const text = Array.from({ length: 1000 }, (_, n) => `Medição ${String(n).padStart(4, '0')}`).join('\n').slice(0, builderNoteMaxChars);
+  const text = Array.from({ length: 1000 }, (_, n) => `Medição ${String(n).padStart(4, '0')}`)
+    .join('\n')
+    .slice(0, builderNoteMaxChars);
   assert.equal(text.length, builderNoteMaxChars);
-  const comment = { kind: 'note' as const, ...noteIdentity, body: adapter.noteBody({ workId: 'work', executionId: 'execution', text, ref: 'N-4' }), ref: 'N-4' };
+  const comment = {
+    kind: 'note' as const,
+    ...noteIdentity,
+    body: adapter.noteBody({ workId: 'work', executionId: 'execution', text, ref: 'N-4' }),
+    ref: 'N-4',
+  };
   const { commentLimit, commentMaxLines } = adapter;
   assert.equal(comment.body.length <= commentLimit, true, `the note of ${comment.body.length} characters fits the comment of ${commentLimit}`);
   assert.equal(comment.body.split('\n').length <= commentMaxLines!, true, 'one block per line fits the blocks the adapter reads back');
