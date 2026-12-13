@@ -112,8 +112,8 @@ const answer = (stdout: string) =>
 const FORBIDDEN = [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }];
 const publicWorld = { issues: [], pulls: [pull(7, { draft: true }), pull(8, { draft: false })], checks: {} };
 
-// Measured on the real service in a private repository: Pull requests W alone, and with Contents R, are refused with FORBIDDEN; with
-// Contents W both draft/ready mutations apply. The double answers the same, so an under-privileged grant fails a test.
+// A private repository applies the two draft/ready mutations only to a grant that carries Contents W: Pull requests W alone, and with
+// Contents R, are refused. The double answers the same, so a grant too narrow for a private repository fails a test.
 test(
   'in a private repository both draft/ready mutations need contents W: without it they answer FORBIDDEN and the pull request does not change',
   { timeout: remainingMs() },
