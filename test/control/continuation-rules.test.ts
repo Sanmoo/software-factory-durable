@@ -264,10 +264,9 @@ test('AC2: replacement instruction names its reason and the recoverable context 
       scopeUpdates: [{ scopeUpdateId: 's1', reason: 'Only the CHANGELOG line.' }],
     },
   });
-  const prompt = recovered;
-  assert.match(prompt, /^Factory recovery instruction for Ticket/);
+  assert.match(recovered, /^Factory recovery instruction for Ticket/);
   // The pack defines resumption; the prompt never cites a section number.
-  assert.doesNotMatch(prompt, /section \d/i);
+  assert.doesNotMatch(recovered, /section \d/i);
   for (const text of [
     'SESSION_LOST',
     'previous-execution=e1',
@@ -281,7 +280,7 @@ test('AC2: replacement instruction names its reason and the recoverable context 
     'no push or pull request',
     'factory-skills-v4/skills/implement/SKILL.md',
   ])
-    assert.ok(prompt.includes(text), text);
+    assert.ok(recovered.includes(text), text);
   // Scope-only recovery after a completed Execution: no question/answer, the authorized change is the trigger.
   const scopeOnly = recoveryPrompt({
     ticketUrl: 'u',
@@ -474,9 +473,8 @@ test('the initial prompt is exactly the implement line with the Work context, th
     ...base,
     scopeUpdates: Array.from({ length: 8 }, (_value, index) => ({ scopeUpdateId: `s${index}`, reason: `Concrete change ${index}: ${'€'.repeat(1900)}` })),
   });
-  const whole = large;
-  assert.ok(new TextEncoder().encode(whole).length > 15000, 'the scope changes the operator authorized are never cut');
-  for (let index = 0; index < 8; index++) assert.ok(whole.includes(`Concrete change ${index}: ${'€'.repeat(1900)}`), `scope change ${index}`);
+  assert.ok(new TextEncoder().encode(large).length > 15000, 'the scope changes the operator authorized are never cut');
+  for (let index = 0; index < 8; index++) assert.ok(large.includes(`Concrete change ${index}: ${'€'.repeat(1900)}`), `scope change ${index}`);
 });
 
 test('initial, recovery, interruption and reconciliation prompts carry the reference and the summary of a long issue', () => {

@@ -154,8 +154,7 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     question: { questionId: qid, question: 'Which file?', context: 'none named' },
     answer: { text: 'docs/a.md', author: 'sanmoo', origin: 'github-comment' },
   });
-  const prompt = recovered;
-  assert.match(prompt, /^Factory recovery instruction/);
+  assert.match(recovered, /^Factory recovery instruction/);
   for (const part of [
     'https://github.com/acme/project/issues/3',
     'branch=factory/3-abc',
@@ -166,9 +165,9 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     'sanmoo',
     '/artifacts/factory/skill-pack/factory-skills-v2/skills/implement/SKILL.md',
   ])
-    assert.ok(prompt.includes(part), part);
+    assert.ok(recovered.includes(part), part);
   // The pack decides which section defines resumption: the Control never cites a section number (v1-v3 have no such section).
-  assert.doesNotMatch(prompt, /section \d/i);
+  assert.doesNotMatch(recovered, /section \d/i);
   // Worst case (3-byte characters at every limit): the context and the answer both go in, whole, however large the prompt is.
   const big = recoveryPrompt({
     ticketUrl: 'u',
@@ -184,9 +183,8 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     question: { questionId: qid, question: 'é'.repeat(2000), context: '€'.repeat(4000) },
     answer: { text: 'ø'.repeat(2000), author: 'a', origin: 'local-cli' },
   });
-  const wide = big;
-  assert.ok(wide.includes('€'.repeat(4000)) && wide.includes('ø'.repeat(2000)), 'the context and the answer go whole');
-  assert.ok(Buffer.byteLength(wide) > 15000, 'a recovery instruction is never cut to a size of its own');
+  assert.ok(big.includes('€'.repeat(4000)) && big.includes('ø'.repeat(2000)), 'the context and the answer go whole');
+  assert.ok(Buffer.byteLength(big) > 15000, 'a recovery instruction is never cut to a size of its own');
 });
 
 test('review 2: only an unedited comment written after the Question was recorded (and after its published comment) is eligible', () => {
