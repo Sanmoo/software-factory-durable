@@ -393,7 +393,7 @@ exit "\${response%%"
   for (const [name, level] of Object.entries(request.permissions)) if (!ceiling[name] || (level === 'write' && ceiling[name] !== 'write')) process.exit(10);
   trace.permissions = request.permissions;
   trace.repository = target.name;
-  const sequence = readFileSync(${JSON.stringify(traceFile)}, 'utf8').split('\\n').filter(line => line.includes('access_tokens')).length + 1;
+  const sequence = lines(issuedFile).length + 1;
   trace.sequence = sequence;
   body = { token: 'synthetic-installation-secret-' + sequence + '-r' + target.id, expires_at: new Date(now + (world.tokenLifetimeSeconds ?? 3600) * 1000).toISOString(), permissions: request.permissions,
     repositories: [{ id: target.id, full_name: target.name, owner: { login: target.name.split('/')[0] } }] };
@@ -902,8 +902,10 @@ function worldHandle(
     native,
     /** An installation token minted with exactly `permissions` (any subset of the installation's), as the access-token creation of the
      * installation mints one: every request made with it carries those permissions, whatever the client asks for. It lets a test hold an
-     * under-privileged grant, which the Factory's own issuance never produces on purpose. */
+     * under-privileged grant, which the Factory's own issuance never produces on purpose. The ledger it appends to is also what numbers
+     * the tokens this world issues, so a minted token and an issued one never share a number. */
     async mint(permissions: Record<string, string>, repositoryId = 3): Promise<string> {
+      const world = JSON.parse(await readFile(join(root, 'world.json'), 'utf8')) as { clockOffsetSeconds?: number; tokenLifetimeSeconds?: number };
       let ledger = '';
       try {
         ledger = await readFile(issuedFile, 'utf8');
@@ -911,7 +913,8 @@ function worldHandle(
         // no token issued yet
       }
       const token = `synthetic-installation-secret-${ledger.split('\n').filter(Boolean).length + 1}-r${repositoryId}`;
-      appendFileSync(issuedFile, JSON.stringify({ token, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), permissions }) + '\n');
+      const expiresAt = new Date(Date.now() + ((world.clockOffsetSeconds ?? 0) + (world.tokenLifetimeSeconds ?? 3600)) * 1000).toISOString();
+      appendFileSync(issuedFile, JSON.stringify({ token, expiresAt, permissions }) + '\n');
       return token;
     },
     async update(change: (world: World) => void) {
