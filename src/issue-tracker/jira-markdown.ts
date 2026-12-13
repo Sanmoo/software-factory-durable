@@ -15,9 +15,10 @@ export type AdfMark = { type: string; attrs?: Record<string, unknown> | undefine
 export type AdfDocument = { type: 'doc'; version: 1; content: AdfNode[] };
 
 /**
- * Characters Jira Cloud holds in one comment: a conversion that would exceed it is sent as plain text, as before the conversion. The
- * publishers of the Control state the same bound on their own, because they reach the adapter through its contract and never by importing
- * a value of this module; changing it here means changing it there too.
+ * Characters of a serialized document Jira Cloud holds in one comment: a conversion that would exceed it is sent as plain text, as before
+ * the conversion. The publishers of the Control state the characters of the text itself on their own — a different quantity, which they
+ * reach through the adapter's contract and never by importing a value of this module: this one is measured on what the Card stores, and
+ * is the one to adjust if the Jira check shows another figure.
  */
 export const jiraCommentLimit = 32767;
 /** Levels of list nesting a converted comment keeps; a deeper list sends the whole comment as plain text. */

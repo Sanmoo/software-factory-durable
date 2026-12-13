@@ -13,7 +13,7 @@ import type { Session } from '../../src/control/durable/store.js';
 import type { JiraCandidateEvaluation, JiraSourceEvaluation } from '../../src/control/durable/jira-evaluation.js';
 import type { JiraEvaluation } from '../../src/control/rules/jira-admission.js';
 import type { JiraOriginTracker, TicketSource } from '../../src/control/types.js';
-import type { JiraCommentPost, JiraTicketRef, JiraVisibleComment } from '../../src/issue-tracker/index.js';
+import { jiraCommentText, type JiraCommentPost, type JiraFactoryComment, type JiraTicketRef, type JiraVisibleComment } from '../../src/issue-tracker/index.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Jira ticket 05 (spec §3 step 4, §4 last paragraph) on real SQLite storage: the refused Card is told once per impediment by a Notice the
@@ -66,24 +66,24 @@ function jiraSite() {
   const knobs = { listing: 'complete' as 'complete' | 'incomplete' | 'forbidden', account: 'acc-factory' };
   let next = 10040;
   const at = '2026-11-21T10:00:00.000Z';
-  const create = (issueId: string, lines: string[], accountId = 'acc-factory') => {
+  const create = (issueId: string, comment: JiraFactoryComment, accountId = 'acc-factory') => {
     const commentId = String((next += 1));
-    (comments[issueId] ??= []).push({ commentId, authorAccountId: accountId, text: lines.join('\n'), createdAt: at, updatedAt: at, restricted: false });
+    (comments[issueId] ??= []).push({ commentId, authorAccountId: accountId, text: jiraCommentText(comment), createdAt: at, updatedAt: at, restricted: false });
     return commentId;
   };
   const unexpected = (name: string) => async () => {
     throw new Error(`unexpected Jira call ${name}`);
   };
   const tracker = {
-    commentText: (comment: { lines: string[] }) => comment.lines.join('\n'),
-    async publishComment(ticket: JiraTicketRef, comment: { lines: string[] }): Promise<JiraCommentPost> {
+    commentText: (comment: JiraFactoryComment) => jiraCommentText(comment),
+    async publishComment(ticket: JiraTicketRef, comment: JiraFactoryComment): Promise<JiraCommentPost> {
       posts.push({ issueId: ticket.issueId, lines: comment.lines });
       const outcome = outcomes.shift() ?? 'ok';
       if (outcome === 'hang') return new Promise(() => {});
       if (outcome === 'refused') return { kind: 'failed', observedAt: at, code: 'JIRA_FORBIDDEN', nextStep: 'Grant Add comments.' };
       if (outcome === 'lost-not-created') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'reconcile' };
-      const commentId = create(ticket.issueId, comment.lines);
-      if (outcome === 'twice') create(ticket.issueId, comment.lines);
+      const commentId = create(ticket.issueId, comment);
+      if (outcome === 'twice') create(ticket.issueId, comment);
       if (outcome === 'lost-created' || outcome === 'twice') return { kind: 'unknown', observedAt: at, code: 'JIRA_TIMEOUT', nextStep: 'reconcile' };
       return {
         kind: 'published',
@@ -233,7 +233,7 @@ test('a POST accepted with its answer lost is confirmed after a restart by the o
   store = await open();
   try {
     // A human copied the header: another account's comment proves nothing.
-    site.create('81017', site.posts[0]!.lines, 'acc-human');
+    site.create('81017', { lines: site.posts[0]!.lines }, 'acc-human');
     site.knobs.listing = 'complete';
     const unavailable: JiraSourceEvaluation = {
       kind: 'unavailable',
