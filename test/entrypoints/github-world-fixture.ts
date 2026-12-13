@@ -151,8 +151,8 @@ export type World = {
   mergeQueue?: number[];
   /** Ticket 15: required-checks world of acme/project (read-only GET endpoints). */
   checks?: ChecksWorld;
-  /** The merge methods the repository's own settings allow, served with GET /repos/{owner}/{repo} (default: all three); null = GitHub serves
-   * none of them, as it does to a token without write access. */
+  /** The merge methods the repository's own settings allow, served with GET /repos/{owner}/{repo} (default: all three) ONLY to a token whose
+   * grant has contents:write, as GitHub does; null = nobody is served them. A read-only grant gets the repository without the fields. */
   mergeSettings?: { allow_merge_commit: boolean; allow_squash_merge: boolean; allow_rebase_merge: boolean } | null;
   /** Ticket 16: POST graphql (draft mutations): answer with this status / GraphQL `errors`; `applied` decides whether the flag changed anyway;
    * `nodeId` reports another node in a success payload. */
@@ -486,8 +486,11 @@ exit "\${response%%"
   // As on GitHub, an installation grant reads the issues (and their comments) of its repository only with the Issues permission.
   else if (method === 'GET' && known && !['read', 'write'].includes(known.permissions?.issues) && (rest === '/issues' || rest === '/labels' ||
     (/^\\/issues\\/\\d+(\\/.*)?$/.test(rest) && issuesOf(repo).some(i => i.number === Number(rest.split('/')[2]))))) { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  // As on GitHub, the merge methods of the repository's own settings (allow_merge_commit, allow_squash_merge, allow_rebase_merge) are
+  // served only to a token whose grant has contents:write; a read-only grant gets the repository without them, which is what makes a read
+  // that asks the wrong grant visible.
   else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, private: repo.private ?? false, default_branch: 'main', owner: { login: repo.name.split('/')[0] },
-    ...(world.mergeSettings === null ? {} : (world.mergeSettings ?? { allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true })) };
+    ...(world.mergeSettings === null || known?.permissions?.contents !== 'write' ? {} : (world.mergeSettings ?? { allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true })) };
   else if (rest === '/labels' && method === 'GET') {
   body = page(repoLabels().map((l, index) => ({ id: l.id ?? 100 + index, name: l.name, color: l.color ?? 'ededed', description: null })));
   } else if (rest === '/labels' && method === 'POST') {
