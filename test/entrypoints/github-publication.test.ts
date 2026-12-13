@@ -150,6 +150,68 @@ test('the activity of a busy trunk is its newest page, read whole despite the cu
   );
 });
 
+test('the push activity of every changed ref is read up to the reading limit of one pass, and the refs Control explains are left out of it', async t => {
+  const tip = (n: number) => n.toString(16).padStart(40, '0');
+  const names = Array.from({ length: 33 }, (_, index) => `people-${String(index + 1).padStart(2, '0')}`);
+  const push = (before: string, after: string) => ({ before, after, activity_type: 'push', timestamp: 'x', actor: { login: 'operator-one', id: 77 } });
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [],
+    refs: { [branch]: head, ...Object.fromEntries(names.map((name, index) => [name, tip(index + 1)])) },
+    activity: Object.fromEntries(names.map((name, index) => [`refs/heads/${name}`, [push(tip(0), tip(index + 1))]])),
+  });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const repository = createCodeRepository({ github });
+  const since = { [`refs/heads/${branch}`]: head, 'refs/heads/main': 'b'.repeat(40) };
+  const started = (await world.trace()).length;
+  const read = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true, refsSince: since });
+  assert.ok(read.kind === 'observed');
+  if (read.kind !== 'observed') return;
+  assert.deepEqual(
+    [Object.keys(read.refActivity ?? {}).length, read.refActivity?.['refs/heads/people-20']?.state, read.refActivity?.['refs/heads/people-33']],
+    [32, 'complete', undefined],
+    'the whole changed set up to the limit of one pass: past sixteen refs, and never the thirty-third',
+  );
+  assert.deepEqual(read.refActivityIncomplete, { read: 32, total: 33 }, 'the read that stopped says how far it went');
+  const askedFrom = async (from: number) =>
+    (await world.trace())
+      .slice(from)
+      .map(entry => entry.endpoint)
+      .filter(endpoint => endpoint.includes('/activity'));
+  assert.equal((await askedFrom(started)).length, 32, 'one activity read per changed ref that was read, and never one more');
+
+  // The refs Control's own records already explain are neither read nor counted: they never use up a reading of the pass.
+  await world.update(value => {
+    value.refs = { ...value.refs, 'people-34': tip(34) };
+  });
+  const secondStart = (await world.trace()).length;
+  const explained = await repository.findPublication({
+    repo: worldScope,
+    issueNumbers: [3],
+    knownBranches: [branch],
+    refs: true,
+    refsSince: since,
+    refsExplained: [
+      { ref: 'refs/heads/people-01', tips: [tip(1)] },
+      { ref: 'refs/heads/people-33', tips: [tip(33)] },
+      { ref: 'refs/heads/people-34', tips: [tip(34)] },
+    ],
+  });
+  assert.ok(explained.kind === 'observed');
+  if (explained.kind !== 'observed') return;
+  assert.deepEqual(
+    [Object.keys(explained.refActivity ?? {}).length, explained.refActivityIncomplete, explained.refActivity?.['refs/heads/people-01']],
+    [31, undefined, undefined],
+    'the explained refs are left out of the set the pass reads',
+  );
+  const explainedReads = await askedFrom(secondStart);
+  assert.deepEqual(
+    [explainedReads.length, explainedReads.some(endpoint => /people-(01|33|34)/.test(endpoint))],
+    [31, false],
+    'no activity is read of a ref Control explains',
+  );
+});
+
 test('review MED 4: discovery lists every branch and tag tip and reports whether the base requires PRs without App bypass', async t => {
   const world = await githubWorld(t, {
     issues: [issue(3)],

@@ -8,6 +8,7 @@ import {
   attemptsOf,
   baseMergeRefs,
   decideDiscovery,
+  explainedRefs,
   descriptionVisualEvidenceOf,
   otherPublications,
   otherWorkBranches,
@@ -16,6 +17,7 @@ import {
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
+  type ExplainedRef,
 } from '../rules/publication.js';
 import { deliveredBaseRefs } from '../rules/base-merge.js';
 import { reconciliationInForce } from '../rules/reconciliation.js';
@@ -81,8 +83,12 @@ const baseProtectionRead = (configured: ConfiguredRepository, base: string) => (
 /** The requirement of the configuration in force (a repository no longer configured decides nothing: its discovery is incomplete). */
 const requiredBaseProtection = (configured: ConfiguredRepository | undefined) => requiresBaseProtection(configured?.requireBaseProtection);
 
-/** After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too. */
-const refsSinceOf = (attempted: boolean, publication: PublicationView) => (attempted && publication.refsBefore ? { refsSince: publication.refsBefore } : {});
+/**
+ * After an attempt, the request's refs snapshot: the push activity of each ref changed since it is read too, except the ones Control's own
+ * records explain (they are no change of the window and cost no reading).
+ */
+const refsSinceOf = (attempted: boolean, publication: PublicationView, explained: readonly ExplainedRef[]) =>
+  attempted && publication.refsBefore ? { refsSince: publication.refsBefore, ...(explained.length ? { refsExplained: [...explained] } : {}) } : {};
 
 /** The own branch tip, refs, base protection and comparisons a complete publication read reported (unknown, never absent, when not). */
 function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
@@ -95,12 +101,17 @@ function observedRemoteFacts(read: ObservedPublicationRead, branch: string) {
         ? read.refs
         : { state: 'unknown' as const, code: read.refs.code },
     baseProtection: !read.baseProtection ? { state: 'unknown' as const, code: 'BASE_PROTECTION_NOT_REPORTED' } : read.baseProtection,
-    ...(read.comparison ? { comparison: read.comparison } : {}),
-    ...(read.activity ? { activity: read.activity } : {}),
-    ...(read.ancestry ? { ancestry: read.ancestry } : {}),
-    ...(read.refActivity ? { refActivity: read.refActivity } : {}),
+    ...optionalRemoteFacts(read),
   };
 }
+/** The facts a complete read reports only when it made the query: a comparison, an activity, a comparison per tip, the activity of the refs. */
+const optionalRemoteFacts = (read: ObservedPublicationRead) => ({
+  ...(read.comparison ? { comparison: read.comparison } : {}),
+  ...(read.activity ? { activity: read.activity } : {}),
+  ...(read.ancestry ? { ancestry: read.ancestry } : {}),
+  ...(read.refActivity ? { refActivity: read.refActivity } : {}),
+  ...(read.refActivityIncomplete ? { refActivityIncomplete: read.refActivityIncomplete } : {}),
+});
 
 /** The own branch as the discovery read it. */
 const observedBranch = (observation: DiscoveryObservation) =>
@@ -130,6 +141,13 @@ export function createDiscovery(deps: {
   const configuredScope = (work: WorkRecord) =>
     deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
 
+  /**
+   * The refs Control's own records explain for this Work's comparison — another Work's own publication at a head recorded for it, and the
+   * adopted merge of the Base — so the read never spends one of its activity readings on them.
+   */
+  const explainedFor = (work: WorkRecord, listing: readonly WorkRecord[]) =>
+    explainedRefs(otherPublications(listing, { workId: work.work_id, repositoryId: work.repository.repositoryId }), baseMergeRefs(work.publication?.baseMerge));
+
   /** The commits that are the Factory's own history on the Work branch: a preservation gate's, and a rewritten tip it followed. */
   const ownHistory = (work: WorkRecord) => [
     ...preservedHeads(work),
@@ -156,6 +174,7 @@ export function createDiscovery(deps: {
     configured: ConfiguredRepository | undefined,
     known: ReturnType<typeof knownOf>,
     attempted: boolean,
+    explained: readonly ExplainedRef[],
   ): Promise<{ observation: DiscoveryObservation; observedAt: string | null }> {
     if (!configured) return { observation: { kind: 'incomplete', code: 'REPOSITORY_NOT_CONFIGURED' }, observedAt: null };
     const publication = work.publication;
@@ -174,7 +193,7 @@ export function createDiscovery(deps: {
         ...(compareFrom ? { compareFrom } : {}),
         preserve: preservationTips(known),
         // Who moved each ref changed since the request's snapshot: only a change the guest may have made blocks.
-        ...refsSinceOf(attempted, publication),
+        ...refsSinceOf(attempted, publication, explained),
       });
       return { observation: discoveryObservation(read, work.ticket, publication.branch, jira), observedAt: read.observedAt };
     } catch {
@@ -284,7 +303,7 @@ export function createDiscovery(deps: {
     const configured = configuredScope(work);
     const preserved = ownHistory(work);
     const known = knownOf(work, run.attempted, preserved);
-    const { observation, observedAt } = await readPublication(work, configured, known, run.attempted);
+    const { observation, observedAt } = await readPublication(work, configured, known, run.attempted, explainedFor(work, run.listing));
     const visualEvidence = await readVisualEvidence(work, work.publication.verified.head, configured);
     const decision = decisionOf({
       work,

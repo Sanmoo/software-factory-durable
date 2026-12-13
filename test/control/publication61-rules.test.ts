@@ -4,6 +4,7 @@ import {
   baseMergeRefs,
   correctableOnGitHub,
   decideDiscovery,
+  guestEffectOutOfScope,
   liveBasisRecoverable,
   otherPublications,
   otherWorkBranches,
@@ -18,6 +19,7 @@ import {
   unpublishedBeforeStopStep,
   verifiedHeadOnOrigin,
 } from '../../src/control/rules/publication.js';
+import type { PushActivity } from '../../src/control/rules/publication.js';
 import type { ExecutionView, PublicationView } from '../../src/control/types.js';
 import { app, expectOf, main, observed, own, type Side } from './publication-discovery-fixture.js';
 
@@ -620,6 +622,47 @@ test('an unexpected ref change names at most 16 refs', () => {
   const tags = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`refs/tags/v${String(index).padStart(2, '0')}`, a.head]));
   const decision = decideDiscovery({ expect: expectOf(a), attempted: true, refsBefore: main, observation: observed(a, { ...main, ...tags }) });
   assert.deepEqual(decision.reasons, [`UNEXPECTED_REF_CHANGE:${Object.keys(tags).slice(0, 16).join(',')}`]);
+});
+
+test('a pass cut short by the reading limit blocks by the reading it could not finish, and never names a ref it did not read', () => {
+  const person = { login: 'operator-one', id: 5 };
+  const zero = '0'.repeat(40);
+  const tip = (n: number) => n.toString(16).padStart(40, '0');
+  const push = (before: string, after: string, actor: { login: string; id: number } | null = person) => ({ before, after, type: 'push', actor, at: 'x' });
+  const complete = (...entries: ReturnType<typeof push>[]) => ({ state: 'complete' as const, entries, truncated: false });
+  const ref = (name: number) => `refs/heads/people-${String(name).padStart(2, '0')}`;
+  const created = (count: number) => Array.from({ length: count }, (_, index) => ref(index + 1));
+  const now = Object.fromEntries(created(33).map((name, index) => [name, tip(index + 1)]));
+  const readByPeople = (count: number): Record<string, PushActivity> =>
+    Object.fromEntries(created(count).map((name, index) => [name, complete(push(zero, tip(index + 1)))]));
+  const decide = (activity: Record<string, PushActivity>, incomplete: { read: number; total: number } | undefined = { read: 32, total: 33 }) =>
+    decideDiscovery({
+      expect: expectOf(a),
+      attempted: true,
+      refsBefore: main,
+      observation: observed(a, { ...now, [`refs/heads/${a.branch}`]: a.head }, activity, incomplete),
+    });
+
+  // Every ref the pass read has people's pushes behind it: the only thing left is the reading it could not finish.
+  const cut = decide(readByPeople(32));
+  assert.deepEqual([cut.outcome, cut.reasons], ['blocked', ['REF_ACTIVITY_INCOMPLETE:32/33']], 'the reading that stopped says how far it went');
+  assert.deepEqual(guestEffectOutOfScope(cut.reasons), [], 'a reading cut short is no effect of the guest');
+
+  // A ref the pass read and nothing explains blocks as it did, next to the reading it could not finish.
+  const byApp = (before: string, after: string) => push(before, after, app);
+  const pushed = decide({ ...readByPeople(32), [ref(5)]: complete(byApp(zero, tip(5))) });
+  assert.deepEqual([pushed.outcome, pushed.reasons], ['blocked', [`UNEXPECTED_REF_CHANGE:${ref(5)}`, 'REF_ACTIVITY_INCOMPLETE:32/33']]);
+  assert.deepEqual(guestEffectOutOfScope(pushed.reasons), [`UNEXPECTED_REF_CHANGE:${ref(5)}`], 'a ref read and unexplained still counts');
+
+  // More changed refs than sixteen, every one read and explained: nothing is left to block the publication.
+  const many = Object.fromEntries(created(20).map((name, index) => [name, tip(index + 1)]));
+  const released = decideDiscovery({
+    expect: expectOf(a),
+    attempted: true,
+    refsBefore: main,
+    observation: observed(a, { ...main, ...many, [`refs/heads/${a.branch}`]: a.head }, readByPeople(20)),
+  });
+  assert.deepEqual([released.outcome, released.reasons], ['linked', []], 'twenty refs people moved: none of them an unexpected change');
 });
 
 test("the other Works' own branches are those of the other Works of the same repository, each once, whatever their state", () => {
