@@ -85,6 +85,9 @@ function budgetExhausted(work: WorkRecord): boolean {
 const refusedBy = (executions: readonly ExecutionView[], gate: (execution: ExecutionView) => number) =>
   executions.reduce((total, execution) => total + gate(execution), 0);
 
+/** The Executions the Factory started alone after a failure (a Recovery), over every Execution of the Work. */
+const recoveriesOf = (executions: readonly ExecutionView[]) => executions.filter(execution => execution.interruption?.reason === 'OPERATIONAL_RECOVERY').length;
+
 /** The refusals of the Preservation gate and of the Description gate of a Work, over every one of its Executions. */
 function gateRefusals(executions: readonly ExecutionView[]) {
   const preservation = refusedBy(executions, execution => execution.preservationGate?.attempts.filter(attempt => attempt.outcome === 'refused').length ?? 0);
@@ -107,7 +110,8 @@ const humanCommitsOf = (work: WorkRecord) => work.incorporationReports?.length ?
  * the count behind each signal and what it spent.
  */
 async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (work: WorkRecord) => Promise<number>): Promise<RetroWorkFacts> {
-  const gates = gateRefusals(executionsOf(work));
+  const executions = executionsOf(work);
+  const gates = gateRefusals(executions);
   return {
     work_id: work.work_id,
     ticket: ticketLabel(work.ticket),
@@ -116,7 +120,7 @@ async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (wor
     passed: passed.has(work.work_id),
     corrections: correctionsOf(work),
     losses: work.losses?.length ?? 0,
-    recoveries: work.previousExecutions.length,
+    recoveries: recoveriesOf(executions),
     questions: work.questions.length,
     budgetExhausted: budgetExhausted(work),
     preservationGateRefusals: gates.preservation,

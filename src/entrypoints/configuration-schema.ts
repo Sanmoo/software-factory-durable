@@ -319,7 +319,6 @@ const mcpProfile = z.strictObject({
   server: identifier,
   tools: z.union([z.literal('all'), z.array(text).min(1).refine(unique, 'Each tool is named once')]),
 });
-/** The installation `triager` block: Triage capacity, the budget of one Triage request and the Investigation Environment limits. */
 /**
  * The factory's `retro` block: off when absent. Every field takes effect on the Retro the factory registers; the fixed ceiling of Works one
  * Retro hands to the Retrospector (20) is not configured here, and the period stays below the retention of the Work details, which only
@@ -334,6 +333,7 @@ const retroSettings = z.strictObject({
   investigationMinutes: positive.default(60),
   attempts: positive.default(2),
 });
+/** The installation `triager` block: Triage capacity, the budget of one Triage request and the Investigation Environment limits. */
 const triager = z.strictObject({
   capacity: positive.default(1),
   investigationMinutes: positive.default(15),
