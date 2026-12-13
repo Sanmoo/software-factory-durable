@@ -4,8 +4,8 @@ import { ticketBriefSection, ticketSummaryChars } from '../../src/control/rules/
 import { assertTicketBriefInPrompts, card, readWhole } from './ticket-brief-prompts.js';
 
 // Every first prompt of a new session of a Jira Work carries the Card's reference and a bounded summary, never its whole description:
-// the Builder reads the whole Card with read_ticket, so the size of a Card never makes a prompt too large.
-test('initial, recovery, interruption and reconciliation prompts carry the reference and the summary of a long Card, within the budget', () => {
+// the Builder reads the whole Card with read_ticket, so the Card's text never travels in the prompt.
+test('initial, recovery, interruption and reconciliation prompts carry the reference and the summary of a long Card', () => {
   assertTicketBriefInPrompts(card);
 });
 

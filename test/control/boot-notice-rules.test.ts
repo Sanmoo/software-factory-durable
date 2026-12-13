@@ -201,11 +201,7 @@ test('every resume prompt of this profile starts with the notice and no longer c
       assert.equal(built.kind, 'prompt');
       return (built as { prompt: string }).prompt;
     },
-    recovery: value => {
-      const built = recoveryPrompt({ ...common, question: null, answer, ...(value ? { recreated: value } : {}) });
-      assert.equal(built.kind, 'prompt');
-      return (built as { prompt: string }).prompt;
-    },
+    recovery: value => recoveryPrompt({ ...common, question: null, answer, ...(value ? { recreated: value } : {}) }),
     interruption: value =>
       interruptionRecoveryPrompt({
         ...common,
@@ -214,8 +210,8 @@ test('every resume prompt of this profile starts with the notice and no longer c
         reviews: true,
         ...(value ? { recreated: value } : {}),
       }),
-    reconciliation: value => {
-      const built = reconciliationPrompt({
+    reconciliation: value =>
+      reconciliationPrompt({
         ...common,
         pullRequest: null,
         expected: { state: 'present', sha: confirmed },
@@ -224,10 +220,7 @@ test('every resume prompt of this profile starts with the notice and no longer c
         localHead: confirmed,
         commits: [],
         ...(value ? { recreated: value } : {}),
-      });
-      assert.equal(built.kind, 'prompt');
-      return (built as { prompt: string }).prompt;
-    },
+      }),
     publication: value => {
       const built = publicationPrompt({
         reason: 'PUBLISH_ONLY_SESSION',
@@ -248,8 +241,7 @@ test('every resume prompt of this profile starts with the notice and no longer c
         verified: { reviewedRound: 1, gates: [], requiredChecks: [] },
         ...(value ? { recreated: value } : {}),
       } as Parameters<typeof publicationPrompt>[0]);
-      assert.equal(built.kind, 'prompt');
-      return (built as { prompt: string }).prompt;
+      return built;
     },
   };
   for (const [name, build] of Object.entries(prompts)) {

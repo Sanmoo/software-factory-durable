@@ -175,7 +175,7 @@ test('the comments reach the Builder in the whole Ticket that read_ticket serves
     scopeUpdates: [],
     ticket: issueBrief,
   });
-  assert.ok(built.kind === 'prompt' && !built.prompt.includes('Approved, but with') && !built.prompt.includes('Ticket comments'));
+  assert.ok(!built.includes('Approved, but with') && !built.includes('Ticket comments'));
 });
 
 test('a Card: every comment in the whole Ticket, a restricted one withheld with the reason, never its text', () => {

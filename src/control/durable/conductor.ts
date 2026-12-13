@@ -1978,7 +1978,7 @@ function conductorOf(deps: ConductorDependencies) {
       const request = await beginLivePublication(session, work.work_id, executionId, invocationId);
       if (request === 'stale') return;
       const pushPolicy = publicationPushPolicy(request);
-      const published = await runPublication({ invocationId, prompt: prompt.prompt, grant, pushPolicy });
+      const published = await runPublication({ invocationId, prompt, grant, pushPolicy });
       if (published !== undefined) await gateDescription({ checkoutPath, publication: request, pushPolicy, session: published });
     };
     /**

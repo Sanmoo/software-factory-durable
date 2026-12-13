@@ -52,10 +52,10 @@ export const promptsOf = (ticket: TicketBrief) => {
     ticket,
   });
   return {
-    initial: initial.kind === 'prompt' ? initial.prompt : '',
-    recovery: recovered.kind === 'prompt' ? recovered.prompt : '',
+    initial,
+    recovery: recovered,
     interruption: interruptionRecoveryPrompt({ ...common, ticketUrl: ticket.url, reason: 'OPERATIONAL_RECOVERY', code: 'BOOT_LOST', reviews: true, ticket }),
-    reconciliation: reconciled.kind === 'prompt' ? reconciled.prompt : '',
+    reconciliation: reconciled,
   };
 };
 /** The reference, the summary up to its bound and the read_ticket instruction, in all four prompts. */

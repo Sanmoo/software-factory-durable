@@ -154,8 +154,7 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     question: { questionId: qid, question: 'Which file?', context: 'none named' },
     answer: { text: 'docs/a.md', author: 'sanmoo', origin: 'github-comment' },
   });
-  assert.equal(recovered.kind, 'prompt');
-  const prompt = recovered.kind === 'prompt' ? recovered.prompt : '';
+  const prompt = recovered;
   assert.match(prompt, /^Factory recovery instruction/);
   for (const part of [
     'https://github.com/acme/project/issues/3',
@@ -185,8 +184,7 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     question: { questionId: qid, question: 'é'.repeat(2000), context: '€'.repeat(4000) },
     answer: { text: 'ø'.repeat(2000), author: 'a', origin: 'local-cli' },
   });
-  assert.equal(big.kind, 'prompt');
-  const wide = big.kind === 'prompt' ? big.prompt : '';
+  const wide = big;
   assert.ok(wide.includes('€'.repeat(4000)) && wide.includes('ø'.repeat(2000)), 'the context and the answer go whole');
   assert.ok(Buffer.byteLength(wide) > 15000, 'a recovery instruction is never cut to a size of its own');
 });
@@ -398,11 +396,7 @@ const recovery = {
   question: null,
   answer: null,
 };
-const promptOf = (input: Partial<Parameters<typeof recoveryPrompt>[0]>) => {
-  const result = recoveryPrompt({ ...recovery, ...input });
-  assert.equal(result.kind, 'prompt');
-  return result.kind === 'prompt' ? result.prompt.split('\n') : [];
-};
+const promptOf = (input: Partial<Parameters<typeof recoveryPrompt>[0]>) => recoveryPrompt({ ...recovery, ...input }).split('\n');
 const recoveryHead = (ended: string, reviews = '') => [
   'Factory recovery instruction for Ticket https://github.com/acme/project/issues/3.',
   `Execution context (from the Factory, authoritative): repository=acme/project base=main base-commit=${'a'.repeat(40)} branch=factory/3-abc checkout=/workspace/checkout ` +
@@ -537,8 +531,7 @@ test('a recovery instruction carries every effect, the context of the Question a
     answer: { text: `x${'z'.repeat(20000)}`, author: 'a', origin: 'local-cli' },
     known,
   });
-  assert.equal(result.kind, 'prompt');
-  const prompt = result.kind === 'prompt' ? result.prompt : '';
+  const prompt = result;
   const lines = prompt.split('\n');
   assert.ok(Buffer.byteLength(prompt) > 15000, 'the prompt is over the removed budget and still goes out whole');
   assert.ok(lines.includes('Context you gave:') && lines.includes(`c${'o'.repeat(4000)}`), 'the context the Builder gave is always there');
