@@ -8,7 +8,7 @@ import type { LizardCommandResult, LizardServiceResult } from './service.js';
  */
 export const lizardRootfs = '/img/rootfs';
 /** The Factory agent inside the rootfs, at the path the other adapters' images carry it too. */
-export const lizardAgent = `${lambdaGuestPin.directory}/factory-agent`;
+const lizardAgentPath = `${lambdaGuestPin.directory}/factory-agent`;
 
 /** One short command of the native exec: a name for the Operator and the argv the Sandbox runs without a shell. */
 export type RootfsStep = { name: string; argv: string[] };
@@ -49,13 +49,13 @@ export function agentBoot(payload: BootPayload, rootfs: string = lizardRootfs): 
   const environment = shellQuote(`FACTORY_BOOT_PAYLOAD=${JSON.stringify(payload)}`);
   return {
     name: 'agent-boot',
-    argv: ['/bin/sh', '-c', `${environment} setsid chroot ${rootfs} ${lizardAgent} boot >/var/log/factory-boot.log 2>&1 </dev/null &`],
+    argv: ['/bin/sh', '-c', `${environment} setsid chroot ${rootfs} ${lizardAgentPath} boot >/var/log/factory-boot.log 2>&1 </dev/null &`],
   };
 }
 
 /** The Environment contract checked inside the booted rootfs by the agent's doctor, which reports on the standard output. */
 export function doctorInRootfs(rootfs: string = lizardRootfs): string[] {
-  return ['chroot', rootfs, lizardAgent, 'doctor'];
+  return ['chroot', rootfs, lizardAgentPath, 'doctor'];
 }
 
 /** The native exec of one Sandbox: one short command, to its end, with Lizard's own limit. */

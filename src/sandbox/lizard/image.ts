@@ -317,7 +317,7 @@ async function startedSnapshot({
   if (!current.ok && current.failure.kind !== 'not-found') return unreachable('reading the snapshot of this Work', current.failure);
   if (!current.ok) return failed(`The snapshot this Work started with (${recorded.snapshotName}) no longer exists; a Work is never moved to another snapshot.`);
   // A snapshot still being taken is waited for, never built again: this Work already started with it.
-  const settled = await awaited({ wait, name: recorded.snapshotName, service }, current.value);
+  const settled = await awaitSettledSnapshot({ wait, name: recorded.snapshotName, service }, current.value);
   return isRefusal(settled) ? settled : { status: 'success', environment, base: identityOf(recorded, true) };
 }
 
@@ -357,7 +357,7 @@ async function settledSnapshot(input: ImageInput, retry: boolean): Promise<Prepa
     const missing = await builtOrWaited(input);
     return isRefusal(missing) ? missing : readySnapshot(input, missing.snapshot, missing.built, missing.builtHere);
   }
-  const settled = await awaited(input, known);
+  const settled = await awaitSettledSnapshot(input, known);
   return isRefusal(settled) ? settled : readySnapshot(input, settled, null, false);
 }
 
@@ -416,7 +416,7 @@ async function awaitOtherBuild(input: ImageInput, requestedAt: number): Promise<
   const deadline = requestedAt + (input.wait.buildTimeoutSeconds + input.wait.snapshotTimeoutSeconds) * 1000;
   for (;;) {
     const found = await input.service.snapshot(input.name);
-    if (found.ok) return awaited(input, found.value);
+    if (found.ok) return awaitSettledSnapshot(input, found.value);
     if (found.failure.kind !== 'not-found') return unreachable('reading the snapshot of the build in progress', found.failure);
     if (input.wait.now() >= deadline)
       return incomplete(`The build of ${input.name} another Prepare started did not finish within its time; Prepare again builds the key.`);
@@ -436,8 +436,11 @@ async function forgetRefused(input: ImageInput): Promise<PrepareResult | null> {
   return null;
 }
 
-/** A snapshot of the key that is still being taken: the Work waits for it instead of building the same key a second time. */
-async function awaited(
+/**
+ * The snapshot of the key settled: one already ready is answered at once, one still being taken is polled to its end (the Work waits for
+ * it instead of building the same key a second time), and one taken and refused is answered as the failure it is.
+ */
+async function awaitSettledSnapshot(
   { wait, name, service }: { wait: LizardImageWait; name: string; service: LizardService },
   first: LizardSnapshot,
 ): Promise<LizardSnapshot | PrepareResult> {
@@ -498,13 +501,13 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
 async function snapshotTaken(input: ImageInput, id: string): Promise<{ snapshot: LizardSnapshot; own: boolean } | PrepareResult> {
   const taken = await input.service.takeSnapshot({ sandboxId: id, name: input.name });
   if (taken.ok) {
-    const snapshot = await awaited(input, taken.value);
+    const snapshot = await awaitSettledSnapshot(input, taken.value);
     return isRefusal(snapshot) ? snapshot : { snapshot, own: true };
   }
   if (taken.failure.kind !== 'conflict') return failed(`The snapshot of ${input.name} was not taken: ${describeFailure(taken.failure)}`);
   const existing = await input.service.snapshot(input.name);
   if (!existing.ok) return unreachable('reading the snapshot another Prepare saved first', existing.failure);
-  const snapshot = await awaited(input, existing.value);
+  const snapshot = await awaitSettledSnapshot(input, existing.value);
   return isRefusal(snapshot) ? snapshot : { snapshot, own: false };
 }
 
