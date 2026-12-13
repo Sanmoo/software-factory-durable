@@ -72,6 +72,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
           'mcp__factory__bash',
           'mcp__factory__edit',
           'mcp__factory__read',
+          'mcp__factory__ticket_note',
           'mcp__factory__write',
         ]);
         assert.equal(body.model, modelId);

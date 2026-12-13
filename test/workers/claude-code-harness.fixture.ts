@@ -247,6 +247,8 @@ async function inProcess(
     records: f.records,
     sandbox,
     oauth,
+    // As the worker composition does for a Builder: the question channel is what gives its session `ask_user`.
+    ...(started.context.role === 'builder' ? { questions: { send: async () => ({ status: 'recorded' as const }), containsSecret: () => false } } : {}),
     ...(policies.bootSwap === undefined ? {} : { bootSwap: policies.bootSwap }),
   };
   // The deadline is the injected time when the test gives it: the platform's timer is the signal the test holds for this session, so the test
