@@ -260,6 +260,18 @@ export function readinessAction(input: {
   return { action: wanted, blocked: [], notes: [], authorization };
 }
 
+/**
+ * The evaluation a Question never hides: a Question is asked BECAUSE a stop exists, so the Impediment it records for itself
+ * (`QUESTION_PENDING` of its own Question ids) is no evidence that the stop ended. Those reasons are dropped and the decision is
+ * recomputed; every other reason, and the decision the others give, stands.
+ */
+export function withoutOwnQuestions(evaluation: ReadinessEvaluation, questionIds: ReadonlySet<string>): ReadinessEvaluation {
+  const own = (reason: ReadinessReason) => reason.area === 'impediment' && reason.code === 'QUESTION_PENDING' && questionIds.has(reason.subject!);
+  const reasons = evaluation.reasons.filter(reason => !own(reason));
+  const decision = reasons.some(item => item.certainty === 'confirmed') ? 'not-ready' : reasons.length ? 'unknown' : 'ready';
+  return { ...evaluation, decision, reasons };
+}
+
 /** Internal readiness after an evaluation: `ready` is only confirmed by a recheck (or kept for the same basis); otherwise withdrawn. */
 export function internalReadiness(previous: Pick<ReadinessView, 'internal' | 'latest'> | null, evaluation: ReadinessEvaluation): ReadinessView['internal'] {
   if (evaluation.decision !== 'ready') return evaluation.decision;
