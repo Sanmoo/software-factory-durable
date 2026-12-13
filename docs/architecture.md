@@ -129,7 +129,7 @@ Todo módulo pode importar `contracts`, e quase todos `records`; essas setas for
 | `control`                          | Ciclo de vida do Trabalho. `rules/` são regras puras, sem I/O nem relógio; `durable/` guarda o estado em SQLite via Pi Durable. Fala com os colaboradores só por tipos: as implementações chegam pela composição. |
 | `workers`                          | Sessões de agente (Builder, Revisores, Triager) no Pi ou no Claude Code; ferramentas, handoff, filtro de segredos e política de push.                                                                             |
 | `sandbox`                          | Adapters `lambda`, `daytona` e `lizard`, boot, canal SSH, ferramentas de leitura e escrita, checkout, Ambiente de Investigação.                                                                                   |
-| `issue-tracker`                    | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações.                                                                                                  |
+| `issue-tracker`                    | Leitura de Tickets e dependências nativas no GitHub e no Jira; publicação de Perguntas, Avisos e Reivindicações e Notas do Builder.                                                                               |
 | `code-repository`                  | Fatos de branches, PRs, checks, pilhas (stacked PRs) e entrega no GitHub.                                                                                                                                         |
 | `protocol`                         | Envelopes versionados dos canais locais (CLI ↔ Controlador, Controlador ↔ workers).                                                                                                                               |
 | `records`                          | Registros e evidências em disco, com redação de segredos; contexto, não um segundo banco de controle.                                                                                                             |
@@ -168,7 +168,9 @@ Os nomes dos estados no diagrama são ilustrativos; os termos oficiais estão no
    outro Trabalho. Há recusas explícitas, como um PR alheio que já fecha o Ticket ou um Ticket com sub-issues.
 2. **Executar.** Com um **Slot** livre, começa uma **Execução**: o adapter sobe um Sandbox com o checkout da branch do
    Trabalho, e o Builder recebe o Ticket, a base e as instruções do repositório. A Execução seguinte volta ao mesmo adapter se
-   houver Slot; senão migra para outro, partindo da branch.
+   houver Slot; senão migra para outro, partindo da branch. Quando o Ticket, um review humano ou as instruções do repositório
+   pedem um registro no Ticket, o Builder registra uma **Nota do Builder** durante a Execução, e a fábrica a publica no Ticket
+   quando a Execução termina ([ADR 0027](adr/0027-builder-note-preserved-by-a-tool-published-at-execution-end.md)).
 3. **Perguntar.** Diante de uma ambiguidade, o Builder abre uma **Pergunta** no Ticket. Antes de sair, publica o trabalho
    parcial na branch, e o Controlador confere no ambiente que nada ficou sem push. Só então o Sandbox é encerrado e o Slot
    liberado. Uma resposta autorizada recoloca o Trabalho na fila, e a mesma sessão do Builder continua num boot novo
