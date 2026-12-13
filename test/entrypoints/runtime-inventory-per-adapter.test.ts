@@ -237,3 +237,27 @@ test("the Lizard adapter is inventoried by its own account: the Sandbox its boot
   const stateOf = (id: string) => boot.account.account.sandboxes.find(item => item.id === id)!.state;
   assert.deepEqual([stateOf(orphan.value.id), stateOf(boot.idOf(boot.boot))], ['deleted', 'running']);
 });
+
+test('with Lambda and Lizard configured, an unreachable Lizard project makes only Lizard unavailable: the Lambda inventory is listed', async t => {
+  const h = await installation(t);
+  await h.lambdaBoot();
+  // The key is readable and the account is not: the inventory of that adapter is unknown, never empty.
+  await mkdir(join(h.root, 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(h.root, lizardProfile.apiKeyFile), ['liz', 'test-key'].join('_'), { mode: 0o600 });
+  const account = lizardAccountFake({ reachable: false });
+  const lizardClock = { now: () => account.account.clock.now, sleep: async (milliseconds: number) => account.advance(milliseconds / 1000) };
+
+  const { runtimeInventory, unavailable, refused } = await h.inventory(
+    [lambda, { adapter: 'lizard', concurrency: 1, configuration: lizardProfile }],
+    undefined,
+    { service: account.service, clock: lizardClock },
+  );
+  assert.equal(refused, undefined);
+  assert.deepEqual(
+    unavailable?.map(item => [item.adapter, item.code]),
+    [['lizard', 'SANDBOX_INVENTORY_UNAVAILABLE']],
+  );
+  // The inventory is listed, with what Lambda holds; Lizard is named unavailable, so Control closes only its Slots.
+  assert.ok(typeof runtimeInventory === 'object', JSON.stringify(runtimeInventory));
+  assert.deepEqual([runtimeInventory.environments, runtimeInventory.unavailable], [[{ environment, workId, adapter: 'lambda' }], ['lizard']]);
+});

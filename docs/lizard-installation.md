@@ -134,10 +134,34 @@ Um Sandbox de outra instalação nunca é apagado. Uma lista que falha (key ileg
 **desconhecido** (`SANDBOX_INVENTORY_UNAVAILABLE`), nunca vazio: os Slots dele ficam fechados e os dos outros adapters seguem. Cada
 rodada que achou algo grava um registro em `<raiz>/lizard/reconciliations/`.
 
-## 8. Limites desta release
+## 8. Consumo
 
-- O consumo e os builds deste adapter não são medidos ainda: `factory usage` mostra a resposta como `unavailable`, nunca uma história
-  vazia com zero.
-- O `factory cleanup-images` não apaga snapshots da Lizard.
+A Factory mede **Sandbox-segundos** por boot, do `startedAt` que a Lizard dá ao Sandbox até o instante em que ela confirmou que ele não
+existe mais (a Lizard não guarda instante de um Sandbox apagado), e não usa a API de gastos: não há preço nem valor em dinheiro. O número
+é um teto, que passa do real no máximo uma leitura do fim. Um boot sem um dos dois instantes é **desconhecido**, nunca 0, e um boot que a
+Lizard recusou criar é `not-run`. Os builds de imagem são contados por chave de ambiente. O `factory usage` mostra os dois, como no
+Lambda e no Daytona.
+
+## 9. Cleanup explícito de snapshots
+
+O `factory cleanup-images` cobre também os snapshots da instalação (com os outros adapters configurados, o relatório junta as respostas e
+cada item diz o seu adapter):
+
+```sh
+factory cleanup-images                  # plano: lista os snapshots da instalação e o que os detém
+factory cleanup-images --yes            # apaga todo snapshot removível
+factory cleanup-images <nome> --yes     # apaga um snapshot; recusa se estiver em uso
+```
+
+Um snapshot não tem metadata, então só um com o nome `factory-<instalação>-<32 hex>` é considerado. Um snapshot está **em uso**, e nunca
+é apagado, enquanto o ambiente de algum Trabalho o registra, algum boot não encerrado restaura dele ou ele ainda está `building` (um
+Preparar o está tirando). Pedir pelo nome um snapshot em uso é recusado com `IMAGE_IN_USE` (saída 1); sem `--yes` nada muda. O comando
+roda ao lado do controlador, sem lock: use-o para snapshots de Trabalhos encerrados.
+
+## 10. Limites desta release
+
 - A API, os limites de plano e o comportamento do template `base` mudam sem aviso de compatibilidade, e cada mudança dessas chega como
   Bloqueio do Operador.
+- O tempo de um snapshot não tem limite próprio, e a preparação de um ambiente grande pode levar minutos.
+- A verificação de um snapshot roda num Sandbox descartável e apaga o snapshot recusado; o Trabalho daquela chave de ambiente espera o
+  Operador e o retry (`factory resume <trabalho> --retry-blocked-start <código>`).
