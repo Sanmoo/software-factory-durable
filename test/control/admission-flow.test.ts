@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
-import { githubConsumption, githubDoubles, manualClock, remoteIssue, foreignPull, ticket, scope, withoutClaims, type Remote } from './doubles.js';
+import { githubConsumption, githubDoubles, manualClock, remoteIssue, removeLabel, foreignPull, ticket, scope, withoutClaims, type Remote } from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
@@ -14,6 +14,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const dir = await mkdtemp(join(tmpdir(), 'factory-admission-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
+  // The definition in force, entry label included: a test changes it and starts the controller again, as applying one and restarting does.
+  const repositories: (typeof scope)[] = [scope];
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start(before?: (control: Control) => Promise<unknown>) {
     const time = manualClock();
@@ -23,7 +25,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
       access: {
         tracker: github.tracker,
         repository: github.repository,
-        repositories: [scope],
+        repositories: [...repositories],
         sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
         ...(consumption ? { github: consumption } : {}),
       },
@@ -45,7 +47,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   });
   const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
   const status = async () => (await current!.control.inspect({ kind: 'status' })) as ControlStatus;
-  return { github, start, stop, list, status, storagePath, control: () => current!.control, time: () => current!.time };
+  return { github, start, stop, list, status, storagePath, repositories, control: () => current!.control, time: () => current!.time };
 }
 
 test('AC1/AC2: an eligible Ticket is admitted once with qualified identity; repeated polling does not duplicate', async t => {
@@ -151,6 +153,82 @@ test('AC2: restart over the same storage preserves the index, Work identity and 
     after.works.map(w => w.work_id),
   );
   assert.equal((await h.status()).works.total, 2);
+});
+
+test('a Work admitted under a label keeps it when the definition gives the repository another one, and losing that label still withdraws it', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  const [admitted] = (await h.list()).works;
+  assert.deepEqual(admitted!.authorization.basis, { repositoryConfigured: true, issueState: 'open', label: { id: 55, name: 'ready-for-agent' } });
+  h.repositories[0] = { ...scope, label: 'ready-for-dev' };
+  await h.stop();
+  ({ time } = await h.start());
+  await time.sleeping();
+  for (let cycle = 0; cycle < 3; cycle++) {
+    time.advance();
+    await time.sleeping();
+  }
+  const kept = (await h.list()).works[0]!;
+  assert.deepEqual(
+    [kept.work_id, kept.result, kept.authorization.state, kept.authorization.withdrawal],
+    [admitted!.work_id, 'open', 'authorized', null],
+    'the label recorded at admission still authorizes the Work',
+  );
+  // The label of its admission gone from the issue: the withdrawal of that label, two complete reads in a row.
+  removeLabel(remote.issues[0]!, 'ready-for-agent');
+  time.advance();
+  await time.sleeping();
+  assert.equal((await h.list()).works[0]!.result, 'open', 'one read leaves the window to undo it');
+  time.advance();
+  await time.sleeping();
+  const withdrawn = (await h.list()).works[0]!;
+  assert.deepEqual([withdrawn.work_id, withdrawn.result, withdrawn.authorization.withdrawal?.codes], [admitted!.work_id, 'cancelled', ['LABEL_NOT_PRESENT']]);
+});
+
+test('the label the definition gives now admits new Tickets only: one marked with it is admitted, one marked with the label of an open Work is not', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  h.repositories[0] = { ...scope, label: 'ready-for-dev' };
+  await h.stop();
+  ({ time } = await h.start());
+  await time.sleeping();
+  remote.issues.push(remoteIssue(2, { labels: [{ id: 56, name: 'ready-for-dev' }] }), remoteIssue(3));
+  time.advance();
+  await time.sleeping();
+  assert.deepEqual(
+    (await h.list()).works.map(work => work.ticket.number),
+    [1, 2],
+    'the Ticket marked with the label in force enters; the one marked only with the label of the open Work does not',
+  );
+  assert.deepEqual(
+    (await h.list()).polling.repositories[0]!.candidates!.map(candidate => candidate.ticket.number),
+    [2],
+  );
+});
+
+test('the cycle of a Work admitted under a label takes that label off the Ticket after the definition gives the repository another one', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  const [admitted] = (await h.list()).works;
+  h.repositories[0] = { ...scope, label: 'ready-for-dev' };
+  await h.stop();
+  ({ time } = await h.start());
+  await time.sleeping();
+  const accepted = await h.control().accept({ request_id: 'cancel-1', operation: 'cancel', work_id: admitted!.work_id, origin: 'local-cli' });
+  assert.equal((accepted as { outcome: string }).outcome, 'accepted');
+  for (let cycle = 0; cycle < 3; cycle++) {
+    time.advance();
+    await time.sleeping();
+  }
+  const ended = (await h.list()).works[0]!;
+  assert.deepEqual([ended.result, ended.labelExit?.label, ended.labelExit?.state], ['cancelled', 'ready-for-agent', 'confirmed']);
+  assert.deepEqual(remote.issues[0]!.labels, [], 'the label of its admission left the issue');
 });
 
 test("a pull request that is not the Factory's own and claims the Ticket holds admission, reported with its reason and next step", async t => {

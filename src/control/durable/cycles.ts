@@ -532,7 +532,7 @@ export async function acceptNewCycle(
     const ticket = current.ticket;
     const facts = await deps.tracker.readTicket(ticket).catch(() => ({ kind: 'unavailable' as const, code: 'TICKET_READ_FAILED', nextStep: '' }));
     const configuredLabel = deps.configured(current.repository.repository)?.label;
-    authorization = authorizationFacts({ configuredLabel, ticket, facts });
+    authorization = authorizationFacts({ label: configuredLabel, ticket, facts });
     if (facts.kind === 'observed') freshLabel = facts.labels.find(item => item.name === configuredLabel) ?? null;
   }
   const observedAt = new Date().toISOString();
