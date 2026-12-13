@@ -3,6 +3,7 @@
 import type { ProposalHandoff } from '../../src/contracts/index.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import type { ExecutionView, PublicationView, VerificationView } from '../../src/control/types.js';
+import type { ReadinessFacts } from '../../src/control/rules/readiness.js';
 
 export const summary = (round: number, head: string, branch: string, committed: boolean): ProposalHandoff => ({
   version: 1,
@@ -212,5 +213,39 @@ export function observedPull(
     recheck: complete({ headSha: extra.recheckHead ?? sha, baseRef: 'main', state: extra.state ?? 'open', merged: extra.merged ?? false }),
     final: { baseTip: complete(tip), classic: complete({ kind: 'none', evidence: 'STATUS_CHECKS_NOT_ENFORCED', settings: null }), rules: complete(rules) },
     limitations: [],
+  };
+}
+
+/** The instant the readiness record below was observed at. */
+const readinessAt = '2026-11-15T12:00:00.000Z';
+/** Complete readiness facts of a published, verified Work AND every other condition satisfied: a caller overrides only what it tests. */
+export function readinessFacts(workId: string, overrides: Partial<ReadinessFacts> = {}): ReadinessFacts {
+  return {
+    result: 'open',
+    current: true,
+    publication: readyPublication(workId),
+    execution: basisExecution(),
+    previousExecutions: [],
+    impediments: [],
+    dependencies: {
+      latest: {
+        evaluationId: 'd',
+        attemptId: 'p',
+        source: 'github-rest',
+        observedAt: readinessAt,
+        evaluatedAt: readinessAt,
+        access: [],
+        completeness: 'complete',
+        conclusion: 'satisfied',
+        blockers: [],
+        reasons: [],
+        limitations: [],
+      },
+      lastComplete: null,
+    },
+    queue: { pending: false },
+    correction: null,
+    pendingRecovery: null,
+    ...overrides,
   };
 }

@@ -14,7 +14,7 @@ import {
   type ReadinessFacts,
 } from '../../src/control/rules/readiness.js';
 import type { ChecksEvaluation, ExecutionView, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
-import { basisExecution, head, observedPull, readyPublication } from './readiness-fixtures.js';
+import { basisExecution, head, observedPull, readinessFacts, readyPublication } from './readiness-fixtures.js';
 
 // Ticket 16 rules (R): internal readiness from current evidence only, independent reasons, and the conversion that applies to the observed flag.
 const workId = '11111111-2222-4333-8444-555555555555';
@@ -27,36 +27,7 @@ const expect = {
 };
 const checksOf = (observation: Parameters<typeof observedPull>[0] = {}): ChecksEvaluation =>
   evaluateChecks({ at, expect, observation: observedPull(observation) });
-function facts(overrides: Partial<ReadinessFacts> = {}): ReadinessFacts {
-  return {
-    result: 'open',
-    current: true,
-    publication: readyPublication(workId),
-    execution: basisExecution(),
-    previousExecutions: [],
-    impediments: [],
-    dependencies: {
-      latest: {
-        evaluationId: 'd',
-        attemptId: 'p',
-        source: 'github-rest',
-        observedAt: at,
-        evaluatedAt: at,
-        access: [],
-        completeness: 'complete',
-        conclusion: 'satisfied',
-        blockers: [],
-        reasons: [],
-        limitations: [],
-      },
-      lastComplete: null,
-    },
-    queue: { pending: false },
-    correction: null,
-    pendingRecovery: null,
-    ...overrides,
-  };
-}
+const facts = (overrides: Partial<ReadinessFacts> = {}): ReadinessFacts => readinessFacts(workId, overrides);
 const evaluate = (
   input: {
     facts?: Partial<ReadinessFacts>;
