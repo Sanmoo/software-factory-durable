@@ -614,6 +614,9 @@ async function verifyContract(input: ImageInput, snapshot: LizardSnapshot) {
   }
 }
 
+/** The states in which a Sandbox of the Factory's will not run: deleted by its deadline, or stopped by the platform. */
+export const lizardEndedStates = new Set(['deleted', 'stopped', 'error', 'failed']);
+
 /** Reads a Sandbox until it is in `state`; a Sandbox Lizard no longer has, or one that ended, ends the wait with its refusal. */
 async function awaitState(input: ImageInput, id: string, state: string, seconds: number, what: string): Promise<LizardSandbox | PrepareResult> {
   const deadline = input.wait.now() + seconds * 1000;
@@ -624,14 +627,11 @@ async function awaitState(input: ImageInput, id: string, state: string, seconds:
       return unreachable(`reading ${what}`, read.failure);
     }
     if (read.value.state === state) return read.value;
-    if (endedStates.has(read.value.state)) return failed(`${sentence(what)} is ${read.value.state} before it reached ${state}.`);
+    if (lizardEndedStates.has(read.value.state)) return failed(`${sentence(what)} is ${read.value.state} before it reached ${state}.`);
     if (input.wait.now() >= deadline) return incomplete(`${sentence(what)} did not reach ${state} within ${seconds} s (${read.value.state}).`);
     await input.wait.sleep(input.wait.intervalSeconds * 1000);
   }
 }
-
-/** The states in which a Sandbox of the Factory's will not run: deleted by its deadline, or stopped by the platform. */
-const endedStates = new Set(['deleted', 'stopped', 'error', 'failed']);
 
 /** The detached build followed through the state it leaves: `rootfs` with the id of the image it built, or `failed` with the cause. */
 async function awaitBuild(input: ImageInput, id: string): Promise<{ image: BuiltImage } | PrepareResult> {

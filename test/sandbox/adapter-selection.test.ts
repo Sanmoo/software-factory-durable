@@ -74,7 +74,7 @@ test('a Daytona selection is prepared and started by the Daytona adapter: no San
   });
 });
 
-test('a Lizard selection is prepared by the Lizard adapter, which starts no Work yet', async t => {
+test('a Lizard selection is prepared and started by the Lizard adapter: no Sandbox without a prepared snapshot', async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-adapter-selection-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sandbox = createSandbox({ root, adapter: 'lizard' });
@@ -82,13 +82,18 @@ test('a Lizard selection is prepared by the Lizard adapter, which starts no Work
   // Prepare is the Lizard adapter's own: a Work without a pinned declaration is refused before the account is contacted.
   const prepared = await sandbox.prepare({ workId: 'work-1', configuration: lizard });
   assert.deepEqual([prepared.status, 'code' in prepared && prepared.code], ['failure', 'ENVIRONMENT_NOT_PINNED']);
-  // No boot of this adapter exists yet.
+  // And so is Start: a Work without a snapshot recorded boots nothing, and the account is not contacted.
   assert.deepEqual(await sandbox.start({ environment: `env-${'0'.repeat(64)}` as never, configuration: lizard }), {
     status: 'failure',
-    code: 'SANDBOX_ADAPTER_NOT_RUNNABLE',
+    code: 'ENVIRONMENT_NOT_PREPARED',
   });
   // A profile of another adapter is never prepared or started by the Lizard adapter.
-  assert.deepEqual(await sandbox.prepare({ workId: 'work-1', configuration: { adapter: 'lambda', schemaVersion: 1 } }), {
+  const lambda = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
+  assert.deepEqual(await sandbox.prepare({ workId: 'work-1', configuration: lambda }), {
+    status: 'failure',
+    code: 'SANDBOX_CONFIGURATION_INVALID',
+  });
+  assert.deepEqual(await sandbox.start({ environment: `env-${'0'.repeat(64)}` as never, configuration: lambda }), {
     status: 'failure',
     code: 'SANDBOX_CONFIGURATION_INVALID',
   });

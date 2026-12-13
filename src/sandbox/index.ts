@@ -177,10 +177,10 @@ const sandboxAdapterImplementations = {
     reconcileRuntime: reconcileDaytonaRuntime,
     cleanupImages: cleanupDaytonaImages,
   },
-  // No Work runs on Lizard yet: no boot of it can be live, and it has no runtime or snapshots of the installation to reconcile.
+  // A Lizard boot lives in a recorded boot of the environment; the account's orphans and its snapshots are not reconciled here yet.
   lizard: {
     sandbox: createLizardSandbox,
-    liveEnvironments: async (_root: string): Promise<EnvironmentRef[]> => [],
+    liveEnvironments: (root: string) => liveBootEnvironments(root, 'lizard'),
     reconcileRuntime: async (_input: { root: string; configuration: unknown }) => ({ status: 'not-applicable' as const }),
     cleanupImages: async (_input: { root: string; configuration: unknown; image?: string | undefined; confirm: boolean }) => null,
   },

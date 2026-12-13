@@ -1,5 +1,6 @@
 import type { EnvironmentRef } from '../prepare.js';
 import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../boot/life.js';
+import { bootLabelKey } from '../boot/records.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { ingressHost, type GuestIngress } from '../lambda/ssh-transport.js';
 import { guestSshPort, type IngressToken } from '../lambda/transport.js';
@@ -12,9 +13,9 @@ import { readApiKey } from '../api-key-file.js';
  * The machine of a Daytona boot is a Sandbox: not persistent, created from the Work's image in the image's region, deleted when the boot
  * ends. Each boot is a new Sandbox; none is ever stopped and started again, so no stale disk is reused and no stopped Sandbox keeps costing.
  * There is no terminate hook (a delete does not tell the guest), so no loss marker either.
+ *
+ * Beyond `maxBootSeconds`, before Daytona deletes the Sandbox on its own: a Sandbox orphaned by a dead host costs about one boot at most.
  */
-export const bootLabelKey = 'software-factory-boot';
-/** Beyond `maxBootSeconds`, before Daytona deletes the Sandbox on its own: a Sandbox orphaned by a dead host costs about one boot at most. */
 export const deleteSlackSeconds = 300;
 /**
  * How long the host reuses a preview token before asking a new one (the channel renews it 5 min before). A token Daytona refuses earlier is
