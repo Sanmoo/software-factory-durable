@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { WorkView } from '../../src/control/index.js';
 import type { BootRef, EnvironmentRef, ReadResult } from '../../src/sandbox/index.js';
 import { executionClock } from '../control/budget-doubles.js';
-import { bootLifeWorkers, preservedSession, publishTo } from './boot-life-workers.js';
+import { bootLifeWorkers, preservedSession, publishTo, workBranchPush } from './boot-life-workers.js';
 import { daytonaWorld, executionsOf, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
 
 // The life of a Daytona boot the Factory did not end, and the planned swap, over the shared composed setup (`composed-fixture.ts`;
@@ -30,7 +30,7 @@ async function builderAtWork(t: { after(fn: () => Promise<void> | void): void })
     'builder-initial': async ({ launch, bash, signal }) => {
       signal.addEventListener('abort', () => (aborted = true), { once: true });
       const branch = /branch=(\S+)/.exec(launch.prompt)![1]!;
-      results.push(`push:${outcome(await bash(`git -C /workspace/checkout push origin HEAD:refs/heads/${branch}`, publishTo(daytona, branch, wip)))}`);
+      results.push(`push:${outcome(await bash(workBranchPush(branch), publishTo(daytona, branch, wip)))}`);
       const deploy = bash('mvn deploy', async (_guest, run) => {
         results.push('deploy:started');
         await run.disconnected;
