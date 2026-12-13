@@ -275,10 +275,10 @@ function observedVersions(versions: KnownContext['versions']): ObservedVersions 
   return { spec: canonical(versions.spec, versionId), instructions: canonical(versions.instructions, versionId), head: canonical(versions.head, commitId) };
 }
 /**
- * Explicit replacement instruction for a resumed activation whose session is NOT continued (new boot, new session; spec §5.5/§6.1): the
- * reason of the replacement and the recoverable context — Work, preserved request/instructions, Git, artifacts, known effects — plus what
- * authorizes the resumption (the accepted answer and/or concrete scope changes). Never a bare `continue`, and never a reduction: the whole
- * context goes in it, its parts keeping the bounds they have of their own.
+ * Explicit replacement instruction for a resumed activation whose session is NOT continued (new boot, new session): the reason of the
+ * replacement and the recoverable context — Work, preserved request/instructions, Git, artifacts, known effects — plus what authorizes the
+ * resumption (the accepted answer and/or concrete scope changes). Never a bare `continue`, and never a reduction: the whole context goes in
+ * it, its parts keeping the bounds they have of their own.
  */
 export function recoveryPrompt(input: {
   ticketUrl: string;
