@@ -8,22 +8,23 @@ type Records = Pick<Awaited<ReturnType<typeof createRecords>>, 'find' | 'read'>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha = /^[0-9a-f]{64}$/;
 
-/** One Nota do Builder an invocation preserved, with its stable identity and the reference of its protected record. */
+/** One Nota do Builder a Builder invocation preserved, with its stable identity, that invocation and the reference of its protected record. */
 export type ObservedBuilderNote = {
   noteId: string;
+  invocationId: string;
   text: string;
   sha256: string;
   recordedAt: string | null;
   reference: { workId: string; id: string };
 };
 /**
- * What the notes facet of `observe` established about ONE Builder invocation: the notes it preserved, `absent` when a complete listing holds
- * none, and `uncertain` for anything partial, corrupt or unreadable — never "nothing was noted". The content is returned as recorded; the
- * Control re-checks its hash.
+ * What the notes facet of `observe` established about ONE Execution: every note its Builder invocations preserved (a swap or a correction
+ * opens a new invocation), `absent` when a complete listing holds none, and `uncertain` for anything partial, corrupt or unreadable — never
+ * "nothing was noted". The content is returned as recorded; the Control re-checks its hash.
  */
 export type BuilderNotesObservation = { kind: 'notes'; notes: ObservedBuilderNote[] } | { kind: 'absent' } | { kind: 'uncertain'; code: string };
 
-/** The bytes of one note record, bounded; `code` says why they are not the record of this invocation's note. */
+/** The bytes of one note record, bounded; `code` says why they are not a complete record of this Execution. */
 async function readRecord(records: Records, reference: { workId: string; id: string }) {
   const chunks: Buffer[] = [];
   let offset = 0;
@@ -40,11 +41,11 @@ async function readRecord(records: Records, reference: { workId: string; id: str
 }
 
 type Stored = { context?: Record<string, unknown>; event?: Record<string, unknown> };
-/** The record is this invocation's, of the note it names, with the identity the tool assigned. */
-const ownRecord = (context: Record<string, unknown>, event: Record<string, unknown>, input: { workId: string; executionId: string; invocationId: string }) =>
+/** The record is this Execution's, of the invocation that wrote it, of the note it names, with the identity the tool assigned. */
+const ownRecord = (context: Record<string, unknown>, event: Record<string, unknown>, input: { workId: string; executionId: string }) =>
   context.workId === input.workId &&
   context.executionId === input.executionId &&
-  context.invocationId === input.invocationId &&
+  typeof context.invocationId === 'string' &&
   event.kind === 'builder-note' &&
   typeof event.noteId === 'string' &&
   uuid.test(event.noteId) &&
@@ -58,12 +59,8 @@ const intactText = (event: Record<string, unknown>) =>
   builderNoteTextCode(event.text) === null &&
   builderNoteSha256(event.text) === event.sha256;
 
-/** One note as its record stored it, with the reference of that record, or the code that makes the whole observation uncertain. */
-async function readNote(
-  records: Records,
-  capture: { reference: { workId: string; id: string } },
-  input: { workId: string; executionId: string; invocationId: string },
-) {
+/** One note as its record stored it, with its invocation and the reference of that record, or the code that makes the observation uncertain. */
+async function readNote(records: Records, capture: { reference: { workId: string; id: string } }, input: { workId: string; executionId: string }) {
   const read = await readRecord(records, capture.reference);
   if ('code' in read) return read;
   const stored = JSON.parse(read.text) as Stored;
@@ -74,6 +71,7 @@ async function readNote(
   return {
     note: {
       noteId: event.noteId as string,
+      invocationId: context.invocationId as string,
       text: event.text as string,
       sha256: event.sha256 as string,
       recordedAt: typeof event.recordedAt === 'string' ? event.recordedAt : null,
@@ -82,17 +80,19 @@ async function readNote(
   } as const;
 }
 
-/** The notes a Builder invocation preserved in the Work's Records, located without its completion and without rerunning anything. */
-export async function observeBuilderNoteRecords(
-  records: Records,
-  input: { workId: string; executionId: string; invocationId: string },
-): Promise<BuilderNotesObservation> {
-  const found = await records.find({ workId: input.workId, executionId: input.executionId, invocationId: input.invocationId }).catch(() => null);
+/** The notes a Builder's invocations preserved in the Work's Records, located without its completion and without rerunning anything. */
+export async function observeBuilderNoteRecords(records: Records, input: { workId: string; executionId: string }): Promise<BuilderNotesObservation> {
+  const found = await records.find({ workId: input.workId, executionId: input.executionId }).catch(() => null);
   if (!found || found.completeness !== 'complete') return { kind: 'uncertain', code: 'BUILDER_NOTE_LISTING_INCOMPLETE' };
   const noted = found.captures.filter(capture => capture.context.callId?.startsWith('ticket-note-'));
   if (noted.length === 0) return { kind: 'absent' };
-  // More records than one Execution may write is not a note to read: nothing is published from an unexplained set.
-  if (noted.length > builderNotesPerExecution) return { kind: 'uncertain', code: 'BUILDER_NOTE_RECORD_MULTIPLE' };
+  // More than the bound of ONE invocation is not a note to read: nothing is published from an unexplained set.
+  const perInvocation = new Map<string, number>();
+  for (const capture of noted) {
+    const count = (perInvocation.get(capture.context.invocationId) ?? 0) + 1;
+    if (count > builderNotesPerExecution) return { kind: 'uncertain', code: 'BUILDER_NOTE_RECORD_MULTIPLE' };
+    perInvocation.set(capture.context.invocationId, count);
+  }
   const notes: ObservedBuilderNote[] = [];
   for (const capture of noted) {
     if (capture.state !== 'complete') return { kind: 'uncertain', code: 'BUILDER_NOTE_RECORD_INCOMPLETE' };

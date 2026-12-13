@@ -579,9 +579,9 @@ export type ExecutionPorts = {
      * Absent = a Question whose notification and completion were both lost stays only in Records (the Execution then recovers as a failure). */
     observeQuestion?(input: { workId: string; executionId: string; invocationId: string }): Promise<QuestionObservation>;
 
-    /** The notes facet of `observe`: the Notas do Builder one Builder invocation preserved in the Work's Records, read when the Execution
-     * ends. Absent = no note is read (a composition without the facet records none). */
-    observeBuilderNotes?(input: { workId: string; executionId: string; invocationId: string }): Promise<BuilderNotesObservation>;
+    /** The notes facet of `observe`: the Notas do Builder the Builder invocations of one Execution preserved in the Work's Records, read
+     * when the Execution ends. Absent = no note is read (a composition without the facet records none). */
+    observeBuilderNotes?(input: { workId: string; executionId: string }): Promise<BuilderNotesObservation>;
 
     /** Ticket 29 — Q6 `observe`, usage facet: model usage entries of ONE preserved session (Builder `ref`+`sha256`, or a reviewer's recorded
      * session `file`), read-only and confined; absent = usage is `unavailable` (never zero). Not an invoice. */

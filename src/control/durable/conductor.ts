@@ -1003,16 +1003,11 @@ async function carryBuilderNotes(input: { session: Session; work: WorkRecord; ex
   const observe = input.workers.observeBuilderNotes;
   if (!observe) return;
   const { work, execution } = input;
-  const observation = await observe({ workId: work.work_id, executionId: execution.executionId, invocationId: execution.invocationId }).catch(() => ({
+  const observation = await observe({ workId: work.work_id, executionId: execution.executionId }).catch(() => ({
     kind: 'uncertain' as const,
     code: 'BUILDER_NOTES_UNREADABLE',
   }));
-  await recordBuilderNotes(input.session, {
-    work_id: work.work_id,
-    executionId: execution.executionId,
-    invocationId: execution.invocationId,
-    observation,
-  }).catch(() => {});
+  await recordBuilderNotes(input.session, { work_id: work.work_id, executionId: execution.executionId, observation }).catch(() => {});
 }
 /** A Builder that completed or failed: its end recorded once the gate accepted a completion and the Factory checked a failed boot. */
 async function endWithCompletion(state: ExecutionState, ports: PhasePorts, completed: Exclude<WorkerCompletion, { status: 'question' | 'boot-swap' }>) {

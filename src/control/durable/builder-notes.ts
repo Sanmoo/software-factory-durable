@@ -25,7 +25,7 @@ function noted(work: { builderNotes?: { noteId: string }[] }, note: ObservedBuil
  */
 export async function recordBuilderNotes(
   session: Session,
-  input: { work_id: string; executionId: string; invocationId: string; observation: BuilderNotesObservation | null },
+  input: { work_id: string; executionId: string; observation: BuilderNotesObservation | null },
 ): Promise<NotesRecording> {
   const { observation } = input;
   if (!observation || observation.kind === 'absent') return 'none';
@@ -43,7 +43,7 @@ export async function recordBuilderNotes(
         {
           noteId: note.noteId,
           executionId: input.executionId,
-          invocationId: input.invocationId,
+          invocationId: note.invocationId,
           text: note.text,
           recordedAt: note.recordedAt,
           publication: { effectId: randomUUID(), state: 'intended' as const, failures: 0, comment: null, code: null, updatedAt: at },
