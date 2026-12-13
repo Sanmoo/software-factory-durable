@@ -25,8 +25,11 @@ const maxListDepth = 4;
 /** The only schemes a link or an image may carry; anything else, a relative path included, stays literal text. */
 const linkSchemes = new Set(['http:', 'https:', 'mailto:']);
 
-/** What a conversion keeps while it maps: whether a heading is admitted here, the list depth, and the pathological flag. */
-type Context = { headings: boolean; depth: number; state: { tooDeep: boolean } };
+/**
+ * What a conversion keeps while it maps: whether a heading and the top-level-only blocks (a quote, a table, a rule) are admitted here,
+ * the list depth, and the pathological flag.
+ */
+type Context = { headings: boolean; topBlocks: boolean; depth: number; state: { tooDeep: boolean } };
 
 /**
  * The ADF a comment to send carries. Without `markdown` it is the plain body of the lines, one paragraph per line (an empty line an
@@ -50,7 +53,7 @@ function plainDocument(lines: readonly string[]): AdfDocument {
 function convertedDocument(lines: readonly string[]): AdfDocument | null {
   const [head = '', ...rest] = lines;
   const state = { tooDeep: false };
-  const content = blocks(marked.lexer(rest.join('\n'), { gfm: true }), { headings: true, depth: 0, state });
+  const content = blocks(marked.lexer(rest.join('\n'), { gfm: true }), { headings: true, topBlocks: true, depth: 0, state });
   if (state.tooDeep) return null;
   const literal: AdfNode = head ? { type: 'paragraph', content: [{ type: 'text', text: head }] } : { type: 'paragraph' };
   const document: AdfDocument = { type: 'doc', version: 1, content: [literal, ...content] };
@@ -71,12 +74,15 @@ function paragraphNode(content: AdfNode[]): AdfNode {
 function literalBlock({ token }: BlockRendering): AdfNode[] {
   return [paragraphNode(textNodes(token.raw ?? token.text ?? '', []))];
 }
-/** A heading is admitted at the top of the document only; inside a quote, a list item or a cell it keeps the text, in bold. */
+/**
+ * A heading is admitted at the top of the document only, and it needs text to hold: inside a quote or a list item it keeps the text, in
+ * bold, and a heading with no text keeps an empty paragraph.
+ */
 function headingNode(token: Tokens.Heading, context: Context): AdfNode {
   const content = inline(token.tokens, context.headings ? [] : [{ type: 'strong' }]);
-  if (!context.headings) return paragraphNode(content);
+  if (!context.headings || !content.length) return paragraphNode(content);
   const level = Math.min(Math.max(token.depth, 1), 6);
-  return { type: 'heading', attrs: { level }, ...(content.length ? { content } : {}) };
+  return { type: 'heading', attrs: { level }, content };
 }
 function codeNode(token: Tokens.Code): AdfNode {
   const language = token.lang?.trim().split(/\s+/)[0] ?? '';
@@ -92,9 +98,11 @@ function listNode(token: Tokens.List, context: Context): AdfNode {
   return { type: 'orderedList', ...(start !== 1 ? { attrs: { order: start } } : {}), content };
 }
 function listItemNode(item: Tokens.ListItem, context: Context): AdfNode {
-  const content = blocks(item.tokens, { ...context, headings: false });
+  const content = blocks(item.tokens, { ...context, headings: false, topBlocks: false });
   const check = item.tokens.find(token => token.type === 'checkbox') as Tokens.Checkbox | undefined;
-  return { type: 'listItem', content: check ? taskItem(content, check.checked) : content };
+  const kept = check ? taskItem(content, check.checked) : content;
+  // An item holds at least one block: without any text, it keeps its line as an empty paragraph.
+  return { type: 'listItem', content: kept.length ? kept : [{ type: 'paragraph' }] };
 }
 /** A task item shows the state of its box at the start of its text: `[ ]` or `[x]`. */
 function taskItem(content: AdfNode[], checked: boolean | undefined): AdfNode[] {
@@ -103,12 +111,26 @@ function taskItem(content: AdfNode[], checked: boolean | undefined): AdfNode[] {
   const inlineText = paragraph ? (first.content ?? []) : [];
   return [{ type: 'paragraph', content: [{ type: 'text', text: checked ? '[x] ' : '[ ] ' }, ...inlineText] }, ...(paragraph ? rest : content)];
 }
-function tableNode(token: Tokens.Table): AdfNode {
-  const row = (cells: readonly Tokens.TableCell[], type: 'tableHeader' | 'tableCell'): AdfNode => ({
-    type: 'tableRow',
-    content: cells.map(cell => ({ type, content: [paragraphNode(inline(cell.tokens, []))] })),
-  });
-  return { type: 'table', content: [row(token.header, 'tableHeader'), ...token.rows.map(cells => row(cells, 'tableCell'))] };
+function tableRow(cells: readonly Tokens.TableCell[], type: 'tableHeader' | 'tableCell'): AdfNode {
+  return { type: 'tableRow', content: cells.map(cell => ({ type, content: [paragraphNode(inline(cell.tokens, []))] })) };
+}
+/** A row's cells as one line of text, for a place where no table is admitted. */
+function rowText(cells: readonly Tokens.TableCell[]): AdfNode[] {
+  return cells.flatMap((cell, index) => [...(index ? textNodes(' | ', []) : []), ...inline(cell.tokens, [])]);
+}
+function tableNode(token: Tokens.Table, context: Context): AdfNode[] {
+  if (context.topBlocks) return [{ type: 'table', content: [tableRow(token.header, 'tableHeader'), ...token.rows.map(cells => tableRow(cells, 'tableCell'))] }];
+  // No place for a table here: each row keeps its cells' text, in a paragraph of its own.
+  return [token.header, ...token.rows].map(cells => paragraphNode(rowText(cells)));
+}
+function blockquoteNode(token: Tokens.Blockquote, context: Context): AdfNode[] {
+  const content = blocks(token.tokens, { ...context, headings: false, topBlocks: false });
+  const kept = content.length ? content : [{ type: 'paragraph' }];
+  // No place for a quote here (a quote holds no quote): its blocks keep their own text, without the quote.
+  return context.topBlocks ? [{ type: 'blockquote', content: kept }] : kept;
+}
+function ruleNode(token: Tokens.Generic, context: Context): AdfNode[] {
+  return context.topBlocks ? [{ type: 'rule' }] : [paragraphNode(textNodes(token.raw ?? '---', []))];
 }
 
 type BlockRendering = { token: Tokens.Generic; context: Context };
@@ -119,18 +141,24 @@ const blockRenderers = new Map<string, (rendering: BlockRendering) => AdfNode[]>
   ['paragraph', ({ token }) => [paragraphNode(inline((token as Tokens.Paragraph).tokens, []))]],
   ['text', ({ token }) => [paragraphNode(inline([token], []))]],
   ['code', ({ token }) => [codeNode(token as Tokens.Code)]],
-  ['hr', () => [{ type: 'rule' }]],
-  ['blockquote', ({ token, context }) => [{ type: 'blockquote', content: blocks((token as Tokens.Blockquote).tokens, { ...context, headings: false }) }]],
+  ['hr', ({ token, context }) => ruleNode(token, context)],
+  ['blockquote', ({ token, context }) => blockquoteNode(token as Tokens.Blockquote, context)],
   ['list', ({ token, context }) => [listNode(token as Tokens.List, context)]],
-  ['table', ({ token }) => [tableNode(token as Tokens.Table)]],
+  ['table', ({ token, context }) => tableNode(token as Tokens.Table, context)],
 ]);
 
 type InlineRendering = { token: Tokens.Generic; marks: readonly AdfMark[] };
 const inline = (tokens: readonly Tokens.Generic[] | undefined, marks: readonly AdfMark[]): AdfNode[] =>
   (tokens ?? []).flatMap(token => (inlineRenderers.get(token.type) ?? literalInline)({ token, marks }));
 
+/** The marks one text node may carry: an inline code combines with a link only, so emphasis around it never reaches the code. */
+function combinableMarks(marks: readonly AdfMark[]): AdfMark[] {
+  return marks.some(mark => mark.type === 'code') ? marks.filter(mark => mark.type === 'code' || mark.type === 'link') : [...marks];
+}
 function textNodes(value: string | undefined, marks: readonly AdfMark[]): AdfNode[] {
-  return value ? [{ type: 'text', text: value, ...(marks.length ? { marks: [...marks] } : {}) }] : [];
+  if (!value) return [];
+  const kept = combinableMarks(marks);
+  return [{ type: 'text', text: value, ...(kept.length ? { marks: kept } : {}) }];
 }
 const withMark = (marks: readonly AdfMark[], mark: AdfMark): AdfMark[] => [...marks, mark];
 const children = (token: Tokens.Generic): Tokens.Generic[] => (token as Tokens.Generic & { tokens: Tokens.Generic[] }).tokens;

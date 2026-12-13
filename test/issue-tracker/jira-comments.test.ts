@@ -238,7 +238,20 @@ test('a comment without author or with a body that is not an ADF document is rep
 });
 
 test('a comment flagged as Markdown is POSTed converted, and its re-read is the projection the Control compares with', async () => {
-  const lines = ['<!-- software-factory:triage:7 -->', '## Parecer', '', '- **fato** em `src/jira.ts`', '- ver [a issue](https://example.org/1)'];
+  // The Verdict as an agent writes it, with the constructions the Card admits in no such place (a quote and a table inside an item).
+  const lines = [
+    '<!-- software-factory:triage:7 -->',
+    '## Parecer',
+    '',
+    '- **fato** em `src/jira.ts`',
+    '- ver [a issue](https://example.org/1)',
+    '- item',
+    '  > citação dentro do item',
+    '- item',
+    '  | a | b |',
+    '  | --- | --- |',
+    '  | 1 | 2 |',
+  ];
   const converted = {
     type: 'doc',
     version: 1,
@@ -273,6 +286,36 @@ test('a comment flagged as Markdown is POSTed converted, and its re-read is the 
               },
             ],
           },
+          // A quote and a table have no place inside an item: their text stays there, as paragraphs.
+          {
+            type: 'listItem',
+            content: [
+              { type: 'paragraph', content: [{ type: 'text', text: 'item' }] },
+              { type: 'paragraph', content: [{ type: 'text', text: 'citação dentro do item' }] },
+            ],
+          },
+          {
+            type: 'listItem',
+            content: [
+              { type: 'paragraph', content: [{ type: 'text', text: 'item' }] },
+              {
+                type: 'paragraph',
+                content: [
+                  { type: 'text', text: 'a' },
+                  { type: 'text', text: ' | ' },
+                  { type: 'text', text: 'b' },
+                ],
+              },
+              {
+                type: 'paragraph',
+                content: [
+                  { type: 'text', text: '1' },
+                  { type: 'text', text: ' | ' },
+                  { type: 'text', text: '2' },
+                ],
+              },
+            ],
+          },
         ],
       },
     ],
@@ -285,11 +328,16 @@ test('a comment flagged as Markdown is POSTed converted, and its re-read is the 
   const tracker = createJiraTracker({ scopes: [scope], transport: () => transport });
   assert.equal((await tracker.publishComment(ref, { lines, markdown: true })).kind, 'published');
   assert.deepEqual(calls[0]!.body, { body: converted });
-  assert.equal(tracker.commentText({ lines, markdown: true }), '<!-- software-factory:triage:7 -->\nParecer\nfato em src/jira.ts\nver a issue');
+  assert.equal(
+    tracker.commentText({ lines, markdown: true }),
+    '<!-- software-factory:triage:7 -->\nParecer\nfato em src/jira.ts\nver a issue\nitem\ncitação dentro do item\nitem\na | b\n1 | 2',
+  );
   const listing = await tracker.listComments(ref);
-  assert.deepEqual(listing.kind === 'observed' && listing.comments.map(item => item.text), [
-    '<!-- software-factory:triage:7 -->\nParecer\nfato em src/jira.ts\nver a issue',
-  ]);
+  assert.deepEqual(
+    listing.kind === 'observed' && listing.comments.map(item => item.text),
+    ['<!-- software-factory:triage:7 -->\nParecer\nfato em src/jira.ts\nver a issue\nitem\ncitação dentro do item\nitem\na | b\n1 | 2'],
+    'the read-back is the projection, so a converted Verdict is recognised as the one that was sent',
+  );
 });
 
 test('a comment without the flag is projected as it always was: one line per paragraph', async () => {
