@@ -6,8 +6,9 @@ import { app, expectOf, main, observed, type Side } from './publication-discover
 
 // Rule level (R): the Cleanup of a Delivered Work deletes that Work's own branch, and GitHub's push activity names the Factory App for it (the
 // App of Control and the App of the guest are the same). Another Work's publication window is not the guest's effect just because of that:
-// what Control's own Cleanup recorded explains the deletion — the resource `remote-branch:<branch>` of that Work at exactly the merged own
-// pull request head, with a `removed` attempt. No I/O: the other Works' records are plain data.
+// what Control's own Cleanup recorded explains the deletion — the resource `remote-branch:<branch>` of that Work, a `removed` attempt or an
+// `absent` one when the merge deleted the branch first, at exactly the merged own pull request head or after the App's own pushes moved the
+// branch to it. No I/O: the other Works' records are plain data.
 const a: Side = { workId: '2dd8c691-0000-4000-8000-000000000815', ticket: 815, branch: 'factory/815-2dd8c691', head: '3'.repeat(40), pull: 141 };
 const b: Side = { workId: 'f4f421b6-0000-4000-8000-000000000138', ticket: 138, branch: 'factory/138-f4f421b6', head: 'c'.repeat(40), pull: 137 };
 const c: Side = { workId: '9e0b1c34-0000-4000-8000-000000000900', ticket: 900, branch: 'factory/900-9e0b1c34', head: 'f'.repeat(40), pull: 901 };

@@ -581,9 +581,9 @@ export function guestReachableRefChanges(
   const byApp = (actor: { login: string; id: number }) => actor.id === facts.app.id && actor.login.toLowerCase() === facts.app.login.toLowerCase();
   const otherWork = new Set((facts.otherBranches ?? []).map(branch => `refs/heads/${branch}`));
   const explained = (ref: string) => {
-    const recorded = recordedDeletionOf(facts.cleanups, ref, facts.before[ref], facts.now[ref]);
+    const deleted = deletedBranchCleanup(facts.cleanups, ref, facts.before[ref], facts.now[ref]);
     const pushes = pushesSince(facts.activity?.[ref], facts.before[ref], facts.now[ref]);
-    if (recordedDeletionExplains(recorded, pushes, facts.before[ref], byApp)) return true;
+    if (recordedDeletionExplains(deleted, pushes, facts.before[ref], byApp)) return true;
     if (!pushes || pushes.some(push => !push.actor)) return false;
     const fromApp = pushes.some(push => byApp(push.actor!));
     return !fromApp || (otherWork.has(ref) && facts.now[ref] !== undefined);
@@ -591,24 +591,26 @@ export function guestReachableRefChanges(
   return changed.filter(ref => !explained(ref));
 }
 /**
- * Whether what another Work's Cleanup recorded of a branch deleted since the snapshot explains the deletion: a `removed` result at exactly the
- * snapshot tip (the record Control wrote is the evidence, so no activity is read), or the deletion of the head that Work's own pull request
- * merged, which the effect of the merge explains by its pushes (`mergedBranchDeletion`).
+ * Whether what another Work's Cleanup recorded of a branch deleted since the snapshot explains the deletion: a `removed` result, the deletion the
+ * Cleanup makes, at exactly the snapshot tip (the record Control wrote is the evidence, so no activity is read), or the deletion of the head that
+ * Work's own pull request merged, which `removed` and `absent` both name — `absent` is what is left of a repository that deletes the branch on
+ * the merge, before the Cleanup runs — and which the effect of the merge explains by its pushes (`mergedBranchDeletion`).
  */
 const recordedDeletionExplains = (
-  recorded: OtherWorkCleanup | undefined,
+  cleanup: OtherWorkCleanup | undefined,
   pushes: Push[] | null,
   tip: string | undefined,
   byApp: (actor: { login: string; id: number }) => boolean,
-) => !!recorded && ((recorded.outcome === 'removed' && recorded.headSha === tip) || mergedBranchDeletion(pushes, recorded.headSha, byApp));
+) => {
+  if (cleanup?.outcome !== 'removed' && cleanup?.outcome !== 'absent') return false;
+  return (cleanup.outcome === 'removed' && cleanup.headSha === tip) || mergedBranchDeletion(pushes, cleanup.headSha, byApp);
+};
 /**
- * The other Work's Cleanup of `ref` when `ref` went from its snapshot tip to absent and that Cleanup recorded the deletion (`removed`) or found
- * the branch already gone (`absent`: the repository deletes the branch on the merge, before the Cleanup runs); undefined otherwise.
+ * The other Work's Cleanup of `ref` when `ref` went from its snapshot tip to absent since the snapshot; undefined otherwise (a creation, a move
+ * to a head still there, a branch no Cleanup of another Work planned). What its result and the merged head it names mean is the caller's rule.
  */
-const recordedDeletionOf = (cleanups: readonly OtherWorkCleanup[] | undefined, ref: string, tip: string | undefined, now: string | undefined) =>
-  tip !== undefined && now === undefined
-    ? (cleanups ?? []).find(cleanup => `refs/heads/${cleanup.branch}` === ref && (cleanup.outcome === 'removed' || cleanup.outcome === 'absent'))
-    : undefined;
+const deletedBranchCleanup = (cleanups: readonly OtherWorkCleanup[] | undefined, ref: string, tip: string | undefined, now: string | undefined) =>
+  tip !== undefined && now === undefined ? (cleanups ?? []).find(cleanup => `refs/heads/${cleanup.branch}` === ref) : undefined;
 /**
  * Whether the pushes of a branch deleted since the snapshot are the delivery of another Work whose own pull request merged that branch: the
  * branch left from exactly the head the merge took (`delivery.merge.headSha`), and every push that moved it there from the snapshot tip is the
@@ -623,12 +625,6 @@ const mergedBranchDeletion = (pushes: Push[] | null, headSha: string | null, byA
   return deletion.before === headSha && chain.slice(1).every(push => byApp(push.actor!));
 };
 /**
- * The other Work's Cleanup of `ref` when `ref` went from its snapshot tip to absent and that tip is exactly the merged own pull request head the
- * Cleanup deletes the branch at; undefined otherwise (a creation, a move, another tip, a Work never Delivered).
- */
-const cleanupAt = (cleanups: readonly OtherWorkCleanup[] | undefined, ref: string, tip: string | undefined, now: string | undefined) =>
-  tip !== undefined && now === undefined ? (cleanups ?? []).find(cleanup => cleanup.headSha === tip && `refs/heads/${cleanup.branch}` === ref) : undefined;
-/**
  * Whether every change of `changed` may be the deletion another Work's own Cleanup is making — its attempt recorded as `intended`, its result
  * not recorded yet — so nothing is decided on this read and a later pass reads the ref again (as `unsettledConcurrentPushes`, and never a
  * block on a cleanup that has just run).
@@ -639,7 +635,13 @@ function unsettledCleanups(
   now: Record<string, string>,
   cleanups: readonly OtherWorkCleanup[],
 ): boolean {
-  return changed.length > 0 && changed.every(ref => cleanupAt(cleanups, ref, before[ref], now[ref])?.outcome === 'intended');
+  return (
+    changed.length > 0 &&
+    changed.every(ref => {
+      const deleted = deletedBranchCleanup(cleanups, ref, before[ref], now[ref]);
+      return deleted?.outcome === 'intended' && deleted.headSha === before[ref];
+    })
+  );
 }
 
 const refChange = /^UNEXPECTED_REF_CHANGE:/;
