@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { claimMarkerPrefix, noticeMarkerPrefix, questionMarkerPrefix, replyMarkerPrefix, reportMarkerPrefix, type GitHubScope } from '../contracts/index.js';
+import {
+  builderNoteMarkerPrefix,
+  claimMarkerPrefix,
+  noticeMarkerPrefix,
+  questionMarkerPrefix,
+  replyMarkerPrefix,
+  reportMarkerPrefix,
+  type GitHubScope,
+} from '../contracts/index.js';
 import {
   InvalidGitHubObservation,
   UnverifiedGitHubAccess,
@@ -70,9 +78,10 @@ const questionMarker = (questionId: string) => `<!-- ${questionMarkerPrefix}${qu
 const replyMarker = (replyId: string) => `<!-- ${replyMarkerPrefix}${replyId} -->`;
 const noticeMarker = (noticeId: string) => `<!-- ${noticeMarkerPrefix}${noticeId} -->`;
 const claimMarker = (claimId: string) => `<!-- ${claimMarkerPrefix}${claimId} -->`;
+const noteMarker = (noteId: string) => `<!-- ${builderNoteMarkerPrefix}${noteId} -->`;
 const reportMarker = (reportId: string) => `<!-- ${reportMarkerPrefix}${reportId} -->`;
 /** Every marker of the Factory's own comments: a body that carries one is refused before anything is sent. */
-const markerPrefixes = [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix, claimMarkerPrefix, reportMarkerPrefix];
+const markerPrefixes = [questionMarkerPrefix, replyMarkerPrefix, noticeMarkerPrefix, claimMarkerPrefix, reportMarkerPrefix, builderNoteMarkerPrefix];
 /** The issue (a Ticket) or pull request whose conversation a comment is on: its repository identity and the path of its GitHub URL. */
 type Conversation = { number: number; repositoryId: number; path: 'issues' | 'pull' };
 /**
@@ -97,8 +106,24 @@ function commentIdentity(comment: QuestionComment, effect: CommentEffect) {
     return { id: comment.replyId, correlated: 'replyId' in effect && effect.replyId === comment.replyId, marker: replyMarker, grant: question };
   if (comment.kind === 'notice')
     return { id: comment.noticeId, correlated: 'noticeId' in effect && effect.noticeId === comment.noticeId, marker: noticeMarker, grant: notice };
+  return ownIdentified(comment, effect);
+}
+/** The comments the Factory writes under a grant of their own, each under its own marker: the Claim and a Nota do Builder. */
+function ownIdentified(comment: QuestionComment, effect: CommentEffect) {
   if (comment.kind === 'claim')
-    return { id: comment.claimId, correlated: 'claimId' in effect && effect.claimId === comment.claimId, marker: claimMarker, grant: notice };
+    return {
+      id: comment.claimId,
+      correlated: 'claimId' in effect && effect.claimId === comment.claimId,
+      marker: claimMarker,
+      grant: 'notice-publish' as const,
+    };
+  if (comment.kind === 'note')
+    return {
+      id: comment.noteId,
+      correlated: 'noteId' in effect && effect.noteId === comment.noteId,
+      marker: noteMarker,
+      grant: 'question-publish' as const,
+    };
   return null;
 }
 /** One own comment led by `marker`, as a search reports it: its identity and the text after the marker line. */
@@ -492,6 +517,7 @@ export function createIssueTracker(options: {
     findReply: (ticket, replyId) => findMarked(ticket, replyId, replyMarker(replyId), 'INVALID_REPLY_ID'),
     findNotice: (ticket, noticeId) => findMarked(ticket, noticeId, noticeMarker(noticeId), 'INVALID_NOTICE_ID'),
     findClaim: (ticket, claimId) => findMarked(ticket, claimId, claimMarker(claimId), 'INVALID_CLAIM_ID'),
+    findNote: (ticket, noteId) => findMarked(ticket, noteId, noteMarker(noteId), 'INVALID_NOTE_ID'),
     async postComment(ticket, comment, effect) {
       const scope = executableScope(ticket);
       const observedAt = new Date().toISOString();

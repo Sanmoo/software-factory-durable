@@ -2,7 +2,8 @@
  * The exact tool set of a Factory Builder session for its Host policies, the one rule the worker applies when it offers the tools and the
  * Host applies when it observes the session the worker preserved (#789: two copies of this rule diverged on `read_ticket`, and the Host
  * withheld every session of a Builder served the Ticket). write and bash; read with copied outputs or its pack; edit with an edit bound;
- * ask_user (questions); handoff with the review policy; read_ticket when the Host serves the Ticket. Sorted.
+ * ask_user (questions); ticket_note (the Nota do Builder, which no other role receives); handoff with the review policy; read_ticket when the
+ * Host serves the Ticket. Sorted.
  */
 export function builderToolNames(policies: {
   skillPack?: string | undefined;
@@ -16,6 +17,7 @@ export function builderToolNames(policies: {
     'write',
     'bash',
     'ask_user',
+    'ticket_note',
     ...(policies.copyOutput === true || policies.skillPack !== undefined ? ['read'] : []),
     ...(editOffered('builder', policies.editSourceMaxBytes) ? ['edit'] : []),
     ...(policies.handoff ? ['handoff'] : []),

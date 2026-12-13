@@ -619,6 +619,7 @@ export function githubDoubles(remote: Remote) {
         },
         { number: ref.number, claimId },
       ),
+    findNote: (ref, noteId) => track('findNote', () => ownMarked(ref.number, `software-factory:builder-note:${noteId}`), { number: ref.number, noteId }),
     postComment: (ref, posted, effect) =>
       track(
         'postComment',
@@ -631,7 +632,9 @@ export function githubDoubles(remote: Remote) {
                 ? `software-factory:reply:${posted.replyId}`
                 : posted.kind === 'notice'
                   ? `software-factory:notice:${posted.noticeId}`
-                  : `software-factory:claim:${posted.claimId}`;
+                  : posted.kind === 'note'
+                    ? `software-factory:builder-note:${posted.noteId}`
+                    : `software-factory:claim:${posted.claimId}`;
           const created = comment(`<!-- ${marker} -->\n${posted.body}`, { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, ref.number, factoryAppId);
           const kept = posted.kind === 'claim' ? (remote.claims ??= {}) : (remote.comments ??= {});
           if (outcome !== 'unknown-not-created' && outcome !== 'failed' && outcome !== 'rate-limited' && outcome !== 'transport-failed')

@@ -28,6 +28,7 @@ import { bootSwapRefusal, verifyContinuedCopy, type ReviewerProfile, type Invoca
 import type { ApiKeyProfile } from './harness/types.js';
 import { opencodeGoQuotaReset, providerFailureOf, readOpencodeGoCredential } from './opencode-go.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
+import { recordedTicketNote } from './builder-note.js';
 import { builderHandoff, dueRound, reviewRound, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
 import { ticketTools } from './read-ticket.js';
 import {
@@ -70,6 +71,15 @@ type Options = {
    */
   bootSwap?: AbortSignal;
 };
+
+/** The tools a Builder's own session adds beyond its file tools: the one that records a Nota do Builder, which no other role is offered. */
+function noteTools(
+  context: Invocation['context'],
+  records: Awaited<ReturnType<typeof createRecords>>,
+  critical: () => void,
+): { tool: ToolDefinition; name: string }[] {
+  return context.role === 'builder' ? [{ tool: recordedTicketNote(context, records, critical), name: 'ticket_note' }] : [];
+}
 
 /** Opens the owner's copy of a preserved Builder session only if it is the expected file (name, private regular file, hash and header id). */
 async function reopenSession(sessionsDirectory: string, expected: { file: string; sha256: string; sessionId: string }) {
@@ -442,6 +452,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
         );
         tools.push('ask_user');
       }
+      const notes = noteTools(invocation.context, options.records, critical);
+      customTools.push(...notes.map(entry => entry.tool));
+      tools.push(...notes.map(entry => entry.name));
       // Gate: once a question is asked, every other tool call of this activation is refused before any effect.
       const gated = customTools.map(tool =>
         tool.name === 'ask_user'

@@ -83,6 +83,11 @@ export const noticeMarkerPrefix = 'software-factory:notice:';
 export const claimMarkerPrefix = 'software-factory:claim:';
 /** Stable correlation marker of an Incorporation report on the Work's own pull request or Ticket: `<!-- software-factory:report:<report-id> -->`. */
 export const reportMarkerPrefix = 'software-factory:report:';
+/**
+ * The Nota do Builder (Builder note): the text a Builder records during an Execution with `ticket_note`, which the factory publishes as a
+ * comment on the Work's Ticket when the Execution ends. Its marker, its text bound and the header of its comment.
+ */
+export { builderNoteHeader, builderNoteMarkerPrefix, builderNoteMaxChars, builderNoteTextCode, builderNotesPerExecution } from './builder-note.js';
 /** Stable correlation marker of a published Verdict: first line `<!-- software-factory:triage:<triage-request-id> -->`. */
 export const triageMarkerPrefix = 'software-factory:triage:';
 /**

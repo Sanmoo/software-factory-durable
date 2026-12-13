@@ -446,7 +446,7 @@ test(
     const result = await session.activate({ context: builder, prompt: 'Implement.', signal: f.authority.signal, handoff: { baseCommit: 'a'.repeat(40) } });
     assert.equal(result.status, 'completed');
     assert.deepEqual(events, [{ round: 1, status: 'captured', summary }]);
-    assert.deepEqual(bodies[0]!.tools, ['bash', 'handoff', 'write']);
+    assert.deepEqual(bodies[0]!.tools, ['bash', 'handoff', 'ticket_note', 'write']);
     assert.match(bodies[1]!.text, /HANDOFF_MUST_BE_ALONE/, 'review fix 7: handoff in a mixed batch is refused, not accepted');
     assert.match(bodies[2]!.text, /FACTORY REVIEW RESULTS round 1/, 'results continue the same preserved session');
     assert.match(bodies[3]!.text, /Only one review round is available/);

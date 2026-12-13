@@ -33,6 +33,9 @@ import { observeOpinionRecord, type OpinionObservation } from './opinion-observa
 export type { OpinionObservation } from './opinion-observation.js';
 import { observeQuestionRecord, type QuestionObservation } from './question-observation.js';
 export type { QuestionObservation } from './question-observation.js';
+import { observeBuilderNoteRecords, type BuilderNotesObservation } from './note-observation.js';
+export type { BuilderNotesObservation, ObservedBuilderNote } from './note-observation.js';
+export { builderNoteSha256, builderTicketNote, recordedTicketNote, type RecordedBuilderNote } from './builder-note.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export type { SessionUsage, SessionUsageEntry } from './session-usage.js';
 import { credentialKind } from './harness/index.js';
@@ -396,6 +399,16 @@ export function createWorkers(configuration?: Configuration) {
       const records = await protectedRecords(configuration.root);
       if (!records) return { kind: 'uncertain', code: 'RECORDS_UNAVAILABLE' };
       return observeQuestionRecord(records, input);
+    },
+    /**
+     * The notes facet of `observe`: the Notas do Builder one Builder invocation validated and preserved in the Work's Records, read by the
+     * Control when the Execution ends. Read-only; a partial, corrupt or unreadable listing is uncertain, never "nothing was noted".
+     */
+    async observeBuilderNotes(input: { workId: string; executionId: string; invocationId: string }): Promise<BuilderNotesObservation> {
+      if (!configuration) return { kind: 'uncertain', code: 'WORKER_EXECUTION_NOT_ENABLED' };
+      const records = await protectedRecords(configuration.root);
+      if (!records) return { kind: 'uncertain', code: 'RECORDS_UNAVAILABLE' };
+      return observeBuilderNoteRecords(records, input);
     },
     /** Ticket 29 — Q6 `observe`, usage facet: model usage of one preserved session, read-only and confined (never an invoice). */
     async observeUsage(input: {

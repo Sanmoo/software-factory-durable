@@ -44,7 +44,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       // The same result the Pi's Builder gives its owner.
       assert.deepEqual(Object.keys(result).sort(), ['kind', 'receipt', 'sessionFile', 'sessionTools', 'status']);
       assert.equal(result.status, 'completed');
-      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'write']);
+      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'ticket_note', 'write']);
 
       // The tools reached the Sandbox, the native one did not exist, and each result went back to the model.
       assert.deepEqual(run.disk.calls, [
@@ -319,7 +319,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       const result = run.messages.find(message => message.kind === 'worker-result');
       assert.ok(result, JSON.stringify(run.messages));
       assert.equal(result.status, 'completed');
-      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'handoff', 'read', 'write']);
+      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'handoff', 'read', 'ticket_note', 'write']);
 
       // Two handoffs and the Host's closing capture after the final answer, each captured by the Host before its results.
       const events = run.messages.filter(message => message.kind === 'worker-handoff').map(message => message.event);
@@ -420,7 +420,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
           providerId: 'anthropic',
           modelId,
           skillPack: pack,
-          tools: ['ask_user', 'bash', 'edit', 'read', 'write'],
+          tools: ['ask_user', 'bash', 'edit', 'read', 'ticket_note', 'write'],
         },
       });
       const observe = (session: typeof ref, workers = claudeCodeConfiguration(root)) =>
@@ -538,7 +538,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       assert.deepEqual(run.disk.calls, ['bash echo first']);
       assert.equal(run.api.messages().length, 1);
 
-      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'read_ticket', 'write']);
+      assert.deepEqual(result.sessionTools, ['ask_user', 'bash', 'edit', 'read', 'read_ticket', 'ticket_note', 'write']);
       // #789: the owner withheld the session of every Builder served the Ticket, so the planned swap had no session to continue.
       const ref = await observePreservedSession(installed.root, first.sessions, result.sessionFile, result.sessionTools, { ...launched, ticket });
       assert.ok(ref, 'the owner observes the preserved session');

@@ -90,12 +90,12 @@ test('a Builder session with the Ticket served has read_ticket among its tools, 
   const result = await session.activate('Implement the Ticket.', { ticket });
   assert.equal(result.status, 'completed');
   const tools = (body: string) => ((JSON.parse(body) as { tools?: { function: { name: string } }[] }).tools ?? []).map(item => item.function.name).sort();
-  for (const body of bodies) assert.deepEqual(tools(body), ['bash', 'read_ticket', 'write']);
+  for (const body of bodies) assert.deepEqual(tools(body), ['bash', 'read_ticket', 'ticket_note', 'write']);
   assert.ok(bodies[1]!.includes(JSON.stringify(document.slice(0, 300)).slice(1, -1)), 'the tool result carries the Ticket');
   assert.ok('sessionTools' in result);
-  assert.deepEqual(result.sessionTools, ['bash', 'read_ticket', 'write'], 'the tool is part of the session a continuation is matched against');
-  assert.deepEqual(builderToolNames({ handoff: false, ticket: true }), ['ask_user', 'bash', 'read_ticket', 'write']);
-  assert.deepEqual(builderToolNames({ handoff: false }), ['ask_user', 'bash', 'write']);
+  assert.deepEqual(result.sessionTools, ['bash', 'read_ticket', 'ticket_note', 'write'], 'the tool is part of the session a continuation is matched against');
+  assert.deepEqual(builderToolNames({ handoff: false, ticket: true }), ['ask_user', 'bash', 'read_ticket', 'ticket_note', 'write']);
+  assert.deepEqual(builderToolNames({ handoff: false }), ['ask_user', 'bash', 'ticket_note', 'write']);
 });
 
 test('the worker bootstrap carries the Ticket capture of its own Work, for the Builder and the Reviewers, never for the activation that publishes', () => {

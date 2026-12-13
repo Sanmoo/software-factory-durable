@@ -12,17 +12,18 @@ test('the native Edit is offered only to a Builder with an edit source bound, a 
 });
 
 test('a Builder session has write, bash and ask_user; read with copies or a pack, edit with a bound, handoff with the review policy', () => {
-  assert.deepEqual(builderToolNames({ handoff: false }), ['ask_user', 'bash', 'write']);
-  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 8192, handoff: false }), ['ask_user', 'bash', 'edit', 'write']);
-  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 0, handoff: false }), ['ask_user', 'bash', 'edit', 'write']);
-  assert.deepEqual(builderToolNames({ copyOutput: true, handoff: false }), ['ask_user', 'bash', 'read', 'write']);
-  assert.deepEqual(builderToolNames({ copyOutput: false, handoff: false }), ['ask_user', 'bash', 'write']);
+  assert.deepEqual(builderToolNames({ handoff: false }), ['ask_user', 'bash', 'ticket_note', 'write']);
+  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 8192, handoff: false }), ['ask_user', 'bash', 'edit', 'ticket_note', 'write']);
+  assert.deepEqual(builderToolNames({ editSourceMaxBytes: 0, handoff: false }), ['ask_user', 'bash', 'edit', 'ticket_note', 'write']);
+  assert.deepEqual(builderToolNames({ copyOutput: true, handoff: false }), ['ask_user', 'bash', 'read', 'ticket_note', 'write']);
+  assert.deepEqual(builderToolNames({ copyOutput: false, handoff: false }), ['ask_user', 'bash', 'ticket_note', 'write']);
   assert.deepEqual(builderToolNames({ skillPack: 'factory-skills-v2', editSourceMaxBytes: 1, handoff: true }), [
     'ask_user',
     'bash',
     'edit',
     'handoff',
     'read',
+    'ticket_note',
     'write',
   ]);
 });
@@ -42,12 +43,12 @@ test('a Claude Code session continues only with the same binary version, model, 
     providerId: 'anthropic',
     modelId: 'claude-a',
     skillPack: 'factory-skills-v15',
-    tools: ['ask_user', 'bash', 'write'],
+    tools: ['ask_user', 'bash', 'ticket_note', 'write'],
   };
-  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['write', 'bash', 'ask_user'] }), []);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['write', 'bash', 'ask_user', 'ticket_note'] }), []);
   assert.deepEqual(compareSessionProfile(recorded, { ...recorded, sdkProfile: 'claude-code-9.9.9' }), ['sdkProfile'], 'another binary');
   assert.deepEqual(compareSessionProfile(recorded, { ...recorded, modelId: 'claude-b' }), ['modelId']);
   assert.deepEqual(compareSessionProfile(recorded, { ...recorded, skillPack: 'factory-skills-v14' }), ['skillPack']);
-  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['ask_user', 'bash', 'handoff', 'write'] }), ['tools']);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['ask_user', 'bash', 'handoff', 'ticket_note', 'write'] }), ['tools']);
   assert.deepEqual(compareSessionProfile(recorded, { ...recorded, harness: 'pi', sdkProfile: 'sdk' }), ['harness', 'sdkProfile'], 'to the Pi');
 });

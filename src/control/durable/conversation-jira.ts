@@ -27,6 +27,7 @@ const contents: Partial<Record<ConversationComment['kind'], (ref: string, body: 
   reply: (ref, body) => headedComment('Orientação', { ref, body }),
   cancellation: (ref, body) => headedComment('Cancelamento', { ref, body }),
   report: (ref, body) => incorporationReportComment({ ref, body }),
+  note: (ref, body) => headedComment('Nota do Builder', { ref, body }),
   delivery: (ref, body) => deliveryReportComment({ ref, body }),
 };
 /** A Question's text below its header: plain paragraphs in the Card's syntax (`/factory q<n>:`), once its short reference is fixed. */
@@ -91,5 +92,6 @@ export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments'
       return { kind: 'failed', code: result.code, ...(result.waitSeconds ? { waitSeconds: result.waitSeconds } : {}) };
     },
     questionBody,
+    noteBody: ({ text }) => text,
   };
 }

@@ -69,6 +69,7 @@ import type {
   WorkerSessionRef,
   OpinionObservation,
   QuestionObservation,
+  BuilderNotesObservation,
 } from '../workers/index.js';
 export type { SessionObservation, WorkerSessionRef as SessionRef } from '../workers/index.js';
 import type {
@@ -577,6 +578,10 @@ export type ExecutionPorts = {
     /** Ticket 27 — Q6 `observe`, question facet: the complete `ask_user` request a Builder invocation preserved before its notification/ACK.
      * Absent = a Question whose notification and completion were both lost stays only in Records (the Execution then recovers as a failure). */
     observeQuestion?(input: { workId: string; executionId: string; invocationId: string }): Promise<QuestionObservation>;
+
+    /** The notes facet of `observe`: the Notas do Builder one Builder invocation preserved in the Work's Records, read when the Execution
+     * ends. Absent = no note is read (a composition without the facet records none). */
+    observeBuilderNotes?(input: { workId: string; executionId: string; invocationId: string }): Promise<BuilderNotesObservation>;
 
     /** Ticket 29 — Q6 `observe`, usage facet: model usage entries of ONE preserved session (Builder `ref`+`sha256`, or a reviewer's recorded
      * session `file`), read-only and confined; absent = usage is `unavailable` (never zero). Not an invoice. */
@@ -1782,6 +1787,20 @@ export type WorkNotice = {
   publication: ConversationPublication;
 };
 /**
+ * A Nota do Builder: the text the Builder recorded during an Execution (validated by its tool and preserved in the Work's Records), which the
+ * factory publishes as one comment on the Work's Ticket when the Execution ends. `ref`: the short reference (`N-3`) of a destination that
+ * heads its comments with one (a Jira Card), fixed before its first send; absent until then, and on GitHub.
+ */
+export type BuilderNoteView = {
+  noteId: string;
+  executionId: string;
+  invocationId: string;
+  text: string;
+  recordedAt: string | null;
+  ref?: string;
+  publication: ConversationPublication;
+};
+/**
  * The Claim on the Work's Ticket: one per Work, recorded at its admission and published through the conversation seam (intent before the
  * effect, confirmed by a read, never abandoned); `withdrawn` when the Work ended or its label left before anything was sent.
  */
@@ -2257,6 +2276,8 @@ export type WorkView = {
   cardReplies?: CardReply[];
   /** The Delivery report of a Jira Work whose own pull request was merged (absent until then, and on GitHub). */
   deliveryReport?: DeliveryReport;
+  /** The Notas do Builder of this Work (absent on earlier records), oldest first: one comment on the Ticket each, never edited. */
+  builderNotes?: BuilderNoteView[];
   /** Presentation only, derived on each read (never stored): the Claim the factory could not publish yet, while it retries. */
   unpublishedClaim?: UnpublishedClaimView | null;
   /** Presentation only, derived on each read from the configuration in force (never stored): present only when the base branch is not verified. */
@@ -2412,7 +2433,10 @@ export type WorkView = {
             /* v2 ticket 13 */
           | 'origin-rewrite-followed'
           | 'origin-branch-absent-asked'
-          | 'origin-branch-absent-resolved';
+          | 'origin-branch-absent-resolved'
+          /* a Nota do Builder recorded from what its invocation preserved, and one it could not record (`detail`: note id or code) */
+          | 'builder-note-recorded'
+          | 'builder-note-unrecorded';
         origin: 'controller-dispatch';
         executionId: string;
         detail?: string;

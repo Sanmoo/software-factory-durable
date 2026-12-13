@@ -84,7 +84,7 @@ test(
     const first = await worker('bootA', 'aaaa');
     const asked = await askBuilder(t, first, context(1));
     assert.equal(asked.result.status, 'question');
-    assert.deepEqual(asked.result.sessionTools, ['ask_user', 'bash', 'read', 'write'], 'the worker reports its exact tool set');
+    assert.deepEqual(asked.result.sessionTools, ['ask_user', 'bash', 'read', 'ticket_note', 'write'], 'the worker reports its exact tool set');
     // Owner observation of the preserved session (Host path, not guest; identity/hash from the file itself).
     const launch = {
       context: { role: 'builder' },
@@ -108,7 +108,7 @@ test(
           providerId: 'offline-fixture',
           modelId: 'reader',
           skillPack: 'factory-skills-v4',
-          tools: ['ask_user', 'bash', 'read', 'write'],
+          tools: ['ask_user', 'bash', 'read', 'ticket_note', 'write'],
         },
       ],
     );
@@ -157,7 +157,7 @@ test(
     // finding 2: the PACK decides whether it defines the continue protocol (v1-v3 do not); an explicit pack is required.
     assert.equal(await skillPackContinues('factory-skills-v4'), true);
     for (const older of ['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3'] as const) assert.equal(await skillPackContinues(older), false, older);
-    const v3Session = { ...ref, profile: { ...ref.profile, skillPack: 'factory-skills-v3', tools: ['ask_user', 'bash', 'read', 'write'] } };
+    const v3Session = { ...ref, profile: { ...ref.profile, skillPack: 'factory-skills-v3', tools: ['ask_user', 'bash', 'read', 'ticket_note', 'write'] } };
     const v3Observed = await workers.observe({
       workId: 'continue-work',
       executionId: 'exec-1',

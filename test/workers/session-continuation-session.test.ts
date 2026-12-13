@@ -142,6 +142,7 @@ test('finding 5: the Host tool set derived from the launch policy is exactly the
     'handoff',
     'read',
     'read_ticket',
+    'ticket_note',
     'write',
   ]);
   assert.deepEqual(launchToolNames({ context: { role: 'builder' }, handoff: false, copyOutput: true, editSourceMaxBytes: 0, skillPack: 'factory-skills-v4' }), [
@@ -149,6 +150,7 @@ test('finding 5: the Host tool set derived from the launch policy is exactly the
     'bash',
     'edit',
     'read',
+    'ticket_note',
     'write',
   ]);
 });
