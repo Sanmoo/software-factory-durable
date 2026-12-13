@@ -1,4 +1,4 @@
-# Credits and licenses — factory-skills-v27
+# Credits and licenses — factory-skills-v28
 
 - `implement`, `code-review`, `pr`, `tdd` (with `tests.md`, `mocking.md`) and `codebase-design` (with `DEEPENING.md`,
   `DESIGN-IT-TWICE.md`) are copies **adapted by the Software Factory** of Matt Pocock's skills, `mattpocock-skills` 1.3.1
@@ -128,6 +128,10 @@
   with `ticket_note` when the Ticket, a human review or the repository instructions ask for a result on the Ticket, never as progress
   news, and that the factory publishes each note as a comment on the Ticket when the Execution ends. The prompt templates point at this
   version's guest paths. v1–v26 are unchanged.
+- `factory-skills-v28` (28.0.0, ticket 949) = `factory-skills-v27` with the rule of use of the Nota do Builder: `implement` says to call
+  `ticket_note` only when the Ticket, a human review or the repository's `AGENTS.md` ask for a record on the Ticket (a cause, a measurement,
+  the evidence of a before and after, the result of a research), never as progress news, one note per recorded result and at most three per
+  Execution, and no target beyond the Ticket of the Work. The prompt templates point at this version's guest paths. v1–v27 are unchanged.
 - This pack is distributed with the Factory and versioned as a whole; it is never synchronised with a personal profile, registry or installer.
 - `factory-skills-v2` (2.0.0) derives from `factory-skills-v1` 1.0.0: `implement` turns blockers into one durable Factory question
   (`ask_user`) and adds section 4 (resume after an answer); the prompt templates point at this version's guest paths. Same

@@ -20,7 +20,10 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * v12 plus a role on every skill and prompt, the Triager's `triage` skill, support document and activation prompt template, and the
  * Builder reading the Ticket comments with the precedence between people and the Verdict; v26 = v25 plus the gates the Builder
  * declares (passed/failed/not-run with the reason) trusted by the Factory, which never verifies that a gate ran, and the PR section that lists
- * the gates declared failed or not run). */
+ * the gates declared failed or not run; v27 = ticket 945: v26 plus the Nota do Builder, which the Builder records with `ticket_note` and the
+ * Factory publishes on the Ticket when the Execution ends; v28 = ticket 949: v27 plus the rule of use of the Nota do Builder: only when the
+ * Ticket, a human review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per
+ * Execution). */
 const pack = <T extends string>(id: T) =>
   Object.freeze({
     id,

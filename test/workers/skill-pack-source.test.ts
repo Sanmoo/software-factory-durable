@@ -208,6 +208,21 @@ test('the Builder hands off for review, treats every listed finding, and declare
   assert.match(prompt, /`review-rounds=multi` you hand off again/);
 });
 
+test('the Builder registers a Nota do Builder on the Ticket only when a record is asked for, never as progress news, at most three per Execution', async () => {
+  assertRules(await text('skills/implement/SKILL.md'), [
+    '`ticket_note` is how you register something on the Ticket',
+    "only when the Ticket, a human review or the repository's `AGENTS.md` ask for a record on the Ticket",
+    'a cause, a measurement, the evidence of a before and after, the result of a research',
+    'Never as progress news',
+    'what you are doing, what you already did and what comes next belong to your final message and to the gates you declare',
+    'One note per recorded result, at most three notes per Execution',
+    'the Factory publishes each preserved note as a comment of its own on the Ticket of this Work when the Execution ends',
+    'the tool takes no target',
+    'A refused note says what to correct and the activation goes on',
+  ]);
+  assert.match(await text('CREDITS.md'), /factory-skills-v28` \(28\.0\.0, /);
+});
+
 test('the Builder publishes only inside a Factory-requested activation, one draft pull request with a short body under its own identity', async () => {
   assertRules(await text('skills/implement/SKILL.md'), [
     'Do **not** push, open a pull request or change GitHub state while implementing',
