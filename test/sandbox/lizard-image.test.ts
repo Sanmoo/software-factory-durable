@@ -263,7 +263,7 @@ test('an unmet contract deletes the snapshot and refuses every Work of the key w
 });
 
 test('a failed build refuses the Work with the cause read from the build log, and takes no snapshot', async t => {
-  const { fake, prepare, calls } = await installation(t, { build: 'failed' });
+  const { root, fake, prepare, calls } = await installation(t, { build: 'failed' });
   const refused = await prepare(works.first);
   assert.deepEqual(codeOf(refused), ['failure', 'ENVIRONMENT_BUILD_FAILED']);
   assert.ok(refused.status === 'failure');
@@ -275,6 +275,15 @@ test('a failed build refuses the Work with the cause read from the build log, an
     fake.account.sandboxes.map(sandbox => sandbox.state),
     ['deleted'],
     'the build Sandbox is killed',
+  );
+  // The build ledger says how the build this host asked for ended: a failed one is never left as `requested`.
+  const ledger = (await readFile(join(root, 'lizard', 'image-builds.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line) as { event: string });
+  assert.deepEqual(
+    ledger.map(entry => entry.event),
+    ['requested', 'failed'],
   );
 });
 

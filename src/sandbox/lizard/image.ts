@@ -391,7 +391,10 @@ async function builtOrWaited(input: ImageInput): Promise<{ snapshot: LizardSnaps
   }
   await ledger(input, 'requested');
   const built = await buildSnapshot(input).finally(() => releaseBuild(input, claimed.own));
-  return isRefusal(built) ? built : { ...built, builtHere: built.built !== null };
+  if (!isRefusal(built)) return { ...built, builtHere: built.built !== null };
+  // A build the account or docker answered with a failure is how this installation's build ended: the ledger says so, never `requested`.
+  if (built.status === 'failure' && built.code === 'ENVIRONMENT_BUILD_FAILED') await ledger(input, 'failed');
+  return built;
 }
 
 /** `own`: this Prepare builds the key; `other`: the instant of a build of it another Prepare here started and is still inside. */

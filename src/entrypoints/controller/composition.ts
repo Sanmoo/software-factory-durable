@@ -151,9 +151,10 @@ type AdapterUnder<Service, ImageWait> = {
 /**
  * The runtime inventory the controller owner takes after the exclusive lock and BEFORE the storage opens: the host's own runtime resources, attributed and never ignored, with the repair-free reconciliation of host Git caches a dead owner
  * left in preparation. ADR 0011: each configured adapter is inventoried by its own means and each environment names its adapter. The
- * Lambda adapter's MicroVMs come from its account and the Daytona adapter's Sandboxes from its organization, by the installation tag or label
- * (`reconcileRuntime`): what a boot record still holds is listed, so Control stops the survivors of Executions that are
- * not alive; what it could not end or attribute is an unknown resource. An account that could not be listed makes THAT adapter's inventory
+ * Lambda adapter's MicroVMs come from its account, the Daytona adapter's Sandboxes from its organization, and the Lizard adapter's from its
+ * project (read one by one, because Lizard's list carries no metadata), by the installation tag, label or metadata (`reconcileRuntime`): what a
+ * boot record still holds is listed, so Control stops the survivors of Executions that are not alive; what it could not end or attribute is an
+ * unknown resource. An account that could not be listed makes THAT adapter's inventory
  * unknown (`unavailable`: its Slots stay closed); only when every adapter is unknown is the whole inventory (dispatch stays closed). An
  * adapter the configuration no longer lists refuses the start while a boot of it may run (`refused`); its stopped environments are orphans,
  * left to the Limpeza of their Work. One function for the controller owner and the crash scenario test.
