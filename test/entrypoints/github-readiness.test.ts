@@ -30,7 +30,7 @@ async function compose(t: Parameters<typeof githubWorld>[0], world: Partial<Worl
 const pr = { repo: worldScope, number: 7, nodeId: 'PR_node7' };
 const effect = { effectId: '5f0c0e2e-0000-4000-8000-000000000016' };
 
-test('AC3: ONE ready-for-review mutation on the own PR node under a fresh single-use grant (metadata R, pull requests W) used for nothing else, revoked after', async t => {
+test('AC3: ONE ready-for-review mutation on the own PR node under a fresh single-use grant (metadata R, contents W, pull requests W) used for nothing else, revoked after', async t => {
   const world = await compose(t);
   // Invalid input is refused locally: nothing issued, nothing sent.
   const sent = (await world.trace()).length;
@@ -48,7 +48,7 @@ test('AC3: ONE ready-for-review mutation on the own PR node under a fresh single
   const trace = await world.trace();
   const issued = trace.filter(entry => entry.endpoint.includes('access_tokens'));
   assert.equal(issued.length, issuedBefore + 1, 'a NEW grant, never the cached read grants');
-  assert.deepEqual(issued.at(-1)!.permissions, { metadata: 'read', pull_requests: 'write' });
+  assert.deepEqual(issued.at(-1)!.permissions, { metadata: 'read', contents: 'write', pull_requests: 'write' });
   const grant = (issued.at(-1) as { sequence?: number }).sequence;
   const used = trace.filter(entry => (entry as { grant?: number }).grant === grant);
   assert.deepEqual(
@@ -93,4 +93,43 @@ test('a 5xx or a lost transport after the mutation is UNKNOWN (it may have appli
   });
   const transport = await ambiguous.repository.setDraft(pr, true, { effectId: '5f0c0e2e-0000-4000-8000-000000000018' });
   assert.deepEqual([transport.kind, transport.kind !== 'applied' ? transport.code : null], ['unknown', 'GITHUB_TRANSPORT_UNAVAILABLE']);
+});
+
+// On a private repository the service refuses BOTH draft/ready mutations (reported as GITHUB_GRAPHQL_FORBIDDEN) unless the grant carries
+// Contents W; the world answers as it does, so this test fails if the grant loses it. The applied conversion is what keeps the Work from
+// stopping at CONVERSION_NOT_APPLIED.
+test('num repositório privado, as duas conversões de draft/ready são aplicadas por um grant novo e cada um é revogado', async t => {
+  const world = await compose(t, { repositories: [{ name: 'acme/project', id: 3, installation: 2, private: true }] });
+  const ready = await world.repository.setDraft(pr, false, effect);
+  const back = await world.repository.setDraft(pr, true, { effectId: '5f0c0e2e-0000-4000-8000-000000000019' });
+  assert.deepEqual(
+    [
+      [ready.kind, ready.kind === 'applied' ? ready.draft : null, ready.revocation],
+      [back.kind, back.kind === 'applied' ? back.draft : null, back.revocation],
+    ],
+    [
+      ['applied', false, 'revoked'],
+      ['applied', true, 'revoked'],
+    ],
+  );
+  const trace = await world.trace();
+  const issued = trace.filter(entry => entry.endpoint.includes('access_tokens'));
+  assert.deepEqual(
+    issued.map(entry => entry.permissions),
+    [
+      { metadata: 'read', contents: 'write', pull_requests: 'write' },
+      { metadata: 'read', contents: 'write', pull_requests: 'write' },
+    ],
+    'each conversion under its own fresh grant carrying the permission a private repository needs',
+  );
+  for (const grant of issued.map(entry => entry.sequence)) {
+    assert.deepEqual(
+      trace.filter(entry => entry.grant === grant).map(entry => [entry.method, entry.endpoint]),
+      [
+        ['POST', 'graphql'],
+        ['DELETE', '/installation/token'],
+      ],
+      'single use: the mutation and its revocation, nothing else',
+    );
+  }
 });
