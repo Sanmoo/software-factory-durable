@@ -10,17 +10,11 @@ import {
   startFailureCause,
   verifyControllerLock,
 } from '../../platform/host/index.js';
-import {
-  effectiveDefinition,
-  readConfiguration,
-  type ConfiguredSandboxEntry,
-  type FactoryDefinition,
-  type FactoryDefinitionEffective,
-  type InstallationEffective,
-} from '../configuration.js';
+import { definitionComposer, readConfiguration, type FactoryDefinitionEffective, type TriageAvailability } from '../configuration.js';
 import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
+import { createInvestigationHostProbe } from '../../sandbox/index.js';
 import { applicationRoot, inspectRelease } from '../release.js';
-import type { ComposedFactoryDefinition, composeFactoryDefinition, composeRuntimeInventory } from './composition.js';
+import type { ComposedFactoryDefinition, composeFactoryDefinition, composeRuntimeInventory, FactoryDefinitionCompositionEffective } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
 
@@ -61,12 +55,12 @@ function reportInventory(
  */
 const composeFactoryDefinitionOf =
   (root: string, release: Awaited<ReturnType<typeof inspectRelease>>, github: typeof createGitHubAccess) =>
-  (installation: InstallationEffective, sandboxes: readonly ConfiguredSandboxEntry[]) =>
-  async (definition: FactoryDefinition) =>
+  async (effective: FactoryDefinitionEffective, triage: TriageAvailability) =>
     (await import('./composition.js')).composeFactoryDefinition({
       root,
-      effective: effectiveDefinition(installation, definition, sandboxes),
-      github: github({ root, ...installation.githubApp }),
+      effective,
+      triage,
+      github: github({ root, ...effective.githubApp }),
       ...(release.release ? { release: release.release.release } : {}),
     });
 
@@ -77,13 +71,14 @@ const composeFactoryDefinitionOf =
 async function definitionInForce(
   compose: typeof composeFactoryDefinition,
   composed: ComposedFactoryDefinition | undefined,
-  effective: FactoryDefinitionEffective,
+  effective: FactoryDefinitionCompositionEffective & { triage: TriageAvailability },
   root: string,
   github: ReturnType<typeof createGitHubAccess>,
   release: Awaited<ReturnType<typeof inspectRelease>>,
 ) {
   if (composed) return { status: 'composed' as const, composed };
-  return compose({ root, effective, github, ...(release.release ? { release: release.release.release } : {}) });
+  // The installation's own factory.yaml: its Triage is the one this reading already decided.
+  return compose({ root, effective, triage: effective.triage, github, ...(release.release ? { release: release.release.release } : {}) });
 }
 /** The ports Control is opened with: the composed definition's access, and its Execution and Triage where the composition has them. */
 const portsOf = (composed: ComposedFactoryDefinition) => ({
@@ -183,7 +178,8 @@ async function own(root: string): Promise<number> {
     factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
     composeFactoryDefinition: composeDefinition,
   });
-  if (!validated.configuration.valid) {
+  const installation = validated.installation;
+  if (!validated.configuration.valid || !installation) {
     console.error(
       JSON.stringify({
         code: 'CONFIGURATION_INVALID',
@@ -230,8 +226,9 @@ async function own(root: string): Promise<number> {
   const effective = validated.configuration.effective;
   // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one is applied by a new owner.
   const report = validated.definition;
-  // A new tip is read each cycle and composed before it is applied: the same composition its validation runs.
-  const composeDefinitionInForce = composeDefinition(effective, effective.sandboxes);
+  // A new tip is read each cycle and composed before it is applied: the same composition its validation runs, over the installation's
+  // configuration and the Triage the tip asks of this Host.
+  const composeDefinitionInForce = definitionComposer(installation, createInvestigationHostProbe(), composeDefinition);
   const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composeDefinitionInForce);
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).

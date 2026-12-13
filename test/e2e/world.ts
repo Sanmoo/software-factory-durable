@@ -11,13 +11,8 @@ import {
   type FactoryDefinitionComposer,
   type FactoryDefinitionSource,
 } from '../../src/entrypoints/factory-definition.js';
-import {
-  composeFactoryDefinition,
-  composeProductionTriage,
-  type ComposedFactoryDefinition,
-  type FactoryDefinitionCompositionEffective,
-} from '../../src/entrypoints/controller/composition.js';
-import type { FactoryDefinition } from '../../src/entrypoints/configuration.js';
+import { composeFactoryDefinition, composeProductionTriage, type ComposedFactoryDefinition } from '../../src/entrypoints/controller/composition.js';
+import { effectiveDefinition, triageOfDefinition, type InstallationEffective } from '../../src/entrypoints/configuration.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
@@ -37,6 +32,7 @@ import {
 import { migrated } from '../entrypoints/configuration-migration.fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
+import type { SandboxAdapter } from '../../src/sandbox/index.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
@@ -166,18 +162,18 @@ ticketSources: []
  * composition refuses. */
 export type DefinitionMerge = 'valid' | 'invalid' | 'uncomposable';
 const definitionOf = (merge: DefinitionMerge) => (merge === 'valid' ? validDefinition : merge === 'invalid' ? invalidDefinition : uncomposableDefinition);
-/** The definition the world's composition reads: the fixture's installation configuration under the definition's blocks. */
-const compositionEffective = (definition: FactoryDefinition): FactoryDefinitionCompositionEffective => ({
-  models: definition.models,
-  repositories: definition.repositories,
-  dependencyRepositories: definition.dependencyRepositories,
-  ticketSources: definition.ticketSources,
-  mcpServers: definition.mcpServers,
-  mcpProfiles: definition.mcpProfiles,
-  triager: definition.triager,
-  sandboxes: effective.sandboxes,
+/** The installation configuration the world's definition is composed over: its own Sandbox adapter, and what a definition never reads. */
+const installation = {
+  schemaVersion: 5,
+  githubApp: { appId: 1, privateKeyFile: 'credentials/github-app.pem' },
+  pollingSeconds: 60,
   retentionDays: 30,
-});
+  dashboard: { listen: { host: '127.0.0.1', port: 0 } },
+  // The fixture names its adapter as text; here it is the adapter the world composes.
+  sandboxes: effective.sandboxes.map(entry => ({ ...entry, adapter: entry.adapter as SandboxAdapter })),
+} satisfies InstallationEffective;
+/** The Host of the world's composition: the Investigation Environment is the scenario's, never the machine's. */
+const hostWithoutTriage = async () => [];
 /** The commit of the `n`th merge on the definition branch (0: the one the factory starts with). */
 const definitionCommit = (n: number) => createHash('sha1').update(`factory definition ${n}`).digest('hex');
 
@@ -605,16 +601,17 @@ export class FactoryWorld {
     });
     const root = sandboxed.world.root;
     const readTip = () => readFactoryDefinitionTip(sandboxed.github, definitionSource);
-    const compose: FactoryDefinitionComposer<ComposedFactoryDefinition> = definition =>
-      composeFactoryDefinition({
+    const compose: FactoryDefinitionComposer<ComposedFactoryDefinition> = async definition => {
+      const composed = effectiveDefinition(installation, definition);
+      return composeFactoryDefinition({
         root,
-        effective: compositionEffective(definition),
+        effective: composed,
+        triage: await triageOfDefinition(composed, hostWithoutTriage),
         github: sandboxed.github,
         release: 'release-under-test',
         ...(lambda ? { lambda } : {}),
-        // The Host probe of the world: the Investigation Environment is the scenario's, never the machine's.
-        triageHost: async () => [],
       });
+    };
     return async () =>
       watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip, false, compose)).report, readTip, compose);
   }

@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
-import { watchFactoryDefinition, type FactoryDefinitionComposer } from '../../src/entrypoints/factory-definition.js';
+import { watchFactoryDefinition, type FactoryDefinitionComposition } from '../../src/entrypoints/factory-definition.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { readFactoryDefinitionTip } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { lambdaEntry, migrated } from './configuration.fixture.js';
 import { githubWorld, type World } from './github-world-fixture.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
+import type { InvestigationHostProbe } from '../../src/sandbox/index.js';
 
 // The Factory definition read from its repository at the start: the controller's reading of the tip of the branch through the GitHub
 // double (the App installed only in the definition repository, outside `repositories`), and the applied copy the installation keeps.
@@ -51,12 +52,17 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
   return {
     gh,
     root: gh.root,
-    /** The start: the tip of the branch, then the copy. */
-    start: (compose?: FactoryDefinitionComposer<undefined>) =>
+    /** The start: the tip of the branch, then the copy; with the composition this Controller has, over the definition's blocks. */
+    start: (
+      compose?: (definition: { models: { builder: { model: string } } }) => Promise<FactoryDefinitionComposition<undefined>>,
+      triageHost: InvestigationHostProbe = async () => [],
+    ) =>
       readConfiguration(gh.root, {
         ...offline,
         factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, ...app }), source),
-        ...(compose ? { composeFactoryDefinition: () => compose } : {}),
+        ...(compose ? { composeFactoryDefinition: async (effective: { models: { builder: { model: string } } }) => compose(effective) } : {}),
+        // A Host that can serve Triage: a double, so no prerequisite of this machine decides the test.
+        triageHost,
       }),
     /** The branch tip, as the running controller reads it each polling cycle. */
     readTip: () =>
@@ -163,7 +169,7 @@ test('the valid tip a drain stopped to apply is the copy the next start runs, pa
 
 /** A composition that refuses the model `uncomposable-model` for the Builder, as the release's Harness rule does, and composes the rest. */
 const refusal = { code: 'WORKER_PROFILE_UNSUPPORTED', path: 'models.builder', message: 'On the Pi, this release supports another model' };
-const composition: FactoryDefinitionComposer<undefined> = async definition =>
+const composition = async (definition: { models: { builder: { model: string } } }): Promise<FactoryDefinitionComposition<undefined>> =>
   definition.models.builder.model === 'uncomposable-model' ? { status: 'refused', errors: [refusal] } : { status: 'composed', composed: undefined };
 
 test('a tip the schema and the credentials pass but the composition refuses is refused with its commit and errors, and the applied copy runs', async t => {
@@ -208,4 +214,21 @@ test('an applied copy the composition refuses is an invalid copy, refused as the
   const refused = await start(composition);
   assert.equal(refused.configuration.valid, false);
   assert.deepEqual(refused.configuration.valid ? [] : refused.configuration.errors, [{ file: 'factory.applied.json', ...refusal }]);
+});
+
+test('the Triage a definition asks of the Host is decided once, and this reading reuses it', async t => {
+  let probes = 0;
+  const counting = async () => {
+    probes += 1;
+    return [];
+  };
+  const triaged = definition('applied-model').replace(
+    'ticketSources: []',
+    'ticketSources:\n  - {tracker: github, repository: owner/project, discover: true, triage: {}}',
+  );
+  const { start } = await installationOf(t, { definitionFiles: { [first]: triaged } });
+  const started = await start(composition, counting);
+  assert.equal(started.configuration.valid, true, JSON.stringify(started.configuration));
+  assert.deepEqual(started.configuration.valid && started.configuration.effective.triage, { status: 'on' });
+  assert.equal(probes, 1, 'the Host is probed once for the definition in force');
 });

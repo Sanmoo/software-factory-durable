@@ -349,14 +349,12 @@ const factoryDefinition = {
 };
 
 test('the composition of a Factory definition is ONE function of it: the ports Control uses, or the refusal with its code, its reason and the block to fix', async () => {
-  // The Host that can serve Triage: a double, so no prerequisite of this machine decides the test.
-  const hostTriage = async () => [];
   const composed = await composeFactoryDefinition({
     root: '/installation',
     effective: factoryDefinition,
+    triage: { status: 'off' },
     github,
     release: 'release-under-test',
-    triageHost: hostTriage,
   });
   assert.equal(composed.status, 'composed', JSON.stringify(composed));
   if (composed.status !== 'composed') return;
@@ -374,9 +372,9 @@ test('the composition of a Factory definition is ONE function of it: the ports C
   const refused = await composeFactoryDefinition({
     root: '/installation',
     effective: { ...factoryDefinition, models: { ...factoryDefinition.models, spec: { provider: 'openai', model: 'other-model' } } },
+    triage: { status: 'off' },
     github,
     release: 'release-under-test',
-    triageHost: hostTriage,
   });
   assert.equal(refused.status, 'refused', JSON.stringify(refused));
   if (refused.status !== 'refused') return;
