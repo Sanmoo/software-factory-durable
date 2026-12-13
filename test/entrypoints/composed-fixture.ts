@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
 import { openControl, type ListView, type FactoryDefinitionPort, type PollingClock, type TriagePorts, type WorkView } from '../../src/control/index.js';
-import { composeProductionAccess, composeProductionExecution, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
+import { composeProductionAccess, composeProductionExecution, composeRuntimeInventory, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
@@ -19,7 +19,7 @@ import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
 import { daytonaGuestFake, daytonaGuestHost } from '../sandbox/daytona-guest-fake.js';
 import { lizardAccountFake, lizardPlan, settleLizardBuild } from '../sandbox/lizard-service-fake.js';
-import { lizardGuestFake } from '../sandbox/lizard-guest-fake.js';
+import { lizardGuestFake, lizardGuestHost } from '../sandbox/lizard-guest-fake.js';
 import { githubWorld, issue, worldScope, type ChecksWorld, type WorldIssue } from './github-world-fixture.js';
 
 /** What a scenario registers to run when it ends: a `node:test` context, or the world of an E2E scenario. */
@@ -232,38 +232,42 @@ export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: Profi
 }
 
 /**
- * The world of an installation that combines both adapters, one Slot each, `lambda` first: the in-memory AWS account and Daytona
- * organization on ONE account time, and one guest world (the same `origin`, the same commands) whether a boot runs on a MicroVM or on a
- * Sandbox. `fake` is the AWS account, as in `lambdaWorld`; `daytona`, the organization.
+ * The world of an installation that combines the adapters, one Slot each, `lambda` first: the in-memory AWS account, Daytona organization
+ * and, with `lizard`, Lizard account on ONE account time, and one guest world (the same `origin`, the same commands) whether a boot runs on
+ * a MicroVM, on a Daytona Sandbox or on a Lizard Sandbox. `fake` is the AWS account, as in `lambdaWorld`; `daytona` and `lizard`, those
+ * accounts.
  */
-export async function combinedWorld(t: Cleanup, input: WorldInput) {
+export async function combinedWorld(t: Cleanup, input: WorldInput, options: { lizard?: boolean } = {}) {
   const ticket = await ticketWorld(t, input);
   const fake = lambdaAccountFake();
   const daytona = await daytonaOrganization(ticket.world.root, fake.account.clock);
-  const guests = guestFake(eitherGuestHost(lambdaGuestHost(fake), daytonaGuestHost(daytona)));
+  const lizard = options.lizard ? await lizardOrganization(ticket.world.root, fake.account.clock) : undefined;
+  const hosts = [lambdaGuestHost(fake), daytonaGuestHost(daytona), ...(lizard ? [lizardGuestHost(lizard)] : [])];
+  const guests = guestFake(anyGuestHost(hosts));
   const clock = accountClock(fake);
   const watch = manualObservationTimer(milliseconds => {
     fake.account.clock.now += milliseconds;
+    if (lizard) settleLizardBuild(lizard);
   });
   const composition = (launcher: BootWorkerLauncher, service?: LambdaServiceFactory) => ({
-    sandboxes: [...effective.sandboxes, daytonaEntry],
+    sandboxes: [...effective.sandboxes, daytonaEntry, ...(lizard ? [lizardEntry] : [])],
     lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher),
     daytona: daytonaParts(daytona, { guests, watch }, launcher),
+    ...(lizard ? { lizard: lizardParts(lizard, { guests, watch }, launcher) } : {}),
   });
-  return { ...ticket, fake, daytona, guests, clock, watch, composition };
+  return { ...ticket, fake, daytona, ...(lizard ? { lizard } : {}), guests, clock, watch, composition };
 }
 
-/** Two guest hosts as one: each endpoint belongs to the host that knows its machine. Both run on the same account time. */
-function eitherGuestHost(first: FakeGuestHost, second: FakeGuestHost): FakeGuestHost {
-  const hostOf = (endpoint: string) => (second.machine(endpoint) ? second : first);
+/** The guest hosts of the accounts as one: each endpoint belongs to the host that knows its machine. All run on the same account time. */
+function anyGuestHost(hosts: readonly FakeGuestHost[]): FakeGuestHost {
+  const hostOf = (endpoint: string) => hosts.find(host => host.machine(endpoint)) ?? hosts[0]!;
   return {
-    machine: endpoint => first.machine(endpoint) ?? second.machine(endpoint),
-    alive: id => first.alive(id) || second.alive(id),
+    machine: endpoint => hosts.find(host => host.machine(endpoint))?.machine(endpoint) ?? null,
+    alive: id => hosts.some(host => host.alive(id)),
     admits: target => hostOf(target.endpoint).admits(target),
-    now: () => first.now(),
+    now: () => hosts[0]!.now(),
     settle() {
-      first.settle();
-      second.settle();
+      for (const host of hosts) host.settle();
     },
   };
 }
@@ -322,10 +326,18 @@ async function ticketWorld(t: Cleanup, input: WorldInput) {
  * until `predicate` holds, moving the poller's manual clock; with `jumpCalendar` set it also jumps the calendar a persisted recovery wait
  * runs on (never slept).
  */
+/** What a world's composition hands the production composition: its `sandboxes` list and what stands under each configured adapter. */
+type WorldComposition = {
+  sandboxes: readonly object[];
+  lambda?: Parameters<typeof composeRuntimeInventory>[0]['lambda'];
+  daytona?: Parameters<typeof composeRuntimeInventory>[0]['daytona'];
+  lizard?: Parameters<typeof composeRuntimeInventory>[0]['lizard'];
+};
+
 export async function runComposedControl(
   t: Cleanup,
   lambda: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'> & {
-    composition(launcher: BootWorkerLauncher, service?: LambdaServiceFactory): { sandboxes: readonly object[] };
+    composition(launcher: BootWorkerLauncher, service?: LambdaServiceFactory): WorldComposition;
   },
   input: {
     launcher: BootWorkerLauncher;
@@ -349,6 +361,8 @@ export async function runComposedControl(
     executionClock?: PollingClock;
     /** The Factory definition of a repository the controller follows; none by default. */
     definition?: FactoryDefinitionPort;
+    /** The runtime inventory the production composition takes at start, over this world's accounts; `'empty'` otherwise. */
+    inventory?: boolean;
   },
 ) {
   const { world, github } = lambda;
@@ -365,20 +379,22 @@ export async function runComposedControl(
       ...(input.reviewers ? { standards: input.reviewers, spec: input.reviewers } : {}),
     },
   };
-  const composed = await composeProductionExecution({
-    root: world.root,
-    effective: configured,
-    github,
-    ...adapters,
-  });
+  const accounts = {
+    ...(adapters.lambda ? { lambda: adapters.lambda } : {}),
+    ...(adapters.daytona ? { daytona: adapters.daytona } : {}),
+    ...(adapters.lizard ? { lizard: adapters.lizard } : {}),
+  };
+  const composed = await composeProductionExecution({ root: world.root, effective: configured, github, ...accounts });
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
   const { ports } = composed;
+  // The controller start's inventory, taken by the production composition (`composeRuntimeInventory`) over this world's accounts.
+  const inventory = input.inventory ? (await composeRuntimeInventory({ root: world.root, effective: configured, ...accounts })).runtimeInventory : ('empty' as const);
   const dir = input.storage ?? (await mkdtemp(join(tmpdir(), 'factory-lambda-')));
   const time = manualClock();
   const session = { jumpCalendar: false, calendar: 0 };
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
-    runtimeInventory: 'empty',
+    runtimeInventory: inventory,
     execution: {
       ...ports,
       calendar: { now: () => Date.now() + session.calendar },

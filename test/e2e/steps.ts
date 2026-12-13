@@ -415,6 +415,12 @@ Given('uma fábrica com um único Slot', function (this: FactoryWorld) {
 Given('uma fábrica com um Slot no lambda e um Slot no daytona', function (this: FactoryWorld) {
   this.combinesAdapters();
 });
+Given('uma fábrica com um Slot no lambda, um Slot no daytona e um Slot no lizard', function (this: FactoryWorld) {
+  this.combinesAdapters(['lambda', 'daytona', 'lizard']);
+});
+Given('o lizard não responde quando a fábrica começa', function (this: FactoryWorld) {
+  this.lizardUnavailable();
+});
 Given('um repositório cuja Ticket source é um projeto do Jira', function (this: FactoryWorld) {
   this.ticketInJira();
 });
@@ -719,11 +725,18 @@ Then(
     return recoveryShown(this, name, adapter, previous);
   },
 );
-Then('a CLI mostra a limpeza do Trabalho do Ticket {string} concluída no lambda e no daytona', async function (this: FactoryWorld, name: string) {
-  const work = await shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
-  // The Limpeza leaves its mark in the records of each adapter it removed the Work's environment from.
-  assert.deepEqual(await this.removedFrom(work.execution!.dispatch.environment!), ['lambda', 'daytona'], 'a limpeza não passou pelos dois adapters');
-});
+Then(
+  /^a CLI mostra a limpeza do Trabalho do Ticket "([^"]+)" concluída no (\w+) e no (\w+)$/,
+  async function (this: FactoryWorld, name: string, first: string, second: string) {
+    const work = await shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
+    // The Limpeza leaves its mark in the records of each adapter that held the Work's environment, never in another's.
+    assert.deepEqual(
+      (await this.removedFrom(work.execution!.dispatch.environment!)).sort(),
+      [first, second].sort(),
+      'a limpeza não passou pelos dois adapters em que o Trabalho rodou',
+    );
+  },
+);
 When('o Ticket {string} ganha o Ticket {string} como Dependência', function (this: FactoryWorld, name: string, dependency: string) {
   return this.linksDependency(name, dependency);
 });
