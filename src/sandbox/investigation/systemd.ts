@@ -5,13 +5,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { unitState } from '../../platform/host/index.js';
-import { confinedClone, confinedTemporary, confinementArguments, ownEtc, runBounded, type ClonePlacement, type ConfinementLayout } from './command.js';
+import { confinedMount, confinedTemporary, confinementArguments, ownEtc, runBounded, type ConfinementLayout, type ReadOnlyMount } from './command.js';
 import {
   defaultOutputBytes,
   investigationUnit,
+  occupantPattern,
   type InvestigationAttemptRef,
   type InvestigationEnvironmentPort,
   type InvestigationIntent,
+  type InvestigationOccupant,
   type InvestigationOpened,
   type InvestigationRecord,
   type InvestigationShell,
@@ -28,8 +30,8 @@ const limitsSchema = z.strictObject({
   outputBytes: z.number().int().positive().max(16_777_216).optional(),
 });
 const environmentSchema = z.strictObject({ version: z.literal(1), attempt: z.string(), unit: z.string(), limits: limitsSchema });
-const cloneSchema = z.strictObject({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/), source: z.string() });
-const clonesSchema = z.array(cloneSchema);
+const mountSchema = z.strictObject({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/), source: z.string() });
+const mountsSchema = z.array(mountSchema);
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const systemPaths = ['/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32'];
 
@@ -111,33 +113,40 @@ function unitArguments(unit: string, limits: z.infer<typeof limitsSchema>) {
 
 /**
  * First implementation of the port: one transient unit of the user manager per attempt holds the agent and its commands;
- * each command is a new bubblewrap. `root` is the private directory of the attempts and `factoryRoot` the installation root that no
- * command may see. `shell` is called by the process running INSIDE the unit; everything else by the Control.
+ * each command is a new bubblewrap. `root` is the private directory of the attempts of this occupant and `factoryRoot` the installation
+ * root that no command may see. `shell` is called by the process running INSIDE the unit; everything else by the Control.
  */
-export function createInvestigationEnvironment(options: { root: string; factoryRoot: string; stopWaitMs?: number }): InvestigationEnvironmentPort {
+export function createInvestigationEnvironment(options: {
+  occupant: InvestigationOccupant;
+  root: string;
+  factoryRoot: string;
+  stopWaitMs?: number;
+}): InvestigationEnvironmentPort {
+  const { occupant } = options;
+  if (!occupantPattern.test(occupant)) throw new Error('INVESTIGATION_OCCUPANT_INVALID');
   if (!isAbsolute(options.root) || !isAbsolute(options.factoryRoot)) throw new Error('INVESTIGATION_ROOT_INVALID');
   const directoryOf = (attempt: InvestigationAttemptRef) => {
-    investigationUnit(attempt);
+    investigationUnit(occupant, attempt);
     return join(options.root, attempt);
   };
-  const clonesFile = (attempt: InvestigationAttemptRef) => join(directoryOf(attempt), 'clones.json');
-  const readClones = async (attempt: InvestigationAttemptRef) => clonesSchema.parse(JSON.parse(await readFile(clonesFile(attempt), 'utf8')));
+  const mountsFile = (attempt: InvestigationAttemptRef) => join(directoryOf(attempt), 'mounts.json');
+  const readMounts = async (attempt: InvestigationAttemptRef) => mountsSchema.parse(JSON.parse(await readFile(mountsFile(attempt), 'utf8')));
   let mounting: Promise<unknown> = Promise.resolve();
 
   async function prepare(intent: InvestigationIntent, limits: z.infer<typeof limitsSchema>) {
     const directory = directoryOf(intent.attempt);
     await mkdir(options.root, { recursive: true, mode: 0o700 });
     await mkdir(directory, { mode: 0o700 });
-    for (const name of ['tmp', 'clones', 'etc', 'empty']) await mkdir(join(directory, name), { mode: 0o700 });
+    for (const name of ['tmp', 'mounts', 'etc', 'empty']) await mkdir(join(directory, name), { mode: 0o700 });
     const uid = process.getuid?.();
     const gid = process.getgid?.();
     const etc: Record<string, string> = {
-      passwd: `triager:x:${uid}:${gid}::${confinedTemporary}:/bin/sh\n`,
-      group: `triager:x:${gid}:\n`,
+      passwd: `agent:x:${uid}:${gid}::${confinedTemporary}:/bin/sh\n`,
+      group: `agent:x:${gid}:\n`,
       'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n',
     };
     for (const name of ownEtc) await writeFile(join(directory, 'etc', name), etc[name]!, { mode: 0o644 });
-    await writeFile(clonesFile(intent.attempt), '[]', { mode: 0o600 });
+    await writeFile(mountsFile(intent.attempt), '[]', { mode: 0o600 });
     await writeFile(join(directory, 'environment.json'), JSON.stringify({ version: 1, attempt: intent.attempt, unit: intent.unit, limits }), { mode: 0o600 });
   }
 
@@ -164,7 +173,7 @@ export function createInvestigationEnvironment(options: { root: string; factoryR
     if (!limits.success) return { status: 'failure', code: 'INVESTIGATION_LIMITS_INVALID' };
     if (!isAbsolute(agent.executable) || !Object.keys(agent.env).every(name => variableName.test(name)))
       return { status: 'failure', code: 'INVESTIGATION_AGENT_INVALID' };
-    if (intent.unit !== investigationUnit(intent.attempt) || intent.hostBoot !== (await hostBootNow()))
+    if (intent.unit !== investigationUnit(occupant, intent.attempt) || intent.hostBoot !== (await hostBootNow()))
       return { status: 'failure', code: 'INVESTIGATION_INTENT_STALE' };
     try {
       await prepare(intent, limits.data);
@@ -174,26 +183,26 @@ export function createInvestigationEnvironment(options: { root: string; factoryR
     try {
       const invocation = await start(intent, limits.data, agent);
       if (!invocation) return { status: 'failure', code: 'INVESTIGATION_START_UNCONFIRMED' };
-      return { status: 'success', record: { ...intent, invocation }, clones: join(directoryOf(intent.attempt), 'clones') };
+      return { status: 'success', record: { ...intent, invocation }, mounts: join(directoryOf(intent.attempt), 'mounts') };
     } catch {
       // The start may or may not have happened: the caller stops by the recorded intent, never retries blindly.
       return { status: 'failure', code: 'INVESTIGATION_START_UNCONFIRMED' };
     }
   }
 
-  async function addClone(attempt: InvestigationAttemptRef, clone: ClonePlacement) {
-    const { name } = cloneSchema.parse(clone);
-    const source = await realpath(clone.source);
-    if (!(await lstat(source)).isDirectory()) throw new Error('INVESTIGATION_CLONE_SOURCE_INVALID');
-    const clones = await readClones(attempt);
-    const same = clones.find(item => item.name === name);
-    if (same && same.source !== source) throw new Error('INVESTIGATION_CLONE_NAME_TAKEN');
+  async function addMount(attempt: InvestigationAttemptRef, mount: ReadOnlyMount) {
+    const { name } = mountSchema.parse(mount);
+    const source = await realpath(mount.source);
+    if (!(await lstat(source)).isDirectory()) throw new Error('INVESTIGATION_MOUNT_SOURCE_INVALID');
+    const mounts = await readMounts(attempt);
+    const same = mounts.find(item => item.name === name);
+    if (same && same.source !== source) throw new Error('INVESTIGATION_MOUNT_NAME_TAKEN');
     if (!same) {
-      const next = `${clonesFile(attempt)}.next`;
-      await writeFile(next, JSON.stringify([...clones, { name, source }]), { mode: 0o600 });
-      await rename(next, clonesFile(attempt));
+      const next = `${mountsFile(attempt)}.next`;
+      await writeFile(next, JSON.stringify([...mounts, { name, source }]), { mode: 0o600 });
+      await rename(next, mountsFile(attempt));
     }
-    return { path: confinedClone(name) };
+    return { path: confinedMount(name) };
   }
 
   async function shell(attempt: InvestigationAttemptRef): Promise<InvestigationShell> {
@@ -217,7 +226,7 @@ export function createInvestigationEnvironment(options: { root: string; factoryR
       temporary: confinedTemporary,
       async exec({ command, cwd = confinedTemporary }) {
         if (!isAbsolute(cwd)) return { status: 'failed', code: 'INVESTIGATION_COMMAND_UNAVAILABLE', output: 'cwd must be an absolute path' };
-        return runBounded('bwrap', confinementArguments({ ...fixed, clones: await readClones(attempt) }, command, cwd), {
+        return runBounded('bwrap', confinementArguments({ ...fixed, mounts: await readMounts(attempt) }, command, cwd), {
           timeoutMs: environment.limits.commandSeconds * 1000,
           outputBytes: environment.limits.outputBytes ?? defaultOutputBytes,
           env: { PATH: '/usr/bin:/bin' },
@@ -228,7 +237,7 @@ export function createInvestigationEnvironment(options: { root: string; factoryR
   }
 
   async function observe(record: InvestigationRecord): Promise<InvestigationStop> {
-    const expectedCgroup = unitCgroup(investigationUnit(record.attempt));
+    const expectedCgroup = unitCgroup(investigationUnit(occupant, record.attempt));
     let hostBoot: string;
     try {
       hostBoot = await hostBootNow();
@@ -236,7 +245,7 @@ export function createInvestigationEnvironment(options: { root: string; factoryR
       return { cessationConfirmed: false, code: 'INVESTIGATION_MANAGER_UNAVAILABLE' };
     }
     if (hostBoot !== record.hostBoot) return stopConfirmation(record, { hostBoot, expectedCgroup, manager: 'unavailable', cgroup: 'unreadable' });
-    if (record.unit !== investigationUnit(record.attempt)) return { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' };
+    if (record.unit !== investigationUnit(occupant, record.attempt)) return { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' };
     return stopConfirmation(record, { hostBoot, expectedCgroup, manager: await managerFact(record.unit), cgroup: await cgroupFact(expectedCgroup) });
   }
 
@@ -270,10 +279,11 @@ export function createInvestigationEnvironment(options: { root: string; factoryR
   }
 
   return {
-    plan: async attempt => ({ attempt, unit: investigationUnit(attempt), hostBoot: await hostBootNow() }),
+    occupant,
+    plan: async attempt => ({ attempt, unit: investigationUnit(occupant, attempt), hostBoot: await hostBootNow() }),
     open,
-    mountClone(attempt, clone) {
-      const added = mounting.then(() => addClone(attempt, clone));
+    mountReadOnly(attempt, mount) {
+      const added = mounting.then(() => addMount(attempt, mount));
       mounting = added.catch(() => undefined);
       return added;
     },

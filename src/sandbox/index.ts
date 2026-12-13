@@ -112,6 +112,7 @@ export type PreparedWork =
       base?: EnvironmentBaseIdentity;
     };
 import type { EnvironmentBaseIdentity } from '../contracts/index.js';
+import type { InvestigationOccupant } from './investigation/index.js';
 export type { EnvironmentRequest } from './prepare.js';
 export type { BootRef } from './lifecycle.js';
 import type { Observation as LifecycleObservation } from './lifecycle.js';
@@ -122,11 +123,14 @@ export type { StartResult } from './start.js';
 export type { StopResult } from './stop.js';
 export type { EvidenceExport } from './evidence-export.js';
 export type { RemoveResult, ResourceRemoval } from './remove.js';
-// The Investigation Environment of a Triage attempt, behind its own port (never `sandbox.adapter`).
+// The Investigation Environment of an attempt (a Triage request's, or any other occupant's), behind its own port (never `sandbox.adapter`).
 export * from './investigation/index.js';
 export type { InvestigationCloneRequest, InvestigationCloneResult } from './checkout.js';
-/** Where the installation keeps the directories of its Investigation Environments (one per attempt), for the Control and for the agent. */
-export const investigationEnvironmentRoot = (factoryRoot: string) => join(factoryRoot, 'triage', 'e');
+/**
+ * Where the installation keeps the directories of the Investigation Environment of one occupant (one per attempt inside), for the Control
+ * and for the agent. Each type of occupant has its own subtree, so no attempt of one type is ever named after an attempt of another.
+ */
+export const investigationEnvironmentRoot = (occupant: InvestigationOccupant, factoryRoot: string) => join(factoryRoot, occupant, 'e');
 /**
  * The clones a Triager asks for, made from the Factory-exclusive bare cache shared with the Works' checkouts (same lock and
  * reconciliation). `remoteUrl` is the tests' local upstream.

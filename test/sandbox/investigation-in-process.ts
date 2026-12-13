@@ -12,16 +12,18 @@ import {
   defaultOutputBytes,
   investigationUnit,
   stopConfirmation,
+  triageOccupant,
   type InvestigationAgent,
   type InvestigationAttemptRef,
   type InvestigationEnvironmentPort,
   type InvestigationLimits,
+  type InvestigationOccupant,
   type InvestigationRecord,
   type InvestigationStop,
 } from '../../src/sandbox/index.js';
 
 type Running = { stop(): Promise<void> };
-type Attempt = { invocation: string; limits: InvestigationLimits; directory: string; clones: Map<string, string>; agent: Running; active: boolean };
+type Attempt = { invocation: string; limits: InvestigationLimits; directory: string; mounts: Map<string, string>; agent: Running; active: boolean };
 
 /** The default agent start: a real child process in its own group, killed whole at the stop. */
 function spawnAgent(agent: InvestigationAgent): Running {
@@ -59,10 +61,13 @@ export type InProcessInvestigationEnvironment = InvestigationEnvironmentPort & {
 };
 
 export function createInProcessInvestigationEnvironment(options: {
+  /** The type of occupant of this environment; absent means the Triager of Triage requests. */
+  occupant?: InvestigationOccupant;
   root: string;
   /** Replaces the child process (for an agent the test runs itself). */
   launch?: (agent: InvestigationAgent, attempt: InvestigationAttemptRef) => Running;
 }): InProcessInvestigationEnvironment {
+  const occupant = options.occupant ?? triageOccupant;
   const attempts = new Map<InvestigationAttemptRef, Attempt>();
   const calls: string[] = [];
   let hostBoot = `in-process-${randomBytes(4).toString('hex')}`;
@@ -75,6 +80,9 @@ export function createInProcessInvestigationEnvironment(options: {
   };
 
   async function observe(record: InvestigationRecord): Promise<InvestigationStop> {
+    // The unit this environment derives is the recorded one: a record of another occupant is never observed, stopped or closed here.
+    if (record.hostBoot === hostBoot && record.unit !== investigationUnit(occupant, record.attempt))
+      return { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' };
     const attempt = attempts.get(record.attempt);
     return stopConfirmation(record, {
       hostBoot,
@@ -85,22 +93,23 @@ export function createInProcessInvestigationEnvironment(options: {
   }
 
   return {
-    plan: async attempt => ({ attempt, unit: investigationUnit(attempt), hostBoot }),
+    occupant,
+    plan: async attempt => ({ attempt, unit: investigationUnit(occupant, attempt), hostBoot }),
     async open(intent, { limits, agent }) {
       calls.push(`open ${intent.attempt}`);
       if (attempts.has(intent.attempt) || intent.hostBoot !== hostBoot) return { status: 'failure', code: 'INVESTIGATION_INTENT_STALE' };
       const directory = join(await realpath(options.root), intent.attempt);
-      for (const name of ['tmp', 'clones']) await mkdir(join(directory, name), { recursive: true, mode: 0o700 });
+      for (const name of ['tmp', 'mounts']) await mkdir(join(directory, name), { recursive: true, mode: 0o700 });
       const invocation = randomBytes(16).toString('hex');
       const running = (options.launch ?? spawnAgent)(agent, intent.attempt);
-      attempts.set(intent.attempt, { invocation, limits, directory, clones: new Map(), agent: running, active: true });
-      return { status: 'success', record: { ...intent, invocation }, clones: join(directory, 'clones') };
+      attempts.set(intent.attempt, { invocation, limits, directory, mounts: new Map(), agent: running, active: true });
+      return { status: 'success', record: { ...intent, invocation }, mounts: join(directory, 'mounts') };
     },
-    async mountClone(attempt, clone) {
-      const source = await realpath(clone.source);
-      const { clones } = known(attempt);
-      if (clones.has(clone.name) && clones.get(clone.name) !== source) throw new Error('INVESTIGATION_CLONE_NAME_TAKEN');
-      clones.set(clone.name, source);
+    async mountReadOnly(attempt, mount) {
+      const source = await realpath(mount.source);
+      const { mounts } = known(attempt);
+      if (mounts.has(mount.name) && mounts.get(mount.name) !== source) throw new Error('INVESTIGATION_MOUNT_NAME_TAKEN');
+      mounts.set(mount.name, source);
       // Not mounted anywhere: the commands read the Host path itself.
       return { path: source };
     },

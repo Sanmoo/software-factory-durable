@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { triagerAgentStart } from '../../src/entrypoints/controller/composition.js';
-import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot } from '../../src/sandbox/index.js';
+import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupant } from '../../src/sandbox/index.js';
 import { createTriager, type TriagerCompletion } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -111,7 +111,11 @@ test(
       },
       () => ({ name: 'concluir_triagem', arguments: verdict }),
     ]);
-    const environment = createInvestigationEnvironment({ root: investigationEnvironmentRoot(factoryRoot), factoryRoot });
+    const environment = createInvestigationEnvironment({
+      occupant: triageOccupant,
+      root: investigationEnvironmentRoot(triageOccupant, factoryRoot),
+      factoryRoot,
+    });
     const clones = createInvestigationClones({
       root: factoryRoot,
       fetch: {
@@ -166,7 +170,7 @@ test(
         async requestClone(repository) {
           const created = await clones.create({ directory, name: 'acme__project', repository, repositoryId: 7, installationId: 2, base: 'main' });
           if (created.status !== 'success') return { status: 'refused', code: created.code, message: 'clone failed' };
-          const mounted = await environment.mountClone(attempt, { name: 'acme__project', source: created.path });
+          const mounted = await environment.mountReadOnly(attempt, { name: 'acme__project', source: created.path });
           return { status: 'cloned', repository, path: mounted.path, commit: created.commit };
         },
         async conclude(input) {
@@ -186,7 +190,7 @@ test(
     const opened = await environment.open(intent, { limits: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, agent: activation.agent });
     assert.equal(opened.status, 'success', JSON.stringify(opened));
     assert.ok(opened.status === 'success');
-    directory = opened.clones;
+    directory = opened.mounts;
 
     const completion: TriagerCompletion = await activation.completed;
     assert.deepEqual(

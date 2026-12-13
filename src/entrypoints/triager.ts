@@ -1,4 +1,4 @@
-import { createInvestigationEnvironment, investigationEnvironmentRoot } from '../sandbox/index.js';
+import { createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupant } from '../sandbox/index.js';
 import { runTriagerAgent } from '../workers/index.js';
 
 // The fixed agent of one Triager attempt. The Investigation Environment starts it as the main process of the
@@ -11,7 +11,12 @@ try {
   if (process.argv.length !== 3 || !bootstrap) throw new Error('TRIAGER_BOOTSTRAP_INVALID');
   await runTriagerAgent(bootstrap, {
     signal: lifetime.signal,
-    shell: (attempt, factoryRoot) => createInvestigationEnvironment({ root: investigationEnvironmentRoot(factoryRoot), factoryRoot }).shell(attempt),
+    shell: (attempt, factoryRoot) =>
+      createInvestigationEnvironment({
+        occupant: triageOccupant,
+        root: investigationEnvironmentRoot(triageOccupant, factoryRoot),
+        factoryRoot,
+      }).shell(attempt),
   });
 } catch {
   // No diagnostic leaves this process: the Control reads the end of the attempt from its own channel and from the unit.

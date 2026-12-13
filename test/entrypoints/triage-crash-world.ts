@@ -4,7 +4,7 @@
 // model provider (a local HTTP server of the test, reached by the agent from outside the confinement).
 import { openControl, type SourceTriage, type TicketSource, type TriageRequestsView } from '../../src/control/index.js';
 import { triagerAgentStart } from '../../src/entrypoints/controller/composition.js';
-import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot } from '../../src/sandbox/index.js';
+import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupant } from '../../src/sandbox/index.js';
 import { createTriager } from '../../src/workers/index.js';
 import { applyLabel, githubDoubles, manualClock, remoteIssue, scope } from '../control/doubles.js';
 
@@ -15,7 +15,11 @@ export async function openCrashControl(options: { factoryRoot: string; storagePa
   const issue = remoteIssue(7, { labels: [], title: 'Total errado no carrinho', body: 'O total ignora o desconto.' });
   applyLabel(issue, 'needs-triage');
   const github = githubDoubles({ issues: [issue], pulls: {} });
-  const environment = createInvestigationEnvironment({ root: investigationEnvironmentRoot(options.factoryRoot), factoryRoot: options.factoryRoot });
+  const environment = createInvestigationEnvironment({
+    occupant: triageOccupant,
+    root: investigationEnvironmentRoot(triageOccupant, options.factoryRoot),
+    factoryRoot: options.factoryRoot,
+  });
   const triager = createTriager({
     root: options.factoryRoot,
     skillPack: 'factory-skills-v13',

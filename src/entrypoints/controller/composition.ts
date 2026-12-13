@@ -41,6 +41,7 @@ import {
   retiredAdapterActivity,
   sandboxAdapters,
   selectSandboxAdapter,
+  triageOccupant,
   type InvestigationAgent,
   type GuestTransport,
   type BootClock,
@@ -749,7 +750,11 @@ export async function composeProductionTriage(input: {
     status: 'composed',
     ports: {
       release: input.release,
-      environment: createInvestigationEnvironment({ root: investigationEnvironmentRoot(root), factoryRoot: root }),
+      environment: createInvestigationEnvironment({
+        occupant: triageOccupant,
+        root: investigationEnvironmentRoot(triageOccupant, root),
+        factoryRoot: root,
+      }),
       limits: { ...effective.triager.environment },
       investigationMinutes: effective.triager.investigationMinutes,
       capacity: effective.triager.capacity,

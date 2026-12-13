@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { investigationEnvironmentRoot, triageOccupant } from '../../src/sandbox/index.js';
 import { createInProcessInvestigationEnvironment } from './investigation-in-process.js';
 
 const limits = { memoryGiB: 2, processes: 512, commandSeconds: 120 };
@@ -24,9 +25,9 @@ test('in-process port: commands read a mounted clone, write the temporary space,
     const port = createInProcessInvestigationEnvironment({ root });
     const opened = await port.open(await port.plan('request-1-1'), { limits, agent });
     assert.ok(opened.status === 'success');
-    await mkdir(join(opened.clones, 'api'));
-    await writeFile(join(opened.clones, 'api', 'README.md'), 'hello\n');
-    const clone = await port.mountClone('request-1-1', { name: 'api', source: join(opened.clones, 'api') });
+    await mkdir(join(opened.mounts, 'api'));
+    await writeFile(join(opened.mounts, 'api', 'README.md'), 'hello\n');
+    const clone = await port.mountReadOnly('request-1-1', { name: 'api', source: join(opened.mounts, 'api') });
     const shell = await port.shell('request-1-1');
     assert.deepEqual(await shell.exec({ command: 'cat README.md', cwd: clone.path }), { status: 'completed', exitCode: 0, signal: null, output: 'hello\n' });
     assert.deepEqual(await shell.exec({ command: 'echo note > "$TMPDIR/n" && pwd' }), {
@@ -93,4 +94,50 @@ test('in-process port: a withheld stop, a silent manager and a divergent invocat
     port.controls.rebootHost();
     assert.deepEqual(await port.observe(second.record), { cessationConfirmed: true, evidence: 'host-rebooted' });
     assert.deepEqual(port.controls.active(), []);
+  }));
+
+test('in-process port: an attempt of another occupant opens with its own unit, mounts a Host directory that is not a clone, and neither type reaches the other', () =>
+  withRoot(async factoryRoot => {
+    const roots = {
+      triage: investigationEnvironmentRoot(triageOccupant, factoryRoot),
+      retrospection: investigationEnvironmentRoot('retrospection', factoryRoot),
+    };
+    for (const root of Object.values(roots)) await mkdir(root, { recursive: true });
+    const triage = createInProcessInvestigationEnvironment({ root: roots.triage });
+    const retrospection = createInProcessInvestigationEnvironment({ occupant: 'retrospection', root: roots.retrospection });
+    // The same reference under the two types: each type names its own unit, and its own attempt directory.
+    const reference = 't1-1-0a1b2c3d';
+    const triageOpened = await triage.open(await triage.plan(reference), { limits, agent });
+    const otherOpened = await retrospection.open(await retrospection.plan(reference), { limits, agent });
+    assert.ok(triageOpened.status === 'success' && otherOpened.status === 'success');
+    assert.deepEqual(
+      [triage.occupant, triageOpened.record.unit, retrospection.occupant, otherOpened.record.unit],
+      [triageOccupant, `factory-triage-${reference}.service`, 'retrospection', `factory-retrospection-${reference}.service`],
+    );
+    assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[reference], [reference]]);
+
+    // A Host directory that is not a clone: the caller names it, and the commands get the path they see.
+    const sessions = join(factoryRoot, 'sessions', 'work-1');
+    await mkdir(sessions, { recursive: true });
+    await writeFile(join(sessions, 'session.jsonl'), 'one turn\n');
+    const mounted = await retrospection.mountReadOnly(reference, { name: 'work-1', source: sessions });
+    const shell = await retrospection.shell(reference);
+    assert.deepEqual(await shell.exec({ command: 'cat session.jsonl', cwd: mounted.path }), {
+      status: 'completed',
+      exitCode: 0,
+      signal: null,
+      output: 'one turn\n',
+    });
+
+    // The stop and the close of one type never reach the unit of the other.
+    assert.deepEqual(await retrospection.stop(triageOpened.record), { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' });
+    assert.deepEqual(await retrospection.close(triageOpened.record), { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' });
+    assert.deepEqual(triage.controls.active(), [reference], 'the Triage attempt goes on');
+    assert.deepEqual(await triage.stop(triageOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+    assert.deepEqual(await triage.close(triageOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+    assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[], [reference]], 'only its own directory went');
+    assert.deepEqual(retrospection.controls.active(), [reference], 'the other occupant goes on');
+    assert.deepEqual(await retrospection.stop(otherOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+    assert.deepEqual(await retrospection.close(otherOpened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+    assert.deepEqual(await readdir(roots.retrospection), []);
   }));
