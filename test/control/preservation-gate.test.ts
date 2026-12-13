@@ -271,6 +271,23 @@ test('a rewritten HEAD over a work in progress of the Factory is published by th
   assert.ok(log.launched[0]!.prompt.includes(pushOf(wip)));
   assert.deepEqual(log.checks[1]!.discarded, []);
   assert.deepEqual(log.compares, [], 'the accepted commit is the refused HEAD itself: nothing to compare');
+
+  // The same replacement over a CHECKPOINT the gate itself confirmed: a tip of the Factory's own history, which the Work records as
+  // preserved, so no push activity is needed to know it is not a human tip.
+  const overCheckpoint = gateOver({
+    observations: [guest({ head: rebased, remote: { state: 'present', sha: wip } }), guest({ head: rebased, remote: { state: 'present', sha: rebased } })],
+    origins: [tip(wip), tip(rebased)],
+    facts: { preserved: [wip] },
+  });
+  assert.deepEqual(await overCheckpoint.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(overCheckpoint.log), ['HEAD_NOT_PUBLISHED', rebased]);
+  assert.deepEqual(overCheckpoint.log.checks[0]!.lease, { sha: wip, human: false });
+  assert.deepEqual(overCheckpoint.log.reads[0]!.activity, true, 'the activity is read, and not needed: the Work records the checkpoint as preserved');
+  assert.deepEqual(overCheckpoint.log.launched[0]!.pushPolicy, { branch, head: rebased, expected: wip, remote, wip: true });
+  assert.ok(overCheckpoint.log.launched[0]!.prompt.includes(pushOf(wip)));
+  assert.doesNotMatch(overCheckpoint.log.launched[0]!.prompt, /a commit someone else pushed/);
+  assert.deepEqual(overCheckpoint.log.checks[1]!.discarded, []);
+  assert.deepEqual(overCheckpoint.log.compares, [], 'the accepted commit is the refused HEAD itself: nothing to compare');
 });
 
 test('after a refusal that saw local commits, an acceptance that does not contain them by Control’s comparison records them as discarded', async () => {

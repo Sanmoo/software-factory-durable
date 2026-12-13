@@ -445,7 +445,11 @@ ficou de fora é a perda (`STASH_PRESENT`, com o stash e o motivo); o stash que 
 guest depois do envio, porque o gate não aceita um workspace com stash. Só quando nada do workspace
 chegou a ser commitado não há checkpoint, e o stash que não se aplica o recusa. O próximo boot
 recebe o aviso de que o último commit da branch é um checkpoint **automático e possivelmente
-incompleto**, para o Builder conferi-lo antes de seguir. Com uma sessão do Builder viva nada muda: a
+incompleto**, para o Builder conferi-lo antes de seguir, e o mesmo aviso manda reescrever o commit
+automático antes do primeiro commit do Builder, trocando a sua mensagem por uma que diga o que ele
+muda ou juntando-o ao commit seguinte: nenhum commit com o assunto de checkpoint chega ao PR do
+Trabalho. A Publication segue o fluxo normal: a ponta que a reescrita substitui é da própria
+fábrica, que o gate confirmou, e não de ninguém. Com uma sessão do Builder viva nada muda: a
 correção continua sendo pedida a ela. Um ambiente que o próprio serviço já encerrou, ou que a
 Factory não alcança por nenhum canal, continua sendo perda: não há o que salvar.
 

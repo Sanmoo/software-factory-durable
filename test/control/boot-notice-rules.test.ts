@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { checkpointCommitSubject } from '../../src/contracts/index.js';
 import {
   bootNoticeDue,
   checkpointNotice,
@@ -395,6 +396,11 @@ test("the notice of a boot that starts from the Factory's own checkpoint says it
   assert.match(text, /CHECKPOINT: the starting commit is an AUTOMATIC checkpoint\./);
   assert.match(text, /with work it had not committed, so the Factory committed and published that work itself/);
   assert.match(text, /The work in it is possibly incomplete: read what it changed and run what the Ticket asks before you continue/);
+  // It sends the Builder to rewrite the automatic commit with a message that says what it changes, and forbids the checkpoint subject in the PR.
+  assert.match(text, /Rewrite that commit before your own first commit/);
+  assert.match(text, /either by giving it a message that says what it changes \(git commit --amend\) or by folding it into your own next commit/);
+  assert.match(text, new RegExp(`no commit whose subject is "${checkpointCommitSubject}" may reach the pull request of this Work`));
+  assert.match(text, /every commit of the pull request must describe the change it carries/);
   // It comes after what the starting commit holds and before what was restored.
   assert.ok(lines.findIndex(line => line.startsWith('CHECKPOINT: ')) < lines.findIndex(line => line.startsWith('Restored into /artifacts')));
   assert.ok(lines.findIndex(line => line.startsWith('CHECKPOINT: ')) > lines.findIndex(line => line.startsWith('- ')));

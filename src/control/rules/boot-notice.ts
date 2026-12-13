@@ -1,3 +1,4 @@
+import { checkpointCommitSubject } from '../../contracts/index.js';
 import type { BranchObservation } from '../types.js';
 
 // Pure rules of v2 ticket 08 (V2-11; MVP §5.5, §10.1; Operator decision 3D): a sandbox without a persistent disk resumes in a NEW boot
@@ -96,11 +97,17 @@ export const startsFromCheckpoint = (preserved: { commit: string; checkpoint?: t
  */
 export const unreviewedAtStart = (preserved: { commit: string; unreviewed?: readonly string[] } | null | undefined, startCommit: string): readonly string[] =>
   preserved?.commit === startCommit ? (preserved.unreviewed ?? []) : [];
-/** What the notice says when the starting commit is a checkpoint the Factory made: automatic, and the work in it possibly incomplete. */
+/**
+ * What the notice says when the starting commit is a checkpoint the Factory made: automatic, the work in it possibly incomplete, and the
+ * commit due to be rewritten (its message replaced, or the commit folded into the Builder's own next one) so that no checkpoint commit
+ * reaches the pull request of the Work.
+ */
 export const checkpointNotice =
   'CHECKPOINT: the starting commit is an AUTOMATIC checkpoint. The previous session ended while its environment was still alive and with work it had not committed, ' +
   'so the Factory committed and published that work itself (the commit message says so). The work in it is possibly incomplete: read what it changed and run what ' +
-  'the Ticket asks before you continue, and never assume it is finished.';
+  'the Ticket asks before you continue, and never assume it is finished. Rewrite that commit before your own first commit, either by giving it a message that says ' +
+  `what it changes (git commit --amend) or by folding it into your own next commit: no commit whose subject is "${checkpointCommitSubject}" may reach the pull ` +
+  'request of this Work, and every commit of the pull request must describe the change it carries.';
 /**
  * What the notice says when the checkpoint it starts from published commits of the Builder that no review round approved: the previous
  * session ended with them unpublished, and the Factory published them instead of losing them.
