@@ -54,6 +54,7 @@ import {
   spendRefusedAttempt,
 } from './execution.js';
 import { onAdapter, recordedSandbox } from './adapters.js';
+import { applyDurableOnlyWrite, durableOnlyWriteApplies } from './execution-pair.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -284,8 +285,8 @@ export async function settleInterruption(
         // Local uncertainty: this Work keeps its Slot and is blocked; independents with proven capacity may proceed.
         addImpediment(work, recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', input.cessation.basis, now));
         if (settlement.releaseReservation) releaseReservation(work, execution, now);
-        if (execution.state !== 'ended' && execution.state !== 'held') {
-          execution.state = 'held';
+        if (durableOnlyWriteApplies(execution, { kind: 'recovery-held' })) {
+          applyDurableOnlyWrite(execution, { kind: 'recovery-held' });
           execution.held = {
             code: 'RECOVERY_CESSATION_UNCONFIRMED',
             phase: execution.dispatch.phase,
@@ -322,7 +323,7 @@ export async function settleInterruption(
         const automatic = automaticStartOf(work, settlement.decision === 'blocked' ? settlement.code : null);
         settleRefusedCharge(work, execution, automatic, now);
         const code = execution.held?.code ?? null;
-        execution.state = 'released';
+        applyDurableOnlyWrite(execution, { kind: 'recovery-released' });
         execution.held ??= {
           code: 'INTERRUPTED_BEFORE_START',
           phase: execution.dispatch.phase,
@@ -343,13 +344,13 @@ export async function settleInterruption(
       }
       if (start.kind === 'uncertain') {
         // The reservation stays (never consumed or released by guess); the capacity is free (cessation confirmed); blocked for a decision.
-        if (execution.state !== 'ended' || !execution.end) {
-          execution.state = 'ended';
+        if (!execution.end) {
+          applyDurableOnlyWrite(execution, { kind: 'recovery-ended' });
           execution.end = { at: now, outcome: 'failure', code: start.code, cessation: 'confirmed' };
           reofferUnlessCompleted(work, execution.executionId, 'failure', now);
         }
         execution.end.cessation = 'confirmed';
-        execution.dispatch.phase = 'stopped';
+        applyDurableOnlyWrite(execution, { kind: 'recovery-stopped' });
         delete occupancy.held[execution.executionId];
         execution.slot = { ...execution.slot, held: false, releasedAt: now };
         work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
@@ -453,7 +454,7 @@ export async function settleInterruption(
         }
         const outcome = ended.outcome;
         code = outcome === 'question' ? 'question' : (ended.code ?? 'CONTROLLER_CRASH');
-        execution.state = 'ended';
+        applyDurableOnlyWrite(execution, { kind: 'recovery-ended' });
         execution.end = {
           at: now,
           outcome,

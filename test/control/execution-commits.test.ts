@@ -16,10 +16,12 @@ import {
   reconcileDurations,
   recordEnd,
   recordTimeout,
+  releaseAfterCessation,
   releaseBeforeStart,
 } from '../../src/control/durable/execution.js';
+import { settleInterruption } from '../../src/control/durable/recovery.js';
 import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
-import { applyDurableWrite, applyPhaseTransition } from '../../src/control/durable/execution-pair.js';
+import { applyDurableOnlyWrite, applyDurableWrite, applyPhaseTransition } from '../../src/control/durable/execution-pair.js';
 import { followRewrittenHistory, settleBranchAbsent } from '../../src/control/durable/origin-divergence.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
@@ -772,4 +774,114 @@ test('a divergence never releases a started Execution: the table leaves the reco
   const divergence = { branch: request.branch, confirmed: 'a'.repeat(40), current: 'b'.repeat(40) };
   assert.equal(await followRewrittenHistory(session, work_id, execution.executionId, divergence), 'stale');
   assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'nothing written, the divergence record included');
+});
+
+/** A booted Execution whose activation the writer confirmed: reserved / activation-requested, with no start receipt yet. */
+async function activated(session: Awaited<ReturnType<typeof store>>['session'], work_id: string, attemptId = 'a1') {
+  const execution = await booted(session, work_id, attemptId);
+  assert.equal((await confirmedActivation(session, work_id, execution.executionId, { attemptId })).kind, 'recorded');
+  return execution;
+}
+
+test('a write without a step in memory keeps the recorded phase, and a record outside its pair is refused without writing the commit', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  assert.deepEqual([execution.state, execution.dispatch.phase], ['reserved', 'reserved']);
+  const held = await session.commit(async tx => {
+    const record = (await tx.doc(works, work_id, null)).work!;
+    applyDurableOnlyWrite(record.execution!, { kind: 'recovery-held' });
+    return [record.execution!.state, record.execution!.dispatch.phase];
+  }, BACKGROUND_CONTEXT);
+  assert.deepEqual(held, ['held', 'reserved'], 'the Recovery holds the Execution in the phase it was in');
+  assert.deepEqual([(await readWork(session, work_id))!.execution!.state], ['held']);
+  // The same row again: a held Execution is one the Recovery never holds, and the refusal writes nothing of the commit it was part of.
+  const before = JSON.stringify(await readWork(session, work_id));
+  await assert.rejects(
+    session.commit(async tx => {
+      const record = (await tx.doc(works, work_id, null)).work!;
+      applyDurableOnlyWrite(record.execution!, { kind: 'recovery-held' });
+      record.queue = { ...record.queue, pending: true };
+    }, BACKGROUND_CONTEXT),
+    { message: 'DURABLE_PAIR_UNEXPECTED' },
+  );
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'nothing of the refused commit is written');
+});
+
+test('the release after the cessation and the confirmed cessation write the stopped phase of an ended Execution by their own row', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await activated(session, work_id);
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  await recordEnd(session, work_id, execution.executionId, 'completed', null);
+  let work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['ended', 'completed']);
+  assert.equal(await releaseAfterCessation(session, work_id, execution.executionId, 'unconfirmed'), 'kept');
+  work = (await readWork(session, work_id))!;
+  assert.deepEqual(
+    [work.execution!.state, work.execution!.dispatch.phase, work.execution!.slot.held, work.execution!.end!.cessation],
+    ['ended', 'stopped', true, 'unconfirmed'],
+    'the release writes the stopped phase and keeps the Slot while the cessation is unconfirmed',
+  );
+  assert.equal(await releaseAfterCessation(session, work_id, execution.executionId, 'confirmed'), 'released');
+  work = (await readWork(session, work_id))!;
+  assert.deepEqual(
+    [work.execution!.state, work.execution!.dispatch.phase, work.execution!.slot.held, work.execution!.end!.cessation],
+    ['ended', 'stopped', false, 'confirmed'],
+    'the confirmed cessation keeps the same pair and releases the Slot',
+  );
+});
+
+test('the Recovery releases an Execution that proved it never started by its own row, keeping the phase it was in', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  await recordPhaseEvent(session, work_id, execution.executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  assert.equal(
+    await settleInterruption(session, {
+      work_id,
+      executionId: execution.executionId,
+      cessation: { result: 'confirmed', basis: 'preparation:no-environment', environment: null, boot: null },
+      observation: null,
+      trigger: 'boot',
+      controllerRunId: 'run-1',
+    }),
+    'requeued',
+  );
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual(
+    [work.execution!.state, work.execution!.dispatch.phase, work.execution!.slot.held, work.queue.pending],
+    ['released', 'prepared', false, true],
+    'the release writes the state alone: the recorded phase and the queue position stay as they were',
+  );
+  assert.deepEqual([work.execution!.held!.code, work.execution!.held!.phase], ['INTERRUPTED_BEFORE_START', 'prepared']);
+});
+
+test('the Recovery settles an uncertain start by its own rows, releasing the Slot and blocking the Work', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await activated(session, work_id);
+  assert.equal(
+    await settleInterruption(session, {
+      work_id,
+      executionId: execution.executionId,
+      cessation: { result: 'confirmed', basis: 'sandbox-stop', environment: null, boot: null },
+      observation: { kind: 'uncertain', code: 'START_RECEIPT_OBSERVATION_NOT_COMPOSED' },
+      trigger: 'boot',
+      controllerRunId: 'run-1',
+    }),
+    'blocked',
+  );
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.slot.held], ['ended', 'stopped', false]);
+  assert.deepEqual(
+    [work.execution!.end!.outcome, work.execution!.end!.code, work.execution!.end!.cessation],
+    ['failure', 'START_RECEIPT_OBSERVATION_NOT_COMPOSED', 'confirmed'],
+  );
+  assert.ok(work.history.some(item => item.event === 'slot-released'));
+  assert.ok(work.history.some(item => item.event === 'internal-loss-recovered' && item.detail === 'RECOVERY_START_UNCERTAIN'));
+  assert.deepEqual(
+    work.execution!.recovery?.map(item => [item.found.state, item.found.phase, item.start.kind, item.decision]),
+    [['reserved', 'activation-requested', 'uncertain', 'blocked']],
+  );
 });

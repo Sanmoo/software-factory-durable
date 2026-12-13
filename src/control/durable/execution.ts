@@ -42,7 +42,7 @@ import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
-import { applyDurableWrite } from './execution-pair.js';
+import { applyDurableOnlyWrite, applyDurableWrite } from './execution-pair.js';
 import { durableWriteOf, type DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
@@ -1019,7 +1019,7 @@ export async function releaseAfterCessation(
     async (work, tx) => {
       const execution = work.execution!;
       execution.end!.cessation = cessation;
-      execution.dispatch.phase = 'stopped';
+      applyDurableOnlyWrite(execution, { kind: 'cessation-release' });
       if (budgetEnd && execution.end!.code === budgetExhaustedCode) {
         // Ticket 48: progress is decided from the Host's two fingerprints only (start recorded at preparation, end after the clean stop).
         if (budgetEnd.origin && execution.origin) execution.origin.atEnd = budgetEnd.origin;
@@ -1064,7 +1064,7 @@ export function applyConfirmedCessation(
   let answered: 'recovery' | 'blocked' | null = null;
   const end = execution.end!;
   end.cessation = 'confirmed';
-  execution.dispatch.phase = 'stopped';
+  applyDurableOnlyWrite(execution, { kind: 'cessation-confirmed' });
   delete occupancy.held[executionId];
   execution.slot = { ...execution.slot, held: false, releasedAt: new Date().toISOString() };
   // A Question wait occupies no Slot: the Work returns to its SAME category/position; its impediment (until answered) still blocks.
