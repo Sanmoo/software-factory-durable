@@ -248,8 +248,8 @@ export function ticketSummaryLines(brief: TicketBrief): string[] {
   ];
 }
 /**
- * The Ticket section of every first prompt of a Builder session: its reference and a bounded summary, never the whole text (the Ticket is
- * read whole with `read_ticket`, never quoted). The Builder reads the whole Ticket, comments included, with the Factory's `read_ticket` tool.
+ * The Ticket section of every first prompt of a Builder session: the reference and a bounded summary, so the size of the Ticket never
+ * becomes part of the prompt; the whole Ticket, comments included, reaches the Builder only through the Factory's `read_ticket` tool.
  */
 export function ticketBriefSection(brief: TicketBrief | null | undefined): string[] {
   if (!brief) return [];
