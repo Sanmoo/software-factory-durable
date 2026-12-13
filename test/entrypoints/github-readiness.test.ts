@@ -98,7 +98,7 @@ test('a 5xx or a lost transport after the mutation is UNKNOWN (it may have appli
 // On a private repository the service refuses BOTH draft/ready mutations (reported as GITHUB_GRAPHQL_FORBIDDEN) unless the grant carries
 // Contents W; the world answers as it does, so this test fails if the grant loses it. The applied conversion is what keeps the Work from
 // stopping at CONVERSION_NOT_APPLIED.
-test('num repositório privado, as duas conversões de draft/ready são aplicadas por um grant novo e cada um é revogado', async t => {
+test('in a private repository both draft/ready conversions are applied under a fresh grant each, revoked after', async t => {
   const world = await compose(t, { repositories: [{ name: 'acme/project', id: 3, installation: 2, private: true }] });
   const ready = await world.repository.setDraft(pr, false, effect);
   const back = await world.repository.setDraft(pr, true, { effectId: '5f0c0e2e-0000-4000-8000-000000000019' });

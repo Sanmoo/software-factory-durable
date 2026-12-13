@@ -115,7 +115,7 @@ const publicWorld = { issues: [], pulls: [pull(7, { draft: true }), pull(8, { dr
 // Measured on the real service in a private repository: Pull requests W alone, and with Contents R, are refused with FORBIDDEN; with
 // Contents W both draft/ready mutations apply. The double answers the same, so an under-privileged grant fails a test.
 test(
-  'num repositório privado, as duas mutations de draft/ready exigem contents W: sem ela respondem FORBIDDEN e o PR não muda',
+  'in a private repository both draft/ready mutations need contents W: without it they answer FORBIDDEN and the pull request does not change',
   { timeout: remainingMs() },
   async t => {
     const world = await githubWorld(t, { ...publicWorld, repositories: [{ name: 'acme/project', id: 3, installation: 2, private: true }] });
@@ -139,7 +139,7 @@ test(
   },
 );
 
-test('num repositório público, um token só com pull requests W continua aplicando as duas mutations de draft/ready', { timeout: remainingMs() }, async t => {
+test('in a public repository a token with only pull requests W still applies both draft/ready mutations', { timeout: remainingMs() }, async t => {
   const world = await githubWorld(t, publicWorld);
   const narrow = await world.mint({ metadata: 'read', pull_requests: 'write' });
   const ready = await gh(world.executable, 'POST', 'graphql', { query: readyMutation, variables: { id: 'PR_node7', cid: 'c-980-5' } }, narrow);
