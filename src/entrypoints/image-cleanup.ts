@@ -11,9 +11,9 @@ import {
 } from '../sandbox/index.js';
 
 /**
- * v2 ticket 15 (V2-33): `factory cleanup-images [<image name>] [--yes]`, the explicit cleanup of the installation's images (Lambda MicroVM
- * images, Daytona images, Lizard snapshots). It is an installation command (images are shared by Works with the same environment key), run by
- * the CLI itself like `doctor`, with the installation's validated configuration. Without `--yes` it shows the plan and changes nothing; with it, every
+ * `factory cleanup-images [<image name>] [--yes]`, the explicit cleanup of the installation's images (Lambda MicroVM images, Daytona images,
+ * Lizard snapshots). It is an installation command (images are shared by Works with the same environment key), run by the CLI itself like
+ * `doctor`, with the installation's validated configuration. Without `--yes` it shows the plan and changes nothing; with it, every
  * removable image (or the named one) is deleted. An image in use is never deleted: naming one is refused with `IMAGE_IN_USE`. Each
  * configured adapter with images answers, and the report joins their answers; each image names its adapter.
  *
