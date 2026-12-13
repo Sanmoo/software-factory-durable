@@ -117,7 +117,8 @@ test('with the Lizard adapter, a Work without external waits goes from the Ticke
   const environment = execution.dispatch.environment!;
   const record = JSON.parse(await readFile(join(world.root, 'lizard', 'works', environment, 'boots', boot, 'boot.json'), 'utf8')) as {
     phase: string;
-    end: { reason: string };
+    startedAt: string;
+    end: { reason: string; at: string };
     artifacts: { status: string };
   };
   assert.deepEqual([record.phase, record.end.reason, record.artifacts.status], ['ended', 'end', 'preserved']);
@@ -136,14 +137,23 @@ test('with the Lizard adapter, a Work without external waits goes from the Ticke
   });
   const removal = JSON.parse(await readFile(join(world.root, 'lizard', 'works', environment, 'removal.json'), 'utf8')) as { boots: string[] };
   assert.deepEqual(removal.boots, [boot]);
-  // The consumption of a Lizard boot is not measured yet: the Work's usage says so, never an empty history with a zero.
+  // The consumption of a Lizard boot is measured in Sandbox-seconds, from the account's own instant to the end the host confirmed; the build
+  // of the environment key stays in the ledger, and no Work holds it once Remove took the environment away.
   const usage = (await control.inspect({ kind: 'usage' })) as UsageView;
   const consumed = usage.works[0]!.boots![0]!;
-  assert.deepEqual([consumed.adapter, consumed.seconds, consumed.measured, consumed.measurement], ['lizard', null, 0, 'unavailable']);
-  const [builds] = usage.environmentBuilds ?? [];
   assert.deepEqual(
-    [builds?.status, builds?.adapter, builds?.status === 'unavailable' ? builds.code : null],
-    ['unavailable', 'lizard', 'ENVIRONMENT_BUILDS_NOT_RECORDED'],
+    [consumed.adapter, consumed.unit, consumed.seconds, consumed.measured, consumed.unknown, consumed.measurement],
+    ['lizard', 'sandbox-seconds', (Date.parse(record.end.at) - Date.parse(record.startedAt)) / 1000, 1, 0, 'complete'],
+  );
+  assert.deepEqual(
+    consumed.items.map(item => [item.boot, item.begin, item.end, item.size, item.startedAt, item.endedAt]),
+    [[boot, 'start', 'end', 'small', record.startedAt, record.end.at]],
+  );
+  const [builds] = usage.environmentBuilds ?? [];
+  assert.ok(builds?.status === 'reported' && builds.adapter === 'lizard');
+  assert.deepEqual(
+    builds.keys.map(entry => [entry.name, entry.builds, entry.works, entry.last.outcome]),
+    [[snapshot.name, 1, 0, 'created']],
   );
   stop.abort();
   assert.deepEqual(await running, { kind: 'clean' });

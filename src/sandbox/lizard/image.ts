@@ -20,6 +20,7 @@ import {
   writeRecord,
   type Verification,
 } from '../lambda/image.js';
+import { recordLambdaImageBuild } from '../lambda/image-ledger.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { generateSessionKey } from '../lambda/transport.js';
 import { bootRootfs, doctorInRootfs, lizardRootfs } from './chroot.js';
@@ -189,6 +190,22 @@ const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(
 /** What a build left for its Prepare: the id of the image it built and the bases its log resolved. */
 type BuiltImage = { imageId: string; bases: { reference: string; digest: string }[] };
 
+/** The build ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build. */
+const ledger = ({ root, key, name, workId, wait }: ImageInput, event: 'requested' | 'created' | 'failed') =>
+  recordLambdaImageBuild(root, { at: new Date(wait.now()).toISOString(), event, key, name, workId }, 'lizard').catch(() => {});
+
+/**
+ * The account's settle of a snapshot this host asked for, recorded in the build ledger: `created` once it is ready, `failed` when the
+ * snapshot itself ended unusable (never for a wait that gave up before the account settled it).
+ */
+async function settledWithLedger(input: ImageInput, first: LizardSnapshot): Promise<LizardSnapshot | PrepareResult> {
+  const settled = await awaitSettledSnapshot({ wait: input.wait, name: input.name, service: input.service }, first);
+  if (isRefusal(settled)) {
+    if (settled.status === 'failure' && settled.code === 'ENVIRONMENT_BUILD_FAILED') await ledger(input, 'failed');
+  } else await ledger(input, 'created');
+  return settled;
+}
+
 type ImageInput = {
   root: string;
   workId: string;
@@ -357,7 +374,7 @@ async function settledSnapshot(input: ImageInput, retry: boolean): Promise<Prepa
     const missing = await builtOrWaited(input);
     return isRefusal(missing) ? missing : readySnapshot(input, missing.snapshot, missing.built, missing.builtHere);
   }
-  const settled = await awaitSettledSnapshot(input, known);
+  const settled = await settledWithLedger(input, known);
   return isRefusal(settled) ? settled : readySnapshot(input, settled, null, false);
 }
 
@@ -372,6 +389,7 @@ async function builtOrWaited(input: ImageInput): Promise<{ snapshot: LizardSnaps
     const snapshot = await awaitOtherBuild(input, claimed.other);
     return isRefusal(snapshot) ? snapshot : { snapshot, built: null, builtHere: false };
   }
+  await ledger(input, 'requested');
   const built = await buildSnapshot(input).finally(() => releaseBuild(input, claimed.own));
   return isRefusal(built) ? built : { ...built, builtHere: built.built !== null };
 }
@@ -416,7 +434,7 @@ async function awaitOtherBuild(input: ImageInput, requestedAt: number): Promise<
   const deadline = requestedAt + (input.wait.buildTimeoutSeconds + input.wait.snapshotTimeoutSeconds) * 1000;
   for (;;) {
     const found = await input.service.snapshot(input.name);
-    if (found.ok) return awaitSettledSnapshot(input, found.value);
+    if (found.ok) return settledWithLedger(input, found.value);
     if (found.failure.kind !== 'not-found') return unreachable('reading the snapshot of the build in progress', found.failure);
     if (input.wait.now() >= deadline)
       return incomplete(`The build of ${input.name} another Prepare started did not finish within its time; Prepare again builds the key.`);
@@ -501,13 +519,13 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
 async function snapshotTaken(input: ImageInput, id: string): Promise<{ snapshot: LizardSnapshot; own: boolean } | PrepareResult> {
   const taken = await input.service.takeSnapshot({ sandboxId: id, name: input.name });
   if (taken.ok) {
-    const snapshot = await awaitSettledSnapshot(input, taken.value);
+    const snapshot = await settledWithLedger(input, taken.value);
     return isRefusal(snapshot) ? snapshot : { snapshot, own: true };
   }
   if (taken.failure.kind !== 'conflict') return failed(`The snapshot of ${input.name} was not taken: ${describeFailure(taken.failure)}`);
   const existing = await input.service.snapshot(input.name);
   if (!existing.ok) return unreachable('reading the snapshot another Prepare saved first', existing.failure);
-  const snapshot = await awaitSettledSnapshot(input, existing.value);
+  const snapshot = await settledWithLedger(input, existing.value);
   return isRefusal(snapshot) ? snapshot : { snapshot, own: false };
 }
 

@@ -9,6 +9,7 @@ import { createSandbox, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
+import { lizardAccountFake, lizardPlan, settleLizardBuild } from '../sandbox/lizard-service-fake.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // v2 ticket 15: `factory cleanup-images`, composed in-process over the in-memory accounts (the CLI itself would run `aws` and the Daytona SDK).
@@ -183,4 +184,70 @@ test('cleanup-images is refused where the configuration names the Gondolin adapt
     const invalid = await captured(() => main([...args, '--root', root]));
     assert.deepEqual([invalid.code, (JSON.parse(invalid.output) as { code: string }).code], [2, 'INVALID_ARGUMENTS'], args.join(' '));
   }
+});
+
+test("with the Lizard adapter configured, cleanup-images plans the installation's snapshot, refuses the one a Work holds and deletes it once the Work's environment was removed", async t => {
+  const root = await installed(
+    t,
+    '{adapter: lizard, concurrency: 1, schemaVersion: 1, installation: acme, apiKeyFile: credentials/lizard-api-key, projectId: proj_acme}',
+  );
+  await mkdir(join(root, 'credentials'), { mode: 0o700 });
+  await writeFile(join(root, 'credentials', 'lizard-api-key'), ['liz', 'test-key'].join('_'), { mode: 0o600 });
+  const met = { exitCode: 0, stdout: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+  const fake = lizardAccountFake({ plan: lizardPlan('pro'), commands: { chroot: met } });
+  const clock = {
+    now: () => fake.account.clock.now,
+    sleep: async (milliseconds: number) => {
+      fake.advance(milliseconds / 1000);
+      settleLizardBuild(fake);
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+  const sandbox = createSandbox({
+    root,
+    adapter: 'lizard',
+    lizardService: fake.service,
+    lizardAgent: testGuestAgentSource,
+    lizardImageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, snapshotTimeoutSeconds: 1800, ...clock },
+  });
+  const lizard = {
+    adapter: 'lizard',
+    schemaVersion: 1,
+    installation: 'acme',
+    apiKeyFile: 'credentials/lizard-api-key',
+    projectId: 'proj_acme',
+    region: 'us-east-1',
+    size: 'small',
+  };
+  const prepared = await sandbox.prepare({ workId, configuration: lizard, environment: pinned });
+  assert.equal(prepared.status, 'success', JSON.stringify(prepared));
+  const name = fake.account.snapshots[0]!.name;
+  const run = (options: { image?: string; confirm: boolean }) => cleanupImages(root, { ...options, lizardService: fake.service });
+
+  const plan = await run({ confirm: false });
+  assert.deepEqual(
+    [plan.status, imageCleanupExitCode(plan), plan.images.map(image => [image.adapter, image.imageName, image.decision, image.works])],
+    ['planned', 0, [['lizard', name, 'in-use', [workId]]]],
+  );
+  assert.ok(imageCleanupText(plan).split('\n').includes(`${name}: in-use (lizard, ready; Works ${workId})`), imageCleanupText(plan));
+  const refused = await run({ image: name, confirm: true });
+  assert.deepEqual([refused.status, refused.code, imageCleanupExitCode(refused)], ['refused', 'IMAGE_IN_USE', 1]);
+  assert.equal(fake.account.snapshots.length, 1);
+
+  assert.equal(
+    (
+      await sandbox.remove({
+        environment: (prepared as { environment: EnvironmentRef }).environment,
+        cleanup: { workId, workDisposition: 'delivered', confirmed: true, evidencePreserved: true },
+      })
+    ).status,
+    'success',
+  );
+  assert.equal(fake.account.snapshots.length, 1, "removing the Work's environment does not delete the snapshot");
+  const cleaned = await run({ image: name, confirm: true });
+  assert.deepEqual(
+    [cleaned.status, imageCleanupExitCode(cleaned), cleaned.images.map(image => [image.adapter, image.outcome])],
+    ['cleaned', 0, [['lizard', 'removed']]],
+  );
+  assert.deepEqual(fake.account.snapshots, []);
 });

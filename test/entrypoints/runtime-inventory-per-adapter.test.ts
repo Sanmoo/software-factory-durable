@@ -5,17 +5,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { composeRuntimeInventory } from '../../src/entrypoints/controller/composition.js';
-import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
+import { createSandbox, installationTagKey, workTagKey, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { accountClock, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource } from '../sandbox/lambda-guest-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
 import { daytonaGuestFake } from '../sandbox/daytona-guest-fake.js';
+import { lizardAccountFake, lizardPlan, settleLizardBuild } from '../sandbox/lizard-service-fake.js';
+import { lizardGuestFake } from '../sandbox/lizard-guest-fake.js';
 
 // ADR 0011: the controller start's runtime inventory, taken for each configured Sandbox adapter, over the in-memory Lambda account and
 // Daytona organization. No AWS or Daytona call, no VM.
 const lambdaProfile = { adapter: 'lambda', schemaVersion: 1, awsProfile: 'factory', installation: 'acme' };
 const lambda = { adapter: 'lambda', concurrency: 1, configuration: lambdaProfile };
 const daytonaProfile = { adapter: 'daytona', schemaVersion: 1, installation: 'acme', apiKeyFile: 'credentials/daytona-api-key' };
+const lizardProfile = {
+  adapter: 'lizard',
+  schemaVersion: 1,
+  installation: 'acme',
+  apiKeyFile: 'credentials/lizard-api-key',
+  projectId: 'proj_acme',
+  region: 'us-east-1',
+  size: 'small',
+};
 const workId = '0b0f6a52-6f5c-4d0e-9a53-0d6f3f7c1a01';
 const environment = `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;
 
@@ -80,11 +91,63 @@ async function installation(t: TestContext) {
     assert.equal(started.status, 'success', JSON.stringify(started));
     return { stop: () => sandbox.stop({ environment, boot: (started as { boot: BootRef }).boot, reason: 'end' }) };
   }
+  /** The Work's environment in the Lizard adapter's storage, with its boot running in a Sandbox of the project. */
+  async function lizardBoot() {
+    await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+    await writeFile(join(root, lizardProfile.apiKeyFile), ['liz', 'test-key'].join('_'), { mode: 0o600 });
+    const met = { exitCode: 0, stdout: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+    const account = lizardAccountFake({ plan: lizardPlan('pro'), commands: { chroot: met } });
+    const guests = lizardGuestFake(account);
+    const commit = '1'.repeat(40);
+    guests.world.origins['https://github.com/acme/shop.git'] = { commits: [commit], token: 'ghs_builderTokenOfThisExecution' };
+    const lizardClock = {
+      now: () => account.account.clock.now,
+      sleep: async (milliseconds: number) => {
+        account.advance(milliseconds / 1000);
+        settleLizardBuild(account);
+        await new Promise(resolve => setImmediate(resolve));
+      },
+    };
+    const sandbox = createSandbox({
+      root,
+      adapter: 'lizard',
+      lizardService: account.service,
+      lizardAgent: testGuestAgentSource,
+      lizardTransport: guests.transport,
+      lizardBootClock: lizardClock,
+      lizardImageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, snapshotTimeoutSeconds: 1800, ...lizardClock },
+    });
+    const prepared = await sandbox.prepare({ workId, configuration: lizardProfile, environment: pinnedFactoryDirectory() });
+    assert.equal(prepared.status, 'success', JSON.stringify(prepared));
+    const started = await sandbox.start({
+      environment,
+      configuration: lizardProfile,
+      checkout: { repository: 'acme/shop', commit, branch: 'factory/work-1', credential: { token: 'ghs_builderTokenOfThisExecution' } },
+    });
+    assert.equal(started.status, 'success', JSON.stringify(started));
+    const boot = (started as { boot: BootRef }).boot;
+    return {
+      account,
+      boot,
+      service: account.service,
+      clock: lizardClock,
+      stop: () => sandbox.stop({ environment, boot, reason: 'end' }),
+      idOf: (which: BootRef) => account.account.sandboxes.find(item => item.metadata['software-factory-boot'] === which)!.id,
+    };
+  }
   const inventory = (
     sandboxes: { adapter: string; concurrency: number; configuration: object }[],
     daytona?: Parameters<typeof composeRuntimeInventory>[0]['daytona'],
-  ) => composeRuntimeInventory({ root, effective: { sandboxes }, lambda: { service: fake.service, clock }, ...(daytona ? { daytona } : {}) });
-  return { root, fake, lambdaBoot, daytonaBoot, inventory };
+    lizard?: Parameters<typeof composeRuntimeInventory>[0]['lizard'],
+  ) =>
+    composeRuntimeInventory({
+      root,
+      effective: { sandboxes },
+      lambda: { service: fake.service, clock },
+      ...(daytona ? { daytona } : {}),
+      ...(lizard ? { lizard } : {}),
+    });
+  return { root, fake, lambdaBoot, daytonaBoot, lizardBoot, inventory };
 }
 
 test('#464: the Lambda adapter is inventoried by its account, and each listed environment names its adapter', async t => {
@@ -149,4 +212,26 @@ test('with Lambda and Daytona configured, an unreachable Daytona organization ma
   // The inventory is listed, with what Lambda holds; Daytona is named unavailable, so Control closes only its Slots.
   assert.ok(typeof runtimeInventory === 'object', JSON.stringify(runtimeInventory));
   assert.deepEqual([runtimeInventory.environments, runtimeInventory.unavailable], [[{ environment, workId, adapter: 'lambda' }], ['daytona']]);
+});
+
+test("the Lizard adapter is inventoried by its own account: the Sandbox its boot holds is listed, naming the adapter, and the installation's orphan is killed", async t => {
+  const h = await installation(t);
+  const boot = await h.lizardBoot();
+  const orphan = await boot.service({ apiKey: ['liz', 'test-key'].join('_'), projectId: lizardProfile.projectId }).createSandbox({
+    template: 'base',
+    size: 'small',
+    region: 'us-east-1',
+    metadata: { [installationTagKey]: 'acme', [workTagKey]: 'work-gone' },
+    deleteAfterSeconds: 3600,
+  });
+  assert.ok(orphan.ok);
+
+  const { runtimeInventory, unavailable, refused } = await h.inventory([{ adapter: 'lizard', concurrency: 1, configuration: lizardProfile }], undefined, {
+    service: boot.service,
+    clock: boot.clock,
+  });
+  assert.deepEqual([unavailable, refused], [undefined, undefined]);
+  assert.deepEqual(typeof runtimeInventory === 'object' && runtimeInventory.environments, [{ environment, workId, adapter: 'lizard' }]);
+  const stateOf = (id: string) => boot.account.account.sandboxes.find(item => item.id === id)!.state;
+  assert.deepEqual([stateOf(orphan.value.id), stateOf(boot.idOf(boot.boot))], ['deleted', 'running']);
 });
