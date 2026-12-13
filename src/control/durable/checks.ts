@@ -125,8 +125,8 @@ export type ChecksTrackerOptions = {
   /** Per-Work minimum interval between reads (production: the polling interval). */
   minIntervalMs?: number;
   /** A stable explanation (satisfied/failing/blocked/not-applicable) of an unchanged head is fully re-read only this often; in between a
-   * light read of the PR alone detects a new head. Default: 10 x minIntervalMs. A base rule blocking the human merge is fully re-read every
-   * polling cycle (minIntervalMs) instead, within `window`. */
+   * light read of the PR alone detects a new head. Default: 10 x minIntervalMs. A base rule blocking the human merge, and a mergeability
+   * GitHub is still computing, are fully re-read sooner: see `nextFullDue`. */
   stableIntervalMs?: number;
   /** At most this many PR reads per pass. */
   perPass?: number;
@@ -166,20 +166,49 @@ async function explain(input: {
     : { target: input.target, evaluation };
 }
 
+type Schedule = { dueAt: number; fullDueAt: number; failures: number; unknown: UnknownRun | null };
+/** The full reads of an unchanged head and base that GitHub answered with unknown mergeability, and the pull request they read. */
+type UnknownRun = { reads: number; key: string };
+/** Whether this is the same question to GitHub: a new head or a new base makes the mergeability a new one, so a run restarts. */
+const mergeabilityKey = (pull: ChecksEvaluation['pullRequest']) => `${pull.headSha ?? 'unknown'}|${pull.baseRef ?? 'unknown'}|${pull.baseTip ?? 'unknown'}`;
+
 export function createChecksTracker(deps: ChecksTrackerOptions) {
   const clock = deps.clock ?? { monotonic: () => performance.now() };
   const minIntervalMs = deps.minIntervalMs ?? 60000;
   const stableIntervalMs = deps.stableIntervalMs ?? 10 * minIntervalMs;
   const perPass = deps.perPass ?? 2;
   const window = deps.window ?? { ms: 10 * 60000, reads: 20 };
-  const schedule = new Map<string, { dueAt: number; fullDueAt: number; failures: number }>();
+  const schedule = new Map<string, Schedule>();
   const full: number[] = [];
   const configuredOf = (work: WorkRecord) => deps.access.repositories.find(item => item.repository.toLowerCase() === work.repository.repository.toLowerCase());
-  const fullDueAt = (observation: ChecksObservation | { kind: 'unchanged' }, evaluation: ChecksEvaluation | null, previous: number, now: number) => {
-    if (observation.kind === 'unchanged') return previous;
-    if (observation.kind !== 'observed') return 0;
-    // A base rule blocking the human merge is re-read every polling cycle: its removal must reach readiness without a command.
-    return now + (evaluation?.reasons.some(reason => reason.category === 'merge') ? minIntervalMs : stableIntervalMs);
+  /**
+   * The unknown-mergeability run this full read leaves: null when it knew the mergeability. GitHub recomputes the mergeability of every open
+   * pull request when the base moves, so an unknown one is transient evidence; its deadline backs off, so a run of unknown answers never
+   * spends the installation's read window on one pull request.
+   */
+  const unknownRun = (state: Schedule, evaluation: ChecksEvaluation | null): UnknownRun | null => {
+    if (!evaluation || evaluation.conflict !== 'unknown') return null;
+    const key = mergeabilityKey(evaluation.pullRequest);
+    return { key, reads: state.unknown?.key === key ? state.unknown.reads + 1 : 1 };
+  };
+  /**
+   * When the next FULL collection of the pull request is due, and the unknown-mergeability run it leaves for it. A light read leaves the
+   * deadline as it was; an unreadable observation is due at once. A base rule blocking the human merge is re-read every polling cycle, so its
+   * removal reaches readiness without a command. An unknown mergeability is re-read on the next polling cycle as well, and only a run of
+   * unknown answers backs off, one, two, four and eight cycles, never past the stable interval.
+   */
+  const nextFullDue = (
+    observation: ChecksObservation | { kind: 'unchanged' },
+    evaluation: ChecksEvaluation | null,
+    state: Schedule,
+    now: number,
+  ): Pick<Schedule, 'fullDueAt' | 'unknown'> => {
+    if (observation.kind === 'unchanged') return { fullDueAt: state.fullDueAt, unknown: state.unknown };
+    if (observation.kind !== 'observed') return { fullDueAt: 0, unknown: null };
+    const unknown = unknownRun(state, evaluation);
+    if (evaluation?.reasons.some(reason => reason.category === 'merge')) return { fullDueAt: now + minIntervalMs, unknown };
+    if (unknown) return { fullDueAt: now + Math.min(minIntervalMs * 2 ** Math.min(unknown.reads - 1, 3), stableIntervalMs), unknown };
+    return { fullDueAt: now + stableIntervalMs, unknown: null };
   };
   return {
     async pass(signal: AbortSignal) {
@@ -197,7 +226,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
       let reads = 0;
       for (const { work, target } of due) {
         if (signal.aborted || reads >= perPass) return;
-        const state = schedule.get(work.work_id) ?? { dueAt: 0, fullDueAt: Number.NEGATIVE_INFINITY, failures: 0 };
+        const state = schedule.get(work.work_id) ?? { dueAt: 0, fullDueAt: Number.NEGATIVE_INFINITY, failures: 0, unknown: null };
         const latest = work.checks?.latest ?? null;
         const light =
           latest !== null && stable.has(latest.outcome) && latest.pullRequest.headSha !== null && latest.pullRequest.baseRef !== null && now < state.fullDueAt;
@@ -242,11 +271,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
         const delay = Math.max(minIntervalMs * 2 ** Math.min(failures, 4), waitOf(observation) * 1000);
         const explained = await explain({ session: deps.session, repository: deps.access.repository, configured, work, works: listing, target, observation });
         const { evaluation } = explained;
-        schedule.set(work.work_id, {
-          dueAt: now + delay,
-          failures,
-          fullDueAt: fullDueAt(observation, evaluation, state.fullDueAt, now),
-        });
+        schedule.set(work.work_id, { dueAt: now + delay, failures, ...nextFullDue(observation, evaluation, state, now) });
         if (!evaluation) continue;
         if (latest && checksFingerprint(latest) === checksFingerprint(evaluation)) continue;
         await recordChecks(deps.session, work.work_id, explained.target, evaluation);
