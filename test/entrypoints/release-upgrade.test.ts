@@ -90,7 +90,7 @@ test('built release: extracted next to the previous one, explicit migration, swi
     'upgrade',
     'apply',
     '--migrate',
-    'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9',
+    'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10',
   ]);
   assert.equal(applied.status, 0, applied.stderr + applied.stdout);
   assert.equal(JSON.parse(applied.stdout).code, 'UPGRADE_COMPLETED');

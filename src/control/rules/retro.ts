@@ -1,0 +1,127 @@
+// The pure rules of the Retro: which Works a Retro may take at all (eligible), which of the ones it may take are hard, the order and the
+// fixed ceiling of what one Retro hands to the Retrospector, and what a Retro settles when nothing is investigated. Every fact of a Work
+// arrives by parameter; the clock, the storage and the agent are the callers'.
+
+/** A signal that makes a Work hard, as the operator reads it in `factory retro <id>`. */
+export const retroSignals = [
+  'correction',
+  'loss',
+  'recovery',
+  'question',
+  'budget-exhausted',
+  'preservation-gate-refused',
+  'description-gate-refused',
+  'human-commit',
+  'cancelled',
+] as const;
+export type RetroSignal = (typeof retroSignals)[number];
+
+/**
+ * What one Work tells a Retro, taken from its record alone: how it ended, whether its details still exist, whether a completed Retro
+ * already passed it, the count behind each signal and the cost it spent (the tie-break of the order).
+ */
+export type RetroWorkFacts = {
+  work_id: string;
+  /** How the Work's Ticket is shown (`#12`, `PAG-1`). */
+  ticket: string;
+  result: 'open' | 'cancelled' | 'closed-unmerged' | 'delivered';
+  /** Its logs and sessions still exist: the retention or an explicit cleanup did not remove them. */
+  details: boolean;
+  /** A completed Retro already passed it. */
+  passed: boolean;
+  corrections: number;
+  losses: number;
+  recoveries: number;
+  questions: number;
+  budgetExhausted: boolean;
+  preservationGateRefusals: number;
+  descriptionGateRefusals: number;
+  humanCommits: number;
+  /** What the Work spent, in dollars of the SDK's estimate: the tie-break between Works with the same number of signals. */
+  costUsd: number;
+};
+
+/** The fixed ceiling of Works one Retro hands to the Retrospector. */
+export const hardWorksCeiling = 20;
+/** Why a Retro ends as a failure while the Retrospector does not exist. */
+export const retrospectorUnavailable = 'RETROSPECTOR_UNAVAILABLE';
+
+/** The signals this Work carries, in the order the spec lists them; a Work without one is not hard. */
+export function hardWorkSignals(work: RetroWorkFacts): RetroSignal[] {
+  return retroSignals.filter(signal => holdsSignal(work, signal));
+}
+
+function holdsSignal(work: RetroWorkFacts, signal: RetroSignal): boolean {
+  switch (signal) {
+    case 'correction':
+      return work.corrections > 0;
+    case 'loss':
+      return work.losses > 0;
+    case 'recovery':
+      return work.recoveries > 0;
+    case 'question':
+      return work.questions > 0;
+    case 'budget-exhausted':
+      return work.budgetExhausted;
+    case 'preservation-gate-refused':
+      return work.preservationGateRefusals > 0;
+    case 'description-gate-refused':
+      return work.descriptionGateRefusals > 0;
+    case 'human-commit':
+      return work.humanCommits > 0;
+    case 'cancelled':
+      return work.result === 'cancelled';
+  }
+}
+
+/**
+ * Whether a Retro may take this Work at all: it ended (Delivered or Cancelled), its details still exist and no completed Retro passed it yet.
+ */
+export function retroEligible(work: RetroWorkFacts): boolean {
+  const ended = work.result === 'delivered' || work.result === 'cancelled';
+  return ended && work.details && !work.passed;
+}
+
+/** The signals of the Work when it is a hard one; null when a Retro would simply pass it. */
+const hardOf = (work: RetroWorkFacts) => (retroEligible(work) ? hardWorkSignals(work) : []);
+
+/**
+ * The hard Works of a repository, in the order the Retrospector receives them: the most signals first, then the costlier, then the Work
+ * identity, so the same Works are always chosen in the same order; never more than {@link hardWorksCeiling}.
+ */
+export function hardWorks(works: readonly RetroWorkFacts[]): RetroWorkFacts[] {
+  return works
+    .flatMap(work => {
+      const signals = hardOf(work);
+      return signals.length ? [{ work, signals }] : [];
+    })
+    .sort((a, b) => b.signals.length - a.signals.length || b.work.costUsd - a.work.costUsd || a.work.work_id.localeCompare(b.work.work_id))
+    .slice(0, hardWorksCeiling)
+    .map(item => item.work);
+}
+
+/** What a Retro that ends now settles: the Works it hands over (or none) and the Works it passes. */
+export type RetroSettlement = {
+  state: 'completed' | 'failed';
+  /** The failure's code; null when the Retro completed. */
+  code: typeof retrospectorUnavailable | null;
+  chosen: RetroWorkFacts[];
+  /** The eligible Works that pass without investigation: only a Retro that chose nothing and completed passes any. */
+  passing: string[];
+};
+
+/**
+ * What a Retro settles over the Works of its repository. With a hard Work it hands over the chosen ones (at most the ceiling) and fails on
+ * the Retrospector that does not exist yet, so nothing passes and every Work stays eligible; without one no agent is launched, and the
+ * eligible Works that are not hard pass.
+ */
+export function retroSettlement(works: readonly RetroWorkFacts[]): RetroSettlement {
+  const chosen = hardWorks(works);
+  if (chosen.length) return { state: 'failed', code: retrospectorUnavailable, chosen, passing: [] };
+  return {
+    state: 'completed',
+    code: null,
+    chosen: [],
+    passing: works.filter(work => retroEligible(work) && hardWorkSignals(work).length === 0).map(work => work.work_id),
+  };
+}

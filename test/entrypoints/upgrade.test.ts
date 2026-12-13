@@ -19,7 +19,8 @@ import { remainingMs, untilHolds } from '../runner/budget.js';
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const node = process.execPath;
 const child = 'dist/test/entrypoints/upgrade-crash-child.js';
-const fromThree = 'factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9';
+const fromThree =
+  'factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10';
 /** A format-2 storage (pending published Question) under a previous release of the format-2 era. */
 const rootWithFormatTwo = (t: { after(fn: () => Promise<void>): void }, options: Parameters<typeof installation>[0] = {}) =>
   rootWithFormatOne(t, { previousStorage: storageDeclarations.formatTwo, ...options }, 2);
@@ -74,7 +75,7 @@ test('check verifies every compatibility point read-only; apply refuses a requir
     ['completed', ['guarding', 'migrating', 'migrated', 'selecting', 'completed']],
   );
   assert.deepEqual(storageOf(after.storage).preserved, storageOf(before.storage).preserved, 'ids, queues, Questions, Slots and history preserved');
-  assert.equal(storageOf(after.storage).format, 9);
+  assert.equal(storageOf(after.storage).format, 10);
   assert.deepEqual(
     (storageOf(after.storage).installation!.migrations as { migration: string }[]).map(item => item.migration),
     fromOne.split(','),
@@ -200,7 +201,7 @@ test('interruption after each durable step of 2→9 (a real SIGKILL at the migra
     assert.equal(resumed.code, 'UPGRADE_COMPLETED', `${cut}: ${JSON.stringify(resumed.checks)}`);
     assert.equal(sha(await readFile(join(root, 'factory'))), target.manifest.launcher.sha256);
     const final = storageOf(await inspectStorage(context.storagePath));
-    assert.deepEqual([final.format, final.preserved], [9, before.preserved]);
+    assert.deepEqual([final.format, final.preserved], [10, before.preserved]);
     assert.deepEqual(
       (final.installation!.migrations as { migration: string }[]).map(item => item.migration),
       fromTwo.split(','),
@@ -321,7 +322,7 @@ test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5,fac
   assert.equal(applied.code, 'UPGRADE_COMPLETED', JSON.stringify(applied));
   const after = await snapshot(root, context.storagePath);
   assert.equal(after.launcher, target.manifest.launcher.sha256);
-  assert.equal(storageOf(after.storage).format, 9);
+  assert.equal(storageOf(after.storage).format, 10);
   assert.deepEqual(storedBytesExceptInstallation(context.storagePath, rewritten), bytes, 'receipts and the Ticket index as stored');
   assert.deepEqual(storageOf(after.storage).preserved, storageOf(before.storage).preserved);
   assert.equal(storageOf(after.storage).documents['factory.triage-request'], undefined, 'the migration creates no Triage request');
@@ -334,6 +335,7 @@ test('`upgrade apply --migrate factory-storage-3-to-4,factory-storage-4-to-5,fac
       ['factory-storage-6-to-7', 6, 7],
       ['factory-storage-7-to-8', 7, 8],
       ['factory-storage-8-to-9', 8, 9],
+      ['factory-storage-9-to-10', 9, 10],
     ],
   );
   // The previous release validates this config.yaml, so the data alone refuses: it operates format 3 and the storage is format 9 for good.
@@ -354,7 +356,7 @@ test('#459: a migration into format 5 with a Slot held is refused by `check` and
   assert.deepEqual([checked.code, blocked(checked).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.match(checked.checks.find(item => item.id === 'upgrade:slots')!.message, /1 Slot\(s\) held/);
   const applied = await upgrade(context, 'apply', {
-    migrate: 'factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9',
+    migrate: 'factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10',
   });
   assert.deepEqual([applied.code, blocked(applied).includes('upgrade:slots')], ['UPGRADE_INCOMPATIBLE', true]);
   assert.deepEqual(await snapshot(root, context.storagePath), before, 'nothing changed');

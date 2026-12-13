@@ -13,7 +13,7 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import { parseInstallationConfiguration, type FactoryDefinition } from './configuration-schema.js';
+import { parseInstallationConfiguration, retroRetentionErrors, type FactoryDefinition } from './configuration-schema.js';
 import { tolerantDocument } from './configuration-document.js';
 import {
   repositoryFactoryDefinition,
@@ -32,6 +32,7 @@ export {
   type InstallationConfiguration,
   type McpProfileConfiguration,
   type McpServerConfiguration,
+  type RetroConfiguration,
   type TicketSourceConfiguration,
   type TriagerConfiguration,
 } from './configuration-schema.js';
@@ -294,14 +295,16 @@ export async function readConfiguration<Composed = undefined>(
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   // The adapters the list names and the Sandbox's profile of each: a list it refuses refuses the reading.
   const adaptersRefused = selection.status !== 'selected' || errors.length > 0;
-  if (!installation || !definition.valid || adaptersRefused) {
+  // A Retro whose period reaches the retention of the Work details would hand over Works the retention already erased: it is refused.
+  const retention = retroRetentionErrors(parsed, definition);
+  if (!installation || !definition.valid || adaptersRefused || retention.length > 0) {
     return {
       checks,
       versions,
       definition: report,
       composition,
       installation,
-      configuration: { valid: false as const, errors: readingErrors(parsed, definition, errors) },
+      configuration: { valid: false as const, errors: [...readingErrors(parsed, definition, errors), ...retention] },
     };
   }
   const effective = definitionOver(installation, definition.effective);

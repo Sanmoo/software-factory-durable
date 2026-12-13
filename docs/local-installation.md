@@ -165,7 +165,7 @@ para o `factory.yaml`. Não existe comando de conversão; a migração é à mã
 1. Parar a fábrica.
 2. Criar `factory.yaml` na raiz da instalação, com modo 0600 e `schemaVersion: 1`.
 3. Mover para ele, sem mudar o conteúdo, os blocos `models`, `repositories`, `dependencyRepositories`, `ticketSources`,
-   `mcpServers`, `mcpProfiles` e `triager` que existirem no `config.yaml`.
+   `mcpServers`, `mcpProfiles`, `triager` e `retro` que existirem no `config.yaml`.
 4. Trocar `schemaVersion: 4` por `schemaVersion: 5` no `config.yaml`, que fica com `githubApp`, `sandboxes`, `dashboard`,
    `pollingSeconds` e `retentionDays`.
 5. Rodar `factory doctor` e, com a configuração válida, reiniciar a fábrica.
@@ -612,6 +612,47 @@ triager:
 Confira com `./factory doctor --json`: `configuration.valid` fica `true` com o Perfil em `triager.mcpProfiles`, e um id de
 Perfil não cadastrado ali dá `CONFIGURATION_INVALID`. O `doctor` não chama o servidor: a primeira Triagem é que mostra se a
 credencial e os nomes das ferramentas valem.
+
+## Retro
+
+A Retro é ligada na Definição da fábrica, com o bloco `retro:` ao lado do `triager:`. Sem o bloco, nada muda: nenhum comando
+registra Retro nenhuma. O upgrade nunca edita o `config.yaml` nem o `factory.yaml`.
+
+```yaml
+models:
+  # ... os outros papéis
+  retro: { provider: provedor-explicito, model: modelo-retro } # obrigatório só com o bloco retro:
+retro:
+  everyDays: 7 # período, em dias inteiros: pelo menos 1 e menor que retentionDays
+  repository: true # saída para o repositório atendido
+  factory: true # saída para a fábrica
+  investigatedWorks: 5 # teto de Works investigados por Retro
+  tickets: 3 # teto de Tickets criados por Retro
+  investigationMinutes: 60
+  attempts: 2
+```
+
+- `retro` vale para a instalação inteira; os valores acima são os padrões, e um campo desconhecido invalida a configuração
+  (`CONFIGURATION_INVALID` no caminho `retro`).
+- `models.retro` segue a forma dos outros papéis (`provider`, `model`, `thinkingLevel` e `harness`) e é obrigatório só quando
+  o bloco existe: uma Definição que não tem o bloco continua válida sem ele (`CONFIGURATION_INVALID` no caminho
+  `models.retro` quando falta).
+- `everyDays` precisa ser pelo menos 1 e menor que o `retentionDays` do `config.yaml`. Com um período igual ou maior, a
+  configuração é recusada com `RETRO_EVERY_DAYS_ABOVE_RETENTION` no caminho `retro.everyDays`, para a Retro nunca perder
+  Works que a retenção já limpou.
+- O Retrospector ainda não existe nesta Release: com pelo menos um Work difícil, a Retro termina como falha, com o código
+  `RETROSPECTOR_UNAVAILABLE`, e nenhum Work passa; sem Work difícil, ela conclui sem investigação e os Works elegíveis
+  passam, sem lançar agente.
+- `factory retro run <owner/repo>` registra uma Retro agora, `factory retros` lista as Retros e `factory retro <id>` mostra
+  o estado de uma. Os três mostram o repositório, o estado, o código da falha e os Works escolhidos com os sinais de cada um;
+  nenhum mostra conteúdo de sessão.
+- Um repositório que não está entre os `repositories` é recusado com `RETRO_REPOSITORY_NOT_SERVED`; sem o bloco, com
+  `RETRO_NOT_ENABLED`. Com as duas saídas desligadas, nenhum repositório tem Retro.
+- Um Work é **elegível** quando está Entregue ou Cancelado, os detalhes dele ainda existem e nenhuma Retro concluída já o
+  passou. Ele é **difícil** quando tem ao menos um sinal: Correção, Perda, Recovery, Pergunta, orçamento esgotado, recusa do
+  Gate de preservação ou do Gate de descrição, commit humano incorporado, ou Cancelado. A fábrica escolhe sem agente: ordena
+  por número de sinais e, no empate, por custo, e entrega os 20 primeiros; os demais continuam elegíveis, e um Work elegível
+  que não é difícil passa na primeira Retro concluída depois do encerramento dele.
 
 ## Fontes externas do Builder (Perfis MCP)
 

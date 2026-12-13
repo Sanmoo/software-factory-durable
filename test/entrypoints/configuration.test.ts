@@ -134,7 +134,7 @@ test('a config.yaml of schema 4 is refused with the blocks that move to factory.
       code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5',
       path: 'schemaVersion',
       message:
-        'Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles and triager to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml.',
+        'Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles, triager and retro to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml.',
     },
   ]);
 });

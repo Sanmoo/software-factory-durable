@@ -74,7 +74,7 @@ async function effectiveDiagnostics(root: string, released: boolean, configurati
   // The configuration requires, for each role on Claude Code, the file `factory login --harness claude-code` writes; its content is checked
   // here, offline, once per role (two roles may name the same file).
   const claudeCode = Object.entries(configuration.effective.models).flatMap(([role, model]) =>
-    model.harness === 'claude-code' && model.credentialFile ? [{ role, file: model.credentialFile }] : [],
+    model?.harness === 'claude-code' && model.credentialFile ? [{ role, file: model.credentialFile }] : [],
   );
   return [
     ...(released ? productionModelChecks(configuration.effective.models) : []),
@@ -143,7 +143,7 @@ export async function doctor(
       ? [
           ['githubApp', join(canonicalRoot, configuration.effective.githubApp.privateKeyFile)],
           ...Object.entries(configuration.effective.models).flatMap(([role, model]) =>
-            model.credentialFile ? [[`models.${role}`, join(canonicalRoot, model.credentialFile)]] : [],
+            model?.credentialFile ? [[`models.${role}`, join(canonicalRoot, model.credentialFile)]] : [],
           ),
           // The token of a registered MCP server, read only by the agent of a Triager attempt.
           ...configuration.effective.mcpServers.flatMap(server =>

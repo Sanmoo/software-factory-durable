@@ -43,6 +43,11 @@ const refusalOne = { 'factory.admission-refusal': 1 };
 /** The Jira comment document of formats 3 to 8, retired by factory-storage-8-to-9 once each comment moved onto its artifact. */
 const jiraCommentOne = { 'factory.jira-comment': 1 };
 const original = { 'factory.request': 1, 'factory.ticket-index': 1, 'factory.work': 1, 'factory.slots': 1, 'factory.question': 1 };
+/**
+ * The document kinds the current format declares besides the Retro ones. Formats 4 to 9 know no Retro at all, so their matrix never inherits
+ * `factory.retro`; only the current format adds them.
+ */
+const { 'factory.retro': _retro, 'factory.retro-index': _retroIndex, ...documentsBeforeRetro } = controlStorageCompatibility.documents;
 const formats: FormatTable = {
   1: { 'factory.installation': 1, ...original },
   2: { 'factory.installation': 2, ...original },
@@ -52,7 +57,7 @@ const formats: FormatTable = {
   // format 7 differs from format 6 only by `factory.installation` v7 and `factory.work` v3 (access evidence as neutral text); format 8 differs
   // from format 7 only by `factory.installation` v8, `factory.work` v4 and `factory.question` v2 (no divergence waits for a Question).
   4: {
-    ...controlStorageCompatibility.documents,
+    ...documentsBeforeRetro,
     ...questionOne,
     ...refusalOne,
     ...jiraCommentOne,
@@ -60,13 +65,14 @@ const formats: FormatTable = {
     'factory.slots': 1,
     'factory.work': 1,
   },
-  5: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 5, 'factory.work': 1 },
-  6: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 6, 'factory.work': 2 },
-  7: { ...controlStorageCompatibility.documents, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 7, 'factory.work': 3 },
+  5: { ...documentsBeforeRetro, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 5, 'factory.work': 1 },
+  6: { ...documentsBeforeRetro, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 6, 'factory.work': 2 },
+  7: { ...documentsBeforeRetro, ...questionOne, ...refusalOne, ...jiraCommentOne, 'factory.installation': 7, 'factory.work': 3 },
   // Format 9 differs from format 8 only by `factory.installation` v9, `factory.work` v5, `factory.question` v3 and `factory.admission-refusal`
   // v2 (the conversation seam's publication states), and by no `factory.jira-comment` (each comment moved onto its artifact).
-  8: { ...controlStorageCompatibility.documents, ...refusalOne, ...jiraCommentOne, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
-  // The current format's matrix is declared once, in the contract the release manifest publishes.
+  8: { ...documentsBeforeRetro, ...refusalOne, ...jiraCommentOne, 'factory.installation': 8, 'factory.work': 4, 'factory.question': 2 },
+  // Format 10 adds the Retro documents to format 9; their kinds are declared in the contract the release manifest publishes, with the rest.
+  9: { ...documentsBeforeRetro, 'factory.installation': 9 },
   [currentFormat]: { ...controlStorageCompatibility.documents },
 };
 /** Every format this release knows. A test derives from it the table of a release that knew fewer formats. */
@@ -128,6 +134,13 @@ export const supportedMigrations = [
     to: 9,
     changes:
       "factory.installation v8 → v9, factory.work v4 → v5, factory.question v2 → v3 and factory.admission-refusal v1 → v2: the storage format identity becomes 9; every Work is rewritten with the publication of its Claim, Notices, replies to /factory commands and Incorporation reports in the conversation seam's states, every Question with its own, and the refusal record with its Notices' (a comment in doubt, or a Question a complete read did not show, becomes uncertain, so the next read decides it; its reference, wait, comment and code are kept, and its known failures, GitHub's own waits aside, become its failures; a refused one is sent again after the wait, never abandoned); the Jira comment of each Jira Work's Claim moves from factory.jira-comment onto the Claim, with its short reference, state, unsuccessful attempts, wait and diagnosis, and the Jira comment of each Jira Question onto the Question, keeping the Question's short reference and publication instant; the Jira comments of each Jira Work's Notices and Incorporation reports move onto them, those of the replies to its Card's /factory comments and of its delivery notice become the Work's Card replies and Delivery report, and those of the refused Cards' impediment notices become their Notices in the refusal record (one record per refused Card, with the impediment its latest evaluation tells), each with its reference, state, unsuccessful attempts, wait and diagnosis; the installation-wide short reference counters move from factory.jira-comment to the installation and continue from their value; factory.jira-comment is then retired, with the published or withdrawn comments of artifacts the storage no longer holds, and the migration is refused while such a comment is unresolved; nothing is published nor withdrawn; every other document is kept byte-for-byte.",
+  },
+  {
+    id: 'factory-storage-9-to-10',
+    from: 9,
+    to: 10,
+    changes:
+      'factory.installation v9 → v10: the storage format identity becomes 10 (a release that knows no Retro refuses it); the Retro documents are added by this format and none is created by the migration; every other document is kept byte-for-byte.',
   },
 ] as const;
 export type SupportedMigration = (typeof supportedMigrations)[number];

@@ -181,7 +181,7 @@ test('#459: a migration into format 5 is blocked while a Slot is held, with its 
 });
 
 test('#724: a migration into format 9 is blocked while a Jira comment that moves onto no artifact is unresolved; any other upgrade is not concerned', () => {
-  const [stranded] = jiraCommentsCheck('factory-storage-7-to-8,factory-storage-8-to-9', 2);
+  const [stranded] = jiraCommentsCheck('factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10', 2);
   assert.deepEqual([stranded?.id, stranded?.status], ['upgrade:jira-comments', 'blocked']);
   assert.match(stranded!.message, /2 Jira comment\(s\)/);
   assert.equal(jiraCommentsCheck('factory-storage-8-to-9', 0)[0]?.status, 'ok');

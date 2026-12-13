@@ -132,7 +132,7 @@ test('a version 3 config.yaml is refused with the instruction to remove operator
       code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5',
       path: 'schemaVersion',
       message:
-        'Remove operators. Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles and triager to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
+        'Remove operators. Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles, triager and retro to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
     },
   ]);
   assert.deepEqual(errorsOf(configuration + 'operators: [operator-one]\n'), [{ code: 'CONFIGURATION_INVALID', path: '' }]);

@@ -11,7 +11,7 @@ test('the installation version names the format; every other kind must belong to
   assert.deepEqual(decideFormat(1, { 'factory.installation': { 1: 1 }, ...v1 }), { format: 1, problems: [] });
   assert.deepEqual(decideFormat(null, {}), { format: null, problems: [] });
   assert.deepEqual(
-    decideFormat(10, { 'factory.installation': { 10: 1 } }),
+    decideFormat(11, { 'factory.installation': { 11: 1 } }),
     { format: null, problems: [] },
     'an unknown version is reported per document, not as a format',
   );
@@ -43,6 +43,7 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
       ['factory-storage-6-to-7', 6, 7],
       ['factory-storage-7-to-8', 7, 8],
       ['factory-storage-8-to-9', 8, 9],
+      ['factory-storage-9-to-10', 9, 10],
     ],
   );
   assert.deepEqual(
@@ -50,6 +51,11 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
     ['factory-storage-7-to-8', 'factory-storage-8-to-9'],
   );
   assert.equal(migrationPath(9, 8), null, 'no way back from format 9');
+  assert.deepEqual(
+    migrationPath(8, 10)?.map(item => item.id),
+    ['factory-storage-8-to-9', 'factory-storage-9-to-10'],
+  );
+  assert.equal(migrationPath(10, 9), null, 'no way back from format 10');
   assert.deepEqual(
     migrationPath(6, 8)?.map(item => item.id),
     ['factory-storage-6-to-7', 'factory-storage-7-to-8'],
@@ -97,14 +103,14 @@ test('the migration path is the explicit chain of supported steps: 2â†’3, and 1â
 
 test('the release manifest declares exactly the migrations and the document matrix Control enforces', async () => {
   const { controlStorageCompatibility } = await import('../../src/contracts/index.js');
-  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [9, [1, 2, 3, 4, 5, 6, 7, 8]]);
+  assert.deepEqual([controlStorageCompatibility.format, [...controlStorageCompatibility.migratesFrom]], [10, [1, 2, 3, 4, 5, 6, 7, 8, 9]]);
   assert.deepEqual(
     [...controlStorageCompatibility.migrations],
     supportedMigrations.map(item => item.id),
   );
-  const v9 = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
-  assert.deepEqual(decideFormat(9, v9), { format: 9, problems: [] });
-  assert.equal(controlStorageCompatibility.documents['factory.installation'], 9);
+  const current = Object.fromEntries(Object.entries(controlStorageCompatibility.documents).map(([kind, version]) => [kind, { [version]: 1 }]));
+  assert.deepEqual(decideFormat(10, current), { format: 10, problems: [] });
+  assert.equal(controlStorageCompatibility.documents['factory.installation'], 10);
 });
 
 test('rules: format 6 is format 5 with another identity and the Works in version 2; a Work of version 1 in it is mixed', () => {
@@ -191,9 +197,20 @@ test('rules: format 9 is format 8 with another identity, the Works in version 5,
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.jira-comment': { 1: 1 }, ...questions }).problems, [
     { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.jira-comment is not part of format 9.' },
   ]);
-  const { 9: _nine, ...beforeConversation } = knownFormats;
+  const { 9: _nine, 10: _ten, ...beforeConversation } = knownFormats;
   assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.work': { 5: 2 }, ...questions }, beforeConversation), {
     format: null,
     problems: [],
   });
+});
+
+test('rules: format 10 is format 9 with another identity plus the Retro documents; a Retro inside an older format is mixed', () => {
+  const retro = { 'factory.retro': 1, 'factory.retro-index': 1 };
+  assert.deepEqual(knownFormats[10], { ...knownFormats[9], 'factory.installation': 10, ...retro });
+  // Formats 4 to 9 know no Retro at all: only the current one declares its kinds.
+  for (const format of [4, 5, 6, 7, 8, 9]) assert.equal(knownFormats[format]!['factory.retro'], undefined, `format ${format}`);
+  assert.deepEqual(decideFormat(10, { 'factory.installation': { 10: 1 }, 'factory.retro': { 1: 1 } }), { format: 10, problems: [] });
+  assert.deepEqual(decideFormat(9, { 'factory.installation': { 9: 1 }, 'factory.retro': { 1: 1 } }).problems, [
+    { code: 'STORAGE_FORMAT_MIXED', detail: 'factory.retro is not part of format 9.' },
+  ]);
 });

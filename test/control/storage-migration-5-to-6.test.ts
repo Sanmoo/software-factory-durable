@@ -77,10 +77,10 @@ test('factory-storage-5-to-6 rewrites every Work with its Dependency evaluation 
   });
   assert.deepEqual(
     [migrated.kind, migrated.kind === 'migrated' && migrated.migration],
-    ['migrated', 'factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9'],
+    ['migrated', 'factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10'],
   );
   const after = storage(await inspectStorage(path));
-  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [9, 'ready', [], { count: 2, versions: { 5: 2 } }]);
+  assert.deepEqual([after.format, after.operational, after.problems, after.documents['factory.work']], [10, 'ready', [], { count: 2, versions: { 5: 2 } }]);
   assert.deepEqual(after.preserved, before.preserved, 'the Works compared in their current record, and everything else, are kept');
   assert.deepEqual(
     storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']),
