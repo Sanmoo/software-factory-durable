@@ -143,15 +143,13 @@ const installationEffective = (
   selection: ReturnType<typeof selectSandboxAdapters>,
 ): InstallationEffective | undefined => (parsed.valid ? { ...parsed.effective, sandboxes: selectedSandboxes(selection) } : undefined);
 /** The definition the composition reads: the installation's configuration under the definition's blocks. */
-export const effectiveDefinition = (installation: InstallationEffective, definition: FactoryDefinition): FactoryDefinitionEffective => ({
+const effectiveDefinition = (installation: InstallationEffective, definition: FactoryDefinition): FactoryDefinitionEffective => ({
   ...installation,
   ...definition,
 });
 /** Whether Triage is on for a definition: one of its Ticket sources carries a `triage` block and this Host serves the Investigation Environment. */
-export const triageOfDefinition = (
-  definition: { ticketSources: readonly { triage?: unknown }[] },
-  probe: InvestigationHostProbe,
-): Promise<TriageAvailability> => triageAvailability(definition.ticketSources.filter(source => source.triage).length, probe);
+const triageOfDefinition = (definition: { ticketSources: readonly { triage?: unknown }[] }, probe: InvestigationHostProbe): Promise<TriageAvailability> =>
+  triageAvailability(definition.ticketSources.filter(source => source.triage).length, probe);
 /** How this Controller composes the Factory definition it validates: `composeFactoryDefinition` of the release it runs, over the definition's
  * blocks on the installation's configuration and the Triage it asks for; absent (a development checkout, `doctor`, `upgrade`), the definition
  * is validated alone. */
