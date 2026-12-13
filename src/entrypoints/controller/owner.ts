@@ -20,7 +20,7 @@ import {
 } from '../configuration.js';
 import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
 import { applicationRoot, inspectRelease } from '../release.js';
-import type { ComposedFactoryDefinition, composeRuntimeInventory } from './composition.js';
+import type { ComposedFactoryDefinition, composeFactoryDefinition, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
 
@@ -75,6 +75,7 @@ const composeFactoryDefinitionOf =
  * branch tip decides — the same composition, run here. A refusal refuses the start: nothing of the definition is partially applied.
  */
 async function definitionInForce(
+  compose: typeof composeFactoryDefinition,
   composed: ComposedFactoryDefinition | undefined,
   effective: FactoryDefinitionEffective,
   root: string,
@@ -82,8 +83,7 @@ async function definitionInForce(
   release: Awaited<ReturnType<typeof inspectRelease>>,
 ) {
   if (composed) return { status: 'composed' as const, composed };
-  const { composeFactoryDefinition } = await import('./composition.js');
-  return composeFactoryDefinition({ root, effective, github, ...(release.release ? { release: release.release.release } : {}) });
+  return compose({ root, effective, github, ...(release.release ? { release: release.release.release } : {}) });
 }
 /** The ports Control is opened with: the composed definition's access, and its Execution and Triage where the composition has them. */
 const portsOf = (composed: ComposedFactoryDefinition) => ({
@@ -204,9 +204,9 @@ async function own(root: string): Promise<number> {
   // Only a Pi session loads the pi SDK; a missing one refuses the start here, before the storage opens, not in the first Work.
   await (await import('../../workers/index.js')).resolvePiSdk();
   // Loaded once the start is allowed: the composition reaches Workers, module loading a refused start would pay.
-  const { composeRuntimeInventory, composeTriageDetails } = await import('./composition.js');
+  const { composeFactoryDefinition, composeRuntimeInventory, composeTriageDetails } = await import('./composition.js');
   const github = createGitHubAccess({ root: paths.root, ...validated.configuration.effective.githubApp });
-  const inForce = await definitionInForce(validated.composition, validated.configuration.effective, paths.root, github, release);
+  const inForce = await definitionInForce(composeFactoryDefinition, validated.composition, validated.configuration.effective, paths.root, github, release);
   if (inForce.status === 'refused') {
     console.error(
       JSON.stringify({ code: 'CONFIGURATION_UNSUPPORTED', reason: inForce.code, roles: inForce.roles, message: `${inForce.reason} Storage was not opened.` }),

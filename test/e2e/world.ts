@@ -515,7 +515,8 @@ export class FactoryWorld {
       costPerActivity: () => this.costPerActivity,
     });
     const triage = await this.triagePorts(sandboxed, agents);
-    const definition = await this.definitionRepository(sandboxed);
+    const under = sandboxed.composition(agents.launcher);
+    const definition = await this.definitionRepository(sandboxed, 'lambda' in under ? under.lambda : undefined);
     /**
      * A controller over the production composition: on a new storage, or on the storage of a stopped one. With the Factory definition in
      * its repository, its start applies the tip of the branch, as `factory run` does, and its `status` names the commit.
@@ -588,7 +589,10 @@ export class FactoryWorld {
    * (what a start of `factory run` does) and composes it with the production composition over its models, as the controller does; without
    * it, nothing. The composed ports are not the world's (its agents are narrated, its Triage is the scenario's): only the refusal decides.
    */
-  private async definitionRepository(sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>) {
+  private async definitionRepository(
+    sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>,
+    lambda: Parameters<typeof composeFactoryDefinition>[0]['lambda'],
+  ) {
     if (this.definitionCommits.length === 0) return undefined;
     const [first] = this.definitionCommits;
     await sandboxed.world.update(state => {
@@ -607,6 +611,7 @@ export class FactoryWorld {
         effective: compositionEffective(definition),
         github: sandboxed.github,
         release: 'release-under-test',
+        ...(lambda ? { lambda } : {}),
         // The Host probe of the world: the Investigation Environment is the scenario's, never the machine's.
         triageHost: async () => [],
       });
