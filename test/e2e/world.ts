@@ -5,8 +5,14 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
-import { repositoryFactoryDefinition, watchFactoryDefinition, type FactoryDefinitionSource } from '../../src/entrypoints/factory-definition.js';
-import { composeProductionTriage } from '../../src/entrypoints/controller/composition.js';
+import { repositoryFactoryDefinition, watchFactoryDefinition, type FactoryDefinitionComposer, type FactoryDefinitionSource } from '../../src/entrypoints/factory-definition.js';
+import {
+  composeFactoryDefinition,
+  composeProductionTriage,
+  type ComposedFactoryDefinition,
+  type FactoryDefinitionCompositionEffective,
+} from '../../src/entrypoints/controller/composition.js';
+import type { FactoryDefinition } from '../../src/entrypoints/configuration.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
 import { executionClock } from '../control/budget-doubles.js';
@@ -129,15 +135,45 @@ const definitionSource: FactoryDefinitionSource = { repository: 'acme/factory-de
 /** A valid factory.yaml: the models of the release's profile, no repository of its own (the world's configuration is the factory's). */
 const validDefinition = migrated(`schemaVersion: 4
 models:
-  builder: {provider: synthetic, model: unused}
-  standards: {provider: synthetic, model: unused}
-  spec: {provider: synthetic, model: unused}
-  triager: {provider: synthetic, model: unused}
+  builder: {provider: openai, model: gpt-6-luna}
+  standards: {provider: openai, model: gpt-6-luna}
+  spec: {provider: openai, model: gpt-6-luna}
+  triager: {provider: openai, model: gpt-6-luna}
 repositories: []
 ticketSources: []
 `).definition;
 /** A factory.yaml the validator refuses: no model for any role. */
 const invalidDefinition = 'schemaVersion: 1\nmodels: {}\n';
+/**
+ * A factory.yaml the validator accepts and the composition refuses: the schema lets a Pi model the release does not run through, and no
+ * Harness accepts it for the Builder.
+ */
+const uncomposableDefinition = migrated(`schemaVersion: 4
+models:
+  builder: {provider: openai, model: other-model}
+  standards: {provider: openai, model: gpt-6-luna}
+  spec: {provider: openai, model: gpt-6-luna}
+  triager: {provider: openai, model: gpt-6-luna}
+repositories: []
+ticketSources: []
+`).definition;
+/** What a developer merges on the branch of the Factory definition: a definition the release applies, one the schema refuses, or one the
+ * composition refuses. */
+export type DefinitionMerge = 'valid' | 'invalid' | 'uncomposable';
+const definitionOf = (merge: DefinitionMerge) =>
+  merge === 'valid' ? validDefinition : merge === 'invalid' ? invalidDefinition : uncomposableDefinition;
+/** The definition the world's composition reads: the fixture's installation configuration under the definition's blocks. */
+const compositionEffective = (definition: FactoryDefinition): FactoryDefinitionCompositionEffective => ({
+  models: definition.models,
+  repositories: definition.repositories,
+  dependencyRepositories: definition.dependencyRepositories,
+  ticketSources: definition.ticketSources,
+  mcpServers: definition.mcpServers,
+  mcpProfiles: definition.mcpProfiles,
+  triager: definition.triager,
+  sandboxes: effective.sandboxes,
+  retentionDays: 30,
+});
 /** The commit of the `n`th merge on the definition branch (0: the one the factory starts with). */
 const definitionCommit = (n: number) => createHash('sha1').update(`factory definition ${n}`).digest('hex');
 
@@ -319,18 +355,20 @@ export class FactoryWorld {
   }
 
   /** The developer merges a factory.yaml, valid or not, on the branch of the Factory definition: its tip moves to a new commit. */
-  async mergesDefinition(valid: boolean) {
+  async mergesDefinition(merge: DefinitionMerge) {
     const { world } = await this.factory();
     const commit = definitionCommit(this.definitionCommits.length);
     this.definitionCommits.push(commit);
     await world.update(state => {
       (state.refs ??= {})[definitionSource.branch] = commit;
-      (state.definitionFiles ??= {})[commit] = valid ? validDefinition : invalidDefinition;
+      (state.definitionFiles ??= {})[commit] = definitionOf(merge);
     });
   }
 
   /** `factory status`, as the CLI prints it. */
-  async status(): Promise<ControlStatus & { definition?: { commit: string | null; tip?: { commit: string } | { unread: string } } }> {
+  async status(): Promise<
+    ControlStatus & { definition?: { commit: string | null; tip?: { commit: string; errors: { code: string }[] } | { unread: string } } }
+  > {
     const { cli } = await this.factory();
     const result = await cli('status');
     if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
@@ -543,7 +581,8 @@ export class FactoryWorld {
 
   /**
    * With the Factory definition in its repository, the world's GitHub has it on its branch, and each start of the factory reads its tip
-   * (what a start of `factory run` does); without it, nothing.
+   * (what a start of `factory run` does) and composes it with the production composition over its models, as the controller does; without
+   * it, nothing. The composed ports are not the world's (its agents are narrated, its Triage is the scenario's): only the refusal decides.
    */
   private async definitionRepository(sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>) {
     if (this.definitionCommits.length === 0) return undefined;
@@ -558,7 +597,16 @@ export class FactoryWorld {
     });
     const root = sandboxed.world.root;
     const readTip = () => readFactoryDefinitionTip(sandboxed.github, definitionSource);
-    return async () => watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip)).report, readTip);
+    const compose: FactoryDefinitionComposer<ComposedFactoryDefinition> = definition =>
+      composeFactoryDefinition({
+        root,
+        effective: compositionEffective(definition),
+        github: sandboxed.github,
+        release: 'release-under-test',
+        // The Host probe of the world: the Investigation Environment is the scenario's, never the machine's.
+        triageHost: async () => [],
+      });
+    return async () => watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip, false, compose)).report, readTip, compose);
   }
 
   /**

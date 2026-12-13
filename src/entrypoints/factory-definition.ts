@@ -225,6 +225,8 @@ export function watchFactoryDefinition(
       const tip = await readTip();
       if (tip.kind !== 'read' || tip.commit === report.commit) return null;
       if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
+      // One commit is one definition: a tip already composed and waiting to be applied is not composed again each cycle.
+      if (valid?.commit === tip.commit) return tip.commit;
       // The composition is part of the validation of the tip: a tip it refuses is refused here, and the run goes on with what it runs.
       const validated = await validateComposedDefinition(root, tip.text, compose);
       if (validated.valid) {

@@ -10,18 +10,12 @@ import {
   startFailureCause,
   verifyControllerLock,
 } from '../../platform/host/index.js';
-import { readConfiguration } from '../configuration.js';
+import { effectiveDefinition, readConfiguration, type ConfiguredSandboxEntry, type FactoryDefinition, type InstallationEffective } from '../configuration.js';
 import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
-import { applicationRoot, inspectRelease, piModelsAccepted } from '../release.js';
-import type { composeProductionExecution, composeProductionTriage, composeRuntimeInventory } from './composition.js';
+import { applicationRoot, inspectRelease } from '../release.js';
+import type { composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
-
-const refusalMessages: Record<'WORKER_PROFILE_UNSUPPORTED' | 'SANDBOX_CONFIGURATION_INVALID', string> = {
-  WORKER_PROFILE_UNSUPPORTED: `Every role must name a worker profile of the release explicitly: on the Pi, ${piModelsAccepted}. Storage was not opened.`,
-  SANDBOX_CONFIGURATION_INVALID:
-    'The configured sandbox adapter cannot be composed by this release; there is no fallback to another sandbox. Storage was not opened.',
-};
 
 /**
  * What the per-adapter runtime inventory tells the Operator. False when the start is refused: a retired adapter whose boot may
@@ -53,28 +47,21 @@ function reportInventory(
   return true;
 }
 
-type Effective = Parameters<typeof composeProductionExecution>[0]['effective'] & Parameters<typeof composeProductionTriage>[0]['effective'];
 /**
- * The ports of a distributed release: the execution and, where a source asks for Triage and the Host can serve it, the
- * Triage. A development checkout carries no release and composes neither. Any refusal refuses the start: nothing is partially applied.
+ * How this Controller composes the Factory definition it validates: the one composition of everything the definition decides, over the
+ * installation's configuration — or a refusal, which makes the definition invalid like an error of the schema. The composition module is
+ * loaded when a definition is composed, so a start refused before that (storage, release) never loads it.
  */
-async function composePorts(
-  release: Awaited<ReturnType<typeof inspectRelease>>,
-  root: string,
-  effective: Effective,
-  github: ReturnType<typeof createGitHubAccess>,
-  compose: { composeProductionExecution: typeof composeProductionExecution; composeProductionTriage: typeof composeProductionTriage },
-): Promise<{ ports: { execution?: AdapterExecutionPorts; triage?: TriagePorts } } | { refusal: Record<string, unknown> }> {
-  if (!release.release) return { ports: {} };
-  const { composeProductionExecution, composeProductionTriage } = compose;
-  const execution = await composeProductionExecution({ root, effective, github });
-  const triage = execution.status === 'refused' ? execution : await composeProductionTriage({ root, effective, github, release: release.release.release });
-  if (triage.status === 'refused')
-    return { refusal: { code: 'CONFIGURATION_UNSUPPORTED', reason: triage.code, roles: triage.roles, message: refusalMessages[triage.code] } };
-  return {
-    ports: { ...(execution.status === 'composed' ? { execution: execution.ports } : {}), ...(triage.status === 'composed' ? { triage: triage.ports } : {}) },
-  };
-}
+const composeFactoryDefinitionOf =
+  (root: string, release: Awaited<ReturnType<typeof inspectRelease>>, github: typeof createGitHubAccess) =>
+  (installation: InstallationEffective, sandboxes: readonly ConfiguredSandboxEntry[]) =>
+  async (definition: FactoryDefinition) =>
+    (await import('./composition.js')).composeFactoryDefinition({
+      root,
+      effective: effectiveDefinition(installation, definition, sandboxes),
+      github: github({ root, ...installation.githubApp }),
+      ...(release.release ? { release: release.release.release } : {}),
+    });
 
 /** What the Operator reads of a tip that was not applied while the applied copy runs (without a copy, the refusal of the start says it). */
 function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined) {
@@ -162,8 +149,10 @@ async function own(root: string): Promise<number> {
   // Loaded once the start is allowed: the Factory definition of a repository is read at the tip of its branch, through GitHub.
   const { createGitHubAccess } = await import('../../platform/github/index.js');
   const { readFactoryDefinitionTip, withFactoryDefinition } = await import('./factory-definition-tip.js');
+  // The composition of the definition is part of its validation: a tip it refuses is refused as an invalid tip.
   const validated = await readConfiguration(paths.root, {
     factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
+    composeFactoryDefinition: composeFactoryDefinitionOf(paths.root, release, createGitHubAccess),
   });
   if (!validated.configuration.valid) {
     console.error(
@@ -187,13 +176,25 @@ async function own(root: string): Promise<number> {
   await (await import('../../workers/index.js')).resolvePiSdk();
   // Loaded once the start is allowed: the composition reaches Workers, module loading a refused start would pay.
   const composition = await import('./composition.js');
-  const { composeProductionAccess, composeRuntimeInventory, composeTriageDetails } = composition;
+  const { composeFactoryDefinition, composeRuntimeInventory, composeTriageDetails } = composition;
   const github = createGitHubAccess({ root: paths.root, ...validated.configuration.effective.githubApp });
-  const composed = await composePorts(release, paths.root, validated.configuration.effective, github, composition);
-  if ('refusal' in composed) {
-    console.error(JSON.stringify(composed.refusal));
+  // What Control uses of the definition in force: composed once, by the function its validation already ran (a local factory.yaml is
+  // composed here). A refusal refuses the start: nothing of the definition is partially applied.
+  const inForce = validated.composition
+    ? { status: 'composed' as const, composed: validated.composition }
+    : await composeFactoryDefinition({
+        root: paths.root,
+        effective: validated.configuration.effective,
+        github,
+        ...(release.release ? { release: release.release.release } : {}),
+      });
+  if (inForce.status === 'refused') {
+    console.error(
+      JSON.stringify({ code: 'CONFIGURATION_UNSUPPORTED', reason: inForce.code, roles: inForce.roles, message: `${inForce.reason} Storage was not opened.` }),
+    );
     return 2;
   }
+  const composed = inForce.composed;
   const stop = new AbortController();
   const terminate = () => stop.abort();
   process.on('SIGINT', terminate);
@@ -210,7 +211,7 @@ async function own(root: string): Promise<number> {
   const effective = validated.configuration.effective;
   // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one is applied by a new owner.
   const report = validated.definition;
-  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report));
+  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composeFactoryDefinitionOf(paths.root, release, createGitHubAccess)(effective, effective.sandboxes));
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
@@ -222,11 +223,12 @@ async function own(root: string): Promise<number> {
   const control = await openControl({
     storagePath: paths.storagePath,
     runtimeInventory,
-    // Executable repositories are Ticket origins; dependency-only repositories are read solely for native blocked_by (composeProductionAccess).
-    access: composeProductionAccess({ root: paths.root, github, effective }),
+    // Executable repositories are Ticket origins; dependency-only repositories are read solely for native blocked_by.
+    access: composed.access,
     polling: { intervalSeconds: effective.pollingSeconds, heartbeat: () => heartbeat.watchdog() },
     triageDetails: composeTriageDetails(paths.root),
-    ...composed.ports,
+    ...(composed.execution ? { execution: composed.execution } : {}),
+    ...(composed.triage ? { triage: composed.triage } : {}),
     definition,
   });
   const status = await control.inspect({ kind: 'status' });
