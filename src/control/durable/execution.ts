@@ -666,6 +666,7 @@ async function recordWrite(
     return { kind: 'advanced' as const, execution: committedRecord(execution) };
   });
 }
+
 /** The fixed grant purpose of an activity (spec §8): publication activations publish; every other Builder activation only reads. */
 /** v2 ticket 06 (decision 1A): an Execution that publishes in its own boot holds the write grant from its start (the Builder Host refuses every push but the one leased push). */
 export const purposeOf = (execution: Pick<ExecutionView, 'request'>) =>
