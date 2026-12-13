@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
-import { watchFactoryDefinition } from '../../src/entrypoints/factory-definition.js';
+import { watchFactoryDefinition, type FactoryDefinitionComposer } from '../../src/entrypoints/factory-definition.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { readFactoryDefinitionTip } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
@@ -52,10 +52,11 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
     gh,
     root: gh.root,
     /** The start: the tip of the branch, then the copy. */
-    start: () =>
+    start: (compose?: FactoryDefinitionComposer<undefined>) =>
       readConfiguration(gh.root, {
         ...offline,
         factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, executable: gh.executable, ...app }), source),
+        ...(compose ? { composeFactoryDefinition: () => compose } : {}),
       }),
     /** The branch tip, as the running controller reads it each polling cycle. */
     readTip: () =>
@@ -158,4 +159,53 @@ test('the valid tip a drain stopped to apply is the copy the next start runs, pa
   const unread = await start();
   assert.equal(builderOf(unread), 'second-model');
   assert.equal(unread.definition?.commit, second);
+});
+
+/** A composition that refuses the model `uncomposable-model` for the Builder, as the release's Harness rule does, and composes the rest. */
+const refusal = { code: 'WORKER_PROFILE_UNSUPPORTED', path: 'models.builder', message: 'On the Pi, this release supports another model' };
+const composition: FactoryDefinitionComposer<undefined> = async definition =>
+  definition.models.builder.model === 'uncomposable-model' ? { status: 'refused', errors: [refusal] } : { status: 'composed', composed: undefined };
+
+test('a tip the schema and the credentials pass but the composition refuses is refused with its commit and errors, and the applied copy runs', async t => {
+  const { gh, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: definition('applied-model'), [second]: definition('uncomposable-model') },
+  });
+  const applied = await start();
+  const copy = JSON.parse(await readFile(join(gh.root, 'factory.applied.json'), 'utf8')) as { commit: string; text: string };
+  assert.deepEqual([applied.definition?.commit, copy.commit], [first, first]);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+
+  // The start with the composition of this Controller: the tip is refused as an invalid one, and the copy still runs.
+  const started = await start(composition);
+  assert.equal(builderOf(started), 'applied-model');
+  assert.deepEqual(started.definition, {
+    repository: 'acme/factory-definition',
+    branch: 'main',
+    installationId: 7,
+    commit: first,
+    tip: { commit: second, errors: [{ file: 'factory.yaml', ...refusal }] },
+  });
+  const kept = JSON.parse(await readFile(join(gh.root, 'factory.applied.json'), 'utf8')) as { commit: string; text: string };
+  assert.equal(kept.text, copy.text, 'the applied copy keeps the last valid definition');
+  assert.equal(kept.commit, copy.commit);
+
+  // And while the controller runs: the same tip is refused by the poll, and no commit is applied (no pause, no restart comes of it).
+  const watch = watchFactoryDefinition(gh.root, applied.definition!, readTip, composition);
+  assert.equal(await watch.pending(), null, 'a tip the composition refuses is not applied');
+  assert.deepEqual(watch.report().tip, { commit: second, errors: [{ file: 'factory.yaml', ...refusal }] });
+});
+
+test('an applied copy the composition refuses is an invalid copy, refused as the start refuses any invalid one', async t => {
+  const { gh, start } = await installationOf(t, { definitionFiles: { [first]: definition('uncomposable-model') } });
+  // The copy of a definition this Release composed when it was written.
+  await start();
+  assert.ok((await readFile(join(gh.root, 'factory.applied.json'), 'utf8')).includes('uncomposable-model'));
+  await gh.update(world => {
+    world.transportFailures = ['/git/matching-refs'];
+  });
+  const refused = await start(composition);
+  assert.equal(refused.configuration.valid, false);
+  assert.deepEqual(refused.configuration.valid ? [] : refused.configuration.errors, [{ file: 'factory.applied.json', ...refusal }]);
 });
