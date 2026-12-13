@@ -998,9 +998,18 @@ Then('o Ticket continua sem Nota do Builder', async function (this: FactoryWorld
   await this.fullCycle();
   assert.deepEqual(await builderNotesOnTicket(this), [], 'o Ticket recebeu uma Nota do Builder');
 });
-Then('o Ticket tem duas Notas do Builder', async function (this: FactoryWorld) {
-  await this.fullCycle();
-  assert.equal((await builderNotesOnTicket(this)).length, 2, 'o Ticket não tem duas Notas do Builder');
+/** How many Notas do Builder the Ticket has, read after a full cycle so a later pass cannot publish one more. */
+const ticketHasBuilderNotes =
+  (count: number): Step =>
+  async world => {
+    await world.fullCycle();
+    assert.equal((await builderNotesOnTicket(world)).length, count, `o Ticket não tem ${count} Nota(s) do Builder`);
+  };
+Then('o Ticket tem uma Nota do Builder', function (this: FactoryWorld) {
+  return ticketHasBuilderNotes(1)(this);
+});
+Then('o Ticket tem duas Notas do Builder', function (this: FactoryWorld) {
+  return ticketHasBuilderNotes(2)(this);
 });
 Then('o Ticket recebe um comentário com a Pergunta', function (this: FactoryWorld) {
   return ticketGetsQuestion(asked.get(this)!)(this);
