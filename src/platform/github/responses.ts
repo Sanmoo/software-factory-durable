@@ -134,17 +134,22 @@ function sameListing(url: URL, current: URL, suffix: (pathname: string) => strin
   );
 }
 
-/** The same fixed query (each once, same value), nothing else besides a numeric page, 100 per page and, on a listing GitHub pages by
- * cursor, one `after` cursor. */
+/** The page size GitHub answers when a request names none. */
+const pageSizeOfOmission = '30';
+
+/** The same fixed query (each once, same value), nothing else besides a numeric page, the page size of the request it continues (the
+ * 100 of the listings that follow pages, or the one a single GET asks, such as the stacks probe's one) and, on a listing GitHub pages by
+ * cursor, one `after` cursor. The link never chooses that size: it repeats the request's own. */
 function samePaging(url: URL, current: URL, cursor: boolean) {
   const paging = cursor ? ['page', 'per_page', 'after'] : ['page', 'per_page'];
   const fixed = [...current.searchParams.entries()].filter(([name]) => !paging.includes(name));
+  const pageSize = (at: URL) => at.searchParams.get('per_page') ?? pageSizeOfOmission;
   return (
     [...url.searchParams.keys()].every(name => [...paging, ...fixed.map(([key]) => key)].includes(name)) &&
     url.searchParams.getAll('after').length <= 1 &&
     fixed.every(([key, value]) => url.searchParams.getAll(key).length === 1 && url.searchParams.get(key) === value) &&
     /^\d+$/.test(url.searchParams.get('page') ?? '') &&
-    url.searchParams.get('per_page') === '100'
+    pageSize(url) === pageSize(current)
   );
 }
 

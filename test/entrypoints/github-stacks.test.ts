@@ -25,6 +25,17 @@ test('readStackSupport: a repository with native stacks is supported, with or wi
   }
 });
 
+test('readStackSupport: a repository with more stacks than the probe asks for is supported although GitHub answers a Link', async t => {
+  const stacks = [1, 2].map(number => ({ id: 100 + number, number, open: true, base: { ref: 'main' }, pull_requests: [] }));
+  const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': stacks } });
+  const read = await adapter(world.root, world.executable).readStackSupport!(worldScope);
+  assert.equal(read.kind, 'supported');
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/stacks')).map(entry => [entry.method, entry.endpoint]),
+    [['GET', '/repos/acme/project/stacks?per_page=1']],
+  );
+});
+
 test('readStackSupport: a failed read is unavailable with its code, never unsupported', async t => {
   const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } });
   const read = await adapter(world.root, world.executable).readStackSupport!(worldScope);
