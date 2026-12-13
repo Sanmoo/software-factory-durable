@@ -91,8 +91,19 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
 ```
 
 - `slow`: fica fora de um `fast` filtrado, roda em `ci`/`full`. `serial`: roda na lane serial, depois da paralela.
-- `full`: só no noturno (fora de `fast` e `ci`; o relatório lista como "full only"). Para arquivo caro demais
-  para o gate de integração; a regra que ele prova precisa de um teste barato em `fast`/`ci`.
+- `full`: só no noturno (fora de `fast` e `ci`; o relatório lista como "full only"), **exceto o arquivo `full`
+  que a própria mudança edita**: no `ci`, um arquivo de teste `full` adicionado ou alterado no diff contra a base
+  roda na lane dele (`serial` respeitado), porque uma mudança nunca fica verde sem rodar o arquivo que ela edita.
+  O relatório o nomeia à parte, uma linha por arquivo, `full, run because the change edits it: <arquivo> (<tempo>)`,
+  e o tempo dele fica isento da meta de custo da validação por mudança: a estimativa que compara o plano com o
+  orçamento não o conta, embora o relógio do orçamento continue valendo para a execução inteira, como para
+  qualquer arquivo. Um arquivo `full` que a mudança só alcança pelo fechamento de imports (um fixture ou módulo de
+  teste que ele importa, por exemplo) não é arquivo que ela edita: continua pulado, como "full only", e o
+  alargamento (`selection widened`) também não roda arquivo `full`. Se o arquivo editado não pode rodar
+  (`quarantine`, ou `requires` sem a capacidade do host), o relatório o lista como **não cobertura** citando a
+  edição, `not coverage, a full file the change edits cannot run here (…): <arquivo>`, e nunca como "full only". O
+  `fast` não muda: continua sem rodar arquivo `full`. Para arquivo caro demais para o gate de integração; a regra
+  que ele prova precisa de um teste barato em `fast`/`ci`.
 - `requires`: capacidades do host sem as quais o arquivo não roda. Hoje só `systemd-user`, o gerenciador de
   usuário do systemd (o guest da fábrica não tem systemd). O runner detecta a capacidade
   (`systemctl --user`), nunca pelo nome ou tipo da máquina; num host sem ela, o arquivo não roda em camada

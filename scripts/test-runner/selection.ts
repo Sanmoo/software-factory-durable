@@ -113,6 +113,11 @@ export interface ValidationPlan {
   policyVersion: string;
   widened: string | undefined;
   affected: string[] | undefined;
+  /**
+   * The test files the change edits itself (added or modified, never deleted): validation by change runs a full-tier one instead of
+   * leaving it to the nightly. Empty under integral validation and with widening, which runs no full-tier file.
+   */
+  editedTests?: string[];
   /** Validation by change that does not widen: each configuration scope the change selected, with its changed files. */
   configuration?: { name: string; files: string[] }[];
   entries: Entry[];
@@ -604,6 +609,8 @@ export function planValidation(
       ),
     };
   const widened = wideningReason(change, policy, graph);
+  // A change is never left green on a test file it edits itself without running it, so a full-tier one is named here to run.
+  const editedTests = widened === undefined ? (change.files ?? []).filter(file => isTestFile(file) && !(change.deleted ?? []).includes(file)).sort() : [];
   // A file of a configuration scope selects what its scope declares, never through the graph.
   const files = (change.files ?? []).filter(file => !isScoped(file, policy));
   const configuration =
@@ -676,6 +683,7 @@ export function planValidation(
     policyVersion: policy.policyVersion,
     widened,
     affected,
+    editedTests,
     ...(configuration.length ? { configuration: configuration.map(item => ({ name: item.scope.name, files: item.files })) } : {}),
     entries,
     ...(composition ? { composition } : {}),

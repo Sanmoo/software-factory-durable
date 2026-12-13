@@ -565,6 +565,44 @@ test('a change to test/tiers.json passes its lists to the change set; a test it 
   }
 });
 
+test('validation by change runs a full-tier file the change edits itself and names it apart from the files left to the nightly', async () => {
+  const tests = ['test/a.test.ts', 'test/slow.test.ts', 'test/serial.test.ts', 'test/nightly.test.ts'];
+  const manifest = parseManifest({ schemaVersion: 1, files: { 'test/nightly.test.ts': { full: true, reason: 'r' } } }, () => true);
+  const harness = (files: string[], edges: Record<string, string[]> = Object.fromEntries(tests.map(file => [file, []]))) => {
+    const ran: string[] = [];
+    const fake = fakeSteps({
+      loadManifest: async () => manifest,
+      listTests: async () => tests,
+      changedSet: async () => changed(files),
+      staticAnalysis: async () => [{ name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf(edges) }],
+      runFile: async file => {
+        ran.push(file);
+        return { file, ms: file === 'test/nightly.test.ts' ? 41_200 : 10, ok: true, counts };
+      },
+    });
+    return { fake, ran };
+  };
+  const edited = harness(['test/nightly.test.ts']);
+  const outcome = await runTier({ tier: 'ci', filters: [] }, edited.fake.steps);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.deepEqual(edited.ran, ['test/nightly.test.ts'], 'the full file the change edits is the affected test');
+  assert.match(outcome.report, /full, run because the change edits it: test\/nightly\.test\.ts \(41\.2 s\)/);
+  assert.doesNotMatch(outcome.report, /full only/);
+  const widenedRun = harness(['package.json', 'test/nightly.test.ts']);
+  const widened = await runTier({ tier: 'ci', filters: [] }, widenedRun.fake.steps);
+  assert.ok(!widenedRun.ran.includes('test/nightly.test.ts'), 'a widened selection still leaves every full file to the nightly');
+  assert.match(widened.report, /full only, left to the nightly: test\/nightly\.test\.ts/);
+  assert.doesNotMatch(widened.report, /full, run because the change edits it/);
+  const reached = harness(['test/fixture.ts'], {
+    ...Object.fromEntries(tests.map(file => [file, []])),
+    'test/fixture.ts': [],
+    'test/nightly.test.ts': ['test/fixture.ts'],
+  });
+  const deferred = await runTier({ tier: 'ci', filters: [] }, reached.fake.steps);
+  assert.ok(!reached.ran.includes('test/nightly.test.ts'), 'a full file the change reaches only through its imports stays in the nightly');
+  assert.match(deferred.report, /full only, left to the nightly: test\/nightly\.test\.ts/);
+});
+
 test('the report of validation by change says why each composition test was selected or not', async () => {
   const { steps, events } = fakeSteps({
     changedSet: async () => changed(['src/entrypoints/wiring.ts', 'src/control/b.ts', 'test/own.test.ts']),

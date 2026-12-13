@@ -28,8 +28,9 @@ export const capabilities = ['systemd-user'] as const;
 export type Capability = (typeof capabilities)[number];
 
 /**
- * `full`: nightly only (excluded from fast and ci), for files too expensive for the per-integration gate. `requires`: runs only on a host
- * with every capability listed; elsewhere it runs in no tier and the report lists it as not coverage.
+ * `full`: nightly only (excluded from fast and ci), for files too expensive for the per-integration gate, except the file the change
+ * edits itself, which validation by change runs. `requires`: runs only on a host with every capability listed; elsewhere it runs in no
+ * tier and the report lists it as not coverage.
  */
 export interface ManifestEntry {
   slow: boolean;
@@ -106,6 +107,9 @@ export interface LanePlan {
   quarantined: string[];
   skippedSlow: string[];
   skippedFull: string[];
+  /** The full files the change edits itself, which validation by change runs instead of leaving them to the nightly. */
+  fullEdited: string[];
+  fullEditedLeftOut: FullEditLeftOut[];
   unsupported: Unsupported[];
 }
 /** A file left out because the host lacks capabilities it requires. */
@@ -113,8 +117,18 @@ export interface Unsupported {
   file: string;
   lacking: Capability[];
 }
+/** A full file the change edits itself that this run cannot run: quarantined, or requiring a capability the host lacks. */
+export interface FullEditLeftOut {
+  file: string;
+  quarantine?: string;
+  lacking?: Capability[];
+}
 
-/** Longest known duration first; without history, slow-listed first; then by name. `lacking`: the capabilities this host does not have. */
+/**
+ * Longest known duration first; without history, slow-listed first; then by name. `lacking`: the capabilities this host does not have.
+ * `editedTests`: the test files the change edits itself, only under validation by change and only without widening: a full file here runs,
+ * because a change is never left green on the file it edits without running it.
+ */
 export function planLanes(
   tier: Tier,
   files: readonly string[],
@@ -122,6 +136,7 @@ export function planLanes(
   cpus: number,
   timings: Readonly<Record<string, number>>,
   lacking: ReadonlySet<Capability> = new Set(),
+  editedTests: ReadonlySet<string> = new Set(),
 ): LanePlan {
   const plan: LanePlan = {
     parallel: [],
@@ -130,23 +145,39 @@ export function planLanes(
     quarantined: [],
     skippedSlow: [],
     skippedFull: [],
+    fullEdited: [],
+    fullEditedLeftOut: [],
     unsupported: [],
   };
   const byCost = (a: string, b: string) =>
     (timings[b] ?? -1) - (timings[a] ?? -1) || Number(manifest.get(b)?.slow ?? false) - Number(manifest.get(a)?.slow ?? false) || byName(a, b);
   for (const file of [...files].sort(byCost)) {
     const entry = manifest.get(file);
-    if (entry?.quarantine) plan.quarantined.push(file);
-    else if (tier !== 'full' && entry?.full) plan.skippedFull.push(file);
-    else if (tier === 'fast' && entry?.slow) plan.skippedSlow.push(file);
-    else if (entry?.requires?.some(capability => lacking.has(capability)))
-      plan.unsupported.push({ file, lacking: entry.requires.filter(capability => lacking.has(capability)) });
-    else (entry?.serial ? plan.serial : plan.parallel).push(file);
+    const missing = (entry?.requires ?? []).filter(capability => lacking.has(capability));
+    // A full file the change edits itself runs; one this run cannot run is reported as not coverage, never as left to the nightly.
+    const editedFull = tier === 'ci' && entry?.full === true && editedTests.has(file);
+    let runs = false;
+    if (entry?.quarantine) {
+      if (editedFull) plan.fullEditedLeftOut.push({ file, quarantine: entry.quarantine });
+      else plan.quarantined.push(file);
+    } else if (tier !== 'full' && entry?.full) {
+      if (!editedFull) plan.skippedFull.push(file);
+      else if (missing.length) plan.fullEditedLeftOut.push({ file, lacking: missing });
+      else {
+        plan.fullEdited.push(file);
+        runs = true;
+      }
+    } else if (tier === 'fast' && entry?.slow) plan.skippedSlow.push(file);
+    else if (missing.length) plan.unsupported.push({ file, lacking: missing });
+    else runs = true;
+    if (runs) (entry?.serial ? plan.serial : plan.parallel).push(file);
   }
   plan.serial.sort(byName);
   plan.quarantined.sort(byName);
   plan.skippedSlow.sort(byName);
   plan.skippedFull.sort(byName);
+  plan.fullEdited.sort(byName);
+  plan.fullEditedLeftOut.sort((a, b) => byName(a.file, b.file));
   plan.unsupported.sort((a, b) => byName(a.file, b.file));
   return plan;
 }
@@ -233,6 +264,10 @@ export interface RunSummary {
   quarantined: string[];
   skippedSlow: string[];
   skippedFull?: string[];
+  /** The full files the change edits itself, which this run ran and the report names with their times. */
+  fullEdited?: string[];
+  /** The full files the change edits that this run could not run: the report names them as not coverage, citing the edit. */
+  fullEditedLeftOut?: FullEditLeftOut[];
   unsupported?: Unsupported[];
   filtered: boolean;
   failures: string[];
@@ -268,6 +303,14 @@ export function formatReport(summary: RunSummary): string {
   if (summary.seed !== undefined) lines.push(`random-order seed: ${summary.seed}`);
   if (summary.skippedSlow.length) lines.push(`slow, left to ci: ${summary.skippedSlow.length} files`);
   if (summary.skippedFull?.length) lines.push(`full only, left to the nightly: ${summary.skippedFull.join(', ')}`);
+  for (const file of summary.fullEdited ?? []) {
+    const measured = all.find(result => result.file === file);
+    lines.push(`full, run because the change edits it: ${file} (${measured === undefined ? 'no time recorded' : `${seconds(measured.ms)} s`})`);
+  }
+  for (const item of summary.fullEditedLeftOut ?? [])
+    lines.push(
+      `not coverage, a full file the change edits cannot run here (${item.quarantine === undefined ? `this host lacks ${(item.lacking ?? []).join(', ')}` : `quarantined, ${item.quarantine}`}): ${item.file}`,
+    );
   if (summary.quarantined.length) lines.push(`quarantined (not coverage): ${summary.quarantined.join(', ')}`);
   for (const capability of capabilities) {
     const files = (summary.unsupported ?? []).filter(item => item.lacking.includes(capability)).map(item => item.file);

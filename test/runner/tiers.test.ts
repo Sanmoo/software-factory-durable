@@ -127,6 +127,114 @@ test('lanes: a full-only file runs only in full (both passes), never in fast or 
   assert.match(report, /full only, left to the nightly: test\/nightly\.test\.ts/);
 });
 
+test('lanes: a full file the change edits itself runs in ci in its own lane, and the report names it with its time', () => {
+  const manifest = parseManifest(
+    {
+      schemaVersion: 1,
+      files: {
+        'test/nightly.test.ts': { full: true, reason: 'r' },
+        'test/nightly-serial.test.ts': { full: true, serial: true, reason: 'r' },
+        'test/untouched.test.ts': { full: true, reason: 'r' },
+      },
+    },
+    () => true,
+  );
+  const files = ['test/a.test.ts', 'test/nightly.test.ts', 'test/nightly-serial.test.ts', 'test/untouched.test.ts'];
+  const edited = new Set(['test/nightly-serial.test.ts', 'test/nightly.test.ts']);
+  const ci = planLanes('ci', files, manifest, 8, {}, new Set(), edited);
+  assert.deepEqual(ci.parallel, ['test/a.test.ts', 'test/nightly.test.ts'], 'an edited full file runs like any other');
+  assert.deepEqual(ci.serial, ['test/nightly-serial.test.ts'], 'an edited full file declared serial runs after the parallel lane');
+  assert.deepEqual(ci.fullEdited, ['test/nightly-serial.test.ts', 'test/nightly.test.ts']);
+  assert.deepEqual(ci.skippedFull, ['test/untouched.test.ts'], 'a full file the change does not edit stays in the nightly');
+  const fast = planLanes('fast', files, manifest, 8, {}, new Set(), edited);
+  assert.deepEqual([fast.parallel, fast.serial, fast.fullEdited], [['test/a.test.ts'], [], []], 'fast is unchanged');
+  assert.deepEqual(fast.skippedFull, ['test/nightly-serial.test.ts', 'test/nightly.test.ts', 'test/untouched.test.ts']);
+  const untouched = planLanes('ci', files, manifest, 8, {});
+  assert.deepEqual([untouched.parallel, untouched.fullEdited], [['test/a.test.ts'], []], 'a full file selected by the closure alone stays out');
+  assert.deepEqual(untouched.skippedFull, ['test/nightly-serial.test.ts', 'test/nightly.test.ts', 'test/untouched.test.ts']);
+  const integral = planLanes('full', files, manifest, 8, {}, new Set(), edited);
+  assert.deepEqual(integral.fullEdited, [], 'integral validation runs every full file anyway');
+  const report = formatReport({
+    tier: 'ci',
+    lockWaitMs: 0,
+    totalMs: 200_000,
+    budgetMs: 600_000,
+    load: { start: [0], end: [0] },
+    static: [],
+    lanes: [
+      {
+        name: 'parallel',
+        concurrency: 9,
+        ms: 45_000,
+        files: [
+          { file: 'test/a.test.ts', ms: 10, ok: true, counts: { tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 } },
+          { file: 'test/nightly.test.ts', ms: 45_000, ok: true, counts: { tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 } },
+        ],
+      },
+      {
+        name: 'serial',
+        concurrency: 1,
+        ms: 41_200,
+        files: [{ file: 'test/nightly-serial.test.ts', ms: 41_200, ok: true, counts: { tests: 1, pass: 1, fail: 0, cancelled: 0, skipped: 0, todo: 0 } }],
+      },
+    ],
+    quarantined: [],
+    skippedSlow: [],
+    skippedFull: ci.skippedFull,
+    fullEdited: ci.fullEdited,
+    filtered: false,
+    failures: [],
+  });
+  assert.match(report, /full, run because the change edits it: test\/nightly\.test\.ts \(45\.0 s\)/);
+  assert.match(report, /full, run because the change edits it: test\/nightly-serial\.test\.ts \(41\.2 s\)/);
+  assert.equal(
+    report.split('\n').find(line => line.startsWith('full only, left to the nightly:')),
+    'full only, left to the nightly: test/untouched.test.ts',
+  );
+});
+
+test('lanes: a full file the change edits that cannot run here is reported as not coverage citing the edit, never as full only', () => {
+  const manifest = parseManifest(
+    {
+      schemaVersion: 1,
+      files: {
+        'test/flaky.test.ts': { full: true, quarantine: 'ticket 7', reason: 'r' },
+        'test/unit.test.ts': { full: true, requires: ['systemd-user'], reason: 'r' },
+      },
+    },
+    () => true,
+  );
+  const files = ['test/a.test.ts', 'test/flaky.test.ts', 'test/unit.test.ts'];
+  const edited = new Set(['test/flaky.test.ts', 'test/unit.test.ts']);
+  const ci = planLanes('ci', files, manifest, 8, {}, new Set(['systemd-user']), edited);
+  assert.deepEqual(ci.parallel, ['test/a.test.ts'], 'quarantine and a missing capability still decide, before the edit does');
+  assert.deepEqual(ci.fullEdited, []);
+  assert.deepEqual(ci.fullEditedLeftOut, [
+    { file: 'test/flaky.test.ts', quarantine: 'ticket 7' },
+    { file: 'test/unit.test.ts', lacking: ['systemd-user'] },
+  ]);
+  const report = formatReport({
+    tier: 'ci',
+    lockWaitMs: 0,
+    totalMs: 1,
+    budgetMs: 600_000,
+    load: { start: [0], end: [0] },
+    static: [],
+    lanes: [],
+    quarantined: [],
+    skippedSlow: [],
+    skippedFull: ci.skippedFull,
+    unsupported: ci.unsupported,
+    fullEdited: ci.fullEdited,
+    fullEditedLeftOut: ci.fullEditedLeftOut,
+    filtered: false,
+    failures: [],
+  });
+  assert.match(report, /not coverage, a full file the change edits cannot run here \(quarantined, ticket 7\): test\/flaky\.test\.ts/);
+  assert.match(report, /not coverage, a full file the change edits cannot run here \(this host lacks systemd-user\): test\/unit\.test\.ts/);
+  assert.doesNotMatch(report, /full only/);
+});
+
 test('a file that requires a capability the host lacks runs in no tier, and the report names it with the missing capability', () => {
   const manifest = parseManifest(
     {
