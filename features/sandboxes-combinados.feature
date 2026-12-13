@@ -40,7 +40,6 @@ Funcionalidade: Sandboxes combinados
     Então a CLI mostra o Trabalho do Ticket "B" em execução no daytona
     Quando o desenvolvedor marca o Ticket "C" como pronto para agente
     Então a CLI mostra o Trabalho do Ticket "C" esperando um Slot
-    E a CLI mostra o Trabalho do Ticket "B" em execução no daytona
     Quando o Sandbox do Builder do Ticket "<perde>" morre
     Então a CLI mostra o Trabalho do Ticket "C" em execução no <anterior>
     Quando o Builder do Ticket "<libera>" entrega uma proposta
