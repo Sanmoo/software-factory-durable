@@ -533,6 +533,29 @@ test('AC3: the description is short summary/validation/risk with the marker and 
   assert.deepEqual(reasons(`${body}\n\`\`\`\n${'line\n'.repeat(40)}\`\`\``), ['TRANSCRIPT_LIKE']);
 });
 
+test('LOCAL_PATH_AS_LINK refuses a local path outside code and ignores what GitHub shows as code, fenced or inline', () => {
+  const cited = (text: string) => descriptionCheck(`${body}\n${text}`, { workId, ticketNumber: 3 }).reasons;
+  const fence = '```';
+  const diff = [
+    '````',
+    '```diff',
+    ' Never present a local path (`/artifacts/...`, `/workspace/...`, `file://`)',
+    '+or a path relative to the repository (`docs/...`, `./...`, `../...`)',
+    '```',
+    '````',
+  ].join('\n');
+  assert.deepEqual(cited(diff), [], 'the quoted diff of a skill change is text, not a link');
+  assert.deepEqual(cited(`${fence}\n[x](docs/a.md)\n${fence}`), [], 'a Markdown link cited in a fence is text');
+  assert.deepEqual(cited('~~~\n<a href="/x">x</a>\n~~~'), [], 'a tilde fence is a fence');
+  assert.deepEqual(cited('   ```\n[x](docs/a.md)\n   ```'), [], 'an indented fence is a fence');
+  assert.deepEqual(cited(`${fence}\n[x](docs/a.md)\n${fence}\n[the log](/artifacts/r1.json)`), ['LOCAL_PATH_AS_LINK'], 'one pattern outside code is enough');
+  assert.deepEqual(cited('Quoting `file://`, `[x](docs/a.md)` and `href="/x"` as text.'), [], 'inline code is text');
+  assert.deepEqual(cited('`` file:// ``'), [], 'a span of two backticks');
+  assert.deepEqual(cited('`file://` and <a href="/local/file">x</a>'), ['LOCAL_PATH_AS_LINK']);
+  assert.deepEqual(cited(`an open fence is code to the end:\n${fence}diff\n[x](docs/a.md)`), [], 'an unclosed fence, as TRANSCRIPT_LIKE already reads it');
+  assert.deepEqual(cited('a stray ` backtick opens no span: [x](docs/a.md)'), ['LOCAL_PATH_AS_LINK']);
+});
+
 test('a conformant description is accepted at any length below the GitHub bound, and a long fenced block is still TRANSCRIPT_LIKE', () => {
   const long = `${body}\n`.padEnd(60000, 'Detalhe do achado. ');
   assert.equal(long.length, 60000);
