@@ -372,7 +372,8 @@ async function harness(
   const github = githubDoubles(remote);
   const execution = doubles(remote, script);
   const time = manualClock();
-  // The scenarios of this file prove no power cut: `process-loss` keeps every acknowledged commit and pays no fsync per commit.
+  // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
+  // acknowledged commit and pays none of those fsyncs.
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     durability: 'process-loss',

@@ -37,7 +37,8 @@ async function harness(
   ) {
     const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...extra });
     const time = manualClock();
-    // The scenarios of this file prove no power cut: `process-loss` keeps every acknowledged commit and pays no fsync per commit.
+    // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
+    // acknowledged commit and pays none of those fsyncs.
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
       durability: 'process-loss',
