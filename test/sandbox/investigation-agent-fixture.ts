@@ -3,8 +3,8 @@
 import { createServer } from 'node:net';
 import { createInvestigationEnvironment } from '../../src/sandbox/index.js';
 
-const [root, factoryRoot, attempt, socket] = process.argv.slice(2) as [string, string, string, string];
-const shell = await createInvestigationEnvironment({ root, factoryRoot }).shell(attempt);
+const [root, factoryRoot, occupant, attempt, socket] = process.argv.slice(2) as [string, string, string, string, string];
+const shell = await createInvestigationEnvironment({ occupant, root, factoryRoot }).shell(attempt);
 
 createServer(connection => {
   let request = '';

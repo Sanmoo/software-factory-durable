@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import type { InvestigationCommandResult } from './port.js';
 
-export type ClonePlacement = { name: string; source: string };
+/** One read-only mount of the attempt: a Host directory the caller names, and the name the commands see it by. */
+export type ReadOnlyMount = { name: string; source: string };
 
 /** Host paths one confinement is built from. Every command of the attempt gets a new confinement over the same layout. */
 export type ConfinementLayout = {
@@ -11,7 +12,8 @@ export type ConfinementLayout = {
   etc: string;
   /** Empty Host directory bound read-only over every masked path. */
   empty: string;
-  clones: readonly ClonePlacement[];
+  /** Host directories each bound read-only at `confinedMount(name)`, whatever they hold. */
+  mounts: readonly ReadOnlyMount[];
   /** `/bin`, `/lib`... as the Host has them: a symlink is recreated, a directory is bound read-only. */
   system: readonly { path: string; link: string | null }[];
   /** Host paths under `/usr` that must not be seen (the Factory root, when it lives there). */
@@ -20,7 +22,8 @@ export type ConfinementLayout = {
 };
 
 export const confinedTemporary = '/tmp';
-export const confinedClone = (name: string) => `/repos/${name}`;
+/** Where a read-only mount of the attempt shows to the commands: the path the Triager's clones always had. */
+export const confinedMount = (name: string) => `/repos/${name}`;
 
 const confinedEnvironment = {
   PATH: '/usr/local/bin:/usr/bin:/bin',
@@ -65,7 +68,7 @@ export function confinementArguments(layout: ConfinementLayout, command: string,
     confinedTemporary,
     '--dir',
     '/repos',
-    ...layout.clones.flatMap(({ name, source }) => ['--ro-bind', source, confinedClone(name)]),
+    ...layout.mounts.flatMap(({ name, source }) => ['--ro-bind', source, confinedMount(name)]),
     ...layout.masked.flatMap(path => ['--ro-bind', layout.empty, path]),
     '--remount-ro',
     '/',

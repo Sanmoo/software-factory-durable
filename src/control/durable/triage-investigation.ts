@@ -155,7 +155,7 @@ export function createTriageInvestigations(deps: {
         code: 'CLONE_UNAVAILABLE',
         message: `The Factory could not clone ${candidate.repository} (${created.code}). Go on without it.`,
       };
-    const mounted = await ports.environment.mountClone(state.attempt, { name, source: created.path });
+    const mounted = await ports.environment.mountReadOnly(state.attempt, { name, source: created.path });
     const clone = { path: mounted.path, commit: created.commit };
     state.cloned.set(candidate.repository, clone);
     await updateTriageAttempt(session, state.request.triage_request_id, state.attempt, attempt => {
@@ -252,7 +252,7 @@ export function createTriageInvestigations(deps: {
     if (deadline.due()) return { status: 'failure', code: deadline.code() } as const;
     const opened = await ports.environment.open(intent, { limits: ports.limits, agent: activation.agent });
     if (opened.status === 'failure') return opened;
-    state.clones = opened.clones;
+    state.clones = opened.mounts;
     await updateTriageAttempt(session, id, state.attempt, attempt => void (attempt.environment = opened.record));
     return opened;
   }

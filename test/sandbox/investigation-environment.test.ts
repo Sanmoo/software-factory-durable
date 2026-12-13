@@ -13,8 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   createInvestigationEnvironment,
+  investigationEnvironmentRoot,
+  triageOccupant,
   type InvestigationCommandResult,
   type InvestigationLimits,
+  type InvestigationOccupant,
   type InvestigationRecord,
 } from '../../src/sandbox/index.js';
 import { until, untilHolds } from '../runner/budget.js';
@@ -27,17 +30,24 @@ after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
 
-/** One real attempt: a Factory root, the port over it, and the fixture agent running inside the attempt's unit. */
-async function openAttempt(limits: InvestigationLimits) {
+/**
+ * One real attempt: a Factory root, the port of its occupant over that occupant's directory, and the fixture agent running inside the
+ * attempt's unit.
+ */
+async function openAttempt(limits: InvestigationLimits, occupant: InvestigationOccupant = triageOccupant) {
   const factoryRoot = await mkdtemp(join(tmpdir(), 'fie-'));
-  const root = join(factoryRoot, 'investigations');
-  const port = createInvestigationEnvironment({ root, factoryRoot });
-  const attempt = `t${randomBytes(6).toString('hex')}-1`;
-  const socket = join(factoryRoot, 'agent.sock');
+  const root = investigationEnvironmentRoot(occupant, factoryRoot);
+  const port = createInvestigationEnvironment({ occupant, root, factoryRoot });
+  const attempt = `${occupant.slice(0, 1)}${randomBytes(6).toString('hex')}-1`;
+  const socket = join(factoryRoot, `agent-${attempt}.sock`);
   const intent = await port.plan(attempt);
   const opened = await port.open(intent, {
     limits,
-    agent: { executable: process.execPath, argv: [fixture, root, factoryRoot, attempt, socket], env: { GH_TOKEN: credential, FACTORY_MCP_TOKEN: credential } },
+    agent: {
+      executable: process.execPath,
+      argv: [fixture, root, factoryRoot, occupant, attempt, socket],
+      env: { GH_TOKEN: credential, FACTORY_MCP_TOKEN: credential },
+    },
   });
   cleanups.push(async () => {
     await port.stop(intent);
@@ -63,7 +73,7 @@ async function openAttempt(limits: InvestigationLimits) {
         throw error;
       }
     });
-  return { port, factoryRoot, root, attempt, intent, record: opened.record, clones: opened.clones, exec };
+  return { port, factoryRoot, root, attempt, socket, intent, record: opened.record, mounts: opened.mounts, exec };
 }
 
 const completed = (result: InvestigationCommandResult) => {
@@ -104,16 +114,19 @@ test('a command inside the confinement has no network, no write outside the temp
   assert.equal(connections, 1, 'no connection from inside the confinement reached the Host');
 
   // Clone: readable, never writable.
-  await mkdir(join(environment.clones, 'payments-api'));
-  await writeFile(join(environment.clones, 'payments-api', 'README.md'), 'original\n');
-  const clone = await environment.port.mountClone(environment.attempt, { name: 'payments-api', source: join(environment.clones, 'payments-api') });
+  await mkdir(join(environment.mounts, 'payments-api'));
+  await writeFile(join(environment.mounts, 'payments-api', 'README.md'), 'original\n');
+  const clone = await environment.port.mountReadOnly(environment.attempt, {
+    name: 'payments-api',
+    source: join(environment.mounts, 'payments-api'),
+  });
   assert.equal(completed(await exec('cat README.md', clone.path)).output, 'original\n');
   for (const write of ['echo changed > README.md', 'touch new-file', 'rm README.md']) {
     const refused = completed(await exec(write, clone.path));
     assert.notEqual(refused.exitCode, 0, `${write}: ${refused.output}`);
   }
-  assert.equal(await readFile(join(environment.clones, 'payments-api', 'README.md'), 'utf8'), 'original\n');
-  assert.deepEqual(await readdir(join(environment.clones, 'payments-api')), ['README.md']);
+  assert.equal(await readFile(join(environment.mounts, 'payments-api', 'README.md'), 'utf8'), 'original\n');
+  assert.deepEqual(await readdir(join(environment.mounts, 'payments-api')), ['README.md']);
 
   // Reads outside what is allowed: /home and the Factory root, which the Host itself reads.
   await writeFile(join(environment.factoryRoot, 'config.yaml'), 'factory-secret\n');
@@ -170,6 +183,7 @@ test('the stop of an attempt is confirmed by the inactive unit of the same invoc
   const { port, record, exec } = environment;
   assert.match(record.invocation ?? '', /^[0-9a-f]{32}$/);
   assert.equal(record.unit, `factory-triage-${environment.attempt}.service`);
+  assert.equal(portOf(environment), `factory-triage-${environment.attempt}.service`);
   assert.equal(completed(await exec('echo investigating')).output, 'investigating\n');
 
   // Running: nothing confirms, and the directories stay.
@@ -184,7 +198,7 @@ test('the stop of an attempt is confirmed by the inactive unit of the same invoc
 
   // The recorded invocation: agent and commands are in the same unit, so one confirmation covers both.
   assert.deepEqual(await port.stop(record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-  const refusal = await new Promise<Error>(resolve => connect(join(environment.factoryRoot, 'agent.sock')).once('error', resolve));
+  const refusal = await new Promise<Error>(resolve => connect(environment.socket).once('error', resolve));
   assert.match(String('code' in refusal && refusal.code), /^(ECONNREFUSED|ENOENT)$/, 'the agent no longer answers');
   assert.deepEqual(await port.observe(record), { cessationConfirmed: true, evidence: 'unit-inactive' });
   assert.deepEqual(await port.close(record), { cessationConfirmed: true, evidence: 'unit-inactive' });
