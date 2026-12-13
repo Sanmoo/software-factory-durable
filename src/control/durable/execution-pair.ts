@@ -8,7 +8,9 @@ import {
   durablePairAccepted,
   durablePairAfter,
   durableWriteOf,
+  durableWriteRequired,
   type DurableChange,
+  type DurableOnlyWrite,
   type DurablePair,
   type DurableWrite,
   type ExecutionPhase,
@@ -60,3 +62,19 @@ export function applyDurableWrite(execution: ExecutionView, write: DurableWrite,
   takePair(execution, change, pair, at);
   return 'applied';
 }
+
+/**
+ * The write of the cessation, the boot reconciliation or the Recovery applied to the record inside a commit the caller already holds: the pair
+ * its row accepts must be the record's own, which then takes the destination pair — the recorded phase stays as it is where the row keeps it,
+ * and the write stamp is not touched, since no phase in memory steps. A record outside every row of the write is a broken invariant, thrown
+ * before the commit writes anything.
+ */
+export function applyDurableOnlyWrite(execution: ExecutionView, write: DurableOnlyWrite): void {
+  const pair = pairOf(execution);
+  const to = durablePairAfter(durableWriteRequired(write, pair), pair);
+  execution.state = to.state;
+  execution.dispatch.phase = to.phase;
+}
+
+/** Whether the record is one the row of `write` accepts, read without writing it: a settlement that row already made leaves the record as it is. */
+export const durableOnlyWriteApplies = (execution: ExecutionView, write: DurableOnlyWrite): boolean => durableWriteOf(write, pairOf(execution)) !== null;
