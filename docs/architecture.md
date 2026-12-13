@@ -40,8 +40,8 @@ flowchart LR
 - **Provedor de Sandbox**: onde as ferramentas dos agentes rodam. Uma Installation combina adapters, cada um com os seus Slots
   ([ADR 0011](adr/0011-installation-combines-sandbox-adapters.md)): `lambda` ([guia](lambda-installation.md)) e `daytona`
   ([ADR 0019](adr/0019-daytona-adapter-ssh-over-preview-url.md), [guia](daytona-installation.md)) e `lizard`
-  ([ADR 0025](adr/0025-lizard-adapter-rootfs-in-snapshot-and-boot-in-chroot.md)), que declara o seu perfil em `sandboxes`, roda os
-  Trabalhos como os outros adapters e é diagnosticado pelo `doctor`.
+  ([ADR 0025](adr/0025-lizard-adapter-rootfs-in-snapshot-and-boot-in-chroot.md), [guia](lizard-installation.md)), que declara o seu
+  perfil em `sandboxes`, roda os Trabalhos como os outros adapters e é diagnosticado pelo `doctor`.
 
 É uma instalação de um operador, na própria conta e no próprio host. Não é um SaaS nem uma promessa de conter código
 deliberadamente hostil.

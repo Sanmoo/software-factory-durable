@@ -493,7 +493,7 @@ export async function buildRelease(input: BuildInput) {
   await mkdir(join(releaseDirectory, '.scratch'), { mode: 0o755 });
   await copyTree(join(project, piLink), join(releaseDirectory, piLink));
   await mkdir(join(releaseDirectory, 'docs'), { mode: 0o755 });
-  for (const file of ['local-installation.md', 'first-human-login.md', 'lambda-installation.md', 'daytona-installation.md'])
+  for (const file of ['local-installation.md', 'first-human-login.md', 'lambda-installation.md', 'daytona-installation.md', 'lizard-installation.md'])
     await copyTree(join(project, 'docs', file), join(releaseDirectory, 'docs', file));
   // MIT requires the notice in every copy; the release is one.
   await copyTree(join(project, 'LICENSE'), join(releaseDirectory, 'LICENSE'));

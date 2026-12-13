@@ -7,7 +7,12 @@ import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
 import { openControl, type ListView, type FactoryDefinitionPort, type PollingClock, type TriagePorts, type WorkView } from '../../src/control/index.js';
-import { composeProductionAccess, composeProductionExecution, composeRuntimeInventory, type JiraSiteAccess } from '../../src/entrypoints/controller/composition.js';
+import {
+  composeProductionAccess,
+  composeProductionExecution,
+  composeRuntimeInventory,
+  type JiraSiteAccess,
+} from '../../src/entrypoints/controller/composition.js';
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
@@ -388,7 +393,9 @@ export async function runComposedControl(
   if (composed.status !== 'composed') throw new Error(`not composed: ${JSON.stringify(composed)}`);
   const { ports } = composed;
   // The controller start's inventory, taken by the production composition (`composeRuntimeInventory`) over this world's accounts.
-  const inventory = input.inventory ? (await composeRuntimeInventory({ root: world.root, effective: configured, ...accounts })).runtimeInventory : ('empty' as const);
+  const inventory = input.inventory
+    ? (await composeRuntimeInventory({ root: world.root, effective: configured, ...accounts })).runtimeInventory
+    : ('empty' as const);
   const dir = input.storage ?? (await mkdtemp(join(tmpdir(), 'factory-lambda-')));
   const time = manualClock();
   const session = { jumpCalendar: false, calendar: 0 };

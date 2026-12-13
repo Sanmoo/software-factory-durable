@@ -37,8 +37,9 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   for (const pack of factorySkillPackIds) assert.ok(listing.includes(`releases/${id}/assets/skill-pack/${pack}/manifest.json`), pack);
   // v2 ticket 02 (V2-31): the release carries the Lambda account template and the Operator's instructions for it.
   assert.ok(listing.includes(`releases/${id}/assets/lambda/account-template.yaml`) && listing.includes(`releases/${id}/docs/lambda-installation.md`));
-  // The Operator's instructions for a Daytona entry travel with the release too.
+  // The Operator's instructions for a Daytona entry and for a Lizard entry travel with the release too.
   assert.ok(listing.includes(`releases/${id}/docs/daytona-installation.md`));
+  assert.ok(listing.includes(`releases/${id}/docs/lizard-installation.md`));
   // The MIT notice travels with every copy of the Factory, the release included.
   assert.ok(listing.includes(`releases/${id}/LICENSE`));
   const license = spawnSync('tar', ['-xOf', join(output, report.archive), `releases/${id}/LICENSE`], { encoding: 'utf8' }).stdout;
