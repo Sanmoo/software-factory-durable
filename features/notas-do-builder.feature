@@ -1,10 +1,10 @@
 # language: pt
 Funcionalidade: Notas do Builder no Ticket
-  O Builder registra uma Nota do Builder durante a Execution, com a ferramenta `ticket_note`, e a fábrica publica
-  cada nota como um comentário no Ticket do Work quando a Execution termina, com o cabeçalho fixo e o marcador
+  O Builder registra uma Nota do Builder durante a Execução, com a ferramenta `ticket_note`, e a fábrica publica
+  cada nota como um comentário no Ticket do Trabalho quando a Execução termina, com o cabeçalho fixo e o marcador
   próprio da nota. Uma nota de Reparo sai como comentário novo, e a mesma nota nunca sai duas vezes.
 
-  Cenário: A nota que o Builder registra sai no Ticket quando a Execution termina
+  Cenário: A nota que o Builder registra sai no Ticket quando a Execução termina
     Dado um Ticket no GitHub
     Quando o desenvolvedor marca o Ticket como pronto para agente
     E o Builder registra a nota "Causa: o cache não era invalidado na escrita." e entrega uma proposta
@@ -43,7 +43,31 @@ Funcionalidade: Notas do Builder no Ticket
     Quando o operador reinicia a fábrica
     Então o Ticket continua com uma Nota do Builder "O check de CI falhou duas vezes antes da correção."
 
-  Cenário: A Execution que termina em perda do Sandbox publica a nota que o Builder já registrou
+  Cenário: A nota sai como comentário no Card do Jira
+    Dado um repositório cuja Ticket source é um projeto do Jira
+    E um card nesse projeto
+    Quando o desenvolvedor marca o card como pronto para agente
+    E o Builder registra a nota "Causa: o cache não era invalidado na escrita." e entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o card recebe um comentário com a Nota do Builder "Causa: o cache não era invalidado na escrita."
+
+  Cenário: Um Trabalho cancelado não publica a nota, nem depois de o GitHub voltar a aceitar os comentários
+    Dado um Ticket no GitHub
+    E o GitHub recusa os comentários da fábrica
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder registra a nota "Causa: o cache não era invalidado na escrita." e entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI mostra o Trabalho como Pronto para revisão humana
+    E o Ticket continua sem Nota do Builder
+    Quando o desenvolvedor tira a label do Ticket
+    Então a CLI mostra o Trabalho como Cancelado
+    Quando o GitHub volta a aceitar os comentários da fábrica
+    Então o Ticket continua sem Nota do Builder
+
+  Cenário: A Execução que termina em perda do Sandbox publica a nota que o Builder já registrou
     Dado um Ticket no GitHub
     Quando o desenvolvedor marca o Ticket como pronto para agente
     E o Builder registra a nota "Causa: o cache não era invalidado na escrita." e continua trabalhando
