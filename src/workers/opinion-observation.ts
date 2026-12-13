@@ -1,4 +1,5 @@
 import type { ReviewOpinion } from '../contracts/index.js';
+import { readCapture } from './capture-read.js';
 import type { createRecords } from '../records/index.js';
 import { opinionSchema } from './review.js';
 
@@ -30,17 +31,10 @@ export async function observeOpinionRecord(
   if (capture.state !== 'complete') return { kind: 'uncertain', code: 'OPINION_RECORD_INCOMPLETE' };
   try {
     // Every page of the complete record, bounded (an opinion is at most 20 KiB; a larger record is never one).
-    const chunks: Buffer[] = [];
-    let offset = 0;
-    for (;;) {
-      const page = await records.read({ reference: capture.reference, offset, limit: 65536 });
-      if (page.state !== 'complete') return { kind: 'uncertain', code: 'OPINION_RECORD_INCOMPLETE' };
-      chunks.push(page.data);
-      if (page.nextOffset >= page.bytes) break;
-      if (page.nextOffset <= offset || page.bytes > opinionRecordMaxBytes) return { kind: 'uncertain', code: 'OPINION_RECORD_INVALID' };
-      offset = page.nextOffset;
-    }
-    const stored = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { context?: Record<string, unknown>; event?: Record<string, unknown> };
+    const read = await readCapture(records, capture.reference, opinionRecordMaxBytes);
+    if (read.kind === 'incomplete') return { kind: 'uncertain', code: 'OPINION_RECORD_INCOMPLETE' };
+    if (read.kind === 'invalid') return { kind: 'uncertain', code: 'OPINION_RECORD_INVALID' };
+    const stored = JSON.parse(read.text) as { context?: Record<string, unknown>; event?: Record<string, unknown> };
     const context = stored.context ?? {};
     if (
       context.workId !== input.workId ||

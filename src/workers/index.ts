@@ -35,7 +35,9 @@ import { observeQuestionRecord, type QuestionObservation } from './question-obse
 export type { QuestionObservation } from './question-observation.js';
 import { observeBuilderNoteRecords, type BuilderNotesObservation } from './note-observation.js';
 export type { BuilderNotesObservation, ObservedBuilderNote } from './note-observation.js';
-export { builderNoteSha256, builderTicketNote, recordedTicketNote, type RecordedBuilderNote } from './builder-note.js';
+// The Builder's note tool and the canonical hash of a note: the record the tool writes and the notes facet reads share that hash, so a caller
+// outside this module (and a test that writes the record as the tool does) needs it.
+export { builderNoteSha256, recordedTicketNote } from './builder-note.js';
 import { observeInvocationSessionUsage, observeSessionCopyUsage, observeSessionUsage, type SessionUsage, type SessionUsageCache } from './session-usage.js';
 export type { SessionUsage, SessionUsageEntry } from './session-usage.js';
 import { credentialKind } from './harness/index.js';

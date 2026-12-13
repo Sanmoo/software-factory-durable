@@ -1,5 +1,6 @@
 import type { createRecords } from '../records/index.js';
 import type { WorkerQuestionRequest as WorkerQuestion } from '../platform/host/index.js';
+import { readCapture } from './capture-read.js';
 
 /** Bound of one ask_user record read (question ≤ 2000 + context ≤ 4000 characters plus the record envelope). */
 const questionRecordMaxBytes = 64 * 1024;
@@ -29,18 +30,10 @@ export async function observeQuestionRecord(
   const capture = asked[0]!;
   if (capture.state !== 'complete') return { kind: 'uncertain', code: 'QUESTION_RECORD_INCOMPLETE' };
   try {
-    const chunks: Buffer[] = [];
-    let offset = 0;
-    for (;;) {
-      const page = await records.read({ reference: capture.reference, offset, limit: 65536 });
-      if (page.state !== 'complete') return { kind: 'uncertain', code: 'QUESTION_RECORD_INCOMPLETE' };
-      chunks.push(page.data);
-      if (page.bytes > questionRecordMaxBytes) return { kind: 'uncertain', code: 'QUESTION_RECORD_INVALID' };
-      if (page.nextOffset >= page.bytes) break;
-      if (page.nextOffset <= offset) return { kind: 'uncertain', code: 'QUESTION_RECORD_INVALID' };
-      offset = page.nextOffset;
-    }
-    const stored = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { context?: Record<string, unknown>; event?: Record<string, unknown> };
+    const read = await readCapture(records, capture.reference, questionRecordMaxBytes);
+    if (read.kind === 'incomplete') return { kind: 'uncertain', code: 'QUESTION_RECORD_INCOMPLETE' };
+    if (read.kind === 'invalid') return { kind: 'uncertain', code: 'QUESTION_RECORD_INVALID' };
+    const stored = JSON.parse(read.text) as { context?: Record<string, unknown>; event?: Record<string, unknown> };
     const context = stored.context ?? {};
     const event = stored.event ?? {};
     if (
