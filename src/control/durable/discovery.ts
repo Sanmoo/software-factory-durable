@@ -1,3 +1,4 @@
+import type { ExplainedRef } from '../../contracts/index.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import type { AccessDependencies, AdapterExecutionPorts, ConfiguredRepository, FactoryAppIdentity, PublicationDiscovery, PublicationView } from '../types.js';
 import { githubOnly } from '../rules/admission.js';
@@ -17,7 +18,6 @@ import {
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
-  type ExplainedRef,
 } from '../rules/publication.js';
 import { deliveredBaseRefs } from '../rules/base-merge.js';
 import { reconciliationInForce } from '../rules/reconciliation.js';

@@ -1,5 +1,7 @@
 import {
   type DeclaredGateResult,
+  explainsRef,
+  type ExplainedRef,
   protectionUnavailableOnPlanCode,
   publicationMarkerPrefix,
   treatmentMarks,
@@ -449,11 +451,10 @@ export function unexpectedRefChanges(
   return changedRefs(before, now, ownBranch, others, baseMerge).slice(0, 16);
 }
 /**
- * A ref the records of Control itself already explain, with the tips that explain it (`null`: the ref is gone): another Work's own branch at a
- * head recorded for that Work's publication, the trunk at the merge commit of an adopted merge of the Base, the Base's branch that merge
- * deleted. It is no change of anyone's window, so nothing is read of it and it costs no reading of the pass.
+ * The refs the records of Control itself already explain ({@link ExplainedRef}): another Work's own branch at a head recorded for that Work's
+ * publication, the trunk at the merge commit of an adopted merge of the Base, the Base's branch that merge deleted. They are no change of the
+ * window, so nothing is read of them and they cost no reading of the pass.
  */
-export type ExplainedRef = { ref: string; tips: readonly (string | null)[] };
 export function explainedRefs(others: readonly OtherPublication[], baseMerge: BaseMergeRefs | null | undefined): ExplainedRef[] {
   const explained: ExplainedRef[] = others.map(other => ({ ref: `refs/heads/${other.branch}`, tips: [...other.heads] }));
   if (!baseMerge) return explained;
@@ -469,8 +470,8 @@ function changedRefs(
 ): string[] {
   const own = `refs/heads/${ownBranch}`;
   const explained = explainedRefs(others, baseMerge);
-  const attributable = (ref: string) => explained.some(item => item.ref === ref && item.tips.includes(now[ref] ?? null));
-  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(ref => ref !== own && before[ref] !== now[ref] && !attributable(ref)).sort();
+  const explainedAtTip = (ref: string) => explainsRef(explained, ref, now[ref] ?? null);
+  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(ref => ref !== own && before[ref] !== now[ref] && !explainedAtTip(ref)).sort();
 }
 /** The ref changes an adopted merge of the Base explains: the trunk moved to its merge commit, the Base's branch deleted. */
 export type BaseMergeRefs = { trunk: string; mergeCommit: string; baseBranch: string };
