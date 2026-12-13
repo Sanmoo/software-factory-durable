@@ -451,6 +451,12 @@ type PhasePorts = Pick<
   questionUncertain(): Promise<void>;
   /** The publication of a live basis in the boot that verified it. */
   publishInBoot(checkoutPath: string): Promise<void>;
+  /**
+   * The Description gate of the publication an Execution of its own carries out, after the Builder activation that published it ended
+   * successfully: it reads the description of the own pull request and returns a refusal to `session` until it conforms or three in a row
+   * block the publication.
+   */
+  gatePublishedDescription(session: SessionRef | null): Promise<void>;
   /** What the planned swap of the boot touches besides the boot clock. */
   swapEffects: SwapEffects;
   /** Releases the working Builder's activation in this process: its clock, a Question waiting for the start commit, and its channel. */
@@ -879,11 +885,20 @@ async function awaitCompletion(state: ExecutionState, ports: PhasePorts): Promis
   if (outcome.status === 'failure') ports.stopTimer();
   // The session that returned control: the preservation gate returns a refusal to it, and the end records it as the gate left it.
   state.returned = { session: outcome.status === 'failure' ? null : (outcome.session ?? null) };
+  await gatePublicationDescription(state, ports, outcome);
   if (outcome.status !== 'success' || !ports.adapter.reviews?.rounds) return { kind: 'returned' };
   await verifyRounds(state, ports);
   // The verified commit exists only in this boot's guest; it is published NOW, by a
   // publish-only Builder activation of this same Execution and boot, under the MVP publication rules.
   return ports.execution.request.publishInBoot ? { kind: 'publishing' } : { kind: 'returned' };
+}
+/**
+ * An Execution of its own published the Work: in THIS Execution, and while its Builder can still correct it, the description of the own pull
+ * request goes through the Description gate before the end.
+ */
+async function gatePublicationDescription(state: ExecutionState, ports: PhasePorts, outcome: WorkerCompletion) {
+  if (outcome.status !== 'success' || !ports.execution.request.publication) return;
+  await ports.gatePublishedDescription(state.returned?.session ?? null);
 }
 /**
  * Control's presence/correlation verification of opinions, treatments and the declared gates, committed BEFORE the end.
@@ -2134,6 +2149,18 @@ function conductorOf(deps: ConductorDependencies) {
       }).gate({ session: input.session, prompt: (request: DescriptionCorrectionRefusal) => descriptionCorrectionPrompt({ ...request, facts }) });
       observe(work.work_id, `publication-description-${outcome.outcome}`, 'code' in outcome ? [outcome.code] : []);
     };
+    /**
+     * The Description gate of the publication THIS Execution carries out in an Execution of its own: the same loop and the same instruction as
+     * the gate of the boot that verified the content, over the publication the Execution was admitted with, and with the push policy its
+     * activation has. Its count belongs to this publication, so a later publication Execution counts from zero.
+     */
+    const gatePublishedDescription = (session: SessionRef | null) =>
+      gateDescription({
+        checkoutPath: state.prepared!.checkout.path,
+        publication: execution.request.publication!,
+        pushPolicy: publicationPushPolicy(execution.request.publication!),
+        session,
+      });
     /** The discovery read of the own publication, reduced to what it decided about the description of the own pull request. */
     const descriptionRead = async (): Promise<DescriptionCheck> => {
       try {
@@ -2655,6 +2682,7 @@ function conductorOf(deps: ConductorDependencies) {
       channelReport,
       questionUncertain,
       publishInBoot,
+      gatePublishedDescription,
       swapEffects,
       releaseActivation,
       administrativeStop: forced => administrativeStop(work, executionId, state.environment!, state.boot!, forced),
