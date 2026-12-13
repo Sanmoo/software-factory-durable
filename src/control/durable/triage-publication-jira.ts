@@ -1,5 +1,5 @@
 import { triageMarkerPrefix } from '../../contracts/index.js';
-import type { JiraComponentEvent, JiraLabelEvent, JiraTicketRef, JiraTriageWrite, JiraVisibleComment } from '../../issue-tracker/index.js';
+import type { JiraComponentEvent, JiraFactoryComment, JiraLabelEvent, JiraTicketRef, JiraTriageWrite, JiraVisibleComment } from '../../issue-tracker/index.js';
 import type { AccessDependencies, JiraOriginTracker, TicketSource, TriageRequest } from '../types.js';
 import { routeTicket } from '../rules/jira-admission.js';
 import { triageRoles } from '../rules/triage.js';
@@ -49,17 +49,28 @@ function componentFact(effect: Extract<TriageIntendedEffect, { kind: 'add-compon
   const latest = observed.componentEvents.findLast(event => event.componentId === effect.componentId);
   return authored(observed.components?.includes(effect.componentId) ?? false, latest?.action === 'added' ? latest : undefined, observed, mark);
 }
-/** The comment of the request as the Card will read it back: the projection of the ADF the send carries, never the lines joined. */
-function commentFact(request: TriageRequest, expected: string, observed: Observed): EffectFact {
+/** The Verdict as the Card receives it: the agent's Markdown, converted, with the request's marker as a literal first line. */
+const verdictComment = (composed: string): JiraFactoryComment => ({ lines: composed.split('\n'), markdown: true });
+/**
+ * The texts the Card shows for the request's comment: the projection of the ADF the send carries now, and — for a comment written before
+ * the conversion — the plain lines it was published as, so an upgrade never turns the Factory's own comment into somebody else's edit.
+ */
+function expectedTexts(tracker: JiraOriginTracker, composed: string): string[] {
+  const projected = tracker.commentText(verdictComment(composed));
+  return projected === composed ? [projected] : [projected, composed];
+}
+/** Whether the Card's comment is the one this request wrote, and whose it therefore is. */
+function commentFact(request: TriageRequest, expected: readonly string[], observed: Observed): EffectFact {
   const marker = triageCommentMarker(request.triage_request_id);
+  const exact = (comment: JiraVisibleComment) => expected.some(text => sameCommentText(comment.text ?? '', text));
   // A comment of another account with the marker is not this request's effect, whatever it says.
   const marked = observed.comments.filter(comment => comment.authorAccountId === observed.account && comment.text?.trimStart().startsWith(marker));
-  const own = marked.find(comment => sameCommentText(comment.text ?? '', expected)) ?? marked[0];
+  const own = marked.find(exact) ?? marked[0];
   if (!own) return { holds: false, author: 'none' };
   const reference = `${request.ticket.url}?focusedCommentId=${own.commentId}`;
-  return { holds: true, author: sameCommentText(own.text ?? '', expected) ? 'own' : 'unknown', reference };
+  return { holds: true, author: exact(own) ? 'own' : 'unknown', reference };
 }
-function effectFact(request: TriageRequest, effect: TriageIntendedEffect, expected: string, observed: Observed): EffectFact {
+function effectFact(request: TriageRequest, effect: TriageIntendedEffect, expected: readonly string[], observed: Observed): EffectFact {
   if (effect.kind === 'comment') return commentFact(request, expected, observed);
   if (effect.kind === 'add-label' || effect.kind === 'remove-label') return labelFact(effect, observed, markOf(request));
   // A Card is never closed by a Triage: that effect never holds here, so it is never taken as written.
@@ -79,8 +90,7 @@ function editOf(request: TriageRequest, group: readonly number[]): Extract<JiraT
   return effects.length ? edit : undefined;
 }
 function writeOf(request: TriageRequest, group: readonly number[], comment: string): JiraTriageWrite | undefined {
-  // The Verdict is written for a person to read on the Card: the agent's Markdown is converted, the marker stays literal.
-  if (group.length === 1 && request.intended?.[group[0]!]?.kind === 'comment') return { kind: 'comment', lines: comment.split('\n'), markdown: true };
+  if (group.length === 1 && request.intended?.[group[0]!]?.kind === 'comment') return { kind: 'comment', ...verdictComment(comment) };
   return editOf(request, group);
 }
 /** Refusals of the edit that are Jira's answer to what was asked (permission, field, component), not a passing condition of the site. */
@@ -168,7 +178,8 @@ export function jiraTriagePublisher(access: AccessDependencies): TriagePublisher
       // A component that was written is confirmed by the Card's components: a partial list says nothing of it.
       if (observed.components === null && intended.some(effect => effect.kind === 'add-component' && effect.attemptedAt !== undefined))
         return unavailable('JIRA_COMPONENTS_UNREADABLE');
-      const effects = intended.map(effect => effectFact(request, effect, tracker.commentText({ lines: comment.split('\n'), markdown: true }), observed));
+      const expected = expectedTexts(tracker, comment);
+      const effects = intended.map(effect => effectFact(request, effect, expected, observed));
       return { kind: 'observed', facts: { open: observed.open, labels: observed.labels, effects } };
     },
     async write(request, group, comment) {

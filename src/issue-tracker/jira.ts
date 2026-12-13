@@ -24,7 +24,7 @@ import type {
 } from './jira-types.js';
 import { jiraStatusCategories } from './jira-types.js';
 import { adfPlainText } from './jira-adf-text.js';
-import { adfProjection, jiraCommentBody, jiraCommentText } from './jira-markdown.js';
+import { adfProjection, jiraCommentBody, jiraCommentText, type AdfNode } from './jira-markdown.js';
 import type { JiraRequest, JiraResponse, JiraTransport } from './jira-http.js';
 
 /**
@@ -106,8 +106,7 @@ const jiraSearchPageSchema = z.object({
 /** Bound of one listing: beyond it the listing is unavailable, never truncated. */
 const maxSearchPages = 50;
 const visibleOnly = 'Only what the configured account can see; the last page ends this query, it is neither global completeness nor an atomic snapshot.';
-/** ADF node as read back (Jira may add attributes/marks); only text, hard breaks and nesting matter to the projection. */
-type AdfNode = { type: string; text?: string | undefined; content?: AdfNode[] | undefined };
+/** ADF node as read back: Jira may add attributes and marks, and only text, hard breaks and nesting matter to the projection. */
 const adfNodeSchema: z.ZodType<AdfNode> = z.lazy(() =>
   z.object({ type: z.string().max(64), text: z.string().max(65536).optional(), content: z.array(adfNodeSchema).max(2000).optional() }),
 );
