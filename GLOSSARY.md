@@ -203,7 +203,10 @@ O ambiente de uma vida do Sandbox: o que um Sandbox adapter prepara a partir da 
 Ação do Builder cujo resultado a fábrica não chegou a conhecer, porque o Sandbox acabou durante ela.
 
 **Investigation Environment** (Ambiente de Investigação):
-Ambiente isolado e descartável em que o Triager lê código durante uma Triage; não é um Sandbox e não pertence a um Work.
+Ambiente isolado e descartável em que o Ocupante lê o material que a fábrica lhe entrega; não é um Sandbox e não pertence a um Work.
+
+**Investigation occupant** (Ocupante):
+O que vive num Ambiente de Investigação, com o identificador das suas tentativas e o nome das suas unidades próprio do seu tipo: hoje o Triager de um Pedido de Triagem. Unidades e diretórios de Ocupantes de tipos diferentes nunca colidem, e parar ou fechar a tentativa de um nunca alcança o outro.
 
 **Sandbox adapter** (Adapter de Sandbox):
 Mecanismo que cria e opera Sandboxes: `lambda` (Lambda MicroVMs), `daytona` (Sandboxes do Daytona) e `lizard` (Sandboxes da Lizard). Uma Installation lista os seus, cada um com os seus Slots.

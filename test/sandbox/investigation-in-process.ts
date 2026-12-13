@@ -63,6 +63,11 @@ export type InProcessInvestigationEnvironment = InvestigationEnvironmentPort & {
 export function createInProcessInvestigationEnvironment(options: {
   /** The type of occupant of this environment; absent means the Triager of Triage requests. */
   occupant?: InvestigationOccupant;
+  /**
+   * The Host boot this environment runs under. Two occupants of one Host share it, as the real port reads one boot for every
+   * environment; absent, each environment stands for a Host of its own.
+   */
+  boot?: string;
   root: string;
   /** Replaces the child process (for an agent the test runs itself). */
   launch?: (agent: InvestigationAgent, attempt: InvestigationAttemptRef) => Running;
@@ -70,7 +75,7 @@ export function createInProcessInvestigationEnvironment(options: {
   const occupant = options.occupant ?? triageOccupant;
   const attempts = new Map<InvestigationAttemptRef, Attempt>();
   const calls: string[] = [];
-  let hostBoot = `in-process-${randomBytes(4).toString('hex')}`;
+  let hostBoot = options.boot ?? `in-process-${randomBytes(4).toString('hex')}`;
   let withheld = false;
   let answers = true;
   const known = (attempt: InvestigationAttemptRef) => {
