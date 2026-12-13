@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { investigationEnvironmentRoot, triageOccupant } from '../../src/sandbox/index.js';
+import { investigationEnvironmentRoot, investigationUnit, triageOccupantKind } from '../../src/sandbox/index.js';
 import { createInProcessInvestigationEnvironment } from './investigation-in-process.js';
 
 const limits = { memoryGiB: 2, processes: 512, commandSeconds: 120 };
@@ -99,23 +99,25 @@ test('in-process port: a withheld stop, a silent manager and a divergent invocat
 test('in-process port: an attempt of another occupant opens with its own unit, mounts a Host directory that is not a clone, and neither type reaches the other', () =>
   withRoot(async factoryRoot => {
     const roots = {
-      triage: investigationEnvironmentRoot(triageOccupant, factoryRoot),
+      triage: investigationEnvironmentRoot(triageOccupantKind, factoryRoot),
       retrospection: investigationEnvironmentRoot('retrospection', factoryRoot),
     };
     for (const root of Object.values(roots)) await mkdir(root, { recursive: true });
     // One Host, two occupants: the same boot, as the real port reads.
     const boot = 'in-process-one-host';
     const triage = createInProcessInvestigationEnvironment({ root: roots.triage, boot });
-    const retrospection = createInProcessInvestigationEnvironment({ occupant: 'retrospection', root: roots.retrospection, boot });
-    // The same reference under the two types: each type names its own unit, and its own attempt directory.
+    const retrospection = createInProcessInvestigationEnvironment({ occupantKind: 'retrospection', root: roots.retrospection, boot });
+    // The same reference under the two kinds of occupant: each kind names its own unit, and its own attempt directory.
     const reference = 't1-1-0a1b2c3d';
+    assert.throws(() => investigationUnit('Triage', reference), /INVESTIGATION_OCCUPANT_INVALID/, 'a kind travels in a unit name');
+    assert.throws(() => investigationUnit('retrospection', 'not a reference'), /INVESTIGATION_ATTEMPT_INVALID/);
     const triageOpened = await triage.open(await triage.plan(reference), { limits, agent });
     const otherOpened = await retrospection.open(await retrospection.plan(reference), { limits, agent });
     assert.ok(triageOpened.status === 'success' && otherOpened.status === 'success');
     try {
       assert.deepEqual(
-        [triage.occupant, triageOpened.record.unit, retrospection.occupant, otherOpened.record.unit],
-        [triageOccupant, `factory-triage-${reference}.service`, 'retrospection', `factory-retrospection-${reference}.service`],
+        [triage.occupantKind, triageOpened.record.unit, retrospection.occupantKind, otherOpened.record.unit],
+        [triageOccupantKind, `factory-triage-${reference}.service`, 'retrospection', `factory-retrospection-${reference}.service`],
       );
       assert.deepEqual([await readdir(roots.triage), await readdir(roots.retrospection)], [[reference], [reference]]);
 

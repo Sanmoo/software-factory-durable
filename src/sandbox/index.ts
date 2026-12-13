@@ -112,7 +112,7 @@ export type PreparedWork =
       base?: EnvironmentBaseIdentity;
     };
 import type { EnvironmentBaseIdentity } from '../contracts/index.js';
-import type { InvestigationOccupant } from './investigation/index.js';
+import type { InvestigationOccupantKind } from './investigation/index.js';
 export type { EnvironmentRequest } from './prepare.js';
 export type { BootRef } from './lifecycle.js';
 import type { Observation as LifecycleObservation } from './lifecycle.js';
@@ -127,10 +127,10 @@ export type { RemoveResult, ResourceRemoval } from './remove.js';
 export * from './investigation/index.js';
 export type { InvestigationCloneRequest, InvestigationCloneResult } from './checkout.js';
 /**
- * Where the installation keeps the directories of the Investigation Environment of one occupant (one per attempt inside), for the Control
- * and for the agent. Each type of occupant has its own subtree, so no attempt of one type is ever named after an attempt of another.
+ * Where the installation keeps the directories of the Investigation Environment of one kind of occupant (one per attempt inside), for the
+ * Control and for the agent. Each kind has its own subtree, so no attempt of one kind is ever named after an attempt of another.
  */
-export const investigationEnvironmentRoot = (occupant: InvestigationOccupant, factoryRoot: string) => join(factoryRoot, occupant, 'e');
+export const investigationEnvironmentRoot = (occupantKind: InvestigationOccupantKind, factoryRoot: string) => join(factoryRoot, occupantKind, 'e');
 /**
  * The clones a Triager asks for, made from the Factory-exclusive bare cache shared with the Works' checkouts (same lock and
  * reconciliation). `remoteUrl` is the tests' local upstream.

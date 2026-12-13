@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { triagerAgentStart } from '../../src/entrypoints/controller/composition.js';
-import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupant } from '../../src/sandbox/index.js';
+import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupantKind } from '../../src/sandbox/index.js';
 import { createTriager, type TriagerCompletion } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
 
@@ -112,8 +112,8 @@ test(
       () => ({ name: 'concluir_triagem', arguments: verdict }),
     ]);
     const environment = createInvestigationEnvironment({
-      occupant: triageOccupant,
-      root: investigationEnvironmentRoot(triageOccupant, factoryRoot),
+      occupantKind: triageOccupantKind,
+      root: investigationEnvironmentRoot(triageOccupantKind, factoryRoot),
       factoryRoot,
     });
     const clones = createInvestigationClones({

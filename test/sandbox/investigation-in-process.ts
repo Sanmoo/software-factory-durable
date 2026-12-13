@@ -12,12 +12,12 @@ import {
   defaultOutputBytes,
   investigationUnit,
   stopConfirmation,
-  triageOccupant,
+  triageOccupantKind,
   type InvestigationAgent,
   type InvestigationAttemptRef,
   type InvestigationEnvironmentPort,
   type InvestigationLimits,
-  type InvestigationOccupant,
+  type InvestigationOccupantKind,
   type InvestigationRecord,
   type InvestigationStop,
 } from '../../src/sandbox/index.js';
@@ -61,8 +61,8 @@ export type InProcessInvestigationEnvironment = InvestigationEnvironmentPort & {
 };
 
 export function createInProcessInvestigationEnvironment(options: {
-  /** The type of occupant of this environment; absent means the Triager of Triage requests. */
-  occupant?: InvestigationOccupant;
+  /** The kind of occupant of this environment; absent means the Triager of Triage requests. */
+  occupantKind?: InvestigationOccupantKind;
   /**
    * The Host boot this environment runs under. Two occupants of one Host share it, as the real port reads one boot for every
    * environment; absent, each environment stands for a Host of its own.
@@ -72,7 +72,7 @@ export function createInProcessInvestigationEnvironment(options: {
   /** Replaces the child process (for an agent the test runs itself). */
   launch?: (agent: InvestigationAgent, attempt: InvestigationAttemptRef) => Running;
 }): InProcessInvestigationEnvironment {
-  const occupant = options.occupant ?? triageOccupant;
+  const occupantKind = options.occupantKind ?? triageOccupantKind;
   const attempts = new Map<InvestigationAttemptRef, Attempt>();
   const calls: string[] = [];
   let hostBoot = options.boot ?? `in-process-${randomBytes(4).toString('hex')}`;
@@ -86,7 +86,7 @@ export function createInProcessInvestigationEnvironment(options: {
 
   async function observe(record: InvestigationRecord): Promise<InvestigationStop> {
     // The unit this environment derives is the recorded one: a record of another occupant is never observed, stopped or closed here.
-    if (record.hostBoot === hostBoot && record.unit !== investigationUnit(occupant, record.attempt))
+    if (record.hostBoot === hostBoot && record.unit !== investigationUnit(occupantKind, record.attempt))
       return { cessationConfirmed: false, code: 'INVESTIGATION_INVOCATION_MISMATCH' };
     const attempt = attempts.get(record.attempt);
     return stopConfirmation(record, {
@@ -98,8 +98,8 @@ export function createInProcessInvestigationEnvironment(options: {
   }
 
   return {
-    occupant,
-    plan: async attempt => ({ attempt, unit: investigationUnit(occupant, attempt), hostBoot }),
+    occupantKind,
+    plan: async attempt => ({ attempt, unit: investigationUnit(occupantKind, attempt), hostBoot }),
     async open(intent, { limits, agent }) {
       calls.push(`open ${intent.attempt}`);
       if (attempts.has(intent.attempt) || intent.hostBoot !== hostBoot) return { status: 'failure', code: 'INVESTIGATION_INTENT_STALE' };
