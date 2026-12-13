@@ -2,14 +2,17 @@ import { z } from 'zod';
 import type { SandboxAdapter } from '../configuration.js';
 import { daytonaBootRecordFields } from '../daytona/record.js';
 import { lambdaBootRecordFields } from '../lambda/record.js';
+import { lizardBootRecordFields } from '../lizard/record.js';
 
-/**
- * The adapters whose boots the boot life serves; each keeps its records under `<root>/<adapter>/works`. An adapter that runs no Work yet
- * has no boot record: when it boots Works it joins this union with the fields its service, image, size and machine are reached by.
- */
-export type BootAdapter = Exclude<SandboxAdapter, 'lizard'>;
+/** The adapters whose boots the boot life serves; each keeps its records under `<root>/<adapter>/works`. */
+export type BootAdapter = SandboxAdapter;
 
 const instant = z.string().min(1);
+/**
+ * The service metadata key that names the boot a Sandbox of the account belongs to: the inventory of an adapter reads it to tie a Sandbox
+ * to the boot record that holds it.
+ */
+export const bootLabelKey = 'software-factory-boot';
 /** The fields of a boot record every adapter has; each adapter adds where its service is reached, its image, its size and its machine. */
 export const bootRecordFields = {
   version: z.literal(1),
@@ -70,14 +73,20 @@ export const bootRecordFields = {
 /** Each adapter's record: the fields every adapter has plus its own (where its service is reached, its image, its size and its machine). */
 const lambdaBootRecordSchema = z.strictObject({ ...bootRecordFields, ...lambdaBootRecordFields.fields });
 const daytonaBootRecordSchema = z.strictObject({ ...bootRecordFields, ...daytonaBootRecordFields.fields });
+const lizardBootRecordSchema = z.strictObject({ ...bootRecordFields, ...lizardBootRecordFields.fields });
 export type LambdaBootRecord = z.infer<typeof lambdaBootRecordSchema>;
 export type DaytonaBootRecord = z.infer<typeof daytonaBootRecordSchema>;
-export type BootRecord = LambdaBootRecord | DaytonaBootRecord;
-export type BootRecordOf = { lambda: LambdaBootRecord; daytona: DaytonaBootRecord };
-export const bootRecordSchemas = { lambda: lambdaBootRecordSchema, daytona: daytonaBootRecordSchema } satisfies Record<BootAdapter, z.ZodType>;
+export type LizardBootRecord = z.infer<typeof lizardBootRecordSchema>;
+export type BootRecord = LambdaBootRecord | DaytonaBootRecord | LizardBootRecord;
+export type BootRecordOf = { lambda: LambdaBootRecord; daytona: DaytonaBootRecord; lizard: LizardBootRecord };
+export const bootRecordSchemas = {
+  lambda: lambdaBootRecordSchema,
+  daytona: daytonaBootRecordSchema,
+  lizard: lizardBootRecordSchema,
+} satisfies Record<BootAdapter, z.ZodType>;
 
 /** The id of the machine a record names, once the adapter's run answered; absent before. */
 export function machineIdOf(adapter: BootAdapter, record: BootRecord): string | undefined {
-  const field = { lambda: lambdaBootRecordFields.machineId, daytona: daytonaBootRecordFields.machineId }[adapter];
+  const field = { lambda: lambdaBootRecordFields.machineId, daytona: daytonaBootRecordFields.machineId, lizard: lizardBootRecordFields.machineId }[adapter];
   return (record as Partial<Record<typeof field, string>>)[field];
 }

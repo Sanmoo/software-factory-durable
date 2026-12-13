@@ -9,6 +9,8 @@ import type { BootTools } from '../../src/sandbox/boot/tools.js';
 import { accountClock, lambdaAccountFake } from './lambda-service-fake.js';
 import { daytonaAccountFake } from './daytona-service-fake.js';
 import { daytonaGuestFake } from './daytona-guest-fake.js';
+import { lizardAccountFake, lizardPlan } from './lizard-service-fake.js';
+import { lizardGuestFake } from './lizard-guest-fake.js';
 import { guestFake, lambdaGuestFake, pinnedFactoryDirectory, testGuestAgentSource, type FakeGuest } from './lambda-guest-fake.js';
 
 // A command of the Builder that leaves a process in the background returns at its MAIN process, with the exit status and the output it
@@ -31,7 +33,19 @@ const daytonaConfiguration = {
   memoryGiB: 8,
   diskGiB: 20,
 };
-type Adapter = 'lambda' | 'daytona';
+const lizardKey = ['liz', 'test-key'].join('_');
+const lizardConfiguration = {
+  adapter: 'lizard' as const,
+  schemaVersion: 1 as const,
+  installation: 'acme',
+  apiKeyFile: 'credentials/lizard-api-key',
+  projectId: 'proj_acme',
+  region: 'us-east-1',
+  size: 'small' as const,
+};
+/** The report the agent's doctor gives inside the snapshot's rootfs, over the native exec of the verification Sandbox. */
+const lizardMet = { exitCode: 0, stdout: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+type Adapter = 'lambda' | 'daytona' | 'lizard';
 type Guests = ReturnType<typeof guestFake>;
 type Launched = { guests: Guests; guest: FakeGuest; environment: EnvironmentRef; boot: BootRef; tools: BootTools };
 
@@ -94,13 +108,67 @@ async function daytonaBoot(root: string, records: Awaited<ReturnType<typeof crea
   return { guests, guest: guests.guestOf(sandboxOf.id)!, environment, boot, tools };
 }
 
+/** The build Sandbox's own docker finishes the build it was given, once, leaving what the snapshot's Prepare polls. */
+function lizardBuildFinished(fake: ReturnType<typeof lizardAccountFake>) {
+  const id = fake.account.sandboxes.find(
+    sandbox => sandbox.state === 'running' && fake.fileOf(sandbox.id, '/build/build.sh') !== null && fake.fileOf(sandbox.id, '/build/state') === null,
+  )?.id;
+  if (!id) return;
+  fake.write(id, '/build/image-id', `sha256:${'a'.repeat(64)}\n`);
+  fake.write(id, '/build/log', '#5 [2/3] RUN x\n');
+  fake.write(id, '/build/state', 'rootfs');
+}
+
+/** The same boot under the Lizard adapter, over the in-memory account and the guest reached by the published bridge port. */
+async function lizardBoot(root: string, records: Awaited<ReturnType<typeof createRecords>>, t: TestContext): Promise<Launched> {
+  await mkdir(join(root, 'credentials'), { mode: 0o700 });
+  await writeFile(join(root, lizardConfiguration.apiKeyFile), `${lizardKey}\n`, { mode: 0o600 });
+  const fake = lizardAccountFake({ plan: lizardPlan('pro'), commands: { chroot: lizardMet } });
+  const guests = lizardGuestFake(fake);
+  guests.world.origins[remote] = { commits: [startingCommit], token: builderToken };
+  const clock = {
+    now: () => fake.account.clock.now,
+    sleep: async (milliseconds: number) => {
+      fake.advance(milliseconds / 1000);
+      lizardBuildFinished(fake);
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+  const sandbox = createSandbox({
+    root,
+    adapter: 'lizard',
+    lizardService: fake.service,
+    lizardAgent: testGuestAgentSource,
+    lizardTransport: guests.transport,
+    lizardBootClock: clock,
+    lizardImageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, snapshotTimeoutSeconds: 1800, ...clock },
+  });
+  const prepared = await sandbox.prepare({ workId, configuration: lizardConfiguration, environment: pinnedFactoryDirectory() });
+  assert.equal(prepared.status, 'success', JSON.stringify(prepared));
+  const environment = (prepared as { environment: EnvironmentRef }).environment;
+  const started = await sandbox.start({ environment, configuration: lizardConfiguration, checkout });
+  assert.equal(started.status, 'success', JSON.stringify(started));
+  const boot = (started as { boot: BootRef }).boot;
+  const served = await sandbox.serveTools({ environment, boot });
+  assert.equal(served.status, 'serving', JSON.stringify(served));
+  const tools = (served as Extract<typeof served, { status: 'serving' }>).tools;
+  t.after(() => tools.close());
+  const sandboxOf = fake.account.sandboxes.find(item => item.metadata['software-factory-boot'] === boot)!;
+  return { guests, guest: guests.guestOf(sandboxOf.id)!, environment, boot, tools };
+}
+
 /** The tool owner of one boot, bound to one Builder invocation as the host does for a worker. */
 async function booted(t: TestContext, adapter: Adapter) {
   const root = await mkdtemp(join(tmpdir(), `factory-${adapter}-background-`));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'records'), { mode: 0o700 });
   const records = await createRecords({ root: join(root, 'records') });
-  const { guests, guest, environment, boot, tools } = adapter === 'lambda' ? await lambdaBoot(root, records, t) : await daytonaBoot(root, records, t);
+  const { guests, guest, environment, boot, tools } =
+    adapter === 'lambda'
+      ? await lambdaBoot(root, records, t)
+      : adapter === 'daytona'
+        ? await daytonaBoot(root, records, t)
+        : await lizardBoot(root, records, t);
   let sockets = 0;
   const invocation = async ({ role = 'builder', invocationId = 'builder-1' }: { role?: ToolContext['role']; invocationId?: string } = {}) => {
     const context: ToolContext = {
@@ -126,7 +194,7 @@ async function booted(t: TestContext, adapter: Adapter) {
 
 const exitOf = (result: ReadResult) => (result.status === 'success' && 'exitCode' in result ? result.exitCode : undefined);
 
-for (const adapter of ['lambda', 'daytona'] as const) {
+for (const adapter of ['lambda', 'daytona', 'lizard'] as const) {
   test(`${adapter}: a command returns at its main process with the exit status and the output until then, while a process it left holds the capture`, async t => {
     const h = await booted(t, adapter);
     let background: (() => void) | undefined;

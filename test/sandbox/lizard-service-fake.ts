@@ -290,16 +290,20 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
           id,
         ),
       exposePort: (sandboxId, port) =>
-        call('exposePort', () => {
-          const sandbox = found(projectId, sandboxId);
-          if (!sandbox) return refused('not-found');
-          if (sandbox.state !== 'running') return refused('conflict', 'SANDBOX_NOT_RUNNING');
-          const token = `access-${++sequence}`;
-          // Lizard puts the Sandbox in the hostname, which takes no underscore.
-          const hostname = `${port}-${sandbox.id.replaceAll('_', '-')}.sandbox.${sandbox.region ?? 'us-east-1'}.onlizard.com`;
-          account.exposedPorts.push({ sandboxId, projectId, port, token, hostname, url: `https://${hostname}?lizard_token=${token}` });
-          return { ok: true, value: { hostname, url: `https://${hostname}?lizard_token=${token}`, port, token } };
-        }),
+        call(
+          'exposePort',
+          () => {
+            const sandbox = found(projectId, sandboxId);
+            if (!sandbox) return refused('not-found');
+            if (sandbox.state !== 'running') return refused('conflict', 'SANDBOX_NOT_RUNNING');
+            const token = `access-${++sequence}`;
+            // Lizard puts the Sandbox in the hostname, which takes no underscore.
+            const hostname = `${port}-${sandbox.id.replaceAll('_', '-')}.sandbox.${sandbox.region ?? 'us-east-1'}.onlizard.com`;
+            account.exposedPorts.push({ sandboxId, projectId, port, token, hostname, url: `https://${hostname}?lizard_token=${token}` });
+            return { ok: true, value: { hostname, url: `https://${hostname}?lizard_token=${token}`, port, token } };
+          },
+          { sandboxId, port },
+        ),
       writeFile: (sandboxId, path, data) =>
         call(
           'writeFile',

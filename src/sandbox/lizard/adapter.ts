@@ -1,70 +1,86 @@
-import type { Diagnostic } from '../../contracts/index.js';
-import type { EvidenceExport } from '../evidence-export.js';
-import { createHostToolProbe, type HostToolProbe } from '../host-tools.js';
-import type { createLambdaSandbox } from '../lambda/adapter.js';
+import type { BootUsageReport, Diagnostic, EnvironmentBuildReport } from '../../contracts/index.js';
+import { selectAdapterProfile } from '../configuration.js';
+import { createBootSandbox, type BootSandboxOptions } from '../boot/sandbox.js';
+import { defaultBootClock } from '../boot/life.js';
+import { createHostToolProbe } from '../host-tools.js';
+import { createSshTransport } from '../lambda/ssh-transport.js';
+import type { GuestTransport } from '../lambda/transport.js';
 import type { GuestAgentSource } from '../lambda/guest-image.js';
 import type { EnvironmentRef, EnvironmentRequest, PrepareResult } from '../prepare.js';
-import type { RemoveResult } from '../remove.js';
-import { selectAdapterProfile } from '../configuration.js';
+import { lizardIngress, lizardLaunch, lizardMachine } from './boot.js';
 import { prepareLizardImage, type LizardImageWait } from './image.js';
 import { createLizardSdkService } from './sdk-service.js';
 import type { LizardServiceFactory } from './service.js';
 import { validateLizardInstallation } from './validate.js';
 
 /**
- * What the Lizard adapter is composed with: `lizardService`: how it reaches the account of the key inside the profile's project, the Lizard
- * SDK by default; `lizardAgent`: the Factory agent copied into a new snapshot, the release's by default; `lizardImageWait`: how Prepare
- * waits on Lizard.
+ * What the Lizard adapter is composed with besides what every boot of the SSH channel takes (`BootSandboxOptions`); `lizardService`: how it
+ * reaches the account of the key inside the profile's project, the Lizard SDK by default; `lizardAgent`: the Factory agent copied into a new
+ * snapshot (the release's by default); `lizardImageWait`: how Prepare waits on Lizard.
  */
-export type LizardSandboxOptions = {
-  root: string;
+export type LizardSandboxOptions = BootSandboxOptions<'lizard'> & {
   lizardService?: LizardServiceFactory;
-  hostTool?: HostToolProbe;
   lizardAgent?: GuestAgentSource;
   lizardImageWait?: LizardImageWait;
 };
 
 /**
- * The Lizard adapter prepares a Work's environment from its key (a snapshot built, verified and reused as a Work's image), and runs no Work
- * yet: every operation of a boot refuses, and the controller refuses to start with it.
+ * Consumption of this adapter's boots, and the builds of its environment keys, are not measured here yet: Control reads both answers as
+ * unavailable, never as an empty history.
  */
-const lizardNotRunnable = 'SANDBOX_ADAPTER_NOT_RUNNABLE';
-const notRunnable = async (): Promise<never> => {
-  throw new Error(lizardNotRunnable);
-};
-const refused = async () => ({ status: 'failure' as const, code: lizardNotRunnable });
+const usageUnmeasured = async (): Promise<BootUsageReport> => ({ status: 'unavailable', code: 'BOOT_USAGE_NOT_MEASURED' });
+const buildsUnmeasured = async (): Promise<EnvironmentBuildReport> => ({ status: 'unavailable', code: 'ENVIRONMENT_BUILDS_NOT_RECORDED' });
 
 /**
- * The operations of a Sandbox port on the Lizard adapter's environments. `prepare` and `validate` reach the account; every operation of a
- * boot answers for an adapter that runs none yet: the ones whose answer type has no "unknown" (the boot list, the usage report) refuse by
- * throwing, `start` and `interruptCalls` answer with the refusal's code, and the two authorities that ask what the adapter holds (the
- * Limpeza, the evidence export) answer with the truth — nothing, because no boot of this adapter exists.
+ * The operations of a Sandbox port on the Lizard adapter's environments: each boot a new Sandbox restored from the Work's snapshot, prepared
+ * in its rootfs and reached over the same SSH channel as the other adapters, and the snapshot of the Work's environment key built, verified
+ * by the Environment contract and reused by Prepare.
  */
 export function createLizardSandbox({
   root,
+  repositoryFetch,
+  remoteUrl,
+  artifactSeeds = [],
   lizardService = createLizardSdkService,
   hostTool = createHostToolProbe(),
   lizardAgent,
   lizardImageWait,
+  lizardTransport,
+  lizardBootClock = defaultBootClock,
+  lizardObservationTimer,
+  lizardBootOwner = false,
+  lizardWorkerLauncher,
 }: LizardSandboxOptions) {
-  const environments: Omit<ReturnType<typeof createLambdaSandbox>, 'validate'> = {
-    workerOwnerEndpoint: notRunnable,
-    boots: notRunnable,
-    bootRecord: notRunnable,
-    usage: notRunnable,
-    environmentBuilds: notRunnable,
-    openChannel: notRunnable,
-    serveTools: notRunnable,
-    awaitEnvironmentEnd: notRunnable,
-    interruptCalls: async () => ({ status: 'unavailable', code: lizardNotRunnable }),
-    channelReport: notRunnable,
-    observeProposal: notRunnable,
-    preservationGate: notRunnable,
-    checkpoint: notRunnable,
-    verifyPreservedSource: notRunnable,
-    observe: notRunnable,
-    stop: notRunnable,
-    start: refused,
+  let sshTransport: GuestTransport | undefined;
+  return {
+    ...createBootSandbox({
+      root,
+      adapter: 'lizard',
+      repositoryFetch,
+      remoteUrl,
+      artifactSeeds,
+      boots: () => ({
+        root,
+        adapter: 'lizard',
+        machine: lizardMachine(root, lizardService),
+        transport: lizardTransport ?? (sshTransport ??= createSshTransport({ ingress: lizardIngress })),
+        clock: lizardBootClock,
+        ...(lizardObservationTimer ? { observationTimer: lizardObservationTimer } : {}),
+      }),
+      launch: (configuration, environment: EnvironmentRef) => {
+        const { profile } = selectAdapterProfile(configuration, 'lizard');
+        if (!profile) return null;
+        return () => lizardLaunch(root, environment, profile, lizardService, lizardBootClock);
+      },
+      bootOwner: lizardBootOwner,
+      workerLauncher: lizardWorkerLauncher,
+      // No terminate hook in a Lizard Sandbox: nothing would push the marker.
+      lossMarker: false,
+    }),
+    /** What the boots of one environment consumed, in Sandbox-seconds, as this host recorded them; not measured here yet. */
+    usage: usageUnmeasured,
+    /** Builds of the environment base per environment key; not recorded for this adapter yet. */
+    environmentBuilds: buildsUnmeasured,
     /** Guarantees the Lizard snapshot of the Work's environment key; `retryEnvironmentBase`: the Operator's retry of a refused snapshot. */
     async prepare({
       workId,
@@ -94,15 +110,6 @@ export function createLizardSandbox({
         return { status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_UNAVAILABLE' };
       }
     },
-    async exportEvidence(): Promise<EvidenceExport> {
-      return { status: 'absent' };
-    },
-    async remove(_input: { environment: EnvironmentRef; cleanup: unknown }): Promise<RemoveResult> {
-      return { status: 'success', resources: (['disk', 'workspace', 'artifacts', 'runtime'] as const).map(resource => ({ resource, status: 'absent' })) };
-    },
-  };
-  return {
-    ...environments,
     async validate(configuration: unknown) {
       const selected = selectAdapterProfile(configuration, 'lizard');
       // An invalid profile names no key file, so nothing is read or contacted.

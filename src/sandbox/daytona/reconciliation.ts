@@ -6,7 +6,7 @@ import type { BootRef } from '../lifecycle.js';
 import type { EnvironmentRef } from '../prepare.js';
 import { closeUnansweredStart, bootWaits, listBoots, listBootEnvironments, type BootClock, type BootDependencies } from '../boot/life.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
-import { bootLabelKey } from './boot.js';
+import { bootLabelKey } from '../boot/records.js';
 import type { DaytonaProfile } from './profile.js';
 import type { DaytonaService, DaytonaServiceFactory, DaytonaServiceFailure } from './service.js';
 import { readApiKey } from '../api-key-file.js';
