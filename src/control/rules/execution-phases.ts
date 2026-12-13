@@ -113,8 +113,28 @@ export type RecordingEvent =
   | { kind: 'session-refused' };
 
 /**
+ * The writes of the cessation, the boot reconciliation and the Recovery: the same kind of write, delivered by the code that settles an
+ * interrupted Execution instead of by the Execution's own writers. A record outside the pair their row accepts is a broken invariant, not a
+ * record another process changed, and is refused rather than answered `stale`.
+ */
+export type DurableOnlyWrite =
+  /** The release after the cessation of the live Execution: its ended record is stopped, whatever phase it carries. */
+  | { kind: 'cessation-release' }
+  /** The confirmed cessation the boot reconciliation shares with that release: the ended record is stopped and the Slot released. */
+  | { kind: 'cessation-confirmed' }
+  /** An unconfirmed cessation holds what may still act, in the phase the record carries. */
+  | { kind: 'recovery-held' }
+  /** The start was not proven: the reservation is released, in the phase the record carries. */
+  | { kind: 'recovery-released' }
+  /** The Recovery decides the end of an Execution it can no longer settle, in the phase the record carries. */
+  | { kind: 'recovery-ended' }
+  /** The end whose cessation the host confirmed is stopped: the phase records that nothing of it may still act. */
+  | { kind: 'recovery-stopped' };
+
+/**
  * The writes that change the record without stepping the phase machine in memory: the end of the Execution, the hold and the release before
- * the start. The machine in memory is wherever the caller is; what the record must hold is the pair the write accepts.
+ * the start, and the writes of the cessation, the boot reconciliation and the Recovery. The machine in memory is wherever the caller is; what
+ * the record must hold is the pair the write accepts.
  */
 export type DurableWrite =
   /** The end of the activity: only an Execution that started, and is still recorded as started, ends. */
@@ -125,7 +145,8 @@ export type DurableWrite =
    * The release before the start: only the reservation is released, in the phase the record carries — a confirmed start records `started`
    * in the same commit, so nothing that started is ever released this way.
    */
-  | { kind: 'release-before-start' };
+  | { kind: 'release-before-start' }
+  | DurableOnlyWrite;
 
 type Transition = {
   name: string;
@@ -243,9 +264,15 @@ const transitions: readonly Transition[] = [
  * | hold | reserved, started or held, in the phase the record carries | held, in that same phase |
  * | hold | ended, in the phase the record carries | ended, in that same phase |
  * | release-before-start | reserved, in the phase the record carries | released, in that same phase |
+ * | cessation-release, cessation-confirmed | ended, in the phase the record carries | ended / stopped |
+ * | recovery-held | reserved or started, in the phase the record carries | held, in that same phase |
+ * | recovery-released | reserved, held or ended, in the phase the record carries | released, in that same phase |
+ * | recovery-ended | reserved, held or started, in the phase the record carries | ended, in that same phase |
+ * | recovery-stopped | ended, in the phase the record carries | ended / stopped |
  *
  * The hold and the release keep the recorded phase, which the hold copies to its own record. A record in any other pair is never written:
- * the write is `stale`, the same answer the table gives a record another process changed.
+ * the write is `stale`, the same answer the table gives a record another process changed — except for the writes of the cessation, the boot
+ * reconciliation and the Recovery, whose row a record must be in: no row of them accepting it is a broken invariant.
  */
 const durableWrites: Record<DurableWrite['kind'], readonly DurableChange[]> = {
   end: [{ from: { state: 'started', phase: 'started' }, to: { state: 'ended', phase: 'completed' } }],
@@ -257,6 +284,27 @@ const durableWrites: Record<DurableWrite['kind'], readonly DurableChange[]> = {
     { from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
   ],
   'release-before-start': [{ from: { state: 'reserved', phase: 'kept' }, to: { state: 'released', phase: 'kept' } }],
+  // The cessation leaves an ended record stopped: the release after the cessation of the live Execution, and the confirmed cessation the boot
+  // reconciliation shares with it — the same pair, and the Slot release is the caller's.
+  'cessation-release': [{ from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'stopped' } }],
+  'cessation-confirmed': [{ from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'stopped' } }],
+  // The Recovery settles an interrupted Execution: it holds what may still act, releases what proved it never started and decides the end of
+  // what it can no longer settle, always in the phase the record carries; the end whose cessation the host confirmed is stopped.
+  'recovery-held': [
+    { from: { state: 'reserved', phase: 'kept' }, to: { state: 'held', phase: 'kept' } },
+    { from: { state: 'started', phase: 'kept' }, to: { state: 'held', phase: 'kept' } },
+  ],
+  'recovery-released': [
+    { from: { state: 'reserved', phase: 'kept' }, to: { state: 'released', phase: 'kept' } },
+    { from: { state: 'held', phase: 'kept' }, to: { state: 'released', phase: 'kept' } },
+    { from: { state: 'ended', phase: 'kept' }, to: { state: 'released', phase: 'kept' } },
+  ],
+  'recovery-ended': [
+    { from: { state: 'reserved', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
+    { from: { state: 'held', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
+    { from: { state: 'started', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
+  ],
+  'recovery-stopped': [{ from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'stopped' } }],
 };
 
 const keyOf = (event: PhaseEvent): string => {
@@ -308,6 +356,17 @@ export const durablePairAfter = (change: DurableChange, pair: DurablePair): Dura
  */
 export function durableWriteOf(write: DurableWrite, pair: DurablePair): DurableChange | null {
   return durableWrites[write.kind].find(({ from }) => durablePairAccepted(from, pair)) ?? null;
+}
+
+/**
+ * The change a write of the cessation, the boot reconciliation or the Recovery makes to a record holding `pair`: the same rows the table
+ * declares, but a record no row of the write accepts is a broken invariant and is refused with `DURABLE_PAIR_UNEXPECTED` — not the `stale` a
+ * record another process changed gets, and before anything of the commit is written.
+ */
+export function durableWriteRequired(write: DurableOnlyWrite, pair: DurablePair): DurableChange {
+  const change = durableWriteOf(write, pair);
+  if (!change) throw new Error('DURABLE_PAIR_UNEXPECTED');
+  return change;
 }
 
 /** The code a failure in `phase` is held under. */

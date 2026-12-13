@@ -6,6 +6,7 @@ import {
   durablePairAccepted,
   durablePairAfter,
   durableWriteOf,
+  durableWriteRequired,
   phaseCode,
   type ExecutionPhase,
 } from '../../src/control/rules/execution-phases.js';
@@ -326,4 +327,50 @@ test('a side accepts the state it names and the phase it names, or every phase i
   assert.equal(durablePairAccepted({ state: 'started', phase: 'started' }, { state: 'started', phase: 'completed' }), false);
   assert.equal(durablePairAccepted({ state: 'reserved', phase: 'kept' }, { state: 'reserved', phase: 'booted' }), true);
   assert.equal(durablePairAccepted({ state: 'reserved', phase: 'kept' }, { state: 'released', phase: 'booted' }), false);
+});
+
+test('the cessation leaves the ended record stopped, whatever phase it carries', () => {
+  for (const phase of ['completed', 'activation-requested', 'stopped'] as const) {
+    const change = durableWriteRequired({ kind: 'cessation-release' }, { state: 'ended', phase });
+    assert.deepEqual(change, { from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'stopped' } });
+    assert.deepEqual(durablePairAfter(change, { state: 'ended', phase }), { state: 'ended', phase: 'stopped' });
+  }
+  // The confirmed cessation the boot reconciliation shares with the live release writes the same pair.
+  assert.deepEqual(durableWriteRequired({ kind: 'cessation-confirmed' }, { state: 'ended', phase: 'completed' }), {
+    from: { state: 'ended', phase: 'kept' },
+    to: { state: 'ended', phase: 'stopped' },
+  });
+});
+
+test('the Recovery writes the state of an interrupted Execution and keeps the phase the record carries', () => {
+  const kept = (kind: 'recovery-held' | 'recovery-released' | 'recovery-ended', from: 'reserved' | 'started' | 'held' | 'ended', to: string) => {
+    const change = durableWriteRequired({ kind }, { state: from, phase: 'activation-requested' });
+    assert.deepEqual(change, { from: { state: from, phase: 'kept' }, to: { state: to, phase: 'kept' } });
+    assert.deepEqual(durablePairAfter(change, { state: from, phase: 'activation-requested' }), { state: to, phase: 'activation-requested' });
+  };
+  kept('recovery-held', 'reserved', 'held');
+  kept('recovery-held', 'started', 'held');
+  kept('recovery-released', 'reserved', 'released');
+  kept('recovery-released', 'held', 'released');
+  kept('recovery-released', 'ended', 'released');
+  kept('recovery-ended', 'reserved', 'ended');
+  kept('recovery-ended', 'held', 'ended');
+  kept('recovery-ended', 'started', 'ended');
+  // The end whose cessation the host confirmed is stopped, whatever phase it carries.
+  const stopped = durableWriteRequired({ kind: 'recovery-stopped' }, { state: 'ended', phase: 'activation-requested' });
+  assert.deepEqual(stopped, { from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'stopped' } });
+});
+
+test('a record outside the pair a write of the cessation or of the Recovery accepts is refused, never left stale', () => {
+  const unexpected = { message: 'DURABLE_PAIR_UNEXPECTED' };
+  // A running Execution is not the ended record the cessation writes, and the table answers `stale` for it.
+  assert.equal(durableWriteOf({ kind: 'cessation-release' }, { state: 'started', phase: 'started' }), null);
+  assert.throws(() => durableWriteRequired({ kind: 'cessation-release' }, { state: 'started', phase: 'started' }), unexpected);
+  assert.throws(() => durableWriteRequired({ kind: 'cessation-confirmed' }, { state: 'released', phase: 'booted' }), unexpected);
+  // The Recovery never holds a finished nor a released Execution, and never releases one that started.
+  assert.throws(() => durableWriteRequired({ kind: 'recovery-held' }, { state: 'ended', phase: 'completed' }), unexpected);
+  assert.throws(() => durableWriteRequired({ kind: 'recovery-held' }, { state: 'released', phase: 'booted' }), unexpected);
+  assert.throws(() => durableWriteRequired({ kind: 'recovery-released' }, { state: 'started', phase: 'started' }), unexpected);
+  assert.throws(() => durableWriteRequired({ kind: 'recovery-ended' }, { state: 'released', phase: 'booted' }), unexpected);
+  assert.throws(() => durableWriteRequired({ kind: 'recovery-stopped' }, { state: 'started', phase: 'started' }), unexpected);
 });
