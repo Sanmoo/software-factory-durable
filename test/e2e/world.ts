@@ -402,7 +402,7 @@ export class FactoryWorld {
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
       };
     }
-    const lambda = this.combined.length > 0 ? await combinedWorld(this, input, { lizard: this.combined.includes('lizard') }) : await lambdaWorld(this, input);
+    const lambda = this.combined.length > 0 ? await combinedWorld(this, input, { adapters: this.combined }) : await lambdaWorld(this, input);
     const { fake } = lambda;
     // The Lizard API is down when the factory starts: the key it has is refused by nothing answering.
     if (this.lizardDown && 'lizard' in lambda) lambda.lizard.account.reachable = false;
