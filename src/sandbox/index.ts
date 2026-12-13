@@ -5,7 +5,7 @@ import type { RemoveResult, ResourceRemoval } from './remove.js';
 import { cleanupLambdaImages, createLambdaSandbox, reconcileLambdaRuntime, type LambdaSandboxOptions } from './lambda/adapter.js';
 import { liveBootEnvironments } from './boot/sandbox.js';
 import { cleanupDaytonaImages, createDaytonaSandbox, reconcileDaytonaRuntime, type DaytonaSandboxOptions } from './daytona/adapter.js';
-import { createLizardSandbox, type LizardSandboxOptions } from './lizard/adapter.js';
+import { cleanupLizardImages, createLizardSandbox, reconcileLizardRuntime, type LizardSandboxOptions } from './lizard/adapter.js';
 // The Daytona adapter's profile and the narrow port to the Daytona organization (the SDK in production; tests compose the in-memory
 // account of `test/sandbox/daytona-service-fake.ts` through `daytonaService`).
 export type { DaytonaProfile } from './daytona/profile.js';
@@ -177,12 +177,11 @@ const sandboxAdapterImplementations = {
     reconcileRuntime: reconcileDaytonaRuntime,
     cleanupImages: cleanupDaytonaImages,
   },
-  // A Lizard boot lives in a recorded boot of the environment; the account's orphans and its snapshots are not reconciled here yet.
   lizard: {
     sandbox: createLizardSandbox,
     liveEnvironments: (root: string) => liveBootEnvironments(root, 'lizard'),
-    reconcileRuntime: async (_input: { root: string; configuration: unknown }) => ({ status: 'not-applicable' as const }),
-    cleanupImages: async (_input: { root: string; configuration: unknown; image?: string | undefined; confirm: boolean }) => null,
+    reconcileRuntime: reconcileLizardRuntime,
+    cleanupImages: cleanupLizardImages,
   },
 } satisfies Record<SandboxAdapter, unknown>;
 
@@ -202,7 +201,9 @@ export async function retiredAdapterActivity(root: string, adapter: SandboxAdapt
 export async function reconcileRuntime({
   adapter,
   ...input
-}: { adapter: SandboxAdapter } & Parameters<typeof reconcileLambdaRuntime>[0] & Parameters<typeof reconcileDaytonaRuntime>[0]) {
+}: { adapter: SandboxAdapter } & Parameters<typeof reconcileLambdaRuntime>[0] &
+  Parameters<typeof reconcileDaytonaRuntime>[0] &
+  Parameters<typeof reconcileLizardRuntime>[0]) {
   return sandboxAdapterImplementations[adapter].reconcileRuntime(input);
 }
 
@@ -210,7 +211,9 @@ export async function reconcileRuntime({
 export async function cleanupImages({
   adapter,
   ...input
-}: { adapter: SandboxAdapter } & Parameters<typeof cleanupLambdaImages>[0] & Parameters<typeof cleanupDaytonaImages>[0]) {
+}: { adapter: SandboxAdapter } & Parameters<typeof cleanupLambdaImages>[0] &
+  Parameters<typeof cleanupDaytonaImages>[0] &
+  Parameters<typeof cleanupLizardImages>[0]) {
   return sandboxAdapterImplementations[adapter].cleanupImages(input);
 }
 

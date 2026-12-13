@@ -163,6 +163,7 @@ export async function composeRuntimeInventory(input: {
   effective: { sandboxes: readonly ConfiguredSandbox[] };
   lambda?: Pick<NonNullable<ProductionInput['lambda']>, 'service' | 'clock'>;
   daytona?: Pick<NonNullable<ProductionInput['daytona']>, 'service' | 'clock'>;
+  lizard?: Pick<NonNullable<ProductionInput['lizard']>, 'service' | 'clock'>;
 }): Promise<{
   runtimeInventory: RuntimeInventory | 'unknown';
   unavailable?: { adapter: string; code: string; detail: string }[];
@@ -199,11 +200,22 @@ async function retiredActivity(root: string, configured: readonly string[]) {
 }
 
 /** What stands under each adapter's inventory: its account or organization and its clock (the production ones when absent). */
-const inventoryServices = ({ lambda, daytona }: Parameters<typeof composeRuntimeInventory>[0]) => ({
-  ...(lambda?.service ? { lambdaService: lambda.service } : {}),
-  ...(lambda?.clock ? { lambdaBootClock: lambda.clock } : {}),
-  ...(daytona?.service ? { daytonaService: daytona.service } : {}),
-  ...(daytona?.clock ? { daytonaBootClock: daytona.clock } : {}),
+const inventoryServices = (input: Parameters<typeof composeRuntimeInventory>[0]) => ({
+  ...lambdaInventory(input.lambda),
+  ...daytonaInventory(input.daytona),
+  ...lizardInventory(input.lizard),
+});
+const lambdaInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['lambda']) => ({
+  ...(under?.service ? { lambdaService: under.service } : {}),
+  ...(under?.clock ? { lambdaBootClock: under.clock } : {}),
+});
+const daytonaInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['daytona']) => ({
+  ...(under?.service ? { daytonaService: under.service } : {}),
+  ...(under?.clock ? { daytonaBootClock: under.clock } : {}),
+});
+const lizardInventory = (under: Parameters<typeof composeRuntimeInventory>[0]['lizard']) => ({
+  ...(under?.service ? { lizardService: under.service } : {}),
+  ...(under?.clock ? { lizardBootClock: under.clock } : {}),
 });
 
 /** Each configured adapter's part of the inventory, by its own means (for Lambda, its account; for Daytona, its organization). */
