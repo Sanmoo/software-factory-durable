@@ -20,6 +20,7 @@ import {
   validateFactoryDefinition,
   type FactoryDefinitionComposer,
   type FactoryDefinitionReport,
+  type FactoryDefinitionSource,
   type FactoryDefinitionTipReader,
 } from './factory-definition.js';
 
@@ -121,12 +122,15 @@ export async function readFactoryDefinition(root: string, file = 'factory.yaml')
 /** The installation configuration of a `config.yaml`, as the schema validates it (its Sandbox adapters still unread by the Sandbox). */
 export type InstallationEffective = Extract<Awaited<ReturnType<typeof parseInstallationConfiguration>>, { valid: true }>['effective'];
 /** One configured Sandbox adapter of the installation: its Slots and its effective profile, interpreted by the Sandbox only. */
-export type ConfiguredSandboxEntry = { adapter: string; concurrency: number; configuration: unknown };
+export type ConfiguredSandboxEntry = { adapter: SandboxAdapter; concurrency: number; configuration: unknown };
 /**
  * A validated Factory definition as the Controller composes it: the installation's own configuration under the definition's blocks (the two
  * key sets never overlap), with the installation's selected Sandbox adapters.
  */
 export type FactoryDefinitionEffective = Omit<InstallationEffective, 'sandboxes'> & { sandboxes: readonly ConfiguredSandboxEntry[] } & FactoryDefinition;
+/** The installation's selected Sandbox adapters, in the Operator's order: each with its Slots and its effective profile. */
+const selectedSandboxes = (selection: ReturnType<typeof selectSandboxAdapters>): ConfiguredSandboxEntry[] =>
+  selection.status === 'selected' ? selection.adapters.map(({ adapter, concurrency, configuration }) => ({ adapter, concurrency, configuration })) : [];
 /** The definition the composition reads: the installation's configuration under the definition's blocks. */
 export const effectiveDefinition = (
   installation: InstallationEffective,
@@ -140,6 +144,32 @@ export type FactoryDefinitionCompositionFactory<Composed> = (
   sandboxes: readonly ConfiguredSandboxEntry[],
 ) => FactoryDefinitionComposer<Composed>;
 
+/**
+ * The definition a repository gives, with what Control uses of it: the tip at the start, otherwise the applied copy, over the installation's
+ * configuration — and the composition this Controller has, which a definition it refuses is invalid by.
+ */
+async function repositoryDefinitionOf<Composed>(
+  root: string,
+  source: FactoryDefinitionSource,
+  installation: Extract<ReturnType<typeof parseInstallationConfiguration>, { valid: true }>,
+  tip: {
+    readTip: FactoryDefinitionTipReader | undefined;
+    readOnly: boolean | undefined;
+    compose: FactoryDefinitionCompositionFactory<Composed> | undefined;
+    sandboxes: readonly ConfiguredSandboxEntry[];
+  },
+) {
+  const app = installation.effective.githubApp;
+  const { readTip, readOnly, compose, sandboxes } = tip;
+  const { definition, report } = await repositoryFactoryDefinition(
+    root,
+    source,
+    readTip && (() => readTip(app, source)),
+    readOnly,
+    compose?.(installation.effective, sandboxes),
+  );
+  return definition.valid && definition.composed !== undefined ? { definition, report, composition: definition.composed } : { definition, report };
+}
 /** The Factory definition the installation runs: its repository's when config.yaml names one, otherwise its own factory.yaml. */
 async function factoryDefinitionOf<Composed>(
   root: string,
@@ -157,19 +187,7 @@ async function factoryDefinitionOf<Composed>(
   composition?: Composed;
 }> {
   const source = installation.valid ? installation.effective.definition : undefined;
-  if (installation.valid && source) {
-    const app = installation.effective.githubApp;
-    const { readTip, readOnly, compose } = tip;
-    // The composition this Controller has reads the definition over the installation's configuration; a definition it refuses is invalid.
-    const { definition, report } = await repositoryFactoryDefinition(
-      root,
-      source,
-      readTip && (() => readTip(app, source)),
-      readOnly,
-      compose?.(installation.effective, tip.sandboxes),
-    );
-    return { definition, report, ...(definition.valid && definition.composed !== undefined ? { composition: definition.composed } : {}) };
-  }
+  if (installation.valid && source) return repositoryDefinitionOf(root, source, installation, tip);
   // An invalid config.yaml naming a repository: which definition it means is unknown, and its own errors say why.
   if (!installation.valid && isRecord(input) && input['definition'] !== undefined) return { definition: { valid: false, errors: [] } };
   return { definition: await readFactoryDefinition(root) };
@@ -229,8 +247,7 @@ export async function readConfiguration<Composed = undefined>(
   const parsed = parseInstallationConfiguration(input);
   // The adapters the Sandbox selects, read before the definition: the composition of a definition runs over them.
   const selection = selectSandboxAdapters(input);
-  const sandboxes =
-    selection.status === 'selected' ? selection.adapters.map(({ adapter, concurrency, configuration }) => ({ adapter, concurrency, configuration })) : [];
+  const sandboxes = selectedSandboxes(selection);
   const { definition, report, composition } = await factoryDefinitionOf(root, input, parsed, {
     readTip: factoryDefinitionTip,
     readOnly,
@@ -244,6 +261,7 @@ export async function readConfiguration<Composed = undefined>(
       checks,
       versions,
       definition: report,
+      composition,
       configuration: { valid: false as const, errors: [...(parsed.valid ? [] : parsed.errors), ...definitionErrors, ...errors] },
     };
   }
@@ -254,7 +272,7 @@ export async function readConfiguration<Composed = undefined>(
     checks: [...checks, ...triageDiagnostics(triage)],
     versions,
     definition: report,
-    ...(composition !== undefined ? { composition } : {}),
+    composition,
     configuration: {
       valid: true as const,
       effective: {
