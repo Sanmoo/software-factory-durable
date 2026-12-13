@@ -135,6 +135,37 @@ test('pagination follows only a next page of the same repository listing on api.
   );
 });
 
+test('a next page keeps the page size of the request it continues, so a single GET of another size is not refused', () => {
+  const link = (url: string, rel = 'next') => `<${url}>; rel="${rel}"`;
+  const probe = '/repos/acme/project/stacks?per_page=1';
+  assert.equal(
+    nextPage(
+      `${link('https://api.github.com/repositories/3/stacks?per_page=1&page=2')}, ${link('https://api.github.com/repositories/3/stacks?per_page=1&page=2', 'last')}`,
+      probe,
+      'acme/project',
+      3,
+    ),
+    '/repositories/3/stacks?per_page=1&page=2',
+    'the stacks probe asks one per page and GitHub links the next page as one per page',
+  );
+  for (const refused of [
+    link('https://api.github.com/repositories/3/stacks?per_page=2&page=2'),
+    link('https://api.github.com/repositories/3/stacks?per_page=100&page=2'),
+    link('https://api.github.com/repositories/3/stacks?page=2'),
+  ])
+    assert.equal(failure(() => nextPage(refused, probe, 'acme/project', 3)).code, 'INVALID_PAGINATION', refused);
+  const unasked = '/repos/acme/project/stacks?pull_request=6';
+  for (const continued of [
+    'https://api.github.com/repositories/3/stacks?pull_request=6&per_page=30&page=2',
+    'https://api.github.com/repositories/3/stacks?pull_request=6&page=2',
+  ])
+    assert.equal(
+      nextPage(link(continued), unasked, 'acme/project', 3),
+      continued.slice('https://api.github.com'.length),
+      'a request that asks no page size is continued at the API default',
+    );
+});
+
 test('the push activity listing pages by cursor: its next page keeps the fixed query and adds only the cursor', () => {
   const endpoint = '/repos/acme/project/activity?ref=refs%2Fheads%2Fmain&per_page=100&page=1';
   const link = (query: string) => `<https://api.github.com/repositories/3/activity?${query}>; rel="next"`;
