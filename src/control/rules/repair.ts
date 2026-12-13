@@ -451,17 +451,17 @@ export const recordedRepairUpdate = (
   human = false,
 ): RepairUpdate | undefined => (rebaseOnly(accepted) && !human ? 'rebase' : configured);
 /**
- * How a repair updates the branch: the repository's configured method (`rebase` by default) on a conflict or a strict rule; always a rebase
+ * How a repair updates the branch: the method recorded on its request (`rebase` by default) on a conflict or a strict rule; always a rebase
  * onto a Stacked Work's Base, as GitHub's native stack requires. A branch holding a commit someone else pushed (`human`) is always updated
  * by merge: a rebase would rewrite that commit. Null: no base update needed.
  */
-export const updateStrategy = (reasons: readonly RepairReason[], configured: RepairUpdate = 'rebase', human = false): RepairUpdate | null => {
+export const updateStrategy = (reasons: readonly RepairReason[], recorded: RepairUpdate = 'rebase', human = false): RepairUpdate | null => {
   const target = updateTarget(reasons);
   if (!target) return null;
   // Only the Work's own commits, a person's included, are replayed over the trunk: a merge would bring the Base's commits back.
   if (mergedBase(reasons)) return 'rebase';
   if (human) return 'merge';
-  return target.branch ? 'rebase' : configured;
+  return target.branch ? 'rebase' : recorded;
 };
 const available = (counter: BudgetCounter) => Math.max(0, counter.limit + counter.granted - counter.consumed - (counter.reserved ? 1 : 0));
 /** The Work's next step for its correction; under strict (supervisor decision) it states that every base advance costs a correction. */
@@ -516,7 +516,8 @@ type RepairSectionInput = {
   branch: string;
   checkout: string;
   reasons: readonly RepairReason[];
-  /** The repository's configured update method (`rebase` when absent). */
+  /** The update method recorded on the repair request (`rebase` when absent): the configured one, or the rebase the repository's accepted
+   * merge methods forced. */
   repairUpdate?: RepairUpdate | undefined;
   /** The base tip the Factory read when the repair started (`RepairRequest.baseTip`). */
   baseTip?: string | null | undefined;
@@ -548,7 +549,7 @@ export function trunkMoveSection(input: { move: TrunkMove; base: string; branch:
       `Resolve conflicts keeping the intent of both sides; a conflict you cannot resolve without changing the request goes to ask_user. ${rewrittenBranch('rebase')}`,
   ];
 }
-/** How to update the branch with the base, when the reasons require it: merge (configured, or over a human commit) or rebase. */
+/** How to update the branch with the base, when the reasons require it: merge (the recorded method, or over a human commit) or rebase. */
 function updateStep(input: RepairSectionInput): string[] {
   const update = updateTarget(input.reasons, input.baseTip ?? null);
   if (!update) return [];
