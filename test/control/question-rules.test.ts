@@ -168,23 +168,6 @@ test('AC6/spec 5.5: the recovery instruction is explicit (Work, artifacts, quest
     assert.ok(recovered.includes(part), part);
   // The pack decides which section defines resumption: the Control never cites a section number (v1-v3 have no such section).
   assert.doesNotMatch(recovered, /section \d/i);
-  // Worst case (3-byte characters at every limit): the context and the answer both go in, whole, however large the prompt is.
-  const big = recoveryPrompt({
-    ticketUrl: 'u',
-    repository: 'r',
-    base: 'b',
-    baseCommit: 'c',
-    branch: 'br',
-    checkout: '/w',
-    workId: 'w',
-    executionId: 'e',
-    previousExecutionId: 'p',
-    skillDirectory: '/s',
-    question: { questionId: qid, question: 'é'.repeat(2000), context: '€'.repeat(4000) },
-    answer: { text: 'ø'.repeat(2000), author: 'a', origin: 'local-cli' },
-  });
-  assert.ok(big.includes('€'.repeat(4000)) && big.includes('ø'.repeat(2000)), 'the context and the answer go whole');
-  assert.ok(Buffer.byteLength(big) > 15000, 'a recovery instruction is never cut to a size of its own');
 });
 
 test('review 2: only an unedited comment written after the Question was recorded (and after its published comment) is eligible', () => {

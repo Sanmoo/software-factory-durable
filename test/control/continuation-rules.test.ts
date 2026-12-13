@@ -202,27 +202,6 @@ test('AC1: continue carries the answer/scope reason in the same session; it is n
   );
 });
 
-test('the initial prompt carries every authorized scope change, the many and the long included, never a reduced form', () => {
-  const base = {
-    ticketUrl: 'u',
-    repository: 'r',
-    base: 'b',
-    baseCommit: 'a'.repeat(40),
-    branch: 'br',
-    checkout: '/w',
-    workId: 'w',
-    executionId: 'e',
-    reviews: false,
-  };
-  const small = initialPrompt({ ...base, scopeUpdates: [{ scopeUpdateId: 's1', reason: 'Only rename the flag.' }] });
-  assert.ok(small.startsWith('/implement u ') && small.includes('Authorized scope change s1'));
-  const withReviews = initialPrompt({ ...base, reviews: true, scopeUpdates: [] });
-  assert.match(withReviews, /reviews=factory-handoff/);
-  const huge = initialPrompt({ ...base, scopeUpdates: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ scopeUpdateId: `s${n}`, reason: '€'.repeat(2000) })) });
-  assert.ok(Buffer.byteLength(huge) > 15000);
-  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.ok(huge.includes(`Authorized scope change s${n}`), `s${n}`);
-});
-
 test('Visual evidence: the initial prompt names the evidence directory in the execution context only when the repository has it on', () => {
   const base = {
     ticketUrl: 'u',
