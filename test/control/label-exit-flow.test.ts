@@ -8,6 +8,8 @@ import type { ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { applyLabel, githubDoubles, manualClock, remoteIssue, removeLabel, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
+import { intendLabelExit } from '../../src/control/durable/label-exit.js';
+import type { WorkRecord } from '../../src/control/durable/work-record.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite; doubled GitHub and Jira; no execution ports (the Works are admitted and never
 // activated, so the cycle ends by cancellation before any Execution). NOT evidence of a real GitHub or Jira site.
@@ -193,4 +195,15 @@ test('a Card whose cycle ended by /factory cancel starts a new cycle when its en
   await h.settle('the new cycle admitted', async () => (await h.works()).length === 2);
   const successor = (await h.works()).find(work => work.work_id !== work_id)!;
   assert.deepEqual([successor.ticket.tracker, successor.cycle, successor.predecessor, successor.result], ['jira', 2, work_id, 'open']);
+});
+
+test('the exit intends the label the record carries at admission, and nothing for a record that carries none', () => {
+  const record = (authorization: unknown) => ({ authorization }) as WorkRecord;
+  const basis = { repositoryConfigured: true, issueState: 'open' };
+  const withLabel = record({ source: 'github-rest', basis: { ...basis, label: { id: 55, name: 'ready-for-agent' } } });
+  intendLabelExit(withLabel, '2026-12-01T00:00:00.000Z');
+  assert.deepEqual([withLabel.labelExit?.label, withLabel.labelExit?.state], ['ready-for-agent', 'pending']);
+  const withoutLabel = record({ source: 'github-rest', basis });
+  intendLabelExit(withoutLabel, '2026-12-01T00:00:00.000Z');
+  assert.equal(withoutLabel.labelExit ?? null, null, 'nothing was recorded at admission, so nothing leaves the Ticket');
 });

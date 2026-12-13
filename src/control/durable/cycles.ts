@@ -526,14 +526,16 @@ export async function acceptNewCycle(
   let current = await currentCycleOf(session, snapshot, sameTicket);
   if (current && (current.result === 'open' || current.result === 'closed-unmerged')) current = null;
   let authorization: ReturnType<typeof authorizationFacts> = { kind: 'unknown', code: 'TICKET_NOT_READ' };
-  // Review LOW: the new cycle's authorization basis is the FRESH read (its label as observed now), never one copied or invented.
+  // The new cycle's authorization basis is the FRESH read (its label as observed now), never one copied or invented.
   let freshLabel: { id: number; name: string } | null = null;
   if (current && current.ticket.tracker === 'github') {
     const ticket = current.ticket;
     const facts = await deps.tracker.readTicket(ticket).catch(() => ({ kind: 'unavailable' as const, code: 'TICKET_READ_FAILED', nextStep: '' }));
     const configuredLabel = deps.configured(current.repository.repository)?.label;
     authorization = authorizationFacts({ label: configuredLabel, ticket, facts });
-    if (facts.kind === 'observed') freshLabel = facts.labels.find(item => item.name === configuredLabel) ?? null;
+    // The entry rule matches label names case-insensitively: the basis keeps the name the Ticket carries, as its admission observed it.
+    if (facts.kind === 'observed')
+      freshLabel = facts.labels.find(item => configuredLabel !== undefined && item.name.toLowerCase() === configuredLabel.toLowerCase()) ?? null;
   }
   const observedAt = new Date().toISOString();
   const limits = deps.configured;
@@ -589,16 +591,21 @@ export async function acceptNewCycle(
         tracking: 'New cycle requested explicitly; authorization confirmed by a fresh complete Ticket read at acceptance and tracked by every later read.',
         lastObservedAt: observedAt,
         withdrawal: null,
-        ...(forgotten && freshLabel
+        // A fresh read observed the label that admits this cycle: that is the basis its reads follow, never the predecessor's label.
+        ...(freshLabel
           ? {
               source: 'github-rest' as const,
               basis: { repositoryConfigured: true as const, issueState: 'open' as const, label: { ...freshLabel } },
-              publication: {
-                observedAt,
-                completeness: 'complete' as const,
-                associatedPullRequests: 0 as const,
-                limitations: [`Predecessor ${forgotten.work_id} was forgotten (history deleted); only its minimal memory remained.`],
-              },
+              ...(forgotten
+                ? {
+                    publication: {
+                      observedAt,
+                      completeness: 'complete' as const,
+                      associatedPullRequests: 0 as const,
+                      limitations: [`Predecessor ${forgotten.work_id} was forgotten (history deleted); only its minimal memory remained.`],
+                    },
+                  }
+                : {}),
             }
           : {}),
       } as WorkRecord['authorization'],

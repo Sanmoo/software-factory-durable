@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   admissionLabel,
+  recordedAdmissionLabel,
   authorizationChange,
   authorizationFacts,
   cancelDecision,
@@ -104,7 +105,11 @@ test('an open Work follows the label of its admission, and the configured one on
     } as WorkView['authorization'],
   };
   assert.equal(admissionLabel(jira, 'factory:ready-for-agent'), 'factory-ready');
+  assert.equal(recordedAdmissionLabel(jira), 'factory-ready');
+  assert.equal(recordedAdmissionLabel(work()), 'ready-for-agent');
+  // A record storage may hold without the admission label: the type does not expect it, and the rule tolerates it.
   const legacy = { ...work(), authorization: { ...authorization, basis: { repositoryConfigured: true, issueState: 'open' } } as WorkView['authorization'] };
+  assert.equal(recordedAdmissionLabel(legacy), null);
   assert.equal(admissionLabel(legacy, 'factory:ready-for-agent'), 'factory:ready-for-agent', 'a record without the admission label keeps the configured one');
   assert.equal(admissionLabel(legacy, undefined), undefined);
 });
@@ -277,39 +282,29 @@ test('new cycle decision: only after delivery or a ceased cancellation; unreconc
   assert.deepEqual(decide(work(), false, false, { kind: 'withdrawn', codes: ['X'] }), { kind: 'refuse', code: 'CYCLE_STILL_CURRENT' }, 'cycle rules first');
 });
 
-test('Jira ticket 04: a Jira Work is authorized by its ORIGIN source label; only a complete read without it withdraws', () => {
-  const source = { projectId: '10010', label: 'factory-ready' };
+test('a Jira Work is authorized by the label it follows on its ORIGIN source; only a complete read without it withdraws', () => {
+  const source = { projectId: '10010' };
+  const label = 'factory-ready';
   const observed = (labels: string[], projectId = '10010') => ({ kind: 'observed' as const, projectId, labels });
-  assert.deepEqual(jiraAuthorizationFacts({ source, observation: observed(['factory-ready', 'x']) }), { kind: 'authorized' });
-  assert.deepEqual(jiraAuthorizationFacts({ source, observation: observed(['x']) }), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
+  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['factory-ready', 'x']) }), { kind: 'authorized' });
+  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['x']) }), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
   // Labels are case-sensitive in Jira; another project, an unconfigured source or a failed read conclude nothing.
-  assert.deepEqual(jiraAuthorizationFacts({ source, observation: observed(['Factory-Ready']) }), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
-  assert.deepEqual(jiraAuthorizationFacts({ source, observation: observed(['factory-ready'], '20020') }), { kind: 'unknown', code: 'JIRA_PROJECT_CHANGED' });
-  assert.deepEqual(jiraAuthorizationFacts({ source: undefined, observation: observed(['factory-ready']) }), {
+  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['Factory-Ready']) }), { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] });
+  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: observed(['factory-ready'], '20020') }), {
+    kind: 'unknown',
+    code: 'JIRA_PROJECT_CHANGED',
+  });
+  assert.deepEqual(jiraAuthorizationFacts({ source: undefined, label, observation: observed(['factory-ready']) }), {
     kind: 'unknown',
     code: 'JIRA_SOURCE_NOT_CONFIGURED',
   });
-  assert.deepEqual(jiraAuthorizationFacts({ source, observation: { kind: 'unavailable', code: 'JIRA_TIMEOUT' } }), { kind: 'unknown', code: 'JIRA_TIMEOUT' });
-  // The label the Work follows decides: the source's is only for a Work that recorded none.
-  assert.deepEqual(
-    jiraAuthorizationFacts({ source: { ...source, label: 'factory:ready-for-agent' }, label: 'factory-ready', observation: observed(['factory-ready']) }),
-    {
-      kind: 'authorized',
-    },
-  );
-  assert.deepEqual(
-    jiraAuthorizationFacts({
-      source: { ...source, label: 'factory:ready-for-agent' },
-      label: 'factory-ready',
-      observation: observed(['factory:ready-for-agent']),
-    }),
-    {
-      kind: 'withdrawn',
-      codes: ['LABEL_NOT_PRESENT'],
-    },
-  );
-  assert.deepEqual(jiraAuthorizationFacts({ source: { ...source, label: 'factory:ready-for-agent' }, observation: observed(['factory:ready-for-agent']) }), {
-    kind: 'authorized',
+  assert.deepEqual(jiraAuthorizationFacts({ source, label: undefined, observation: observed(['factory-ready']) }), {
+    kind: 'unknown',
+    code: 'JIRA_SOURCE_NOT_CONFIGURED',
+  });
+  assert.deepEqual(jiraAuthorizationFacts({ source, label, observation: { kind: 'unavailable', code: 'JIRA_TIMEOUT' } }), {
+    kind: 'unknown',
+    code: 'JIRA_TIMEOUT',
   });
 });
 
