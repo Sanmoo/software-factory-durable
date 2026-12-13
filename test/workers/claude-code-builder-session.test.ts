@@ -24,6 +24,20 @@ test('a tool call whose input passes the tool byte bound is refused before it ru
   assert.equal(run.harness.requests, 1);
 });
 
+test('a Builder on Claude Code announces exactly the Factory tools its policies derive, the Nota do Builder included', { timeout: remainingMs() }, async t => {
+  const run = await buildInProcess(t, [{ text: 'Done.' }]);
+  assert.equal(run.result.status, 'completed', JSON.stringify(run.result));
+  // The inventory the model is offered, fixed here so a tool the session gains (or loses) is not missed by the process test alone.
+  assert.deepEqual([...(run.harness.options[0]!.allowedTools ?? [])].sort(), [
+    'mcp__factory__ask_user',
+    'mcp__factory__bash',
+    'mcp__factory__edit',
+    'mcp__factory__read',
+    'mcp__factory__ticket_note',
+    'mcp__factory__write',
+  ]);
+});
+
 test(
   'with the Ticket the Host serves, a Builder on Claude Code has read_ticket, and its call returns the whole Ticket',
   { timeout: remainingMs() },
