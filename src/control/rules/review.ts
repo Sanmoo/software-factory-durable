@@ -197,9 +197,12 @@ export function planReviews(input: {
       'A read answered READ_NOT_FOUND means the path does not exist. Context the instructions name but which does not exist is NOT a limitation and ' +
         'never makes your opinion incomplete: judge with what exists (you may mention the absence in a coverage justification). Only a REQUIRED input that ' +
         'is missing, or an EXISTING file that cannot be read, is a limitation (SOURCE_UNREADABLE).',
-      'A read answered READ_PATH_DENIED means the read tool does not serve that path: it reads the paths under /workspace and /artifacts, so ' +
-        'context outside them (an SDK, a library installed in the guest) is consulted with bash. A read that fails outside those paths is NOT a ' +
-        'limitation and never makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is (SOURCE_UNREADABLE).',
+      'Your read tool reads whatever your own guest user can read, wherever the path is, the same files your bash reaches: an SDK or a library ' +
+        'installed in the guest is read with it, with pagination and the truncation notice. A read answered READ_PATH_DENIED means the tool refuses ' +
+        'the shape of that path (a .. segment, an unprintable character) or a copy of the Builder output the round did not select for you, never ' +
+        'the place the path is in; a file your guest user cannot open fails as a guest read failure. A read that fails outside /workspace and ' +
+        '/artifacts is NOT a limitation and never makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is ' +
+        '(SOURCE_UNREADABLE).',
       ...refusedVerdictNote(role, input.previousFailures),
       reviewVerdictFormat(role),
     ].join('\n\n');

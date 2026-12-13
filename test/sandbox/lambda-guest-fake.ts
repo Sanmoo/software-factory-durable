@@ -181,8 +181,11 @@ async function toolProgram(guest: FakeGuest, request: GuestExecRequest, run: Fak
     const writes = program.includes('os.O_WRONLY') || program.includes('os.O_RDWR');
     if (!writes) {
       const path = parameters[0]!;
+      // The Reviewer's read reaches whatever its own guest user reads, wherever it is; the Builder's read, and an edit-source capture
+      // (whose parameters carry no role), stay under the two roots.
+      const reviewer = parameters[1] === 'reviewer';
       const missingStatus = program.includes('missing = True') ? 4 : 1;
-      if (!inside(path)) return { exitCode: 1 };
+      if (!(reviewer ? path.startsWith('/') && !path.split('/').includes('..') : inside(path))) return { exitCode: 1 };
       if (isDirectory(path)) return { exitCode: 3 };
       const content = guest.files.get(path);
       if (content === undefined) return { exitCode: missingStatus };

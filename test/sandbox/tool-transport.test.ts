@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
 import { connect, protocolVersion } from '../../src/protocol/index.js';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
-import { connectReadTools, serveReadTools, type GuestOwner } from '../../src/sandbox/read-tools.js';
+import { connectReadTools, serveReadTools, type GuestOwner, type ReadBinding } from '../../src/sandbox/read-tools.js';
 import { remainingMs } from '../runner/budget.js';
 
 const context: ToolContext = {
@@ -28,19 +28,24 @@ function guest(text: Buffer, exitCode = 0): ReturnType<GuestOwner['exec']> {
     result: Promise.resolve({ exitCode }),
   };
 }
-async function fixture(t: { after(fn: () => Promise<void>): void }, exec: GuestOwner['exec']) {
+async function fixture(
+  t: { after(fn: () => Promise<void>): void },
+  exec: GuestOwner['exec'],
+  policy: Partial<Pick<ReadBinding, 'context' | 'copyOutput' | 'profileOrigin' | 'selectedOutputCopies'>> = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'q5-'));
   const recordsRoot = join(root, 'records');
   await mkdir(recordsRoot, { mode: 0o700 });
   const records = await createRecords({ root: recordsRoot });
   const authority = new AbortController();
-  const owner = await serveReadTools({ endpoint: join(root, 'read.sock'), context, signal: authority.signal, records, vm: { exec } });
+  const bound = policy.context ?? context;
+  const owner = await serveReadTools({ endpoint: join(root, 'read.sock'), context: bound, signal: authority.signal, records, vm: { exec }, ...policy });
   t.after(async () => {
     await owner.close();
     await rm(root, { recursive: true, force: true });
   });
   const sandbox = createSandbox({ adapter: 'lambda', root, toolEndpoint: owner.endpoint });
-  return { root, sandbox, records, owner, authority, execute: (call = read) => sandbox.executeTool(context, call) };
+  return { root, sandbox, records, owner, authority, execute: (call = read) => sandbox.executeTool(bound, call) };
 }
 
 test('Q5 host-bound reviewer receives a protected reference and paginable filtered whole source', async t => {
@@ -91,8 +96,29 @@ test('self-asserted role, boot, invocation, phase and administrative calls canno
     assert.equal((await messages.next()).value?.payload.status, 'failure');
   }
   assert.deepEqual(await f.execute({ ...read, name: 'bash' } as unknown as typeof read), { status: 'failure', code: 'INVALID_TOOL_CALL' });
-  assert.deepEqual(await f.execute({ ...read, path: '/host/secret' }), { status: 'failure', code: 'READ_PATH_DENIED' });
   assert.deepEqual(await f.execute({ ...read, path: '/workspace/../etc/shadow' }), { status: 'failure', code: 'READ_PATH_DENIED' });
+});
+
+test('a reviewer read reaches a guest path outside the repository, and the Builder read of that same path stays denied', async t => {
+  const outside = '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart';
+  const invocations: string[][] = [];
+  const reviewer = await fixture(t, argv => {
+    invocations.push(argv);
+    return guest(Buffer.from('guest library'));
+  });
+  const result = await reviewer.execute({ ...read, path: outside });
+  assert.equal(result.status, 'success', JSON.stringify(result));
+  const argv = invocations.at(-1)!;
+  assert.equal(argv[5], outside);
+  assert.deepEqual(argv.slice(6), ['reviewer', '[]']);
+  assert.deepEqual(await reviewer.execute({ ...read, path: `/workspace/../${outside.slice(1)}` }), { status: 'failure', code: 'READ_PATH_DENIED' });
+
+  const builder = await fixture(t, () => assert.fail('the confined Builder read never reaches the guest'), {
+    context: { ...context, role: 'builder', invocationId: 'builder-05' },
+    copyOutput: true,
+    profileOrigin: 'factory-lambda-ssh-channel-v1',
+  });
+  assert.deepEqual(await builder.execute({ ...read, path: outside }), { status: 'failure', code: 'READ_PATH_DENIED' });
 });
 
 test('host revocation rejects new reads and late results, never confers authority from capture metadata', async t => {
@@ -212,10 +238,19 @@ test('ticket 14 real run: the guest program reports a NONEXISTENT path with its 
   assert.match(program, /except FileNotFoundError:\n\s+missing = True\n\s+raise/);
   assert.match(program, /sys\.exit\(3 if directory else 4 if missing else 1\)/);
   assert.ok(program.indexOf('missing = True') < program.indexOf('os.read(fd,'), 'decided before any source read');
-  // The program itself (host python3, never in production): a nonexistent confined path exits 4; an invalid path stays 1.
-  const run = (path: string) => spawnSync('/usr/bin/python3', ['-I', '-S', '-c', program, path, 'reviewer', '[]'], { encoding: 'utf8' }).status;
+  // The program itself (host python3, never in production): a nonexistent path exits 4; an invalid path stays 1. The role decides where the
+  // read reaches: the Reviewer's reaches what its own guest user reads, wherever that is, and the Builder's stays under the two roots.
+  const run = (path: string, role = 'reviewer') => spawnSync('/usr/bin/python3', ['-I', '-S', '-c', program, path, role, '[]'], { encoding: 'utf8' }).status;
   assert.equal(run('/workspace/checkout/GLOSSARY-does-not-exist.md'), 4);
-  assert.equal(run('/etc/passwd'), 1, 'outside the confined roots is still a refusal, never "not found"');
+  assert.equal(
+    run('/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart'),
+    4,
+    'an absent path outside the roots is a not-found answer for the Reviewer',
+  );
+  assert.equal(run('/etc/passwd'), 0, 'the Reviewer reads what its own user reads, wherever the path is');
+  assert.equal(run('/etc/passwd', 'builder'), 1, 'the Builder read stays under /workspace and /artifacts');
+  assert.equal(run('/workspace/../etc/passwd'), 1, 'a path with .. stays refused');
+  assert.equal(run('/etc/passwd\x01'), 1, 'an unprintable path stays refused');
   // A path that exists but cannot be read stays a failed read.
   const unreadable = await fixture(t, () => guest(Buffer.alloc(0), 1));
   assert.deepEqual(await unreadable.execute(), { status: 'failure', code: 'GUEST_READ_FAILED' });

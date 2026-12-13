@@ -28,7 +28,8 @@ import type { GuestExecRequest, GuestExecResult, GuestUser, LambdaChannel } from
  *
  * Residual risk, documented: the `reviewer` user can reach the guest's local ports over loopback (the hook agent on 9000, `sshd`,
  * the WebSocket listener, anything a container publishes) and the network of the Sandbox, because its `bash` is an ordinary command of that
- * user. It cannot write, use Docker or reach a credential; it can read whatever the user can read, the Builder's output copies included. */
+ * user. It cannot write, use Docker or reach a credential; it can read whatever the user can read, the Builder's output copies included, and
+ * its `read` reaches the same files, the copies the round did not select for it excepted. */
 /** The guest Unix user of a role. Reviewers of either kind share the one read-only user. */
 export const guestUserOfRole = (role: ToolContext['role']): GuestUser => (role === 'builder' ? 'builder' : 'reviewer');
 

@@ -152,8 +152,9 @@ test('what bash shows never covers a required source', () => {
   assert.deepEqual([summary.bashCalls, summary.requiredNotFullyRead], [1, ['/workspace/checkout/docs/A.md']]);
 });
 
-// A reviewer consults context that lives outside the checkout and the round's artifacts, such as the guest's SDKs, and the confined read never
-// reaches it: the refusal is an answer, never an unreadable source that costs a clean opinion its conclusion.
+// A reviewer consults context that lives outside the checkout and the round's artifacts, such as the guest's SDKs, and no required input lives
+// there: a read that fails, whatever the code (a refused path shape or a file the guest user cannot open), is an answer, never an unreadable
+// source that costs a clean opinion its conclusion.
 test('a failed read outside the checkout and the round artifacts is an answer, whatever its code, never a failed source', () => {
   const observer = createReadObserver();
   observer.observe({ path: '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart' }, { error: new Error('READ_PATH_DENIED') });
