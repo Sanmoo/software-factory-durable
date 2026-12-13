@@ -18,6 +18,8 @@ import { guestFake, lambdaGuestFake, lambdaGuestHost, testGuestAgentSource, type
 import { manualObservationTimer } from '../sandbox/lambda-observation-timer.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
 import { daytonaGuestFake, daytonaGuestHost } from '../sandbox/daytona-guest-fake.js';
+import { lizardAccountFake, lizardPlan, settleLizardBuild } from '../sandbox/lizard-service-fake.js';
+import { lizardGuestFake } from '../sandbox/lizard-guest-fake.js';
 import { githubWorld, issue, worldScope, type ChecksWorld, type WorldIssue } from './github-world-fixture.js';
 
 /** What a scenario registers to run when it ends: a `node:test` context, or the world of an E2E scenario. */
@@ -125,6 +127,88 @@ const daytonaParts = (
     agent: testGuestAgentSource,
   };
 };
+
+/** The `lizard` entry of the installation's `sandboxes`, with one Slot. */
+const lizardEntry = {
+  adapter: 'lizard',
+  concurrency: 1,
+  configuration: {
+    adapter: 'lizard',
+    schemaVersion: 1,
+    installation: 'acme',
+    apiKeyFile: 'credentials/lizard-api-key',
+    projectId: 'proj_acme',
+    region: 'us-east-1',
+    size: 'small',
+    observationIntervalSeconds,
+  },
+};
+
+/**
+ * The in-memory Lizard account of a world (on `clock` when given, the time of another account) with the Environment contract met inside the
+ * snapshot's rootfs, and the key file of its profile under the installation `root`. The Pro plan: a build, a verification and a boot
+ * Sandbox live at the same time.
+ */
+async function lizardOrganization(root: string, clock?: { now: number }) {
+  const met = { exitCode: 0, stdout: JSON.stringify({ contract: 'met', root: '/', items: [{ id: 'git', status: 'ok' }] }) };
+  const fake = lizardAccountFake({ plan: lizardPlan('pro'), commands: { chroot: met }, ...(clock ? { clock } : {}) });
+  await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'credentials', 'lizard-api-key'), ['liz', 'test-key'].join('_'), { mode: 0o600 });
+  return fake;
+}
+
+/** What stands under the Lizard adapter of a world, with the scenario's worker launch: its clock also finishes the build of a snapshot. */
+const lizardParts = (
+  fake: ReturnType<typeof lizardAccountFake>,
+  under: { guests: ReturnType<typeof guestFake>; watch: ReturnType<typeof manualObservationTimer> },
+  launcher: BootWorkerLauncher,
+) => {
+  const clock = {
+    now: () => fake.account.clock.now,
+    sleep: async (milliseconds: number) => {
+      fake.advance(milliseconds / 1000);
+      settleLizardBuild(fake);
+      // The account's clock is injected, so a wait also yields to the event loop: what the host writes meanwhile lands.
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+  return {
+    service: fake.service,
+    transport: under.guests.transport,
+    clock,
+    imageWait: { intervalSeconds: 10, buildTimeoutSeconds: 1800, snapshotTimeoutSeconds: 1800, ...clock },
+    workerLauncher: launcher,
+    observationTimer: under.watch.timer,
+    agent: testGuestAgentSource,
+  };
+};
+
+/**
+ * The same world with the installation's one Sandbox adapter the `lizard` one: the in-memory Lizard account, the key file of its profile,
+ * the guests behind the hostnames of the published bridge port and the manual watch of the boots.
+ */
+export async function lizardWorld(t: Cleanup, input: WorldInput) {
+  const ticket = await ticketWorld(t, input);
+  const fake = await lizardOrganization(ticket.world.root);
+  const guests = lizardGuestFake(fake);
+  const clock = {
+    now: () => fake.account.clock.now,
+    sleep: async (milliseconds: number) => {
+      fake.advance(milliseconds / 1000);
+      settleLizardBuild(fake);
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+  const watch = manualObservationTimer(milliseconds => {
+    fake.advance(milliseconds / 1000);
+    settleLizardBuild(fake);
+  });
+  const composition = (launcher: BootWorkerLauncher) => ({
+    sandboxes: [lizardEntry],
+    lizard: lizardParts(fake, { guests, watch }, launcher),
+  });
+  return { ...ticket, fake, guests, clock, watch, composition };
+}
 
 /**
  * The same world with the installation's one Sandbox adapter the `daytona` one: the in-memory Daytona organization, the key file of its

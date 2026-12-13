@@ -46,7 +46,9 @@ import {
   type BootClock,
   type LambdaImageWait,
   type DaytonaImageWait,
+  type LizardImageWait,
   type DaytonaServiceFactory,
+  type LizardServiceFactory,
   type GuestAgentSource,
   type LambdaServiceFactory,
   type ObservationTimer,
@@ -139,6 +141,16 @@ export type ProductionInput = {
     transport?: GuestTransport;
     clock?: BootClock;
     imageWait?: DaytonaImageWait;
+    workerLauncher?: BootWorkerLauncher;
+    agent?: GuestAgentSource;
+    observationTimer?: ObservationTimer;
+  };
+  /** What stands under the Lizard adapter (its account, the transport to the guest, the clocks of its snapshot and boots, the worker launch); production passes none. */
+  lizard?: {
+    service?: LizardServiceFactory;
+    transport?: GuestTransport;
+    clock?: BootClock;
+    imageWait?: LizardImageWait;
     workerLauncher?: BootWorkerLauncher;
     agent?: GuestAgentSource;
     observationTimer?: ObservationTimer;
@@ -439,9 +451,7 @@ type ProfileSummary =
 type CompositionRefusal =
   | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: Role[] }
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
-  | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] }
-  /** The configuration lists an adapter that runs no Work yet (Lizard): the whole start is refused, never composed without its Slots. */
-  | { status: 'refused'; code: 'SANDBOX_ADAPTER_NOT_RUNNABLE'; roles: [] };
+  | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
 
 /** What stands under the Lambda adapter, as the Sandbox takes it (production passes none). */
 function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lambda']> = {}) {
@@ -453,6 +463,19 @@ function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, o
     ...(imageWait ? { lambdaImageWait: imageWait } : {}),
     ...(workerLauncher ? { lambdaWorkerLauncher: workerLauncher } : {}),
     ...(observationTimer ? { lambdaObservationTimer: observationTimer } : {}),
+  };
+}
+
+/** What stands under the Lizard adapter, as the Sandbox takes it (production passes none). */
+function lizardOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lizard']> = {}) {
+  return {
+    ...(agent ? { lizardAgent: agent } : {}),
+    ...(service ? { lizardService: service } : {}),
+    ...(transport ? { lizardTransport: transport } : {}),
+    ...(clock ? { lizardBootClock: clock } : {}),
+    ...(imageWait ? { lizardImageWait: imageWait } : {}),
+    ...(workerLauncher ? { lizardWorkerLauncher: workerLauncher } : {}),
+    ...(observationTimer ? { lizardObservationTimer: observationTimer } : {}),
   };
 }
 
@@ -485,8 +508,6 @@ function compositionRefusal(
   const adapters = input.effective.sandboxes.map(entry => ({ entry, selection: selectSandboxAdapter(entry.configuration) }));
   const invalid = adapters.find(({ entry, selection }) => selection.status !== 'selected' || selection.adapter !== entry.adapter);
   if (adapters.length === 0 || invalid) return { status: 'refused', code: 'SANDBOX_CONFIGURATION_INVALID', roles: [] };
-  // An adapter that boots no Work yet cannot keep the Slots the Operator counted on: the start waits until it does.
-  if (adapters.some(({ entry }) => entry.adapter === 'lizard')) return { status: 'refused', code: 'SANDBOX_ADAPTER_NOT_RUNNABLE', roles: [] };
   return {
     status: 'selected',
     profiles: { builder: launched(chosen.builder), standards: launched(chosen.standards), spec: launched(chosen.spec) },
@@ -531,8 +552,10 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       // This process launches the workers, so it hosts the owner of every boot it starts.
       lambdaBootOwner: true,
       daytonaBootOwner: true,
+      lizardBootOwner: true,
       ...lambdaOptions(input.lambda),
       ...daytonaOptions(input.daytona),
+      ...lizardOptions(input.lizard),
     });
     // The adapter's configuration as the Sandbox reads it: the composition's own, never Control's.
     const configured = <T extends { configuration: unknown }>(request: T): T => ({ ...request, configuration: entry.configuration });

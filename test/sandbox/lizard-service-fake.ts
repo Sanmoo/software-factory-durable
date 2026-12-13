@@ -41,6 +41,24 @@ export function lizardPlan(kind: FakeLizardPlan['kind']): FakeLizardPlan {
 }
 /** How many Sandboxes of one size the trial runs at a time; past it, Lizard refuses the next one until one is deleted. */
 const trialAtOnce: Partial<Record<LizardSize, number>> = { nano: 2, mini: 2, small: 1 };
+/**
+ * The build Sandbox's own `docker` finishes the build it was given, once, leaving what the Prepare polls: the id of the image it built,
+ * the log whose bases it resolves and the state word that ends the wait. It is what Lizard's side does while a Prepare waits.
+ */
+export function settleLizardBuild(
+  fake: Pick<ReturnType<typeof lizardAccountFake>, 'account' | 'fileOf' | 'write'>,
+  imageId = `sha256:${'a'.repeat(64)}`,
+  log = '#5 [2/3] RUN true\n',
+) {
+  const running = fake.account.sandboxes.find(
+    sandbox => sandbox.state === 'running' && fake.fileOf(sandbox.id, '/build/build.sh') !== null && fake.fileOf(sandbox.id, '/build/state') === null,
+  );
+  if (!running) return;
+  fake.write(running.id, '/build/image-id', `${imageId}\n`);
+  fake.write(running.id, '/build/log', log);
+  fake.write(running.id, '/build/state', 'rootfs');
+}
+
 /** The vCPU each size counts against the plan. */
 const sizeVcpus: Record<LizardSize, number> = { nano: 0.5, mini: 1, small: 2, medium: 4, large: 8, big: 16 };
 /** Lizard's own limit on one command, in seconds. */

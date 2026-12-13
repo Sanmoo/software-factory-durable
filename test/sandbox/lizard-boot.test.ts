@@ -16,7 +16,7 @@ import {
   type ToolContext,
 } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
-import { lizardAccountFake, lizardPlan } from './lizard-service-fake.js';
+import { lizardAccountFake, lizardPlan, settleLizardBuild } from './lizard-service-fake.js';
 import { lizardGuestFake } from './lizard-guest-fake.js';
 import { pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
 
@@ -71,7 +71,7 @@ async function installation(t: TestContext, options: Installation = {}) {
     now: () => fake.account.clock.now,
     sleep: async (milliseconds: number) => {
       fake.advance(milliseconds / 1000);
-      finishedBuild(fake);
+      settleLizardBuild(fake, imageId, builtLog);
       // The account's clock is injected, so a wait also yields to the event loop.
       await new Promise(resolve => setImmediate(resolve));
     },
@@ -104,17 +104,6 @@ async function installation(t: TestContext, options: Installation = {}) {
       .map(call => (call.input as { argv: string[] }).argv);
   const sandboxOf = (boot: BootRef) => fake.account.sandboxes.find(item => item.metadata['software-factory-boot'] === boot)!;
   return { root, fake, guests, clock, sandbox, environment, start, created, calls, argvOf, sandboxOf };
-}
-
-/** The build Sandbox's own docker finishes the build it was given, once, leaving what the Prepare polls. */
-function finishedBuild(fake: ReturnType<typeof lizardAccountFake>) {
-  const id = fake.account.sandboxes.find(
-    sandbox => sandbox.state === 'running' && fake.fileOf(sandbox.id, '/build/build.sh') !== null && fake.fileOf(sandbox.id, '/build/state') === null,
-  )?.id;
-  if (!id) return;
-  fake.write(id, '/build/image-id', `${imageId}\n`);
-  fake.write(id, '/build/log', builtLog);
-  fake.write(id, '/build/state', 'rootfs');
 }
 
 const bootOf = (result: { boot?: BootRef }) => result.boot!;
