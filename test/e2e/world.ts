@@ -158,8 +158,12 @@ export class FactoryWorld {
   private onDaytona = false;
   /** The installation's one Sandbox adapter is `lizard`, instead of the `lambda` one. */
   private onLizard = false;
-  /** The installation combines the `lambda` and `daytona` adapters, one Slot each, instead of the `lambda` one alone. */
-  private combined = false;
+  /** The adapters the installation combines, one Slot each, instead of the `lambda` one alone; a prefix of `lambda`, `daytona`, `lizard`. */
+  private combined: readonly ('lambda' | 'daytona' | 'lizard')[] = [];
+  /** The Lizard API does not answer when the factory starts: its Slots stay closed, and the other adapters go on. */
+  private lizardDown = false;
+  /** The runtime inventory the controller takes at start over the world's accounts: the production composition's, not an empty one. */
+  private inventoryAtStart = false;
   /** What the scenario's repository changes from the default world's: its correction limit, its cost ceiling, its Execution timeout. */
   private readonly repository: RepositoryChange = {};
   /**
@@ -263,11 +267,18 @@ export class FactoryWorld {
     this.onLizard = true;
   }
 
-  /** The installation has one Slot on `lambda` and one on `daytona`, in that order, before the factory starts. */
-  combinesAdapters() {
+  /** The installation has one Slot on each adapter named, in that order, before the factory starts. */
+  combinesAdapters(adapters: readonly ('lambda' | 'daytona' | 'lizard')[] = ['lambda', 'daytona']) {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
-    this.combined = true;
+    this.combined = adapters;
     this.slots = 1;
+  }
+
+  /** The Lizard API does not answer when the factory starts, before it starts. */
+  lizardUnavailable() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.lizardDown = true;
+    this.inventoryAtStart = true;
   }
 
   /** The installation's capacity, before the factory starts. */
@@ -391,8 +402,10 @@ export class FactoryWorld {
         machineVanishes: (id: string) => void vanishes(fake.account.sandboxes, item => item.id === id),
       };
     }
-    const lambda = await (this.combined ? combinedWorld : lambdaWorld)(this, input);
+    const lambda = this.combined.length > 0 ? await combinedWorld(this, input, { lizard: this.combined.includes('lizard') }) : await lambdaWorld(this, input);
     const { fake } = lambda;
+    // The Lizard API is down when the factory starts: the key it has is refused by nothing answering.
+    if (this.lizardDown && 'lizard' in lambda) lambda.lizard.account.reachable = false;
     return {
       ...lambda,
       liveMachine: () => fake.account.microvms.find(item => item.state !== 'TERMINATED')?.microvmId,
@@ -450,6 +463,7 @@ export class FactoryWorld {
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
         repository: this.repository,
         executionClock: this.executionClock.clock,
+        ...(this.inventoryAtStart ? { inventory: true } : {}),
         ...(watch ? { definition: watch } : {}),
       });
       const composed = { ...run, control: withFactoryDefinition(run.control, watch) };
@@ -610,6 +624,13 @@ export class FactoryWorld {
       );
       if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do daytona');
       started.daytona.deleteFromOutside(sandbox.id);
+    } else if (execution?.adapter === 'lizard' && 'lizard' in started) {
+      // Lizard deletes a Sandbox at its deadline on its own: the account shows it gone, as the observation reads it.
+      const sandbox = started.lizard.account.sandboxes.find(
+        item => item.metadata['software-factory-boot'] === execution.dispatch.boot && item.state !== 'deleted',
+      );
+      if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do lizard');
+      sandbox.state = 'deleted';
     } else {
       // The live machine is the Builder's: the installation has one adapter, or one Work alone on lambda.
       const machine = started.liveMachine();
@@ -627,7 +648,9 @@ export class FactoryWorld {
     const machine =
       execution.adapter === 'daytona' && 'daytona' in started
         ? started.daytona.account.sandboxes.find(item => item.labels['software-factory-boot'] === execution.dispatch.boot && item.state === 'started')?.id
-        : started.liveMachine();
+        : execution.adapter === 'lizard' && 'lizard' in started
+          ? started.lizard.account.sandboxes.find(item => item.metadata['software-factory-boot'] === execution.dispatch.boot && item.state === 'running')?.id
+          : started.liveMachine();
     return (machine && started.guests.guestOf(machine)?.repository?.branch) ?? null;
   }
 
@@ -635,7 +658,7 @@ export class FactoryWorld {
   async removedFrom(environment: string): Promise<string[]> {
     const { world } = await this.factory();
     const marked = await Promise.all(
-      ['lambda', 'daytona'].map(adapter =>
+      ['lambda', 'daytona', 'lizard'].map(adapter =>
         access(join(world.root, adapter, 'works', environment, 'removal.json')).then(
           () => [adapter],
           () => [],
