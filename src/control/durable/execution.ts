@@ -42,8 +42,8 @@ import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
-import { applyDurableOnlyWrite, applyDurableWrite } from './execution-pair.js';
-import { durableWriteOf, type DurableWrite } from '../rules/execution-phases.js';
+import { acceptsDurableWrite, applyDurableOnlyWrite, applyDurableWrite } from './execution-pair.js';
+import { durableWriteOf, type DurableGuardWrite, type DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
@@ -630,24 +630,6 @@ async function commitOnCurrent<T extends { kind: string }>(
   return changed === 'stale' ? { kind: 'stale' } : changed;
 }
 
-type Expect = { state: ExecutionView['state']; phases: ExecutionView['dispatch']['phase'][] };
-/** Phase transition only when the Execution is still the Work's current one in the expected state/phase (currency check in the commit). */
-export async function advance(
-  session: Session,
-  work_id: string,
-  executionId: string,
-  expect: Expect,
-  mutate: (execution: ExecutionView, work: WorkRecord, facts: { paused: boolean }) => void | string[],
-): Promise<{ kind: 'advanced'; execution: ExecutionView } | { kind: 'stale' } | { kind: 'refused'; reasons: string[] }> {
-  const expected = ({ execution }: WorkRecord) => execution!.state === expect.state && expect.phases.includes(execution!.dispatch.phase);
-  return commitOnCurrent(session, work_id, executionId, expected, async (execution, work, at, tx) => {
-    const refused = mutate(execution, work, { paused: installationPaused(await installationIn(tx)) });
-    if (refused?.length) return { kind: 'refused' as const, reasons: refused };
-    execution.dispatch.updatedAt = at;
-    return { kind: 'advanced' as const, execution: committedRecord(execution) };
-  });
-}
-
 /**
  * One write of the phase table's durable rows to the current Execution of the Work: the pair the table declares is the guard, and the
  * caller's change follows it with the write stamp. A record in another pair — another process changed it — is `stale` and nothing is
@@ -693,16 +675,25 @@ const notLive =
   (live: (executionId: string) => boolean) =>
   ({ execution }: WorkRecord) =>
     Boolean(execution) && !live(execution!.executionId);
-const onExecution = <T>(session: Session, work_id: string, executionId: string, change: (execution: ExecutionView) => T) =>
-  guardedChange(session, work_id, currentExecution(executionId), work => {
-    const execution = work.execution!;
-    lifecycleOf(execution);
-    return change(execution);
-  });
+/**
+ * One commit of a write that records other data of the current Execution and only verifies the phase in which it is valid: the pair comes from
+ * the table (`write`), never from the caller, and a record in another pair — another process changed it — is `stale` and nothing is written.
+ */
+const onExecution = <T>(session: Session, work_id: string, executionId: string, write: DurableGuardWrite, change: (execution: ExecutionView) => T) =>
+  guardedChange(
+    session,
+    work_id,
+    allOf(currentExecution(executionId), work => acceptsDurableWrite(work.execution!, write)),
+    work => {
+      const execution = work.execution!;
+      lifecycleOf(execution);
+      return change(execution);
+    },
+  );
 
-/** Initial grant record of the current Execution (any state): intent before the call, then outcome/metadata. Never the token. */
+/** Initial grant record of the current Execution: intent before the call, then outcome/metadata, in the pair the credential phase writes. Never the token. */
 export async function recordIssuance(session: Session, work_id: string, executionId: string, update: Partial<CredentialGrantRecord>) {
-  return onExecution(session, work_id, executionId, execution => {
+  return onExecution(session, work_id, executionId, { kind: 'credential-issuance' }, execution => {
     if (!execution.credentialIssuance && update.outcome !== 'requested') return 'stale' as const;
     execution.credentialIssuance = { ...(execution.credentialIssuance ?? blankGrant()), ...update };
     if (update.outcome === 'issued' && execution.credentialLifecycle.state === 'none') execution.credentialLifecycle.state = 'active';
@@ -728,7 +719,7 @@ export async function beginRenewal(
     const reasons: string[] = [];
     // Ticket 25: a closed own PR does not cut a still-authorized activity (closure is not proof of anything about it); cancel/delivery do.
     if (work.result !== 'open' && work.result !== 'closed-unmerged') reasons.push('WORK_NOT_OPEN');
-    if (execution.state !== 'started' || execution.dispatch.phase !== 'started' || execution.held) reasons.push('ACTIVITY_NOT_AUTHORIZED');
+    if (!acceptsDurableWrite(execution, { kind: 'credential-renewal' }) || execution.held) reasons.push('ACTIVITY_NOT_AUTHORIZED');
     if (lifecycle.state !== 'active') reasons.push('CREDENTIALS_WITHDRAWN');
     if (lifecycle.renewal !== 'enabled') reasons.push('RENEWAL_STOPPED');
     if (!facts.repositoryConfigured) reasons.push('REPOSITORY_NOT_CONFIGURED');
@@ -749,7 +740,7 @@ export async function recordRenewal(
   sequence: number,
   update: Partial<CredentialGrantRecord & { delivery: 'delivered' | 'failed' | 'not-delivered' }>,
 ) {
-  return onExecution(session, work_id, executionId, execution => {
+  return onExecution(session, work_id, executionId, { kind: 'credential-grant' }, execution => {
     const renewal = execution.credentialRenewals.find(item => item.sequence === sequence);
     if (!renewal) return 'stale' as const;
     Object.assign(renewal, update);
@@ -759,14 +750,14 @@ export async function recordRenewal(
 
 /** No further renewal for this activity (failed/unknown issuance or delivery): recorded, never retried blindly, never a restart. */
 export const stopRenewal = (session: Session, work_id: string, executionId: string, code: string) =>
-  onExecution(session, work_id, executionId, execution => {
+  onExecution(session, work_id, executionId, { kind: 'credential-grant' }, execution => {
     if (execution.credentialLifecycle.renewal === 'enabled') Object.assign(execution.credentialLifecycle, { renewal: 'stopped', renewalStop: code });
     return 'recorded' as const;
   });
 
 /** Withdrawal commit (end/external wait/cancellation/hold/owner stop): no new delivery or renewal afterwards. The first reason is kept. */
 export const withdrawCredentials = (session: Session, work_id: string, executionId: string, reason: CredentialWithdrawal) =>
-  onExecution(session, work_id, executionId, execution => {
+  onExecution(session, work_id, executionId, { kind: 'credential-grant' }, execution => {
     const lifecycle = execution.credentialLifecycle;
     if (lifecycle.state === 'withdrawn') return 'already-withdrawn' as const;
     Object.assign(lifecycle, { state: 'withdrawn', withdrawnAt: new Date().toISOString(), reason });
@@ -778,7 +769,7 @@ const grantRecord = (execution: ExecutionView, grant: 'initial' | number) =>
 
 /** Durable revocation intent, committed BEFORE the request is sent. */
 export const recordRevocationIntent = (session: Session, work_id: string, executionId: string, grant: 'initial' | number) =>
-  onExecution(session, work_id, executionId, execution => {
+  onExecution(session, work_id, executionId, { kind: 'credential-grant' }, execution => {
     const record = grantRecord(execution, grant);
     if (!record) return 'stale' as const;
     record.revocationAttemptedAt = new Date().toISOString();
@@ -787,14 +778,14 @@ export const recordRevocationIntent = (session: Session, work_id: string, execut
 
 /** Durable result of the withdraw-credential directive to the live worker. */
 export const recordWorkerNotice = (session: Session, work_id: string, executionId: string, notice: string) =>
-  onExecution(session, work_id, executionId, execution => {
+  onExecution(session, work_id, executionId, { kind: 'credential-grant' }, execution => {
     execution.credentialLifecycle.workerNotice = notice;
     return 'recorded' as const;
   });
 
 /** Outcome of the single revocation attempt of one known grant. */
 export const recordRevocation = (session: Session, work_id: string, executionId: string, grant: 'initial' | number, result: RevocationResult) =>
-  onExecution(session, work_id, executionId, execution => {
+  onExecution(session, work_id, executionId, { kind: 'credential-grant' }, execution => {
     const record = grantRecord(execution, grant);
     if (!record) return 'stale' as const;
     Object.assign(record, { revocation: result.kind, revocationCode: result.code ?? null });

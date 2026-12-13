@@ -9,15 +9,21 @@ import { admitTicket, initialize, recordDependencies } from '../../src/control/d
 import { readWork, works } from '../../src/control/durable/work-record.js';
 import {
   admitExecution,
-  advance,
+  beginRenewal,
   blockBeforeStart,
   heldSlots,
   holdExecution,
   reconcileDurations,
   recordEnd,
+  recordIssuance,
+  recordRenewal,
+  recordRevocation,
+  recordRevocationIntent,
   recordTimeout,
   releaseAfterCessation,
   releaseBeforeStart,
+  stopRenewal,
+  withdrawCredentials,
 } from '../../src/control/durable/execution.js';
 import { settleInterruption } from '../../src/control/durable/recovery.js';
 import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
@@ -173,7 +179,8 @@ test('AC1: start receipt is consumed exactly once, only after the activation int
   assert.deepEqual(await startThrough(session, a, reserved.execution, { id: '88888888-2222-4333-8444-555555555555' }), { kind: 'held', receipt: 'conflict' });
   const work = await readWork(session, a);
   assert.equal(work!.history.filter(item => item.event === 'execution-started').length, 1);
-  assert.equal((await advance(session, a, id, { state: 'reserved', phases: ['activation-requested'] }, () => {})).kind, 'stale');
+  const started = (await readWork(session, a))!;
+  assert.deepEqual([started.execution!.state, started.execution!.dispatch.phase], ['started', 'started'], 'the start left the activation pair');
 });
 
 test('review 1: Admitir Execução refuses a recovery basis whose Question belongs to another Work/Execution, even if answered', async t => {
@@ -696,6 +703,71 @@ test('the block before the start releases the same reservation, with its impedim
   assert.deepEqual([work.execution!.held!.code, work.execution!.held!.nextStep], ['RECOVERY_CONTEXT_INSUFFICIENT', 'The context is insufficient.']);
   assert.ok(work.impediments.some(item => item.code === 'RECOVERY_CONTEXT_INSUFFICIENT'));
   assert.deepEqual([work.execution!.slot.held, work.queue.pending], [false, true]);
+});
+
+test('the grant of an activation is recorded in the phase it is valid in, and nowhere else', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { requestedAt: 'x', outcome: 'requested' }), 'recorded');
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { outcome: 'issued' }), 'recorded');
+  await confirmedActivation(session, work_id, execution.executionId);
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  const started = JSON.stringify(await readWork(session, work_id));
+  // A record that already started is not in the pair the credential phase stands for: the grant of an activation is never written there.
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { outcome: 'issued' }), 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), started, 'the refused write changes nothing, the record included');
+  assert.notEqual(started, before);
+});
+
+test('a renewal is begun only while the record is the started pair the activity stands for', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { requestedAt: 'x', outcome: 'requested' }), 'recorded');
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { outcome: 'issued' }), 'recorded');
+  await confirmedActivation(session, work_id, execution.executionId);
+  const refusedRenewal = await beginRenewal(session, work_id, execution.executionId, { repositoryConfigured: true });
+  assert.ok(
+    refusedRenewal.kind === 'refused' && refusedRenewal.reasons.includes('ACTIVITY_NOT_AUTHORIZED'),
+    'the activation pair is not the one a renewal belongs to',
+  );
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  assert.deepEqual(await beginRenewal(session, work_id, execution.executionId, { repositoryConfigured: true }), { kind: 'begun', sequence: 1 });
+});
+
+test('the data of a grant already issued is still written after the end, in the phase the record carries', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await booted(session, work_id, 'a1');
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { requestedAt: 'x', outcome: 'requested' }), 'recorded');
+  assert.equal(await recordIssuance(session, work_id, execution.executionId, { outcome: 'issued' }), 'recorded');
+  assert.equal((await confirmedActivation(session, work_id, execution.executionId)).kind, 'recorded');
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  assert.deepEqual(await beginRenewal(session, work_id, execution.executionId, { repositoryConfigured: true }), { kind: 'begun', sequence: 1 });
+  assert.equal(await recordRenewal(session, work_id, execution.executionId, 1, { outcome: 'issued' }), 'active');
+  assert.equal((await recordEnd(session, work_id, execution.executionId, 'completed', null)).kind, 'advanced');
+  // The end revoked nothing yet: its own withdrawal and the revocation outcomes are recorded on the ended record.
+  assert.equal(await recordRenewal(session, work_id, execution.executionId, 1, { delivery: 'delivered' }), 'active');
+  assert.equal(await stopRenewal(session, work_id, execution.executionId, 'ACTIVITY_ENDED'), 'recorded');
+  assert.equal(await recordRevocationIntent(session, work_id, execution.executionId, 1), 'recorded');
+  assert.equal(await recordRevocation(session, work_id, execution.executionId, 1, { kind: 'revoked', nextStep: 'none' }), 'recorded');
+  assert.equal(await withdrawCredentials(session, work_id, execution.executionId, 'ended'), 'withdrawn');
+  const work = (await readWork(session, work_id))!;
+  assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase], ['ended', 'completed'], 'none of them steps the machine');
+  assert.deepEqual([work.execution!.credentialRenewals[0]!.delivery, work.execution!.credentialRenewals[0]!.revocation], ['delivered', 'revoked']);
+  assert.deepEqual([work.execution!.credentialLifecycle.renewal, work.execution!.credentialLifecycle.state], ['stopped', 'withdrawn']);
+});
+
+test('a grant that does not exist yet is never recorded: the reservation before the boot keeps what it had', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await reserve(session, work_id);
+  const before = JSON.stringify(await readWork(session, work_id));
+  assert.equal(await recordRevocationIntent(session, work_id, execution.executionId, 'initial'), 'stale');
+  assert.equal(await withdrawCredentials(session, work_id, execution.executionId, 'ended'), 'stale');
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before);
 });
 
 test('a started Execution is never released before a start it already had', async t => {

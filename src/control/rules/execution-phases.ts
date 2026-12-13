@@ -132,9 +132,25 @@ export type DurableOnlyWrite =
   | { kind: 'recovery-stopped' };
 
 /**
+ * The writes that record other data of the Execution and only verify the phase in which they are valid: they leave the pair they take, and the
+ * row is the guard a caller asks the table for instead of comparing state and phase by hand. A record in another pair is the record another
+ * process changed, and the data is not written.
+ */
+export type DurableGuardWrite =
+  /** The grant of the activation, recorded in the pair the credential phase in memory stands for. */
+  | { kind: 'credential-issuance' }
+  /** A renewal of that grant: only while the record is the started pair the activity stands for. */
+  | { kind: 'credential-renewal' }
+  /**
+   * What a grant already issued carries — the outcome and the delivery of a renewal, its stop, its revocation and the withdrawal of the
+   * credentials: from the boot on, in the phase the record carries.
+   */
+  | { kind: 'credential-grant' };
+
+/**
  * The writes that change the record without stepping the phase machine in memory: the end of the Execution, the hold and the release before
- * the start, and the writes of the cessation, the boot reconciliation and the Recovery. The machine in memory is wherever the caller is; what
- * the record must hold is the pair the write accepts.
+ * the start, the writes of the cessation, the boot reconciliation and the Recovery, and the ones that only guard the phase in which they are
+ * valid. The machine in memory is wherever the caller is; what the record must hold is the pair the write accepts.
  */
 export type DurableWrite =
   /** The end of the activity: only an Execution that started, and is still recorded as started, ends. */
@@ -146,7 +162,8 @@ export type DurableWrite =
    * in the same commit, so nothing that started is ever released this way.
    */
   | { kind: 'release-before-start' }
-  | DurableOnlyWrite;
+  | DurableOnlyWrite
+  | DurableGuardWrite;
 
 type Transition = {
   name: string;
@@ -174,7 +191,25 @@ type Transition = {
  *
  * The names that coincide are not the same pair: `activate` in memory reads as `activation-requested` recorded, and `completed` in memory as
  * `started` recorded. A hold and the release before the start change the state and keep the recorded phase.
+ *
+ * It is data too (`durablePairOfPhase`), for the writers that record other data and only ask which pair a phase in memory stands for.
  */
+const phasePairs: Readonly<Record<ExecutionPhase, DurablePair>> = {
+  prepare: { state: 'reserved', phase: 'reserved' },
+  start: { state: 'reserved', phase: 'prepared' },
+  revalidate: { state: 'reserved', phase: 'booted' },
+  credential: { state: 'reserved', phase: 'booted' },
+  activate: { state: 'reserved', phase: 'activation-requested' },
+  started: { state: 'started', phase: 'started' },
+  review: { state: 'started', phase: 'started' },
+  swap: { state: 'started', phase: 'started' },
+  publish: { state: 'started', phase: 'started' },
+  completed: { state: 'started', phase: 'started' },
+  stop: { state: 'ended', phase: 'completed' },
+};
+
+/** The pair the record holds while the machine in memory is in `phase`. */
+export const durablePairOfPhase = (phase: ExecutionPhase): DurablePair => phasePairs[phase];
 const transitions: readonly Transition[] = [
   {
     name: 'boot',
@@ -269,6 +304,9 @@ const transitions: readonly Transition[] = [
  * | recovery-released | reserved, held or ended, in the phase the record carries | released, in that same phase |
  * | recovery-ended | reserved, held or started, in the phase the record carries | ended, in that same phase |
  * | recovery-stopped | ended, in the phase the record carries | ended / stopped |
+ * | credential-issuance | reserved / booted | the same pair |
+ * | credential-renewal | started / started | the same pair |
+ * | credential-grant | from the booted pair on: the reservation in the phase the boot wrote, every other state in the phase the record carries | that same pair |
  *
  * The hold and the release keep the recorded phase, which the hold copies to its own record. A record in any other pair is never written:
  * the write is `stale`, the same answer the table gives a record another process changed — except for the writes of the cessation, the boot
@@ -305,6 +343,19 @@ const durableWrites: Record<DurableWrite['kind'], readonly DurableChange[]> = {
     { from: { state: 'started', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
   ],
   'recovery-stopped': [{ from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'stopped' } }],
+  // The writes that only verify the phase in which they are valid leave the pair they take.
+  'credential-issuance': [{ from: { state: 'reserved', phase: 'booted' }, to: { state: 'reserved', phase: 'booted' } }],
+  'credential-renewal': [{ from: { state: 'started', phase: 'started' }, to: { state: 'started', phase: 'started' } }],
+  // A grant exists from the boot on: its outcome, its stop, its revocation and the withdrawal of the credentials are recorded in any phase
+  // the record carries from then, which the reservation does not write.
+  'credential-grant': [
+    { from: { state: 'reserved', phase: 'booted' }, to: { state: 'reserved', phase: 'booted' } },
+    { from: { state: 'reserved', phase: 'activation-requested' }, to: { state: 'reserved', phase: 'activation-requested' } },
+    { from: { state: 'started', phase: 'kept' }, to: { state: 'started', phase: 'kept' } },
+    { from: { state: 'held', phase: 'kept' }, to: { state: 'held', phase: 'kept' } },
+    { from: { state: 'ended', phase: 'kept' }, to: { state: 'ended', phase: 'kept' } },
+    { from: { state: 'released', phase: 'kept' }, to: { state: 'released', phase: 'kept' } },
+  ],
 };
 
 const keyOf = (event: PhaseEvent): string => {
