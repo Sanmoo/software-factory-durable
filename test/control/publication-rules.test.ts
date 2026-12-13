@@ -698,31 +698,24 @@ test('AC1/AC5: the publication request names the exact commit, branch, base, lea
     verified: { reviewedRound: 1, gates: [{ id: 't1', outcome: 'passed', reason: null }], requiredChecks: [] },
   };
   const continued = publicationPrompt(input);
-  assert.equal(continued.kind, 'prompt');
-  if (continued.kind !== 'prompt') return;
-  assert.match(continued.prompt, /^Factory publication instruction \(publish-only session/);
-  assert.match(continued.prompt, /PUBLISH-ONLY/);
+  assert.match(continued, /^Factory publication instruction \(publish-only session/);
+  assert.match(continued, /PUBLISH-ONLY/);
   // Ticket 18 real run q18-v3: the guest-writable checkout had lost its `origin`; the instruction names the configured repository URL itself.
   assert.ok(
-    continued.prompt.includes(`--force-with-lease=refs/heads/${branch}: https://github.com/acme/project.git ${head}:refs/heads/${branch}`),
+    continued.includes(`--force-with-lease=refs/heads/${branch}: https://github.com/acme/project.git ${head}:refs/heads/${branch}`),
     'empty expectation: the branch must not exist yet',
   );
-  assert.ok(continued.prompt.includes('git ls-remote https://github.com/acme/project.git'));
-  assert.doesNotMatch(continued.prompt, /\borigin\b/, 'never relies on the guest-controlled remote configuration');
-  assert.ok(continued.prompt.includes(marker) && continued.prompt.includes('--draft') && continued.prompt.includes('/skills/pr/SKILL.md'));
-  assert.doesNotMatch(continued.prompt, /gh pr merge|--admin|gh pr ready|--force(?!-with-lease)/);
+  assert.ok(continued.includes('git ls-remote https://github.com/acme/project.git'));
+  assert.doesNotMatch(continued, /\borigin\b/, 'never relies on the guest-controlled remote configuration');
+  assert.ok(continued.includes(marker) && continued.includes('--draft') && continued.includes('/skills/pr/SKILL.md'));
+  assert.doesNotMatch(continued, /gh pr merge|--admin|gh pr ready|--force(?!-with-lease)/);
   const pushed = publicationPrompt({ ...input, expectedRemote: { state: 'present', sha: head } });
-  assert.ok(
-    pushed.kind === 'prompt' &&
-      pushed.prompt.includes(`already holds the verified commit ${head}`) &&
-      !pushed.prompt.includes('git -C /workspace/checkout push'),
-  );
+  assert.ok(pushed.includes(`already holds the verified commit ${head}`) && !pushed.includes('git -C /workspace/checkout push'));
   const updated = publicationPrompt({ ...input, expectedRemote: { state: 'present', sha: 'a'.repeat(40) }, pullRequest: 4 });
   assert.ok(
-    updated.kind === 'prompt' &&
-      updated.prompt.includes(`--force-with-lease=refs/heads/${branch}:${'a'.repeat(40)}`) &&
-      updated.prompt.includes('Do NOT create a pull request: #4') &&
-      !updated.prompt.includes('gh pr create'),
+    updated.includes(`--force-with-lease=refs/heads/${branch}:${'a'.repeat(40)}`) &&
+      updated.includes('Do NOT create a pull request: #4') &&
+      !updated.includes('gh pr create'),
   );
 });
 
@@ -750,23 +743,21 @@ test('Visual evidence: the publication request carries the evidence step and its
     ref: `refs/factory/evidence/${workId}/${head}`,
   });
   const on = publicationPrompt({ ...input, visualEvidence: true });
-  assert.ok(on.kind === 'prompt');
-  assert.ok(on.prompt.includes(`\n${command}\n`), 'the exact command, fenced on its own line');
-  assert.ok(on.prompt.indexOf(command) < on.prompt.indexOf('/skills/pr/SKILL.md'), 'before the body is drafted: the body links need its commit');
-  assert.match(on.prompt, /Visual evidence/);
-  assert.ok(on.prompt.includes('/artifacts/evidence/'));
-  assert.ok(on.prompt.includes('https://github.com/acme/project/raw/<commit>/<file>'), 'the link form the body embeds');
-  assert.ok(on.prompt.includes('of `kind` image as ![<file>]'), 'an image is embedded');
-  assert.ok(on.prompt.includes('of `kind` link as [<file>]'), 'a video is linked, never embedded');
-  assert.match(on.prompt, /empty or absent, skip/i, 'no files: nothing to run');
-  assert.ok(on.prompt.includes('publish them once with this exact command, ALONE as its own bash call'), 'the step says how to publish the files');
-  assert.ok(on.prompt.includes('It prints one JSON line with the evidence'), 'the step says what the command prints');
+  assert.ok(on.includes(`\n${command}\n`), 'the exact command, fenced on its own line');
+  assert.ok(on.indexOf(command) < on.indexOf('/skills/pr/SKILL.md'), 'before the body is drafted: the body links need its commit');
+  assert.match(on, /Visual evidence/);
+  assert.ok(on.includes('/artifacts/evidence/'));
+  assert.ok(on.includes('https://github.com/acme/project/raw/<commit>/<file>'), 'the link form the body embeds');
+  assert.ok(on.includes('of `kind` image as ![<file>]'), 'an image is embedded');
+  assert.ok(on.includes('of `kind` link as [<file>]'), 'a video is linked, never embedded');
+  assert.match(on, /empty or absent, skip/i, 'no files: nothing to run');
+  assert.ok(on.includes('publish them once with this exact command, ALONE as its own bash call'), 'the step says how to publish the files');
+  assert.ok(on.includes('It prints one JSON line with the evidence'), 'the step says what the command prints');
   // The branch already holds the verified commit: no branch push, but the evidence of this head is still published.
   const pushed = publicationPrompt({ ...input, visualEvidence: true, expectedRemote: { state: 'present', sha: head } });
-  assert.ok(pushed.kind === 'prompt' && pushed.prompt.includes(command));
+  assert.ok(pushed.includes(command));
   const off = publicationPrompt({ ...input, visualEvidence: false });
-  assert.ok(off.kind === 'prompt');
-  assert.doesNotMatch(off.prompt, /Visual evidence|\/artifacts\/evidence|python3|refs\/factory/);
+  assert.doesNotMatch(off, /Visual evidence|\/artifacts\/evidence|python3|refs\/factory/);
   assert.deepEqual(publicationPrompt(input), off, 'absent is off: the request of today');
   assert.deepEqual([undefined, true, false].map(usesVisualEvidence), [true, true, false], 'a repository has it on unless it sets false');
 });
@@ -790,12 +781,10 @@ test('Jira ticket 04: a Jira Work publishes with a readable Card reference and n
     expectedRemote: { state: 'absent' },
     verified: { reviewedRound: 1, gates: [], requiredChecks: [] },
   });
-  assert.equal(built.kind, 'prompt');
-  if (built.kind !== 'prompt') return;
-  assert.ok(built.prompt.includes('Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42'));
-  assert.ok(built.prompt.includes('it must contain the readable Card reference "Jira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42"'));
-  assert.ok(built.prompt.includes('no GitHub closing keyword'));
-  assert.doesNotMatch(built.prompt, /Closes #|Ticket #/);
+  assert.ok(built.includes('Jira Card PAG-42 https://equipe.atlassian.net/browse/PAG-42'));
+  assert.ok(built.includes('it must contain the readable Card reference "Jira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42"'));
+  assert.ok(built.includes('no GitHub closing keyword'));
+  assert.doesNotMatch(built, /Closes #|Ticket #/);
 });
 
 test('AC4/AC6: the next publication step follows the Work: evaluate a new verified basis, discover after cessation, nothing while active or settled', () => {
@@ -1182,7 +1171,7 @@ test('the publication request states every fact and step exactly, and is refused
     expectedRemote: { state: 'absent' } as const,
     verified: { reviewedRound: null, gates: [], requiredChecks: [] },
   };
-  const lines = (value: ReturnType<typeof publicationPrompt>) => (value.kind === 'prompt' ? value.prompt.split('\n') : []);
+  const lines = (value: ReturnType<typeof publicationPrompt>) => value.split('\n');
   const remote = 'https://github.com/acme/project.git';
   assert.deepEqual(lines(publicationPrompt(input)), [
     `Factory publication instruction (publish-only session, reason: PUBLISH_ONLY_SESSION): Execution e2 publishes the content verified at the end of Execution e1. Your workspace (/workspace/checkout), branch, commits and /artifacts are preserved. Before anything else inspect git -C /workspace/checkout log and the remote (git ls-remote ${remote}) and never repeat an earlier effect blindly.`,
@@ -1247,7 +1236,7 @@ test('the publication request states every fact and step exactly, and is refused
   );
   // No size of its own: a long reason and the whole lists of findings and notes still make one publication instruction.
   const long = publicationPrompt({ ...input, reason: 'x'.repeat(20000) });
-  assert.deepEqual([long.kind, long.kind === 'prompt' && new TextEncoder().encode(long.prompt).length > 20000], ['prompt', true]);
+  assert.ok(new TextEncoder().encode(long).length > 20000);
 });
 
 const findingsInput = {
@@ -1267,7 +1256,7 @@ const findingsInput = {
   expectedRemote: { state: 'absent' } as const,
   verified: { reviewedRound: 2, gates: [], requiredChecks: [] },
 };
-const promptLines = (value: ReturnType<typeof publicationPrompt>) => (value.kind === 'prompt' ? value.prompt.split('\n') : []);
+const promptLines = (value: ReturnType<typeof publicationPrompt>) => value.split('\n');
 const finding = (overrides: Partial<VerificationTreatment> = {}): VerificationTreatment => ({
   round: 1,
   role: 'standards',
@@ -1347,7 +1336,7 @@ test('the finding list keeps its item limit and says how many were omitted; with
       divergences: ['fix-not-reviewed', 'authorization-not-correlated'],
     }),
   );
-  assert.equal(publicationPrompt({ ...findingsInput, findings: worst }).kind, 'prompt', 'the longest list still fits the request');
+  assert.ok(publicationPrompt({ ...findingsInput, findings: worst }).includes('Reviewer findings'), 'the longest list still fits the request');
 });
 
 test('a finding recorded before its details existed is listed with them as unknown', () => {
@@ -1409,7 +1398,7 @@ test('a note is quoted as data, cut at its limit, and the note list keeps its it
     ),
   );
   const worst = Array.from({ length: publicationNoteLimit }, () => note('spec', 'é'.repeat(500)));
-  assert.equal(publicationPrompt({ ...findingsInput, notes: worst }).kind, 'prompt', 'the longest list still fits the request');
+  assert.ok(publicationPrompt({ ...findingsInput, notes: worst }).includes('Reviewer notes'), 'the longest list still fits the request');
 });
 
 test('the notes of a publication are those of the verification of the Execution whose content it publishes', () => {

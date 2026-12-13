@@ -280,8 +280,8 @@ export function initialPrompt(input: {
   ticket?: TicketBrief | null;
   /** The repository has Visual evidence on: the context names the directory the Factory publishes (the `implement` skill reads it). */
   visualEvidence?: boolean;
-}): { kind: 'prompt'; prompt: string } {
-  const prompt = [
+}): string {
+  return [
     [
       `/implement ${input.ticketUrl}`,
       `repository=${input.repository}`,
@@ -305,5 +305,4 @@ export function initialPrompt(input: {
       : []),
     ...ticketBriefSection(input.ticket),
   ].join('\n');
-  return { kind: 'prompt', prompt };
 }

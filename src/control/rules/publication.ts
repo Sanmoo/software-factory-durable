@@ -1253,7 +1253,7 @@ export function publicationPrompt(input: {
   notes?: readonly VerificationReviewerNote[];
   /** The repository has Visual evidence on (ADR 0021): the request carries the evidence step and its exact command; absent: off. */
   visualEvidence?: boolean;
-}): { kind: 'prompt'; prompt: string } {
+}): string {
   const lease = input.expectedRemote.state === 'absent' ? '' : input.expectedRemote.sha;
   // Ticket 18 (real run q18-v3): the remote is the CONFIGURED repository's URL, never the guest-writable checkout's `origin` (it may be
   // missing or point elsewhere); the delivered publish grant authenticates github.com HTTPS for this command only.
@@ -1301,14 +1301,13 @@ export function publicationPrompt(input: {
     'Never merge, approve, mark ready, close, push to the base or to any other branch or tag, force-push without that explicit lease, or change labels, assignees or other pull requests. ' +
       'End with a short final message (the pull request URL). The Factory discovers and verifies the publication itself; your message is not evidence.',
   ];
-  const prompt = withNotice(input.recreated, [
+  return withNotice(input.recreated, [
     `Factory publication instruction (publish-only session, reason: ${input.reason}): Execution ${input.executionId} publishes the content verified at the end of ` +
       `Execution ${input.previousExecutionId}. ${preservationClaim(input.recreated, `Your workspace (${input.checkout}), branch, commits and /artifacts are preserved.`)} ` +
       `Before anything else inspect git -C ${input.checkout} log and the remote (git ls-remote ${remote}) and never repeat an earlier effect blindly.`,
     ...facts,
     ...steps,
   ]).join('\n');
-  return { kind: 'prompt', prompt };
 }
 
 /** At most this many findings in the publication request, so that the section of the description stays well inside its size limit. */

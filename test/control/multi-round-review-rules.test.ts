@@ -351,10 +351,7 @@ test('initial, continuation and recovery prompts all keep `review-rounds=multi` 
     workId: 'w',
     executionId: 'e2',
   };
-  const initial = (reviewRounds: boolean) => {
-    const value = initialPrompt({ ...base, reviews: true, scopeUpdates: [], reviewRounds });
-    return value.kind === 'prompt' ? value.prompt : '';
-  };
+  const initial = (reviewRounds: boolean) => initialPrompt({ ...base, reviews: true, scopeUpdates: [], reviewRounds });
   assert.match(initial(true), /^\/implement \S+ .* reviews=factory-handoff review-rounds=multi$/);
   assert.doesNotMatch(initial(false), /review-rounds=multi/);
   const continued = (reviewRounds: boolean) => {
@@ -370,8 +367,8 @@ test('initial, continuation and recovery prompts all keep `review-rounds=multi` 
   };
   assert.match(continued(true), /^continue\n[\s\S]*\nExecution context: reviews=factory-handoff review-rounds=multi\n/);
   assert.doesNotMatch(continued(false), /review-rounds=multi/);
-  const recovered = (reviewRounds: boolean) => {
-    const value = recoveryPrompt({
+  const recovered = (reviewRounds: boolean) =>
+    recoveryPrompt({
       ...base,
       skillDirectory: '/artifacts/factory/skill-pack/p',
       previousExecutionId: 'e1',
@@ -380,8 +377,6 @@ test('initial, continuation and recovery prompts all keep `review-rounds=multi` 
       replacement: { reason: 'SESSION_LOST' },
       reviewRounds,
     });
-    return value.kind === 'prompt' ? value.prompt : '';
-  };
   assert.match(recovered(true), /previous-execution=e1 reviews=factory-handoff review-rounds=multi\n/);
   assert.doesNotMatch(recovered(false), /review-rounds=multi/);
 });

@@ -300,7 +300,7 @@ export function recoveryPrompt(input: {
   recreated?: RecreatedContext | null;
   /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
   ticket?: TicketBrief | null;
-}): { kind: 'prompt'; prompt: string } {
+}): string {
   const known = input.known;
   // Identities the Factory observed are quoted only in their exact canonical form (otherwise omitted, never interpreted).
   const versions = known?.versions
@@ -380,5 +380,5 @@ export function recoveryPrompt(input: {
         : []),
       ...(input.repair ?? []),
     ]).join('\n');
-  return { kind: 'prompt', prompt: build() };
+  return build();
 }

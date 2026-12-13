@@ -335,7 +335,7 @@ export function createActivationPlan(deps: {
         ticket: ticketBriefOf(work.ticket, execution.request),
         visualEvidence: visualEvidenceOf(configuredScope(work)),
       });
-      return { kind: 'ready', prompt: withNotice(recreated, [initial.prompt, ...moved]).join('\n'), resume: null, decision: null, continuation: null };
+      return { kind: 'ready', prompt: withNotice(recreated, [initial, ...moved]).join('\n'), resume: null, decision: null, continuation: null };
     }
     if (resume.reason === 'PUBLICATION_REQUESTED') return publicationPlan(work, execution, prepared, pack, current ?? null, skillDirectory);
     if (resume.reason === 'HUMAN_CHANGE_INCORPORATION') return reconciliationPlan(work, execution, prepared, current ?? null, skillDirectory);
@@ -440,7 +440,7 @@ export function createActivationPlan(deps: {
           })
         : null,
     });
-    return { kind: 'ready', prompt: recovered.prompt, resume, decision, continuation: null };
+    return { kind: 'ready', prompt: recovered, resume, decision, continuation: null };
   }
   /**
    * What the boots of each environment consumed, each read from the adapter its Execution ran on (the same Work's environment may exist
@@ -611,7 +611,7 @@ export function createActivationPlan(deps: {
       notes: publicationReviewerNotes(current, requested.verified.executionId),
       visualEvidence: visualEvidenceOf(configuredScope(work)),
     });
-    return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
+    return { kind: 'ready', prompt, resume, decision, continuation: null };
   }
 
   /**
@@ -689,7 +689,7 @@ export function createActivationPlan(deps: {
       recreated: prepared.recreated?.notice ?? null,
       ticket: ticketBriefOf(work.ticket, execution.request),
     });
-    return { kind: 'ready', prompt: prompt.prompt, resume, decision, continuation: null };
+    return { kind: 'ready', prompt, resume, decision, continuation: null };
   }
 
   return { activationPlan };

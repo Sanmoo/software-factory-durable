@@ -188,7 +188,7 @@ export function reconciliationPrompt(input: {
   recreated?: RecreatedContext | null;
   /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
   ticket?: TicketBrief | null;
-}): { kind: 'prompt'; prompt: string } {
+}): string {
   const human = input.humanTip;
   const tip = input.originTip;
   const build = () =>
@@ -215,7 +215,7 @@ export function reconciliationPrompt(input: {
       `Never push, force-push, open or edit a pull request: publication is a separate Factory activation with an explicit lease on exactly ${tip}. ` +
         'Incorporating this change does not change the request, its scope or the budget.',
     ]).join('\n');
-  return { kind: 'prompt', prompt: build() };
+  return build();
 }
 
 /**
