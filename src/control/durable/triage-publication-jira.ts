@@ -139,6 +139,8 @@ export function jiraTriagePublisher(access: AccessDependencies): TriagePublisher
     return { fallback: { code: 'TRIAGE_COMPONENT_NOT_WRITTEN' as const, componentId, repository: repositoryOf(request, componentId) } };
   }
   return {
+    // The characters of the composed text, which is what Jira holds; the adapter measures a converted comment by its serialized ADF,
+    // whose bound it keeps itself and may need adjusting on its own.
     commentLimit: 32767,
     // The comment is written as converted Markdown, and the adapter reads back at most 2,000 blocks of a comment: more lines than this
     // could come back unreadable, and a comment it could not read back would never be recognised as published.

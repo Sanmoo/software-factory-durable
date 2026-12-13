@@ -33,8 +33,8 @@ const contents: Partial<Record<ConversationComment['kind'], (ref: string, body: 
 function questionBody({ questionId, question, context, ref }: QuestionText) {
   return ref ? jiraQuestionBody({ ref, question: cardStep(question, questionId, ref), context }) : '';
 }
-/** Jira holds 32,767 characters in a comment; the header line takes its share. */
-const jiraCommentLimit = 32767 - 100;
+/** Characters of a comment under its reserved header: Jira holds 32,767, and the header line takes its share. */
+const commentLimitUnderHeader = 32767 - 100;
 /** One paragraph per line, and the adapter reads back at most 2,000 blocks of a comment: a comment not read back is never recognised. */
 const jiraCommentMaxLines = 1900 - 1;
 
@@ -49,7 +49,7 @@ export function jiraConversation(tracker: Pick<JiraOriginTracker, 'listComments'
     return { accountId: observed.accountId };
   }
   return {
-    commentLimit: jiraCommentLimit,
+    commentLimit: commentLimitUnderHeader,
     commentMaxLines: jiraCommentMaxLines,
     format: 'adf',
     referenced: true,
