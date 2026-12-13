@@ -24,11 +24,39 @@ const appDeletion: Record<string, PushActivity> = {
   },
 };
 const unreadable: Record<string, PushActivity> = { [`refs/heads/${b.branch}`]: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } };
+/** The head Work B's own branch reached with the Factory App's pushes after the snapshot: the head its own pull request merged. */
+const merged = '7'.repeat(40);
+/** GitHub's push activity of Work B's branch: the App's push in the window, then whoever merged deleting the branch at that merged head. */
+const appPushThenMergedDeletion: Record<string, PushActivity> = {
+  [`refs/heads/${b.branch}`]: {
+    state: 'complete',
+    truncated: false,
+    entries: [
+      { before: merged, after: '0'.repeat(40), type: 'branch_deletion', actor: { login: 'sanmoo', id: 4242 }, at: 'y' },
+      { before: b.head, after: merged, type: 'push', actor: { login: app.login, id: app.id }, at: 'x' },
+    ],
+  },
+};
+type Entry = { before: string; after: string; type: string; actor: { login: string; id: number } | null; at: string };
+/** GitHub's push activity of Work B's branch, newest first, as these entries state it: a complete page. */
+const activityOf = (...entries: Entry[]): Record<string, PushActivity> => ({
+  [`refs/heads/${b.branch}`]: { state: 'complete', truncated: false, entries },
+});
+/** The merger deleting Work B's branch at `from` (the head its own pull request merged, in these cases). */
+const deletionAt = (from: string, actor: Entry['actor'] = { login: 'sanmoo', id: 4242 }): Entry => ({
+  before: from,
+  after: '0'.repeat(40),
+  type: 'branch_deletion',
+  actor,
+  at: 'z',
+});
+/** The Factory App moving Work B's branch from `before` to `after`. */
+const appPush = (before: string, after: string = merged): Entry => ({ before, after, type: 'push', actor: { login: app.login, id: app.id }, at: 'x' });
 /** Another Work's Cleanup as Control records it: its own branch resource, at the merged head of the delivery that made it Delivered. */
 const cleanupOf = (outcome: string | null, headSha: string | null = b.head) => ({
   branch: b.branch,
   headSha,
-  outcome: (outcome ?? 'other') as 'removed' | 'intended' | 'other',
+  outcome: (outcome ?? 'other') as 'removed' | 'absent' | 'intended' | 'other',
 });
 const decide = (input: {
   refs?: Record<string, string>;
@@ -57,6 +85,59 @@ test("the deletion another Work's own Cleanup recorded is not the guest's effect
   );
 });
 
+test("a Delivered Work's branch that moved in the window and was deleted at its merged head is not the guest's effect", () => {
+  // The branch took the App's pushes after the snapshot, so the tip of the snapshot is no longer the merged head, and GitHub deleted the branch on
+  // the merge: the Cleanup of that Work found it gone and recorded `absent`, so a `removed` result never exists.
+  assert.deepEqual(outcome(decide({ activity: appPushThenMergedDeletion, cleanups: [cleanupOf('absent', merged)] })), ['linked', []]);
+  // The same branch deleted by that Work's Cleanup at the merged head (`removed`) after moving in the window is explained as well.
+  assert.deepEqual(outcome(decide({ activity: appPushThenMergedDeletion, cleanups: [cleanupOf('removed', merged)] })), ['linked', []]);
+  // No push in the window: the deletion leaves from the snapshot tip, which is the merged head.
+  assert.deepEqual(outcome(decide({ activity: appDeletion, cleanups: [cleanupOf('absent')] })), ['linked', []]);
+  // The actor of the deletion is whoever merged, and only the head it leaves from and the App's pushes enter the rule.
+  assert.deepEqual(
+    outcome(
+      decide({
+        before: { ...main, [`refs/heads/${b.branch}`]: merged },
+        activity: activityOf(deletionAt(merged), appPush(b.head, merged)),
+        cleanups: [cleanupOf('absent', merged)],
+      }),
+    ),
+    ['linked', []],
+  );
+});
+
+test('a deletion whose push chain the activity does not prove keeps blocking', () => {
+  const blocked = ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]] as const;
+  const blocking = (input: Parameters<typeof decide>[0]) => outcome(decide(input));
+  // Nothing read: the chain from the snapshot tip to the merged head is unknown, so the deletion at that head is no explanation.
+  assert.deepEqual(blocking({ activity: unreadable, cleanups: [cleanupOf('absent', merged)] }), [...blocked]);
+  // The activity is complete and names no push at all: the App's push of the window is missing from it.
+  assert.deepEqual(blocking({ activity: activityOf(), cleanups: [cleanupOf('absent', merged)] }), [...blocked]);
+  // The page holds the deletion alone: the pushes of the window are beyond what was read (a truncated page says the same).
+  const deletionOnly = { [`refs/heads/${b.branch}`]: { state: 'complete' as const, truncated: true, entries: [deletionAt(merged)] } };
+  assert.deepEqual(blocking({ activity: deletionOnly, cleanups: [cleanupOf('absent', merged)] }), [...blocked]);
+  // A push of the window with no actor: who moved the branch is not known.
+  assert.deepEqual(blocking({ activity: activityOf(deletionAt(merged), { ...appPush(b.head), actor: null }), cleanups: [cleanupOf('absent', merged)] }), [
+    ...blocked,
+  ]);
+  // The deletion itself with no actor: the chain reaches the merged head but not from where.
+  assert.deepEqual(blocking({ activity: activityOf(deletionAt(merged, null), appPush(b.head)), cleanups: [cleanupOf('absent', merged)] }), [...blocked]);
+  // Another actor moved the branch in the window besides the App: the chain from the snapshot tip is not the App's own work.
+  assert.deepEqual(
+    blocking({
+      activity: activityOf(deletionAt(merged), { ...appPush('d'.repeat(40)), actor: { login: 'a-developer', id: 77 } }, appPush(b.head, 'd'.repeat(40))),
+      cleanups: [cleanupOf('absent', merged)],
+    }),
+    [...blocked],
+  );
+  // The branch disappeared from another head than the one its own pull request merged.
+  assert.deepEqual(blocking({ activity: activityOf(deletionAt('d'.repeat(40)), appPush(b.head, 'd'.repeat(40))), cleanups: [cleanupOf('absent', merged)] }), [
+    ...blocked,
+  ]);
+  // No merged head to compare with: that Work was never Delivered, so its branch is never cleaned.
+  assert.deepEqual(blocking({ activity: appPushThenMergedDeletion, cleanups: [cleanupOf('absent', null)] }), [...blocked]);
+});
+
 test('a deletion no recorded Cleanup explains keeps blocking', () => {
   const blocking = (input: Parameters<typeof decide>[0]) => outcome(decide(input));
   assert.deepEqual(blocking({ cleanups: [] }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]], 'no registered cleanup');
@@ -65,7 +146,11 @@ test('a deletion no recorded Cleanup explains keeps blocking', () => {
     ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]],
     'an unread activity counts',
   );
-  assert.deepEqual(blocking({ cleanups: [cleanupOf('absent')] }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]], 'the branch was already gone');
+  assert.deepEqual(
+    blocking({ activity: unreadable, cleanups: [cleanupOf('absent')] }),
+    ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]],
+    'the branch was already gone, and the activity cannot say from where',
+  );
   assert.deepEqual(blocking({ cleanups: [cleanupOf('failed')] }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]], 'the cleanup failed');
   assert.deepEqual(blocking({ cleanups: [cleanupOf('kept')] }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]], 'the cleanup kept the branch');
   assert.deepEqual(blocking({ cleanups: [cleanupOf(null)] }), ['blocked', [`UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`]], 'no attempt recorded');
