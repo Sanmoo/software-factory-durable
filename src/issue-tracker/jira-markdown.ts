@@ -14,7 +14,11 @@ export type AdfNode = {
 export type AdfMark = { type: string; attrs?: Record<string, unknown> | undefined };
 export type AdfDocument = { type: 'doc'; version: 1; content: AdfNode[] };
 
-/** Characters Jira Cloud holds in one comment: a conversion that would exceed it is sent as plain text, as before the conversion. */
+/**
+ * Characters Jira Cloud holds in one comment: a conversion that would exceed it is sent as plain text, as before the conversion. The
+ * publishers of the Control state the same bound on their own, because they reach the adapter through its contract and never by importing
+ * a value of this module; changing it here means changing it there too.
+ */
 export const jiraCommentLimit = 32767;
 /** Levels of list nesting a converted comment keeps; a deeper list sends the whole comment as plain text. */
 const maxListDepth = 4;
