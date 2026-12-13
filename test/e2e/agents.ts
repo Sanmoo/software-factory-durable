@@ -393,6 +393,16 @@ export function narratedAgents(input: {
       .catch(error => failures.push(error));
   };
 
+  /** The Builder records `text` as a Nota do Builder with its own tool, in the call it is in: the step fails when the tool refuses it. */
+  const noteOf = async (call: HeldCall, text: string) => {
+    const ticketNote = recordedTicketNote(call.request.context, await createRecords({ root: input.root }), () => {
+      throw new Error('a nota não foi preservada nos Records');
+    });
+    const noted = await ticketNote.execute('ticket-note-1', { text }, undefined, undefined, undefined as never);
+    if (noted.details === undefined || !JSON.stringify(noted.details).includes('noteId'))
+      throw new Error(`a ferramenta ticket_note não aceitou a nota: ${JSON.stringify(noted.content)}`);
+  };
+
   /** The Builder publishes its workspace on the Work branch, with the exact command the factory's call names. */
   const preserve = (call: HeldCall) =>
     call.act(async tools => {
@@ -514,12 +524,7 @@ export function narratedAgents(input: {
     async builderNotes(until: Until, { text, workId, commit = proposalHead }: { text: string; workId?: string | undefined; commit?: string | undefined }) {
       const call = await take(until, 'o Builder', workId);
       await call.act(async tools => {
-        const ticketNote = recordedTicketNote(call.request.context, await createRecords({ root: input.root }), () => {
-          throw new Error('a nota não foi preservada nos Records');
-        });
-        const noted = await ticketNote.execute('ticket-note-1', { text }, undefined, undefined, undefined as never);
-        if (noted.details === undefined || !JSON.stringify(noted.details).includes('noteId'))
-          throw new Error(`a ferramenta ticket_note não aceitou a nota: ${JSON.stringify(noted.content)}`);
+        await noteOf(call, text);
         const round = call.request.handoff?.rounds?.first ?? 1;
         afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }, commit), round);
         return 'waits';
@@ -533,12 +538,7 @@ export function narratedAgents(input: {
     async builderNotesAndWorks(until: Until, text: string) {
       const call = await take(until, 'o Builder');
       await call.act(async () => {
-        const ticketNote = recordedTicketNote(call.request.context, await createRecords({ root: input.root }), () => {
-          throw new Error('a nota não foi preservada nos Records');
-        });
-        const noted = await ticketNote.execute('ticket-note-1', { text }, undefined, undefined, undefined as never);
-        if (noted.details === undefined || !JSON.stringify(noted.details).includes('noteId'))
-          throw new Error(`a ferramenta ticket_note não aceitou a nota: ${JSON.stringify(noted.content)}`);
+        await noteOf(call, text);
         return 'waits';
       });
     },
