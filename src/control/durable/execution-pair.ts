@@ -1,5 +1,5 @@
 // The pair (state, recorded phase) the phase table declares, applied to the Execution record a commit the caller already holds: the
-// transition of a phase event and the writes that do not step the machine in memory (the end, the hold and the release before the start).
+// transition of a phase event and every write that does not step the machine in memory, as the pure table of `control/rules` names them.
 // It reads the pure table and nothing else, so the writer of the phase events and the Execution's own writers share it without either
 // depending on the other.
 
