@@ -297,3 +297,13 @@ test('a comment without the flag is projected as it always was: one line per par
   const lines = ['[Software Factory · Impedimento I-1]', 'Primeira.', '', 'Terceira.'];
   assert.deepEqual(tracker.commentText({ lines }), lines.join('\n'));
 });
+
+test('a refusal of a converted body is a write not applied, with its code, and it is never retried as plain text', async () => {
+  const { calls, transport } = recording(() => failure('JIRA_REQUEST_REJECTED', 400));
+  const result = await createJiraTracker({ scopes: [scope], transport: () => transport }).publishComment(ref, {
+    lines: ['m', '## Parecer', '', '- um'],
+    markdown: true,
+  });
+  assert.deepEqual([result.kind, result.kind === 'published' ? '' : result.code], ['failed', 'JIRA_REQUEST_REJECTED']);
+  assert.equal(calls.length, 1, 'the comment is never sent a second time as plain text');
+});
