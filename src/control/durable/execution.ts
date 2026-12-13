@@ -42,7 +42,7 @@ import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
-import { applyDurableWrite } from './execution-phases.js';
+import { applyDurableWrite } from './execution-pair.js';
 import { durableWriteOf, type DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';

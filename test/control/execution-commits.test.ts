@@ -18,7 +18,8 @@ import {
   recordTimeout,
   releaseBeforeStart,
 } from '../../src/control/durable/execution.js';
-import { applyDurableWrite, applyPhaseTransition, recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
+import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
+import { applyDurableWrite, applyPhaseTransition } from '../../src/control/durable/execution-pair.js';
 import { followRewrittenHistory, settleBranchAbsent } from '../../src/control/durable/origin-divergence.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
