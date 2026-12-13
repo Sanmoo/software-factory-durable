@@ -176,6 +176,8 @@ function gatesOf(execution: ExecutionView): ChainExecutionView['gates'] {
   // A verification recorded before the declaration carried a reason has none: the null the view documents, never undefined.
   return verification.gates.map(gate => ({ id: gate.id, outcome: gate.outcome, reason: gate.reason ?? null }));
 }
+/** The Factory definition commit the Execution fixed; null on a record written before it (never inferred). */
+const definitionCommitOf = (execution: ExecutionView) => execution.definitionCommit ?? null;
 function chainExecution(execution: ExecutionView): ChainExecutionView {
   return {
     executionId: execution.executionId,
@@ -187,7 +189,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     code: execution.end?.code ?? execution.held?.code ?? null,
     cause: interruptionCauseOf(execution),
     adapter: adapterView(execution),
-    definitionCommit: execution.definitionCommit ?? null,
+    definitionCommit: definitionCommitOf(execution),
     environment: execution.dispatch.environment,
     boot: execution.dispatch.boot,
     startedAt: execution.start?.confirmedAt ?? null,

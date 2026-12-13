@@ -292,26 +292,22 @@ test(
   },
 );
 
-test(
-  'SIGINT and SIGTERM to the launcher end the owner without recreating it, whatever the owner exits with',
-  { timeout: remainingMs() },
-  async t => {
-    const parent = await mkdtemp(join(tmpdir(), 'factory-signal-'));
-    const root = join(parent, 'installation');
-    await prepareController(root);
-    t.after(() => rm(parent, { recursive: true, force: true }));
-    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-      await rm(join(parent, 'bin'), { recursive: true, force: true });
-      await rm(join(parent, 'flock-calls'), { force: true });
-      const started = join(parent, 'started');
-      await rm(started, { force: true });
-      // The stand-in owner answers the signal with a code of its own: the stop still wins, and no new controller starts.
-      const flock = await flockStandIn(parent, `trap "exit 75" INT TERM; touch ${started}; while :; do sleep 0.05; done`);
-      const owner = launch(root, false, flock.env);
-      await until('stand-in owner started', async () => (await lstat(started).catch(() => undefined)) && true);
-      owner.child.kill(signal);
-      assert.equal(await owner.ended, 75);
-      assert.equal(await flock.calls(), 1, `${signal} is not followed by a recreation`);
-    }
-  },
-);
+test('SIGINT and SIGTERM to the launcher end the owner without recreating it, whatever the owner exits with', { timeout: remainingMs() }, async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'factory-signal-'));
+  const root = join(parent, 'installation');
+  await prepareController(root);
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    await rm(join(parent, 'bin'), { recursive: true, force: true });
+    await rm(join(parent, 'flock-calls'), { force: true });
+    const started = join(parent, 'started');
+    await rm(started, { force: true });
+    // The stand-in owner answers the signal with a code of its own: the stop still wins, and no new controller starts.
+    const flock = await flockStandIn(parent, `trap "exit 75" INT TERM; touch ${started}; while :; do sleep 0.05; done`);
+    const owner = launch(root, false, flock.env);
+    await until('stand-in owner started', async () => (await lstat(started).catch(() => undefined)) && true);
+    owner.child.kill(signal);
+    assert.equal(await owner.ended, 75);
+    assert.equal(await flock.calls(), 1, `${signal} is not followed by a recreation`);
+  }
+});

@@ -190,6 +190,10 @@ export const activeExecution = (execution: ExecutionView | null) =>
  * it has no impediment; the native dependency evaluation is the one produced by THIS dispatch attempt and is satisfied; a Slot is free.
  * Writes the Execution identity, its Slot, the dispatch intent and the Work's own branch. Nothing external happens before this commit.
  */
+/** The Execution record with the Factory definition commit it fixed at its dispatch (absent: a record written before it, never inferred). */
+const withDefinitionCommit = (execution: ExecutionView, commit: string | undefined): ExecutionView =>
+  commit === undefined ? execution : { ...execution, definitionCommit: commit };
+
 export async function admitExecution(
   session: Session,
   input: {
@@ -386,13 +390,12 @@ export async function admitExecution(
       counterOf(work.budget, decision.counter).reserved = executionId;
       budgetHistory(work, 'budget-reserved', executionId, decision.counter);
     }
-    const execution: ExecutionView = {
+    const reserved: ExecutionView = {
       executionId,
       invocationId: `builder-${executionId}`,
       mode: admissionMode(input),
       state: 'reserved',
       adapter: chosen.adapter,
-      ...(input.definitionCommit ? { definitionCommit: input.definitionCommit } : {}),
       slot: { held: true, capacity: chosen.capacity, reservedAt: now, releasedAt: null },
       admission: {
         attemptId: input.attemptId,
@@ -442,6 +445,8 @@ export async function admitExecution(
       },
       interruption: input.interruption ?? null,
     };
+    // Spec #967: the Execution fixes the definition in force at this dispatch; a record written before it names none.
+    const execution = withDefinitionCommit(reserved, input.definitionCommit);
     chosen.occupancy.held[executionId] = input.work_id;
     if (work.execution) work.previousExecutions = [...(work.previousExecutions ?? []), work.execution];
     noteStackLeft(work, input.request.base, executionId);

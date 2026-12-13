@@ -144,11 +144,7 @@ function definitionPort(started: { commit: string; composed: FactoryDefinitionIn
   return { port, held, inForce: () => inForce, schedule: (entry: { commit: string; composed: FactoryDefinitionInForce }) => void (pending = entry) };
 }
 
-async function harness(
-  t: { after(fn: () => Promise<void>): void },
-  remote: Remote,
-  input: { hang?: Promise<void>; definition?: FactoryDefinitionPort },
-) {
+async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, input: { hang?: Promise<void>; definition?: FactoryDefinitionPort }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-definition-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
@@ -186,79 +182,83 @@ async function harness(
   return { github, execution, status, works, show, cycle, storagePath };
 }
 
-test('spec #967: the definition applied at the end of a cycle never reaches the Execution already dispatched, and governs the next one', { timeout: 120000 }, async t => {
-  let release!: () => void;
-  const hang = new Promise<void>(resolve => (release = resolve));
-  // A failure before the release must not leave the Builder (and the owner stop) waiting for ever.
-  t.after(() => release());
-  const second = remoteIssue(7);
-  second.ref = { ...second.ref, repository: 'acme/other', repositoryId: 4 };
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3), second] };
-  const first: { commit: string; composed: FactoryDefinitionInForce } = { commit: '1'.repeat(40), composed: {} };
-  const next: { commit: string; composed: FactoryDefinitionInForce } = { commit: '2'.repeat(40), composed: {} };
-  const definition = definitionPort(first);
-  const h = await harness(t, remote, { hang, definition: definition.port });
-  // The definitions the port composes keep the test's own boundaries and access: only the commit and the repositories change.
-  const inForce = (composed: FactoryDefinitionInForce) => {
-    composed.execution = h.execution.ports;
-    composed.access = {
-      tracker: h.github.tracker,
-      repository: h.github.repository,
-      repositories: [scope],
-      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+test(
+  'spec #967: the definition applied at the end of a cycle never reaches the Execution already dispatched, and governs the next one',
+  { timeout: 120000 },
+  async t => {
+    let release!: () => void;
+    const hang = new Promise<void>(resolve => (release = resolve));
+    // A failure before the release must not leave the Builder (and the owner stop) waiting for ever.
+    t.after(() => release());
+    const second = remoteIssue(7);
+    second.ref = { ...second.ref, repository: 'acme/other', repositoryId: 4 };
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3), second] };
+    const first: { commit: string; composed: FactoryDefinitionInForce } = { commit: '1'.repeat(40), composed: {} };
+    const next: { commit: string; composed: FactoryDefinitionInForce } = { commit: '2'.repeat(40), composed: {} };
+    const definition = definitionPort(first);
+    const h = await harness(t, remote, { hang, definition: definition.port });
+    // The definitions the port composes keep the test's own boundaries and access: only the commit and the repositories change.
+    const inForce = (composed: FactoryDefinitionInForce) => {
+      composed.execution = h.execution.ports;
+      composed.access = {
+        tracker: h.github.tracker,
+        repository: h.github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+      };
+      return composed;
     };
-    return composed;
-  };
-  inForce(first.composed);
-  const applied = inForce(next.composed);
-  // The applied definition composes DIFFERENT Builder policies: only the definition the Execution fixed explains its activation.
-  applied.execution = { ...h.execution.ports, builder: builderPolicies(false) };
-  await untilHolds(
-    'the Execution of the first repository is dispatched',
-    async () => (await h.works()).some(work => work.execution?.state === 'reserved' || work.execution?.state === 'started'),
-    5,
-  );
-  const [runningWork] = await h.works();
-  assert.equal(runningWork!.execution!.definitionCommit, first.commit, 'the record keeps the commit the Execution fixed');
-  assert.equal((await h.show(runningWork!.work_id)).chain.executions[0]!.definitionCommit, first.commit, 'factory show names it');
+    inForce(first.composed);
+    const applied = inForce(next.composed);
+    // The applied definition composes DIFFERENT Builder policies: only the definition the Execution fixed explains its activation.
+    applied.execution = { ...h.execution.ports, builder: builderPolicies(false) };
+    await untilHolds(
+      'the Execution of the first repository is dispatched',
+      async () => (await h.works()).some(work => work.execution?.state === 'reserved' || work.execution?.state === 'started'),
+      5,
+    );
+    const [runningWork] = await h.works();
+    assert.equal(runningWork!.execution!.definitionCommit, first.commit, 'the record keeps the commit the Execution fixed');
+    assert.equal((await h.show(runningWork!.work_id)).chain.executions[0]!.definitionCommit, first.commit, 'factory show names it');
 
-  // A cycle reads the applied definition and turns it into the one in force at its end: nothing stops, nothing is paused, and the
-  // Execution in progress keeps the commit it fixed.
-  applied.access = { ...applied.access!, repositories: [scope, otherScope], sources: access([scope, otherScope]).sources };
-  // The developer merges the definition now: the port has it from the next cycle on.
-  definition.schedule({ commit: next.commit, composed: applied });
-  await h.cycle();
-  assert.equal(definition.port.commit(), next.commit, 'the applied definition is the one in force in the same owner');
-  const status = await h.status();
-  assert.equal(status.paused, false, 'an application never pauses the installation');
-  assert.deepEqual(
-    (status.definitionTransitions ?? []).map(item => [item.work_id, item.commit]),
-    [[runningWork!.work_id, first.commit]],
-    'the Execution in progress is shown with the commit it fixed while it differs from the one in force',
-  );
-
-  // Its Builder activation, after the application, carries the Builder policies of the definition the Execution fixed.
-  release();
-  for (let cycle = 0; cycle < 4 && (await h.works()).find(work => work.work_id === runningWork!.work_id)?.execution?.state !== 'ended'; cycle += 1)
+    // A cycle reads the applied definition and turns it into the one in force at its end: nothing stops, nothing is paused, and the
+    // Execution in progress keeps the commit it fixed.
+    applied.access = { ...applied.access!, repositories: [scope, otherScope], sources: access([scope, otherScope]).sources };
+    // The developer merges the definition now: the port has it from the next cycle on.
+    definition.schedule({ commit: next.commit, composed: applied });
     await h.cycle();
-  assert.equal(
-    (await h.works()).find(work => work.work_id === runningWork!.work_id)?.execution?.state,
-    'ended',
-    `the Execution of the first repository ends: ${JSON.stringify((await h.works()).find(work => work.work_id === runningWork!.work_id))}`,
-  );
-  assert.deepEqual(
-    h.execution.activations.map(item => [item.executionId, item.copyOutput]),
-    [[runningWork!.execution!.executionId, true]],
-    'the activation kept the Builder policies of the definition the Execution fixed',
-  );
+    assert.equal(definition.port.commit(), next.commit, 'the applied definition is the one in force in the same owner');
+    const status = await h.status();
+    assert.equal(status.paused, false, 'an application never pauses the installation');
+    assert.deepEqual(
+      (status.definitionTransitions ?? []).map(item => [item.work_id, item.commit]),
+      [[runningWork!.work_id, first.commit]],
+      'the Execution in progress is shown with the commit it fixed while it differs from the one in force',
+    );
 
-  // The repository the applied definition adds is admitted from the cycle after the application (its own dispatch needs the next
-  // polling round of the new repository, which this flow test does not narrate).
-  for (let cycle = 0; cycle < 8 && !(await h.works()).some(work => work.repository.repository === 'acme/other'); cycle += 1) await h.cycle();
-  const admitted = (await h.works()).find(work => work.repository.repository === 'acme/other');
-  assert.ok(admitted, 'a repository the applied definition adds is admitted from the next cycle');
-  assert.deepEqual((await h.status()).polling.repositories.map(item => item.repository).sort(), ['acme/other', 'acme/project']);
-});
+    // Its Builder activation, after the application, carries the Builder policies of the definition the Execution fixed.
+    release();
+    for (let cycle = 0; cycle < 4 && (await h.works()).find(work => work.work_id === runningWork!.work_id)?.execution?.state !== 'ended'; cycle += 1)
+      await h.cycle();
+    assert.equal(
+      (await h.works()).find(work => work.work_id === runningWork!.work_id)?.execution?.state,
+      'ended',
+      `the Execution of the first repository ends: ${JSON.stringify((await h.works()).find(work => work.work_id === runningWork!.work_id))}`,
+    );
+    assert.deepEqual(
+      h.execution.activations.map(item => [item.executionId, item.copyOutput]),
+      [[runningWork!.execution!.executionId, true]],
+      'the activation kept the Builder policies of the definition the Execution fixed',
+    );
+
+    // The repository the applied definition adds is admitted from the cycle after the application (its own dispatch needs the next
+    // polling round of the new repository, which this flow test does not narrate).
+    for (let cycle = 0; cycle < 8 && !(await h.works()).some(work => work.repository.repository === 'acme/other'); cycle += 1) await h.cycle();
+    const admitted = (await h.works()).find(work => work.repository.repository === 'acme/other');
+    assert.ok(admitted, 'a repository the applied definition adds is admitted from the next cycle');
+    assert.deepEqual((await h.status()).polling.repositories.map(item => item.repository).sort(), ['acme/other', 'acme/project']);
+  },
+);
 
 test('spec #967: the automatic pause a former Release recorded is discarded at the start, and the installation is not paused', { timeout: 120000 }, async t => {
   const remote: Remote = { pulls: {}, issues: [] };
