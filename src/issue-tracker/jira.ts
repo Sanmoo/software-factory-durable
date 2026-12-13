@@ -24,6 +24,7 @@ import type {
 } from './jira-types.js';
 import { jiraStatusCategories } from './jira-types.js';
 import { adfPlainText } from './jira-adf-text.js';
+import { adfProjection, jiraCommentBody, jiraCommentText } from './jira-markdown.js';
 import type { JiraRequest, JiraResponse, JiraTransport } from './jira-http.js';
 
 /**
@@ -111,17 +112,6 @@ const adfNodeSchema: z.ZodType<AdfNode> = z.lazy(() =>
   z.object({ type: z.string().max(64), text: z.string().max(65536).optional(), content: z.array(adfNodeSchema).max(2000).optional() }),
 );
 const adfDocSchema = z.object({ type: z.literal('doc'), content: z.array(adfNodeSchema).max(2000) });
-/** Plain text of an ADF document: one line per top-level block, text nodes concatenated, hard breaks as new lines. */
-const adfText = (doc: z.infer<typeof adfDocSchema>) => {
-  const inline = (node: AdfNode): string =>
-    node.type === 'text' ? (node.text ?? '') : node.type === 'hardBreak' ? '\n' : (node.content ?? []).map(inline).join('');
-  return doc.content.map(inline).join('\n');
-};
-const adfOf = (lines: readonly string[]) => ({
-  type: 'doc',
-  version: 1,
-  content: lines.map(text => (text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' })),
-});
 const jiraCommentCreatedSchema = z.object({
   id: jiraId,
   created: z.string().min(1).max(64),
@@ -314,7 +304,7 @@ function visibleComment(item: z.infer<typeof jiraCommentSchema>): JiraVisibleCom
   return {
     commentId: item.id,
     authorAccountId: item.author?.accountId || null,
-    text: body.success ? adfText(body.data) : null,
+    text: body.success ? adfProjection(body.data) : null,
     createdAt: item.created,
     updatedAt: item.updated,
     restricted: Boolean(item.visibility),
@@ -637,13 +627,16 @@ export function createJiraTracker(options: {
         statusCategory: parsed.data.fields.status.statusCategory.key,
       };
     },
+    commentText(comment) {
+      return jiraCommentText(comment);
+    },
     async publishComment(ticket, comment) {
       const scope = site(ticket.siteId);
       if (!scope) return siteNotWritten();
       const response = await transportOf(scope).request({
         method: 'POST',
         path: `/rest/api/3/issue/${encodeURIComponent(ticket.issueId)}/comment`,
-        body: { body: adfOf(comment.lines) },
+        body: { body: jiraCommentBody(comment) },
       });
       if (!response.ok) return notApplied(response, 'The comment may have been created; it is reconciled before any new POST.');
       const created = jiraCommentCreatedSchema.safeParse(response.body);
@@ -666,7 +659,7 @@ export function createJiraTracker(options: {
     // The comment of a Triage publication, or its one edit of the Card. Nothing but labels and components is ever named.
     async writeTriage(ticket, write): Promise<TriageWriteResult> {
       if (write.kind === 'comment') {
-        const posted = await tracker.publishComment(ticket, { lines: write.lines });
+        const posted = await tracker.publishComment(ticket, { lines: write.lines, ...(write.markdown ? { markdown: write.markdown } : {}) });
         return posted.kind === 'published' ? { kind: 'accepted', observedAt: posted.observedAt } : posted;
       }
       return editCard(ticket, write);
