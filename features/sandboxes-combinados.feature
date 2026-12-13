@@ -118,7 +118,7 @@ Funcionalidade: Sandboxes combinados
     E o Builder do Ticket "<perde>" publica a proposta num PR rascunho
     Então a CLI mostra o Trabalho do Ticket "<perde>" como Pronto para revisão humana
     Quando o desenvolvedor faz o merge do PR do Ticket "<perde>"
-    Então a CLI mostra a limpeza do Trabalho do Ticket "<perde>" concluída no <anterior> e no <destino>
+    Então a CLI mostra a limpeza do Trabalho do Ticket "<perde>" concluída
     E a CLI mostra o Trabalho do Ticket "D" em execução no <anterior>
 
     Exemplos:

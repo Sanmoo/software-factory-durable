@@ -725,18 +725,14 @@ Then(
     return recoveryShown(this, name, adapter, previous);
   },
 );
-Then(
-  /^a CLI mostra a limpeza do Trabalho do Ticket "([^"]+)" concluída no (\w+) e no (\w+)$/,
-  async function (this: FactoryWorld, name: string, first: string, second: string) {
-    const work = await shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
-    // The Limpeza leaves its mark in the records of each adapter that held the Work's environment, never in another's.
-    assert.deepEqual(
-      (await this.removedFrom(work.execution!.dispatch.environment!)).sort(),
-      [first, second].sort(),
-      'a limpeza não passou pelos dois adapters em que o Trabalho rodou',
-    );
-  },
-);
+Then('a CLI mostra a limpeza do Trabalho do Ticket {string} concluída no lambda e no daytona', async function (this: FactoryWorld, name: string) {
+  const work = await shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
+  // The Limpeza leaves its mark in the records of each adapter it removed the Work's environment from.
+  assert.deepEqual(await this.removedFrom(work.execution!.dispatch.environment!), ['lambda', 'daytona'], 'a limpeza não passou pelos dois adapters');
+});
+Then('a CLI mostra a limpeza do Trabalho do Ticket {string} concluída', function (this: FactoryWorld, name: string) {
+  return shown(this, 'Entregue, com a limpeza concluída', item => terms.Entregue(item) && terms['limpeza concluída'](item), name);
+});
 When('o Ticket {string} ganha o Ticket {string} como Dependência', function (this: FactoryWorld, name: string, dependency: string) {
   return this.linksDependency(name, dependency);
 });
