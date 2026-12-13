@@ -54,8 +54,8 @@ function incorporatedChangesNote(changes: { commits: readonly string[]; files: r
 function toolsNote(ticket: boolean): string {
   const ticketTool = ticket ? ' read_ticket returns the whole Ticket, by pages, and nothing else.' : '';
   return (
-    `You have the read${ticket ? ', bash and read_ticket' : ' and bash'} tools. read (paths under /workspace and /artifacts; use offset/limit to continue a ` +
-    'truncated read; images are supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory ' +
+    `You have the read${ticket ? ', bash and read_ticket' : ' and bash'} tools. read (any path your own guest user reads, inside or outside /workspace and ` +
+    '/artifacts; use offset/limit to continue a truncated read; images are supported) is the only way to read a required input. bash runs as a user that only reads and serves search, directory ' +
     'listing and git (log, diff, blame): you cannot write to the checkout or the artifacts, use Docker or reach any credential, and a file you saw through ' +
     `bash does not count as a required input read.${ticketTool} Never ask for more tools.`
   );
