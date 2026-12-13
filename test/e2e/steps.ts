@@ -1580,29 +1580,28 @@ Then('o Painel mostra a Definição da fábrica do merge como recusada pela comp
 Then(
   /^a CLI continua mostrando a Definição da fábrica (do último merge|anterior|do merge válido anterior) como aplicada, sem pausa e sem reinício$/,
   async function (this: FactoryWorld, which: string) {
-  await this.fullCycle();
-  const status = await this.status();
-  const previous = which === 'do último merge' ? this.definitionCommits.at(-1) : this.definitionCommits.at(-2);
-  assert.equal(status.definition?.commit, previous, 'a CLI não mostra a Definição da fábrica anterior como aplicada');
-  assert.equal(status.paused, false, 'a CLI mostra a fábrica pausada');
-  assert.equal(this.relaunches, 0, 'a fábrica reiniciou');
-});
+    await this.fullCycle();
+    const status = await this.status();
+    const previous = which === 'do último merge' ? this.definitionCommits.at(-1) : this.definitionCommits.at(-2);
+    assert.equal(status.definition?.commit, previous, 'a CLI não mostra a Definição da fábrica anterior como aplicada');
+    assert.equal(status.paused, false, 'a CLI mostra a fábrica pausada');
+    assert.equal(this.relaunches, 0, 'a fábrica reiniciou');
+  },
+);
 Then('a CLI mostra a Definição da fábrica do merge anterior na Execução em andamento do Ticket {string}', function (this: FactoryWorld, name: string) {
   const previous = this.definitionCommits.at(-2);
   return showShown(
     this,
     name,
     `a Definição da fábrica ${previous} na Execução em andamento do Ticket "${name}"`,
-    chain => chain.filter(execution => execution.state === 'started').every(execution => execution.definitionCommit === previous) &&
+    chain =>
+      chain.filter(execution => execution.state === 'started').every(execution => execution.definitionCommit === previous) &&
       chain.some(execution => execution.state === 'started'),
   );
 });
 Then('a CLI mostra a Definição da fábrica do merge na Execução do Ticket {string}', function (this: FactoryWorld, name: string) {
-  return showShown(
-    this,
-    name,
-    `a Definição da fábrica ${lastMerge(this)} na Execução do Ticket "${name}"`,
-    chain => chain.some(execution => execution.definitionCommit === lastMerge(this)),
+  return showShown(this, name, `a Definição da fábrica ${lastMerge(this)} na Execução do Ticket "${name}"`, chain =>
+    chain.some(execution => execution.definitionCommit === lastMerge(this)),
   );
 });
 Then('a CLI mostra a transição da Execução do Ticket {string} para a Definição da fábrica do merge', function (this: FactoryWorld, name: string) {

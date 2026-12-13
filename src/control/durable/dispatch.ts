@@ -261,6 +261,14 @@ export function createDispatcher(deps: {
     const composed = deps.definition.fixed(commit);
     return { commit, ports: composed?.execution ?? ports, access: composed?.access ?? deps.access };
   };
+  /** The composition the Execution `commit` fixed stays in memory while it runs. */
+  const keepFixation = (commit: string | undefined) => {
+    if (commit) deps.definition?.hold(commit);
+  };
+  /** The composition is dropped once the last Execution that fixed it ended. */
+  const dropFixation = (commit: string | undefined) => {
+    if (commit) deps.definition?.release(commit);
+  };
   /** The composition each Execution runs: the one it fixed, never the definition applied after its dispatch. */
   const portsFor = (execution: ExecutionView) =>
     (execution.definitionCommit ? deps.definition?.fixed(execution.definitionCommit)?.execution : undefined) ?? ports;
@@ -986,7 +994,7 @@ export function createDispatcher(deps: {
         capacity: deps.unavailableAdapters?.includes(item.adapter) ? 0 : item.capacity,
       })),
       authorizationObservedAt: authorization.observedAt,
-      ...(fixation.commit ? { definitionCommit: fixation.commit } : {}),
+      definitionCommit: fixation.commit,
       request: {
         ticket: work.ticket.url,
         repository: work.repository.repository,
@@ -1011,14 +1019,14 @@ export function createDispatcher(deps: {
     }
     observe(work.work_id, 'reserved');
     // Spec #967: the composition the Execution fixed stays in memory while it runs (never in the storage), and is dropped after it ends.
-    if (fixation.commit) deps.definition?.hold(fixation.commit);
+    keepFixation(fixation.commit);
     // Ticket 24: the dispatch pass that reserved the Execution is handed to Sandbox.start as evidence.
     const handle = conduct(work, admission.execution, pass);
     handles.set(work.work_id, {
       ...handle,
       done: handle.done.finally(() => {
         handles.delete(work.work_id);
-        if (fixation.commit) deps.definition?.release(fixation.commit);
+        dropFixation(fixation.commit);
       }),
     });
     return true;

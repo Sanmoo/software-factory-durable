@@ -5,7 +5,12 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
-import { liveFactoryDefinition, repositoryFactoryDefinition, type FactoryDefinitionComposer, type FactoryDefinitionSource } from '../../src/entrypoints/factory-definition.js';
+import {
+  liveFactoryDefinition,
+  repositoryFactoryDefinition,
+  type FactoryDefinitionComposer,
+  type FactoryDefinitionSource,
+} from '../../src/entrypoints/factory-definition.js';
 import { composeFactoryDefinition, composeProductionTriage, type ComposedFactoryDefinition } from '../../src/entrypoints/controller/composition.js';
 import { definitionComposer, type InstallationEffective } from '../../src/entrypoints/configuration.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';

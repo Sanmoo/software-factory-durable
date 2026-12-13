@@ -461,16 +461,19 @@ function replaceComposition<T extends object>(target: T | undefined, source: T |
  * The end of a polling cycle: a valid newer tip of the definition branch becomes the definition in force and is written at once as the applied
  * copy. No pause, no wait for Slots, no Triage drained and no restart; no Execution in progress is touched.
  */
-async function applyDefinitionInForce(options: {
-  access?: AccessDependencies | undefined;
-  execution?: AdapterExecutionPorts | undefined;
-  triage?: TriagePorts | undefined;
-  definition?: FactoryDefinitionPort | undefined;
-}) {
+async function applyDefinitionInForce(
+  options: {
+    access?: AccessDependencies | undefined;
+    execution?: AdapterExecutionPorts | undefined;
+    triage?: TriagePorts | undefined;
+    definition?: FactoryDefinitionPort | undefined;
+  },
+  portsOf: (execution: AdapterExecutionPorts | undefined) => AdapterExecutionPorts | undefined,
+) {
   const applied = await options.definition?.apply();
   if (!applied?.composed) return;
   replaceComposition(options.access, applied.composed.access);
-  replaceComposition(options.execution, adapterPorts(applied.composed.execution));
+  replaceComposition(options.execution, portsOf(applied.composed.execution));
   replaceComposition(options.triage, applied.composed.triage);
 }
 
@@ -721,7 +724,7 @@ export async function openControl(input: {
     () => stopped,
     { investigations, publications },
   );
-  const applyFactoryDefinition = () => applyDefinitionInForce(options);
+  const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
@@ -746,7 +749,7 @@ export async function openControl(input: {
       heldSlots: () => heldSlots(state, adapters),
       questionRecorded: () => conversation?.kick(),
       controllerRunId: controller_run_id,
-      ...(options.definition ? { definition: options.definition } : {}),
+      definition: options.definition,
       runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
       unavailableAdapters: unavailableAdapters(options.runtimeInventory),
     });

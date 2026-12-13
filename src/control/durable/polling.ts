@@ -989,6 +989,9 @@ export function createPoller(deps: {
     }
   }
 
+  /** When the next configured repository or source is due, or one interval from now when the definition gives none. */
+  const nextDueSeconds = (pollingSomething: () => boolean, repositories: readonly RepositoryState[], sources: readonly SourceState[]) =>
+    pollingSomething() ? Math.min(...repositories.map(entry => entry.dueAt), ...sources.map(entry => entry.dueAt)) : deps.clock.monotonic() + interval * 1000;
   return {
     /** Current polling round of a Work's evaluation source (see `attemptKey`); null before its first round in this owner run. */
     currentAttempt(work: Pick<WorkRecord, 'ticket' | 'repository' | 'authorization'>): string | null {
@@ -1025,16 +1028,15 @@ export function createPoller(deps: {
         });
         return;
       }
+      /** Whether the definition in force gives this owner anything to poll. */
+      const pollingSomething = () => repositories.length > 0 || sources.length > 0;
       /** When the next configured repository or source is due (nothing configured: one interval from now). */
-      const nextDueAt = () =>
-        repositories.length || sources.length
-          ? Math.min(...repositories.map(entry => entry.dueAt), ...sources.map(entry => entry.dueAt))
-          : deps.clock.monotonic() + interval * 1000;
+      const nextDueAt = () => nextDueSeconds(pollingSomething, repositories, sources);
       try {
         while (!signal.aborted) {
           // The definition in force decides what is polled: an application may bring the first repository, or another source (spec #967).
           syncDefinitionInForce();
-          if (repositories.length || sources.length) {
+          if (pollingSomething()) {
             state = 'polling';
             await deps.triage?.sweep();
             await pollDue(repositories, signal, pollRepository);
@@ -1045,7 +1047,7 @@ export function createPoller(deps: {
           }
           await iterationEnded();
           if (signal.aborted) break;
-          state = repositories.length || sources.length ? 'sleeping' : 'disabled';
+          state = pollingSomething() ? 'sleeping' : 'disabled';
           await deps.clock.sleep(Math.max(0, nextDueAt() - deps.clock.monotonic()), signal);
         }
       } finally {

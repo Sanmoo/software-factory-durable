@@ -4,7 +4,13 @@ import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, createServiceHeartbeat, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { definitionComposer, readConfiguration, type FactoryDefinitionEffective, type TriageAvailability } from '../configuration.js';
-import { factoryDefinitionBranch, liveFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
+import {
+  factoryDefinitionBranch,
+  liveFactoryDefinition,
+  type FactoryDefinitionComposer,
+  type FactoryDefinitionReport,
+  type FactoryDefinitionTip,
+} from '../factory-definition.js';
 import { createInvestigationHostProbe } from '../../sandbox/index.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { ComposedFactoryDefinition, composeFactoryDefinition, composeRuntimeInventory, FactoryDefinitionCompositionEffective } from './composition.js';
@@ -108,6 +114,18 @@ function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined)
 /** The owner's exit code: a clean stop of the Operator, or a failure (a Factory definition is applied inside the run, never by stopping it). */
 const exitCode = (end: Awaited<ReturnType<Control['run']>>) => (end.kind === 'clean' ? 0 : 1);
 
+/**
+ * The definition of a repository the run follows: the port Control asks at the end of each cycle, or nothing without a repository (the
+ * installation's own factory.yaml is read only at the start). A start that applied no definition of a repository has no port.
+ */
+const liveDefinitionOf = (
+  root: string,
+  report: FactoryDefinitionReport | undefined,
+  composed: ComposedFactoryDefinition,
+  readTip: () => Promise<FactoryDefinitionTip>,
+  compose: FactoryDefinitionComposer<ComposedFactoryDefinition>,
+) => (report?.commit ? liveFactoryDefinition(root, { report: { ...report, commit: report.commit }, composed }, readTip, compose) : undefined);
+
 async function own(root: string): Promise<number> {
   process.umask(0o077);
   const paths = await controllerPaths(root);
@@ -209,10 +227,7 @@ async function own(root: string): Promise<number> {
   // configuration and the Triage the tip asks of this Host.
   // A valid reading is one over an installation's own configuration (an unreadable config.yaml has none).
   const composerInForce = definitionComposer(validated.installation!, createInvestigationHostProbe(), composition);
-  const definition =
-    report && report.commit
-      ? liveFactoryDefinition(paths.root, { report: { ...report, commit: report.commit }, composed }, () => readFactoryDefinitionTip(github, report), composerInForce)
-      : undefined;
+  const definition = report ? liveDefinitionOf(paths.root, report, composed, () => readFactoryDefinitionTip(github, report), composerInForce) : undefined;
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
