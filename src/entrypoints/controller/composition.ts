@@ -126,35 +126,26 @@ export type ProductionInput = {
    * process launch). Production passes none: the `aws` CLI, the host's `ssh`/`websocat`, the wall clock and the fixed worker executable.
    * The composed journey test passes the in-memory account and guest; nothing else of the composition changes.
    */
-  lambda?: {
-    service?: LambdaServiceFactory;
-    transport?: GuestTransport;
-    clock?: BootClock;
-    imageWait?: LambdaImageWait;
-    workerLauncher?: BootWorkerLauncher;
-    /** The Factory agent new MicroVM images are built with (the release's by default). */ agent?: GuestAgentSource;
-    /** v2 ticket 10: how the watch of a boot's environment waits between observations (tests move it by hand). */ observationTimer?: ObservationTimer;
-  };
+  lambda?: AdapterUnder<LambdaServiceFactory, LambdaImageWait>;
   /** What stands under the Daytona adapter (the organization, the transport to the guest, the clocks, the worker launch); production passes none. */
-  daytona?: {
-    service?: DaytonaServiceFactory;
-    transport?: GuestTransport;
-    clock?: BootClock;
-    imageWait?: DaytonaImageWait;
-    workerLauncher?: BootWorkerLauncher;
-    agent?: GuestAgentSource;
-    observationTimer?: ObservationTimer;
-  };
+  daytona?: AdapterUnder<DaytonaServiceFactory, DaytonaImageWait>;
   /** What stands under the Lizard adapter (its account, the transport to the guest, the clocks of its snapshot and boots, the worker launch); production passes none. */
-  lizard?: {
-    service?: LizardServiceFactory;
-    transport?: GuestTransport;
-    clock?: BootClock;
-    imageWait?: LizardImageWait;
-    workerLauncher?: BootWorkerLauncher;
-    agent?: GuestAgentSource;
-    observationTimer?: ObservationTimer;
-  };
+  lizard?: AdapterUnder<LizardServiceFactory, LizardImageWait>;
+};
+
+/**
+ * What stands UNDER one adapter of the boot life, whatever the adapter: its service (the account), the transport to the guest, the clock
+ * of its waits, how Prepare waits on its image, the launch of the worker processes and the watch of a boot's environment. Each option
+ * reaches the Sandbox under the adapter's own prefix (`createSandbox`), which `adapterOptions` builds.
+ */
+type AdapterUnder<Service, ImageWait> = {
+  service?: Service;
+  transport?: GuestTransport;
+  clock?: BootClock;
+  imageWait?: ImageWait;
+  workerLauncher?: BootWorkerLauncher;
+  /** The Factory agent new images are built with (the release's by default). */ agent?: GuestAgentSource;
+  /** How the watch of a boot's environment waits between observations (tests move it by hand). */ observationTimer?: ObservationTimer;
 };
 
 /**
@@ -453,43 +444,26 @@ type CompositionRefusal =
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
   | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
 
-/** What stands under the Lambda adapter, as the Sandbox takes it (production passes none). */
-function lambdaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lambda']> = {}) {
-  return {
-    ...(agent ? { lambdaAgent: agent } : {}),
-    ...(service ? { lambdaService: service } : {}),
-    ...(transport ? { lambdaTransport: transport } : {}),
-    ...(clock ? { lambdaBootClock: clock } : {}),
-    ...(imageWait ? { lambdaImageWait: imageWait } : {}),
-    ...(workerLauncher ? { lambdaWorkerLauncher: workerLauncher } : {}),
-    ...(observationTimer ? { lambdaObservationTimer: observationTimer } : {}),
-  };
-}
+/** The Sandbox option each key of `AdapterUnder` reaches, after the adapter's prefix (`clock` is the adapter's boot clock). */
+const optionSuffixes = {
+  agent: 'Agent',
+  service: 'Service',
+  transport: 'Transport',
+  clock: 'BootClock',
+  imageWait: 'ImageWait',
+  workerLauncher: 'WorkerLauncher',
+  observationTimer: 'ObservationTimer',
+} as const;
+type OptionSuffix<Key extends string> = Key extends keyof typeof optionSuffixes ? (typeof optionSuffixes)[Key] : never;
+/** What `adapterOptions` builds: the options of a Sandbox under the adapter's prefix, exactly as `createSandbox` takes them. */
+type PrefixedOptions<Prefix extends string, Under> = { [Key in keyof Under & string as `${Prefix}${OptionSuffix<Key>}`]?: Under[Key] };
 
-/** What stands under the Lizard adapter, as the Sandbox takes it (production passes none). */
-function lizardOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['lizard']> = {}) {
-  return {
-    ...(agent ? { lizardAgent: agent } : {}),
-    ...(service ? { lizardService: service } : {}),
-    ...(transport ? { lizardTransport: transport } : {}),
-    ...(clock ? { lizardBootClock: clock } : {}),
-    ...(imageWait ? { lizardImageWait: imageWait } : {}),
-    ...(workerLauncher ? { lizardWorkerLauncher: workerLauncher } : {}),
-    ...(observationTimer ? { lizardObservationTimer: observationTimer } : {}),
-  };
-}
-
-/** What stands under the Daytona adapter, as the Sandbox takes it (production passes none). */
-function daytonaOptions({ service, transport, clock, imageWait, workerLauncher, observationTimer, agent }: NonNullable<ProductionInput['daytona']> = {}) {
-  return {
-    ...(agent ? { daytonaAgent: agent } : {}),
-    ...(service ? { daytonaService: service } : {}),
-    ...(transport ? { daytonaTransport: transport } : {}),
-    ...(clock ? { daytonaBootClock: clock } : {}),
-    ...(imageWait ? { daytonaImageWait: imageWait } : {}),
-    ...(workerLauncher ? { daytonaWorkerLauncher: workerLauncher } : {}),
-    ...(observationTimer ? { daytonaObservationTimer: observationTimer } : {}),
-  };
+/** What stands under one adapter, as the Sandbox takes it under the adapter's prefix (`lizardBootClock`, `daytonaService`, ...); production passes none. */
+function adapterOptions<Prefix extends string, Under extends object>(prefix: Prefix, under: Under): PrefixedOptions<Prefix, Under> {
+  const named = Object.entries(under)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => [`${prefix}${optionSuffixes[key as keyof typeof optionSuffixes]}`, value]);
+  return Object.fromEntries(named) as PrefixedOptions<Prefix, Under>;
 }
 
 type SelectedAdapter = Extract<ReturnType<typeof selectSandboxAdapter>, { status: 'selected' }>;
@@ -553,9 +527,9 @@ export async function composeProductionExecution(input: ProductionInput): Promis
       lambdaBootOwner: true,
       daytonaBootOwner: true,
       lizardBootOwner: true,
-      ...lambdaOptions(input.lambda),
-      ...daytonaOptions(input.daytona),
-      ...lizardOptions(input.lizard),
+      ...adapterOptions('lambda', input.lambda ?? {}),
+      ...adapterOptions('daytona', input.daytona ?? {}),
+      ...adapterOptions('lizard', input.lizard ?? {}),
     });
     // The adapter's configuration as the Sandbox reads it: the composition's own, never Control's.
     const configured = <T extends { configuration: unknown }>(request: T): T => ({ ...request, configuration: entry.configuration });
