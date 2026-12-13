@@ -29,10 +29,10 @@ import { createInProcessInvestigationEnvironment } from '../sandbox/investigatio
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
 
-// The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest
-// (or, when a "Dado" says so, the `daytona` adapter over the fake Daytona organization, or the `lizard` one over the fake Lizard account,
-// each with its own guest), the GitHub world answering in memory, the manual polling clock, the manual clock of the Executions, and the real
-// CLI talking to the controller over its socket.
+// The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest (or,
+// when a "Dado" says so, the `daytona` adapter over the fake Daytona organization, the `lizard` one over the fake Lizard account, or the
+// adapters combined, one Slot each, and the same guests), the GitHub world answering in memory, the manual polling clock, the manual clock of
+// the Executions, and the real CLI talking to the controller over its socket.
 // The default world: one configured repository (three corrections, three recoveries, no Execution timeout), `main` protected by a PR rule,
 // the App installed, the developer's account recognized by the installation through its association with the repository, no required
 // check, two Slots and a Painel with no credential. Its Ticket source asks for Triage, with the default labels and a Triage capacity of 1.
@@ -158,7 +158,7 @@ export class FactoryWorld {
   private onDaytona = false;
   /** The installation's one Sandbox adapter is `lizard`, instead of the `lambda` one. */
   private onLizard = false;
-  /** The adapters the installation combines, one Slot each, instead of the `lambda` one alone; a prefix of `lambda`, `daytona`, `lizard`. */
+  /** The adapters the installation combines, in the order given and one Slot each, instead of the `lambda` one alone. */
   private combined: readonly ('lambda' | 'daytona' | 'lizard')[] = [];
   /** The Lizard API does not answer when the factory starts: its Slots stay closed, and the other adapters go on. */
   private lizardDown = false;
@@ -626,12 +626,11 @@ export class FactoryWorld {
       if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do daytona');
       started.daytona.deleteFromOutside(sandbox.id);
     } else if (execution?.adapter === 'lizard' && 'lizard' in started) {
-      // Lizard deletes a Sandbox at its deadline on its own: the account shows it gone, as the observation reads it.
       const sandbox = started.lizard.account.sandboxes.find(
         item => item.metadata['software-factory-boot'] === execution.dispatch.boot && item.state !== 'deleted',
       );
       if (!sandbox) throw new Error('nenhum Builder trabalhando num Sandbox vivo do lizard');
-      sandbox.state = 'deleted';
+      started.lizard.deleteFromOutside(sandbox.id);
     } else {
       // The live machine is the Builder's: the installation has one adapter, or one Work alone on lambda.
       const machine = started.liveMachine();
