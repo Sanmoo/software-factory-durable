@@ -7,15 +7,8 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openStore } from '../../src/control/durable/store.js';
 import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, works, type WorkRecord } from '../../src/control/durable/work-record.js';
-import {
-  admitExecution,
-  confirmActivation,
-  confirmStart,
-  recordEnd,
-  recordIssuance,
-  recordPhase,
-  releaseAfterCessation,
-} from '../../src/control/durable/execution.js';
+import { admitExecution, recordEnd, recordIssuance, releaseAfterCessation } from '../../src/control/durable/execution.js';
+import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import { createDiscovery, discoveryWork, type DiscoveryOutcome, type DiscoveryRun } from '../../src/control/durable/discovery.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, PublicationView } from '../../src/control/types.js';
@@ -130,12 +123,22 @@ async function scenario(
   });
   assert.equal(reserved.kind, 'reserved');
   const executionId = (reserved as { execution: { executionId: string } }).execution.executionId;
-  await recordPhase(session, work_id, executionId, 'reserved', 'prepared', 'execution-prepared', () => {});
-  await recordPhase(session, work_id, executionId, 'prepared', 'booted', 'execution-booted', () => {});
+  await recordPhaseEvent(session, work_id, executionId, { phase: 'prepare', event: { kind: 'prepared' } });
+  await recordPhaseEvent(session, work_id, executionId, { phase: 'start', event: { kind: 'booted' } });
   await recordIssuance(session, work_id, executionId, { requestedAt: 'x', outcome: 'requested' });
   await recordIssuance(session, work_id, executionId, { outcome: 'issued', metadata: grant });
-  await confirmActivation(session, work_id, executionId, 'a1', grant, 'p');
-  await confirmStart(session, work_id, executionId, { workId: work_id, id: 'r1', executionId, invocationId: `builder-${executionId}` });
+  // The activation confirms the dependencies of ITS OWN attempt, read again by the revalidation before the launch.
+  await recordDependencies(session, work_id, evaluation('a1'));
+  await recordPhaseEvent(session, work_id, executionId, {
+    phase: 'credential',
+    event: { kind: 'credential-confirmed', resume: false },
+    activation: { attemptId: 'a1', credential: { ...grant, purpose: 'builder-start' }, promptSha256: 'p', session: null, bootNotice: null },
+  });
+  await recordPhaseEvent(session, work_id, executionId, {
+    phase: 'activate',
+    event: { kind: 'activated' },
+    start: { receipt: { workId: work_id, id: 'r1', executionId, invocationId: `builder-${executionId}` }, origin: 'controller-1' },
+  });
   if (!options.live) {
     await recordEnd(session, work_id, executionId, 'completed', null);
     await releaseAfterCessation(session, work_id, executionId, 'confirmed');

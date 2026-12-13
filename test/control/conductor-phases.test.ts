@@ -105,6 +105,7 @@ async function harness(
     freshEvaluation: work => freshEvaluation(work),
     appIdentity: async () => app,
     discover: () => Promise.reject(new Error('NOT_IN_THESE_SCENARIOS')),
+    observeDiscovery: () => Promise.reject(new Error('NOT_IN_THESE_SCENARIOS')),
     configuredScope: () => scope,
   };
   /** Reserves the Execution as the dispatcher does. */

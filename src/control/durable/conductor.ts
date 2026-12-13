@@ -70,13 +70,7 @@ import {
   type OriginContinuity,
 } from '../rules/boot-notice.js';
 import { guestCheckoutPath } from '../rules/continuation.js';
-import {
-  publicationAttempted,
-  publicationFindings,
-  publicationReviewerNotes,
-  publicationPrompt,
-  preservedTip,
-} from '../rules/publication.js';
+import { publicationAttempted, publicationFindings, publicationReviewerNotes, publicationPrompt, preservedTip } from '../rules/publication.js';
 import {
   descriptionCheckOf,
   descriptionCorrectionPrompt,
@@ -1889,7 +1883,7 @@ function conductorOf(deps: ConductorDependencies) {
       const recorded = outcome.publication;
       return recorded.state === 'requested' && recorded.verified && recorded.expectedRemote ? recorded : null;
     };
-    
+
     /**
      * The publish-only Builder activation of this boot, launched and awaited: how its end is recorded, and the session that published.
      * Null: it succeeded without a session to continue (the Description gate then opens a fresh one). Undefined: anything else, which
