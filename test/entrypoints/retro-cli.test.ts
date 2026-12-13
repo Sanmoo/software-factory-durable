@@ -122,7 +122,7 @@ test('AC1/AC2: `retro run` registers the Retro of an eligible repository and not
   );
 });
 
-test('AC3: the Retro with a hard Work passes nothing, and the next one chooses the same Works', async t => {
+test('AC3: the Retro with a difficult Work passes nothing, and the next one chooses the same Works', async t => {
   const w = await world(t, [delivered, questioned]);
   const first = (await w.cli('retro', 'run', 'acme/project')).json as { retro_id: string; works: { work_id: string }[] };
   const second = (await w.cli('retro', 'run', 'acme/project')).json as { retro_id: string; works: { work_id: string }[] };
@@ -145,7 +145,7 @@ test('AC4: a repository that is not served is refused with the reason, and nothi
   assert.deepEqual(list.retros, []);
 });
 
-test('AC5: without Work hard the Retro completes without investigation, and the next one finds no eligible Work', async t => {
+test('AC5: without Work difficult the Retro completes without investigation, and the next one finds no eligible Work', async t => {
   const w = await world(t, [delivered]);
   const first = (await w.cli('retro', 'run', 'acme/project')).json as { state: string; code: string | null; works: unknown[]; retro_id: string };
   assert.deepEqual([first.state, first.code, first.works], ['completed', null, []]);

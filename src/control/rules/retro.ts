@@ -1,8 +1,8 @@
-// The pure rules of the Retro: which Works a Retro may take at all (eligible), which of the ones it may take are hard, the order and the
+// The pure rules of the Retro: which Works a Retro may take at all (eligible), which of the ones it may take are difficult, the order and the
 // fixed ceiling of what one Retro hands to the Retrospector, and what a Retro settles when nothing is investigated. Every fact of a Work
 // arrives by parameter; the clock, the storage and the agent are the callers'.
 
-/** A signal that makes a Work hard, as the operator reads it in `factory retro <id>`. */
+/** A signal that makes a Work difficult, as the operator reads it in `factory retro <id>`. */
 export const retroSignals = [
   'correction',
   'loss',
@@ -42,12 +42,12 @@ export type RetroWorkFacts = {
 };
 
 /** The fixed ceiling of Works one Retro hands to the Retrospector. */
-export const hardWorksCeiling = 20;
+export const difficultWorksCeiling = 20;
 /** Why a Retro ends as a failure while the Retrospector does not exist. */
 export const retrospectorUnavailable = 'RETROSPECTOR_UNAVAILABLE';
 
-/** The signals this Work carries, in the order the spec lists them; a Work without one is not hard. */
-export function hardWorkSignals(work: RetroWorkFacts): RetroSignal[] {
+/** The signals this Work carries, in the order the spec lists them; a Work without one is not difficult. */
+export function difficultWorkSignals(work: RetroWorkFacts): RetroSignal[] {
   return retroSignals.filter(signal => holdsSignal(work, signal));
 }
 
@@ -82,21 +82,21 @@ export function retroEligible(work: RetroWorkFacts): boolean {
   return ended && work.details && !work.passed;
 }
 
-/** The signals of the Work when it is a hard one; null when a Retro would simply pass it. */
-const hardOf = (work: RetroWorkFacts) => (retroEligible(work) ? hardWorkSignals(work) : []);
+/** The signals of the Work when it is a difficult one; null when a Retro would simply pass it. */
+const difficultOf = (work: RetroWorkFacts) => (retroEligible(work) ? difficultWorkSignals(work) : []);
 
 /**
- * The hard Works of a repository, in the order the Retrospector receives them: the most signals first, then the costlier, then the Work
- * identity, so the same Works are always chosen in the same order; never more than {@link hardWorksCeiling}.
+ * The difficult Works of a repository, in the order the Retrospector receives them: the most signals first, then the costlier, then the Work
+ * identity, so the same Works are always chosen in the same order; never more than {@link difficultWorksCeiling}.
  */
-export function hardWorks(works: readonly RetroWorkFacts[]): RetroWorkFacts[] {
+export function difficultWorks(works: readonly RetroWorkFacts[]): RetroWorkFacts[] {
   return works
     .flatMap(work => {
-      const signals = hardOf(work);
+      const signals = difficultOf(work);
       return signals.length ? [{ work, signals }] : [];
     })
     .sort((a, b) => b.signals.length - a.signals.length || b.work.costUsd - a.work.costUsd || a.work.work_id.localeCompare(b.work.work_id))
-    .slice(0, hardWorksCeiling)
+    .slice(0, difficultWorksCeiling)
     .map(item => item.work);
 }
 
@@ -111,17 +111,17 @@ export type RetroSettlement = {
 };
 
 /**
- * What a Retro settles over the Works of its repository. With a hard Work it hands over the chosen ones (at most the ceiling) and fails on
+ * What a Retro settles over the Works of its repository. With a difficult Work it hands over the chosen ones (at most the ceiling) and fails on
  * the Retrospector that does not exist yet, so nothing passes and every Work stays eligible; without one no agent is launched, and the
- * eligible Works that are not hard pass.
+ * eligible Works that are not difficult pass.
  */
 export function retroSettlement(works: readonly RetroWorkFacts[]): RetroSettlement {
-  const chosen = hardWorks(works);
+  const chosen = difficultWorks(works);
   if (chosen.length) return { state: 'failed', code: retrospectorUnavailable, chosen, passing: [] };
   return {
     state: 'completed',
     code: null,
     chosen: [],
-    passing: works.filter(work => retroEligible(work) && hardWorkSignals(work).length === 0).map(work => work.work_id),
+    passing: works.filter(work => retroEligible(work) && difficultWorkSignals(work).length === 0).map(work => work.work_id),
   };
 }

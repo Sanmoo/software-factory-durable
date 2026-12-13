@@ -646,6 +646,9 @@ retro:
 - `factory retro run <owner/repo>` registra uma Retro agora, `factory retros` lista as Retros e `factory retro <id>` mostra
   o estado de uma. Os três mostram o repositório, o estado, o código da falha e os Works escolhidos com os sinais de cada um;
   nenhum mostra conteúdo de sessão.
+- Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label dos Tickets que a fábrica cria a
+  partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria. Declarar o bloco
+  não liga nada: os campos valem quando a publicação dos Candidatos entrar.
 - Um repositório que não está entre os `repositories` é recusado com `RETRO_REPOSITORY_NOT_SERVED`; sem o bloco, com
   `RETRO_NOT_ENABLED`. Com as duas saídas desligadas, nenhum repositório tem Retro.
 - Um Work é **elegível** quando está Entregue ou Cancelado, os detalhes dele ainda existem e nenhuma Retro concluída já o

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  hardWorkSignals,
-  hardWorks,
-  hardWorksCeiling,
+  difficultWorkSignals,
+  difficultWorks,
+  difficultWorksCeiling,
   retroEligible,
   retroSettlement,
   retroSignals,
@@ -39,14 +39,14 @@ test('AC1: an eligible Work ended Delivered or Cancelled; open, cleaned details 
   assert.equal(retroEligible(work({ passed: true })), false, 'a Work a completed Retro already passed never comes back');
 });
 
-test('AC2: each fact of the Work is one signal of the spec, and a Work without any of them is not hard', () => {
-  assert.deepEqual(hardWorkSignals(work()), []);
+test('AC2: each fact of the Work is one signal of the spec, and a Work without any of them is not difficult', () => {
+  assert.deepEqual(difficultWorkSignals(work()), []);
   assert.deepEqual(
-    retroSignals.map(signal => [signal, hardWorkSignals(factOf(signal))]),
+    retroSignals.map(signal => [signal, difficultWorkSignals(factOf(signal))]),
     retroSignals.map(signal => [signal, [signal]]),
   );
-  assert.deepEqual(hardWorkSignals(work({ corrections: 2, questions: 1, costUsd: 5 })), ['correction', 'question']);
-  assert.deepEqual(hardWorkSignals(work({ result: 'cancelled', losses: 1 })), ['loss', 'cancelled']);
+  assert.deepEqual(difficultWorkSignals(work({ corrections: 2, questions: 1, costUsd: 5 })), ['correction', 'question']);
+  assert.deepEqual(difficultWorkSignals(work({ result: 'cancelled', losses: 1 })), ['loss', 'cancelled']);
 });
 
 /** One Work holding exactly one signal of the spec. */
@@ -65,38 +65,38 @@ function factOf(signal: (typeof retroSignals)[number]): RetroWorkFacts {
   return work(facts[signal]);
 }
 
-test('AC3: the hard Works are ordered by number of signals and, on a tie, by cost, and keep their identity', () => {
-  const chosen = hardWorks([
+test('AC3: the difficult Works are ordered by number of signals and, on a tie, by cost, and keep their identity', () => {
+  const chosen = difficultWorks([
     work({ work_id: 'cheap', ticket: 'acme/project#1', questions: 1, costUsd: 1 }),
     work({ work_id: 'expensive', ticket: 'acme/project#2', questions: 1, costUsd: 9 }),
     work({ work_id: 'many', ticket: 'acme/project#3', losses: 1, questions: 1, costUsd: 0 }),
     work({ work_id: 'passing', ticket: 'acme/project#4' }),
   ]);
   assert.deepEqual(
-    chosen.map(item => [item.work_id, hardWorkSignals(item).length]),
+    chosen.map(item => [item.work_id, difficultWorkSignals(item).length]),
     [
       ['many', 2],
       ['expensive', 1],
       ['cheap', 1],
     ],
-    'more signals first, then the costlier of the tie; a Work without a signal is not a hard one',
+    'more signals first, then the costlier of the tie; a Work without a signal is not a difficult one',
   );
 });
 
-test('AC4: at most 20 hard Works are chosen; the ones beyond the ceiling stay eligible, never passed', () => {
+test('AC4: at most 20 difficult Works are chosen; the ones beyond the ceiling stay eligible, never passed', () => {
   const many = Array.from({ length: 23 }, (_, index) => work({ work_id: `w-${index}`, ticket: `acme/project#${index}`, questions: 1, costUsd: index }));
-  assert.equal(hardWorksCeiling, 20);
-  const chosen = hardWorks(many);
+  assert.equal(difficultWorksCeiling, 20);
+  const chosen = difficultWorks(many);
   assert.equal(chosen.length, 20);
   assert.deepEqual(
     chosen.slice(0, 3).map(item => item.work_id),
     ['w-22', 'w-21', 'w-20'],
     'the costlier of the tie comes first',
   );
-  assert.deepEqual(retroSettlement(many).passing, [], 'a Retro with hard Works passes nothing, the ones beyond the ceiling included');
+  assert.deepEqual(retroSettlement(many).passing, [], 'a Retro with difficult Works passes nothing, the ones beyond the ceiling included');
 });
 
-test('AC5: without a hard Work the Retro completes without investigation and passes the eligible Works; with one it fails on the missing Retrospector', () => {
+test('AC5: without a difficult Work the Retro completes without investigation and passes the eligible Works; with one it fails on the missing Retrospector', () => {
   const completed = retroSettlement([
     work({ work_id: 'a' }),
     work({ work_id: 'b' }),

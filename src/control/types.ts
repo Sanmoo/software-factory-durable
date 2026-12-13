@@ -4113,8 +4113,8 @@ export type TriageUsageView = {
   page: PageView;
   note: string;
 };
-// ---- The Retro: what the operator sees of the Retros the factory registered (spec: Retro registrada por comando) ----
-/** One Work a Retro handed to the Retrospector, with the signals that made it hard and what it spent. */
+// ---- The Retro: what the operator sees of the Retros the factory registered by command ----
+/** One Work a Retro handed to the Retrospector (a difficult Work), with the signals that made it so and what it spent. */
 export type RetroWorkView = { work_id: string; ticket: string; signals: RetroSignal[]; costUsd: number };
 /**
  * One Retro as `factory retros` and `factory retro <id>` show it: the repository, how it ended, the code of its failure and the Works it
@@ -4126,7 +4126,7 @@ export type RetroSummaryView = {
   registeredAt: string;
   /** Arrival order of the installation. */
   sequence: number;
-  /** `completed`: it settled without investigation (no hard Work); `failed`: it ended because the Retrospector is not available yet. */
+  /** `completed`: it settled without investigation (no difficult Work); `failed`: it ended because the Retrospector is not available yet. */
   state: 'completed' | 'failed';
   /** Why it failed; null when it completed. */
   code: string | null;
