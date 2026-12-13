@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import { observeBuilderNoteRecords } from '../../src/workers/note-observation.js';
 import { remainingMs } from '../runner/budget.js';
 import { context } from './claude-code-guest.fixture.js';
-import { buildInProcess, reviewInProcess } from './claude-code-harness.fixture.js';
+import { buildInProcess } from './claude-code-harness.fixture.js';
 
 // A Builder's ticket_note on the Claude Code Harness, by import, with the Harness doubled: the note is validated and preserved with the
-// Work's Records, nothing is sent anywhere, and the activation goes on after a refusal and after an accepted note. A Reviewer's session is
-// never offered the tool. What only the binary or the worker process does is proved in claude-code-builder-process.test.ts; the Pi's own
-// session is proved in builder-note-session.test.ts.
+// Work's Records, nothing is sent anywhere, and the activation goes on after a refusal and after an accepted note. The tools each role's
+// session announces are fixed in claude-code-builder-session.test.ts and claude-code-reviewer-session.test.ts; the Pi's own session is
+// proved in builder-note-session.test.ts.
 const builder = { workId: context.workId, executionId: context.executionId };
 const longNote = 'a'.repeat(10001);
 
@@ -62,24 +62,3 @@ test(
     assert.deepEqual(observed.kind === 'notes' ? observed.notes.map(item => item.text) : [], notes, 'the fourth note was never preserved');
   },
 );
-
-test('a Reviewer on Claude Code is never offered ticket_note, and the Builder always is', { timeout: remainingMs() }, async t => {
-  const verdict =
-    '```json\n' +
-    JSON.stringify({
-      role: 'spec',
-      conclusion: 'clean',
-      coverage: { scope: 'broad', justification: 'Whole proposal and its preserved sources.', examined: [] },
-      findings: [],
-      limitations: [],
-    }) +
-    '\n```\n';
-  const review = { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: [], missing: [] };
-  const reviewed = await reviewInProcess(t, [{ text: verdict }], { review });
-  assert.equal(reviewed.result.opinion.conclusion, 'clean', JSON.stringify(reviewed.result.opinion));
-  const announced = reviewed.harness.options[0]!.allowedTools ?? [];
-  assert.ok(announced.length > 0, 'the reviewer session announces its own tools');
-  for (const name of announced) assert.notEqual(name, 'mcp__factory__ticket_note', 'a reviewer was offered ticket_note');
-  const built = await buildInProcess(t, [{ text: 'Done.' }]);
-  assert.ok((built.harness.options[0]!.allowedTools ?? []).includes('mcp__factory__ticket_note'), 'the Builder is offered ticket_note');
-});
