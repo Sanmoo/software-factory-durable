@@ -1,5 +1,6 @@
 import type { LabelExitView } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
+import { recordedAdmissionLabel } from '../rules/cycles.js';
 import { guardedChange, readTicketIndex, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 import type { TicketAccessOf } from './ticket-access.js';
@@ -9,9 +10,14 @@ import type { TicketAccessOf } from './ticket-access.js';
 // and never by a second blind write.
 
 // shortcut: a pending exit does not protect the Work from `forget`, so forgetting it first leaves the label; protect it once that matters.
-/** Inside the commit that ends the cycle: the label recorded at admission is to leave the Ticket (once per Work). */
+/**
+ * Inside the commit that ends the cycle: the label recorded at admission is to leave the Ticket (once per Work). A record that carries no
+ * admission label has none to take off, so nothing is intended for it.
+ */
 export function intendLabelExit(work: WorkRecord, at: string) {
-  work.labelExit ??= { label: work.authorization.basis.label.name, intendedAt: at, state: 'pending', attempts: [], confirmedAt: null };
+  const label = recordedAdmissionLabel(work);
+  if (!label) return;
+  work.labelExit ??= { label, intendedAt: at, state: 'pending', attempts: [], confirmedAt: null };
 }
 
 export function createLabelExitDesk(deps: { session: Session; ticketAccess: TicketAccessOf; readWorks(): Promise<WorkRecord[]>; stopped(): boolean }) {

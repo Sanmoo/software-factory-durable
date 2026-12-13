@@ -24,13 +24,19 @@ export const occupying = (execution: ExecutionView) => execution.slot.held || ex
 export const hasImpediment = (work: Pick<Work, 'impediments'>, code: string) => work.impediments.some(item => item.code === code);
 
 /**
- * The label an open Work follows, for its authorization and for its withdrawal: the one recorded in its admission basis, so a `label` the
- * definition gives the repository afterwards authorizes new admissions only. A record that carries no label there follows the configured
- * one.
+ * The label a Work recorded in its admission basis, when its record carries one: a record that carries none has no admission label, and its
+ * reads fall back to what the configuration says, as they did before the Factory kept this one.
+ */
+export function recordedAdmissionLabel(work: Pick<WorkView, 'authorization'>): string | null {
+  const basis: { label?: { name?: string } } | null | undefined = work.authorization?.basis;
+  return basis?.label?.name ?? null;
+}
+/**
+ * The label an open Work follows, for its authorization and for its withdrawal: the one recorded at its admission, so a `label` the
+ * definition gives the repository afterwards authorizes new admissions only.
  */
 export function admissionLabel(work: Pick<WorkView, 'authorization'>, configuredLabel: string | undefined): string | undefined {
-  const basis: { label?: { name?: string } } | null | undefined = work.authorization?.basis;
-  return basis?.label?.name ?? configuredLabel;
+  return recordedAdmissionLabel(work) ?? configuredLabel;
 }
 /**
  * One complete re-read of the Ticket against the label its Work follows (`admissionLabel`). `withdrawn`: the issue is closed or the label is
@@ -49,21 +55,20 @@ export function authorizationFacts(input: {
   return confirmedWithdrawal(decision.holds.map(hold => hold.code));
 }
 /**
- * A Jira Work's Card re-read by ID against its ORIGIN source (site + project recorded at admission) and the label the Work follows: the one
- * recorded at its admission, and the source's label in force for a record that carries none. Label absent in a complete read = withdrawn
- * (`LABEL_NOT_PRESENT`, same rule as GitHub); the Card moved to another project, a source no longer configured or an unavailable read
- * conclude nothing. The destination is never re-routed here.
+ * A Jira Work's Card re-read by ID against its ORIGIN source (site + project recorded at admission) and the label the Work follows
+ * (`admissionLabel`). Label absent in a complete read = withdrawn (`LABEL_NOT_PRESENT`, same rule as GitHub); the Card moved to another
+ * project, a source no longer configured or an unavailable read conclude nothing. The destination is never re-routed here.
  */
 export function jiraAuthorizationFacts(input: {
-  source: { projectId: string; label: string } | undefined;
-  label?: string | undefined;
+  source: { projectId: string } | undefined;
+  label: string | undefined;
   observation: { kind: 'observed'; projectId: string; labels: string[] } | { kind: 'unavailable'; code: string };
 }): { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
   if (input.observation.kind !== 'observed') return { kind: 'unknown', code: input.observation.code };
-  if (!input.source) return { kind: 'unknown', code: 'JIRA_SOURCE_NOT_CONFIGURED' };
+  // Without an origin source, or without any label to look for, nothing is concluded about the Card.
+  if (!input.source || input.label === undefined) return { kind: 'unknown', code: 'JIRA_SOURCE_NOT_CONFIGURED' };
   if (input.observation.projectId !== input.source.projectId) return { kind: 'unknown', code: 'JIRA_PROJECT_CHANGED' };
-  const label = input.label ?? input.source.label;
-  return input.observation.labels.includes(label) ? { kind: 'authorized' } : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
+  return input.observation.labels.includes(input.label) ? { kind: 'authorized' } : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
 }
 /** Only a CONFIRMED observation withdraws (issue closed, label absent, sub-issues counted in a complete read); any other code is transient. */
 export function confirmedWithdrawal(codes: string[]): { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {

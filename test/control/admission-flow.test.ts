@@ -6,7 +6,19 @@ import { join } from 'node:path';
 import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
 import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
-import { githubConsumption, githubDoubles, manualClock, remoteIssue, removeLabel, foreignPull, ticket, scope, withoutClaims, type Remote } from './doubles.js';
+import {
+  applyLabel,
+  githubConsumption,
+  githubDoubles,
+  manualClock,
+  remoteIssue,
+  removeLabel,
+  foreignPull,
+  ticket,
+  scope,
+  withoutClaims,
+  type Remote,
+} from './doubles.js';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
 
 // Flow level (Q11): real Control + Pi Durable + temporary SQLite; only GitHub (tracker/code repository) and the clock are doubled.
@@ -229,6 +241,39 @@ test('the cycle of a Work admitted under a label takes that label off the Ticket
   const ended = (await h.list()).works[0]!;
   assert.deepEqual([ended.result, ended.labelExit?.label, ended.labelExit?.state], ['cancelled', 'ready-for-agent', 'confirmed']);
   assert.deepEqual(remote.issues[0]!.labels, [], 'the label of its admission left the issue');
+});
+
+test('a new cycle after the definition changes the label follows the label of its own admission, never the one its predecessor recorded', async t => {
+  const remote: Remote = { issues: [remoteIssue(1)], pulls: {} };
+  const h = await harness(t, remote);
+  let { time } = await h.start();
+  await time.sleeping();
+  const [predecessor] = (await h.list()).works;
+  h.repositories[0] = { ...scope, label: 'factory:ready-for-agent' };
+  await h.stop();
+  ({ time } = await h.start());
+  await time.sleeping();
+  // The developer delegates the Ticket to the Factory's label and ends the cycle of the predecessor; another cycle is asked for explicitly.
+  removeLabel(remote.issues[0]!, 'ready-for-agent');
+  applyLabel(remote.issues[0]!, 'factory:ready-for-agent');
+  await h.control().accept({ request_id: 'cancel-1', operation: 'cancel', work_id: predecessor!.work_id, origin: 'local-cli' });
+  time.advance();
+  await time.sleeping();
+  const created = (await h.control().accept({
+    request_id: 'new-1',
+    operation: 'new',
+    ticket: { repository: 'acme/project', number: 1 },
+    keepPredecessorPullRequest: false,
+    origin: 'local-cli',
+  })) as { outcome: string; created?: string };
+  assert.equal(created.outcome, 'accepted');
+  for (let cycle = 0; cycle < 3; cycle++) {
+    time.advance();
+    await time.sleeping();
+  }
+  const successor = (await h.list()).works.find(work => work.work_id === created.created)!;
+  assert.deepEqual([successor.cycle, successor.result, successor.authorization.state], [2, 'open', 'authorized']);
+  assert.equal(successor.authorization.basis.label.name, 'factory:ready-for-agent', 'the label the fresh read of its own admission found');
 });
 
 test("a pull request that is not the Factory's own and claims the Ticket holds admission, reported with its reason and next step", async t => {
