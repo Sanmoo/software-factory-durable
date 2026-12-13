@@ -116,12 +116,13 @@ export type JiraComponentEvent = {
   mark?: string;
 };
 /**
- * One write of a Triage publication on a Card. `comment`: an ordinary comment, one ADF paragraph per line. `edit`: ONE `PUT`
+ * One write of a Triage publication on a Card. `comment`: an ordinary comment, one ADF paragraph per line, or the converted Markdown of
+ * the lines after the first when `markdown` is set. `edit`: ONE `PUT`
  * of the issue with relative operations only (labels added and removed, components added, never a set replaced and never another field),
  * carrying `mark` as `historyMetadata.type` so the changelog entry it makes can be told from an edit a person made with the same account.
  */
 export type JiraTriageWrite =
-  { kind: 'comment'; lines: string[] } | { kind: 'edit'; mark: string; addLabels: string[]; removeLabels: string[]; addComponents: string[] };
+  { kind: 'comment'; lines: string[]; markdown?: true } | { kind: 'edit'; mark: string; addLabels: string[]; removeLabels: string[]; addComponents: string[] };
 /** Every label change of a Card, oldest first, from a COMPLETE changelog read. A label the Card was created with has no entry. */
 export type JiraLabelHistoryObservation =
   | {
@@ -236,8 +237,12 @@ export interface JiraBlockerReads {
   readIssueStatus(siteId: string, issueId: string): Promise<JiraIssueStatusObservation>;
 }
 
-/** Jira ticket 05: an automatic comment as plain lines (the first is the reserved header); the adapter writes one ADF paragraph per line. */
-export type JiraFactoryComment = { lines: string[] };
+/**
+ * One comment to send, as lines: without `markdown` the adapter writes one ADF paragraph per line (an empty line an empty paragraph).
+ * With it, the first line (the marker or the reserved header) stays a literal paragraph and the rest of the lines, joined by a new line,
+ * is converted from Markdown. Whoever composes the comment decides the flag; the GitHub adapter ignores it.
+ */
+export type JiraFactoryComment = { lines: string[]; markdown?: true };
 /** Outcome of one comment POST: created (with the author Jira recorded), known refusal (nothing created) or unknown (it may exist). */
 export type JiraCommentPost =
   { kind: 'published'; observedAt: string; commentId: string; url: string; createdAt: string; authorAccountId: string | null } | JiraWriteNotApplied;
@@ -274,6 +279,8 @@ export type JiraAccountObservation = { kind: 'observed'; source: 'jira-rest'; ob
  */
 export interface JiraComments {
   publishComment(ticket: JiraTicketRef, comment: JiraFactoryComment): Promise<JiraCommentPost>;
+  /** The text a re-read of this comment shows (the projection of the ADF the send would carry), which is what recognises it. */
+  commentText(comment: JiraFactoryComment): string;
   listComments(ticket: JiraTicketRef): Promise<JiraCommentListing>;
   readAccount(siteId: string): Promise<JiraAccountObservation>;
 }

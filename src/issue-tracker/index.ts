@@ -24,6 +24,7 @@ export { githubDependencyObservation } from './github-dependency-observation.js'
 import { githubDependencyObservation } from './github-dependency-observation.js';
 export * from './jira-types.js';
 export { createJiraTracker, jiraInputsOf } from './jira.js';
+export { adfProjection, jiraCommentBody, jiraCommentLimit, jiraCommentText } from './jira-markdown.js';
 export { readJiraDependencies } from './jira-dependencies.js';
 import type {
   DependencyGraphObservation,
