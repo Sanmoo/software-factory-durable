@@ -286,7 +286,18 @@ test('Jira: the largest note the Builder may record fits the comment the adapter
   assert.equal(comment.body.length <= commentLimit, true, `the note of ${comment.body.length} characters fits the comment of ${commentLimit}`);
   assert.equal(comment.body.split('\n').length <= commentMaxLines!, true, 'one block per line fits the blocks the adapter reads back');
   assert.deepEqual(await adapter.send(refOf(pag), comment), { kind: 'accepted' });
-  assert.equal(doubles.comments[pag.issueId]![0]!.text, `[Software Factory · Nota do Builder N-4]\n${text}`, 'the Card holds the whole note');
+  const posted = doubles.comments[pag.issueId]![0]!;
+  assert.equal(posted.text, `[Software Factory · Nota do Builder N-4]\n${text}`, 'the Card holds the whole note');
+  assert.equal(
+    posted.text.length <= commentLimit,
+    true,
+    `the comment of ${posted.text.length} characters, the reserved header included, fits the ${commentLimit} the adapter respects`,
+  );
+  assert.equal(
+    posted.text.split('\n').length <= commentMaxLines!,
+    true,
+    'the header and a paragraph per line of the note fit the blocks the adapter reads back',
+  );
   const read = await adapter.read(refOf(pag), comment);
   assert.deepEqual(
     read.kind === 'complete' && read.copies.map(copy => copy.exact),
