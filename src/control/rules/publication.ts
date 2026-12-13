@@ -1070,10 +1070,69 @@ export function pushedByApp(activity: Extract<DiscoveryObservation, { kind: 'obs
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const descriptionLimits = Object.freeze({ fencedLines: 30 });
+/** A local path GitHub would present as a link: a Markdown link that is no remote URL or anchor, a `file://` URL, or an `href` to a root path. */
+const localPathAsLink = /\]\(\s*(?!https:\/\/|#)[^)]*\)|\bfile:\/\/|href\s*=\s*["']\s*\//i;
+type Fence = { marker: string; size: number };
+/** The fence a line opens, whatever follows it (the info string, or nothing): three or more backticks or tildes, however indented. */
+const fenceAt = (line: string): Fence | null => {
+  const run = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+  return run ? { marker: run[0] ?? '`', size: run.length } : null;
+};
+/** Only a line that is the fence itself, at least as long and of the same character, closes the block it matches. */
+const closesFence = (line: string, open: Fence): boolean => {
+  const fence = fenceAt(line);
+  return fence !== null && fence.marker === open.marker && fence.size >= open.size && /^\s*[`~]+\s*$/.test(line);
+};
+/** The body without its fenced blocks. An unclosed fence runs to the end of the body, as the transcript rule already reads it. */
+function withoutFences(body: string): string {
+  const kept: string[] = [];
+  let open: Fence | null = null;
+  for (const line of body.split(/\r?\n/)) {
+    if (open) {
+      if (closesFence(line, open)) open = null;
+      continue;
+    }
+    const fence = fenceAt(line);
+    if (fence) open = fence;
+    else kept.push(line);
+  }
+  return kept.join('\n');
+}
+/** How many backticks run from `at` (0 when the text at `at` is not one). */
+const backtickRun = (text: string, at: number): number => {
+  let end = at;
+  while (text[end] === '`') end++;
+  return end - at;
+};
+/** Where the span opened by a run of `size` backticks ends, or -1 when no run of exactly that size closes it (a stray backtick is text). */
+const spanEnd = (text: string, from: number, size: number): number => {
+  for (let at = from; at < text.length;) {
+    const run = backtickRun(text, at);
+    if (run === 0) at++;
+    else if (run === size) return at + run;
+    else at += run;
+  }
+  return -1;
+};
+/** The body without its inline code spans, each left as a blank so the text around it never joins into a link. */
+const withoutInlineSpans = (body: string): string => {
+  let kept = '';
+  for (let at = 0; at < body.length;) {
+    const run = backtickRun(body, at);
+    const end = run === 0 ? -1 : spanEnd(body, at + run, run);
+    if (run === 0) kept += body[at];
+    else if (end === -1) kept += body.slice(at, at + run);
+    else kept += ' ';
+    at = end === -1 ? at + Math.max(run, 1) : end;
+  }
+  return kept;
+};
+/** What GitHub shows as code it never shows as a link: the body without its fenced blocks and its inline spans. */
+const withoutCode = (body: string): string => withoutInlineSpans(withoutFences(body));
 /**
  * The PR body: short Summary (change/reason/link), Validation (synthesis/limitations), Risk and the section of the declared gates that failed or
- * did not run; the marker first; no transcripts and no local path presented as a useful remote link. A shape check for evidence, never an
- * interpretation of the content.
+ * did not run; the marker first; no transcripts and no local path presented as a useful remote link — and what GitHub shows as code (a fenced
+ * block, an inline span) is quoted text, never a link. A shape check for evidence, never an interpretation of the content.
  */
 export function descriptionCheck(
   body: string | null,
@@ -1089,7 +1148,7 @@ export function descriptionCheck(
   if (!heading('Risk|Risco')) reasons.push('RISK_SECTION_MISSING');
   if (input.card) reasons.push(...cardReferenceReasons(body, input.card));
   else if (!new RegExp(`(?:^|[^\\w/])#${input.ticketNumber}(?!\\d)|/issues/${input.ticketNumber}(?!\\d)`).test(body)) reasons.push('TICKET_LINK_MISSING');
-  if (/\]\(\s*(?!https:\/\/|#)[^)]*\)|\bfile:\/\/|href\s*=\s*["']\s*\//i.test(body)) reasons.push('LOCAL_PATH_AS_LINK');
+  if (localPathAsLink.test(withoutCode(body))) reasons.push('LOCAL_PATH_AS_LINK');
   if (longestFence(lines) > descriptionLimits.fencedLines) reasons.push('TRANSCRIPT_LIKE');
   reasons.push(...visualEvidenceReasons(body, input.visualEvidence));
   return { conformant: reasons.length === 0, reasons };
