@@ -610,7 +610,7 @@ When(
     return builderProposes(this);
   },
 );
-/** The specification the developer writes in a comment of a long Ticket: far more text than a Builder's prompt could carry. */
+/** The specification the developer writes in a comment of a long Ticket: far more text than the reference and the summary the prompt carries. */
 const longSpecification = `## Especificação\n${Array.from({ length: 240 }, (_, line) => `- Regra ${line + 1}: o upload repete com espera crescente.`).join('\n')}`;
 /** The Builder reads the whole long Ticket with read_ticket, while its prompt carries only the Ticket's reference and summary. */
 const builderReadsLongSpecification: Step = async world => {

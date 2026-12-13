@@ -1153,7 +1153,7 @@ test('a Jira description refuses every GitHub closing keyword form and needs the
   assert.deepEqual(reasons(jiraBody, `x${card.url}`), ['TICKET_LINK_MISSING'], 'the Card URL itself starts with its https site');
 });
 
-test('the publication request states every fact and step exactly, and is refused only above its byte budget', () => {
+test('the publication request states every fact and step exactly, and no size of its own refuses it', () => {
   const input = {
     reason: 'PUBLISH_ONLY_SESSION',
     pullRequest: null,
