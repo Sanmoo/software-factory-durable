@@ -80,19 +80,27 @@ async function readNote(records: Records, capture: { reference: { workId: string
   } as const;
 }
 
+/**
+ * Whether every Builder invocation of the Execution kept to the bound of notes it may write: more than that is not a note to read, so
+ * nothing is published from an unexplained set.
+ */
+function withinBound(captures: readonly { context: { invocationId: string } }[]) {
+  const perInvocation = new Map<string, number>();
+  for (const capture of captures) {
+    const count = (perInvocation.get(capture.context.invocationId) ?? 0) + 1;
+    if (count > builderNotesPerExecution) return false;
+    perInvocation.set(capture.context.invocationId, count);
+  }
+  return true;
+}
+
 /** The notes a Builder's invocations preserved in the Work's Records, located without its completion and without rerunning anything. */
 export async function observeBuilderNoteRecords(records: Records, input: { workId: string; executionId: string }): Promise<BuilderNotesObservation> {
   const found = await records.find({ workId: input.workId, executionId: input.executionId }).catch(() => null);
   if (!found || found.completeness !== 'complete') return { kind: 'uncertain', code: 'BUILDER_NOTE_LISTING_INCOMPLETE' };
   const noted = found.captures.filter(capture => capture.context.callId?.startsWith('ticket-note-'));
   if (noted.length === 0) return { kind: 'absent' };
-  // More than the bound of ONE invocation is not a note to read: nothing is published from an unexplained set.
-  const perInvocation = new Map<string, number>();
-  for (const capture of noted) {
-    const count = (perInvocation.get(capture.context.invocationId) ?? 0) + 1;
-    if (count > builderNotesPerExecution) return { kind: 'uncertain', code: 'BUILDER_NOTE_RECORD_MULTIPLE' };
-    perInvocation.set(capture.context.invocationId, count);
-  }
+  if (!withinBound(noted)) return { kind: 'uncertain', code: 'BUILDER_NOTE_RECORD_MULTIPLE' };
   const notes: ObservedBuilderNote[] = [];
   for (const capture of noted) {
     if (capture.state !== 'complete') return { kind: 'uncertain', code: 'BUILDER_NOTE_RECORD_INCOMPLETE' };
