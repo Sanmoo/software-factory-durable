@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
-import { watchFactoryDefinition, type FactoryDefinitionComposition } from '../../src/entrypoints/factory-definition.js';
+import { liveFactoryDefinition, type FactoryDefinitionComposition } from '../../src/entrypoints/factory-definition.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { readFactoryDefinitionTip } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
@@ -54,7 +54,7 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
     root: gh.root,
     /** The start: the tip of the branch, then the copy; with the composition this Controller has, over the definition's blocks. */
     start: (
-      compose?: (definition: { models: { builder: { model: string } } }) => Promise<FactoryDefinitionComposition<undefined>>,
+      compose?: (definition: { models: { builder: { model: string } } }) => Promise<FactoryDefinitionComposition<unknown>>,
       triageHost: InvestigationHostProbe = async () => [],
     ) =>
       readConfiguration(gh.root, {
@@ -141,20 +141,20 @@ test('without an applied copy, an invalid or unreadable tip refuses the start wi
   await assert.rejects(readFile(join(root, 'factory.applied.json')), { code: 'ENOENT' });
 });
 
-test('the valid tip a drain stopped to apply is the copy the next start runs, past a newer invalid tip or an unread branch', async t => {
+test('the valid tip an application applied is the copy the next start runs, past a newer invalid tip or an unread branch', async t => {
   const { gh, start, readTip } = await installationOf(t, {
     definitionFiles: { [first]: definition('first-model'), [second]: definition('second-model'), [third]: invalidDefinition },
   });
-  const watch = watchFactoryDefinition(gh.root, (await start()).definition!, readTip);
+  const started = (await start()).definition!;
+  const watch = liveFactoryDefinition(gh.root, { report: { ...started, commit: started.commit! }, composed: undefined }, readTip);
   await gh.update(world => {
     world.refs = { main: second };
   });
-  assert.equal(await watch.pending(), second);
+  assert.equal((await watch.apply())?.commit, second, 'the valid tip becomes the definition in force and is written at once');
   await gh.update(world => {
     world.refs = { main: third };
   });
-  assert.equal(await watch.pending(), null, 'the invalid tip is refused while the drain goes on');
-  await watch.stopped(second);
+  assert.equal(await watch.apply(), null, 'the invalid tip is refused while the definition in force goes on');
   const invalid = await start();
   assert.equal(builderOf(invalid), 'second-model');
   assert.equal(invalid.definition?.commit, second);
@@ -197,10 +197,37 @@ test('a tip the schema and the credentials pass but the composition refuses is r
   assert.equal(kept.text, copy.text, 'the applied copy keeps the last valid definition');
   assert.equal(kept.commit, copy.commit);
 
-  // And while the controller runs: the same tip is refused by the poll, and no commit is applied (no pause, no restart comes of it).
-  const watch = watchFactoryDefinition(gh.root, applied.definition!, readTip, composition);
-  assert.equal(await watch.pending(), null, 'a tip the composition refuses is not applied');
+  // And while the controller runs: the same tip is refused at the end of the cycle, and no commit is applied (no pause, no restart).
+  const appliedReport = applied.definition!;
+  const watch = liveFactoryDefinition(gh.root, { report: { ...appliedReport, commit: appliedReport.commit! }, composed: undefined }, readTip, composition);
+  assert.equal(await watch.apply(), null, 'a tip the composition refuses is not applied');
   assert.deepEqual(watch.report().tip, { commit: second, errors: [{ file: 'factory.yaml', ...refusal }] });
+});
+
+test('the composition of a definition an Execution fixed stays in memory while it runs, and is dropped with the last one', async t => {
+  const { gh, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: definition('first-model'), [second]: definition('second-model') },
+  });
+  type Marked = { marker: string };
+  const composed = async (definition: { models: { builder: { model: string } } }): Promise<FactoryDefinitionComposition<Marked>> => ({
+    status: 'composed',
+    composed: { marker: definition.models.builder.model },
+  });
+  const started = (await start(composed)).definition!;
+  const watch = liveFactoryDefinition(gh.root, { report: { ...started, commit: started.commit! }, composed: { marker: 'first-model' } }, readTip, composed);
+  // An Execution fixed the definition in force, and another one begins to hold it: the first keeps the composition alive.
+  watch.hold(first);
+  watch.hold(first);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  assert.deepEqual((await watch.apply())?.composed, { marker: 'second-model' }, 'the newer definition becomes the one in force');
+  assert.deepEqual(watch.fixed(first), { marker: 'first-model' }, 'the definition the Execution fixed is still there while it runs');
+  watch.release(first);
+  assert.deepEqual(watch.fixed(first), { marker: 'first-model' }, 'one Execution of it still runs');
+  watch.release(first);
+  assert.equal(watch.fixed(first), undefined, 'the last Execution that fixed it ended: the old composition is dropped');
+  assert.deepEqual(watch.fixed(second), { marker: 'second-model' }, 'the definition in force is the one applied');
 });
 
 test('an applied copy the composition refuses is an invalid copy, refused as the start refuses any invalid one', async t => {

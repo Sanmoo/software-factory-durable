@@ -448,8 +448,7 @@ test('a Jira issue ID is only digits, without leading zero, from start to end', 
     assert.throws(() => workBranchName({ tracker: 'jira', issueId }, workId), /TICKET_ID_INVALID/, issueId);
 });
 
-test('the installation is paused by the Operator or by the application of a Factory definition', () => {
+test('the installation is paused only by the Operator: an application of a Factory definition never pauses it', () => {
   assert.equal(installationPaused({ paused: false }), false);
   assert.equal(installationPaused({ paused: true }), true);
-  assert.equal(installationPaused({ paused: false, factoryDefinitionPause: { commit: 'a'.repeat(40) } }), true);
 });

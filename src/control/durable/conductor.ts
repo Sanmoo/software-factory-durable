@@ -353,7 +353,13 @@ const visualEvidencePolicy = (on: boolean, workId: string) => (on ? { visualEvid
 export type ConductorDependencies = {
   session: Session;
   access: AccessDependencies;
+  /** The composition of the definition in force: what a cycle of the owner uses until the next application replaces it. */
   ports: AdapterExecutionPorts;
+  /**
+   * The composition the Execution FIXED at its dispatch (spec #967): an Execution runs, to its end, the models, the Harness, the timeouts, the
+   * budgets and the MCP Profiles it fixed, even when a newer definition was applied meanwhile. Absent: `ports`.
+   */
+  portsFor?(execution: ExecutionView): AdapterExecutionPorts;
   readWorks(): Promise<WorkRecord[]>;
   paused(): Promise<boolean>;
   questionRecorded?(): void;
@@ -1573,8 +1579,10 @@ function conductorOf(deps: ConductorDependencies) {
   /** Opens the Execution `execution` of `work`: its state, its handle and its steps, nothing run yet. */
   function execute(work: WorkRecord, execution: ExecutionView, pass: string) {
     const { executionId } = execution;
+    // The composition this Execution fixed at its dispatch: a later application never reaches it.
+    const fixation = () => deps.portsFor?.(execution) ?? deps.ports;
     // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
-    const ports = onAdapter(deps.ports, execution.adapter);
+    const ports = onAdapter(fixation(), execution.adapter);
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
     const earlier = earlierExecutions(work, executionId);
     const state: ExecutionState = {
@@ -1668,7 +1676,7 @@ function conductorOf(deps: ConductorDependencies) {
       if (!refusedWithoutActivity({ phase: phaseOf, status: result.status, code: result.code })) return;
       const shown = await readWork(session, work.work_id);
       if (shown?.execution?.executionId !== executionId || shown.execution.state !== 'held') return;
-      await reconcileExecution({ session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
+      await reconcileExecution({ session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
         result: 'confirmed',
         basis: `${phaseOf}-refused:${result.code}`.slice(0, 160),
         environment: phaseOf === 'start' ? (state.environment ?? null) : null,
@@ -1757,7 +1765,7 @@ function conductorOf(deps: ConductorDependencies) {
       }
       if (forced) return false; // held below; the next boot reconciles it with the failure treatment
       const { decision } = await reconcileExecution(
-        { session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
+        { session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' },
         shown,
         'administrative-stop',
         { result: 'confirmed', basis: 'sandbox-stop', environment: env, boot: ownBoot },
@@ -2674,7 +2682,7 @@ function conductorOf(deps: ConductorDependencies) {
       stopReasonOf,
       settleUnpublished,
       reconcile: (shown, trigger, cessation) =>
-        reconcileExecution({ session, ports: deps.ports, controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, trigger, cessation),
+        reconcileExecution({ session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, trigger, cessation),
       gateBeforeReturn,
       endAsLoss,
       substitute,

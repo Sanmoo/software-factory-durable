@@ -5,12 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
-import {
-  repositoryFactoryDefinition,
-  watchFactoryDefinition,
-  type FactoryDefinitionComposer,
-  type FactoryDefinitionSource,
-} from '../../src/entrypoints/factory-definition.js';
+import { liveFactoryDefinition, repositoryFactoryDefinition, type FactoryDefinitionComposer, type FactoryDefinitionSource } from '../../src/entrypoints/factory-definition.js';
 import { composeFactoryDefinition, composeProductionTriage, type ComposedFactoryDefinition } from '../../src/entrypoints/controller/composition.js';
 import { definitionComposer, type InstallationEffective } from '../../src/entrypoints/configuration.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
@@ -249,7 +244,7 @@ export class FactoryWorld {
   private dashboardBase: Promise<string> | undefined;
   /** The commits merged on the branch of the Factory definition, the one the factory starts with first; none without its repository. */
   definitionCommits: string[] = [];
-  /** How many times the launcher started a new controller to apply a Factory definition. */
+  /** How many times the launcher started a new controller to apply a Factory definition: an application never restarts it. */
   relaunches = 0;
 
   after(fn: () => Promise<void> | void) {
@@ -537,8 +532,7 @@ export class FactoryWorld {
         ...(this.inventoryAtStart ? { inventory: true } : {}),
         ...(watch ? { definition: watch } : {}),
       });
-      const composed = { ...run, control: withFactoryDefinition(run.control, watch) };
-      return { ...composed, relaunched: this.relaunchOnApplication(composed, watch) };
+      return { ...run, control: withFactoryDefinition(run.control, watch) };
     };
     const run = await compose();
     this.after(() => {
@@ -611,42 +605,27 @@ export class FactoryWorld {
         ...(lambda ? { lambda } : {}),
       }),
     );
+    // The definitions of the world are all composed the same way (its own agents, its own Triage): the composition of a tip decides only
+    // whether this release COMPOSES it, which is what a refused tip reports. An application replaces nothing in the running control.
+    const applied: FactoryDefinitionComposer<Record<string, never>> = async definition => {
+      const result = await compose(definition);
+      return result.status === 'composed' ? { status: 'composed', composed: {} } : result;
+    };
     return async () =>
-      watchFactoryDefinition(root, (await repositoryFactoryDefinition(root, definitionSource, readTip, false, compose)).report, readTip, compose);
+      liveFactoryDefinition(
+        root,
+        (({ report }) => ({ report: { ...report, commit: report.commit! }, composed: {} }))(
+          await repositoryFactoryDefinition(root, definitionSource, readTip, false, applied),
+        ),
+        readTip,
+        applied,
+      );
   }
 
-  /**
-   * What the owner and the launcher do when the controller stops to apply a Factory definition: the owner keeps it as the applied copy,
-   * and another controller opens over the same storage at once, and the CLI talks to it over the same socket. Resolves once it serves; never, when the controller stopped for another reason.
-   */
-  private relaunchOnApplication(
-    run: { running: ReturnType<Control['run']>; storage: string },
-    watch: ReturnType<typeof watchFactoryDefinition> | undefined,
-  ): Promise<void> {
-    return run.running.then(async end => {
-      if (!end.definition) return new Promise<never>(() => {});
-      await watch?.stopped(end.definition);
-      await this.closeSocket();
-      const started = await this.factory();
-      const next = await started.compose(run.storage);
-      Object.assign(started, next, { cli: await this.serve(started.world.root, next) });
-      this.relaunches += 1;
-    });
-  }
-
-  /**
-   * The poller's next sleep: the delay it asks for. When the controller stops to apply a Factory definition, the next controller's, once
-   * the launcher started it.
-   */
+  /** The poller's next sleep: the delay it asks for. */
   private async sleeping(): Promise<number> {
-    const { time, relaunched, running } = await this.factory();
-    const ms = await Promise.race([time.sleeping(), relaunched.then(() => null)]).catch(async (error: unknown) => {
-      // A poller stopped by the application sleeps no more: the next controller's does.
-      if (!(await running).definition) throw error;
-      await relaunched;
-      return null;
-    });
-    return ms ?? this.sleeping();
+    const { time } = await this.factory();
+    return time.sleeping();
   }
 
   private serve(root: string, run: { control: Control }) {

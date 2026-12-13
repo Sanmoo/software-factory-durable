@@ -568,13 +568,6 @@ export async function readForgotten(session: Session): Promise<ForgottenWork[]> 
 export async function readForgottenWork(session: Session, work_id: string): Promise<ForgottenWork | undefined> {
   return (await readTicketIndex(session))?.forgotten?.[work_id];
 }
-/** Pauses the installation automatically to apply the Factory definition of `commit` (a newer tip replaces the commit). */
-export async function recordFactoryDefinitionPause(session: Session, commit: string) {
-  await session.commit(async tx => {
-    (await installationIn(tx)).factoryDefinitionPause = { commit };
-  }, BACKGROUND_CONTEXT);
-}
-
 /** Pause/unpause: receipt, history and pause change share one real Session commit (no deferred persistence). */
 export async function acceptPauseCommand(
   session: Session,

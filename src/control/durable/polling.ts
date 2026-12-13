@@ -186,7 +186,8 @@ export function createPoller(deps: {
 }) {
   const { tracker, repository } = deps.access;
   const interval = deps.intervalSeconds;
-  const repositories: RepositoryState[] = deps.access.repositories.map(scope => ({
+  /** The polling state of one configured repository, due at once. */
+  const repositoryState = (scope: ConfiguredRepository): RepositoryState => ({
     scope,
     dueAt: 0,
     failures: 0,
@@ -201,32 +202,54 @@ export function createPoller(deps: {
       nextPollInSeconds: null,
       candidates: null,
     },
-  }));
-  const sources: SourceState[] = deps.access.sources.flatMap(source =>
-    source.tracker === 'jira'
-      ? [
-          {
-            source,
-            dueAt: 0,
-            failures: 0,
-            view: {
-              tracker: 'jira' as const,
-              siteId: source.siteId,
-              projectId: source.projectId,
-              label: source.label,
-              discover: source.discover,
-              state: 'pending' as const,
-              observedAt: null,
-              completeness: null,
-              absenceProven: false as const,
-              consecutiveFailures: 0,
-              nextPollInSeconds: null,
-              candidates: null,
-            },
-          },
-        ]
-      : [],
-  );
+  });
+  const repositories: RepositoryState[] = deps.access.repositories.map(repositoryState);
+  /** The polling state of one Jira source of the definition in force, due at once. */
+  const sourceState = (source: JiraSource): SourceState => ({
+    source,
+    dueAt: 0,
+    failures: 0,
+    view: {
+      tracker: 'jira' as const,
+      siteId: source.siteId,
+      projectId: source.projectId,
+      label: source.label,
+      discover: source.discover,
+      state: 'pending' as const,
+      observedAt: null,
+      completeness: null,
+      absenceProven: false as const,
+      consecutiveFailures: 0,
+      nextPollInSeconds: null,
+      candidates: null,
+    },
+  });
+  const sources: SourceState[] = deps.access.sources.filter((source): source is JiraSource => source.tracker === 'jira').map(sourceState);
+  /** The identity of a Jira source: its site and its project. */
+  const sourceKeyOf = (source: JiraSource) => `${source.siteId}:${source.projectId}`;
+  /**
+   * Spec #967: the repositories and Ticket sources polled are the ones of the definition in force, read again at every cycle. A repository
+   * (or a source) the definition adds is admitted from the cycle after its application; one it removes stops being polled. What stays keeps
+   * its due time, its failures and its last view.
+   */
+  function syncDefinitionInForce() {
+    const configured = deps.access.repositories;
+    for (let index = repositories.length - 1; index >= 0; index -= 1)
+      if (!configured.some(scope => scope.repository.toLowerCase() === repositories[index]!.scope.repository.toLowerCase())) repositories.splice(index, 1);
+    for (const scope of configured) {
+      const kept = repositories.find(entry => entry.scope.repository.toLowerCase() === scope.repository.toLowerCase());
+      if (kept) kept.scope = scope;
+      else repositories.push(repositoryState(scope));
+    }
+    const jiraSources = deps.access.sources.filter((source): source is JiraSource => source.tracker === 'jira');
+    for (let index = sources.length - 1; index >= 0; index -= 1)
+      if (!jiraSources.some(source => sourceKeyOf(source) === sourceKeyOf(sources[index]!.source))) sources.splice(index, 1);
+    for (const source of jiraSources) {
+      const kept = sources.find(entry => sourceKeyOf(entry.source) === sourceKeyOf(source));
+      if (kept) kept.source = source;
+      else sources.push(sourceState(source));
+    }
+  }
   // Jira ticket 04: GitHub identity of each executable repository, from its latest complete listing in this owner run (destination of a Jira Work).
   const repositoryIds = new Map<string, number>();
   let state: PollingView['state'] = repositories.length ? 'starting' : 'disabled';
@@ -994,34 +1017,36 @@ export function createPoller(deps: {
         if (!signal.aborted && deps.afterCycle) await deps.afterCycle();
         deps.heartbeat?.();
       };
-      if (!repositories.length) {
-        // Nothing to observe: a cycle is only what follows one (a Factory definition may bring the first repository), at the interval.
-        while (!signal.aborted && deps.afterCycle) {
-          await iterationEnded();
-          if (!signal.aborted) await deps.clock.sleep(interval * 1000, signal);
-        }
+      if (!repositories.length && !sources.length && !deps.afterCycle) {
+        // Nothing to observe and no cycle after it: never a busy loop.
         await new Promise<void>(resolve => {
           if (signal.aborted) resolve();
           else signal.addEventListener('abort', () => resolve(), { once: true });
         });
         return;
       }
+      /** When the next configured repository or source is due (nothing configured: one interval from now). */
+      const nextDueAt = () =>
+        repositories.length || sources.length
+          ? Math.min(...repositories.map(entry => entry.dueAt), ...sources.map(entry => entry.dueAt))
+          : deps.clock.monotonic() + interval * 1000;
       try {
         while (!signal.aborted) {
-          state = 'polling';
-          await deps.triage?.sweep();
-          await pollDue(repositories, signal, pollRepository);
-          // Jira sources after the GitHub repositories: a destination's GitHub identity is then observed in this iteration.
-          await pollDue(sources, signal, jiraCycle);
-          cycles++;
-          lastCycleAt = new Date().toISOString();
+          // The definition in force decides what is polled: an application may bring the first repository, or another source (spec #967).
+          syncDefinitionInForce();
+          if (repositories.length || sources.length) {
+            state = 'polling';
+            await deps.triage?.sweep();
+            await pollDue(repositories, signal, pollRepository);
+            // Jira sources after the GitHub repositories: a destination's GitHub identity is then observed in this iteration.
+            await pollDue(sources, signal, jiraCycle);
+            cycles++;
+            lastCycleAt = new Date().toISOString();
+          }
           await iterationEnded();
           if (signal.aborted) break;
-          state = 'sleeping';
-          await deps.clock.sleep(
-            Math.max(0, Math.min(...repositories.map(entry => entry.dueAt), ...sources.map(entry => entry.dueAt)) - deps.clock.monotonic()),
-            signal,
-          );
+          state = repositories.length || sources.length ? 'sleeping' : 'disabled';
+          await deps.clock.sleep(Math.max(0, nextDueAt() - deps.clock.monotonic()), signal);
         }
       } finally {
         state = 'stopped';

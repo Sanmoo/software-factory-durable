@@ -2,16 +2,9 @@ import { lstat, unlink } from 'node:fs/promises';
 import { inspectStorage, openControl } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
-import {
-  controllerPaths,
-  createServiceHeartbeat,
-  newFactoryDefinitionExitCode,
-  onParentLost,
-  startFailureCause,
-  verifyControllerLock,
-} from '../../platform/host/index.js';
+import { controllerPaths, createServiceHeartbeat, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
 import { definitionComposer, readConfiguration, type FactoryDefinitionEffective, type TriageAvailability } from '../configuration.js';
-import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
+import { factoryDefinitionBranch, liveFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
 import { createInvestigationHostProbe } from '../../sandbox/index.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { ComposedFactoryDefinition, composeFactoryDefinition, composeRuntimeInventory, FactoryDefinitionCompositionEffective } from './composition.js';
@@ -112,23 +105,8 @@ function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined)
   );
 }
 
-/**
- * The owner's exit code: a clean stop to apply a Factory definition keeps it as the applied copy and asks the launcher for a new owner,
- * whose start applies it, or a newer valid tip of the branch.
- */
-async function exitCode(end: Awaited<ReturnType<Control['run']>>, definition: ReturnType<typeof watchFactoryDefinition> | undefined) {
-  if (end.kind !== 'clean') return 1;
-  if (!end.definition) return 0;
-  await definition?.stopped(end.definition);
-  console.error(
-    JSON.stringify({
-      code: 'FACTORY_DEFINITION_APPLYING',
-      commit: end.definition,
-      message: `Stopped cleanly to apply the Factory definition ${end.definition}; the launcher starts a new controller, which applies it.`,
-    }),
-  );
-  return newFactoryDefinitionExitCode;
-}
+/** The owner's exit code: a clean stop of the Operator, or a failure (a Factory definition is applied inside the run, never by stopping it). */
+const exitCode = (end: Awaited<ReturnType<Control['run']>>) => (end.kind === 'clean' ? 0 : 1);
 
 async function own(root: string): Promise<number> {
   process.umask(0o077);
@@ -224,13 +202,17 @@ async function own(root: string): Promise<number> {
     terminate();
   });
   const effective = validated.configuration.effective;
-  // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one is applied by a new owner.
+  // The Factory definition of a repository: its branch tip is read again each polling cycle, and a valid new one becomes the definition in
+  // force at the end of that cycle, with no pause and no restart (spec #967).
   const report = validated.definition;
   // A new tip is read each cycle and composed before it is applied: the same composition its validation runs, over the installation's
   // configuration and the Triage the tip asks of this Host.
   // A valid reading is one over an installation's own configuration (an unreadable config.yaml has none).
   const composerInForce = definitionComposer(validated.installation!, createInvestigationHostProbe(), composition);
-  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composerInForce);
+  const definition =
+    report && report.commit
+      ? liveFactoryDefinition(paths.root, { report: { ...report, commit: report.commit }, composed }, () => readFactoryDefinitionTip(github, report), composerInForce)
+      : undefined;
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
@@ -256,7 +238,7 @@ async function own(root: string): Promise<number> {
   try {
     server = await serveControl(paths.endpoint, withFactoryDefinition(control, definition), runId, () => stop.abort());
     heartbeat.ready();
-    return await exitCode(await running, definition);
+    return exitCode(await running);
   } finally {
     await server?.close();
     stop.abort();

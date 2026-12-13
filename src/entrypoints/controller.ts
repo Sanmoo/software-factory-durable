@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { controllerPaths, newFactoryDefinitionExitCode, onParentLost, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
+import { controllerPaths, onParentLost, prepareControllerLock, startFailureCause } from '../platform/host/index.js';
 
 /**
  * The owner's environment: PATH and the C locale, plus ONLY the user-manager bus (without it `systemd-run --user` / `systemctl --user` in
@@ -29,9 +29,9 @@ async function launch(root: string, upgrade: string[] | undefined): Promise<numb
   await prepareControllerLock(paths.lockPath);
   const script = fileURLToPath(new URL(upgrade ? './controller/upgrade.js' : './controller/owner.js', import.meta.url));
   let owner: ChildProcess | undefined;
-  let stopping = false;
-  const interrupt = () => ((stopping = true), owner?.kill('SIGINT'));
-  const terminate = () => ((stopping = true), owner?.kill('SIGTERM'));
+  // A stop signalled to the launcher reaches the owner at once and is never reinterpreted: the owner is not recreated, whatever it exits with.
+  const interrupt = () => owner?.kill('SIGINT');
+  const terminate = () => owner?.kill('SIGTERM');
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
   onParentLost(terminate);
@@ -49,9 +49,8 @@ async function launch(root: string, upgrade: string[] | undefined): Promise<numb
         running.once('error', reject);
         running.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
       });
-      // Recreated under the same lock file, not the same lock: the owner must itself be flock's locker (verifyControllerLock), so the lock is
-      // free for an instant; a start that takes it then makes this flock exit 73, passed on below. Never two owners.
-      if (code === newFactoryDefinitionExitCode && !stopping && !upgrade) continue;
+      // The owner is never recreated by the launcher: an applied Factory definition already runs in the owner (spec #967), and a restart of
+      // the Operator starts a new chain. A start that takes the lock in the meantime makes this flock exit 73, passed on below. Never two owners.
       if (code === 73)
         console.error(JSON.stringify({ code: 'CONTROLLER_ALREADY_RUNNING', message: 'Canonical storage already has an owner; do not remove the lock file.' }));
       return code;

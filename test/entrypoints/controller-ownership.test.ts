@@ -6,7 +6,6 @@ import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from '../../src/control/index.js';
-import { newFactoryDefinitionExitCode } from '../../src/platform/host/index.js';
 import { controllerConfiguration, prepareController } from './controller-configuration.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { runMain } from './cli-main.fixture.js';
@@ -274,29 +273,6 @@ test(
   },
 );
 
-test('an owner that exits with the new Factory definition code is recreated under the same storage lock', { timeout: remainingMs() }, async t => {
-  const parent = await mkdtemp(join(tmpdir(), 'factory-respawn-'));
-  const root = join(parent, 'installation');
-  await prepareController(root);
-  const lockPath = join(root, 'data/control.lock');
-  const firstLock = join(parent, 'first-lock');
-  const flock = await flockStandIn(parent, `stat -c %i ${lockPath} > ${firstLock}; exit ${newFactoryDefinitionExitCode}`);
-  const owner = launch(root, false, flock.env);
-  t.after(async () => {
-    owner.child.kill('SIGTERM');
-    await owner.ended;
-    await rm(parent, { recursive: true, force: true });
-  });
-  // The real owner the launcher recreated answers, under the same lock file.
-  const recreated = await status(root, owner.child);
-  assert.equal(recreated.paused, false);
-  assert.equal(await flock.calls(), 2);
-  assert.equal(String((await lstat(lockPath)).ino), (await readFile(firstLock, 'utf8')).trim());
-  owner.child.kill('SIGTERM');
-  assert.equal(await owner.ended, 0);
-  assert.equal(await flock.calls(), 2);
-});
-
 test(
   'any other owner exit code, the running controller one included, ends the launcher with that code without recreating',
   { timeout: remainingMs() },
@@ -317,7 +293,7 @@ test(
 );
 
 test(
-  'SIGINT and SIGTERM to the launcher end the owner without recreating it, even when it exits with the new Factory definition code',
+  'SIGINT and SIGTERM to the launcher end the owner without recreating it, whatever the owner exits with',
   { timeout: remainingMs() },
   async t => {
     const parent = await mkdtemp(join(tmpdir(), 'factory-signal-'));
@@ -329,12 +305,12 @@ test(
       await rm(join(parent, 'flock-calls'), { force: true });
       const started = join(parent, 'started');
       await rm(started, { force: true });
-      // The stand-in owner answers the signal with the new Factory definition code: the stop still wins.
-      const flock = await flockStandIn(parent, `trap "exit ${newFactoryDefinitionExitCode}" INT TERM; touch ${started}; while :; do sleep 0.05; done`);
+      // The stand-in owner answers the signal with a code of its own: the stop still wins, and no new controller starts.
+      const flock = await flockStandIn(parent, `trap "exit 75" INT TERM; touch ${started}; while :; do sleep 0.05; done`);
       const owner = launch(root, false, flock.env);
       await until('stand-in owner started', async () => (await lstat(started).catch(() => undefined)) && true);
       owner.child.kill(signal);
-      assert.equal(await owner.ended, newFactoryDefinitionExitCode);
+      assert.equal(await owner.ended, 75);
       assert.equal(await flock.calls(), 1, `${signal} is not followed by a recreation`);
     }
   },

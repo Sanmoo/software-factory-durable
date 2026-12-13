@@ -132,7 +132,7 @@ export function createTriageInvestigations(deps: {
   }
 
   /** The clone request of a session: a candidate is copied from the bare cache and mounted read-only; anything else is refused. */
-  async function requestClone(state: Running, repository: string): ReturnType<Host['requestClone']> {
+  async function requestClone(state: Running, repository: string, fixed: TriagePorts): ReturnType<Host['requestClone']> {
     const candidate = state.subject.candidates.find(item => item.repository.toLowerCase() === repository.toLowerCase());
     if (!candidate) {
       const names = state.subject.candidates.map(item => item.repository).join(', ') || 'none';
@@ -148,14 +148,15 @@ export function createTriageInvestigations(deps: {
       return { status: 'refused', code: 'CLONE_UNAVAILABLE', message: `The Factory has not observed ${candidate.repository} yet. Go on without it.` };
     const name = cloneName(candidate.repository);
     const { installationId, base } = candidate;
-    const created = await ports.clones.create({ directory: state.clones, name, repository: candidate.repository, repositoryId, installationId, base });
+    const created = await fixed.clones.create({ directory: state.clones, name, repository: candidate.repository, repositoryId, installationId, base });
     if (created.status !== 'success')
       return {
         status: 'refused',
         code: 'CLONE_UNAVAILABLE',
         message: `The Factory could not clone ${candidate.repository} (${created.code}). Go on without it.`,
       };
-    const mounted = await ports.environment.mountReadOnly(state.attempt, { name, source: created.path });
+    // The copy is mounted through the attempt's own snapshot of the Triage ports, with the read-only name of this release.
+    const mounted = await fixed.environment.mountReadOnly(state.attempt, { name, source: created.path });
     const clone = { path: mounted.path, commit: created.commit };
     state.cloned.set(candidate.repository, clone);
     await updateTriageAttempt(session, state.request.triage_request_id, state.attempt, attempt => {
@@ -195,10 +196,10 @@ export function createTriageInvestigations(deps: {
    * An agent that ended without reporting (it never reached its channel, or died with it): the environment confirms the attempt ceased
    * while its completion never came. Observed until the attempt is no longer running here; without it such an attempt would never end.
    */
-  async function agentGone(record: InvestigationRecord): Promise<{ status: 'failure'; code: string }> {
+  async function agentGone(record: InvestigationRecord, fixed: TriagePorts): Promise<{ status: 'failure'; code: string }> {
     for (;;) {
-      await delay(ports.agentWatchMs ?? agentWatchMs, undefined, { ref: false });
-      const observed = await ports.environment.observe(record).catch(() => unconfirmed);
+      await delay(fixed.agentWatchMs ?? agentWatchMs, undefined, { ref: false });
+      const observed = await fixed.environment.observe(record).catch(() => unconfirmed);
       if (observed.cessationConfirmed || !running.has(record.attempt)) return { status: 'failure', code: 'TRIAGER_AGENT_EXITED' };
     }
   }
@@ -243,14 +244,14 @@ export function createTriageInvestigations(deps: {
   }
 
   /** Opens the environment with the attempt's agent and records its invocation. A stopping controller or a spent clock opens none. */
-  async function open(state: Running, intent: InvestigationRecord, activation: Activation, deadline: Halt) {
+  async function open(state: Running, intent: InvestigationRecord, activation: Activation, deadline: Halt, fixed: TriagePorts) {
     const { skillPack, mcpProfiles = [] } = activation;
     const id = state.request.triage_request_id;
     await updateTriageAttempt(session, id, state.attempt, attempt => void Object.assign(attempt, { skillPack, mcpProfiles }));
     // A controller that is stopping starts no environment: the attempt ends here, spent, with nothing to stop.
     if (deps.stopped()) return { status: 'failure', code: 'CONTROLLER_STOPPED' } as const;
     if (deadline.due()) return { status: 'failure', code: deadline.code() } as const;
-    const opened = await ports.environment.open(intent, { limits: ports.limits, agent: activation.agent });
+    const opened = await fixed.environment.open(intent, { limits: fixed.limits, agent: activation.agent });
     if (opened.status === 'failure') return opened;
     state.clones = opened.mounts;
     await updateTriageAttempt(session, id, state.attempt, attempt => void (attempt.environment = opened.record));
@@ -258,10 +259,10 @@ export function createTriageInvestigations(deps: {
   }
 
   /** Waits for the session of an open environment and tells how the attempt ended: the Verdict, the clock, or what the session reported. */
-  async function sessionEnd(state: Running, record: InvestigationRecord, activation: Activation, deadline: Halt) {
+  async function sessionEnd(state: Running, record: InvestigationRecord, activation: Activation, deadline: Halt, fixed: TriagePorts) {
     // The clock ran out while the environment was starting: the stop asked then named no invocation, so it is asked again.
-    if (deadline.due()) await ports.environment.stop(record).catch(() => unconfirmed);
-    const completion = await Promise.race([activation.completed, agentGone(record)]);
+    if (deadline.due()) await fixed.environment.stop(record).catch(() => unconfirmed);
+    const completion = await Promise.race([activation.completed, agentGone(record, fixed)]);
     const recorded = (await readTriageRequest(session, state.request.triage_request_id))?.verdict?.attempt === state.attempt;
     const timedOut = deadline.due() ? deadline.code() : attemptEndCode(completion);
     return { code: recorded ? 'VERDICT_RECORDED' : timedOut, ...reportedBy(completion) };
@@ -275,18 +276,21 @@ export function createTriageInvestigations(deps: {
     let record = intent;
     let activation: Activation | undefined;
     let end: AttemptEnd = { code: 'TRIAGE_ATTEMPT_FAILED', transcript: null };
-    const stop = () => ports.environment.stop(record).catch(() => unconfirmed);
+    // Spec #967: the attempt FIXES the Triager's profile (its model, its Harness and its MCP Profiles) of its start, and uses it to its
+    // end; the Triage that follows uses the definition in force then. The snapshot never reaches the storage.
+    const fixed: TriagePorts = { ...ports };
+    const stop = () => fixed.environment.stop(record).catch(() => unconfirmed);
     const deadline = investigationDeadline(remainingMs, stop);
     const halt = attemptHalt(state.attempt, deadline, stop);
     try {
-      activation = await ports.triager.activate({
+      activation = await fixed.triager.activate({
         attempt: state.attempt,
         activation: triageActivation({ ...state.subject, remainingMs }),
-        host: { requestClone: repository => requestClone(state, repository), conclude: verdict => conclude(state, verdict) },
+        host: { requestClone: repository => requestClone(state, repository, fixed), conclude: verdict => conclude(state, verdict) },
       });
-      const opened = await open(state, intent, activation, halt);
+      const opened = await open(state, intent, activation, halt, fixed);
       if (opened.status === 'success') record = opened.record;
-      end = opened.status === 'failure' ? { code: opened.code, transcript: null } : await sessionEnd(state, record, activation, halt);
+      end = opened.status === 'failure' ? { code: opened.code, transcript: null } : await sessionEnd(state, record, activation, halt, fixed);
     } catch {
       /* `end` keeps the generic failure: the attempt is ended below whatever threw. */
     }

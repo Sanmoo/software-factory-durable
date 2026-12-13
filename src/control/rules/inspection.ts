@@ -187,6 +187,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
     code: execution.end?.code ?? execution.held?.code ?? null,
     cause: interruptionCauseOf(execution),
     adapter: adapterView(execution),
+    definitionCommit: execution.definitionCommit ?? null,
     environment: execution.dispatch.environment,
     boot: execution.dispatch.boot,
     startedAt: execution.start?.confirmedAt ?? null,

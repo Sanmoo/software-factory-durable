@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { GitHubScope } from '../../contracts/index.js';
 import type { StackMove, StackMoveInput } from '../../code-repository/index.js';
 import { attributed } from '../../contracts/index.js';
-import type { AccessDependencies, CredentialWithdrawal, DependencyEvaluation, ExecutionView, FactoryAppIdentity, AdapterExecutionPorts } from '../types.js';
+import type {
+  AccessDependencies,
+  CredentialWithdrawal,
+  DependencyEvaluation,
+  ExecutionView,
+  FactoryAppIdentity,
+  FactoryDefinitionPort,
+  AdapterExecutionPorts,
+} from '../types.js';
 import { workBranchName } from '../rules/admission.js';
 import {
   baseOfOthers,
@@ -88,7 +96,13 @@ export function createDispatcher(deps: {
   access: AccessDependencies;
   /** The reads of an admitted Ticket, from its tracker. */
   ticketAccess: TicketAccessOf;
+  /** The composition of the definition in force, for the cycle-level decisions of the passes. */
   ports: AdapterExecutionPorts;
+  /**
+   * The Factory definition of the repository (spec #967): each Execution fixes the definition in force at its dispatch and keeps its
+   * composition until it ends. Absent: every Execution runs `ports`.
+   */
+  definition?: FactoryDefinitionPort | undefined;
   /** Current polling round of the Work's evaluation source (GitHub: destination repository; Jira: origin source). */
   currentAttempt(work: WorkRecord): string | null;
   readWorks(): Promise<WorkRecord[]>;
@@ -240,10 +254,21 @@ export function createDispatcher(deps: {
   /** The scope of the Work's repository, as configured. */
   const configuredScope = (work: WorkRecord) =>
     deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+  /** The Factory definition in force, fixed for the Execution a dispatch admits: its commit and the composition it gives. */
+  const fixationInForce = () => {
+    if (!deps.definition) return { commit: undefined, ports, access: deps.access };
+    const commit = deps.definition.commit();
+    const composed = deps.definition.fixed(commit);
+    return { commit, ports: composed?.execution ?? ports, access: composed?.access ?? deps.access };
+  };
+  /** The composition each Execution runs: the one it fixed, never the definition applied after its dispatch. */
+  const portsFor = (execution: ExecutionView) =>
+    (execution.definitionCommit ? deps.definition?.fixed(execution.definitionCommit)?.execution : undefined) ?? ports;
   const conduct = createConductor({
     session,
     access: deps.access,
     ports,
+    portsFor,
     readWorks: () => deps.readWorks(),
     paused: () => deps.paused(),
     ...(deps.questionRecorded ? { questionRecorded: deps.questionRecorded } : {}),
@@ -750,13 +775,13 @@ export function createDispatcher(deps: {
 
   /** One candidate of the pass: false when none is left. A refused attempt is recorded in `tried` and observed, never retried in this pass. */
   /** Ticket 48: the repository's Builder budget adjustment, under the `builder-v1` model budget only (throws above the maximum). */
-  function builderBudgetOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
-    return ports.builder.modelBudget === 'builder-v1' ? builderBudgetPolicy(configuredScope?.builderBudget) : null;
+  function builderBudgetOf(configuredScope: AccessDependencies['repositories'][number] | undefined, fixed: AdapterExecutionPorts) {
+    return fixed.builder.modelBudget === 'builder-v1' ? builderBudgetPolicy(configuredScope?.builderBudget) : null;
   }
   /** The Builder budget adjustment and, under `reviewer-v1` only, the Reviewers' (absent: the release's); throws above either maximum. */
-  function budgetsOf(configuredScope: AccessDependencies['repositories'][number] | undefined) {
-    const reviewerBudget = ports.reviews?.reviewer.modelBudget === 'reviewer-v1' ? reviewerBudgetPolicy(configuredScope?.reviewerBudget) : null;
-    return { builderBudget: builderBudgetOf(configuredScope), ...(reviewerBudget ? { reviewerBudget } : {}) };
+  function budgetsOf(configuredScope: AccessDependencies['repositories'][number] | undefined, fixed: AdapterExecutionPorts) {
+    const reviewerBudget = fixed.reviews?.reviewer.modelBudget === 'reviewer-v1' ? reviewerBudgetPolicy(configuredScope?.reviewerBudget) : null;
+    return { builderBudget: builderBudgetOf(configuredScope, fixed), ...(reviewerBudget ? { reviewerBudget } : {}) };
   }
   /**
    * The Builder policies of an Execution: publish-only for a publication activation, with the repository's budget adjustment and, except
@@ -766,9 +791,10 @@ export function createDispatcher(deps: {
     publication: ExecutionView['request']['publication'] | undefined,
     builderBudget: ReturnType<typeof builderBudgetPolicy>,
     configuredScope: AccessDependencies['repositories'][number] | undefined,
+    fixed: AdapterExecutionPorts,
   ) {
     return {
-      ...(publication ? publishOnly(ports.builder) : ports.builder),
+      ...(publication ? publishOnly(fixed.builder) : fixed.builder),
       ...(builderBudget ? { builderBudget } : {}),
       ...workingMcp({ policies: { mcp: configuredScope?.mcp }, publication }),
     };
@@ -929,34 +955,38 @@ export function createDispatcher(deps: {
       observe(work.work_id, 'refused', ticketText.reasons);
       return true;
     }
-    const configuredScope = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    // Spec #967: the Execution fixes the definition in force NOW and runs it until it ends; a newer definition never reaches it.
+    const fixation = fixationInForce();
+    const fixed = fixation.ports;
+    const configuredScope = fixation.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
     // The repository's Builder budget adjustment (validated by the configuration: at most 8x) travels with the Execution's policies,
     // and its Reviewer budget adjustment with the Execution, under `reviewer-v1` only: a later configuration change never alters them.
     let budgets: ReturnType<typeof budgetsOf>;
     try {
-      budgets = budgetsOf(configuredScope);
+      budgets = budgetsOf(configuredScope, fixed);
     } catch (error) {
       observe(work.work_id, 'refused', [(error as Error).message]);
       return true;
     }
     const { builderBudget, ...reviewerBudget } = budgets;
-    const policies = executionPolicies(publication, builderBudget, configuredScope);
+    const policies = executionPolicies(publication, builderBudget, configuredScope, fixed);
     // Without a persistent disk the Execution publishes its verified commit in its own boot; admission keeps
     // this only when the adapter it takes declares no persistent disk.
-    const publishInBoot = !publication && Boolean(ports.reviews?.rounds);
+    const publishInBoot = !publication && Boolean(fixed.reviews?.rounds);
     // The money already spent by the Work, summed from the activities it observed: the cost ceiling is decided with it, in the admission commit.
-    const spent = await workSpend(work, ports);
+    const spent = await workSpend(work, fixed);
     const admission = await admitExecution(session, {
       ...(interruption ? { interruption } : {}),
       now: (ports.calendar ?? Date).now(),
       work_id: work.work_id,
       attemptId,
       // An unavailable adapter stays eligible, with its Slots closed: a Work only it can run waits for them.
-      adapters: ports.sandboxes.map(item => ({
+      adapters: fixed.sandboxes.map(item => ({
         adapter: item.adapter,
         capacity: deps.unavailableAdapters?.includes(item.adapter) ? 0 : item.capacity,
       })),
       authorizationObservedAt: authorization.observedAt,
+      ...(fixation.commit ? { definitionCommit: fixation.commit } : {}),
       request: {
         ticket: work.ticket.url,
         repository: work.repository.repository,
@@ -980,9 +1010,17 @@ export function createDispatcher(deps: {
       return true;
     }
     observe(work.work_id, 'reserved');
+    // Spec #967: the composition the Execution fixed stays in memory while it runs (never in the storage), and is dropped after it ends.
+    if (fixation.commit) deps.definition?.hold(fixation.commit);
     // Ticket 24: the dispatch pass that reserved the Execution is handed to Sandbox.start as evidence.
     const handle = conduct(work, admission.execution, pass);
-    handles.set(work.work_id, { ...handle, done: handle.done.finally(() => handles.delete(work.work_id)) });
+    handles.set(work.work_id, {
+      ...handle,
+      done: handle.done.finally(() => {
+        handles.delete(work.work_id);
+        if (fixation.commit) deps.definition?.release(fixation.commit);
+      }),
+    });
     return true;
   }
   return dispatcher;

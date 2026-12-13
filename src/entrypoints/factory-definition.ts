@@ -1,6 +1,7 @@
 // The Factory definition: its one validator, and the one a repository gives, read at the tip of its branch and kept as the applied copy.
 import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { FactoryDefinitionInForce, FactoryDefinitionPort } from '../control/index.js';
 import { configurationDocument, parseFactoryDefinition, type FactoryDefinition, type InstallationConfiguration } from './configuration-schema.js';
 
 /** The credential files a Factory definition cites, each by the dotted path that cites it. */
@@ -204,38 +205,57 @@ export async function repositoryFactoryDefinition<Composed = undefined>(
 }
 
 /**
- * The Factory definition of a repository while the controller runs from `started`, the report of its start. Each polling cycle, `pending`
- * reads the tip: the commit of a valid tip the controller does not run yet, which it applies by restarting; an invalid one is refused as
- * at the start, and `report` names it. An unread tip changes nothing. `stopped`: the run stopped cleanly to apply `commit`, which becomes
- * the applied copy, so a start that reads a newer invalid tip, or none, still runs it.
+ * The Factory definition of a repository while the controller runs from `started`, the report of its start. Each polling cycle, `apply` reads
+ * the tip: a valid tip whose commit is not the one in force becomes the definition in force and is written AT ONCE as the applied copy, so the
+ * run goes on with it — no pause, no wait for Slots, no restart, and no Execution in progress touched. A tip the schema, the credentials or the
+ * composition refuse is refused as at the start, and the definition in force continues; an unread tip changes nothing. The compositions of the
+ * definitions Executions fixed are kept in memory only, until the last of those Executions ends: nothing of an old definition reaches the
+ * storage, and a restart during an Execution follows the rule of the day (it is interrupted, and its recovery runs the definition in force).
  */
-export function watchFactoryDefinition(
+export function liveFactoryDefinition<Composed>(
   root: string,
-  started: FactoryDefinitionReport,
+  started: { report: FactoryDefinitionReport & { commit: string }; composed: Composed },
   readTip: () => Promise<FactoryDefinitionTip>,
-  compose?: FactoryDefinitionComposer<unknown>,
-) {
-  let report = started;
-  let valid: { commit: string; text: string } | undefined;
+  compose?: FactoryDefinitionComposer<Composed>,
+): FactoryDefinitionPort & { report(): FactoryDefinitionReport } {
+  let report: FactoryDefinitionReport = started.report;
+  let inForce: { commit: string; composed: Composed } = { commit: started.report.commit, composed: started.composed };
+  // The definitions Executions fixed, with how many of them still run: memory only, dropped with the last one.
+  const held = new Map<string, { composed: Composed; executions: number }>();
   return {
     report: () => report,
-    async pending(): Promise<string | null> {
+    commit: () => inForce.commit,
+    async apply() {
       const tip = await readTip();
-      if (tip.kind !== 'read' || tip.commit === report.commit) return null;
+      if (tip.kind !== 'read' || tip.commit === inForce.commit) return null;
+      // One commit is one definition: a tip already refused is not composed again at every cycle.
       if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
-      // One commit is one definition: a tip already composed and waiting to be applied is not composed again each cycle.
-      if (valid?.commit === tip.commit) return tip.commit;
-      // The composition is part of the validation of the tip: a tip it refuses is refused here, and the run goes on with what it runs.
       const validated = await validateComposedDefinition(root, tip.text, compose);
-      if (validated.valid) {
-        valid = { commit: tip.commit, text: tip.text! };
-        return tip.commit;
+      if (!validated.valid) {
+        report = { ...report, tip: await refuseTip(root, await readAppliedCopy(root, report), tip.commit, validated.errors, false) };
+        return null;
       }
-      report = { ...report, tip: await refuseTip(root, await readAppliedCopy(root, report), tip.commit, validated.errors, false) };
-      return null;
+      await writeAppliedCopy(root, appliedCopy(report, tip.commit, tip.text!));
+      inForce = { commit: tip.commit, composed: validated.composed as Composed };
+      // The tip is applied: the report of the definition names the copy it now runs, with no refused tip beside it.
+      const { tip: _refused, ...applied } = report;
+      report = { ...applied, commit: tip.commit };
+      return { commit: inForce.commit, composed: inForce.composed as FactoryDefinitionInForce };
     },
-    async stopped(commit: string) {
-      if (valid?.commit === commit) await writeAppliedCopy(root, appliedCopy(report, valid.commit, valid.text));
+    hold(commit: string) {
+      const fixedDefinition = held.get(commit);
+      if (fixedDefinition) fixedDefinition.executions += 1;
+      else if (commit === inForce.commit) held.set(commit, { composed: inForce.composed, executions: 1 });
+    },
+    release(commit: string) {
+      const fixedDefinition = held.get(commit);
+      if (!fixedDefinition) return;
+      fixedDefinition.executions -= 1;
+      if (fixedDefinition.executions <= 0) held.delete(commit);
+    },
+    fixed(commit: string) {
+      const composed = commit === inForce.commit ? inForce.composed : held.get(commit)?.composed;
+      return composed as FactoryDefinitionInForce | undefined;
     },
   };
 }
