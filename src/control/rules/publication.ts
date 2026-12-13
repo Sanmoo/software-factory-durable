@@ -385,13 +385,14 @@ export type OtherWorkCleanup = {
   /** `delivery.merge.headSha`: the merged own pull request head the tip must be for the Cleanup to delete the branch. A Work never Delivered
    * (an open or cancelled one) has none: its own branch is never cleaned. */
   headSha: string | null;
-  /** `removed`: an attempt recorded the deletion; `intended`: its result is not recorded yet; `other`: no attempt, or another result. */
-  outcome: 'removed' | 'intended' | 'other';
+  /** `removed`: an attempt recorded the deletion; `absent`: the branch was already gone when the attempt ran (GitHub deletes it on the merge);
+   * `intended`: its result is not recorded yet; `other`: no attempt, or another result. */
+  outcome: 'removed' | 'absent' | 'intended' | 'other';
 };
 /** The result of the last recorded attempt of a `remote-branch` resource, as the deletion rule reads it. */
 const cleanupOutcomeOf = (resource: { attempts: readonly { outcome: string }[] }): OtherWorkCleanup['outcome'] => {
   const last = resource.attempts.at(-1)?.outcome;
-  return last === 'removed' || last === 'intended' ? last : 'other';
+  return last === 'removed' || last === 'absent' || last === 'intended' ? last : 'other';
 };
 /**
  * What the Cleanup of the other Works of this installation in the same repository recorded for their own branches, from their listing. Only a
@@ -560,8 +561,9 @@ function pushesSince(activity: PushActivity | undefined, from: string | undefine
  * repository and GitHub does not separate push from merge, so the push activity of each ref names who moved it since the snapshot: a ref
  * every one of whose pushes someone other than the Factory App made is a person's work, never the guest's; another Work's own branch the
  * Factory App created or moved is that Work's publication; and the deletion of another Delivered Work's own branch at exactly the merged own
- * pull request head, which that Work's own Cleanup recorded (`removed`), is the Cleanup, never the guest, whatever GitHub's account of the
- * push says (the App of Control and the App of the guest are the same). A push of the Factory App anywhere else, a deletion of
+ * pull request head the merge of that Work's pull request explains, which its own Cleanup recorded (`removed`) or found already done
+ * (`absent`, what a repository deleting the branch on the merge leaves behind), is that Work's delivery, never the guest, whatever GitHub's
+ * account of the push says (the App of Control and the App of the guest are the same). A push of the Factory App anywhere else, a deletion of
  * another Work's branch no recorded Cleanup explains, and a ref whose pushes cannot be read in full or whose author is not named still count.
  */
 export function guestReachableRefChanges(
@@ -579,14 +581,47 @@ export function guestReachableRefChanges(
   const byApp = (actor: { login: string; id: number }) => actor.id === facts.app.id && actor.login.toLowerCase() === facts.app.login.toLowerCase();
   const otherWork = new Set((facts.otherBranches ?? []).map(branch => `refs/heads/${branch}`));
   const explained = (ref: string) => {
-    if (cleanupAt(facts.cleanups, ref, facts.before[ref], facts.now[ref])?.outcome === 'removed') return true;
+    const recorded = recordedDeletionOf(facts.cleanups, ref, facts.before[ref], facts.now[ref]);
     const pushes = pushesSince(facts.activity?.[ref], facts.before[ref], facts.now[ref]);
+    if (recordedDeletionExplains(recorded, pushes, facts.before[ref], byApp)) return true;
     if (!pushes || pushes.some(push => !push.actor)) return false;
     const fromApp = pushes.some(push => byApp(push.actor!));
     return !fromApp || (otherWork.has(ref) && facts.now[ref] !== undefined);
   };
   return changed.filter(ref => !explained(ref));
 }
+/**
+ * Whether what another Work's Cleanup recorded of a branch deleted since the snapshot explains the deletion: a `removed` result at exactly the
+ * snapshot tip (the record Control wrote is the evidence, so no activity is read), or the deletion of the head that Work's own pull request
+ * merged, which the effect of the merge explains by its pushes (`mergedBranchDeletion`).
+ */
+const recordedDeletionExplains = (
+  recorded: OtherWorkCleanup | undefined,
+  pushes: Push[] | null,
+  tip: string | undefined,
+  byApp: (actor: { login: string; id: number }) => boolean,
+) => !!recorded && ((recorded.outcome === 'removed' && recorded.headSha === tip) || mergedBranchDeletion(pushes, recorded.headSha, byApp));
+/**
+ * The other Work's Cleanup of `ref` when `ref` went from its snapshot tip to absent and that Cleanup recorded the deletion (`removed`) or found
+ * the branch already gone (`absent`: the repository deletes the branch on the merge, before the Cleanup runs); undefined otherwise.
+ */
+const recordedDeletionOf = (cleanups: readonly OtherWorkCleanup[] | undefined, ref: string, tip: string | undefined, now: string | undefined) =>
+  tip !== undefined && now === undefined
+    ? (cleanups ?? []).find(cleanup => `refs/heads/${cleanup.branch}` === ref && (cleanup.outcome === 'removed' || cleanup.outcome === 'absent'))
+    : undefined;
+/**
+ * Whether the pushes of a branch deleted since the snapshot are the delivery of another Work whose own pull request merged that branch: the
+ * branch left from exactly the head the merge took (`delivery.merge.headSha`), and every push that moved it there from the snapshot tip is the
+ * Factory App's, so the branch that moved in the window is that Work's own publication and not someone else's work. The deletion is whoever
+ * merged (GitHub deletes the branch on the merge), so its actor never enters the rule; a chain with a push of another actor, a push whose actor
+ * is not named or a page that does not reach the snapshot tip explains nothing.
+ */
+const mergedBranchDeletion = (pushes: Push[] | null, headSha: string | null, byApp: (actor: { login: string; id: number }) => boolean) => {
+  const chain = pushes?.every(push => push.actor) ? pushes : null;
+  const deletion = chain?.[0];
+  if (!chain || !deletion || !headSha) return false;
+  return deletion.before === headSha && chain.slice(1).every(push => byApp(push.actor!));
+};
 /**
  * The other Work's Cleanup of `ref` when `ref` went from its snapshot tip to absent and that tip is exactly the merged own pull request head the
  * Cleanup deletes the branch at; undefined otherwise (a creation, a move, another tip, a Work never Delivered).
