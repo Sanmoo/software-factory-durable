@@ -237,16 +237,17 @@ export async function daytonaWorld(t: Cleanup, input: WorldInput, profile: Profi
 }
 
 /**
- * The world of an installation that combines the adapters, one Slot each, `lambda` first: the in-memory AWS account, Daytona organization
- * and, with `lizard`, Lizard account on ONE account time, and one guest world (the same `origin`, the same commands) whether a boot runs on
- * a MicroVM, on a Daytona Sandbox or on a Lizard Sandbox. `fake` is the AWS account, as in `lambdaWorld`; `daytona` and `lizard`, those
- * accounts.
+ * The world of an installation that combines the adapters named, one Slot each and in that order: the in-memory AWS account, Daytona
+ * organization and, when it is among them, Lizard account on ONE account time, and one guest world (the same `origin`, the same commands)
+ * whether a boot runs on a MicroVM, on a Daytona Sandbox or on a Lizard Sandbox. `fake` is the AWS account, as in `lambdaWorld`; `daytona`
+ * and `lizard`, those accounts.
  */
-export async function combinedWorld(t: Cleanup, input: WorldInput, options: { lizard?: boolean } = {}) {
+export async function combinedWorld(t: Cleanup, input: WorldInput, options: { adapters?: readonly CombinedAdapter[] } = {}) {
+  const adapters = options.adapters ?? ['lambda', 'daytona'];
   const ticket = await ticketWorld(t, input);
   const fake = lambdaAccountFake();
   const daytona = await daytonaOrganization(ticket.world.root, fake.account.clock);
-  const lizard = options.lizard ? await lizardOrganization(ticket.world.root, fake.account.clock) : undefined;
+  const lizard = adapters.includes('lizard') ? await lizardOrganization(ticket.world.root, fake.account.clock) : undefined;
   const hosts = [lambdaGuestHost(fake), daytonaGuestHost(daytona), ...(lizard ? [lizardGuestHost(lizard)] : [])];
   const guests = guestFake(anyGuestHost(hosts));
   const clock = accountClock(fake);
@@ -254,14 +255,18 @@ export async function combinedWorld(t: Cleanup, input: WorldInput, options: { li
     fake.account.clock.now += milliseconds;
     if (lizard) settleLizardBuild(lizard);
   });
+  const entry = { lambda: effective.sandboxes[0] as (typeof effective.sandboxes)[number], daytona: daytonaEntry, lizard: lizardEntry };
   const composition = (launcher: BootWorkerLauncher, service?: LambdaServiceFactory) => ({
-    sandboxes: [...effective.sandboxes, daytonaEntry, ...(lizard ? [lizardEntry] : [])],
-    lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher),
-    daytona: daytonaParts(daytona, { guests, watch }, launcher),
+    sandboxes: adapters.map(adapter => entry[adapter]),
+    ...(adapters.includes('lambda') ? { lambda: lambdaParts({ service: service ?? fake.service, guests, clock, watch }, launcher) } : {}),
+    ...(adapters.includes('daytona') ? { daytona: daytonaParts(daytona, { guests, watch }, launcher) } : {}),
     ...(lizard ? { lizard: lizardParts(lizard, { guests, watch }, launcher) } : {}),
   });
   return { ...ticket, fake, daytona, ...(lizard ? { lizard } : {}), guests, clock, watch, composition };
 }
+
+/** The Sandbox adapters a combined world can compose, in the order the configuration lists them. */
+type CombinedAdapter = 'lambda' | 'daytona' | 'lizard';
 
 /** The guest hosts of the accounts as one: each endpoint belongs to the host that knows its machine. All run on the same account time. */
 function anyGuestHost(hosts: readonly FakeGuestHost[]): FakeGuestHost {
