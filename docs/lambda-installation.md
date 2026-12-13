@@ -208,7 +208,10 @@ sobrevive ao fim do boot.
 - **Revisores:** no adapter `lambda`, os Revisores de Standards e de Spec têm `read` e `bash`. O `bash`
   roda como o usuário `reviewer` do guest, que não é dono de nada, não está no grupo do Docker e não
   tem encaminhamento de portas, com um ambiente fixo, sem token do GitHub nem identidade de commit, e
-  serve para busca, listagem e git. Risco residual: sem confinamento extra, o Revisor alcança as portas
+  serve para busca, listagem e git. A `read` do Revisor lê o mesmo que esse `bash`: qualquer arquivo que
+  o usuário `reviewer` alcance, também fora de `/workspace` e `/artifacts`, com a paginação e o aviso de
+  truncamento dela; só as cópias de saída do Builder que a rodada não selecionou para ele ficam de fora.
+  Risco residual: sem confinamento extra, o Revisor alcança as portas
   locais do guest (o agente de hooks, o `sshd` e as portas publicadas por contêineres), a rede do
   Sandbox e qualquer arquivo que o usuário dele leia, as cópias de saída do Builder inclusive. Ele não
   escreve no checkout nem nos artefatos e não usa o Docker. Só o `read` conta como leitura de uma entrada

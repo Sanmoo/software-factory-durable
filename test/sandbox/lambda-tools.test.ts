@@ -112,7 +112,20 @@ test('a reviewer reads a file of the checkout cloned in the Lambda guest, as the
   );
   assert.equal(await reviewer.read('/workspace/checkout/absent.md'), 'READ_NOT_FOUND');
   assert.equal(await reviewer.read('/workspace/checkout'), 'READ_IS_DIRECTORY');
-  assert.equal(await reviewer.read('/etc/shadow'), 'READ_PATH_DENIED');
+});
+
+test('a reviewer reads a guest file outside the repository as the same read-only user, and one it cannot open fails as a guest failure', async t => {
+  const { guest, invocation } = await activeBoot(t);
+  const sdk = '/sdks/flutter/packages/flutter/lib/src/painting/box_shadow.dart';
+  guest.files.set(sdk, 'class BoxShadow {}\n');
+  guest.files.set('/etc/shadow', 'root:*:19000:0:99999:7:::\n');
+  guest.modes.set('/etc/shadow', 0o600);
+  const reviewer = await invocation({ role: 'spec' });
+  assert.equal(await reviewer.read(sdk), 'class BoxShadow {}\n');
+  assert.equal(guest.executions.at(-1)!.user, 'reviewer', 'the same read-only user of the guest reads outside the repository');
+  assert.equal(await reviewer.read('/sdks/flutter/packages/flutter/lib/src/painting'), 'READ_IS_DIRECTORY');
+  assert.equal(await reviewer.read('/sdks/flutter/packages/flutter/lib/src/painting/absent.dart'), 'READ_NOT_FOUND');
+  assert.equal(await reviewer.read('/etc/shadow'), 'GUEST_READ_FAILED', 'a file the user cannot open is a guest failure, not a path policy');
 });
 
 test('a Builder writes and edits files in the guest with the MVP results and codes, and a reviewer reads what it wrote', async t => {

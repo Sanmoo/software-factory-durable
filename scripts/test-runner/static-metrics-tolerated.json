@@ -1529,8 +1529,8 @@
     {
       "file": "src/sandbox/read-tools.ts",
       "function": "serveReadTools > executeBoundTool",
-      "complexity": 111,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 111."
+      "complexity": 110,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 111; baixada a 110 quando o escopo de caminho da read saiu para a sua própria regra."
     },
     {
       "file": "src/sandbox/read-tools.ts",

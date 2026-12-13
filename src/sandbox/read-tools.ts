@@ -131,9 +131,16 @@ const guestEditSourceProgram = guestReadProgram
   .replace('    while True:', '    authorize_parent(parent)\n    while True:')
   .replace('        os.close(fd)', '        os.close(fd)\n    for parent in reversed(fds):\n        os.close(parent)');
 // Read-only derived mode; Edit's original FD/source/budget semantics above stay
-// byte-for-byte unchanged. Bounded Host data, never model-supplied Python code.
+// byte-for-byte unchanged. Bounded Host data, never model-supplied Python code. The role the argv carries decides where the read reaches:
+// a Reviewer reads what its own guest user reads, wherever it is, and the Builder stays under /workspace and /artifacts. Every other
+// check (absolute, printable, no `..`, regular file, resolved target) is the same for both.
 const guestCopyAwareReadProgram = guestReadProgram
   .replace('import os, stat, sys', 'import os, stat, sys, json')
+  .replace('or not path.startswith(("/workspace/", "/artifacts/"))', 'or not (sys.argv[2] == "reviewer" or path.startswith(("/workspace/", "/artifacts/")))')
+  .replace(
+    'if (not target.startswith(("/workspace/", "/artifacts/"))',
+    'if (not (sys.argv[2] == "reviewer" or target.startswith(("/workspace/", "/artifacts/")))',
+  )
   .replace(
     // Ticket 14 real run: a NONEXISTENT path has its own status (4), decided at open time before any source byte.
     'directory = False',
@@ -166,6 +173,17 @@ export const skillPackFilePath = z
   .refine(path => !path.split('/').some(part => part === '.' || part === '..'));
 const copyPath = z.string().regex(/^\/artifacts\/factory-output-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.txt$/);
 const failure = (code: string): ReadResult => ({ status: 'failure', code });
+/** The roots the Builder's read serves, and the only ones an edit source is captured from. */
+const readRoots = /^\/(workspace|artifacts)\/[^\0]*$/;
+/** Any absolute path at all, the shape a Reviewer's read accepts. */
+const anyAbsolutePath = /^\/[^\0]*$/;
+/**
+ * Whether a read call is served the path it names: the Builder's read (and every edit-source capture) stays under /workspace and /artifacts,
+ * while a Reviewer's read reaches what its own guest user reads, wherever that is; no read takes a path with a `..` segment. The path's
+ * place is the only thing the role decides here: the remaining checks (printable, regular file, resolved target) are the guest program's.
+ */
+const readPathServed = (role: ToolContext['role'], path: string) =>
+  (role === 'builder' ? readRoots : anyAbsolutePath).test(path) && !path.split('/').includes('..');
 /** Whether a path is under the Visual evidence directory the Builder publishes from (the same constant the publisher uses). */
 const underVisualEvidence = (path: string) => path.startsWith(`${visualEvidenceDirectory}/`);
 /** The rule the protected edit source already applies to text: no control byte but tab, newline and carriage return. */
@@ -401,9 +419,9 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
           nextOffset: page.nextOffset,
         };
       }
+      // A Reviewer's read reaches whatever its own guest user reads (the same files its bash reaches); the Builder's stays under the two roots.
       if (
-        !/^\/(workspace|artifacts)\/[^\0]*$/.test(call.path) ||
-        call.path.split('/').includes('..') ||
+        !readPathServed(bound.role, call.path) ||
         (editSource &&
           (call.path
             .split('/')

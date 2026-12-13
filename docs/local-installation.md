@@ -224,7 +224,9 @@ A forma anterior, o bloco `sandbox` e `concurrency` no topo, é recusada com
 uma entrada da lista, com `adapter` e `concurrency`. Não há escolha por repositório ou por Trabalho. Os Revisores
 têm sempre `read` e `bash`. O `bash` do Revisor roda como o usuário `reviewer` do guest, que só lê, com um ambiente
 fixo, sem token do GitHub nem identidade de commit, e serve para busca, listagem e git (ver
-[instalação Lambda](lambda-installation.md)). Só o `read` conta como leitura de uma entrada obrigatória.
+[instalação Lambda](lambda-installation.md)). A `read` do Revisor lê o mesmo que esse `bash`, também fora de `/workspace`
+e `/artifacts`, menos as cópias de saída do Builder que a rodada não selecionou para ele. Só o `read` conta como leitura
+de uma entrada obrigatória.
 
 Defaults aprovados, visíveis em `doctor --json` (`configuration.effective`):
 
