@@ -24,33 +24,46 @@ export const occupying = (execution: ExecutionView) => execution.slot.held || ex
 export const hasImpediment = (work: Pick<Work, 'impediments'>, code: string) => work.impediments.some(item => item.code === code);
 
 /**
- * One complete re-read of the Ticket against its configured label. `withdrawn`: the issue is closed or the label is absent (never inferred
- * from an absence in a listing); `authorized`: open + label; `unknown` (unavailable, identity drift, pull request...): nothing concluded.
+ * The label an open Work follows, for its authorization and for its withdrawal: the one recorded in its admission basis, so a `label` the
+ * definition gives the repository afterwards authorizes new admissions only. A record that carries no label in the basis, as one written
+ * before the admission label was kept, follows the configured label, as every Work did before.
+ */
+export function admissionLabel(work: Pick<WorkView, 'authorization'>, configuredLabel: string | undefined): string | undefined {
+  const basis: { label?: { name?: string } } | null | undefined = work.authorization?.basis;
+  return basis?.label?.name ?? configuredLabel;
+}
+/**
+ * One complete re-read of the Ticket against the label its Work follows (`admissionLabel`). `withdrawn`: the issue is closed or the label is
+ * absent (never inferred from an absence in a listing); `authorized`: open + label; `unknown` (unavailable, identity drift, pull request...):
+ * nothing concluded.
  */
 export function authorizationFacts(input: {
-  configuredLabel: string | undefined;
+  label: string | undefined;
   ticket: Parameters<typeof evaluateEntry>[0]['listed'];
   facts: TicketFacts;
 }): { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
   if (input.facts.kind !== 'observed') return { kind: 'unknown', code: input.facts.code };
-  if (input.configuredLabel === undefined) return { kind: 'unknown', code: 'REPOSITORY_NOT_CONFIGURED' };
-  const decision = evaluateEntry({ configuredLabel: input.configuredLabel, listed: input.ticket, facts: input.facts });
+  if (input.label === undefined) return { kind: 'unknown', code: 'REPOSITORY_NOT_CONFIGURED' };
+  const decision = evaluateEntry({ configuredLabel: input.label, listed: input.ticket, facts: input.facts });
   if (decision.authorized) return { kind: 'authorized' };
   return confirmedWithdrawal(decision.holds.map(hold => hold.code));
 }
 /**
- * Jira ticket 04: one complete re-read by ID of a Jira Work's Card against its ORIGIN source (site + project recorded at admission, label of
- * the source in force). Label absent in a complete read = withdrawn (`LABEL_NOT_PRESENT`, same rule as GitHub); the Card moved to another
- * project, a source no longer configured or an unavailable read conclude nothing. The destination is never re-routed here.
+ * A Jira Work's Card re-read by ID against its ORIGIN source (site + project recorded at admission) and the label the Work follows: the one
+ * recorded at its admission, and the source's label in force for a record that carries none. Label absent in a complete read = withdrawn
+ * (`LABEL_NOT_PRESENT`, same rule as GitHub); the Card moved to another project, a source no longer configured or an unavailable read
+ * conclude nothing. The destination is never re-routed here.
  */
 export function jiraAuthorizationFacts(input: {
   source: { projectId: string; label: string } | undefined;
+  label?: string | undefined;
   observation: { kind: 'observed'; projectId: string; labels: string[] } | { kind: 'unavailable'; code: string };
 }): { kind: 'authorized' } | { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {
   if (input.observation.kind !== 'observed') return { kind: 'unknown', code: input.observation.code };
   if (!input.source) return { kind: 'unknown', code: 'JIRA_SOURCE_NOT_CONFIGURED' };
   if (input.observation.projectId !== input.source.projectId) return { kind: 'unknown', code: 'JIRA_PROJECT_CHANGED' };
-  return input.observation.labels.includes(input.source.label) ? { kind: 'authorized' } : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
+  const label = input.label ?? input.source.label;
+  return input.observation.labels.includes(label) ? { kind: 'authorized' } : { kind: 'withdrawn', codes: ['LABEL_NOT_PRESENT'] };
 }
 /** Only a CONFIRMED observation withdraws (issue closed, label absent, sub-issues counted in a complete read); any other code is transient. */
 export function confirmedWithdrawal(codes: string[]): { kind: 'withdrawn'; codes: string[] } | { kind: 'unknown'; code: string } {

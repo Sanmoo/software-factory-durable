@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { GitHubTicketRef } from '../../issue-tracker/index.js';
 import type { AccessDependencies } from '../types.js';
 import { evaluateEntry } from '../rules/admission.js';
-import { authorizationFacts } from '../rules/cycles.js';
+import { admissionLabel, authorizationFacts } from '../rules/cycles.js';
 import { boundTicketBody, githubTicketComments } from '../rules/ticket-comments.js';
 import { observedDependencies, ticketUnavailable as failed, type TicketAccess } from './ticket-access.js';
 
@@ -34,17 +34,17 @@ export const githubTicketAccess =
       return { kind: 'observed', observedAt: read.observedAt, selected: githubTicketComments(read.comments) };
     },
     readDependencies: () => observedDependencies('github-rest', ticket, () => tracker.readDependencies(ticket)),
-    /** The entry rule over a fresh read of the issue, against the label of its repository in force. */
+    /** The entry rule over a fresh read of the issue, against the label its Work follows. */
     async confirmAuthorization(work, configuration) {
       const repository = work.repository.repository.toLowerCase();
       const configured = configuration.repositories.find(scope => scope.repository.toLowerCase() === repository);
       const facts = await tracker.readTicket(ticket).catch(() => null);
       if (!facts) return { kind: 'unknown', code: 'TICKET_READ_UNAVAILABLE', reasons: ['TICKET_READ_UNAVAILABLE'] };
-      const configuredLabel = configured?.label;
-      const conclusion = authorizationFacts({ configuredLabel, ticket, facts });
+      const label = admissionLabel(work, configured?.label);
+      const conclusion = authorizationFacts({ label, ticket, facts });
       if (conclusion.kind === 'authorized') return { kind: 'authorized', observedAt: facts.kind === 'observed' ? facts.observedAt : new Date().toISOString() };
       // The dispatch records every hold of the entry rule; the conclusion keeps what withdraws or holds it.
-      const entry = evaluateEntry({ configuredLabel, listed: ticket, facts });
+      const entry = evaluateEntry({ configuredLabel: label, listed: ticket, facts });
       return { ...conclusion, reasons: entry.authorized ? [] : entry.holds.map(hold => hold.code) };
     },
     /** Label names compare case-insensitively on GitHub. */

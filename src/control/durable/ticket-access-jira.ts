@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { JiraTicketRef } from '../../issue-tracker/index.js';
-import { jiraAuthorizationFacts } from '../rules/cycles.js';
+import { admissionLabel, jiraAuthorizationFacts } from '../rules/cycles.js';
 import { jiraTicketComments } from '../rules/ticket-comments.js';
 import type { JiraOriginTracker } from '../types.js';
 import { jiraSourceOf } from './jira-evaluation.js';
@@ -30,11 +30,12 @@ export const jiraTicketAccess =
       return { kind: 'observed', observedAt: listing.observedAt, selected: jiraTicketComments(listing.comments) };
     },
     readDependencies: () => observedDependencies('jira-rest', ticket, () => tracker.readDependencies(ticket)),
-    /** The Card's rule over a fresh read by ID, against the label of its origin source (site + project recorded at admission) in force. */
+    /** The Card's rule over a fresh read by ID, against the label its Work follows and its origin source (site + project recorded at admission). */
     async confirmAuthorization(work, configuration) {
       const observation = await tracker.readTicket(ticket).catch(() => failed('POLLING_QUERY_FAILED'));
       if (observation.kind !== 'observed') return { kind: 'unknown', code: observation.code, reasons: [observation.code] };
-      const facts = jiraAuthorizationFacts({ source: jiraSourceOf(configuration, { ticket, authorization: work.authorization }), observation });
+      const source = jiraSourceOf(configuration, { ticket, authorization: work.authorization });
+      const facts = jiraAuthorizationFacts({ source, label: admissionLabel(work, source?.label), observation });
       const presentation = observation.ticket;
       if (facts.kind === 'authorized') return { ...facts, observedAt: observation.observedAt, presentation };
       return { ...facts, reasons: facts.kind === 'withdrawn' ? facts.codes : [facts.code], presentation };

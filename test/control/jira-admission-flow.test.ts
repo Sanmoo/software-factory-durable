@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ListView, ShowView, TicketSource, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, ticket, type Remote } from './doubles.js';
-import { blockedBy, card, jiraDoubles, jiraSource, refOf, site, type JiraRemote } from './jira-doubles.js';
+import { blockedBy, card, jiraDoubles, jiraSource, refOf, relabel, site, type JiraRemote } from './jira-doubles.js';
 
 // Jira ticket 04 (spec §3 step 5): a Jira candidate is re-read by ID and decided with the CURRENT configuration immediately before the
 // admission commit; only its single revalidated destination receives the Work, once (index + pause inside the commit), across polls and
@@ -101,6 +101,29 @@ test('an eligible Card is admitted once, in ONE commit, to its single revalidate
   assert.deepEqual(writes(h.jira.methods()), []);
   // Positive control: the double is connected (the Card was really listed and re-read by ID).
   assert.ok(h.jira.methods().includes('listCandidates') && h.jira.methods().includes('readTicket'));
+});
+
+test('a Card admitted under a source label keeps it when the source gives another one, and losing that label still withdraws its Work', async t => {
+  const cardUnderLabel = card('81017', 'PAG-42');
+  const jira: JiraRemote = { cards: [cardUnderLabel] };
+  const options: { github: Remote; sources: TicketSource[] } = { github: { issues: [], pulls: {} }, sources: [jiraSource()] };
+  const h = await harness(t, jira, options);
+  await h.start();
+  const [admitted] = (await h.list()).works;
+  assert.deepEqual(admitted!.authorization.source === 'jira-rest' && admitted!.authorization.basis.label, { name: 'factory-ready' });
+  options.sources = [jiraSource({ label: 'factory-next' })];
+  await h.stop();
+  await h.start();
+  for (let cycle = 0; cycle < 3; cycle++) await h.poll();
+  const kept = (await h.list()).works[0]!;
+  assert.deepEqual([kept.work_id, kept.result, kept.authorization.state], [admitted!.work_id, 'open', 'authorized']);
+  // The label of its admission gone from the Card: the withdrawal of that label, two complete reads in a row.
+  relabel(cardUnderLabel, { remove: ['factory-ready'] });
+  await h.poll();
+  assert.equal((await h.list()).works[0]!.result, 'open');
+  await h.poll();
+  const withdrawn = (await h.list()).works[0]!;
+  assert.deepEqual([withdrawn.result, withdrawn.authorization.withdrawal?.codes], ['cancelled', ['LABEL_NOT_PRESENT']]);
 });
 
 test('edits between listing and admission: label removed, second destination, partial components => no Work, no dispatch', async t => {
