@@ -37,9 +37,7 @@ type ConfigurationError = { code: string; path: string; file?: string; message?:
  * What composing a validated Factory definition gives: what Control uses of it, or the refusal (a code and a reason per error) that makes
  * the definition invalid. A tip the composition refuses is refused as a tip the schema refuses; a copy it refuses is an invalid copy.
  */
-export type FactoryDefinitionComposition<Composed> =
-  | { status: 'composed'; composed: Composed }
-  | { status: 'refused'; errors: ConfigurationError[] };
+export type FactoryDefinitionComposition<Composed> = { status: 'composed'; composed: Composed } | { status: 'refused'; errors: ConfigurationError[] };
 /**
  * How a validated Factory definition, over the installation configuration it runs on, is composed: `composeFactoryDefinition` in production.
  * Absent, the definition is validated alone — its schema and the credential files it cites — as `definition validate` and `upgrade` read it.
@@ -105,13 +103,13 @@ const validateFactoryDefinitionDocument = (root: string, read: { document: unkno
     : { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] as ConfigurationError[] };
 /** A factory.yaml text through the one validator; absent or not plain YAML is unreadable. */
 const validateFactoryDefinitionText = (root: string, text: string | null) => validateFactoryDefinitionDocument(root, factoryDefinitionDocument(text));
+/** A factory.yaml through the schema, the credentials it cites and the composition: the validated definition and what Control uses of it, or its errors. */
+type ComposedDefinition<Composed> =
+  { valid: false; errors: ConfigurationError[] } | { valid: true; effective: FactoryDefinition; composed: Composed | undefined };
 /**
  * A factory.yaml text through the one validator and then the composition this Controller has: a definition whose schema and citations
  * pass and whose composition refuses is not valid, and the refusal's errors are the errors of the definition.
  */
-type ComposedDefinition<Composed> =
-  | { valid: false; errors: ConfigurationError[] }
-  | { valid: true; effective: FactoryDefinition; composed: Composed | undefined };
 async function validateComposedDefinition<Composed>(
   root: string,
   text: string | null,

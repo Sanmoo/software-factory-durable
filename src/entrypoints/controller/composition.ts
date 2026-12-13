@@ -754,7 +754,10 @@ export async function composeFactoryDefinition(
   input: FactoryDefinitionCompositionInput,
 ): Promise<{ status: 'composed'; composed: ComposedFactoryDefinition } | FactoryDefinitionRefusal> {
   // Triage is composed only where a Ticket source asks for it and this Host can serve it, as the start decides it.
-  const triage = await triageAvailability(input.effective.ticketSources.filter(source => source.triage).length, input.triageHost ?? createInvestigationHostProbe());
+  const triage = await triageAvailability(
+    input.effective.ticketSources.filter(source => source.triage).length,
+    input.triageHost ?? createInvestigationHostProbe(),
+  );
   const effective = { ...input.effective, triage };
   const access = composeProductionAccess({ root: input.root, github: input.github, effective });
   // A development checkout carries no release: there is no Execution or Triage to compose, and nothing of the definition runs.

@@ -360,9 +360,15 @@ test('the composition of a Factory definition is ONE function of it: the ports C
   });
   assert.equal(composed.status, 'composed', JSON.stringify(composed));
   if (composed.status !== 'composed') return;
-  assert.deepEqual(composed.composed.execution?.sandboxes.map(item => [item.adapter, item.capacity]), [['lambda', 3]]);
+  assert.deepEqual(
+    composed.composed.execution?.sandboxes.map(item => [item.adapter, item.capacity]),
+    [['lambda', 3]],
+  );
   assert.equal(composed.composed.triage, undefined, 'Triage is composed only where a Ticket source asks for it');
-  assert.deepEqual(composed.composed.access.repositories.map(item => item.repository), ['owner/repo']);
+  assert.deepEqual(
+    composed.composed.access.repositories.map(item => item.repository),
+    ['owner/repo'],
+  );
 
   // A model no Harness accepts for a role refuses the whole composition: the code, the reason and the block to fix.
   const refused = await composeFactoryDefinition({
@@ -376,7 +382,10 @@ test('the composition of a Factory definition is ONE function of it: the ports C
   if (refused.status !== 'refused') return;
   assert.deepEqual([refused.code, refused.roles], ['WORKER_PROFILE_UNSUPPORTED', ['spec']]);
   assert.match(refused.reason, /provider openai with model gpt-6-luna/);
-  assert.deepEqual(refused.errors.map(error => [error.code, error.path]), [['WORKER_PROFILE_UNSUPPORTED', 'models.spec']]);
+  assert.deepEqual(
+    refused.errors.map(error => [error.code, error.path]),
+    [['WORKER_PROFILE_UNSUPPORTED', 'models.spec']],
+  );
 });
 
 test('a Triager on the Pi that is not the release profile refuses the Triage composition, and a role on Claude Code without its credential file is never put on the Pi', async () => {
