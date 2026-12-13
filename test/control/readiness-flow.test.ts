@@ -210,9 +210,20 @@ test('a conversion that did not apply is asked about; continue repeats it once, 
   await h.cycle();
   const [first] = await h.ask();
   assert.equal(first!.state, 'open');
+  const notApplied = (await h.work()).readiness!.effects.at(-1)!;
+  // Rereads of the Readiness before any answer: the same Question stays open, in the state it will be answered in.
+  for (let pass = 1; pass <= 3; pass++) {
+    await h.cycle();
+    assert.equal((await h.ask())[0]!.questionId, first!.questionId, `pass ${pass}: still the same open Question`);
+  }
   await acceptAnswer(h.session, { request_id: 'answer-1', question_id: first!.questionId, text: 'continue', origin: { kind: 'local-cli' } });
   const [answered] = await h.ask();
   assert.deepEqual([answered!.stop!.decision, (await h.work()).readiness!.authorization?.request_id], ['continue', `factory-question-${first!.questionId}`]);
+  assert.deepEqual(
+    (await h.work()).readiness!.authorization?.binding,
+    { kind: 'not-applied', effectId: notApplied.effectId },
+    'ONE authorization, bound to the conversion that was not applied',
+  );
   await h.cycle();
   await h.cycle();
   assert.equal(h.calls('setDraft').length, 2, 'repeated exactly once');
@@ -241,38 +252,6 @@ test('a not-applied conversion is asked about ONCE: readiness rereads neither wi
     );
   }
   assert.equal(h.calls('setDraft').length, 1, 'no attempt is repeated without an authorization');
-});
-
-test('continue on the Question a reread left open authorizes ONE attempt, bound to the not-applied conversion', async t => {
-  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['unknown-not-applied', 'unknown-not-applied'] });
-  await h.cycle();
-  const [first] = await h.ask();
-  for (let pass = 1; pass <= 3; pass++) {
-    await h.cycle();
-    assert.equal((await h.ask())[0]!.questionId, first!.questionId, `pass ${pass}: still the same open Question`);
-  }
-  const notApplied = (await h.work()).readiness!.effects.at(-1)!;
-  await acceptAnswer(h.session, { request_id: 'answer-1', question_id: first!.questionId, text: 'continue', origin: { kind: 'local-cli' } });
-  const [answered] = await h.ask();
-  assert.deepEqual([answered!.state, answered!.stop!.decision], ['answered', 'continue'], 'the answer applies to a Question still in the state it answered');
-  assert.deepEqual((await h.work()).readiness!.authorization, {
-    request_id: `factory-question-${first!.questionId}`,
-    at: (await h.work()).readiness!.authorization!.at,
-    reason: 'question-continue',
-    purpose: 'repeat-conversion',
-    binding: { kind: 'not-applied', effectId: notApplied.effectId },
-  });
-  await h.cycle();
-  await h.cycle();
-  assert.equal(h.calls('setDraft').length, 2, 'exactly one authorized attempt');
-  assert.deepEqual(
-    (await h.ask()).map(item => [item.state, item.stop!.decision]),
-    [
-      ['answered', 'continue'],
-      ['open', null],
-    ],
-    'the repetition did not apply either: a new Question, never a third attempt by itself',
-  );
 });
 
 test('a new head on the own pull request is a real cause: the open Question about the conversion is withdrawn', async t => {

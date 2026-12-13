@@ -111,6 +111,9 @@ function conflictReason(checks: ChecksEvaluation, read: boolean, facts: Readines
   const trunkConflict = facts.stack?.trunkConflict;
   return trunkConflict?.head === checks.pullRequest.headSha && trunkConflict.baseHead === facts.baseHead ? null : 'MERGE_CONFLICT';
 }
+/** The decision a set of reasons gives: any confirmed reason blocks, an uncertain one leaves it unknown, none at all is ready. */
+const decisionOf = (reasons: readonly ReadinessReason[]): ReadinessEvaluation['decision'] =>
+  reasons.some(item => item.certainty === 'confirmed') ? 'not-ready' : reasons.length ? 'unknown' : 'ready';
 /**
  * Spec §9.2 steps 1-5 and §9.3: one evaluation from the given facts. Every unmet condition is an independent reason (none hides another).
  * `ready` only with no reason at all; any confirmed reason makes it `not-ready`; otherwise an uncertain one makes it `unknown`.
@@ -201,7 +204,7 @@ export function evaluateReadiness(input: {
   if (facts.correction && !facts.correction.consumed) add('concurrency', 'confirmed', 'CORRECTION_OPEN');
   if ((facts.scopeUpdates ?? []).some(item => item.state !== 'consumed')) add('concurrency', 'confirmed', 'SCOPE_UPDATE_NOT_CONSUMED');
   if (input.installation === 'reconciliation-required') add('installation', 'uncertain', 'INSTALLATION_RECONCILIATION_REQUIRED');
-  const decision = reasons.some(item => item.certainty === 'confirmed') ? 'not-ready' : reasons.length ? 'unknown' : 'ready';
+  const decision = decisionOf(reasons);
   return {
     at: input.at,
     source: input.source,
@@ -268,8 +271,7 @@ export function readinessAction(input: {
 export function withoutOwnQuestions(evaluation: ReadinessEvaluation, questionIds: ReadonlySet<string>): ReadinessEvaluation {
   const own = (reason: ReadinessReason) => reason.area === 'impediment' && reason.code === 'QUESTION_PENDING' && questionIds.has(reason.subject!);
   const reasons = evaluation.reasons.filter(reason => !own(reason));
-  const decision = reasons.some(item => item.certainty === 'confirmed') ? 'not-ready' : reasons.length ? 'unknown' : 'ready';
-  return { ...evaluation, decision, reasons };
+  return { ...evaluation, decision: decisionOf(reasons), reasons };
 }
 
 /** Internal readiness after an evaluation: `ready` is only confirmed by a recheck (or kept for the same basis); otherwise withdrawn. */
