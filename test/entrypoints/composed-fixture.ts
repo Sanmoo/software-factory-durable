@@ -326,11 +326,6 @@ async function ticketWorld(t: Cleanup, input: WorldInput) {
   return { world, gh, github, pushes, markerPush, branchTip, advance };
 }
 
-/**
- * Composes the production execution over `lambdaWorld` with the scenario's worker launcher and runs Control on it. `settle` polls the Work
- * until `predicate` holds, moving the poller's manual clock; with `jumpCalendar` set it also jumps the calendar a persisted recovery wait
- * runs on (never slept).
- */
 /** What a world's composition hands the production composition: its `sandboxes` list and what stands under each configured adapter. */
 type WorldComposition = {
   sandboxes: readonly object[];
@@ -339,6 +334,11 @@ type WorldComposition = {
   lizard?: Parameters<typeof composeRuntimeInventory>[0]['lizard'];
 };
 
+/**
+ * Composes the production execution over `lambdaWorld` with the scenario's worker launcher and runs Control on it. `settle` polls the Work
+ * until `predicate` holds, moving the poller's manual clock; with `jumpCalendar` set it also jumps the calendar a persisted recovery wait
+ * runs on (never slept).
+ */
 export async function runComposedControl(
   t: Cleanup,
   lambda: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'> & {
