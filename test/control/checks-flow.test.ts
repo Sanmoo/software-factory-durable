@@ -14,7 +14,7 @@ import type { ChecksEvaluation } from '../../src/control/types.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, scope, ticket, type Remote } from './doubles.js';
 import { ownHead, seedPublished } from './checks-seed.js';
-import { basisExecution, readyPublication } from './readiness-fixtures.js';
+import { readinessFacts } from './readiness-fixtures.js';
 
 // Ticket 15 flow level (S): real Pi Durable/SQLite commits and the real tracker; GitHub is doubled at the CodeRepository contract.
 // Not evidence of the real GitHub boundary (see test/entrypoints/github-checks-*.test.ts and the real-run recipe).
@@ -314,42 +314,8 @@ const mergeability = (value: boolean | null): Extract<PullRequestObservation, { 
 const isFull = (read: { args?: unknown }) => (read.args as { unless?: unknown }).unless === undefined;
 const fullReads = (h: { reads(): { args?: unknown }[] }) => h.reads().filter(isFull).length;
 /** Readiness of the Work's own PR from the recorded explanation, with every other condition of the record satisfied. */
-const readinessOf = (workId: string, checks: ChecksEvaluation) => {
-  const at = new Date().toISOString();
-  return evaluateReadiness({
-    at,
-    source: 'recorded',
-    facts: {
-      result: 'open',
-      current: true,
-      publication: readyPublication(workId),
-      execution: basisExecution(),
-      previousExecutions: [],
-      impediments: [],
-      dependencies: {
-        latest: {
-          evaluationId: 'd',
-          attemptId: 'p',
-          source: 'github-rest',
-          observedAt: at,
-          evaluatedAt: at,
-          access: [],
-          completeness: 'complete',
-          conclusion: 'satisfied',
-          blockers: [],
-          reasons: [],
-          limitations: [],
-        },
-        lastComplete: null,
-      },
-      queue: { pending: false },
-      correction: null,
-      pendingRecovery: null,
-    },
-    checks,
-    installation: 'settled',
-  });
-};
+const readinessOf = (workId: string, checks: ChecksEvaluation) =>
+  evaluateReadiness({ at: new Date().toISOString(), source: 'recorded', facts: readinessFacts(workId), checks, installation: 'settled' });
 const conflictReasons = (evaluation: ReturnType<typeof readinessOf>) =>
   evaluation.reasons.filter(reason => reason.area === 'conflict').map(reason => [reason.certainty, reason.code]);
 
