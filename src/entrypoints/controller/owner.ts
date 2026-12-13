@@ -10,10 +10,17 @@ import {
   startFailureCause,
   verifyControllerLock,
 } from '../../platform/host/index.js';
-import { effectiveDefinition, readConfiguration, type ConfiguredSandboxEntry, type FactoryDefinition, type InstallationEffective } from '../configuration.js';
+import {
+  effectiveDefinition,
+  readConfiguration,
+  type ConfiguredSandboxEntry,
+  type FactoryDefinition,
+  type FactoryDefinitionEffective,
+  type InstallationEffective,
+} from '../configuration.js';
 import { factoryDefinitionBranch, watchFactoryDefinition, type FactoryDefinitionReport } from '../factory-definition.js';
 import { applicationRoot, inspectRelease } from '../release.js';
-import type { composeRuntimeInventory } from './composition.js';
+import type { ComposedFactoryDefinition, composeRuntimeInventory } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
 import type { Control } from '../../control/index.js';
 
@@ -63,6 +70,27 @@ const composeFactoryDefinitionOf =
       ...(release.release ? { release: release.release.release } : {}),
     });
 
+/**
+ * What Control uses of the definition in force: what its validation already composed, or — the installation's own factory.yaml, which no
+ * branch tip decides — the same composition, run here. A refusal refuses the start: nothing of the definition is partially applied.
+ */
+async function definitionInForce(
+  composed: ComposedFactoryDefinition | undefined,
+  effective: FactoryDefinitionEffective,
+  root: string,
+  github: ReturnType<typeof createGitHubAccess>,
+  release: Awaited<ReturnType<typeof inspectRelease>>,
+) {
+  if (composed) return { status: 'composed' as const, composed };
+  const { composeFactoryDefinition } = await import('./composition.js');
+  return composeFactoryDefinition({ root, effective, github, ...(release.release ? { release: release.release.release } : {}) });
+}
+/** The ports Control is opened with: the composed definition's access, and its Execution and Triage where the composition has them. */
+const portsOf = (composed: ComposedFactoryDefinition) => ({
+  access: composed.access,
+  ...(composed.execution ? { execution: composed.execution } : {}),
+  ...(composed.triage ? { triage: composed.triage } : {}),
+});
 /** What the Operator reads of a tip that was not applied while the applied copy runs (without a copy, the refusal of the start says it). */
 function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined) {
   const tip = report?.tip;
@@ -176,19 +204,9 @@ async function own(root: string): Promise<number> {
   // Only a Pi session loads the pi SDK; a missing one refuses the start here, before the storage opens, not in the first Work.
   await (await import('../../workers/index.js')).resolvePiSdk();
   // Loaded once the start is allowed: the composition reaches Workers, module loading a refused start would pay.
-  const composition = await import('./composition.js');
-  const { composeFactoryDefinition, composeRuntimeInventory, composeTriageDetails } = composition;
+  const { composeRuntimeInventory, composeTriageDetails } = await import('./composition.js');
   const github = createGitHubAccess({ root: paths.root, ...validated.configuration.effective.githubApp });
-  // What Control uses of the definition in force: composed once, by the function its validation already ran (a local factory.yaml is
-  // composed here). A refusal refuses the start: nothing of the definition is partially applied.
-  const inForce = validated.composition
-    ? { status: 'composed' as const, composed: validated.composition }
-    : await composeFactoryDefinition({
-        root: paths.root,
-        effective: validated.configuration.effective,
-        github,
-        ...(release.release ? { release: release.release.release } : {}),
-      });
+  const inForce = await definitionInForce(validated.composition, validated.configuration.effective, paths.root, github, release);
   if (inForce.status === 'refused') {
     console.error(
       JSON.stringify({ code: 'CONFIGURATION_UNSUPPORTED', reason: inForce.code, roles: inForce.roles, message: `${inForce.reason} Storage was not opened.` }),
@@ -227,11 +245,9 @@ async function own(root: string): Promise<number> {
     storagePath: paths.storagePath,
     runtimeInventory,
     // Executable repositories are Ticket origins; dependency-only repositories are read solely for native blocked_by.
-    access: composed.access,
+    ...portsOf(composed),
     polling: { intervalSeconds: effective.pollingSeconds, heartbeat: () => heartbeat.watchdog() },
     triageDetails: composeTriageDetails(paths.root),
-    ...(composed.execution ? { execution: composed.execution } : {}),
-    ...(composed.triage ? { triage: composed.triage } : {}),
     definition,
   });
   const status = await control.inspect({ kind: 'status' });
