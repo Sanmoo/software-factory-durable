@@ -20,7 +20,6 @@ import {
   type JiraTransport,
 } from '../../issue-tracker/index.js';
 import {
-  triageAvailability,
   triageSources,
   type McpProfileConfiguration,
   type McpServerConfiguration,
@@ -35,7 +34,6 @@ import {
   createInvestigationEnvironment,
   createSandbox,
   investigationEnvironmentRoot,
-  createInvestigationHostProbe,
   inventoryRuntime,
   reconcileInterruptedCaches,
   reconcileRuntime,
@@ -45,7 +43,6 @@ import {
   selectSandboxAdapter,
   triageOccupantKind,
   type InvestigationAgent,
-  type InvestigationHostProbe,
   type GuestTransport,
   type BootClock,
   type LambdaImageWait,
@@ -483,11 +480,11 @@ export type FactoryDefinitionCompositionEffective = Parameters<typeof composePro
 export type FactoryDefinitionCompositionInput = {
   root: string;
   effective: FactoryDefinitionCompositionEffective;
+  /** Whether Triage is on for this definition: a Ticket source of it asks for it and this Host can serve it. */
+  triage: TriageAvailability;
   github: GitHubAccess;
   /** The running release; absent in a development checkout, which composes no Execution and no Triage. */
   release?: string | undefined;
-  /** How the Host's Triage prerequisites are probed; the Host probe by default. */
-  triageHost?: InvestigationHostProbe;
   lambda?: AdapterUnder<LambdaServiceFactory, LambdaImageWait>;
   daytona?: AdapterUnder<DaytonaServiceFactory, DaytonaImageWait>;
   lizard?: AdapterUnder<LizardServiceFactory, LizardImageWait>;
@@ -753,12 +750,7 @@ export async function composeProductionExecution(input: ProductionInput): Promis
 export async function composeFactoryDefinition(
   input: FactoryDefinitionCompositionInput,
 ): Promise<{ status: 'composed'; composed: ComposedFactoryDefinition } | FactoryDefinitionRefusal> {
-  // Triage is composed only where a Ticket source asks for it and this Host can serve it, as the start decides it.
-  const triage = await triageAvailability(
-    input.effective.ticketSources.filter(source => source.triage).length,
-    input.triageHost ?? createInvestigationHostProbe(),
-  );
-  const effective = { ...input.effective, triage };
+  const effective = { ...input.effective, triage: input.triage };
   const access = composeProductionAccess({ root: input.root, github: input.github, effective });
   // A development checkout carries no release: there is no Execution or Triage to compose, and nothing of the definition runs.
   if (!input.release) return { status: 'composed', composed: { access } };
