@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  composeFactoryDefinition,
   composeProductionExecution,
   composeProductionTriage,
   latestContinuationPack,
@@ -332,6 +333,50 @@ test('production composition refuses any role whose configured provider/model is
     });
     assert.equal('ports' in refused, false);
   }
+});
+
+/** A validated Factory definition as the Controller composes it: the installation's configuration under the definition's blocks. */
+const factoryDefinition = {
+  ...effective,
+  pollingSeconds: 60,
+  retentionDays: 30,
+  dependencyRepositories: [],
+  ticketSources: [{ tracker: 'github' as const, repository: repository.repository, discover: true }],
+  mcpServers: [],
+  mcpProfiles: [],
+  triager: { capacity: 1, investigationMinutes: 15, attempts: 2, environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, mcpProfiles: [] },
+  models: { ...effective.models, triager: model },
+};
+
+test('the composition of a Factory definition is ONE function of it: the ports Control uses, or the refusal with its code, its reason and the block to fix', async () => {
+  // The Host that can serve Triage: a double, so no prerequisite of this machine decides the test.
+  const hostTriage = async () => [];
+  const composed = await composeFactoryDefinition({
+    root: '/installation',
+    effective: factoryDefinition,
+    github,
+    release: 'release-under-test',
+    triageHost: hostTriage,
+  });
+  assert.equal(composed.status, 'composed', JSON.stringify(composed));
+  if (composed.status !== 'composed') return;
+  assert.deepEqual(composed.composed.execution?.sandboxes.map(item => [item.adapter, item.capacity]), [['lambda', 3]]);
+  assert.equal(composed.composed.triage, undefined, 'Triage is composed only where a Ticket source asks for it');
+  assert.deepEqual(composed.composed.access.repositories.map(item => item.repository), ['owner/repo']);
+
+  // A model no Harness accepts for a role refuses the whole composition: the code, the reason and the block to fix.
+  const refused = await composeFactoryDefinition({
+    root: '/installation',
+    effective: { ...factoryDefinition, models: { ...factoryDefinition.models, spec: { provider: 'openai', model: 'other-model' } } },
+    github,
+    release: 'release-under-test',
+    triageHost: hostTriage,
+  });
+  assert.equal(refused.status, 'refused', JSON.stringify(refused));
+  if (refused.status !== 'refused') return;
+  assert.deepEqual([refused.code, refused.roles], ['WORKER_PROFILE_UNSUPPORTED', ['spec']]);
+  assert.match(refused.reason, /provider openai with model gpt-6-luna/);
+  assert.deepEqual(refused.errors.map(error => [error.code, error.path]), [['WORKER_PROFILE_UNSUPPORTED', 'models.spec']]);
 });
 
 test('a Triager on the Pi that is not the release profile refuses the Triage composition, and a role on Claude Code without its credential file is never put on the Pi', async () => {

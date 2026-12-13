@@ -33,6 +33,18 @@ export async function validateFactoryDefinition(root: string, input: unknown) {
 }
 
 type ConfigurationError = { code: string; path: string; file?: string; message?: string; commit?: string };
+/**
+ * What composing a validated Factory definition gives: what Control uses of it, or the refusal (a code and a reason per error) that makes
+ * the definition invalid. A tip the composition refuses is refused as a tip the schema refuses; a copy it refuses is an invalid copy.
+ */
+export type FactoryDefinitionComposition<Composed> =
+  | { status: 'composed'; composed: Composed }
+  | { status: 'refused'; errors: ConfigurationError[] };
+/**
+ * How a validated Factory definition, over the installation configuration it runs on, is composed: `composeFactoryDefinition` in production.
+ * Absent, the definition is validated alone — its schema and the credential files it cites — as `definition validate` and `upgrade` read it.
+ */
+export type FactoryDefinitionComposer<Composed> = (definition: FactoryDefinition) => Promise<FactoryDefinitionComposition<Composed>>;
 /** The repository, branch and App installation of the Factory definition, from config.yaml's `definition` block. */
 export type FactoryDefinitionSource = NonNullable<InstallationConfiguration['definition']>;
 /** The tip of the definition branch: the commit and its factory.yaml (null when the commit has none), or why it was not read. */
@@ -93,6 +105,25 @@ const validateFactoryDefinitionDocument = (root: string, read: { document: unkno
     : { valid: false as const, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] as ConfigurationError[] };
 /** A factory.yaml text through the one validator; absent or not plain YAML is unreadable. */
 const validateFactoryDefinitionText = (root: string, text: string | null) => validateFactoryDefinitionDocument(root, factoryDefinitionDocument(text));
+/**
+ * A factory.yaml text through the one validator and then the composition this Controller has: a definition whose schema and citations
+ * pass and whose composition refuses is not valid, and the refusal's errors are the errors of the definition.
+ */
+type ComposedDefinition<Composed> =
+  | { valid: false; errors: ConfigurationError[] }
+  | { valid: true; effective: FactoryDefinition; composed: Composed | undefined };
+async function validateComposedDefinition<Composed>(
+  root: string,
+  text: string | null,
+  compose?: FactoryDefinitionComposer<Composed>,
+): Promise<ComposedDefinition<Composed>> {
+  const validated = await validateFactoryDefinitionText(root, text);
+  if (!validated.valid) return { valid: false as const, errors: validated.errors };
+  if (!compose) return { valid: true as const, effective: validated.effective, composed: undefined };
+  const composition = await compose(validated.effective);
+  if (composition.status === 'refused') return { valid: false as const, errors: composition.errors };
+  return { valid: true as const, effective: validated.effective, composed: composition.composed };
+}
 
 /**
  * The applied copy of `source` as this release reads it, with its commit, its schema version (null when unreadable) and its errors (none:
@@ -122,18 +153,23 @@ function withoutCopy(source: FactoryDefinitionSource, tip: FactoryDefinitionTip 
  * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded). `readOnly`: the same
  * decision, and the copy is left as it is.
  */
-async function applyTip(
+async function applyTip<Composed>(
   root: string,
   source: FactoryDefinitionSource,
   tip: FactoryDefinitionTip | undefined,
   copy: AppliedCopy | undefined,
   readOnly: boolean,
+  compose?: FactoryDefinitionComposer<Composed>,
 ) {
   if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
-  const validated = await validateFactoryDefinitionText(root, tip.text);
+  const validated = await validateComposedDefinition(root, tip.text, compose);
   if (validated.valid) {
     if (!readOnly) await writeAppliedCopy(root, appliedCopy(source, tip.commit, tip.text!));
-    return { applied: { definition: validated, report: { ...source, commit: tip.commit } }, refused: undefined, notApplied: undefined };
+    return {
+      applied: { definition: validated, report: { ...source, commit: tip.commit }, composed: validated.composed },
+      refused: undefined,
+      notApplied: undefined,
+    };
   }
   const refused = await refuseTip(root, copy, tip.commit, validated.errors, readOnly);
   return { applied: undefined, refused, notApplied: refused };
@@ -148,19 +184,21 @@ async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: st
  * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
  * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
  */
-export async function repositoryFactoryDefinition(
+export async function repositoryFactoryDefinition<Composed = undefined>(
   root: string,
   source: FactoryDefinitionSource,
   readTip?: () => Promise<FactoryDefinitionTip>,
   readOnly = false,
-) {
+  compose?: FactoryDefinitionComposer<Composed>,
+): Promise<{ definition: ComposedDefinition<Composed>; report: FactoryDefinitionReport }> {
   const copy = await readAppliedCopy(root, source);
   const tip = readTip ? await readTip() : undefined;
-  const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy, readOnly);
+  const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy, readOnly, compose);
   if (tipApplied) return tipApplied;
   const reported = notApplied ? { tip: notApplied } : {};
   if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...reported } };
-  const applied = await validateFactoryDefinitionText(root, copy.text);
+  // The copy the start runs goes through the same validation and the same composition: a copy the composition refuses is an invalid copy.
+  const applied = await validateComposedDefinition(root, copy.text, compose);
   return {
     definition: applied.valid ? applied : { valid: false as const, errors: applied.errors.map(error => ({ file: appliedCopyFile, ...error })) },
     report: { ...source, commit: copy.commit, ...reported },
@@ -173,7 +211,12 @@ export async function repositoryFactoryDefinition(
  * at the start, and `report` names it. An unread tip changes nothing. `stopped`: the run stopped cleanly to apply `commit`, which becomes
  * the applied copy, so a start that reads a newer invalid tip, or none, still runs it.
  */
-export function watchFactoryDefinition(root: string, started: FactoryDefinitionReport, readTip: () => Promise<FactoryDefinitionTip>) {
+export function watchFactoryDefinition(
+  root: string,
+  started: FactoryDefinitionReport,
+  readTip: () => Promise<FactoryDefinitionTip>,
+  compose?: FactoryDefinitionComposer<unknown>,
+) {
   let report = started;
   let valid: { commit: string; text: string } | undefined;
   return {
@@ -182,7 +225,8 @@ export function watchFactoryDefinition(root: string, started: FactoryDefinitionR
       const tip = await readTip();
       if (tip.kind !== 'read' || tip.commit === report.commit) return null;
       if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
-      const validated = await validateFactoryDefinitionText(root, tip.text);
+      // The composition is part of the validation of the tip: a tip it refuses is refused here, and the run goes on with what it runs.
+      const validated = await validateComposedDefinition(root, tip.text, compose);
       if (validated.valid) {
         valid = { commit: tip.commit, text: tip.text! };
         return tip.commit;

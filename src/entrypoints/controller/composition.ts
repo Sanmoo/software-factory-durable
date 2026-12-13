@@ -20,6 +20,7 @@ import {
   type JiraTransport,
 } from '../../issue-tracker/index.js';
 import {
+  triageAvailability,
   triageSources,
   type McpProfileConfiguration,
   type McpServerConfiguration,
@@ -34,6 +35,7 @@ import {
   createInvestigationEnvironment,
   createSandbox,
   investigationEnvironmentRoot,
+  createInvestigationHostProbe,
   inventoryRuntime,
   reconcileInterruptedCaches,
   reconcileRuntime,
@@ -43,6 +45,7 @@ import {
   selectSandboxAdapter,
   triageOccupantKind,
   type InvestigationAgent,
+  type InvestigationHostProbe,
   type GuestTransport,
   type BootClock,
   type LambdaImageWait,
@@ -81,7 +84,7 @@ import {
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
 import { chooseHarness, opencodeGoModel, runtimeProfileOf, type ConfiguredModel, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
 import { factorySkillPackIds } from '../../contracts/skill-pack.js';
-import { latestContinuationPack, productionBuilderPrompt, productionProfile } from '../release.js';
+import { latestContinuationPack, piModelsAccepted, productionBuilderPrompt, productionProfile } from '../release.js';
 
 export { latestContinuationPack };
 
@@ -446,9 +449,65 @@ type ProfileSummary =
     };
 
 type CompositionRefusal =
-  | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: Role[] }
+  | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: (Role | 'triager')[] }
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
   | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
+/** Why each refusal of the composition refuses, in the Operator's terms: the reason a refused tip reports beside its commit. */
+const compositionRefusalReason: Record<CompositionRefusal['code'], string> = {
+  WORKER_PROFILE_UNSUPPORTED: `Every role must name a worker profile of the release explicitly: on the Pi, ${piModelsAccepted}.`,
+  SANDBOX_CONFIGURATION_INVALID: 'The configured sandbox adapter cannot be composed by this release; there is no fallback to another sandbox.',
+};
+/** The refusal of the composition of a Factory definition: its code, its reason and one error per block of the definition to fix. */
+export type FactoryDefinitionRefusal = {
+  status: 'refused';
+  code: CompositionRefusal['code'];
+  roles: (Role | 'triager')[];
+  /** Why the composition refuses, in the Operator's terms. */
+  reason: string;
+  /** One error per block to fix, each with the code of the refusal and the dotted path of the block. */
+  errors: { code: CompositionRefusal['code']; path: string; message: string }[];
+};
+/** Everything Control uses that the Factory definition decides: its Execution ports, its Triage ports where Triage is on, and its access. */
+export type ComposedFactoryDefinition = {
+  /** The ports of the release's Execution; absent in a development checkout, which runs nothing (dispatch stays closed). */
+  execution?: AdapterExecutionPorts;
+  /** The Triage of the installation; absent where Triage is off or the Host cannot serve it. */
+  triage?: TriagePorts;
+  access: AccessDependencies;
+};
+/** What the composition reads of a validated Factory definition: the installation's configuration with the definition's blocks over it. */
+export type FactoryDefinitionCompositionInput = {
+  root: string;
+  effective: Parameters<typeof composeProductionExecution>[0]['effective'] &
+    Omit<Parameters<typeof composeProductionTriage>[0]['effective'], 'triage'> &
+    Omit<Parameters<typeof composeProductionAccess>[0]['effective'], 'triage'>;
+  github: GitHubAccess;
+  /** The running release; absent in a development checkout, which composes no Execution and no Triage. */
+  release?: string | undefined;
+  /** How the Host's Triage prerequisites are probed; the Host probe by default. */
+  triageHost?: InvestigationHostProbe;
+  lambda?: AdapterUnder<LambdaServiceFactory, LambdaImageWait>;
+  daytona?: AdapterUnder<DaytonaServiceFactory, DaytonaImageWait>;
+  lizard?: AdapterUnder<LizardServiceFactory, LizardImageWait>;
+};
+/** What stands under each adapter, as `createSandbox` takes it; production passes none. */
+const adaptersUnder = ({ lambda, daytona, lizard }: FactoryDefinitionCompositionInput) => ({
+  ...(lambda ? { lambda } : {}),
+  ...(daytona ? { daytona } : {}),
+  ...(lizard ? { lizard } : {}),
+});
+/** The refusal of the composition, with one error per block of the definition to fix. */
+function refuseComposition(refusal: CompositionRefusal): FactoryDefinitionRefusal {
+  const reason = compositionRefusalReason[refusal.code];
+  const blocks = refusal.roles.length ? refusal.roles.map(role => `models.${role}`) : ['sandboxes'];
+  return {
+    status: 'refused',
+    code: refusal.code,
+    roles: refusal.roles,
+    reason,
+    errors: blocks.map(path => ({ code: refusal.code, path, message: reason })),
+  };
+}
 
 /**
  * The Sandbox option each key of `AdapterUnder` reaches, after the adapter's prefix (`clock` is the adapter's boot clock). `satisfies`
@@ -680,6 +739,31 @@ export async function composeProductionExecution(input: ProductionInput): Promis
         }),
       ) as Record<Role, ProfileSummary>,
     },
+  };
+}
+
+/**
+ * The composition of everything the Factory definition decides (models, repositories and Ticket sources, MCP registrations and the
+ * Triager), from a definition this Release validated: what Control uses of it, or the refusal that makes the definition invalid — the same
+ * refusal the start and the `status` report. Nothing else composes what depends on the definition. The installation's own configuration
+ * (its Sandbox adapters, its polling and its retention) is composed beside it, never here.
+ */
+export async function composeFactoryDefinition(
+  input: FactoryDefinitionCompositionInput,
+): Promise<{ status: 'composed'; composed: ComposedFactoryDefinition } | FactoryDefinitionRefusal> {
+  // Triage is composed only where a Ticket source asks for it and this Host can serve it, as the start decides it.
+  const triage = await triageAvailability(input.effective.ticketSources.filter(source => source.triage).length, input.triageHost ?? createInvestigationHostProbe());
+  const effective = { ...input.effective, triage };
+  const access = composeProductionAccess({ root: input.root, github: input.github, effective });
+  // A development checkout carries no release: there is no Execution or Triage to compose, and nothing of the definition runs.
+  if (!input.release) return { status: 'composed', composed: { access } };
+  const execution = await composeProductionExecution({ root: input.root, effective, github: input.github, ...adaptersUnder(input) });
+  if (execution.status === 'refused') return refuseComposition(execution);
+  const triagePorts = await composeProductionTriage({ root: input.root, effective, github: input.github, release: input.release });
+  if (triagePorts.status === 'refused') return refuseComposition(triagePorts);
+  return {
+    status: 'composed',
+    composed: { execution: execution.ports, ...(triagePorts.status === 'composed' ? { triage: triagePorts.ports } : {}), access },
   };
 }
 
