@@ -328,11 +328,13 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
               ? listed.filter(file => levelOf(file) === 'unit')
               : listed;
         const files = options.filters.length ? selected.filter(file => options.filters.some(filter => file.includes(filter))) : selected;
-        const lanePlan = planLanes(tier, files, manifest, steps.cpus, timings, steps.lacking);
+        const lanePlan = planLanes(tier, files, manifest, steps.cpus, timings, steps.lacking, new Set(plan?.editedTests ?? []));
         summary.quarantined = lanePlan.quarantined;
         summary.unsupported = lanePlan.unsupported;
         summary.skippedSlow = lanePlan.skippedSlow;
         summary.skippedFull = lanePlan.skippedFull;
+        summary.fullEdited = lanePlan.fullEdited;
+        summary.fullEditedLeftOut = lanePlan.fullEditedLeftOut;
         shared = await steps.runDirectory();
         const run: FileRun = { shared: shared.path, ...(budgetMs === undefined ? {} : { deadline: started + budgetMs }) };
         // Each feature of in-process scenarios is one more unit of the parallel lane, placed by its last time as the costliest files (first

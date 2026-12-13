@@ -994,3 +994,16 @@ test('integral validation runs the family check; the policy refuses family roots
   raw.checks.find((check: { id: string }) => check.id === 'tests').familyRoots = ['src/entrypoints/release.ts'];
   assert.throws(() => parsePolicy(raw, 'x'), /tests: familyRoots belong to a periodic check/);
 });
+
+test('the plan names the test files the change edits itself, and none when the change widens', () => {
+  const edited = (files: string[], deleted: string[] = []) => planValidation('change', policy, change(files, deleted), g, tests, undefined).editedTests;
+  assert.deepEqual(edited(['test/other.test.ts', 'src/control/b.ts']), ['test/other.test.ts'], 'a changed source file is not a test file the change edits');
+  assert.deepEqual(
+    edited(['test/control/b.test.ts', 'test/other.test.ts'], ['test/other.test.ts']),
+    ['test/control/b.test.ts'],
+    'a deleted test file is not one the change edits',
+  );
+  assert.deepEqual(edited(['test/other.test.ts', 'test/control/b.test.ts']), ['test/control/b.test.ts', 'test/other.test.ts'], 'named by path');
+  assert.deepEqual(edited(['package.json', 'test/other.test.ts']), [], 'a widened selection runs no full file, so it names none');
+  assert.equal(planValidation('integral', policy, change([]), g, tests, undefined).editedTests, undefined, 'integral validation runs every file anyway');
+});
