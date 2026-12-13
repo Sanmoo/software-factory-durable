@@ -10,6 +10,7 @@ import {
   readinessNextStep,
   requirementsIdentity,
   sameBasis,
+  withoutOwnQuestions,
   type ReadinessFacts,
 } from '../../src/control/rules/readiness.js';
 import type { ChecksEvaluation, ExecutionView, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
@@ -305,6 +306,24 @@ test('AC3: a conversion that was not applied is never repeated implicitly for th
     'mark-ready',
     'a new basis is a new evaluation',
   );
+});
+
+test('a Question about a stop never hides it: its own Impediment is no evidence, every other reason and the decision stand', () => {
+  const pending = (questionId: string, code = 'QUESTION_PENDING') => ({ code, scope: 'work' as const, owner: 'developer' as const, nextStep: 'x', questionId });
+  const blocked = evaluate({ facts: { impediments: [pending('q1'), pending('q2', 'RECOVERY_LIMIT_REACHED')] } });
+  assert.deepEqual(codes(blocked), ['confirmed:QUESTION_PENDING:q1', 'confirmed:RECOVERY_LIMIT_REACHED:q2'], 'each Impediment is its own confirmed reason');
+  assert.equal(blocked.decision, 'not-ready');
+  const own = withoutOwnQuestions(blocked, new Set(['q1']));
+  assert.deepEqual(codes(own), ['confirmed:RECOVERY_LIMIT_REACHED:q2'], 'the Question about this stop is dropped, the other Impediment stands');
+  assert.equal(own.decision, 'not-ready');
+  const alone = withoutOwnQuestions(evaluate({ facts: { impediments: [pending('q1')] } }), new Set(['q1']));
+  assert.deepEqual([alone.decision, codes(alone)], ['ready', []], 'nothing else blocks: the stop the Question asks about is still there');
+  const kept = withoutOwnQuestions(evaluate({ facts: { impediments: [pending('q1')] } }), new Set(['other']));
+  assert.deepEqual([kept.decision, codes(kept)], ['not-ready', ['confirmed:QUESTION_PENDING:q1']], 'another Question of the Work still blocks');
+  const untouched = evaluate({ facts: { impediments: [pending('q1')] } });
+  const before = JSON.parse(JSON.stringify(untouched));
+  withoutOwnQuestions(untouched, new Set(['q1']));
+  assert.deepEqual(untouched, before, 'the evaluation it is given is never mutated');
 });
 
 test('AC2: identity/head/base/requirements changes invalidate a basis; the base tip advancing alone does not (only under strict)', () => {

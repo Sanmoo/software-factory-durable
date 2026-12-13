@@ -6,7 +6,7 @@ import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount, con
 import { occupying } from '../rules/cycles.js';
 import { impediment } from '../rules/impediment-owner.js';
 import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons } from '../rules/publication.js';
-import { readinessAction } from '../rules/readiness.js';
+import { readinessAction, withoutOwnQuestions } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
 import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
 import { openCurrentWork, loadWork, type WorkRecord } from './work-record.js';
@@ -37,25 +37,36 @@ function blockedPublication(work: WorkRecord) {
   if (publication?.state !== 'blocked') return null;
   return { reevaluable: reevaluableReasons(publication.reasons), rereading: publication.reevaluation?.state === 'pending' || liveBlockUnread(publication) };
 }
+const aboutConversion = (question: QuestionView) => question.stop?.code === 'CONVERSION_NOT_APPLIED';
+/**
+ * The ids of the Work's Questions about the not-applied conversion, read as its own Impediment while the stop they ask about is decided:
+ * the Question exists BECAUSE that stop exists, so it is no evidence that the stop ended.
+ */
+type ConversionQuestions = ReadonlySet<string>;
+const askedAboutConversion = (questions: readonly QuestionView[]): ConversionQuestions =>
+  new Set(questions.filter(aboutConversion).map(question => question.questionId));
 /** The not-applied conversion that waits for a decision to be repeated, while no other conversion is under way. */
-function awaitingConversion(work: WorkRecord) {
+function awaitingConversion(work: WorkRecord, own: ConversionQuestions) {
   const view = work.readiness;
   if (!view || (view.effect && (view.effect.state === 'intended' || view.effect.state === 'attempted'))) return null;
-  return readinessAction({ evaluation: view.latest, view, observed: view.flag.observed }).awaiting ?? null;
+  // The Question asked ABOUT this stop records an Impediment of its own: reading it as evidence that the stop ended would withdraw the
+  // Question and ask it again on the next pass, forever, each time with a new id and a new comment on the Ticket.
+  const evaluation = withoutOwnQuestions(view.latest, own);
+  return readinessAction({ evaluation, view, observed: view.flag.observed }).awaiting ?? null;
 }
-const stopsOfWork = (work: WorkRecord) =>
+const stopsOfWork = (work: WorkRecord, own: ConversionQuestions) =>
   stopsOf({
     impediments: work.impediments,
     blockedRequest: work.execution?.blockedRequest,
     publication: blockedPublication(work),
     returning: work.queue.pending || Boolean(work.pendingRecovery),
-    conversionNotApplied: Boolean(awaitingConversion(work)),
+    conversionNotApplied: Boolean(awaitingConversion(work, own)),
   });
 /** What the Work needs a decision on now. */
-const subjects = (work: WorkRecord): Subject[] => [
+const subjects = (work: WorkRecord, own: ConversionQuestions): Subject[] => [
   ...counters.filter(counter => exhausted(work, counter)).map(budget => ({ budget })),
   ...(costExhausted(work) ? [{ cost: true } as const] : []),
-  ...stopsOfWork(work).map(stop => ({ stop })),
+  ...stopsOfWork(work, own).map(stop => ({ stop })),
 ];
 const subjectOf = (question: QuestionView): Subject | null =>
   question.budget ? { budget: question.budget.counter } : question.cost ? { cost: true } : question.stop ? { stop: question.stop.code } : null;
@@ -72,7 +83,7 @@ export async function settleFactoryQuestions(
   for (const work of await readWorks()) {
     if (work.result !== 'open') continue;
     const known = (await readQuestions(session, work)).filter(subjectOf);
-    if (!subjects(work).length && !known.some(question => question.state === 'open' || unapplied(question))) continue;
+    if (!subjects(work, askedAboutConversion(known)).length && !known.some(question => question.state === 'open' || unapplied(question))) continue;
     if ((await session.commit(tx => settle(tx, work.work_id, limits), BACKGROUND_CONTEXT)) === 'cancelled') cancelled(work.work_id);
   }
 }
@@ -83,28 +94,37 @@ async function settle(tx: Tx, work_id: string, limits: (repository: string) => L
   const work = await currentWork(tx, work_id);
   if (!work) return 'stale' as const;
   const at = new Date().toISOString();
-  const open = await applyAnswers(tx, work, limits, at);
-  if (open === 'cancelled') return open;
-  const now = subjects(work);
+  const applied = await applyAnswers(tx, work, limits, at);
+  if (applied === 'cancelled') return applied;
+  const { open, own } = applied;
+  const now = subjects(work, own);
   // A stop is asked about only once nothing of the Work runs: its Execution ended and released its Slot.
   const settled = idle(work);
-  for (const subject of now) if (!open.has(key(subject)) && ('stop' in subject ? settled : true)) await ask(tx, work, subject, limits, at);
+  for (const subject of now) if (!open.has(key(subject)) && ('stop' in subject ? settled : true)) await ask(tx, work, subject, own, limits, at);
   const current = new Set(now.map(key));
   for (const subject of open.values()) if (!current.has(key(subject))) await withdrawFactoryQuestion(tx, work, subject, 'controller-dispatch', at);
   return 'settled' as const;
 }
 
-/** Applies every accepted answer not applied yet; returns what still has an open Question, or `cancelled` after an `end`. */
+/**
+ * Applies every accepted answer not applied yet; returns what still has an open Question and the Question ids about the not-applied
+ * conversion, or `cancelled` after an `end`.
+ */
 async function applyAnswers(tx: Tx, work: WorkRecord, limits: (repository: string) => Limits | undefined, at: string) {
   const open = new Map<string, Subject>();
+  const known: QuestionView[] = [];
   for (const questionId of work.questions ?? []) {
     const question = (await tx.doc(questions, questionId, null)).question;
-    const subject = question && subjectOf(question);
-    if (!question || !subject) continue;
-    if (question.state === 'open') open.set(key(subject), subject);
-    if (unapplied(question) && (await apply(tx, work, question, subject, limits, at)) === 'end') return 'cancelled' as const;
+    if (question) known.push(question);
   }
-  return open;
+  const own = askedAboutConversion(known);
+  for (const question of known) {
+    const subject = subjectOf(question);
+    if (!subject) continue;
+    if (question.state === 'open') open.set(key(subject), subject);
+    if (unapplied(question) && (await apply(tx, work, question, subject, own, limits, at)) === 'end') return 'cancelled' as const;
+  }
+  return { open, own };
 }
 
 /** The open, current Work of this commit; null otherwise. */
@@ -117,9 +137,17 @@ async function currentWork(tx: Tx, work_id: string) {
  * The accepted answer of a Factory Question, applied once: `continue` grants or tries again, `end` cancels, anything else decides nothing.
  * An answer to a stop that is no longer there (lifted by the CLI meanwhile) decides nothing either.
  */
-async function apply(tx: Tx, work: WorkRecord, question: QuestionView, subject: Subject, limits: (repository: string) => Limits | undefined, at: string) {
+async function apply(
+  tx: Tx,
+  work: WorkRecord,
+  question: QuestionView,
+  subject: Subject,
+  own: ConversionQuestions,
+  limits: (repository: string) => Limits | undefined,
+  at: string,
+) {
   const { questionId, answer } = question;
-  const live = 'budget' in subject || 'cost' in subject || (stopsOfWork(work).includes(subject.stop) && idle(work));
+  const live = 'budget' in subject || 'cost' in subject || (stopsOfWork(work, own).includes(subject.stop) && idle(work));
   const decision = live ? budgetAnswer(answer!.text) : 'none';
   decided(question).decision = decision;
   const request_id = `factory-question-${questionId}`;
@@ -134,7 +162,7 @@ async function apply(tx: Tx, work: WorkRecord, question: QuestionView, subject: 
     applyGrant(work, configured, { request_id, origin: answer!.origin.kind, answer: { questionId, author: answer!.author }, counter, amount }, at);
   if ('budget' in subject) grant(subject.budget, continueAmount(counterOf(budget, subject.budget)));
   else if ('cost' in subject) continueCost(work, configured, question, at);
-  else continueOn(work, subject.stop, budget.recoveries, grant, request_id, at);
+  else continueOn(work, subject.stop, budget.recoveries, grant, request_id, own, at);
   return decision;
 }
 
@@ -162,13 +190,14 @@ function continueOn(
   recoveries: Parameters<typeof continueStop>[1],
   grant: (counter: 'recoveries', amount: number) => unknown,
   request_id: string,
+  own: ConversionQuestions,
   at: string,
 ) {
   const plan = continueStop(code, recoveries);
   // `continue` never leads straight to a Question for lack of a recovery unit: the same answer grants the initial limit again.
   if (plan.grantRecoveries) grant('recoveries', plan.grantRecoveries);
   if (plan.then === 'recover') tryAgain(work, plan, request_id, at);
-  else if (plan.then === 'repeat-conversion') repeatConversion(work, request_id, at);
+  else if (plan.then === 'repeat-conversion') repeatConversion(work, own, request_id, at);
   else reevaluate(work, code, request_id, at);
 }
 
@@ -206,8 +235,8 @@ function reevaluate(work: WorkRecord, code: StopCode, request_id: string, at: st
 }
 
 /** `continue` on a not-applied conversion: ONE authorization to repeat it, bound to that conversion, as `factory authorize-readiness` gives. */
-function repeatConversion(work: WorkRecord, request_id: string, at: string) {
-  const awaiting = awaitingConversion(work)!;
+function repeatConversion(work: WorkRecord, own: ConversionQuestions, request_id: string, at: string) {
+  const awaiting = awaitingConversion(work, own)!;
   const purpose = 'repeat-conversion' as const;
   work.readiness!.authorization = { request_id, at, reason: 'question-continue', purpose, binding: { kind: 'not-applied', effectId: awaiting.effectId } };
   work.history.push({ at, event: 'readiness-authorized', origin: 'controller-dispatch', detail: `${purpose}:${request_id}` });
@@ -216,12 +245,12 @@ function repeatConversion(work: WorkRecord, request_id: string, at: string) {
 const listed = (reasons: readonly string[]) => reasons.slice(0, 8).join(', ') || null;
 const reasonsOf = (work: WorkRecord) => listed(work.publication?.reasons ?? []);
 /** What the Question about a stop names: the failure, the reasons of the publication, what it did out of scope, or where the conversion went. */
-const detailOf: Partial<Record<StopCode, (work: WorkRecord) => string | null>> = {
+const detailOf: Partial<Record<StopCode, (work: WorkRecord, own: ConversionQuestions) => string | null>> = {
   RECOVERY_BLOCKED: work => work.execution?.blockedRequest?.code ?? null,
   PUBLICATION_NOT_PUBLISHABLE: reasonsOf,
   PUBLICATION_BLOCKED: reasonsOf,
   GUEST_EFFECT_OUT_OF_SCOPE: work => listed(guestEffectOutOfScope(work.publication?.reasons ?? [])),
-  CONVERSION_NOT_APPLIED: work => (awaitingConversion(work)?.action === 'convert-to-draft' ? 'back to draft' : 'to ready for review'),
+  CONVERSION_NOT_APPLIED: (work, own) => (awaitingConversion(work, own)?.action === 'convert-to-draft' ? 'back to draft' : 'to ready for review'),
 };
 
 /** The Question about the Work's cost ceiling: what it spent, against which ceiling, and the two answers. */
@@ -237,7 +266,14 @@ function costQuestionOf(work: WorkRecord, questionId: string, limits: (repositor
 }
 
 /** The Question about a budget counter or a stop, and the next step its pending Impediment shows. */
-function questionOf(work: WorkRecord, subject: Subject, questionId: string, limits: (repository: string) => Limits | undefined, at: string) {
+function questionOf(
+  work: WorkRecord,
+  subject: Subject,
+  questionId: string,
+  own: ConversionQuestions,
+  limits: (repository: string) => Limits | undefined,
+  at: string,
+) {
   const { continue: proceed, end } = budgetAnswerKeywords;
   const answers = `Answer with \`/factory answer ${questionId} ${proceed}\` or \`/factory answer ${questionId} ${end}\` on the Ticket, or locally with \`factory answer ${questionId} ${proceed}|${end}\``;
   if ('budget' in subject) {
@@ -250,7 +286,7 @@ function questionOf(work: WorkRecord, subject: Subject, questionId: string, limi
     };
   }
   if ('cost' in subject) return costQuestionOf(work, questionId, limits, at, answers);
-  const detail = detailOf[subject.stop]?.(work) ?? null;
+  const detail = detailOf[subject.stop]?.(work, own) ?? null;
   return {
     text: stopQuestion({
       questionId,
@@ -267,9 +303,9 @@ function questionOf(work: WorkRecord, subject: Subject, questionId: string, limi
   };
 }
 
-async function ask(tx: Tx, work: WorkRecord, subject: Subject, limits: (repository: string) => Limits | undefined, at: string) {
+async function ask(tx: Tx, work: WorkRecord, subject: Subject, own: ConversionQuestions, limits: (repository: string) => Limits | undefined, at: string) {
   const questionId = randomUUID();
-  const { text, nextStep, detail, about } = questionOf(work, subject, questionId, limits, at);
+  const { text, nextStep, detail, about } = questionOf(work, subject, questionId, own, limits, at);
   if (!validateQuestionRequest({ questionId, ...text }).valid) throw new Error('FACTORY_QUESTION_INVALID');
   const document = await tx.doc(questions, questionId, null);
   document.question = {
