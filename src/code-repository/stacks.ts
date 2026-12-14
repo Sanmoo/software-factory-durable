@@ -44,6 +44,11 @@ export type BaseMergeObservation =
   | { kind: 'observed'; observedAt: string; events: string[]; before: PatchRead; after: PatchRead }
   | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 export type BaseMergeQuery = { number: number; before: { from: string; to: string }; after: { from: string; to: string } };
+/** The two comparisons of the merged-content proof: the same pairs a base merge read takes, without the pull request's timeline. */
+export type PatchProofQuery = { before: { from: string; to: string }; after: { from: string; to: string } };
+export type PatchProofObservation =
+  | { kind: 'observed'; observedAt: string; before: PatchRead; after: PatchRead }
+  | { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
 type Failure = Extract<PullBaseChange, { kind: 'known-failure' | 'unknown' }>;
 
 const stackSchema = z.object({
@@ -141,10 +146,22 @@ function unstackOutcome(input: StackMoveInput, unstacked: GitHubWrite): Extract<
   const left = kept.data.pull_requests.map(item => item.number);
   return { ...failed('known-failure', lockedOn(input.stack, left, unstacked.observedAt)), step: 'unstack', left };
 }
-const unavailable = (read: { observedAt: string; code: string; waitSeconds?: number; nextStep: string }): BaseMergeObservation => ({
+type UnavailableRead = { kind: 'unavailable'; observedAt: string; code: string; waitSeconds?: number; nextStep: string };
+const unavailable = (read: { observedAt: string; code: string; waitSeconds?: number; nextStep: string }): UnavailableRead => ({
   ...failed('known-failure', read),
   kind: 'unavailable',
 });
+/** The two `from...to` comparisons of a read, each with where its commits sit and the identity of its patch (Contents read). */
+async function comparePatchPairs(options: { github: GitHubAccess }, repo: GitHubScope, query: PatchProofQuery): Promise<PatchProofObservation> {
+  const compared = await options.github.read(repo, 'publication-read', async session => {
+    const of = async (pair: { from: string; to: string }) =>
+      patchOf(pair.from, pair.to, await session.get(`/repos/${repo.repository}/compare/${pair.from}...${pair.to}`));
+    return { before: await of(query.before), after: await of(query.after) };
+  });
+  return compared.ok
+    ? { kind: 'observed', observedAt: compared.observedAt, before: compared.value.before, after: compared.value.after }
+    : unavailable(compared);
+}
 const timelineEvents = z.array(z.object({ event: z.string().max(100).optional() }));
 /** The stack a pull request is on (GET of the stacks API filtered by the pull request), or null. */
 async function stackOf(session: { get(path: string): Promise<unknown> }, repo: GitHubScope, number: number): Promise<Stack | null> {
@@ -166,13 +183,13 @@ export function stackOperations(options: { github: GitHubAccess }) {
         return parsed.data.map(item => item.event ?? '');
       });
       if (!timeline.ok) return unavailable(timeline);
-      const compared = await options.github.read(repo, 'publication-read', async session => {
-        const of = async (pair: { from: string; to: string }) =>
-          patchOf(pair.from, pair.to, await session.get(`/repos/${repo.repository}/compare/${pair.from}...${pair.to}`));
-        return { before: await of(query.before), after: await of(query.after) };
-      });
-      if (!compared.ok) return unavailable(compared);
-      return { kind: 'observed', observedAt: compared.observedAt, events: timeline.value.slice(-100), ...compared.value };
+      const compared = await comparePatchPairs(options, repo, query);
+      if (compared.kind !== 'observed') return compared;
+      return { ...compared, events: timeline.value.slice(-100) };
+    },
+    /** The two comparisons of the merged-content proof, without the pull request's timeline events. */
+    async readPatchProof(repo: GitHubScope, query: PatchProofQuery): Promise<PatchProofObservation> {
+      return comparePatchPairs(options, repo, query);
     },
     /** The native stack the pull request is on: ONE GET of the stacks API. */
     async readStack(repo: GitHubScope, pullRequest: number): Promise<StackRead> {
