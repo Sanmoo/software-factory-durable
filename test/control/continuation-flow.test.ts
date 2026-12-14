@@ -9,6 +9,7 @@ import { requestCorrection } from '../../src/control/durable/control.js';
 import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { SessionObservation, WorkerQuestion, WorkerSessionRef } from '../../src/workers/index.js';
 import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote, writtenContext } from './doubles.js';
+import { definitionDouble, type DefinitionDouble } from './definition-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level (S): real Control + Pi Durable + temporary SQLite. Doubled: GitHub, clock and the execution boundaries (Sandbox lifecycle,
@@ -194,18 +195,28 @@ function executionDoubles(
   };
 }
 
-async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], options: Parameters<typeof executionDoubles>[2] = {}) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  remote: Remote,
+  scripts: Script[],
+  options: Parameters<typeof executionDoubles>[2] & {
+    /** The Factory definition of a repository this Control follows, over the doubles of this harness. */
+    definition?: (context: { execution: ReturnType<typeof executionDoubles> }) => DefinitionDouble;
+  } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-continuation-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   const execution = executionDoubles(remote, scripts, options);
+  const definition = options.definition?.({ execution });
   async function start(ports: AdapterExecutionPorts = execution.ports) {
     const time = manualClock();
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
       execution: ports,
+      ...(definition ? { definition: definition.port } : {}),
       access: {
         tracker: github.tracker,
         repository: github.repository,
@@ -255,8 +266,16 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
   const activations = () =>
     execution.calls
       .filter(call => call.kind === 'activate')
-      .map(call => call.detail as { prompt: string; context: { phaseId: string; executionId: string }; continuation: { session: WorkerSessionRef } | null });
-  return { github, execution, start, stop, byNumber, show, settle, cycles, activations, storagePath, control: () => current!.control };
+      .map(
+        call =>
+          call.detail as {
+            prompt: string;
+            context: { phaseId: string; executionId: string };
+            continuation: { session: WorkerSessionRef } | null;
+            policies: { skillPack: string };
+          },
+      );
+  return { github, execution, start, stop, byNumber, show, settle, cycles, activations, storagePath, definition, control: () => current!.control };
 }
 type Outcome = Extract<ControlReceipt, { operation: 'answer' | 'update-scope' }> | { kind: 'refused'; code: string };
 const accept = (control: Control, input: Parameters<Control['accept']>[0]) =>
@@ -413,6 +432,56 @@ test('AC2: a Host policy change between Executions makes the session incompatibl
     ['replace', 'SESSION_INCOMPATIBLE'],
   );
   assert.match(h.activations()[1]!.prompt, /reason: SESSION_INCOMPATIBLE/);
+  await h.stop();
+});
+
+test('AC2: a continuation after an applied definition changes the Builder Harness starts a new session with SESSION_INCOMPATIBLE', async t => {
+  const first = 'a'.repeat(40);
+  const next = 'b'.repeat(40);
+  const h = await harness(
+    t,
+    { pulls: {}, issues: [remoteIssue(3)] },
+    [{ kind: 'ask', questionId: qid(4), question: 'Which file name?' }, { kind: 'complete' }],
+    {
+      definition: ({ execution }) =>
+        definitionDouble({
+          start: first,
+          compositions: {
+            [first]: { execution: execution.ports },
+            // The applied definition has the Builder on another Harness configuration (another skill pack): the recorded session's
+            // profile no longer matches what the next Execution fixes.
+            [next]: {
+              execution: {
+                ...execution.ports,
+                builder: { skillPack: 'factory-skills-v3', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
+              },
+            },
+          },
+        }),
+    },
+  );
+  await h.start();
+  await h.settle(
+    async () => (await h.byNumber())[3]?.execution?.end?.outcome === 'question' && !(await h.byNumber())[3]!.execution!.slot.held,
+    'question wait',
+  );
+  assert.equal((await h.byNumber())[3]!.execution!.definitionCommit, first, 'the waiting Execution fixed the definition in force');
+  // The Operator merges a definition with another Builder Harness configuration: the controller applies it at the end of a cycle, and the
+  // Execution waiting for an answer is not touched.
+  h.definition!.merge(next);
+  await h.cycles(2);
+  assert.equal(h.definition!.commit(), next, 'the applied definition is the one in force in the same controller');
+  assert.equal((await h.byNumber())[3]!.execution!.definitionCommit, first, 'the waiting Execution keeps the definition it fixed');
+  // The answer dispatches the continuation in the definition in force: a different Harness configuration replaces the session.
+  assert.equal((await answer(h.control(), 'a4', qid(4), 'docs/z.md')).outcome, 'accepted');
+  await h.settle(async () => h.activations().length === 2 && (await h.byNumber())[3]!.execution!.state === 'ended', 'replacement activation');
+  const replaced = (await h.byNumber())[3]!.execution!;
+  assert.equal(replaced.definitionCommit, next, 'the continuation fixed the definition in force');
+  assert.deepEqual([replaced.request.session!.mode, replaced.request.session!.reason], ['replace', 'SESSION_INCOMPATIBLE']);
+  const second = h.activations()[1]!;
+  assert.equal(second.continuation, null, 'the session of the other Harness configuration is never continued');
+  assert.equal(second.policies.skillPack, 'factory-skills-v3', 'the new session runs the Builder policies of the definition it fixed');
+  assert.match(second.prompt, /reason: SESSION_INCOMPATIBLE/);
   await h.stop();
 });
 

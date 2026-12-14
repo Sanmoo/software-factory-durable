@@ -5,6 +5,8 @@ import { activeMcpSources } from '../../src/workers/index.js';
 import { applyLabel, comment, factoryAppId, remoteIssue, scope, type RemoteIssue } from './doubles.js';
 import { card, jiraSource, relabel } from './jira-doubles.js';
 import { call, firstPrompt, repositoryCanary, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
+import { definitionDouble } from './definition-doubles.js';
+import { untilHolds } from '../runner/budget.js';
 
 // A `queued` Triage request is investigated by a real Triager session in the Investigation Environment (in
 // process) and reaches `publishing` with its Verdict recorded. Nothing is written to a tracker here.
@@ -361,4 +363,73 @@ test('single queue: a Ticket that cannot be read does not hold the queue, spends
   assert.equal((await w.requests())[3]!.attempts, undefined, 'arrival order decides among the readable requests');
   await w.poll();
   await w.settled(3, 'publishing');
+});
+
+test('a Triage under investigation keeps the Triager profile of its start, and the next one uses the applied profile', async t => {
+  let finishTurn!: () => void;
+  const turn = new Promise<void>(resolve => (finishTurn = resolve));
+  // A failure before the release must not leave the session (and the Control stop) waiting for ever.
+  t.after(() => finishTurn());
+  const first = 'a'.repeat(40);
+  const next = 'b'.repeat(40);
+  const startedByB: string[] = [];
+  let definition: ReturnType<typeof definitionDouble> | undefined;
+  const w = await triageWorld(t, {
+    github: { issues: [triageIssue(7), triageIssue(8)], pulls: {} },
+    sources: [githubSource],
+    // The first session answers only when the test lets it: its attempt is open across the application below.
+    script: [() => turn.then(() => call('concluir_triagem', verdict))],
+    definition: ({ ports }) => {
+      definition = definitionDouble({
+        start: first,
+        compositions: {
+          [first]: { triage: ports },
+          // The applied definition composes another Triager profile: the attempt in progress never reaches it.
+          [next]: {
+            triage: {
+              ...ports,
+              triager: {
+                activate: async request => {
+                  startedByB.push(request.attempt);
+                  return {
+                    agent: { executable: '/bin/true', argv: [], env: {} },
+                    skillPack: { id: 'factory-skills-v13', version: '13.0.0', manifestSha256: 'f'.repeat(64) },
+                    completed: Promise.resolve({ status: 'failure' as const, code: 'TRIAGER_TEST_ENDED' }),
+                    close: async () => {},
+                  };
+                },
+              },
+            },
+          },
+        },
+      });
+      return definition.port;
+    },
+  });
+  await w.start();
+  const requests = async () => w.requests();
+  await untilHolds('the first Triage to be under investigation', async () => (await requests())[0]?.state === 'investigating', 20);
+  await untilHolds('the session of that attempt to ask the model', async () => w.bodies.length > 0, 20);
+  const running = (await requests())[0]!;
+  const attempt = running.attempts!.at(-1)!.attempt;
+  assert.equal(running.state, 'investigating', 'the first Triage is under investigation');
+  // The session of that attempt reached the model with the profile of the definition it started in.
+  assert.match(w.bodies[0]!, /"model":"m"/);
+  // The Operator merges a definition with another Triager profile; the controller applies it at the end of a cycle.
+  definition!.merge(next);
+  await w.poll();
+  assert.equal(definition!.commit(), next, 'the applied definition is the one in force in the same controller');
+  assert.deepEqual(startedByB, [], 'the attempt already running never reaches the applied Triager profile');
+  // The running attempt finishes under the definition it started in: its Verdict is recorded.
+  finishTurn();
+  await untilHolds('the Triage under investigation to end with its Verdict', async () => (await requests())[0]?.state === 'publishing', 20);
+  assert.equal((await requests())[0]!.state, 'publishing', 'the Triage under investigation ended with its Verdict');
+  assert.deepEqual(startedByB, [], 'and it still never reached the applied profile');
+  // The Triage that follows starts in the definition in force: the applied Triager profile runs it.
+  for (let poll = 0; poll < 20 && startedByB.length === 0; poll += 1) {
+    await w.poll();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(startedByB.length >= 1, true, 'the next Triage starts in the definition in force');
+  assert.notEqual(startedByB[0], attempt, 'the next Triage runs the profile of its own start, not the one before');
 });
