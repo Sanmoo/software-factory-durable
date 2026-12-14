@@ -1,22 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ticketSourceRemovedImpediment } from '../../src/control/index.js';
-import { definitionHarness, impedimentIn, jiraTokenFile, untilImpediment, type DefinitionContext } from '../control/definition-fixture.js';
-import { definitionFlow, type DefinitionContent, type JiraSourceContent } from './definition-flow.js';
+import { definitionHarness, definitionOf, githubSource, impedimentIn, jiraTokenFile, untilImpediment } from '../control/definition-fixture.js';
 import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { card, jiraSource, site } from '../control/jira-doubles.js';
 import { remainingMs } from '../runner/budget.js';
+import type { JiraSourceContent } from './definition-flow.js';
 
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite) and the production Factory definition port, whose branch read
 // and composition the test supplies as the Host does. Doubled: GitHub (tracker and code repository), Jira, the Sandbox host, Workers and
 // credentials.
 
-const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext) => {
-  const flow = definitionFlow({ root: context.root, ports: context.execution.ports, access: context.access, content: initial });
-  return { port: flow.port, handle: flow };
-};
-const githubSource = { tracker: 'github' as const, repository: scope.repository, discover: true };
 const withTheSource = () => definitionOf({ repositories: [scope], sources: [githubSource] });
 
 test(

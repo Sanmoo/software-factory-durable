@@ -77,13 +77,13 @@ const ticketSourceName = (work: Pick<WorkView, 'ticket' | 'authorization'>): str
   return projectId === null ? null : `project ${projectId} of the site ${ticket.siteId}`;
 };
 
-/** A repository name and a source's repository are compared ignoring their case, as every other read of the definition does. */
-const named = (repository: string, names: readonly string[]) => names.some(item => item.toLowerCase() === repository.toLowerCase());
+/** Whether the repository is one of `names`, compared ignoring its case, as every other read of the definition does. */
+const oneOf = (repository: string, names: readonly string[]) => names.some(item => item.toLowerCase() === repository.toLowerCase());
 
 /** Whether the definition in force still lists the Work's Ticket source: the repository of a GitHub Ticket, or the project of a Jira Card. */
 const ticketSourceListed = (work: Pick<WorkView, 'ticket' | 'authorization'>, ticketSources: readonly TicketSource[]): boolean => {
   const ticket = work.ticket;
-  if (ticket.tracker !== 'jira') return ticketSources.some(source => source.tracker === 'github' && named(ticket.repository, [source.repository]));
+  if (ticket.tracker !== 'jira') return ticketSources.some(source => source.tracker === 'github' && oneOf(ticket.repository, [source.repository]));
   const projectId = jiraProjectOf(work);
   return projectId === null || ticketSources.some(source => source.tracker === 'jira' && source.siteId === ticket.siteId && source.projectId === projectId);
 };
@@ -95,7 +95,7 @@ const ticketSourceListed = (work: Pick<WorkView, 'ticket' | 'authorization'>, ti
 function causes(work: Work, servedBy: ServedByDefinition): Cause[] {
   const open = work.result === 'open';
   const repository = work.repository.repository;
-  const executable = named(repository, servedBy.repositories);
+  const executable = oneOf(repository, servedBy.repositories);
   const list: Cause[] = [
     {
       code: repositoryRemovedImpediment,
