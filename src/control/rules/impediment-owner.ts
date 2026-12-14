@@ -28,6 +28,7 @@ export const impedimentOwners = {
   ORIGIN_BASE_ABSENT: 'developer',
   GLOBAL_PAUSE: 'operator',
   REPOSITORY_REMOVED_FROM_DEFINITION: 'operator',
+  TICKET_SOURCE_REMOVED_FROM_DEFINITION: 'operator',
   RECOVERY_CESSATION_UNCONFIRMED: 'operator',
   RECOVERY_BLOCKED: 'operator',
   DEPENDENCIES_NOT_EVALUATED: 'none',

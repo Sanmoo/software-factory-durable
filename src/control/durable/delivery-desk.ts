@@ -16,6 +16,7 @@ import {
   selectPending,
   mergeExpectation,
 } from '../rules/delivery.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { consumeExplicitCleanup, recordCleanupIntent, recordCleanupResult, recordMergeObservation, recordPreservation, recordSweep } from './delivery.js';
 import { dropExplicitResources, preserveSessions } from './retention.js';
 import { retentionProtections } from '../rules/retention.js';
@@ -68,7 +69,12 @@ export function createDeliveryDesk(deps: {
 
   async function observeMerges(works: WorkRecord[]) {
     if (!deps.repository.readOwnMerge) return;
-    const candidates = mergeReads(works, configured, readsPerCycle);
+    // An origin the definition in force took away is not read for its Work: what the merge became waits for the definition that brings it back.
+    const candidates = mergeReads(
+      works.filter(work => !definitionRemovalImpeded(work)),
+      configured,
+      readsPerCycle,
+    );
     for (const work of candidates) {
       if (deps.stopped()) return;
       try {

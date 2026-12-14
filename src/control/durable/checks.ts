@@ -1,5 +1,6 @@
 import type { AccessDependencies, ChecksEvaluation, ChecksView, ConfiguredRepository } from '../types.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { requiresBaseProtection } from '../rules/publication.js';
 import { allOf, guardedChange, openCurrentWork, readWork, type WorkRecord } from './work-record.js';
 import { observeBaseMerge } from './base-merge.js';
@@ -210,19 +211,27 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
     if (unknown) return { fullDueAt: now + Math.min(minIntervalMs * 2 ** Math.min(unknown.reads - 1, 3), stableIntervalMs), unknown };
     return { fullDueAt: now + stableIntervalMs, unknown: null };
   };
+  /** No Execution is about to touch the Work and the dispatcher is not working on it: its checks are read only then. */
+  const untouched = (work: WorkRecord): boolean => {
+    const active = work.execution?.state === 'reserved' || work.execution?.state === 'started';
+    return !active && !deps.busy(work.work_id);
+  };
+  /**
+   * A Work whose checks are read now: it has a linked own pull request, nothing is about to touch it, its turn is due and the definition in
+   * force still serves its origin (nothing of that origin is read while its removal lasts).
+   */
+  const dueNow = (work: WorkRecord, now: number): { work: WorkRecord; target: ChecksTarget; at: number } | null => {
+    const target = checksTarget(work, configuredOf(work));
+    if (!target || !untouched(work) || definitionRemovalImpeded(work)) return null;
+    const at = schedule.get(work.work_id)?.dueAt ?? Number.NEGATIVE_INFINITY;
+    return at <= now ? { work, target, at } : null;
+  };
   return {
     async pass(signal: AbortSignal) {
       const now = clock.monotonic();
       while (full.length && full[0]! <= now - window.ms) full.shift();
       const listing = await deps.readWorks();
-      const due = listing
-        .flatMap(work => {
-          const target = checksTarget(work, configuredOf(work));
-          const active = work.execution?.state === 'reserved' || work.execution?.state === 'started';
-          const at = schedule.get(work.work_id)?.dueAt ?? Number.NEGATIVE_INFINITY;
-          return target && !active && !deps.busy(work.work_id) && at <= now ? [{ work, target, at }] : [];
-        })
-        .sort((a, b) => a.at - b.at);
+      const due = listing.flatMap(work => dueNow(work, now) ?? []).sort((a, b) => a.at - b.at);
       let reads = 0;
       for (const { work, target } of due) {
         if (signal.aborted || reads >= perPass) return;

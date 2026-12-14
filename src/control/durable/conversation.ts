@@ -13,7 +13,7 @@ import {
 } from '../rules/conversation.js';
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { builderNoteOwed } from '../rules/builder-notes.js';
-import { repositoryRemovalImpeded } from '../rules/definition-removal.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { noticeDestination } from '../rules/notices.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
 import { loadWork, type WorkRecord } from './work-record.js';
@@ -387,11 +387,11 @@ export function createConversation(deps: {
     }
   }
 
-  /** Every comment still to publish or decide, one turn each; a Work whose repository left the definition in force turns none. */
+  /** Every comment still to publish or decide, one turn each; a Work whose origin left the definition in force turns none. */
   async function everyComment() {
     await recordOwedNotices();
     for (const work of await deps.readWorks()) {
-      if (repositoryRemovalImpeded(work)) continue;
+      if (definitionRemovalImpeded(work)) continue;
       for (const owed of await workComments(work, session)) {
         if (deps.stopped()) return;
         await turn(owed);

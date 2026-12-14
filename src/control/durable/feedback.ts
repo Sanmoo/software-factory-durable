@@ -11,6 +11,7 @@ import type {
   QuestionView,
   WorkCorrection,
 } from '../types.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { readSpacing } from '../rules/github-quota.js';
 import {
   commentCommand,
@@ -438,7 +439,8 @@ export function createFeedbackDesk(deps: FeedbackDependencies & { readWorks(): P
       const read = new Set<string>();
       for (const work of await deps.readWorks()) {
         if (deps.stopped()) return;
-        if (work.result !== 'open' || !work.pullRequest) continue;
+        // A Work whose origin left the definition in force is not read: nothing of its pull request changes while the Impediment lasts.
+        if (work.result !== 'open' || !work.pullRequest || definitionRemovalImpeded(work)) continue;
         const key = `${work.work_id}#${work.pullRequest.number}`;
         read.add(key);
         if (spacing.due(key)) space(key, (await readFeedbackOf(deps, work)).seen);

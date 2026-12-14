@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OwnPullRequestFacts } from '../../src/code-repository/index.js';
@@ -13,6 +13,7 @@ import type {
   FactoryDefinitionPort,
   ListView,
   ShowView,
+  TicketSource,
   WorkView,
 } from '../../src/control/types.js';
 import { initialize } from '../../src/control/durable/admission.js';
@@ -20,6 +21,7 @@ import { openStore, type Session } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/work-record.js';
 import { deliveryRepository, ownFacts } from '../control/delivery-fixture.js';
 import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, scope, writtenContext, type Remote } from '../control/doubles.js';
+import { jiraDoubles, site, type JiraRemote } from '../control/jira-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // What the flows of the Factory definition share, and nothing that runs a root: the definition port the Control receives (a definition
@@ -142,6 +144,9 @@ export type DefinitionContext = {
   access: AccessDependencies;
 };
 
+/** The credential file a Jira source of these flows cites, written under the installation root as the document that cites it needs. */
+export const jiraTokenFile = 'credentials/jira-token';
+
 /**
  * A real Control over a temporary storage, with the doubled GitHub (tracker, code repository and delivery reads), the Execution boundaries,
  * the Factory definition port the test composes and a manual polling clock the test advances one owner cycle at a time. `seed` writes a
@@ -157,6 +162,10 @@ export async function definitionHarness<Handle = undefined>(
     seed?: (session: Session) => Promise<void>;
     /** The executable repositories the definition in force has at the start (absent: the doubled repository). */
     initial?: (typeof scope)[];
+    /** The Ticket sources the Control opens with (absent: a GitHub source for every initial repository). */
+    sources?: readonly TicketSource[];
+    /** A Jira site behind the tracker contract: its doubles are the site the flows read and the calls they assert (absent: no Jira). */
+    jira?: Partial<JiraRemote>;
     /**
      * The Factory definition port the Control opens with, and what the test keeps to drive it (the definition branch it published into),
      * handed back as `definition`.
@@ -176,6 +185,7 @@ export async function definitionHarness<Handle = undefined>(
   });
   const time = manualClock();
   const initial = input.initial ?? [scope];
+  const jira = input.jira ? jiraDoubles({ siteId: site.siteId, cards: [], ...input.jira } as JiraRemote) : undefined;
   const access: AccessDependencies = {
     tracker: github.tracker,
     repository: {
@@ -184,8 +194,14 @@ export async function definitionHarness<Handle = undefined>(
       cleanupBranch: delivery.repository.cleanupBranch!,
     },
     repositories: initial,
-    sources: initial.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
+    sources: [...(input.sources ?? initial.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })))],
+    ...(jira ? { trackers: { jira: jira.tracker } } : {}),
   };
+  // A Jira source cites its credential file: the definition validator reads the root, so the file is there before any document cites it.
+  if (jira) {
+    await mkdir(join(dir, 'credentials'), { recursive: true });
+    await writeFile(join(dir, jiraTokenFile), 'synthetic-jira-token\n', { mode: 0o600 });
+  }
   if (input.seed) {
     const store = await openStore(join(dir, 'control.sqlite'));
     await initialize(store.session);
@@ -233,6 +249,7 @@ export async function definitionHarness<Handle = undefined>(
     control,
     dir,
     github,
+    jira,
     execution,
     delivery,
     pulls: deliveryState,

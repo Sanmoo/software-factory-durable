@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { jiraInputOrder } from '../../contracts/index.js';
 import type { JiraComment, JiraInputCursor, JiraTicketRef } from '../../issue-tracker/index.js';
 import type { CardReply, ControlReceipt, JiraOriginTracker, QuestionView } from '../types.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { jiraCancelComment, jiraCommentDecision, jiraGuidanceComment, jiraRequestId, type JiraCommentDecision } from '../rules/jira-conversation.js';
 import { headedBody, type FactoryCommentContent } from '../rules/jira-notices.js';
 import { guardedChange, workExists, loadWork, type WorkRecord } from './work-record.js';
@@ -225,7 +226,8 @@ export function createJiraInputDesk(deps: {
       const idle: WorkRecord[] = [];
       for (const work of await deps.readWorks()) {
         if (deps.stopped()) return;
-        if (work.result !== 'open' || work.ticket.tracker !== 'jira') continue;
+        // An origin the definition in force took away is not read: its exit is the installation's, never a command on its Card.
+        if (work.result !== 'open' || work.ticket.tracker !== 'jira' || definitionRemovalImpeded(work)) continue;
         if (!scope(work, await readQuestions(deps.session, work))) {
           idle.push(work);
           continue;

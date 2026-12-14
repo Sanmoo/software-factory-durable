@@ -1,5 +1,5 @@
 import type { GitHubTicketRef, IssueTracker } from '../../issue-tracker/index.js';
-import { repositoryRemovalImpeded } from '../rules/definition-removal.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import type { WorkRecord } from './work-record.js';
 import { readQuestions, recordInputsCursor } from './questions.js';
 import { ingestComment } from './feedback.js';
@@ -9,11 +9,11 @@ import type { Session } from './store.js';
 const hasRun = (work: WorkRecord) => Boolean(work.pullRequest || work.correction || work.execution);
 
 /**
- * The Works whose Ticket comments this pass reads: an open GitHub Work that already ran. A Work whose repository left the Factory definition in
- * force is not read at all: its Ticket lives in that repository, and its exit is the installation's (`factory cancel`), never a command on it.
+ * The Works whose Ticket comments this pass reads: an open GitHub Work that already ran. A Work whose origin left the Factory definition in
+ * force is not read at all: its Ticket lives in that origin, and its exit is the installation's (`factory cancel`), never a command on it.
  */
 const readsTicketComments = (work: WorkRecord): work is WorkRecord & { ticket: GitHubTicketRef } =>
-  work.result === 'open' && work.ticket.tracker === 'github' && !repositoryRemovalImpeded(work);
+  work.result === 'open' && work.ticket.tracker === 'github' && !definitionRemovalImpeded(work);
 
 /** The comment-listing cursor the Work recorded, when it is one. */
 function inputsCursorOf(work: WorkRecord) {
