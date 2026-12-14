@@ -452,9 +452,12 @@ export type StartObservation =
 export type RecoveryRecord = {
   at: string;
   controllerRunId: string;
-  /** `review-retry-limit` (ticket 51): the live cessation of an Execution held REVIEWER_RETRY_LIMIT, so it never stays held waiting for the operator. */
-  trigger:
-    'boot' | 'administrative-stop' | 'review-retry-limit' | /* ticket 50 */ 'start-refused' | /* unexpected failure before activation */ 'unexpected-failure';
+  /**
+   * `review-retry-limit`: the live cessation of an Execution held REVIEWER_RETRY_LIMIT, so it never stays held waiting for the operator.
+   * `start-refused`: a preparation or boot the Sandbox refused, settled live with its confirmed cessation. `unexpected-failure`: an
+   * unexpected error that proved no worker started, settled live with the confirmed cessation of its boot.
+   */
+  trigger: 'boot' | 'administrative-stop' | 'review-retry-limit' | 'start-refused' | 'unexpected-failure';
   /** Old evidence incorporated explicitly: the phase/hold/end found, and whose origin measured the Execution. */
   found: { state: ExecutionView['state']; phase: ExecutionView['dispatch']['phase']; held: string | null; end: string | null; origin: string | null };
   cessation: { result: 'confirmed' | 'unconfirmed'; basis: string; environment: string | null; boot: string | null };

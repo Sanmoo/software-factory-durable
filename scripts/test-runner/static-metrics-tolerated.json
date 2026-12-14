@@ -135,12 +135,6 @@
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 32. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createConductor` no módulo `conductor.ts`, sem mudar (#717). O #759 renomeou o contêiner para `conductorOf`, que `createConductor` e o `openExecution` dos testes compartilham, sem mudar a função. Baixou para 21 no #923: a descoberta da publicação viva e a ativação de publicação do boot saíram para `recordedLivePublication` e `runPublication`, e a política de push para `publicationPushPolicy`, que o Description gate reusa. A gravação da Discovery do boot (com a Visual evidence lida) e o bloqueio da Publication passaram para a operação do módulo de Discovery (#809). Baixou para 19 com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
     },
     {
-      "file": "src/control/durable/conductor.ts",
-      "function": "conductorOf > execute > refused",
-      "complexity": 11,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 12. Baixou para 11 no #716: o código da recusa vem do nome da fase, pela máquina de fases. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createConductor` no módulo `conductor.ts`, sem mudar (#717). O #759 renomeou o contêiner para `conductorOf`, que `createConductor` e o `openExecution` dos testes compartilham, sem mudar a função."
-    },
-    {
       "file": "src/control/durable/control.ts",
       "function": "openControl",
       "complexity": 40,

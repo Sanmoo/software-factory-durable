@@ -1350,26 +1350,37 @@ const holdNextStep = (provenNonStart: boolean) =>
     ? 'No worker was launched; the reservation was released without consumption. The Slot stays occupied until the cessation of the boot ' +
       'is confirmed, by this stop or by a controller restart. Never retried automatically.'
     : 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).';
+/** What settling a hold at once needs: the held Execution and the ordinary reconciliation of its stop. */
+type HoldSettlement = Pick<PhasePorts, 'session' | 'work' | 'execution' | 'reconcile'>;
+/**
+ * The ordinary reconciliation of a hold whose cessation a path proved, under `trigger` and `cessation`: the Slot returns and the Work blocks
+ * with the hold's code. A record that is no longer this held Execution is left to the next controller boot.
+ */
+async function settleConfirmedHold(
+  ports: HoldSettlement,
+  trigger: Parameters<typeof reconcileExecution>[2],
+  cessation: Parameters<typeof reconcileExecution>[3],
+) {
+  const shown = await readWork(ports.session, ports.work.work_id);
+  if (shown?.execution?.executionId !== ports.execution.executionId || shown.execution.state !== 'held') return;
+  await ports.reconcile(shown, trigger, cessation).catch(() => {
+    /* the hold stands; the next controller boot reconciles it */
+  });
+}
 /**
  * The boot of a failure that proved no worker started is stopped right after it; confirmed cessation lets the ordinary reconciliation settle
- * the hold at once (the Slot returns and the Work blocks with the hold's code). An unconfirmed cessation keeps the hold for the next boot.
+ * the hold at once. An unconfirmed cessation keeps the hold for the next boot.
  */
 async function settleHeldBoot(state: ExecutionState, ports: PhasePorts, code: string) {
   if (!state.boot) return;
   const stop = await ports.bootClock.stop(ports.stopReasonOf(`${code}: no worker was launched`));
   if (!stop?.cessationConfirmed) return;
-  const shown = await readWork(ports.session, ports.work.work_id);
-  if (shown?.execution?.executionId !== ports.execution.executionId || shown.execution.state !== 'held') return;
-  await ports
-    .reconcile(shown, 'unexpected-failure', {
-      result: 'confirmed',
-      basis: `unexpected-failure:${code}`.slice(0, 160),
-      environment: state.environment ?? null,
-      boot: state.boot ?? null,
-    })
-    .catch(() => {
-      /* the hold stands; the next controller boot reconciles it */
-    });
+  await settleConfirmedHold(ports, 'unexpected-failure', {
+    result: 'confirmed',
+    basis: `unexpected-failure:${code}`.slice(0, 160),
+    environment: state.environment ?? null,
+    boot: state.boot,
+  });
 }
 /** An unexpected error: held under the code of the phase it happened in, never retried automatically. */
 const holdFailure: PhaseEnding = async (state, ports, event) => {
@@ -1711,6 +1722,9 @@ function conductorOf(deps: ConductorDependencies) {
      * on `origin` is published by its checkpoint instead of being lost, and no reviewer ever receives that grant.
      */
     const holdInReview = (code: string, nextStep: string, quota?: HarnessQuota) => recordHold(code, nextStep, false, undefined, quota);
+    /** The ordinary reconciliation of this Execution's hold, on the port the conductor and its phase actions share. */
+    const reconcile: PhasePorts['reconcile'] = (shown, trigger, cessation) =>
+      reconcileExecution({ session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, trigger, cessation);
     /**
      * Ticket 50: a boot/preparation the Sandbox REFUSED (a returned definitive refusal: nothing of it still runs) is settled at once by the
      * ordinary reconciliation with that confirmed cessation — Slot freed, proven non-start — instead of waiting for a controller restart: a
@@ -1728,15 +1742,11 @@ function conductorOf(deps: ConductorDependencies) {
         result.detail,
       );
       if (!refusedWithoutActivity({ phase: phaseOf, status: result.status, code: result.code })) return;
-      const shown = await readWork(session, work.work_id);
-      if (shown?.execution?.executionId !== executionId || shown.execution.state !== 'held') return;
-      await reconcileExecution({ session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, 'start-refused', {
+      await settleConfirmedHold({ session, work, execution, reconcile }, 'start-refused', {
         result: 'confirmed',
         basis: `${phaseOf}-refused:${result.code}`.slice(0, 160),
         environment: phaseOf === 'start' ? (state.environment ?? null) : null,
         boot: (result.boot ?? null) as BootRef | null,
-      }).catch(() => {
-        /* the hold stands; the next controller boot reconciles it */
       });
     };
     // Activity scope of THIS Execution: the timeout interrupts it (Builder and reviewers) without stopping the owner.
@@ -2738,8 +2748,7 @@ function conductorOf(deps: ConductorDependencies) {
       checkBeforeStop,
       stopReasonOf,
       settleUnpublished,
-      reconcile: (shown, trigger, cessation) =>
-        reconcileExecution({ session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, trigger, cessation),
+      reconcile,
       gateBeforeReturn,
       endAsLoss,
       substitute,

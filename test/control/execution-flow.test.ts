@@ -343,7 +343,7 @@ test('failures hold explicitly with the Slot and are never retried; a held Slot 
   assert.ok(show.kind === 'work' && show.work.execution!.state === 'held');
 });
 
-test('AC5: a failed credential issuance stops the boot at once and blocks the Work with the issuance code, never widened or retried', async t => {
+test('a failed credential issuance stops the boot at once and blocks the Work with the issuance code, never widened or retried', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, (control, world) => executionDoubles(control, world, { issue: 'throw' }));
   const { time } = await h.start();
