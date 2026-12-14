@@ -17,6 +17,7 @@ import type {
   PollingOptions,
   FactoryDefinitionPort,
   RetroOptions,
+  RetroPorts,
   PollingView,
   TriagePorts,
   TriageDetailPorts,
@@ -71,7 +72,8 @@ import { createTriagePublications, type TriagePublications } from './triage-publ
 import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
-import { retroDesk } from './retro.js';
+import { retroDesk, readRetroDocuments, readRetros, retroUsageView } from './retro.js';
+import { createRetrospections } from './retro-investigation.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -542,6 +544,8 @@ export async function openControl(input: {
   definition?: FactoryDefinitionPort | undefined;
   /** The Retro of the installation: its `retro` block and the executable repositories it serves. Absent: no command registers a Retro. */
   retro?: RetroOptions | undefined;
+  /** What launches the Retrospector of a Retro that has difficult Works. Absent: a Retro stays `investigating`, nothing is launched. */
+  retrospection?: RetroPorts | undefined;
 }): Promise<Control> {
   const options = { ...input, ...ownedComposition(input) };
   const adapters = adapterNames(options.execution);
@@ -749,9 +753,20 @@ export async function openControl(input: {
     () => stopped,
     { investigations, publications },
   );
+  // The Retrospector of the Retros registered with a difficult Work, launched when its ports are composed.
+  const retrospections = createRetrospections({
+    session: state,
+    options: options.retro,
+    ports: options.retrospection,
+    paused: async () => installationPaused(await readInstallation(state)),
+    stopped: () => stopped,
+    cost: async work => (await workSpend(work, options.execution)).usd,
+  });
   const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
+    // The Retro is not a Triage and not a Work: its own activity, its own environment, its own cost.
+    await attributedTo('triage', () => retrospections.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
     await operator.sweep().catch(() => {});
     await attributedTo('readiness', async () => checks?.pass(tracking.signal)).catch(() => {});
@@ -1161,9 +1176,12 @@ export async function openControl(input: {
         });
         // Ticket 31: forgotten Works keep no usage; the installation total covers only the Works still remembered.
         const forgotten = (await readForgotten(state)).length;
+        // The Retros are not Works: their cost is shown apart, and never inside the total of any Work.
+        const retros = retroUsageView(await readRetroDocuments(state));
+        const withRetros = { ...usage, retros };
         return forgotten
-          ? { ...usage, limitations: [...usage.limitations, `${forgotten} Work(s) forgotten: their usage is not recoverable and not in this total.`] }
-          : usage;
+          ? { ...withRetros, limitations: [...usage.limitations, `${forgotten} Work(s) forgotten: their usage is not recoverable and not in this total.`] }
+          : withRetros;
       }
       const current = await readInstallation(state);
       if (query.kind === 'show') {
@@ -1428,6 +1446,8 @@ export async function openControl(input: {
         // An administrative stop is clean only after the confirmed cessation and persistence of every own activity (spec §11.4).
         const uncertain = (await dispatcher?.stop())?.uncertain ?? 0;
         await investigations.stop();
+        // An attempt of the Retrospector running here is stopped the same way: its unit ceases, and the Retro settles from its observation.
+        await retrospections.stop().catch(() => {});
         await conversationIdle();
         // Ticket 33 + 26: ONE outcome (single source) for the run result and its durable end: clean only for a requested stop whose own
         // activities ticket 26's dispatcher stop confirmed ceased and persisted; otherwise `uncertain`. The intention to stop never makes an
@@ -1444,6 +1464,7 @@ export async function openControl(input: {
         await polling.catch(() => {});
         await dispatcher?.stop().catch(() => {});
         await investigations.stop().catch(() => {});
+        await retrospections.stop().catch(() => {});
         await conversationIdle().catch(() => {});
         await state.close(BACKGROUND_CONTEXT).catch(() => {});
         return { kind: 'failed' };

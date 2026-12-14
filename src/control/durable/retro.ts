@@ -356,6 +356,21 @@ export function retroDesk(deps: { session: Session } & RetroAcceptDependencies) 
   };
 }
 
+/** The cost of the installation's Retros as `factory usage` shows it: the Retrospector is no Work's role, so it never enters a Work's total. */
+export function retroUsageView(documents: readonly RetroDocument[]) {
+  const items = documents.flatMap(document =>
+    document.retro ? [{ retro_id: document.retro.retro_id, repository: document.retro.repository, state: document.retro.state, usd: document.retro.costUsd }] : [],
+  );
+  const measured = items.filter(item => item.usd !== null);
+  return {
+    state: items.length === 0 ? ('none' as const) : measured.length === items.length ? ('measured' as const) : measured.length ? ('partial' as const) : ('unavailable' as const),
+    usd: measured.reduce((total, item) => total + (item.usd ?? 0), 0),
+    count: items.length,
+    items,
+    note: 'The Retrospector is not a role of any Work: its cost is read from the session of each attempt, never summed into a Work.',
+  };
+}
+
 /** The Retros as `factory retros` lists them, in arrival order. */
 export function retroListView(records: readonly RetroRecord[]): RetrosView {
   return {

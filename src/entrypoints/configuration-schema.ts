@@ -326,6 +326,8 @@ const mcpProfile = z.strictObject({
  */
 const retroSettings = z.strictObject({
   everyDays: positive.default(7),
+  // The limits of the Investigation Environment of the Retrospector: the same form and the same defaults as `triager.environment`.
+  environment: z.strictObject({ memoryGiB: positive.default(2), processes: positive.default(512), commandSeconds: positive.default(120) }).prefault({}),
   repository: z.boolean().default(true),
   factory: z.boolean().default(true),
   investigatedWorks: positive.default(5),
@@ -365,6 +367,7 @@ const installationSchema = z
   .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
 const opencodeGo = `The provider ${opencodeGoModel.providerId}`;
 const harnessRefusalMessages = {
+  HARNESS_ROLE_UNSUPPORTED: 'The `retro` role runs on the Harness pi only: `harness: claude-code` in `models.retro` is not supported yet',
   HARNESS_PROVIDER_MISMATCH: `The provider anthropic goes with the Harness claude-code, and only with it; ${opencodeGoModel.providerId} goes with the Harness pi`,
   CONFIGURATION_INVALID: 'A Claude Code model id is letters, digits, dots, underscores and dashes',
   HARNESS_MODEL_UNSUPPORTED:

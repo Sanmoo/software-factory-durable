@@ -90,11 +90,12 @@ async function definitionInForce(
   // The installation's own factory.yaml: its Triage is the one this reading already decided.
   return compose({ root, effective, triage: effective.triage, github, ...(release.release ? { release: release.release.release } : {}) });
 }
-/** The ports Control is opened with: the composed definition's access, and its Execution and Triage where the composition has them. */
+/** The ports Control is opened with: the composed definition's access, and its Execution, Triage and Retro where the composition has them. */
 const portsOf = (composed: ComposedFactoryDefinition) => ({
   access: composed.access,
   ...(composed.execution ? { execution: composed.execution } : {}),
   ...(composed.triage ? { triage: composed.triage } : {}),
+  ...(composed.retrospection ? { retrospection: composed.retrospection } : {}),
 });
 /** What the Operator reads of a tip that was not applied while the applied copy runs (without a copy, the refusal of the start says it). */
 function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined) {

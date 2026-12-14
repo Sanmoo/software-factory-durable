@@ -24,11 +24,13 @@ import {
   type McpProfileConfiguration,
   type McpServerConfiguration,
   type TicketSourceConfiguration,
+  type RetroConfiguration,
   type TriageAvailability,
   type TriagerConfiguration,
 } from '../configuration.js';
 import { readJiraToken } from './jira-credential.js';
 import { createCodeRepository } from '../../code-repository/index.js';
+import type { RetroPorts } from '../../control/index.js';
 import {
   createInvestigationClones,
   createInvestigationEnvironment,
@@ -70,6 +72,8 @@ import {
 import { bootSessions, invocationSession, readSessionFile, readSessionToPreserve } from '../../platform/host/index.js';
 import {
   activeMcpSources,
+  createRetrospector,
+  createRetrospectorDetails,
   createTriager,
   createTriagerDetails,
   createWorkers,
@@ -381,7 +385,7 @@ export function productionSkillPack(): Promise<SkillPackId> {
 }
 
 /** The profile a role launches with: the Harness the rule chooses for its entry, with the Factory's prompt; or the rule's refusal. */
-function chosenProfile(root: string, role: Role | 'triager', model: ConfiguredModel) {
+function chosenProfile(root: string, role: Role | 'triager' | 'retro', model: ConfiguredModel) {
   const choice = chooseHarness(model, productionProfile, role);
   if (choice.status === 'refused') return choice;
   const { profile } = choice;
@@ -446,7 +450,7 @@ type ProfileSummary =
     };
 
 type CompositionRefusal =
-  | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: (Role | 'triager')[] }
+  | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: (Role | 'triager' | 'retro')[] }
   /** v2 ticket 01 (V2-01/V2-04): the sandbox section selects no adapter this release can compose (never replaced by another one). */
   | { status: 'refused'; code: 'SANDBOX_CONFIGURATION_INVALID'; roles: [] };
 /** Why each refusal of the composition refuses, in the Operator's terms: the reason a refused tip reports beside its commit. */
@@ -458,7 +462,7 @@ const compositionRefusalReason: Record<CompositionRefusal['code'], string> = {
 export type FactoryDefinitionRefusal = {
   status: 'refused';
   code: CompositionRefusal['code'];
-  roles: (Role | 'triager')[];
+  roles: (Role | 'triager' | 'retro')[];
   /** Why the composition refuses, in the Operator's terms. */
   reason: string;
   /**
@@ -468,18 +472,21 @@ export type FactoryDefinitionRefusal = {
    */
   errors: { code: CompositionRefusal['code']; path: string; file?: string; message: string }[];
 };
-/** Everything Control uses that the Factory definition decides: its Execution ports, its Triage ports where Triage is on, and its access. */
+/** Everything Control uses that the Factory definition decides: its Execution ports, its Triage ports where Triage is on, its Retro ports, and its access. */
 export type ComposedFactoryDefinition = {
   /** The ports of the release's Execution; absent in a development checkout, which runs nothing (dispatch stays closed). */
   execution?: AdapterExecutionPorts;
   /** The Triage of the installation; absent where Triage is off or the Host cannot serve it. */
   triage?: TriagePorts;
+  /** The Retro of the installation; absent where the definition has no `retro` block. */
+  retrospection?: RetroPorts;
   access: AccessDependencies;
 };
 /** What the composition reads of a validated Factory definition: the definition's blocks, over the installation's configuration they run on. */
 export type FactoryDefinitionCompositionEffective = Parameters<typeof composeProductionExecution>[0]['effective'] &
   Omit<Parameters<typeof composeProductionTriage>[0]['effective'], 'triage'> &
-  Omit<Parameters<typeof composeProductionAccess>[0]['effective'], 'triage'>;
+  Omit<Parameters<typeof composeProductionAccess>[0]['effective'], 'triage'> &
+  Parameters<typeof composeProductionRetro>[0]['effective'];
 /** What composes a validated Factory definition: the definition over the installation's configuration, and what stands under its adapters. */
 export type FactoryDefinitionCompositionInput = {
   root: string;
@@ -757,15 +764,22 @@ export async function composeFactoryDefinition(
 ): Promise<{ status: 'composed'; composed: ComposedFactoryDefinition } | FactoryDefinitionRefusal> {
   const effective = { ...input.effective, triage: input.triage };
   const access = composeProductionAccess({ root: input.root, github: input.github, effective });
-  // A development checkout carries no release: there is no Execution or Triage to compose, and nothing of the definition runs.
+  // A development checkout carries no release: there is no Execution, Triage or Retro to compose, and nothing of the definition runs.
   if (!input.release) return { status: 'composed', composed: { access } };
   const execution = await composeProductionExecution({ root: input.root, effective, github: input.github, ...adaptersUnder(input) });
   if (execution.status === 'refused') return refuseComposition(execution);
   const triagePorts = await composeProductionTriage({ root: input.root, effective, github: input.github, release: input.release });
   if (triagePorts.status === 'refused') return refuseComposition(triagePorts);
+  const retro = await composeProductionRetro({ root: input.root, effective, github: input.github, release: input.release });
+  if (retro.status === 'refused') return refuseComposition(retro);
   return {
     status: 'composed',
-    composed: { execution: execution.ports, ...(triagePorts.status === 'composed' ? { triage: triagePorts.ports } : {}), access },
+    composed: {
+      execution: execution.ports,
+      ...(triagePorts.status === 'composed' ? { triage: triagePorts.ports } : {}),
+      ...(retro.status === 'composed' ? { retrospection: retro.ports } : {}),
+      access,
+    },
   };
 }
 
@@ -778,6 +792,71 @@ export function triagerAgentStart(bootstrap: string): InvestigationAgent {
   return {
     executable: process.execPath,
     argv: [fileURLToPath(new URL('../triager.js', import.meta.url)), bootstrap],
+    env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1' },
+  };
+}
+
+/**
+ * Production composition of the Retro's ports, only where the Factory definition has the `retro` block. The Retrospector is the release's
+ * single worker profile, at the configured reasoning level: the `retro` role runs on the Pi only, so a Claude Code entry refuses the
+ * composition instead of moving the role to another Harness. Its agent is the fixed `retrospector` entrypoint, started by the Investigation
+ * Environment with a closed environment and the attempt's bootstrap file as its only argument; the repository of the Retro is cloned from the
+ * same bare cache the Works and the Triages use, at the tip of its configured base.
+ */
+export async function composeProductionRetro(input: {
+  root: string;
+  /** The running release, recognized by its manifest, recorded on every attempt it starts. */
+  release: string;
+  effective: {
+    retro: RetroConfiguration | undefined;
+    models: { builder: ConfiguredModel; retro?: ConfiguredModel | undefined };
+    /** The executable repositories, with the base branch each Retro's clone is made at. */
+    repositories: readonly (GitHubScope & { base: string })[];
+  };
+  github: GitHubAccess;
+}): Promise<{ status: 'off' } | { status: 'composed'; ports: RetroPorts } | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: ['retro'] }> {
+  const { effective, root } = input;
+  if (!effective.retro || !effective.models.retro) return { status: 'off' };
+  const chosen = chosenProfile(root, 'retro', effective.models.retro);
+  if (unsupported(chosen)) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['retro'] };
+  const retrospector = createRetrospector({
+    root,
+    skillPack: await productionSkillPack(),
+    profile: launched(chosen) as Parameters<typeof createRetrospector>[0]['profile'],
+    agent: retrospectorAgentStart,
+  });
+  const details = createRetrospectorDetails(root);
+  return {
+    status: 'composed',
+    ports: {
+      release: input.release,
+      environment: createInvestigationEnvironment({
+        occupantKind: retroOccupantKind,
+        root: investigationEnvironmentRoot(retroOccupantKind, root),
+        factoryRoot: root,
+      }),
+      limits: { ...effective.retro.environment },
+      investigationMinutes: effective.retro.investigationMinutes,
+      repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
+      retrospector: { activate: (request: Parameters<RetroPorts['retrospector']['activate']>[0]) => retrospector.activate(request) },
+      clones: createInvestigationClones({ root, fetch: createRepositoryFetchCredentials({ github: input.github, repositories: effective.repositories }) }),
+      usage: (attempt: string) => details.usage(attempt),
+    },
+  };
+}
+
+/** The kind of the occupant of the Retro's Investigation Environment: its own units and directories, never a Triager's. */
+export const retroOccupantKind = 'retro';
+
+/**
+ * How the Investigation Environment starts the Retrospector of one attempt: the fixed `retrospector` entrypoint of this release under the
+ * running Node, with the attempt's bootstrap file as its only argument. `env` is its WHOLE environment and travels on a command line, so
+ * nothing secret is in it (the model credential is read from the installation's own store).
+ */
+export function retrospectorAgentStart(bootstrap: string): InvestigationAgent {
+  return {
+    executable: process.execPath,
+    argv: [fileURLToPath(new URL('../retrospector.js', import.meta.url)), bootstrap],
     env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1' },
   };
 }
