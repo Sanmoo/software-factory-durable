@@ -256,6 +256,63 @@ test('moveStack: a failure after the unstack names its step', async t => {
   assert.deepEqual(moved.kind !== 'moved' && [moved.kind, moved.step], ['unknown', 'base']);
 });
 
+test('readPatchProof: both comparisons with where their commits sit and the identity of the patch, without the pull request timeline', async t => {
+  const [baseHead, oldHead, mergeCommit, newHead] = ['1', '2', '3', '4'].map(digit => digit.repeat(40)) as [string, string, string, string];
+  const file = (patch?: string) => ({ filename: 'src/a.ts', status: 'modified', ...(patch === undefined ? {} : { patch }) });
+  const compared = (mergeBase: string, files: object[], behind = 0) => ({
+    status: 'ahead',
+    ahead_by: 1,
+    behind_by: behind,
+    merge_base_commit: { sha: mergeBase },
+    files,
+  });
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [],
+    checks: {
+      compare: {
+        [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
+        // The trunk added lines above the hunk: only its line numbers moved.
+        [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -9 +9 @@\n-a\n+b')]),
+        [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
+        [`${newHead}...${oldHead}`]: compared(newHead, [file('@@ -1 +1 @@\n-a\n+b')], 2),
+      },
+    },
+  });
+  const read = (after: { from: string; to: string }) =>
+    adapter(world.root, world.executable).readPatchProof!(worldScope, { before: { from: baseHead, to: oldHead }, after });
+  const observed = await read({ from: mergeCommit, to: newHead });
+  assert.equal(observed.kind, 'observed');
+  if (observed.kind !== 'observed') return;
+  assert.deepEqual(
+    [observed.before.state === 'complete' && observed.before.mergeBase, observed.after.state === 'complete' && observed.after.mergeBase],
+    [baseHead, mergeCommit],
+  );
+  assert.ok(
+    observed.before.state === 'complete' && observed.after.state === 'complete' && observed.before.patch === observed.after.patch,
+    'same patch, same identity, whatever the hunk line numbers',
+  );
+  const shifted = await read({ from: newHead, to: oldHead });
+  assert.deepEqual(
+    shifted.kind === 'observed' && shifted.after,
+    { state: 'complete', from: newHead, to: oldHead, mergeBase: newHead, behindBy: 2, patch: observed.before.state === 'complete' && observed.before.patch },
+    'where the compared commits sit is reported as GitHub answers it',
+  );
+  const binary = await read({ from: mergeCommit, to: baseHead });
+  assert.deepEqual(
+    binary.kind === 'observed' && binary.after,
+    { state: 'unknown', from: mergeCommit, to: baseHead, code: 'FILE_PATCH_ABSENT' },
+    'a file without a diff proves nothing',
+  );
+  const missing = await read({ from: oldHead, to: newHead });
+  assert.equal(missing.kind, 'unavailable', 'a failed comparison is unavailable, never a refusal by itself');
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/timeline')),
+    [],
+    'only the two comparisons are read: no timeline events',
+  );
+});
+
 test('readBaseMerge: the pull request timeline events and both comparisons, each with where its commits sit and the identity of its patch', async t => {
   const [baseHead, oldHead, mergeCommit, newHead] = ['1', '2', '3', '4'].map(digit => digit.repeat(40)) as [string, string, string, string];
   const file = (patch?: string) => ({ filename: 'src/a.ts', status: 'modified', ...(patch === undefined ? {} : { patch }) });

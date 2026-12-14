@@ -5,13 +5,26 @@ import {
   stackOperations,
   type BaseMergeObservation,
   type BaseMergeQuery,
+  type PatchProofObservation,
+  type PatchProofQuery,
   type PullBaseChange,
   type StackJoin,
   type StackMove,
   type StackMoveInput,
   type StackRead,
 } from './stacks.js';
-export type { BaseMergeObservation, BaseMergeQuery, PatchRead, PullBaseChange, StackJoin, StackMove, StackMoveInput, StackRead } from './stacks.js';
+export type {
+  BaseMergeObservation,
+  BaseMergeQuery,
+  PatchProofObservation,
+  PatchProofQuery,
+  PatchRead,
+  PullBaseChange,
+  StackJoin,
+  StackMove,
+  StackMoveInput,
+  StackRead,
+} from './stacks.js';
 import { InvalidGitHubObservation, planUnavailable, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 import { createPullRequestReader, type PullRequestObservation, type PullRequestQuery } from './pull-request.js';
 import type { BaseProtection, BranchComparison, BranchRef, IssuePublication, PullRequestCandidate } from './publication-facts.js';
@@ -170,6 +183,8 @@ export interface CodeRepository {
   moveStack?(repo: GitHubScope, input: StackMoveInput): Promise<StackMove>;
   /** What tells GitHub's rebase of a stacked pull request after its Base's merge from a person's push (timeline and two comparisons). */
   readBaseMerge?(repo: GitHubScope, query: BaseMergeQuery): Promise<BaseMergeObservation>;
+  /** The two `from...to` comparisons of the merged-content proof (Contents read), without the pull request's timeline events. */
+  readPatchProof?(repo: GitHubScope, query: PatchProofQuery): Promise<PatchProofObservation>;
   /** One `from...to` comparison (Contents read): `ahead` or `identical` means `from` is an ancestor of `to`. */
   compareCommits?(repo: GitHubScope, from: string, to: string): Promise<BranchComparison>;
   findPublication(correlation: PublicationCorrelation): Promise<PublicationObservation>;
