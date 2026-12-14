@@ -435,7 +435,7 @@ test('AC2: a Host policy change between Executions makes the session incompatibl
   await h.stop();
 });
 
-test('AC2: a continuation after an applied definition changes the Builder Harness starts a new session with SESSION_INCOMPATIBLE', async t => {
+test('a continuation dispatched after an applied definition changed the Builder Harness starts a new session and records SESSION_INCOMPATIBLE', async t => {
   const first = 'a'.repeat(40);
   const next = 'b'.repeat(40);
   const h = await harness(

@@ -528,7 +528,11 @@ export async function openControl(input: {
   /** The session files of the Triager attempts, for the explicit transcript command, usage and retention.
    * Absent: the requests are still shown (metadata), no transcript is read and no detail is removed. */
   triageDetails?: TriageDetailPorts;
-  /** The Factory definition of a repository: a valid tip not run yet is applied by draining and stopping. Absent: nothing is applied. */
+  /**
+   * The Factory definition of a repository: a valid, composable tip becomes the definition in force at the end of the first polling cycle
+   * that reads it, written at once as the applied copy, with no pause and no restart; each Execution fixes the one in force when it is
+   * dispatched. Absent: nothing is applied.
+   */
   definition?: FactoryDefinitionPort | undefined;
 }): Promise<Control> {
   const options = { ...input, ...ownedComposition(input) };
