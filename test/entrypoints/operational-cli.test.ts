@@ -199,7 +199,8 @@ test(
       unpublished: 0,
       publications: { intended: 0, attempting: 0, uncertain: 0, conflict: 0, failed: 0 },
     });
-    assert.deepEqual(status.json.impediments.codes, { RECOVERY_BLOCKED: 1 });
+    // The installation of this fixture declares no repository: the seeded Work's repository is not in the definition in force.
+    assert.deepEqual(status.json.impediments.codes, { RECOVERY_BLOCKED: 1, REPOSITORY_REMOVED_FROM_DEFINITION: 1 });
     assert.equal(status.json.consumption.executions.total, 4);
     const page = await cli('history', work, '--limit', '2');
     assert.equal(page.code, 0, page.stderr);

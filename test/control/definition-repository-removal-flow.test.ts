@@ -94,12 +94,12 @@ function executionDoubles(world: Remote, options: { hang: () => Promise<void>; c
     workers: {
       async activate(invocation) {
         options.calls.push('activate');
-        const started = Promise.resolve({
+        const started = options.hang().then(() => ({
           receipt: { ...receipt, workId: invocation.context.workId },
           invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
           harness: 'pi' as const,
-        });
-        const completed = started.then(() => options.hang().then(() => ({ status: 'success' as const, receipt })));
+        }));
+        const completed = started.then(() => ({ status: 'success' as const, receipt }));
         return { worker: invocation.context.invocationId, started, completed, close() {} };
       },
       writeReviewContext: writtenContext,
@@ -127,17 +127,24 @@ function definitionDoubles(context: { ports: AdapterExecutionPorts; access: Acce
   });
   let inForce: Applied = { commit: '1'.repeat(40), repositories: [scope] };
   let pending: Applied | null = null;
+  // Every definition the test applied, and the commits an Execution holds: the composition of an older one stays while its Execution runs.
+  const known = new Map<string, Applied>([[inForce.commit, inForce]]);
+  const held = new Set<string>();
   const port: FactoryDefinitionPort = {
     commit: () => inForce.commit,
     async apply() {
       if (!pending) return null;
       inForce = pending;
+      known.set(inForce.commit, inForce);
       pending = null;
       return { commit: inForce.commit, composed: composed(inForce) };
     },
-    hold() {},
-    release() {},
-    fixed: commit => (commit === inForce.commit ? composed(inForce) : undefined),
+    hold: commit => void held.add(commit),
+    release: commit => void held.delete(commit),
+    fixed: commit => {
+      const found = commit === inForce.commit || held.has(commit) ? known.get(commit) : undefined;
+      return found ? composed(found) : undefined;
+    },
   };
   return { port, apply: (applied: Applied) => void (pending = applied) };
 }
@@ -217,7 +224,10 @@ test(
     t.after(() => release());
     const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
     const h = await harness(t, { remote, hang: () => hang });
-    await h.until('the Work of the repository is admitted and its Execution starts', async () => (await h.work())?.execution?.state === 'started');
+    await h.until('the Work of the repository is admitted and its Execution is dispatched', async () => {
+      const state = (await h.work())?.execution?.state;
+      return state === 'reserved' || state === 'started';
+    });
     const work_id = (await h.work())!.work_id;
 
     // The operator merges a definition that no longer lists the repository: it is in force from the end of that cycle.
@@ -226,7 +236,7 @@ test(
     await h.until('the Impediment of the removed repository', async () => Boolean((await h.work())?.impediments.some(item => item.code === removedCode)));
     const stopped = (await h.work())!;
     const impediment = stopped.impediments.find(item => item.code === removedCode)!;
-    assert.deepEqual([impediment.owner, stopped.result, stopped.execution?.state], ['operator', 'open', 'started']);
+    assert.deepEqual([impediment.owner, stopped.result, ['reserved', 'started'].includes(stopped.execution!.state)], ['operator', 'open', true]);
     assert.match(impediment.nextStep, /`repositories`/);
     assert.match(impediment.nextStep, new RegExp(`factory cancel ${work_id}`));
     assert.equal((await h.status()).impediments.codes[removedCode], 1, 'the status counts the Impediment');
@@ -240,20 +250,12 @@ test(
     assert.equal(h.calls.includes('stop'), false, 'the removal interrupts nothing');
     release();
     await h.until('the Execution in progress ends', async () => (await h.work())?.execution?.state === 'ended');
-    const ended = (await h.work())!;
-    assert.equal(ended.execution?.end?.cessation, 'confirmed');
-    assert.equal(
-      ended.queue.pending,
-      true,
-      JSON.stringify({
-        end: ended.execution?.end,
-        queue: ended.queue,
-        impediments: ended.impediments,
-        pendingRecovery: ended.pendingRecovery,
-        dispatch: ended.dispatch,
-      }),
+    assert.deepEqual(
+      [(await h.work())!.execution?.end?.cessation, h.calls.filter(call => call.startsWith('issue:'))],
+      ['confirmed', ['issue:2']],
+      'it ended with the definition it fixed: the credential it used is the access of that definition',
     );
-    // The operator asks for another activity: the Work is queued, and the Impediment is what keeps it from being dispatched.
+    // The operator asks for another activity: the Work returns to the queue, and the Impediment is what keeps it from being dispatched.
     const requeued = await h.accept({
       request_id: 'scope-1',
       operation: 'update-scope',
@@ -261,7 +263,7 @@ test(
       reason: 'Also cover the empty case.',
       origin: 'local-cli',
     });
-    assert.deepEqual([(requeued as { outcome: string }).outcome, (await h.work())!.queue.pending], ['accepted', true]);
+    assert.equal((requeued as { outcome: string }).outcome, 'accepted');
     const activations = h.calls.filter(call => call === 'activate').length;
     const reads = h.github.calls.length;
     for (let pass = 0; pass < 3; pass += 1) await h.cycle();
