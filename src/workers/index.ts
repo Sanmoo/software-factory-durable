@@ -944,6 +944,6 @@ export { activeMcpSources, type McpSources } from './mcp-selection.js';
 export { triagerActivationFields, type TriagerActivation } from './skill-pack.js';
 
 // The Retrospector role: the same Host facade of one attempt, on either Harness, with the session of the `retro` skill.
-export { createRetrospector, retrospectorAttemptDirectory, retrospectorToolNames, runRetrospectorAgent } from './retrospector.js';
+export { createRetrospector, retrospectorAttemptDirectory, runRetrospectorAgent } from './retrospector.js';
 export { createRetrospectorDetails } from './retrospector-details.js';
 export type { RetrospectorConfiguration, RetrospectorHost } from './retrospector.js';

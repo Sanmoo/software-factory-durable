@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { remainingMs } from '../runner/budget.js';
+import { ended, remainingMs } from '../runner/budget.js';
 import { anthropicApi, type ScriptedTurn } from './anthropic-api.fixture.js';
 import { modelId } from './claude-code-guest.fixture.js';
 import { retrospectorAttempt, validResult, type RetrospectorAttemptOptions } from './claude-code-retrospector.fixture.js';
@@ -30,7 +29,7 @@ async function started(
   turns.push(...script(attempt));
   const { agent } = attempt;
   const child = spawn(agent.executable, [...agent.argv], { env: { ...agent.env }, stdio: 'ignore', detached: true });
-  const exited = once(child, 'exit');
+  const exited = ended(child, () => 'the Retrospector agent process');
   t.after(() => {
     try {
       process.kill(-child.pid!, 'SIGKILL');
@@ -56,7 +55,7 @@ test(
       { text: 'A request after the result.' },
     ]);
     const completion = await run.attempt.activation.completed;
-    assert.deepEqual(await run.exited, [0, null]);
+    assert.deepEqual(await run.exited, { code: 0, signal: null });
     assert.ok(completion.status === 'completed', JSON.stringify(completion));
     assert.deepEqual(
       { ...completion, transcript: null },
@@ -98,7 +97,7 @@ test('a result refused by the Host ends a Retrospector session on Claude Code wi
     conclude: async () => ({ status: 'refused', errors: [{ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the works.' }], terminal: true }),
   });
   const completion = await run.attempt.activation.completed;
-  assert.deepEqual(await run.exited, [0, null]);
+  assert.deepEqual(await run.exited, { code: 0, signal: null });
   assert.deepEqual(
     [completion.status, 'concluded' in completion && completion.concluded, 'toolCalls' in completion && completion.toolCalls],
     ['completed', true, { concluir_retro: 1 }],
