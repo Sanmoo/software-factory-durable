@@ -47,7 +47,7 @@ export const difficultWorksCeiling = 20;
 /** Why a Retro ends as a failure while the Retrospector does not exist. */
 export const retrospectorUnavailable = 'RETROSPECTOR_UNAVAILABLE';
 
-/** The signals this Work carries, in the order the spec lists them; a Work without one is not difficult. */
+/** The signals this Work carries, in the order the operator reads them; a Work without one is not difficult. */
 export function difficultWorkSignals(work: RetroWorkFacts): RetroSignal[] {
   return retroSignals.filter(signal => holdsSignal(work, signal));
 }
@@ -83,7 +83,7 @@ export function retroEligible(work: RetroWorkFacts): boolean {
   return ended && work.details && !work.passed;
 }
 
-/** The signals of the Work when it is a difficult one; null when a Retro would simply pass it. */
+/** The signals of the Work when it is a difficult one; none when a Retro would simply pass it. */
 const difficultOf = (work: RetroWorkFacts) => (retroEligible(work) ? difficultWorkSignals(work) : []);
 
 /**
