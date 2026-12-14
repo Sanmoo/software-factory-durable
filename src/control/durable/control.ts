@@ -72,7 +72,7 @@ import { createTriagePublications, type TriagePublications } from './triage-publ
 import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
-import { retroDesk, readRetroDocuments, readRetros, retroUsageView } from './retro.js';
+import { readRetroDocuments, retroDesk, retroUsageView } from './retro.js';
 import { createRetrospections } from './retro-investigation.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';

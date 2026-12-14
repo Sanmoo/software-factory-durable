@@ -530,6 +530,55 @@ When('o desenvolvedor fecha o Ticket {string} como concluído', function (this: 
 When('o desenvolvedor reabre o Ticket', function (this: FactoryWorld) {
   return this.developerReopens();
 });
+When('o operador pede a Retro do repositório', async function (this: FactoryWorld) {
+  await this.operatorRunsRetro();
+});
+
+Then('a CLI mostra a Retro em investigação', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'investigating');
+  assert.equal(retro.state, 'investigating', JSON.stringify(retro));
+});
+
+When('o Retrospector registra um Candidato', async function (this: FactoryWorld) {
+  const { agents } = await this.factory();
+  const retro = await this.untilRetro(r => r.state === 'investigating');
+  // One act of the Retrospector, through the same conclusion call the real session uses: the difficult Work investigated, one Candidate
+  // of the repository with the moment that sustains it.
+  await agents.retrospectorConcludes(
+    (missing, probe) => this.until(missing, probe),
+    {
+      works: retro.works.map(work => ({ work_id: work.work_id, state: 'investigated' })),
+      candidates: [
+        {
+          destination: 'repository',
+          category: 'information-access',
+          title: 'Dizer no AGENTS.md onde estão as decisões de banco',
+          text: 'O Builder parou para perguntar o banco: o repositório não diz onde a decisão está registrada.',
+          evidence: [{ work_id: retro.works[0]!.work_id, moment: `Pergunta respondida (${retro.works[0]!.ticket})` }],
+        },
+      ],
+    },
+    retro.works[0]?.ticket,
+  );
+});
+
+Then('a CLI mostra a Retro concluída com o Candidato', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'completed');
+  assert.equal(retro.state, 'completed', JSON.stringify(retro));
+  assert.equal(retro.code, null);
+  assert.deepEqual(
+    retro.works.map(work => work.state),
+    retro.works.map(() => 'investigated'),
+    'the result states every Work the Retro handed over',
+  );
+  assert.deepEqual(
+    retro.candidates.map(candidate => [candidate.destination, candidate.category, candidate.title]),
+    [['repository', 'information-access', 'Dizer no AGENTS.md onde estão as decisões de banco']],
+    'the Candidate the Operator reads',
+  );
+  assert.ok(retro.candidates[0]!.works.length >= 1, 'the Candidate cites the Works that sustain it');
+});
+
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
   return this.developerMerges();
 });
