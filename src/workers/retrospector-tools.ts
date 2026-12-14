@@ -162,7 +162,9 @@ function conclude(hooks: Hooks): ToolDefinition {
       if (hooks.concluded()) throw new Error('RETRO_ALREADY_RECORDED: the result is recorded; nothing else runs.');
       const answer = await hooks.host.conclude(args as Record<string, unknown>);
       if (answer.status === 'refused')
-        throw new Error(`RETRO_RESULT_REFUSED: ${answer.errors.map(error => `${error.code}: ${error.message}`).join(' ')} Nothing was recorded; correct the result and call it again.`);
+        throw new Error(
+          `RETRO_RESULT_REFUSED: ${answer.errors.map(error => `${error.code}: ${error.message}`).join(' ')} Nothing was recorded; correct the result and call it again.`,
+        );
       hooks.onConcluded();
       return text('Recorded the result of this Retro.', { recorded: true });
     },

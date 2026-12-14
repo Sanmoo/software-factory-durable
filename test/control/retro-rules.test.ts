@@ -7,7 +7,6 @@ import {
   retroEligible,
   retroSettlement,
   retroSignals,
-  retrospectorUnavailable,
   type RetroWorkFacts,
 } from '../../src/control/rules/retro.js';
 
@@ -96,15 +95,16 @@ test('at most 20 difficult Works are chosen; the ones beyond the ceiling stay el
   assert.deepEqual(retroSettlement(many).passing, [], 'a Retro with difficult Works passes nothing, the ones beyond the ceiling included');
 });
 
-test('without a difficult Work the Retro completes without investigation and passes the eligible Works; with one it fails on the missing Retrospector', () => {
+test('without a difficult Work the Retro completes without investigation and passes the eligible Works; with one it investigates', () => {
   const completed = retroSettlement([
     work({ work_id: 'a' }),
     work({ work_id: 'b' }),
     work({ work_id: 'c', result: 'open' }),
     work({ work_id: 'd', passed: true }),
   ]);
-  assert.deepEqual(completed, { state: 'completed', code: null, chosen: [], passing: ['a', 'b'] });
-  const failed = retroSettlement([work({ work_id: 'a' }), work({ work_id: 'b', questions: 1 })]);
-  assert.deepEqual(failed, { state: 'failed', code: retrospectorUnavailable, chosen: [work({ work_id: 'b', questions: 1 })], passing: [] });
-  assert.deepEqual(retroSettlement([]), { state: 'completed', code: null, chosen: [], passing: [] }, 'an empty repository completes without investigation');
+  assert.deepEqual(completed, { state: 'completed', chosen: [], passing: ['a', 'b'] });
+  // The Retrospector exists: a difficult Work is handed to it, and nothing passes before its result is recorded.
+  const investigating = retroSettlement([work({ work_id: 'a' }), work({ work_id: 'b', questions: 1 })]);
+  assert.deepEqual(investigating, { state: 'investigating', chosen: [work({ work_id: 'b', questions: 1 })], passing: [] });
+  assert.deepEqual(retroSettlement([]), { state: 'completed', chosen: [], passing: [] }, 'an empty repository completes without investigation');
 });

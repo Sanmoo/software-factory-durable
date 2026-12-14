@@ -3957,7 +3957,13 @@ export type RetrospectorPorts = {
     agent: InvestigationAgent;
     skillPack: { id: string; version: string; manifestSha256: string };
     completed: Promise<
-      | { status: 'completed' | 'interrupted'; concluded: boolean; transcript: string | null; closedBy: 'requests' | 'tools' | 'provider' | null; toolCalls?: Record<string, number> }
+      | {
+          status: 'completed' | 'interrupted';
+          concluded: boolean;
+          transcript: string | null;
+          closedBy: 'requests' | 'tools' | 'provider' | null;
+          toolCalls?: Record<string, number>;
+        }
       | { status: 'failure'; code: string }
     >;
     close(): Promise<void>;
