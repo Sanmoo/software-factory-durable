@@ -75,6 +75,7 @@ import {
   activeMcpSources,
   createRetrospector,
   createRetrospectorDetails,
+  createRetroSessions,
   createTriager,
   createTriagerDetails,
   createWorkers,
@@ -842,6 +843,7 @@ export async function composeProductionRetro(input: {
         activate: (request: Parameters<RetroPorts['retrospector']['activate']>[0]) => retrospector.activate(request),
       },
       clones: createInvestigationClones({ root, fetch: createRepositoryFetchCredentials({ github: input.github, repositories: effective.repositories }) }),
+      sessions: createRetroSessions(root),
       usage: (attempt: string) => details.usage(attempt),
     },
   };

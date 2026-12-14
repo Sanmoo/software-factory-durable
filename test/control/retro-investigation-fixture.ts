@@ -13,7 +13,13 @@ import { openControl, openStore } from './flow-storage.js';
 import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
-import { createRetrospector, createRetrospectorDetails, runRetrospectorAgent, type RetrospectorConfiguration } from '../../src/workers/index.js';
+import {
+  createRetrospector,
+  createRetrospectorDetails,
+  createRetroSessions,
+  runRetrospectorAgent,
+  type RetrospectorConfiguration,
+} from '../../src/workers/index.js';
 import { readRetroDocument, type RetroDocument } from '../../src/control/durable/retro.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { until } from '../runner/budget.js';
@@ -200,6 +206,7 @@ export async function retroWorld(
     repositories: (options.repositories ?? ['acme/project']).map(repository => ({ repository, base: 'main', installationId: 2 })),
     retrospector: { start: request => retrospector.start(request), activate: request => retrospector.activate(request) },
     clones,
+    sessions: createRetroSessions(root),
     usage: attempt => details.usage(attempt),
     ...options.ports,
   };

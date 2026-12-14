@@ -1,8 +1,6 @@
 // Ticket 29 (spec §12.1): model usage of ONE preserved session, found and read confined here and measured by the adapter of its Harness
 // (`harness/`). Read-only; the Harness's cost is its catalog-price estimate, never an invoice; no price is computed here.
-import { createHash } from 'node:crypto';
-import { constants, type Stats } from 'node:fs';
-import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import type { Harness } from '../contracts/index.js';
 import {
@@ -11,10 +9,10 @@ import {
   readConfinedFile,
   readSessionFile,
   readSessionUsageRecord,
-  sessionFileLimits,
   workerRuntimeDirectory,
 } from '../platform/host/index.js';
 import { sessionUsage, type SessionUsage } from './harness/index.js';
+import { readCopy, sessionHeader } from './session-copy.js';
 
 export type { SessionTokens, SessionUsage, SessionUsageEntry } from './harness/index.js';
 
@@ -53,64 +51,6 @@ async function claudeCodeSessionUsage(root: string, ref: string, sha256: string 
  * session must lie in that boot's runtime tree (`boot`, from the Execution record). A path outside it, with `..`, or not normalized is foreign:
  * `unavailable`, never measured. A reviewer session has no recorded hash: it is read but `unverified` (never complete).
  */
-/** The JSONL v3 header id of a session's first line, or null. */
-function sessionHeader(data: Buffer): { id: string } | null {
-  const end = data.indexOf(0x0a);
-  try {
-    const value = JSON.parse(data.subarray(0, end < 0 ? data.length : end).toString('utf8')) as Record<string, unknown>;
-    return value.type === 'session' && value.version === 3 && typeof value.id === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(value.id) ? { id: value.id } : null;
-  } catch {
-    return null;
-  }
-}
-
-type CopyFailure = Exclude<SessionUsage, { state: 'read' }>;
-const copyCodes = {
-  session: { missing: 'SESSION_COPY_MISSING', mismatch: 'SESSION_COPY_HASH_MISMATCH' },
-  usage: { missing: 'USAGE_RECORD_COPY_MISSING', mismatch: 'USAGE_RECORD_COPY_HASH_MISMATCH' },
-};
-const privateCopyDirectory = async (path: string) => {
-  const info = await lstat(path);
-  return info.isDirectory() && info.uid === process.getuid?.() && !(info.mode & 0o077);
-};
-/** A regular single-link file of this uid, not writable by others, bounded; empty only for a usage record. */
-const safeCopy = (info: Stats, kind: keyof typeof copyCodes) =>
-  info.isFile() &&
-  info.nlink === 1 &&
-  info.uid === process.getuid?.() &&
-  !(info.mode & 0o022) &&
-  (info.size > 0 || kind === 'usage') &&
-  info.size <= sessionFileLimits.maxBytes;
-/** Opens `<root>/<workId>/sessions/<file>` confined: canonical root, private directories, no-follow. */
-async function openCopy(root: string, workId: string, file: string, kind: keyof typeof copyCodes): Promise<FileHandle | CopyFailure> {
-  try {
-    if ((await realpath(root)) !== root) return { state: 'unavailable', code: 'SESSION_ROOT_NOT_CANONICAL' };
-    for (const directory of [join(root, workId), join(root, workId, 'sessions')])
-      if (!(await privateCopyDirectory(directory))) return { state: 'unavailable', code: 'SESSION_COPY_PATH_UNSAFE' };
-    return await open(join(root, workId, 'sessions', file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT'
-      ? { state: 'lost', code: copyCodes[kind].missing }
-      : { state: 'unavailable', code: 'SESSION_COPY_PATH_UNSAFE' };
-  }
-}
-/** One file of a Records copy, read confined and checked against `sha256`; or why it cannot be measured. */
-async function readCopy(root: string, workId: string, file: string, sha256: string, kind: keyof typeof copyCodes): Promise<Buffer | CopyFailure> {
-  const handle = await openCopy(root, workId, file, kind);
-  if ('state' in handle) return handle;
-  try {
-    const info = await handle.stat();
-    if (!safeCopy(info, kind)) return { state: 'unavailable', code: 'SESSION_COPY_UNSAFE' };
-    const data = await handle.readFile();
-    if (data.length !== info.size || createHash('sha256').update(data).digest('hex') !== sha256) return { state: 'altered', code: copyCodes[kind].mismatch };
-    return data;
-  } catch {
-    return { state: 'unavailable', code: 'SESSION_COPY_UNREADABLE' };
-  } finally {
-    await handle.close().catch(() => {});
-  }
-}
-
 /**
  * Usage of a Records session copy `<root>/<workId>/sessions/<name>.jsonl` (preserved before its environment was removed), read
  * confined (private directories, no-follow, regular single-link file of this uid, bounded) and verified against the hash retention recorded.

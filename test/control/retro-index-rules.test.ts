@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hostPathFree, retroWorkIndexText, withoutHostPaths, type RetroWorkIndex } from '../../src/control/rules/retro-index.js';
+import {
+  hostPathFree,
+  retroSessionRecords,
+  retroWorkIndexText,
+  withoutHostPaths,
+  type RetroSessionWork,
+  type RetroWorkIndex,
+} from '../../src/control/rules/retro-index.js';
 
 // The index the Factory writes for each Work it hands to the Retrospector: the timeline, the signals, the Corrections, the Opinions, the
 // Findings, the Treatments, the declared gates and the cost, and no path of the Host.
@@ -18,6 +25,7 @@ const facts = (patch: Partial<RetroWorkIndex> = {}): RetroWorkIndex => ({
   findings: [{ round: 1, role: 'spec', summary: 'the page misses the validation' }],
   treatments: [{ round: 1, role: 'spec', finding: 'F1', outcome: 'fixed', justification: null }],
   gates: [{ at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null }],
+  sessions: [],
   ...patch,
 });
 
@@ -69,4 +77,75 @@ test('no path of the Host reaches the index, whatever the text a person wrote', 
   assert.equal(hostPathFree('half of 1/2 and the page https://example.invalid/a/b'), true);
   // A text with a line break never breaks the list it belongs to.
   assert.match(retroWorkIndexText(facts({ timeline: [{ at: 'now', what: 'one\ntwo' }] })), /- now one two/);
+});
+
+test('the index lists each session with its role, Execution, format and the path the commands see, or the code that kept it out', () => {
+  const text = retroWorkIndexText(
+    facts({
+      sessions: [
+        { role: 'builder', executionId: 'e-1', format: 'pi-session-jsonl-v3', path: '/repos/sessions/w-1/e-1.jsonl', code: null },
+        { role: 'reviewer', executionId: 'e-2', format: 'claude-code-native', path: null, code: 'SESSION_COPY_HASH_MISMATCH' },
+      ],
+    }),
+  );
+  assert.ok(
+    text.includes(
+      '## Sessions\n\n- builder · Execution e-1 · pi-session-jsonl-v3 · /repos/sessions/w-1/e-1.jsonl\n' +
+        '- reviewer · Execution e-2 · claude-code-native · unavailable: SESSION_COPY_HASH_MISMATCH',
+    ),
+    text,
+  );
+  assert.match(retroWorkIndexText(facts()), /## Sessions\n\n- none/);
+});
+
+test('the sessions of a Work are those of every Execution, oldest first, in the format its Harness recorded', () => {
+  const hash = (letter: string) => letter.repeat(64);
+  const work: RetroSessionWork = {
+    previousExecutions: [
+      { executionId: 'e-1', end: { session: { format: 'pi-session-jsonl-v3' } } },
+      { executionId: 'e-2', end: { session: { format: 'claude-code-native' } } },
+    ],
+    execution: { executionId: 'e-3', end: null },
+    retention: {
+      sessions: [
+        { id: 'session:e-3', role: 'builder', executionId: 'e-3', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE' },
+        { id: 'session:e-1', role: 'builder', executionId: 'e-1', sha256: hash('b'), state: 'preserved', code: null },
+        { id: 'session:e-2', role: 'builder', executionId: 'e-2', sha256: hash('c'), state: 'preserved', code: null },
+        {
+          id: 'session:e-2--rv-0123456789abcdef',
+          role: 'reviewer',
+          executionId: 'e-2',
+          sha256: hash('d'),
+          state: 'preserved',
+          code: null,
+          usage: { sha256: hash('e'), bytes: 1 },
+        },
+        { id: 'session:e-1--rv-aaaaaaaaaaaaaaaa', role: 'reviewer', executionId: 'e-1', sha256: hash('f'), state: 'lost', code: 'SESSION_FILE_MISSING' },
+      ],
+    },
+  };
+  assert.deepEqual(retroSessionRecords(work), [
+    { role: 'builder', executionId: 'e-1', format: 'pi-session-jsonl-v3', name: 'e-1', sha256: hash('b'), state: 'preserved', code: null },
+    {
+      role: 'reviewer',
+      executionId: 'e-1',
+      format: 'pi-session-jsonl-v3',
+      name: 'e-1--rv-aaaaaaaaaaaaaaaa',
+      sha256: hash('f'),
+      state: 'lost',
+      code: 'SESSION_FILE_MISSING',
+    },
+    { role: 'builder', executionId: 'e-2', format: 'claude-code-native', name: 'e-2', sha256: hash('c'), state: 'preserved', code: null },
+    {
+      role: 'reviewer',
+      executionId: 'e-2',
+      format: 'claude-code-native',
+      name: 'e-2--rv-0123456789abcdef',
+      sha256: hash('d'),
+      state: 'preserved',
+      code: null,
+    },
+    { role: 'builder', executionId: 'e-3', format: 'pi-session-jsonl-v3', name: 'e-3', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE' },
+  ]);
+  assert.deepEqual(retroSessionRecords({ previousExecutions: [], execution: null }), [], 'an Execution with no preserved session lists none');
 });
