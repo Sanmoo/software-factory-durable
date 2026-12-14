@@ -29,7 +29,7 @@ export type RetroWorkIndex = {
 };
 
 /** An absolute path of the Host, in a text a person wrote (a Reviewer's finding, a Correction's subject): never in the index. */
-const hostPath = /(?<![:\w])\/(?:[\w.-]+\/)+[\w.-]*/g;
+const hostPath = /(?<![:\w/])\/(?:[\w.-]+\/)+[\w.-]*/g;
 
 /** The text without the absolute paths it may carry, so the index never names one: a URL and a relative path are kept as they are. */
 export const withoutHostPaths = (text: string) => text.replace(hostPath, '<path>');

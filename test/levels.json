@@ -124,6 +124,8 @@
     "test/workers/session-tools.test.ts",
     "test/workers/mcp-selection.test.ts",
     "test/runner/release-publication-rules.test.ts",
+    "test/control/retro-index-rules.test.ts",
+    "test/control/retro-result-rules.test.ts",
     "test/control/retro-rules.test.ts",
     "test/entrypoints/retro-cli-arguments.test.ts"
   ]
