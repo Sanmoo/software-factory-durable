@@ -112,6 +112,33 @@ export function gitEnvironment(home: string, token?: string): Record<string, str
 }
 
 /**
+ * Fixed git configuration of every host git: no repository or personal hook/script/plugin executes, no credential is read from a user
+ * helper, and only the transports the host fetch needs are allowed.
+ */
+const fixedGitConfig = [
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'credential.helper=',
+  '-c',
+  'credential.helper=!gh auth git-credential',
+  '-c',
+  'protocol.allow=never',
+  '-c',
+  'protocol.https.allow=always',
+  '-c',
+  'protocol.file.allow=always',
+  '-c',
+  'submodule.recurse=false',
+  '-c',
+  'core.attributesFile=/dev/null',
+  '-c',
+  'init.templateDir=',
+];
+
+/**
  * Host copies of a repository from the Factory-exclusive bare cache per repository at <root>/cache/git/<id>.git (never mounted into a
  * guest). Per repository, fetch -> completed local clone -> next copy are sequenced in THIS owner (an in-memory chain, not a lock service);
  * distinct repositories proceed in parallel. Git runs with an empty template, no hooks path, no system/global/personal config and
@@ -133,35 +160,52 @@ export function createCheckouts(options: {
   async function run(args: string[], cwd: string, home: string, token?: string, timeout = 600000, lock?: string) {
     // Fixed argv/env; output never recorded (it could echo remote text). Exit code is the observation.
     const env = gitEnvironment(home, token);
-    const fixed = [
-      '-c',
-      'core.hooksPath=/dev/null',
-      '-c',
-      'core.fsmonitor=false',
-      '-c',
-      'credential.helper=',
-      '-c',
-      'credential.helper=!gh auth git-credential',
-      '-c',
-      'protocol.allow=never',
-      '-c',
-      'protocol.https.allow=always',
-      '-c',
-      'protocol.file.allow=always',
-      '-c',
-      'submodule.recurse=false',
-      '-c',
-      'core.attributesFile=/dev/null',
-      '-c',
-      'init.templateDir=',
-    ];
     return new Promise<string>((resolve, reject) => {
       execFile(
         lock ? '/usr/bin/flock' : '/usr/bin/git',
-        [...(lock ? ['--exclusive', lock, '/usr/bin/git'] : []), ...fixed, ...args],
+        [...(lock ? ['--exclusive', lock, '/usr/bin/git'] : []), ...fixedGitConfig, ...args],
         { cwd, env, timeout, maxBuffer: 1024 * 1024, shell: false, encoding: 'utf8' },
         (error, stdout) => (error ? reject(new CheckoutFailure('indeterminate', 'CHECKOUT_GIT_FAILED')) : resolve(stdout.trim())),
       );
+    });
+  }
+
+  /** The commit ids git prints, line by line: collected as they arrive, so a history longer than a short buffer never overflows it. */
+  function commitIds(directory: string, home: string, timeout = 600000): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const child = spawn('/usr/bin/git', [...fixedGitConfig, '-C', directory, 'rev-list', 'HEAD'], {
+        cwd: directory,
+        env: gitEnvironment(home),
+        shell: false,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const commits: string[] = [];
+      let buffer = '';
+      let settled = false;
+      const finish = (error?: CheckoutFailure) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(commits);
+      };
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        finish(new CheckoutFailure('indeterminate', 'CHECKOUT_GIT_FAILED'));
+      }, timeout);
+      child.stdout!.setEncoding('utf8');
+      child.stdout!.on('data', (chunk: string) => {
+        buffer += chunk;
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) if (/^[0-9a-f]{40}$/.test(line)) commits[commits.length] = line;
+      });
+      child.once('error', () => finish(new CheckoutFailure('failure', 'CHECKOUT_GIT_FAILED')));
+      child.once('close', code => {
+        if (code !== 0) return finish(new CheckoutFailure('failure', 'CHECKOUT_GIT_FAILED'));
+        if (/^[0-9a-f]{40}$/.test(buffer)) commits[commits.length] = buffer;
+        finish();
+      });
     });
   }
 
@@ -294,8 +338,7 @@ export function createCheckouts(options: {
       await privateDirectory(join(options.root, 'cache'));
       const home = await mkdtemp(join(options.root, 'cache', 'git-home-'));
       try {
-        const listed = await run(['-C', directory, 'rev-list', 'HEAD'], directory, home, undefined, 600000);
-        return { status: 'success', commits: listed.split('\n').filter(line => /^[0-9a-f]{40}$/.test(line)) };
+        return { status: 'success', commits: await commitIds(directory, home) };
       } finally {
         await rm(home, { recursive: true, force: true });
       }

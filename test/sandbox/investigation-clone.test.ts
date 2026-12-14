@@ -114,3 +114,32 @@ test('the commits of a clone are its whole history, and a path that is no clone 
   assert.deepEqual(await w.clones.commits(join(w.dir, 'missing')), { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' });
   assert.deepEqual(await w.clones.commits(join(w.upstream, 'README.md')), { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' });
 });
+
+test('a history longer than one megabyte of commit ids is listed whole', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-large-history-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const repo = join(dir, 'repo');
+  const root = join(dir, 'root');
+  await mkdir(repo, { recursive: true, mode: 0o700 });
+  await mkdir(root, { mode: 0o700 });
+  git(repo, 'init', '-q', '-b', 'main');
+  const stream = Array.from({ length: 30000 }, (_, index) => `commit refs/heads/main\ncommitter f <f@x> ${1700000000 + index} +0000\ndata 1\nc\n`).join('');
+  execFileSync('/usr/bin/git', ['fast-import', '--quiet'], {
+    cwd: repo,
+    input: stream,
+    env: { PATH: '/usr/bin:/bin', HOME: repo, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  });
+  const clones = createInvestigationClones({
+    root,
+    fetch: {
+      fetch: async () => ({ token: 'unused', expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+      revoke: async () => ({ kind: 'revoked' }),
+    } as unknown as Parameters<typeof createInvestigationClones>[0]['fetch'],
+  });
+  const listed = await clones.commits(repo);
+  assert.equal(listed.status, 'success');
+  if (listed.status === 'success') {
+    assert.equal(listed.commits.length, 30000, 'every commit of the history is listed');
+    assert.ok(listed.commits.join('\n').length > 1024 * 1024, 'the output is over the short git buffer of one megabyte');
+  }
+});
