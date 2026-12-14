@@ -12,6 +12,8 @@ import type {
   WorkCorrection,
 } from '../types.js';
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
+import { notPublishableImpediment } from '../rules/dependencies.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { readSpacing } from '../rules/github-quota.js';
 import {
   commentCommand,
@@ -48,7 +50,8 @@ const bound = (items: FeedbackRequest[]) => {
   const settled = items.filter(item => !open.includes(item)).slice(-Math.max(0, feedbackLimits.requests - open.length));
   return items.filter(item => open.includes(item) || settled.includes(item));
 };
-const headOf = (work: WorkRecord) => work.publication?.verified?.head ?? work.checks?.latest.pullRequest.headSha ?? null;
+const headOf = (work: WorkRecord) =>
+  work.publication?.verified?.head ?? work.checks?.latest.pullRequest.headSha ?? work.publication?.pullRequest?.headSha ?? null;
 /** Inside a commit: the identity is settled for good (bounded tombstone; survives the eviction of the request record). */
 function tombstone(work: WorkRecord, feedbackId: string) {
   const feedback = feedbackOf(work);
@@ -200,6 +203,8 @@ export async function acceptRepairRequest(
         questionWait,
         publication: work.publication?.state ?? null,
         anyExecution: Boolean(execution),
+        ownPullRequest: ownPullRequestOf(work) !== null,
+        notPublishableBlock: work.impediments.some(item => item.code === notPublishableImpediment),
       });
       const unresolved = (work.feedback?.requests ?? [])
         .filter(item => item.code === 'EXPLICIT_REPAIR' && (item.state === 'pending' || item.state === 'in-correction'))

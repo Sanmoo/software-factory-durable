@@ -152,6 +152,7 @@ test('AC3: a request on an earlier commit survives a push; a later approval by T
 test('AC6: an explicit repair answers by phase — accepted, deferred during activity/Question/publication, already covered, refused — and resume of a phase is computed from facts', () => {
   const base = { result: 'open', current: true, reason: 'Rename the flag to --dry in the CLI.', sha256: 'h1', unresolved: [] as string[] };
   assert.deepEqual(repairRequestDecision({ ...base, phase: 'idle-published' }), { outcome: 'accepted', during: 'idle-published' });
+  assert.deepEqual(repairRequestDecision({ ...base, phase: 'idle-not-publishable' }), { outcome: 'accepted', during: 'idle-not-publishable' });
   for (const phase of ['activity', 'question-wait', 'publication-under-way'] as const)
     assert.deepEqual(repairRequestDecision({ ...base, phase }), { outcome: 'deferred', during: phase });
   assert.deepEqual(repairRequestDecision({ ...base, unresolved: ['h1'], phase: 'activity' }), { outcome: 'already-covered', code: 'REPAIR_ALREADY_PENDING' });
@@ -178,11 +179,36 @@ test('AC6: an explicit repair answers by phase — accepted, deferred during act
   assert.deepEqual(repairRequestDecision({ ...base, result: 'delivered', phase: 'idle-published' }), { outcome: 'not-applied', code: 'WORK_NOT_OPEN' });
   assert.deepEqual(repairRequestDecision({ ...base, current: false, phase: 'idle-published' }), { outcome: 'not-applied', code: 'WORK_NOT_CURRENT' });
   assert.deepEqual(repairRequestDecision({ ...base, reason: 'ok', phase: 'idle-published' }), { outcome: 'not-applied', code: 'REPAIR_REASON_NOT_CONCRETE' });
-  assert.equal(repairPhase({ activeExecution: true, questionWait: false, publication: 'published', anyExecution: true }), 'activity');
-  assert.equal(repairPhase({ activeExecution: false, questionWait: true, publication: 'published', anyExecution: true }), 'question-wait');
-  assert.equal(repairPhase({ activeExecution: false, questionWait: false, publication: 'requested', anyExecution: true }), 'publication-under-way');
-  assert.equal(repairPhase({ activeExecution: false, questionWait: false, publication: 'published', anyExecution: true }), 'idle-published');
-  assert.equal(repairPhase({ activeExecution: false, questionWait: false, publication: null, anyExecution: false }), 'no-own-pull-request');
+  const phase = (change: Partial<Parameters<typeof repairPhase>[0]>) =>
+    repairPhase({
+      activeExecution: false,
+      questionWait: false,
+      publication: 'published',
+      anyExecution: true,
+      ownPullRequest: false,
+      notPublishableBlock: false,
+      ...change,
+    });
+  assert.equal(phase({ activeExecution: true }), 'activity');
+  assert.equal(phase({ questionWait: true }), 'question-wait');
+  assert.equal(phase({ publication: 'requested' }), 'publication-under-way');
+  assert.equal(phase({}), 'idle-published');
+  assert.equal(phase({ publication: null, anyExecution: false }), 'no-own-pull-request');
+  assert.equal(
+    phase({ publication: 'not-publishable', ownPullRequest: true, notPublishableBlock: true }),
+    'idle-not-publishable',
+    'its own pull request whose last publication was refused accepts a repair',
+  );
+  assert.equal(
+    phase({ publication: 'not-publishable', ownPullRequest: false, notPublishableBlock: true }),
+    'no-own-pull-request',
+    'without its own pull request there is nothing to repair',
+  );
+  assert.equal(
+    phase({ publication: 'not-publishable', ownPullRequest: true, notPublishableBlock: false }),
+    'no-own-pull-request',
+    'without the block of a refused publication a repair is not accepted',
+  );
 });
 
 const request = (feedbackId: string, state: FeedbackRequest['state'], correctionId: string | null = null): FeedbackRequest => ({
@@ -410,12 +436,14 @@ test('the repair reply states the outcome, the optional reason, record and next 
 });
 
 test('every publication still under way defers a repair; another publication state or none started has no own pull request', () => {
-  const phase = (publication: string | null, anyExecution = true) => repairPhase({ activeExecution: false, questionWait: false, publication, anyExecution });
+  const phase = (publication: string | null, anyExecution = true) =>
+    repairPhase({ activeExecution: false, questionWait: false, publication, anyExecution, ownPullRequest: false, notPublishableBlock: false });
   for (const publication of ['requested', 'awaiting-discovery', 'reconciling', 'diverged', 'base-changed'])
     assert.equal(phase(publication), 'publication-under-way', publication);
   assert.equal(phase(null), 'publication-under-way', 'an implementation without publication yet');
   assert.equal(phase('failed'), 'no-own-pull-request');
   assert.equal(phase('failed', false), 'no-own-pull-request');
+  assert.equal(phase('not-publishable'), 'no-own-pull-request');
 });
 
 test('a human reason names its origin and author, bounded, and a treated request is never a reason again', () => {

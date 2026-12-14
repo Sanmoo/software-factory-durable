@@ -13,9 +13,10 @@ import {
   repairSection,
   repairTriggers,
   repeatedImpediment,
+  unpublishedRepairClosure,
+  unpublishedRepairImpediment,
   updateStrategy,
   updateTarget,
-  unpublishedRepairImpediment,
 } from '../../src/control/rules/repair.js';
 import { publishableContent } from '../../src/control/rules/publication.js';
 import { knownRemote } from '../../src/control/rules/divergence.js';
@@ -1029,6 +1030,40 @@ test('a correction closed without anything publishable lists its bounded reasons
   const long = Array.from({ length: 40 }, (_, index) => `REASON_${index}`);
   assert.ok(step(long).startsWith(`Correction c1 ended without anything publishable (${long.join(', ').slice(0, 200)}) and the pull request`));
   assert.ok(step(['A', 'B'], false).startsWith('Correction c1 ended without anything publishable (A, B). To try again'));
+});
+
+test('a correction closed not publishable still owes its block while no correction is open, the publication stays not publishable and no block stands', () => {
+  const closure = (change: Partial<ClosedCorrection> = {}): ClosedCorrection => ({
+    ...closed([]),
+    correctionId: 'c1',
+    outcome: 'not-publishable',
+    head: null,
+    ...change,
+  });
+  const work = (change: Partial<Parameters<typeof unpublishedRepairClosure>[0]> = {}) => ({
+    correction: null,
+    corrections: [closure()],
+    publication: { state: 'not-publishable' },
+    impediments: [],
+    ...change,
+  });
+  assert.equal(unpublishedRepairClosure(work())?.correctionId, 'c1');
+  assert.equal(unpublishedRepairClosure(work({ correction: open([], false) })), null, 'an open correction already answers it');
+  assert.equal(
+    unpublishedRepairClosure(work({ corrections: [closure(), closure({ correctionId: 'c2', outcome: 'withdrawn' })] })),
+    null,
+    'the last closed correction is the one that matters',
+  );
+  assert.equal(unpublishedRepairClosure(work({ corrections: [closure({ outcome: 'published' })] })), null);
+  assert.equal(unpublishedRepairClosure(work({ corrections: [] })), null);
+  assert.equal(unpublishedRepairClosure(work({ publication: { state: 'published' } })), null, 'the publication already moved on');
+  assert.equal(unpublishedRepairClosure(work({ publication: null })), null);
+  assert.equal(unpublishedRepairClosure(work({ impediments: [{ code: 'PUBLICATION_NOT_PUBLISHABLE' }] })), null, 'the block already stands');
+  assert.equal(
+    unpublishedRepairClosure(work({ impediments: [{ code: 'CORRECTION_LIMIT_REACHED' }] }))?.correctionId,
+    'c1',
+    'another impediment never hides it',
+  );
 });
 
 test('a repair records the latest commit someone else pushed as its human tip, and none when nobody else pushed', () => {
