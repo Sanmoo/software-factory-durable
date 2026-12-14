@@ -191,8 +191,6 @@ function conclude(hooks: Hooks): ToolDefinition {
   };
 }
 
-export const retrospectorToolNames = ['bash', 'read', 'concluir_retro'] as const;
-
 /** The three tools of a Retrospector session, in the order they are offered: the shell and read of the environment, and the result. */
 export function retrospectorTools(hooks: Hooks): ToolDefinition[] {
   const tools = [bash(hooks), read(hooks), conclude(hooks)];

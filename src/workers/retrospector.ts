@@ -12,7 +12,6 @@ import { loadSkillPack, retrospectorActivationPrompt, skillPacks, type Retrospec
 import type { RetrospectorHost } from './retrospector-tools.js';
 
 export type { RetrospectorHost } from './retrospector-tools.js';
-export { retrospectorToolNames } from './retrospector-tools.js';
 
 // The Host side of one Retrospector attempt and the agent process it talks to. The agent runs inside the attempt's Investigation
 // Environment unit, outside the command confinement; the environment starts it, never the Control, so its bootstrap is a private file and
