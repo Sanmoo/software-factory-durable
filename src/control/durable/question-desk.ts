@@ -1,4 +1,5 @@
 import type { GitHubTicketRef, IssueTracker } from '../../issue-tracker/index.js';
+import { hasImpediment } from '../rules/cycles.js';
 import { repositoryRemovedImpediment } from '../rules/definition-removal.js';
 import type { WorkRecord } from './work-record.js';
 import { readQuestions, recordInputsCursor } from './questions.js';
@@ -13,7 +14,7 @@ const hasRun = (work: WorkRecord) => Boolean(work.pullRequest || work.correction
  * at all: its Ticket lives in that repository, and its exit is the installation's (`factory cancel`), never a command on the Ticket.
  */
 const readable = (work: WorkRecord): work is WorkRecord & { ticket: GitHubTicketRef } =>
-  work.result === 'open' && work.ticket.tracker === 'github' && !work.impediments.some(item => item.code === repositoryRemovedImpediment);
+  work.result === 'open' && work.ticket.tracker === 'github' && !hasImpediment(work, repositoryRemovedImpediment);
 
 /** The comment-listing cursor the Work recorded, when it is one. */
 function inputsCursorOf(work: WorkRecord) {

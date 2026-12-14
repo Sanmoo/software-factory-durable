@@ -2,6 +2,7 @@
 // step that names the two exits. No I/O, clock or storage: the caller passes the repositories the definition in force makes executable and
 // the instant.
 import type { Impediment, WorkView } from '../types.js';
+import { hasImpediment } from './cycles.js';
 import { impediment } from './impediment-owner.js';
 
 /** The stable code of that Impediment: whoever reads it knows why the Work is stopped, whatever the text of its next step. */
@@ -31,7 +32,7 @@ export function repositoryRemovalChange(
   work: Pick<WorkView, 'work_id' | 'result' | 'repository' | 'impediments'>,
   input: { executableRepositories: readonly string[]; at: string },
 ): RepositoryRemovalChange {
-  const holds = work.impediments.some(item => item.code === repositoryRemovedImpediment);
+  const holds = hasImpediment(work, repositoryRemovedImpediment);
   const removed = work.result === 'open' && !executable(work.repository.repository, input.executableRepositories);
   if (!removed) return holds ? { kind: 'lifted', remove: [repositoryRemovedImpediment] } : { kind: 'none' };
   if (holds) return { kind: 'none' };
