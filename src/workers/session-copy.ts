@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import { sessionFormats, type SessionFormat } from '../contracts/index.js';
+import { preservedSessionCopyName, sessionFormats, type SessionFormat } from '../contracts/index.js';
 import { sessionFileLimits } from '../platform/host/index.js';
 
 export type CopyFailure = { state: 'lost' | 'unavailable' | 'altered'; code: string };
@@ -68,24 +68,35 @@ export function sessionHeader(data: Buffer): { id: string } | null {
   }
 }
 
+/** The format a preserved copy's own record names: a Builder's recorded session carries it, and a Reviewer's is the Claude Code's own
+ * only when the Work kept the usage record that worker writes beside it. Null when the record names none: the file itself says which. */
+export function recordedCopyFormat(copy: { role: 'builder' | 'reviewer'; usage: boolean }, builder: SessionFormat | null): SessionFormat | null {
+  if (copy.role === 'builder') return builder;
+  return copy.usage ? sessionFormats['claude-code'] : null;
+}
+
 const workName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
-const copyName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--rv-[0-9a-f]{16})?$/;
 const sha256Hex = /^[0-9a-f]{64}$/;
+
+/** Whether a Work id and a copy name name a preserved session copy under the Records area. */
+export const validCopyIdentity = (workId: unknown, name: unknown) =>
+  typeof workId === 'string' && typeof name === 'string' && workName.test(workId) && preservedSessionCopyName.test(name);
 
 /**
  * Reads one preserved session copy of a Work confined and verified against its recorded hash: the same rules the usage of a session
- * obeys. A session in the Pi format must carry its header; a Claude Code session is opaque, as its Harness wrote it. Nothing is followed
- * or repaired: an unsafe, altered or missing copy comes back with its code.
+ * obeys. A session the record names as the Pi's must carry its header; a Claude Code session is opaque, as its Harness wrote it; a
+ * format the record does not name is taken from the file (the Pi header, else the native transcript). Nothing is followed or repaired:
+ * an unsafe, altered or missing copy comes back with its code.
  */
 export async function readPreservedSessionCopy(
   root: string,
-  copy: { workId: string; name: string; sha256: string; format: SessionFormat },
-): Promise<{ state: 'read'; data: Buffer } | { state: 'unavailable'; code: string }> {
-  if (!workName.test(copy.workId) || !copyName.test(copy.name) || !sha256Hex.test(copy.sha256))
-    return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
-  if (!(Object.values(sessionFormats) as string[]).includes(copy.format)) return { state: 'unavailable', code: 'SESSION_FORMAT_INVALID' };
+  copy: { workId: string; name: string; sha256: string; format: SessionFormat | null },
+): Promise<{ state: 'read'; data: Buffer; format: SessionFormat } | { state: 'unavailable'; code: string }> {
+  if (!validCopyIdentity(copy.workId, copy.name) || !sha256Hex.test(copy.sha256)) return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
+  if (copy.format !== null && !(Object.values(sessionFormats) as string[]).includes(copy.format))
+    return { state: 'unavailable', code: 'SESSION_FORMAT_INVALID' };
   const read = await readCopy(root, copy.workId, `${copy.name}.jsonl`, copy.sha256, 'session');
   if (!Buffer.isBuffer(read)) return { state: 'unavailable', code: read.code };
   if (copy.format === sessionFormats.pi && !sessionHeader(read)) return { state: 'unavailable', code: 'SESSION_HEADER_INVALID' };
-  return { state: 'read', data: read };
+  return { state: 'read', data: read, format: copy.format ?? (sessionHeader(read) ? sessionFormats.pi : sessionFormats['claude-code']) };
 }

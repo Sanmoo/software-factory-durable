@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   hostPathFree,
-  retroSessionRecords,
+  retroSessionRequest,
   retroWorkIndexText,
   withoutHostPaths,
   type RetroSessionWork,
@@ -25,7 +25,6 @@ const facts = (patch: Partial<RetroWorkIndex> = {}): RetroWorkIndex => ({
   findings: [{ round: 1, role: 'spec', summary: 'the page misses the validation' }],
   treatments: [{ round: 1, role: 'spec', finding: 'F1', outcome: 'fixed', justification: null }],
   gates: [{ at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null }],
-  sessions: [],
   ...patch,
 });
 
@@ -85,32 +84,43 @@ test('the index lists each session with its role, Execution, format and the path
       sessions: [
         { role: 'builder', executionId: 'e-1', format: 'pi-session-jsonl-v3', path: '/repos/sessions/w-1/e-1.jsonl', code: null },
         { role: 'reviewer', executionId: 'e-2', format: 'claude-code-native', path: null, code: 'SESSION_COPY_HASH_MISMATCH' },
+        { role: 'reviewer', executionId: 'e-3', format: null, path: null, code: 'SESSION_FILE_UNSAFE' },
       ],
     }),
   );
   assert.ok(
     text.includes(
       '## Sessions\n\n- builder · Execution e-1 · pi-session-jsonl-v3 · /repos/sessions/w-1/e-1.jsonl\n' +
-        '- reviewer · Execution e-2 · claude-code-native · unavailable: SESSION_COPY_HASH_MISMATCH',
+        '- reviewer · Execution e-2 · claude-code-native · unavailable: SESSION_COPY_HASH_MISMATCH\n' +
+        '- reviewer · Execution e-3 · unknown · unavailable: SESSION_FILE_UNSAFE',
     ),
     text,
   );
   assert.match(retroWorkIndexText(facts()), /## Sessions\n\n- none/);
 });
 
-test('the sessions of a Work are those of every Execution, oldest first, in the format its Harness recorded', () => {
+test('the sessions of a Work are asked of every Execution, oldest first, with its copies and the format its Harness recorded', () => {
   const hash = (letter: string) => letter.repeat(64);
+  const ref = (executionId: string, boot: string) => `r/${boot}/w-aaaaaa/profile/sessions/${executionId}.jsonl`;
   const work: RetroSessionWork = {
+    work_id: 'w-1',
     previousExecutions: [
-      { executionId: 'e-1', end: { session: { format: 'pi-session-jsonl-v3' } } },
-      { executionId: 'e-2', end: { session: { format: 'claude-code-native' } } },
+      {
+        executionId: 'e-1',
+        dispatch: { boot: 'boot-a' },
+        end: { session: { ref: ref('e-1', 'boot-a'), sha256: hash('b'), format: 'pi-session-jsonl-v3' } },
+      },
+      {
+        executionId: 'e-2',
+        dispatch: { boot: 'boot-b' },
+        end: { session: { ref: ref('e-2', 'boot-b'), sha256: hash('c'), format: 'claude-code-native' } },
+      },
     ],
-    execution: { executionId: 'e-3', end: null },
+    execution: { executionId: 'e-3', dispatch: { boot: null }, end: null },
     retention: {
       sessions: [
         { id: 'session:e-3', role: 'builder', executionId: 'e-3', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE' },
         { id: 'session:e-1', role: 'builder', executionId: 'e-1', sha256: hash('b'), state: 'preserved', code: null },
-        { id: 'session:e-2', role: 'builder', executionId: 'e-2', sha256: hash('c'), state: 'preserved', code: null },
         {
           id: 'session:e-2--rv-0123456789abcdef',
           role: 'reviewer',
@@ -120,32 +130,61 @@ test('the sessions of a Work are those of every Execution, oldest first, in the 
           code: null,
           usage: { sha256: hash('e'), bytes: 1 },
         },
-        { id: 'session:e-1--rv-aaaaaaaaaaaaaaaa', role: 'reviewer', executionId: 'e-1', sha256: hash('f'), state: 'lost', code: 'SESSION_FILE_MISSING' },
+        {
+          id: 'session:e-9--rv-aaaaaaaaaaaaaaaa',
+          role: 'reviewer',
+          executionId: 'e-9',
+          sha256: hash('f'),
+          state: 'lost',
+          code: 'SESSION_FILE_MISSING',
+        },
       ],
     },
   };
-  assert.deepEqual(retroSessionRecords(work), [
-    { role: 'builder', executionId: 'e-1', format: 'pi-session-jsonl-v3', name: 'e-1', sha256: hash('b'), state: 'preserved', code: null },
-    {
-      role: 'reviewer',
-      executionId: 'e-1',
-      format: 'pi-session-jsonl-v3',
-      name: 'e-1--rv-aaaaaaaaaaaaaaaa',
-      sha256: hash('f'),
-      state: 'lost',
-      code: 'SESSION_FILE_MISSING',
-    },
-    { role: 'builder', executionId: 'e-2', format: 'claude-code-native', name: 'e-2', sha256: hash('c'), state: 'preserved', code: null },
-    {
-      role: 'reviewer',
-      executionId: 'e-2',
-      format: 'claude-code-native',
-      name: 'e-2--rv-0123456789abcdef',
-      sha256: hash('d'),
-      state: 'preserved',
-      code: null,
-    },
-    { role: 'builder', executionId: 'e-3', format: 'pi-session-jsonl-v3', name: 'e-3', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE' },
-  ]);
-  assert.deepEqual(retroSessionRecords({ previousExecutions: [], execution: null }), [], 'an Execution with no preserved session lists none');
+  assert.deepEqual(retroSessionRequest(work), {
+    workId: 'w-1',
+    executions: [
+      {
+        executionId: 'e-1',
+        boot: 'boot-a',
+        builder: { ref: ref('e-1', 'boot-a'), sha256: hash('b'), format: 'pi-session-jsonl-v3' },
+        copies: [{ name: 'e-1', role: 'builder', sha256: hash('b'), state: 'preserved', code: null, usage: false }],
+      },
+      {
+        executionId: 'e-2',
+        boot: 'boot-b',
+        builder: { ref: ref('e-2', 'boot-b'), sha256: hash('c'), format: 'claude-code-native' },
+        copies: [{ name: 'e-2--rv-0123456789abcdef', role: 'reviewer', sha256: hash('d'), state: 'preserved', code: null, usage: true }],
+      },
+      {
+        executionId: 'e-3',
+        boot: null,
+        builder: null,
+        copies: [{ name: 'e-3', role: 'builder', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE', usage: false }],
+      },
+      {
+        executionId: 'e-9',
+        boot: null,
+        builder: null,
+        copies: [
+          {
+            name: 'e-9--rv-aaaaaaaaaaaaaaaa',
+            role: 'reviewer',
+            sha256: hash('f'),
+            state: 'lost',
+            code: 'SESSION_FILE_MISSING',
+            usage: false,
+          },
+        ],
+      },
+    ],
+  });
+  // A record without the format names the Pi's (the Harness did not exist when it was written).
+  const old = retroSessionRequest({
+    work_id: 'w-2',
+    previousExecutions: [],
+    execution: { executionId: 'e-1', end: { session: { ref: ref('e-1', 'boot-a'), sha256: hash('a') } } },
+  });
+  assert.deepEqual(old.executions[0]?.builder?.format, 'pi-session-jsonl-v3');
+  assert.deepEqual(retroSessionRequest({ work_id: 'w-3', previousExecutions: [], execution: null }), { workId: 'w-3', executions: [] });
 });

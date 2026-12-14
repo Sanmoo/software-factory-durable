@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { reviewerResubmissionsPerAttempt } from '../../contracts/index.js';
+import { preservedSessionCopyName, reviewerResubmissionsPerAttempt, type RetroSessionRead } from '../../contracts/index.js';
 import type { InvestigationEnvironmentPort, InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
 import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorConclusion, RetroSummaryView, TriageClock } from '../types.js';
@@ -21,7 +21,7 @@ import {
   retroTimeExhausted,
   type RetroBudget,
 } from '../rules/retro.js';
-import { retroSessionRecords, retroWorkIndexText, type RetroIndexSession, type RetroWorkIndex } from '../rules/retro-index.js';
+import { retroSessionRequest, retroWorkIndexText, type RetroIndexSession, type RetroWorkIndex } from '../rules/retro-index.js';
 import { retrospectorActivation } from '../rules/retro-prompt.js';
 import { retroResultNotRecorded, validateRetroResult } from '../rules/retro-result.js';
 import { readWorks, type WorkRecord } from './work-record.js';
@@ -179,10 +179,10 @@ function correctionReasons(work: WorkRecord) {
 
 /**
  * The index of one handed Work as the Factory writes it: the timeline, the signals, the reasons of the Corrections, the human repair
- * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the declared gates, the cost and the sessions the
- * caller mounted for it. Nothing of the Host.
+ * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the declared gates and the cost. The sessions the
+ * attempt mounts are added by the caller that handed them over. Nothing of the Host.
  */
-export function retroIndexFacts(work: WorkRecord, costUsd: number | null, sessions: readonly RetroIndexSession[] = []): RetroWorkIndex {
+export function retroIndexFacts(work: WorkRecord, costUsd: number | null): RetroWorkIndex {
   const executions = executionsOf(work);
   const rounds = roundsOfWork(executions);
   const review = reviewFacts(rounds);
@@ -200,14 +200,14 @@ export function retroIndexFacts(work: WorkRecord, costUsd: number | null, sessio
     humanCommits: (work.incorporationReports ?? []).map(report => ({ at: report.recordedAt, commit: report.publishedTip, summary: report.body })),
     ...review,
     gates: gateFacts(executions),
-    sessions,
   };
 }
 
 /**
- * Writes the preserved sessions of the handed Works into the attempt's own directory and mounts it read-only: every copy is read
- * confined from the Records area, so an unsafe, altered or missing one is left out and its Work's index names its code. Nothing else of
- * the runtime tree or of the Records area is copied, and no Work the Retro did not hand over is read. Returns what each Work's index lists.
+ * Writes the preserved sessions of the handed Works into the attempt's own directory and mounts it read-only: every session is read
+ * confined, so an unsafe, altered or missing one is left out and its Work's index names its code. Nothing else of the runtime tree or of
+ * the Records area is copied, no Work the Retro did not hand over is read, and the attempt's close removes the copies. Returns what each
+ * Work's index lists.
  */
 export async function mountRetroSessions(input: {
   attempt: string;
@@ -220,35 +220,28 @@ export async function mountRetroSessions(input: {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const mounted = await input.environment.mountReadOnly(input.attempt, { name: retroMountNames.sessions, source: directory });
   const listed = new Map<string, RetroIndexSession[]>();
-  for (const work of input.works) listed.set(work.work_id, await handWorkSessions(input, work, directory, mounted.path));
+  for (const work of input.works)
+    listed.set(work.work_id, await writeSessions(work.work_id, await input.sessions.list(retroSessionRequest(work)), directory, mounted.path));
   return listed;
 }
 
-/** One Work's sessions in the attempt: each preserved copy that passes the confined read is written; the rest is named by its code. */
-async function handWorkSessions(
-  input: { sessions: RetroPorts['sessions'] },
-  work: WorkRecord,
-  directory: string,
-  mountedPath: string,
-): Promise<RetroIndexSession[]> {
+/** One Work's sessions in the attempt: each session read is written under the Work's directory; the rest is named by its code. */
+async function writeSessions(workId: string, sessions: readonly RetroSessionRead[], directory: string, mountedPath: string): Promise<RetroIndexSession[]> {
   const listed: RetroIndexSession[] = [];
-  for (const session of retroSessionRecords(work)) {
+  for (const session of sessions) {
     const identity = { role: session.role, executionId: session.executionId, format: session.format };
-    if (session.state !== 'preserved') {
-      listed.push({ ...identity, path: null, code: session.code ?? 'SESSION_UNAVAILABLE' });
+    if (session.state !== 'read') {
+      listed.push({ ...identity, path: null, code: session.code });
       continue;
     }
-    const read = await input.sessions
-      .read({ workId: work.work_id, name: session.name, sha256: session.sha256, format: session.format })
-      .catch(() => ({ state: 'unavailable' as const, code: 'SESSION_COPY_UNREADABLE' }));
-    if (read.state !== 'read') {
-      listed.push({ ...identity, path: null, code: read.code });
+    if (!preservedSessionCopyName.test(session.name)) {
+      listed.push({ ...identity, path: null, code: 'SESSION_COPY_NAME_INVALID' });
       continue;
     }
-    const own = join(directory, work.work_id);
+    const own = join(directory, workId);
     await mkdir(own, { recursive: true, mode: 0o700 });
-    await writeFile(join(own, `${session.name}.jsonl`), read.data, { mode: 0o600, flag: 'wx' });
-    listed.push({ ...identity, path: `${mountedPath}/${work.work_id}/${session.name}.jsonl`, code: null });
+    await writeFile(join(own, `${session.name}.jsonl`), session.data, { mode: 0o600, flag: 'wx' });
+    listed.push({ ...identity, path: `${mountedPath}/${workId}/${session.name}.jsonl`, code: null });
   }
   return listed;
 }

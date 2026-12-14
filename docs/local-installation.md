@@ -682,8 +682,9 @@ retro:
   Retro: um Work cujos detalhes foram limpos deixa de ser elegível e não é entregue a nenhuma Retro.
 - Quando a fila dá a vez a uma Retro com pelo menos um Work difícil, ela registra a investigação e lança o Retrospector no
   Ambiente de Investigação, com o índice de cada Work entregue, as sessões preservadas do Builder e dos Revisores de cada Execution
-  dele e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem credencial de tracker. O índice aponta cada
-  sessão pelo papel, pela Execution, pelo formato em que o Harness a gravou (Pi ou Claude Code) e pelo caminho que os comandos veem;
+  dele e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem credencial de tracker. As sessões vêm das
+  cópias preservadas na área de registros do Work ou, sem cópia, das que a árvore de runtime do host ainda guarda. O índice
+  aponta cada sessão pelo papel, pela Execution, pelo formato em que o Harness a gravou (Pi ou Claude Code) e pelo caminho que os comandos veem;
   uma sessão que não passa na leitura confinada ou que já não existe não é montada, e o índice diz que está indisponível, com o
   código. Nada mais da árvore de runtime entra no ambiente, e as sessões de Triagem não entram. A fábrica confere o resultado
   inteiro: um resultado fora do formato, um Work entregue

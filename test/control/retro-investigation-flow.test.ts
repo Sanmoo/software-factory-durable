@@ -894,6 +894,8 @@ test('the Retrospector reads the Builder and Reviewer sessions of every Executio
   const latestBuilder = piSession('b-2', 'o total ainda está errado');
   const firstBuilder = piSession('b-1', 'o total do carrinho está errado');
   const firstReviewer = claudeCodeSession('c-1', 'revise a primeira proposta');
+  // A Claude Code Reviewer preserved before the Work kept a usage record: the file itself, not the record, names its format.
+  const lateReviewer = claudeCodeSession('c-2', 'revisão sem registro de uso');
   const otherWork = piSession('b-9', 'sessão de um Work que não foi entregue à Retro');
   const triageSession = piSession('t-1', 'sessão do Triager do Ticket');
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -901,6 +903,7 @@ test('the Retrospector reads the Builder and Reviewer sessions of every Executio
     recordedSession({ name: 'e-1', role: 'builder', executionId: 'e-1', sha256: sha(firstBuilder) }),
     recordedSession({ name: 'e-1--rv-0123456789abcdef', role: 'reviewer', executionId: 'e-1', sha256: sha(firstReviewer), usage: '{}\n' }),
     recordedSession({ name: 'e-2', role: 'builder', executionId: 'e-2', sha256: sha(latestBuilder) }),
+    recordedSession({ name: 'e-2--rv-aaaaaaaaaaaaaaaa', role: 'reviewer', executionId: 'e-2', sha256: sha(lateReviewer) }),
   ];
   const handed: SeededWork = {
     number: 1,
@@ -925,10 +928,11 @@ test('the Retrospector reads the Builder and Reviewer sessions of every Executio
         const seen = toolResults(body).join('\n');
         assert.match(seen, /## Sessions/);
         const paths = [...seen.matchAll(/· (\/\S+\.jsonl)/g)].map(match => match[1]!);
-        assert.equal(paths.length, 3, `the index lists the three sessions of the handed Work:\n${seen}`);
+        assert.equal(paths.length, 4, `the index lists the four sessions of the handed Work:\n${seen}`);
         assert.match(seen, /builder · Execution e-1 · pi-session-jsonl-v3 · \S+\/e-1\.jsonl/);
         assert.match(seen, /reviewer · Execution e-1 · claude-code-native · \S+\/e-1--rv-0123456789abcdef\.jsonl/);
         assert.match(seen, /builder · Execution e-2 · pi-session-jsonl-v3 · \S+\/e-2\.jsonl/);
+        assert.match(seen, /reviewer · Execution e-2 · claude-code-native · \S+\/e-2--rv-aaaaaaaaaaaaaaaa\.jsonl/);
         assert.ok(!seen.includes(w.ids[1]!), 'the session of the Work not handed to the Retro is not listed');
         const mounted = paths[0]!.replace(/\/[^/]+\/[^/]+\.jsonl$/, '');
         return call('bash', { command: `ls -R ${mounted} && cat ${paths.join(' ')}` });
@@ -939,6 +943,7 @@ test('the Retrospector reads the Builder and Reviewer sessions of every Executio
         assert.match(seen, /e-1\.jsonl/);
         assert.match(seen, /e-1--rv-0123456789abcdef\.jsonl/);
         assert.match(seen, /e-2\.jsonl/);
+        assert.match(seen, /e-2--rv-aaaaaaaaaaaaaaaa\.jsonl/);
         assert.ok(!seen.includes(w.ids[1]!), 'no session of a Work the Retro did not hand over is visible');
         assert.ok(!seen.includes('triage'), 'no Triage session is visible');
         assert.ok(!seen.includes('sessão do Triager'), 'the Triage transcript is not visible');
@@ -948,6 +953,7 @@ test('the Retrospector reads the Builder and Reviewer sessions of every Executio
         assert.ok(seen.includes('Pi respondeu: o total do carrinho está errado'), 'the first Execution Builder session is readable');
         assert.ok(seen.includes('Claude Code respondeu: revise a primeira proposta'), 'the Reviewer session is readable in its format');
         assert.ok(seen.includes('Pi respondeu: o total ainda está errado'), 'the second Execution Builder session is readable');
+        assert.ok(seen.includes('Claude Code respondeu: revisão sem registro de uso'), 'a Claude Code Reviewer copy without a usage record is delivered');
         return call('concluir_retro', { works: [{ work_id: w.ids[0]!, state: 'investigated' }], candidates: [] });
       },
     ],
@@ -961,6 +967,7 @@ test('the Retrospector reads the Builder and Reviewer sessions of every Executio
     usage: '{}\n',
   });
   await preserveSession(w.root, w.ids[0]!, { name: 'e-2', role: 'builder', executionId: 'e-2', text: latestBuilder });
+  await preserveSession(w.root, w.ids[0]!, { name: 'e-2--rv-aaaaaaaaaaaaaaaa', role: 'reviewer', executionId: 'e-2', text: lateReviewer });
   await preserveSession(w.root, w.ids[1]!, { name: 'e-9', role: 'builder', executionId: 'e-9', text: otherWork });
   await mkdir(join(w.root, 'triage', 'a', 't1-0123abcd', 'profile', 'sessions'), { recursive: true, mode: 0o700 });
   await writeFile(join(w.root, 'triage', 'a', 't1-0123abcd', 'profile', 'sessions', 's-1.jsonl'), triageSession, { mode: 0o600 });
@@ -1020,7 +1027,7 @@ test('a session unsafe, altered or missing is not handed over: the index names i
         assert.match(seen, /builder · Execution e-1 · pi-session-jsonl-v3 · unavailable: SESSION_COPY_HASH_MISMATCH/);
         assert.match(seen, /reviewer · Execution e-1 · claude-code-native · unavailable: SESSION_COPY_MISSING/);
         assert.match(seen, /builder · Execution e-2 · pi-session-jsonl-v3 · unavailable: SESSION_COPY_PATH_UNSAFE/);
-        assert.match(seen, /reviewer · Execution e-3 · pi-session-jsonl-v3 · unavailable: SESSION_FILE_UNSAFE/);
+        assert.match(seen, /reviewer · Execution e-3 · unknown · unavailable: SESSION_FILE_UNSAFE/);
         assert.match(seen, /builder · Execution e-5 · pi-session-jsonl-v3 · unavailable: SESSION_HEADER_INVALID/);
         const paths = [...seen.matchAll(/· (\/\S+\.jsonl)/g)].map(match => match[1]!);
         assert.equal(paths.length, 1, `only the session that passed the confined read has a path:\n${seen}`);
@@ -1050,4 +1057,122 @@ test('a session unsafe, altered or missing is not handed over: the index names i
   const registered = await w.runRetro();
   const retro = await w.settled(registered.retro_id, 'completed');
   assert.equal(retro.code, null, 'the Retro concludes even when sessions are unavailable');
+});
+
+/** One Execution whose sessions are still in the runtime tree of its boot: the Builder's recorded session and, in the same boot, the
+ * sessions of its Reviewers. */
+const runtimeExecution = (
+  executionId: string,
+  session: { ref: string; sha256: string; format: 'pi-session-jsonl-v3' | 'claude-code-native' } | null,
+  boot: string | null,
+) =>
+  ({
+    executionId,
+    invocationId: `i-${executionId}`,
+    state: 'ended',
+    dispatch: { environment: 'env-1', boot },
+    mode: 'ci',
+    slot: { reservedAt: '2026-01-01T00:00:00.000Z' },
+    start: null,
+    request: { session: { mode: 'new' } },
+    end: {
+      at: '2026-01-01T01:00:00.000Z',
+      outcome: 'completed',
+      code: null,
+      cessation: 'confirmed',
+      ...(session
+        ? {
+            session: {
+              ref: session.ref,
+              sessionId: executionId,
+              sha256: session.sha256,
+              bytes: 1,
+              format: session.format,
+              profile: { sdkProfile: 'pi-1.8.0', providerId: 'p', modelId: 'm', skillPack: null, tools: ['read'] },
+            },
+          }
+        : {}),
+    },
+    interruption: null,
+    review: { rounds: [] },
+  }) as never;
+
+test('a handed Work without preserved copies receives the sessions its runtime tree still holds, and no profile or credential', async t => {
+  const boot = 'boot-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const oldBoot = 'boot-bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+  const encoded = (value: string) => `r/${Buffer.from(value.slice(5).replaceAll('-', ''), 'hex').toString('base64url')}`;
+  const runtime = encoded(boot);
+  const oldRuntime = encoded(oldBoot);
+  const builderRef = `${runtime}/w-builder/profile/sessions/e-1.jsonl`;
+  const reviewerRef = `${runtime}/w-reviewer/profile/sessions/rev-1.jsonl`;
+  const alteredRef = `${oldRuntime}/w-builder/profile/sessions/e-3.jsonl`;
+  const missingRef = `${runtime}/w-gone/profile/sessions/e-2.jsonl`;
+  const builderText = piSession('b-1', 'sessão do Builder ainda na árvore de runtime');
+  const reviewerText = claudeCodeSession('c-1', 'sessão do Revisor ainda na árvore de runtime');
+  const credential = 'credencial-da-arvore-de-runtime';
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const reviewerName = `e-1--rv-${createHash('sha256').update(reviewerRef).digest('hex').slice(0, 16)}`;
+  const unsafeName = `e-1--rv-${createHash('sha256').update(`${runtime}/w-reviewer/profile/sessions/bad.jsonl`).digest('hex').slice(0, 16)}`;
+  const work: SeededWork = {
+    number: 1,
+    patch: {
+      result: 'cancelled',
+      previousExecutions: [
+        // The recorded Builder session of e-3 no longer has the hash the Work recorded.
+        runtimeExecution('e-3', { ref: alteredRef, sha256: sha(piSession('b-3', 'o conteúdo original')), format: 'pi-session-jsonl-v3' }, null),
+        runtimeExecution('e-1', { ref: builderRef, sha256: sha(builderText), format: 'pi-session-jsonl-v3' }, boot),
+      ],
+      // e-2's recorded session is gone from the tree.
+      execution: runtimeExecution('e-2', { ref: missingRef, sha256: sha('sumiu'), format: 'pi-session-jsonl-v3' }, null),
+    },
+  };
+  const w = await retroWorld(t, {
+    works: [work],
+    script: [
+      body => {
+        const index = /one file under (\S+):/.exec(firstPrompt(body))?.[1];
+        assert.ok(index);
+        return call('bash', { command: `cat ${index}/*.md` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.match(seen, /builder · Execution e-3 · pi-session-jsonl-v3 · unavailable: SESSION_ALTERED/);
+        assert.match(seen, /builder · Execution e-1 · pi-session-jsonl-v3 · \S+\/e-1\.jsonl/);
+        assert.match(seen, new RegExp(`reviewer · Execution e-1 · claude-code-native · \\S+/${reviewerName}\\.jsonl`));
+        assert.match(seen, new RegExp(`reviewer · Execution e-1 · unknown · unavailable: SESSION_PATH_UNSAFE`));
+        assert.match(seen, /builder · Execution e-2 · pi-session-jsonl-v3 · unavailable: SESSION_FILE_MISSING/);
+        assert.ok(!seen.includes(unsafeName), 'the unsafe session is not listed with a path');
+        const paths = [...seen.matchAll(/· (\/\S+\.jsonl)/g)].map(match => match[1]!);
+        assert.equal(paths.length, 2, `the two sessions the runtime tree still holds have paths:\n${seen}`);
+        const mounted = paths[0]!.replace(/\/[^/]+\/[^/]+\.jsonl$/, '');
+        return call('bash', { command: `ls -R ${mounted} && cat ${paths.join(' ')}` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.ok(seen.includes('sessão do Builder ainda na árvore de runtime'), 'the Builder session of the runtime tree reached the session');
+        assert.ok(seen.includes('sessão do Revisor ainda na árvore de runtime'), 'the Reviewer session of the runtime tree reached the session');
+        for (const hidden of ['credentials', 'profile', credential, 'w-builder', 'w-reviewer', 'bad.jsonl'])
+          assert.ok(!seen.includes(hidden), `${hidden} is not visible in the environment`);
+        return call('concluir_retro', { works: [{ work_id: w.ids[0]!, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  const tree = join(w.root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
+  const oldTree = join(w.root, 'r', Buffer.from(oldBoot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
+  const builderSessions = join(tree, 'w-builder', 'profile', 'sessions');
+  const reviewerSessions = join(tree, 'w-reviewer', 'profile', 'sessions');
+  const oldSessions = join(oldTree, 'w-builder', 'profile', 'sessions');
+  for (const directory of [builderSessions, reviewerSessions, oldSessions]) await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(builderSessions, 'e-1.jsonl'), builderText, { mode: 0o600 });
+  // The recorded session of e-3 still has a Pi header, but it is not the session the Work recorded.
+  await writeFile(join(oldSessions, 'e-3.jsonl'), piSession('b-3', 'o conteúdo trocado depois'), { mode: 0o600 });
+  await writeFile(join(reviewerSessions, 'rev-1.jsonl'), reviewerText, { mode: 0o600 });
+  await writeFile(join(tree, 'w-builder', 'profile', 'credentials.json'), credential, { mode: 0o600 });
+  await symlink(join(tree, 'w-builder', 'profile', 'credentials.json'), join(reviewerSessions, 'bad.jsonl'));
+  await mkdir(join(w.root, 'credentials'), { recursive: true, mode: 0o700 });
+  await writeFile(join(w.root, 'credentials', 'token'), credential, { mode: 0o600 });
+
+  const registered = await w.runRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null);
 });

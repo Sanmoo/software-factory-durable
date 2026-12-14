@@ -3,33 +3,20 @@
 // are driven against it. Without bubblewrap these tests FAIL; they never skip. A host without the user manager does not run them
 // (`requires` in test/tiers.json).
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { mountRetroSessions } from '../../src/control/durable/retro-investigation.js';
 import type { PreservedSessionView } from '../../src/control/types.js';
-import {
-  createInvestigationEnvironment,
-  investigationEnvironmentRoot,
-  retroOccupantKind,
-  type InvestigationCommandResult,
-  type InvestigationLimits,
-} from '../../src/sandbox/index.js';
+import { retroOccupantKind, type InvestigationLimits } from '../../src/sandbox/index.js';
 import { createRetroSessions } from '../../src/workers/index.js';
-import { until } from '../runner/budget.js';
+import { completed, openAttempt } from '../sandbox/investigation-attempt.fixture.js';
 
-const fixture = fileURLToPath(new URL('../sandbox/investigation-agent-fixture.js', import.meta.url));
 const canary = `credential-${'R31'.repeat(4)}`;
-const cleanups: (() => Promise<unknown>)[] = [];
-after(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-});
-
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+
 async function preserve(root: string, workId: string, name: string, text: string) {
   const directory = join(root, workId, 'sessions');
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -67,15 +54,9 @@ const claudeSession = `${JSON.stringify({
 const otherWorkSession = `${JSON.stringify({ type: 'session', version: 3, id: 'b-9', cwd: '/workspace' })}\n`;
 const runtimeLeak = `${JSON.stringify({ type: 'session', version: 3, id: 'b-leak', cwd: '/workspace' })}\n`;
 
-const completed = (result: InvestigationCommandResult) => {
-  assert.equal(result.status, 'completed', JSON.stringify(result));
-  assert.ok(result.status === 'completed');
-  return result;
-};
-
-test('the real environment mounts the handed Works sessions read-only and nothing else of the runtime tree', async () => {
+test('the real environment mounts the handed Works sessions read-only and nothing else of the runtime tree', async t => {
   const factoryRoot = await mkdtemp(join(tmpdir(), 'retro-sessions-'));
-  cleanups.push(() => rm(factoryRoot, { recursive: true, force: true }));
+  t.after(() => rm(factoryRoot, { recursive: true, force: true }));
   // The Records area of the installation: the handed Work (Pi Builder, Claude Code Reviewer) and another Work the Retro did not hand over.
   const handed = [
     await preserve(factoryRoot, 'w-handed', 'e-1', piSession),
@@ -88,48 +69,17 @@ test('the real environment mounts the handed Works sessions read-only and nothin
   await mkdir(join(factoryRoot, 'credentials'), { recursive: true, mode: 0o700 });
   await writeFile(join(factoryRoot, 'credentials', 'token'), canary, { mode: 0o600 });
 
-  const root = investigationEnvironmentRoot(retroOccupantKind, factoryRoot);
-  const port = createInvestigationEnvironment({ occupantKind: retroOccupantKind, root, factoryRoot });
-  const attempt = `r1-${randomBytes(4).toString('hex')}`;
-  const socket = join(factoryRoot, `agent-${attempt}.sock`);
   const limits: InvestigationLimits = { memoryGiB: 2, processes: 512, commandSeconds: 120 };
-  const intent = await port.plan(attempt);
-  const opened = await port.open(intent, {
-    limits,
-    agent: { executable: process.execPath, argv: [fixture, root, factoryRoot, retroOccupantKind, attempt, socket], env: { PATH: '/usr/bin:/bin' } },
+  const attempt = `r1-${randomBytes(4).toString('hex')}`;
+  const environment = await openAttempt(t, limits, { occupantKind: retroOccupantKind, reference: attempt, factoryRoot });
+  const { port, mounts, record, exec } = environment;
+  t.after(async () => {
+    await port.stop(record);
+    await port.close(record);
   });
-  assert.equal(opened.status, 'success', JSON.stringify(opened));
-  assert.ok(opened.status === 'success');
-  cleanups.push(async () => {
-    await port.stop(opened.record);
-    await port.close(opened.record);
-  });
-  const exec = (command: string, cwd?: string) =>
-    until(`the agent of ${attempt} answering ${command}`, async () => {
-      try {
-        return await new Promise<InvestigationCommandResult>((resolve, reject) => {
-          let answer = '';
-          const connection = connect(socket);
-          connection.setEncoding('utf8');
-          connection.on('error', reject);
-          connection.on('data', chunk => (answer += chunk));
-          connection.on('end', () => resolve(JSON.parse(answer) as InvestigationCommandResult));
-          connection.on('connect', () => connection.write(`${JSON.stringify({ command, cwd })}\n`));
-        });
-      } catch (error) {
-        if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED')) return undefined;
-        throw error;
-      }
-    });
 
   const works = [{ work_id: 'w-handed', previousExecutions: [], execution: null, retention: { sessions: handed } }] as never;
-  const listed = await mountRetroSessions({
-    attempt,
-    mounts: opened.mounts,
-    works,
-    environment: port,
-    sessions: createRetroSessions(factoryRoot),
-  });
+  const listed = await mountRetroSessions({ attempt, mounts, works, environment: port, sessions: createRetroSessions(factoryRoot) });
   assert.deepEqual(
     listed.get('w-handed')?.map(session => [session.role, session.executionId, session.format, session.path, session.code]),
     [
@@ -172,11 +122,11 @@ test('the real environment mounts the handed Works sessions read-only and nothin
   }
   assert.equal(await readFile(hostCopy, 'utf8'), piSession, 'the original in the Host did not change');
   assert.deepEqual((await readdir(join(factoryRoot, 'w-handed', 'sessions'))).sort(), ['e-1--rv-0123456789abcdef.jsonl', 'e-1.jsonl']);
-  assert.equal(await readFile(join(opened.mounts, 'sessions', 'w-handed', 'e-1.jsonl'), 'utf8'), piSession, 'the mounted copy did not change');
+  assert.equal(await readFile(join(mounts, 'sessions', 'w-handed', 'e-1.jsonl'), 'utf8'), piSession, 'the mounted copy did not change');
 
   // Closing the attempt removes everything of the sessions from the attempt directory.
-  assert.deepEqual(await port.stop(opened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-  assert.deepEqual(await port.close(opened.record), { cessationConfirmed: true, evidence: 'unit-inactive' });
-  assert.deepEqual(await readdir(root), [], 'the attempt directory is gone');
+  assert.deepEqual(await port.stop(record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+  assert.deepEqual(await port.close(record), { cessationConfirmed: true, evidence: 'unit-inactive' });
+  assert.deepEqual(await readdir(environment.root), [], 'the attempt directory is gone');
   assert.equal(await readFile(hostCopy, 'utf8'), piSession, 'the Host copy outlives the attempt');
 });

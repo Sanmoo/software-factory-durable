@@ -12,7 +12,7 @@ import {
   workerRuntimeDirectory,
 } from '../platform/host/index.js';
 import { sessionUsage, type SessionUsage } from './harness/index.js';
-import { readCopy, sessionHeader } from './session-copy.js';
+import { readCopy, sessionHeader, validCopyIdentity } from './session-copy.js';
 
 export type { SessionTokens, SessionUsage, SessionUsageEntry } from './harness/index.js';
 
@@ -56,9 +56,7 @@ export async function observeSessionCopyUsage(
   root: string,
   copy: { workId: string; name: string; sha256: string; usage?: { sha256: string } },
 ): Promise<SessionUsage> {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(copy.workId) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--rv-[0-9a-f]{16})?$/.test(copy.name)) {
-    return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
-  }
+  if (!validCopyIdentity(copy.workId, copy.name)) return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
   const data = await readCopy(root, copy.workId, `${copy.name}.jsonl`, copy.sha256, 'session');
   if (!Buffer.isBuffer(data)) return data;
   if (copy.usage) {

@@ -1,14 +1,85 @@
-// The preserved session copies a Retro hands over to its Retrospector. The Control names each session of a handed Work from the Work's
-// record and asks for its copy by identity; only the Records area's copy is read, confined and verified against the hash the Work
-// recorded. The runtime tree is never read here, so no profile and no credential can reach the environment through this port.
-import type { SessionFormat } from '../contracts/index.js';
-import { readPreservedSessionCopy } from './session-copy.js';
+// The preserved sessions a Retro hands over to its Retrospector: the sessions of each handed Work's Executions, read confined from the
+// Host. An Execution with copies in the Work's Records area is read from them, verified against the hash the Work recorded; an Execution
+// with no copy yet (a cancelled Work, or one whose environment still stands) reads the sessions its runtime tree still holds: the
+// Builder's recorded session and every other session of its boot, the Reviewers'. Only those session files are read: never a profile,
+// never a credential, and never a Work the Retro did not hand over.
+import { createHash } from 'node:crypto';
+import { sessionFormats, type RetroSessionExecution, type RetroSessionRead, type RetroSessionsRequest, type SessionFormat } from '../contracts/index.js';
+import { bootSessions, readConfinedFile, readPreservedSession } from '../platform/host/index.js';
+import { readPreservedSessionCopy, recordedCopyFormat, sessionHeader } from './session-copy.js';
 
-/** The session copies one Retrospector attempt may read: those of the handed Works' Executions, by Work and copy name. */
+type RuntimeRead = { state: 'read'; format: SessionFormat; data: Buffer } | { state: 'unavailable'; code: string };
+
+/** The session copies one Retrospector attempt may read: those of the handed Works' Executions. */
 export function createRetroSessions(root: string) {
   return {
-    read(copy: { workId: string; name: string; sha256: string; format: SessionFormat }) {
-      return readPreservedSessionCopy(root, copy);
+    async list(request: RetroSessionsRequest): Promise<RetroSessionRead[]> {
+      const listed: RetroSessionRead[] = [];
+      for (const execution of request.executions) listed.push(...(await executionSessions(root, request.workId, execution)));
+      return listed;
     },
   };
+}
+
+/** The sessions of one Execution: its retained copies, or, with none, the sessions its runtime tree still holds. */
+async function executionSessions(root: string, workId: string, execution: RetroSessionExecution): Promise<RetroSessionRead[]> {
+  return execution.copies.length ? copySessions(root, workId, execution) : runtimeSessions(root, execution);
+}
+
+/** One copy of the Work's Records area: a preserved copy is read confined and verified; the rest keep the code the record gave them. */
+async function copySessions(root: string, workId: string, execution: RetroSessionExecution): Promise<RetroSessionRead[]> {
+  const listed: RetroSessionRead[] = [];
+  for (const copy of execution.copies) {
+    const format = recordedCopyFormat(copy, execution.builder?.format ?? null);
+    const base = { role: copy.role, executionId: execution.executionId, name: copy.name };
+    if (copy.state !== 'preserved') {
+      listed.push({ state: 'unavailable', ...base, format, code: copy.code ?? 'SESSION_UNAVAILABLE' });
+      continue;
+    }
+    const read = await readPreservedSessionCopy(root, { workId, name: copy.name, sha256: copy.sha256, format });
+    listed.push(
+      read.state === 'read' ? { state: 'read', ...base, format: read.format, data: read.data } : { state: 'unavailable', ...base, format, code: read.code },
+    );
+  }
+  return listed;
+}
+
+/** How one session of an Execution the runtime tree held comes back: its bytes in its format, or the code that kept it out. */
+const outcome = (role: 'builder' | 'reviewer', executionId: string, name: string, format: SessionFormat | null, read: RuntimeRead): RetroSessionRead =>
+  read.state === 'read'
+    ? { state: 'read', role, executionId, format: read.format, name, data: read.data }
+    : { state: 'unavailable', role, executionId, format, name, code: read.code };
+
+/** Reads one runtime-tree session confined; a recorded hash must match, and a format the record does not name comes from the file. */
+async function runtimeSession(root: string, input: { ref: string; format: SessionFormat | null; sha256: string | null }): Promise<RuntimeRead> {
+  const read = input.format === null ? await readConfinedFile(root, input.ref) : await readPreservedSession(root, input.ref, input.format);
+  if (read.state !== 'read') return { state: 'unavailable', code: read.code };
+  if (input.sha256 !== null && read.sha256 !== input.sha256) return { state: 'unavailable', code: 'SESSION_ALTERED' };
+  return {
+    state: 'read',
+    format: input.format ?? (sessionHeader(read.data) ? sessionFormats.pi : sessionFormats['claude-code']),
+    data: read.data,
+  };
+}
+
+/** The sessions the runtime tree of the Execution's boot still holds: the Builder's recorded one and every other session of the boot. */
+async function runtimeSessions(root: string, execution: RetroSessionExecution): Promise<RetroSessionRead[]> {
+  const listed: RetroSessionRead[] = [];
+  const builder = execution.builder;
+  if (builder) {
+    const read = await runtimeSession(root, { ref: builder.ref, format: builder.format, sha256: builder.sha256 });
+    listed.push(outcome('builder', execution.executionId, execution.executionId, builder.format, read));
+  }
+  if (execution.boot === null) return listed;
+  for (const session of await bootSessions(root, execution.boot).catch(() => [])) {
+    if (session.ref === builder?.ref) continue;
+    const name = `${execution.executionId}--rv-${createHash('sha256').update(session.ref).digest('hex').slice(0, 16)}`;
+    if ('code' in session) {
+      listed.push({ state: 'unavailable', role: 'reviewer', executionId: execution.executionId, format: null, name, code: session.code });
+      continue;
+    }
+    const read = await runtimeSession(root, { ref: session.ref, format: null, sha256: null });
+    listed.push(outcome('reviewer', execution.executionId, name, null, read));
+  }
+  return listed;
 }

@@ -3,20 +3,25 @@
 // sessions of every Execution it hands over. Pure: the caller passes the facts it took from the Work's record, and nothing of the Host
 // reaches the text.
 
-import { sessionFormats, type SessionFormat } from '../../contracts/index.js';
+import { sessionFormats, type RetroSessionCopy, type RetroSessionExecution, type RetroSessionsRequest, type SessionFormat } from '../../contracts/index.js';
 
 /** One session the attempt receives, as the index points to it: role, Execution, format and, when it was handed over, the path the
- * commands see; otherwise the code that kept it out. */
+ * commands see; otherwise the code that kept it out. `format` is null when neither the record nor the file named it (an unavailable copy
+ * the record does not name). */
 export type RetroIndexSession = {
   role: 'builder' | 'reviewer';
   executionId: string;
-  format: SessionFormat;
+  format: SessionFormat | null;
   path: string | null;
   code: string | null;
 };
 
-/** The part of one Execution the sessions of a Work are read from: its identity and the Builder session's recorded format. */
-export type RetroSessionExecution = { executionId: string; end: { session?: { format?: SessionFormat | undefined } | null } | null };
+/** The part of one Execution the sessions of a Work are read from: its identity, its boot and the Builder session it returned. */
+export type RetroSessionExecutionView = {
+  executionId: string;
+  dispatch?: { boot: string | null } | null;
+  end: { session?: { ref: string; sha256: string; format?: SessionFormat | undefined } | null } | null;
+};
 /** One preserved session copy as the Work's retention records it. */
 type PreservedSession = {
   id: string;
@@ -27,22 +32,12 @@ type PreservedSession = {
   code: string | null;
   usage?: { sha256: string; bytes: number };
 };
-/** What the sessions of one Work are read from: its Executions and the preserved copies its retention records. */
+/** What the sessions of one Work are read from: its id, its Executions and the preserved copies its retention records. */
 export type RetroSessionWork = {
-  previousExecutions: readonly RetroSessionExecution[];
-  execution: RetroSessionExecution | null;
+  work_id: string;
+  previousExecutions: readonly RetroSessionExecutionView[];
+  execution: RetroSessionExecutionView | null;
   retention?: { sessions: readonly PreservedSession[] } | null;
-};
-/** Where the copy of one preserved session is named: its role, Execution, format and copy name, with what its record says of it. */
-export type RetroSessionRecord = {
-  role: 'builder' | 'reviewer';
-  executionId: string;
-  format: SessionFormat;
-  /** The name of its preserved copy under the Work's Records `sessions/` directory, without `.jsonl`. */
-  name: string;
-  sha256: string;
-  state: 'preserved' | 'lost' | 'failed';
-  code: string | null;
 };
 
 /** One instant of the Work, as the index lists it. */
@@ -70,19 +65,13 @@ export type RetroWorkIndex = {
   treatments: readonly { round: number; role: string; finding: string; outcome: string; justification: string | null }[];
   /** What its Builder declared of each gate of the repository on delivery, and the reason it gave for a failure or a gate not run. */
   gates: readonly { at: string; gate: string; outcome: string; reason: string | null }[];
-  /** The sessions of its Executions the attempt receives, or the code of the one it could not hand over. */
-  sessions: readonly RetroIndexSession[];
+  /** The sessions of its Executions the attempt receives, or the code of the one it could not hand over; absent: none to list. */
+  sessions?: readonly RetroIndexSession[];
 };
 
+/** The format the Harness recorded a Builder session in; a record that names none is the Pi's (it predates the Harness). */
 const knownFormat = (format: unknown): SessionFormat =>
   typeof format === 'string' && (Object.values(sessionFormats) as string[]).includes(format) ? (format as SessionFormat) : sessionFormats.pi;
-
-/** The format the Harness recorded a session in: the usage record only a Claude Code worker keeps signs one, the Builder's own session
- * carries its format, and the rest are the Pi's. */
-function sessionFormatOf(session: PreservedSession, execution: RetroSessionExecution | undefined): SessionFormat {
-  if (session.usage) return sessionFormats['claude-code'];
-  return session.role === 'builder' && execution?.end?.session ? knownFormat(execution.end.session.format) : sessionFormats.pi;
-}
 
 /** The Work's Executions, oldest first. */
 const sessionsExecutions = (work: RetroSessionWork) => [
@@ -90,26 +79,47 @@ const sessionsExecutions = (work: RetroSessionWork) => [
   ...(work.execution && !work.previousExecutions.some(item => item.executionId === work.execution!.executionId) ? [work.execution] : []),
 ];
 
-/**
- * The sessions of every Execution of the Work as its record knows them, oldest Execution first and each Execution's in the order it
- * preserved them: the Builder and the Reviewers, in the format its Harness recorded. A session whose copy was not preserved keeps the
- * state and the code its record gave it.
- */
-export function retroSessionRecords(work: RetroSessionWork): RetroSessionRecord[] {
-  const executions = sessionsExecutions(work);
-  const position = new Map(executions.map((execution, index) => [execution.executionId, index]));
-  const order = (session: PreservedSession) => position.get(session.executionId) ?? executions.length;
-  return [...(work.retention?.sessions ?? [])]
-    .sort((left, right) => order(left) - order(right))
+/** The Builder session the Execution returned, with the ref, hash and format its record names. */
+const builderOf = (execution: RetroSessionExecutionView): RetroSessionExecution['builder'] => {
+  const session = execution.end?.session;
+  return session ? { ref: session.ref, sha256: session.sha256, format: knownFormat(session.format) } : null;
+};
+
+/** The copies of one Execution, in the order the Work's retention recorded them. */
+const copiesOf = (executionId: string, sessions: readonly PreservedSession[]): RetroSessionCopy[] =>
+  sessions
+    .filter(session => session.executionId === executionId)
     .map(session => ({
-      role: session.role,
-      executionId: session.executionId,
-      format: sessionFormatOf(session, executions[position.get(session.executionId) ?? -1]),
       name: session.id.startsWith('session:') ? session.id.slice('session:'.length) : session.id,
+      role: session.role,
       sha256: session.sha256,
       state: session.state,
       code: session.code,
+      usage: Boolean(session.usage),
     }));
+
+/**
+ * What the Retro hands to the session reader for one handed Work: its Executions oldest first, each with its boot, its recorded Builder
+ * session and its preserved copies; copies of an Execution the record no longer lists come after, grouped by Execution. Pure: the reader
+ * resolves the format a copy does not name and applies the confined read.
+ */
+export function retroSessionRequest(work: RetroSessionWork): RetroSessionsRequest {
+  const executions = sessionsExecutions(work);
+  const known = new Set(executions.map(execution => execution.executionId));
+  const sessions = work.retention?.sessions ?? [];
+  const orphans = [...new Set(sessions.map(session => session.executionId).filter(executionId => !known.has(executionId)))];
+  return {
+    workId: work.work_id,
+    executions: [
+      ...executions.map(execution => ({
+        executionId: execution.executionId,
+        boot: execution.dispatch?.boot ?? null,
+        builder: builderOf(execution),
+        copies: copiesOf(execution.executionId, sessions),
+      })),
+      ...orphans.map(executionId => ({ executionId, boot: null, builder: null, copies: copiesOf(executionId, sessions) })),
+    ],
+  };
 }
 
 /** An absolute path of the Host, in a text a person wrote (a Reviewer's finding, a Correction's subject): never in the index. */
@@ -128,7 +138,7 @@ const optional = (value: string | null | undefined) => (value === null || value 
 const section = (title: string, items: readonly string[]) => [`## ${title}`, '', ...(items.length ? items.map(item => `- ${item}`) : ['- none']), ''];
 /** One session of the index: the path came from the environment's mount (never a text a person wrote) and is listed as the commands see it. */
 const sessionLine = (session: RetroIndexSession) =>
-  `${line(session.role)} · Execution ${line(session.executionId)} · ${line(session.format)} · ${
+  `${line(session.role)} · Execution ${line(session.executionId)} · ${line(session.format ?? 'unknown')} · ${
     session.path ?? `unavailable: ${line(session.code ?? 'SESSION_UNAVAILABLE')}`
   }`;
 
@@ -180,7 +190,7 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
       'Declared gates',
       facts.gates.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.reason)}`),
     ),
-    ...section('Sessions', facts.sessions.map(sessionLine)),
+    ...section('Sessions', (facts.sessions ?? []).map(sessionLine)),
   ].join('\n');
 }
 
