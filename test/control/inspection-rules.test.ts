@@ -1941,11 +1941,12 @@ test('show says the Harness and the profile of each started Reviewer: the ones o
   );
 });
 
-/** A Work record as the transition rule reads it: its identity and its current Execution. */
-const running = (executionId: string, state: ExecutionView['state'], definitionCommit?: string) => ({
-  work_id: `w-${executionId}`,
-  execution: { ...basisExecution(executionId), state, ...(definitionCommit === undefined ? {} : { definitionCommit }) } as ExecutionView,
-});
+/** The Work of the transition test, holding an Execution in the given state (and, when it has one, the commit that Execution fixed). */
+const workHolding = (executionId: string, state: ExecutionView['state'], definitionCommit?: string) =>
+  work({
+    work_id: `w-${executionId}`,
+    execution: { ...basisExecution(executionId), state, ...(definitionCommit === undefined ? {} : { definitionCommit }) } as ExecutionView,
+  });
 
 test('the transition lists the Executions still running under a replaced Factory definition, each with the commit it fixed', () => {
   const previous = 'a'.repeat(40);
@@ -1953,14 +1954,14 @@ test('the transition lists the Executions still running under a replaced Factory
   // The one in progress under the definition that was replaced, and the one in progress under the one in force: only the first is a
   // transition. A transition ends with its Execution, and an Execution recorded before it fixed a commit has none to show.
   const works = [
-    running('started-old', 'started', previous),
-    running('reserved-old', 'reserved', previous),
-    running('started-current', 'started', inForce),
-    running('reserved-current', 'reserved', inForce),
-    running('ended-old', 'ended', previous),
-    running('held-old', 'held', previous),
-    running('released-old', 'released', previous),
-    running('legacy', 'started'),
+    workHolding('started-old', 'started', previous),
+    workHolding('reserved-old', 'reserved', previous),
+    workHolding('started-current', 'started', inForce),
+    workHolding('reserved-current', 'reserved', inForce),
+    workHolding('ended-old', 'ended', previous),
+    workHolding('held-old', 'held', previous),
+    workHolding('released-old', 'released', previous),
+    workHolding('legacy', 'started'),
   ];
   assert.deepEqual(definitionTransitions(works, inForce), [
     { work_id: 'w-started-old', executionId: 'started-old', commit: previous },

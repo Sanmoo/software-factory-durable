@@ -2820,11 +2820,11 @@ export type QuestionQueryView =
  * holds it. A flow test that proves no power cut opens its storage this way instead of paying one fsync per commit; nothing else may.
  */
 export type StorageDurability = 'power-loss' | 'process-loss';
-/** One Execution still running under a Factory definition the installation replaced, in the commit it fixed at its dispatch. */
-export type DefinitionTransitionView = { work_id: string; executionId: string; commit: string };
-
 /** The pragma each durability asks for, as `status` reports it. */
 export type StorageDurabilityView = 'FULL' | 'NORMAL';
+
+/** One Execution still running under a Factory definition the installation replaced, in the commit it fixed at its dispatch. */
+export type DefinitionTransitionView = { work_id: string; executionId: string; commit: string };
 
 export type ControlStatus = {
   /** Jira ticket 05 (absent while no Jira Card was evaluated): pre-admission impediments (local diagnosis) and Jira comments not yet published. */
