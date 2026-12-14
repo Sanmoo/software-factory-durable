@@ -3947,7 +3947,12 @@ export type TriagePorts = {
  * the completion tool: no MCP, no `ask_user`, nothing that writes.
  */
 export type RetrospectorPorts = {
-  /** Prepares the Host side of one attempt's session and names the agent the environment starts. Always a new session. */
+  /**
+   * Prepares the Host side of one attempt and names the agent the environment starts: never the prompt, because the paths of the mounts
+   * (the index of the Works and the clone) only exist once the environment is open. Always a new session.
+   */
+  start(request: { attempt: string }): Promise<{ agent: InvestigationAgent; skillPack: { id: string; version: string; manifestSha256: string } }>;
+  /** Writes the activation of the mounted attempt and follows the session until it ends. */
   activate(request: {
     attempt: string;
     activation: RetrospectorActivationText;
@@ -3956,16 +3961,8 @@ export type RetrospectorPorts = {
       conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: RetroResultError[] }>;
     };
   }): Promise<{
-    agent: InvestigationAgent;
-    skillPack: { id: string; version: string; manifestSha256: string };
     completed: Promise<
-      | {
-          status: 'completed' | 'interrupted';
-          concluded: boolean;
-          transcript: string | null;
-          closedBy: 'requests' | 'tools' | 'provider' | null;
-          toolCalls?: Record<string, number>;
-        }
+      | { status: 'completed' | 'interrupted'; concluded: boolean; transcript: string | null; closedBy: 'requests' | 'tools' | 'provider' | null; toolCalls?: Record<string, number> }
       | { status: 'failure'; code: string }
     >;
     close(): Promise<void>;
@@ -4230,6 +4227,8 @@ export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 're
 /** The `retro` block of the Factory definition, as Control reads it (`factory.yaml` validated by the entry points). */
 export type RetroSettings = {
   everyDays: number;
+  /** The limits of the Retrospector's Investigation Environment: the form and the defaults of `triager.environment`. */
+  environment: { memoryGiB: number; processes: number; commandSeconds: number };
   repository: boolean;
   factory: boolean;
   investigatedWorks: number;

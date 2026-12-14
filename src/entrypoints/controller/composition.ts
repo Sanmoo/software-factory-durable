@@ -838,7 +838,10 @@ export async function composeProductionRetro(input: {
       limits: { ...effective.retro.environment },
       investigationMinutes: effective.retro.investigationMinutes,
       repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
-      retrospector: { activate: (request: Parameters<RetroPorts['retrospector']['activate']>[0]) => retrospector.activate(request) },
+      retrospector: {
+        start: (request: Parameters<RetroPorts['retrospector']['start']>[0]) => retrospector.start(request),
+        activate: (request: Parameters<RetroPorts['retrospector']['activate']>[0]) => retrospector.activate(request),
+      },
       clones: createInvestigationClones({ root, fetch: createRepositoryFetchCredentials({ github: input.github, repositories: effective.repositories }) }),
       usage: (attempt: string) => details.usage(attempt),
     },

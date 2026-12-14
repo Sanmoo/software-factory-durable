@@ -8,6 +8,9 @@ export type RetroPromptWork = { ticket: string; signals: readonly string[]; file
 /** The clone of the repository the attempt mounts read-only: where it is, the branch of its base and the commit at its tip. */
 export type RetroPromptClone = { path: string; repository: string; base: string; commit: string };
 
+/** Where the attempt mounts the index of its Works when the caller names no other path (the real environment's `confinedMount`). */
+export const retroIndexDirectory = '/repos/index';
+
 export type RetrospectorActivationText = {
   index: string;
   repository: string;
@@ -15,19 +18,18 @@ export type RetrospectorActivationText = {
   remainingInvestigationTime: string;
 };
 
-/** The index directory as the commands of the attempt see it (the mount the environment gives the attempt, named `index`). */
-export const retroIndexDirectory = '/repos/index';
-
 /** The four values the pack's `retro` template receives, from what the attempt prepared. */
 export function retrospectorActivation(input: {
   works: readonly RetroPromptWork[];
   clone: RetroPromptClone;
+  /** The index directory as the commands of the attempt see it: the path the environment gave the mount of the Works. */
+  indexDirectory: string;
   outputs: { repository: boolean; factory: boolean };
   remainingMs: number;
 }): RetrospectorActivationText {
   const on = [input.outputs.repository ? '`repository`' : null, input.outputs.factory ? '`factory`' : null].filter((item): item is string => item !== null);
   return {
-    index: retroIndexListing(input.works, retroIndexDirectory),
+    index: retroIndexListing(input.works, input.indexDirectory),
     repository:
       `${input.clone.repository} is cloned at ${input.clone.path} (read-only, with its history), on the branch \`${input.clone.base}\`, ` +
       `at commit ${input.clone.commit}.`,
