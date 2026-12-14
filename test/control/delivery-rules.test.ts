@@ -846,21 +846,32 @@ test('a comparison that does not conclude leaves the merge unconfirmed with the 
   );
 });
 
-test('a Base not Delivered yet, or without its merged head and merge commit, leaves the merge unconfirmed', () => {
+test('a Base not Delivered yet leaves the merge unconfirmed, and a Delivered Base without its evidence keeps the refusal of today', () => {
   const unconfirmed = { outcome: 'merge-unconfirmed', reasons: ['BASE_NOT_DELIVERED'] };
+  const refused = { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
   const reads = { before: proofAnchored(proofBaseHead), after: proofAnchored(proofMergeCommit) };
   for (const [label, bases] of [
     ['Base open', [{ ...proofBase, result: 'open' }]],
     ['Base cancelled', [{ ...proofBase, result: 'cancelled' }]],
-    ['no delivery record', [{ ...proofBase, delivery: null }]],
-    ['merged head unknown', [{ ...proofBase, delivery: { merge: { headSha: '', mergeCommitSha: proofMergeCommit } } }]],
-    ['merge commit unknown', [{ ...proofBase, delivery: { merge: { headSha: proofBaseMerged, mergeCommitSha: null } } }]],
-    ['published head unknown', [{ ...proofBase, publication: { verified: null } }]],
     ['Base not in the listing', []],
   ] as const) {
     assert.equal(mergedContentQuery(proofWork, bases, proofMerged), null, label);
     assert.deepEqual(decideMergedContent(proofWork, bases, proofMerged, reads), unconfirmed, label);
   }
+  for (const [label, bases] of [
+    ['no delivery record', [{ ...proofBase, delivery: null }]],
+    ['merged head unknown', [{ ...proofBase, delivery: { merge: { headSha: '', mergeCommitSha: proofMergeCommit } } }]],
+    ['merge commit unknown', [{ ...proofBase, delivery: { merge: { headSha: proofBaseMerged, mergeCommitSha: null } } }]],
+    ['published head unknown', [{ ...proofBase, publication: { verified: null } }]],
+  ] as const) {
+    assert.equal(mergedContentQuery(proofWork, bases, proofMerged), null, label);
+    assert.deepEqual(decideMergedContent(proofWork, bases, proofMerged, reads), refused, label);
+  }
+  assert.deepEqual(
+    decideMergedContent(proofWork, [proofBase], proofMerged, null),
+    { outcome: 'merge-unconfirmed', reasons: ['PROOF_NOT_COMPARED:PROOF_NOT_READ'] },
+    'a proof due without its readings is not concluded',
+  );
 });
 
 test('the delivery next step explains the unconfirmed merge of a rewritten stacked head and says nobody must act', () => {

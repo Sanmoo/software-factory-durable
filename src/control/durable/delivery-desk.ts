@@ -93,12 +93,8 @@ export function createDeliveryDesk(deps: {
     before: { state: 'unknown' as const, code },
     after: { state: 'unknown' as const, code },
   });
-  /**
-   * The two readings of the content proof: the patch pairs of `readPatchProof` when a read is due, else the unknown read that leaves the
-   * decision to the rule (the Work is not stacked, or its Base is not Delivered yet).
-   */
-  async function readContentProof(work: WorkRecord, query: ContentProofQuery | null) {
-    if (!query) return proofUnread('PROOF_NOT_READ');
+  /** The two readings of the content proof: the patch pairs of `readPatchProof`; an unknown read when GitHub did not conclude. */
+  async function readContentProof(work: WorkRecord, query: ContentProofQuery) {
     const scope = configured(work.repository.repository);
     if (!scope || !deps.repository.readPatchProof) return proofUnread('PATCH_PROOF_UNAVAILABLE');
     const observation = await deps.repository.readPatchProof(scope, query).catch(() => ({ kind: 'unavailable' as const, code: 'PATCH_PROOF_READ_FAILED' }));
@@ -108,8 +104,8 @@ export function createDeliveryDesk(deps: {
   async function decideOwnMerge(work: WorkRecord, works: readonly WorkRecord[], pull: OwnPullRequestFacts): Promise<MergeDecision> {
     const decision = decideMerge(ownPullRequestOf(work)!, mergeExpectation(work), pull);
     if (decision.outcome !== 'identity-mismatch' || decision.reasons.length !== 1 || decision.reasons[0] !== 'HEAD_NOT_OWN_CONTENT') return decision;
-    const reads = await readContentProof(work, mergedContentQuery(work, works, pull.headSha));
-    const proved = decideMergedContent(work, works, pull.headSha, reads);
+    const query = mergedContentQuery(work, works, pull.headSha);
+    const proved = decideMergedContent(work, works, pull.headSha, query ? await readContentProof(work, query) : null);
     return proved.outcome === 'own-content' ? mergedWithProof(pull, proved.proof) : proved;
   }
   async function observeOne(work: WorkRecord, works: readonly WorkRecord[]) {
