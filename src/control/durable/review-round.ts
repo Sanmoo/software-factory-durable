@@ -95,7 +95,7 @@ export function createReviewRound(deps: {
     boot: BootRef,
     handle: Handle,
     event: HandoffEvent,
-    holdExecutionAndWithdraw: (code: string, nextStep: string, quota?: HarnessQuota) => Promise<void>,
+    holdExecution: (code: string, nextStep: string, quota?: HarnessQuota) => Promise<void>,
     /** The Execution's activity scope: reviewers share its clock/timeout (spec §5.6/§5.7); an interruption ends the round at once. */
     scope: { wait<T>(promise: Promise<T>): Promise<T>; signal: AbortSignal; interrupted(): boolean; activity(event: string): Promise<void> },
     firstRound = 1,
@@ -107,9 +107,10 @@ export function createReviewRound(deps: {
     const multi = reviews.rounds !== undefined;
     const lastSlot = multi && round >= firstRound + reviews.rounds!.max - 1;
     const prior = multi ? ((await deps.readWorks()).find(item => item.work_id === work.work_id)?.execution?.review?.rounds ?? []) : [];
-    // The Execution's own hold: also withdraws the Builder credentials (ticket 20), even while it is suspended for review.
+    // The Execution's own hold. Control withdraws the Builder credentials in the settle of the stop that follows the round, after
+    // its check of the workspace, so the work that is not on origin is published by the Factory's checkpoint; no reviewer gets that grant.
     const hold = async (code: string, nextStep: string, quota?: HarnessQuota) => {
-      await holdExecutionAndWithdraw(code, nextStep, quota);
+      await holdExecution(code, nextStep, quota);
       return false;
     };
     const credentialOf = (role: ReviewerRole) => reviewerCredential(ports.reviewerCredentials, role);
