@@ -1,7 +1,7 @@
 import type { InvestigationShell } from '../sandbox/index.js';
 import { retrospectorAttemptLimits, retrospectorTools, type RetrospectorHost } from './retrospector-tools.js';
 import type { TriagerHost } from './triager-tools.js';
-import { runInvestigationSession, type TriagerSessionResult } from './triager-session.js';
+import { runInvestigationSession, type InvestigationSessionResult } from './triager-session.js';
 import type { ReviewerProfile } from './worker-start.js';
 
 export type RetrospectorSessionOptions = {
@@ -21,7 +21,7 @@ export type RetrospectorSessionOptions = {
  * clone request and no `ask_user`; there is no tracker write. An accepted result ends it: no further model request or tool call starts.
  * Never continued: every attempt is a new session.
  */
-export async function runRetrospectorSession(options: RetrospectorSessionOptions): Promise<TriagerSessionResult> {
+export async function runRetrospectorSession(options: RetrospectorSessionOptions): Promise<InvestigationSessionResult> {
   return runInvestigationSession({
     ...options,
     // The session machinery hands `host` to the tools it builds and to nothing else: the Retrospector's tools take their own host.

@@ -41,6 +41,7 @@ import {
   reconcileRuntime,
   removeFromEveryAdapter,
   retiredAdapterActivity,
+  retroOccupantKind,
   sandboxAdapters,
   selectSandboxAdapter,
   triageOccupantKind,
@@ -845,9 +846,6 @@ export async function composeProductionRetro(input: {
     },
   };
 }
-
-/** The kind of the occupant of the Retro's Investigation Environment: its own units and directories, never a Triager's. */
-export const retroOccupantKind = 'retro';
 
 /**
  * How the Investigation Environment starts the Retrospector of one attempt: the fixed `retrospector` entrypoint of this release under the

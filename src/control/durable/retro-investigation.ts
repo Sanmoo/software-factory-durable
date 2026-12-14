@@ -114,10 +114,10 @@ function reviewFacts(rounds: ReturnType<typeof roundsOfWork>) {
 }
 
 /**
- * The Validations of the Work: the gates of the repository its Builder declared on delivery, with the result it declared of each and the
+ * The declared gates of the Work: the gate of the repository its Builder declared on delivery, with the result it declared of each and the
  * reason it gave for a failure or a gate not run.
  */
-function validationFacts(executions: readonly ExecutionView[]) {
+function gateFacts(executions: readonly ExecutionView[]) {
   return executions.flatMap(execution => {
     const verification = execution.review?.verification;
     if (verification) return verification.gates.map(gate => ({ at: verification.at, gate: gate.id, outcome: gate.outcome, reason: gate.reason }));
@@ -138,7 +138,7 @@ function correctionReasons(work: WorkRecord) {
 
 /**
  * The index of one handed Work as the Factory writes it: the timeline, the signals, the reasons of the Corrections, the human repair
- * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the Validations and the cost. Nothing of the Host.
+ * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the declared gates and the cost. Nothing of the Host.
  */
 export function retroIndexFacts(work: WorkRecord, costUsd: number | null): RetroWorkIndex {
   const executions = executionsOf(work);
@@ -157,7 +157,7 @@ export function retroIndexFacts(work: WorkRecord, costUsd: number | null): Retro
     humanRepairs: (work.feedback?.requests ?? []).map(request => ({ at: request.recordedAt, what: `human repair request: ${request.code}` })),
     humanCommits: (work.incorporationReports ?? []).map(report => ({ at: report.recordedAt, commit: report.publishedTip, summary: report.body })),
     ...review,
-    validations: validationFacts(executions),
+    gates: gateFacts(executions),
   };
 }
 
@@ -408,4 +408,3 @@ export function createRetrospections(deps: {
     active: () => [...running.keys()],
   };
 }
-export type Retrospections = ReturnType<typeof createRetrospections>;

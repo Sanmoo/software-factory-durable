@@ -213,7 +213,7 @@ test('the index of a Jira Work carries its key, every reason of its Corrections 
   );
 });
 
-test('a Validação of the index is the gate the Builder declared on delivery, with the reason it gave', () => {
+test('the index carries the gates the Builder declared on delivery, with the reason it gave', () => {
   const record = (review: unknown) =>
     ({
       work_id: 'w-1',
@@ -238,7 +238,7 @@ test('a Validação of the index is the gate the Builder declared on delivery, w
     }),
     2,
   );
-  assert.deepEqual(verified.validations, [
+  assert.deepEqual(verified.gates, [
     { at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null },
     { at: '2026-01-05T00:00:00.000Z', gate: 'typecheck', outcome: 'failed', reason: 'two type errors' },
   ]);
@@ -257,5 +257,5 @@ test('a Validação of the index is the gate the Builder declared on delivery, w
     }),
     null,
   );
-  assert.deepEqual(captured.validations, [{ at: '2026-01-04T00:00:00.000Z', gate: 'test:ci', outcome: 'not-run', reason: 'no time' }]);
+  assert.deepEqual(captured.gates, [{ at: '2026-01-04T00:00:00.000Z', gate: 'test:ci', outcome: 'not-run', reason: 'no time' }]);
 });

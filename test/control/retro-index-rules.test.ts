@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { hostPathFree, retroWorkIndexText, withoutHostPaths, type RetroWorkIndex } from '../../src/control/rules/retro-index.js';
 
 // The index the Factory writes for each Work it hands to the Retrospector: the timeline, the signals, the Corrections, the Opinions, the
-// Findings, the Treatments, the Validations and the cost, and no path of the Host.
+// Findings, the Treatments, the declared gates and the cost, and no path of the Host.
 const facts = (patch: Partial<RetroWorkIndex> = {}): RetroWorkIndex => ({
   ticket: 'acme/project#12',
   repository: 'acme/project',
@@ -17,7 +17,7 @@ const facts = (patch: Partial<RetroWorkIndex> = {}): RetroWorkIndex => ({
   opinions: [{ round: 1, role: 'standards', conclusion: 'clean', code: null }],
   findings: [{ round: 1, role: 'spec', summary: 'the page misses the validation' }],
   treatments: [{ round: 1, role: 'spec', finding: 'F1', outcome: 'fixed', justification: null }],
-  validations: [{ at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null }],
+  gates: [{ at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null }],
   ...patch,
 });
 
@@ -43,7 +43,7 @@ test('the index carries every item the Retrospector decides on, and the cost as 
     'round 1 · spec · the page misses the validation',
     '## Treatments',
     'round 1 · spec · fixed · F1',
-    '## Validations',
+    '## Declared gates',
     '2026-01-05T00:00:00.000Z test:ci · passed',
   ])
     assert.ok(text.includes(rule), rule);

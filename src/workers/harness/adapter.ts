@@ -12,7 +12,7 @@ export type WorkerSessionOptions = Omit<Parameters<PiWorkerSession>[0], 'profile
 };
 export type WorkerSessionResult = Awaited<ReturnType<PiWorkerSession | ClaudeCodeWorkerSession>>;
 /** What a Triager session gets besides its profile, the same on every Harness. */
-export type TriagerSessionOptions = Omit<import('../triager-session.js').TriagerSessionOptions, 'profile'>;
+export type TriagerSessionOptions = Omit<import('../triager-session.js').InvestigationSessionOptions, 'profile'>;
 export type TriagerSessionResult = Awaited<ReturnType<(typeof import('../claude-code-triager-session.js'))['runClaudeCodeTriagerSession']>>;
 
 /**

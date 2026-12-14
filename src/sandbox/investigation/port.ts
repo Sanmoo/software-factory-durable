@@ -15,6 +15,8 @@ export type InvestigationOccupantKind = string;
 
 /** The kind of the Triager of Triage requests: its attempts keep the unit names they always had (`factory-triage-<attempt>.service`). */
 export const triageOccupantKind: InvestigationOccupantKind = 'triage';
+/** The kind of the Retrospector of one Retro: its attempts have units and directories of their own (`factory-retro-<attempt>.service`). */
+export const retroOccupantKind: InvestigationOccupantKind = 'retro';
 /** The kind travels in a unit name and in a directory: lowercase letters and digits, starting with a letter, at most 32. */
 export const occupantKindPattern = /^[a-z][a-z0-9]{0,31}$/;
 
