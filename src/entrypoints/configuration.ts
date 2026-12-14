@@ -138,6 +138,11 @@ const readingErrors = (
   definition: { valid: true } | { valid: false; errors: readonly { code: string; path: string; message?: string }[] },
   adapters: readonly { code: string; path: string; message?: string }[],
 ) => [...(parsed.valid ? [] : parsed.errors), ...(definition.valid ? [] : definition.errors), ...adapters];
+/** The Retro period against the retention of the Work details: a refused file has its own errors already, so only a valid pair is decided. */
+const retentionErrors = (
+  parsed: ReturnType<typeof parseInstallationConfiguration>,
+  definition: { valid: true; effective: FactoryDefinition } | { valid: false; errors: readonly { code: string; path: string; message?: string }[] },
+) => (parsed.valid && definition.valid ? retroRetentionErrors(definition.effective.retro, parsed.effective.retentionDays) : []);
 /** The installation's configuration as the Controller reads it: the schema's, with the adapters the Sandbox selected; undefined when the schema refuses it. */
 const installationConfiguration = (
   parsed: ReturnType<typeof parseInstallationConfiguration>,
@@ -168,7 +173,8 @@ type DefinitionReading<Composed> = {
   compose: ComposeEffectiveDefinition<Composed> | undefined;
   probe: InvestigationHostProbe;
 };
-/** The composer of the definitions read over `installation`: each one's blocks over it, with the Triage its Ticket sources ask of this Host. */
+/** The composer of the definitions read over `installation`: each one's blocks over it, with the Triage its Ticket sources ask of this Host,
+ * and refused where its Retro period reaches the retention of the Work details, the rule only a reading of both files decides. */
 export const definitionComposer =
   <Composed>(
     installation: InstallationEffective,
@@ -176,6 +182,10 @@ export const definitionComposer =
     compose: ComposeEffectiveDefinition<Composed>,
   ): FactoryDefinitionComposer<Composed> =>
   async definition => {
+    // The Retro period is decided by both files, so a definition a repository gives is refused here, where it meets the installation, and a
+    // tip that reaches the retention is never applied.
+    const retention = retroRetentionErrors(definition.retro, installation.retentionDays);
+    if (retention.length > 0) return { status: 'refused', errors: retention };
     const effective = definitionOver(installation, definition);
     return compose(effective, await triageOfDefinition(effective, probe));
   };
@@ -296,7 +306,7 @@ export async function readConfiguration<Composed = undefined>(
   // The adapters the list names and the Sandbox's profile of each: a list it refuses refuses the reading.
   const adaptersRefused = selection.status !== 'selected' || errors.length > 0;
   // A Retro whose period reaches the retention of the Work details would hand over Works the retention already erased: it is refused.
-  const retention = retroRetentionErrors(parsed, definition);
+  const retention = retentionErrors(parsed, definition);
   if (!installation || !definition.valid || adaptersRefused || retention.length > 0) {
     return {
       checks,

@@ -527,12 +527,9 @@ export function configurationDocument(text: string): unknown {
 /**
  * The Retro period against the retention of the Work details: `everyDays` stays at least 1 (the schema's own rule) AND below the
  * installation's `retentionDays`, so a Retro never hands over a Work the retention already erased. The retention is declared by
- * config.yaml and the period by factory.yaml, so only a read of both files decides it; any refused file has its own errors already.
+ * config.yaml and the period by factory.yaml, so only a reading of both decides it, whichever file the definition came from.
  */
-export function retroRetentionErrors(installation: Parsed<InstallationConfiguration>, definition: Parsed<FactoryDefinition>): ConfigurationError[] {
-  if (!installation.valid || !definition.valid) return [];
-  const { retro } = definition.effective;
-  const { retentionDays } = installation.effective;
+export function retroRetentionErrors(retro: RetroConfiguration | undefined, retentionDays: number): ConfigurationError[] {
   if (!retro || retro.everyDays < retentionDays) return [];
   return [
     {
