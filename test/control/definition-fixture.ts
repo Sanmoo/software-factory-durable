@@ -164,14 +164,21 @@ export function executionDoubles(world: Remote, options: { capacity?: number; ha
  * A real Control over a temporary storage, with the doubled GitHub (tracker, code repository and delivery reads), the Execution boundaries
  * and a manual polling clock the test advances one owner cycle at a time. `seed` writes a storage before the Control opens it.
  */
+/** What a definition port the test composes itself is given: the installation root, the doubled GitHub and the Execution boundaries. */
+export type DefinitionContext = { root: string; github: ReturnType<typeof githubDoubles>; execution: ReturnType<typeof executionDoubles> };
+
 export async function definitionHarness(
   t: { after(fn: () => Promise<void>): void },
   input: {
     remote: Remote;
     hang?: () => Promise<void>;
+    /** Slots of the doubled Sandbox adapter (absent: one). */
+    capacity?: number;
     seed?: (session: Session) => Promise<void>;
     /** The executable repositories the definition in force has at the start (absent: the doubled repository). */
     initial?: (typeof scope)[];
+    /** The definition port the Control opens with (absent: the doubled one the test publishes its definitions into). */
+    definition?: (context: DefinitionContext) => FactoryDefinitionPort | undefined;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-definition-flow-'));
@@ -179,7 +186,11 @@ export async function definitionHarness(
   const deliveryState: { pull: OwnPullRequestFacts | 'unavailable'; branch: Record<string, string> } = { pull: ownFacts(), branch: {} };
   const delivery = deliveryRepository(deliveryState);
   const calls: string[] = [];
-  const execution = executionDoubles(input.remote, { hang: input.hang, calls });
+  const execution = executionDoubles(input.remote, {
+    calls,
+    ...(input.hang ? { hang: input.hang } : {}),
+    ...(input.capacity === undefined ? {} : { capacity: input.capacity }),
+  });
   const time = manualClock();
   const initial = input.initial ?? [scope];
   const access: AccessDependencies = {
@@ -199,13 +210,14 @@ export async function definitionHarness(
     await store.close();
   }
   const definition = definitionDoubles({ ports: execution.ports, access, repositories: initial });
+  const port = input.definition?.({ root: dir, github, execution }) ?? definition.port;
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: execution.ports,
     access,
     polling: { intervalSeconds: 60, clock: time.clock },
-    definition: definition.port,
+    ...(port ? { definition: port } : {}),
   });
   const stop = new AbortController();
   const running = time.watch(control.run(stop.signal));
@@ -235,5 +247,22 @@ export async function definitionHarness(
       20,
     );
   const accept = (request: ControlInput) => control.accept(request);
-  return { control, github, delivery, pulls: deliveryState, calls, definition, time, works, work, shown, status, cycle, until, accept };
+  return {
+    control,
+    dir,
+    github,
+    execution,
+    delivery,
+    pulls: deliveryState,
+    calls,
+    definition,
+    time,
+    works,
+    work,
+    shown,
+    status,
+    cycle,
+    until,
+    accept,
+  };
 }
