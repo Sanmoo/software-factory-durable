@@ -155,6 +155,10 @@
     "test/runner/fresh-tree.test.ts": {
       "full": true,
       "reason": "Nightly only: 143 s in the ci lane is too expensive for the per-integration gate (supervisor, 2026-11-15); the ordering rule is covered in fast by runner.test.ts. Detached temp worktree of HEAD plus a 273 MB node_modules copy, then the whole ci static stage (tsc once, ESLint, dependency-cruiser) in it. ~40 s alone, 143 s in the ci lane at load ~15 (2026-11-15)."
+    },
+    "test/workers/claude-code-retrospector-process.test.ts": {
+      "slow": true,
+      "reason": "Launches the real Claude Code binary under a Retrospector agent process in each of its 2 tests: the accepted result ends the session and a Host refusal is terminal. 2.5 s alone (2026-12-14). The Retrospector policies run in the doubled Harness in claude-code-retrospector-session.test.ts."
     }
   }
 }

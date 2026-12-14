@@ -62,6 +62,27 @@ test('the Triager on the Claude Code Harness is accepted with any Anthropic mode
   assert.match(triager[3]?.message ?? '', /runs the Triager with claude-triager: proven by a real acceptance; model access not tested offline/);
 });
 
+test('the Retrospector on the Claude Code Harness is accepted with any Anthropic model id and marked as not yet proven', () => {
+  const checks = productionModelChecks({
+    builder: pi,
+    standards: pi,
+    spec: pi,
+    triager: pi,
+    retro: { provider: 'anthropic', model: 'claude-retro', harness: 'claude-code', credentialFile },
+  });
+  assert.deepEqual(
+    checks.map(check => [check.id, check.status]),
+    [
+      ['worker-profile:builder', 'ok'],
+      ['worker-profile:standards', 'ok'],
+      ['worker-profile:spec', 'ok'],
+      ['worker-profile:triager', 'ok'],
+      ['worker-profile:retro', 'unverified'],
+    ],
+  );
+  assert.match(checks[4]?.message ?? '', /runs the Retrospector with claude-retro: accepted and not yet proven by a real acceptance/);
+});
+
 test('the doctor accepts the Builder and the Reviewers on opencode-go with the API key, and names the accepted models of a refused one', () => {
   const opencodeGo = { provider: 'opencode-go', model: 'deepseek-v4.1-flash', harness: 'pi' as const, credentialFile: 'credentials/opencode-go.json' };
   const checks = productionModelChecks({ builder: opencodeGo, standards: opencodeGo, spec: pi, triager: { provider: 'openai', model: 'other-model' } });

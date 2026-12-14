@@ -80,5 +80,6 @@ export const piHarness: HarnessAdapter<ReviewerProfile> = {
   credentialKind: async profile => ('auth' in profile ? profile.auth : 'api-key'),
   workerSession: async (options, invocation, receipt) => (await import('../worker-session.js')).executeSession(options, invocation, receipt),
   triagerSession: async options => (await import('../triager-session.js')).runTriagerSession(options),
+  retrospectorSession: async options => (await import('../retrospector-session.js')).runRetrospectorSession(options),
   sessionUsage: piSessionUsage,
 };

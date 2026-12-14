@@ -3,6 +3,9 @@ import { retrospectorAttemptLimits, retrospectorTools, type RetrospectorHost } f
 import { runInvestigationSession, type InvestigationSessionResult } from './triager-session.js';
 import type { ReviewerProfile } from './worker-start.js';
 
+/** How one Retrospector session ended, on either Harness: a session result, or the failure the Harness reports instead. */
+export type RetrospectorSessionResult = InvestigationSessionResult | { status: 'failure'; code: string };
+
 export type RetrospectorSessionOptions = {
   profile: ReviewerProfile;
   /** The complete first prompt (the pack's `retro` template, already filled). Sent as it is: no template of the session expands it. */
@@ -20,7 +23,7 @@ export type RetrospectorSessionOptions = {
  * clone request and no `ask_user`; there is no tracker write. An accepted result ends it: no further model request or tool call starts.
  * Never continued: every attempt is a new session.
  */
-export async function runRetrospectorSession(options: RetrospectorSessionOptions): Promise<InvestigationSessionResult> {
+export async function runRetrospectorSession(options: RetrospectorSessionOptions): Promise<RetrospectorSessionResult> {
   return runInvestigationSession<RetrospectorHost>({
     ...options,
     tools: retrospectorTools,

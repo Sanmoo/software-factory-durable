@@ -6,11 +6,13 @@ import { triageAttemptPattern } from '../contracts/index.js';
 import { connect, listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js';
 import { agentProfileDirectory, profileSessionsDirectory } from '../platform/host/index.js';
+import { retrospectorSession } from './harness/index.js';
+import type { WorkerProfile } from './harness/types.js';
 import { loadSkillPack, retrospectorActivationPrompt, skillPacks, type RetrospectorActivation, type SkillPackId } from './skill-pack.js';
 import type { RetrospectorHost } from './retrospector-tools.js';
-import type { ReviewerProfile } from './worker-start.js';
 
 export type { RetrospectorHost } from './retrospector-tools.js';
+export { retrospectorToolNames } from './retrospector-tools.js';
 
 // The Host side of one Retrospector attempt and the agent process it talks to. The agent runs inside the attempt's Investigation
 // Environment unit, outside the command confinement; the environment starts it, never the Control, so its bootstrap is a private file and
@@ -54,8 +56,8 @@ type ActivatedRetrospector = {
 export type RetrospectorConfiguration = {
   /** Installation root; the attempts live under `<root>/retro/a/<attempt>` (private). */
   root: string;
-  /** The `retro` role's profile. The Pi only: the configuration refuses Claude Code for this role, which has no other Harness yet. */
-  profile: ReviewerProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
+  /** The `retro` role's profile on its Harness. */
+  profile: WorkerProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
   skillPack: SkillPackId;
   /** The agent start for a bootstrap file: the fixed Retrospector entrypoint in production. */
   agent(bootstrap: string): InvestigationAgent;
@@ -204,11 +206,10 @@ export async function runRetrospectorAgent(
   try {
     let completion: z.infer<typeof completionSchema>;
     try {
-      const profile = bootstrap.profile as unknown as ReviewerProfile;
+      const profile = bootstrap.profile as unknown as WorkerProfile;
       const shell = await options.shell(bootstrap.attempt, bootstrap.factoryRoot);
-      // The session is loaded only when it runs: the registry the controller loads at its start never pulls the Pi SDK in.
-      const { runRetrospectorSession } = await import('./retrospector-session.js');
-      completion = await runRetrospectorSession({ prompt: bootstrap.prompt, shell, host, signal, profile, factoryRoot: bootstrap.factoryRoot });
+      // The session of the profile's Harness; the Claude Code one never loads the Pi SDK.
+      completion = await retrospectorSession({ prompt: bootstrap.prompt, shell, host, signal, profile, factoryRoot: bootstrap.factoryRoot });
     } catch (error) {
       // Allowlisted codes only: never an exception text, provider output or a path.
       const named = error instanceof Error ? error.message : (error as { code?: unknown } | null)?.code;

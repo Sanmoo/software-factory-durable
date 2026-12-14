@@ -191,14 +191,18 @@ function conclude(hooks: Hooks): ToolDefinition {
   };
 }
 
+export const retrospectorToolNames = ['bash', 'read', 'concluir_retro'] as const;
+
 /** The three tools of a Retrospector session, in the order they are offered: the shell and read of the environment, and the result. */
 export function retrospectorTools(hooks: Hooks): ToolDefinition[] {
-  const counted = (tool: ToolDefinition): ToolDefinition => ({
+  const tools = [bash(hooks), read(hooks), conclude(hooks)];
+  return tools.map(tool => ({
     ...tool,
     async execute(...args) {
+      // No call starts after the accepted or terminal refused result, whatever the tool (`concluir_retro` answers that itself).
+      if (tool.name !== 'concluir_retro' && hooks.concluded()) throw new Error('RETRO_CONCLUDED');
       hooks.onCall?.(tool.name);
       return tool.execute(...args);
     },
-  });
-  return [counted(bash(hooks)), counted(read(hooks)), counted(conclude(hooks))];
+  }));
 }

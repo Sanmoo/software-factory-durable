@@ -1451,6 +1451,9 @@ Given('uma instalação com os Sandboxes no Lizard', function (this: FactoryWorl
 Given('uma instalação com os Revisores no Harness Claude Code', function (this: FactoryWorld) {
   this.reviewersOnClaudeCode();
 });
+Given('uma instalação com o Retrospector no Harness Claude Code', function (this: FactoryWorld) {
+  this.retrospectorOnClaudeCode();
+});
 Given('um Trabalho em revisão', function (this: FactoryWorld) {
   return replay(this, [...toExecuting, builderProposes]);
 });

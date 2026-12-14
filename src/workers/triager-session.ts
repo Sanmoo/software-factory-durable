@@ -89,7 +89,8 @@ const resources = (systemPrompt: string): ResourceLoader => ({
  * The roots of worker profiles the credential store must stay out of. The one of the Works' workers only exists once a Work has run, and
  * the store refuses a root that does not exist: an absent one has nothing to keep apart and is left out.
  */
-export const workerProfileRoots = (factoryRoot: string): string[] => [join(factoryRoot, 'r'), join(factoryRoot, 'triage')].filter(path => existsSync(path));
+export const workerProfileRoots = (factoryRoot: string): string[] =>
+  [join(factoryRoot, 'r'), join(factoryRoot, 'triage'), join(factoryRoot, 'retro')].filter(path => existsSync(path));
 
 /** The profile's model runtime: the Factory OAuth store for the release profile, the profile's own key otherwise. Never a personal one. */
 async function openRuntime<Host>(options: InvestigationSessionOptions<Host>, secrets: string[], signal: AbortSignal) {
