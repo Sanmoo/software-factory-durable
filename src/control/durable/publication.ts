@@ -50,12 +50,14 @@ import type { Session } from './store.js';
 // Durable commits of ticket 14's publication dimension (spec §3.3/§9.1). Every remote observation happens OUTSIDE these commits; each
 // commit re-checks that the Work, its basis and the Execution it observed are still the same before recording anything.
 
-const history = (
+/** Appends one entry to the Work history of the publication dimension (the publication, Stack and Base steps share this origin). */
+export const publicationHistory = (
   work: WorkRecord,
   event: Extract<WorkRecord['history'][number], { origin: 'controller-publication' }>['event'],
   executionId: string | null,
   detail: string,
 ) => work.history.push({ at: new Date().toISOString(), event, origin: 'controller-publication', executionId, detail: detail.slice(0, 512) });
+const history = publicationHistory;
 const executions = (work: WorkRecord) => [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])];
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export const publicationImpediment = 'PUBLICATION_BLOCKED';

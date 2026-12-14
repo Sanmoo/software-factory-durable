@@ -11,6 +11,7 @@ import { configuredRepositoryOf } from './own-merge.js';
 import { readOriginOf } from './origin-read.js';
 import { liftBaseAbsent } from './execution.js';
 import { baseHeadOf, settledOf } from './repair.js';
+import { publicationHistory } from './publication.js';
 import { guardedChange, openCurrentWork, readWork, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -21,9 +22,6 @@ const completionsPerPass = 4;
 type OwnPull = { configured: GitHubScope; pullRequest: number };
 /** The top of a stack as another Work of the Factory: its work_id, Ticket, pull request and branch. */
 type Top = { base: string; ticket: string; basePullRequest: number; branch: string };
-
-const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-publication' }>['event'], detail: string) =>
-  work.history.push({ at: new Date().toISOString(), event, origin: 'controller-publication', executionId: null, detail: detail.slice(0, 512) });
 
 /**
  * The Stacked Work and Base desk: on each publication pass it reads GitHub for the Base's branch and for the stack of a Work, makes the
@@ -96,7 +94,7 @@ export function createStackedWorkDesk(deps: {
         stack: input.stack,
         at: new Date().toISOString(),
       };
-      history(work, 'stack-joined', `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.stack}`);
+      publicationHistory(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.stack}`);
       return 'recorded' as const;
     });
   }
@@ -114,7 +112,7 @@ export function createStackedWorkDesk(deps: {
       const pull = publication?.pullRequest;
       if (work.stack?.stack != null || !publication || pull?.number !== input.pullRequest) return 'stale' as const;
       const at = new Date().toISOString();
-      history(work, 'stack-retargeted', `#${input.pullRequest}:${publication.base}->${input.branch} (top #${input.basePullRequest})`);
+      publicationHistory(work, 'stack-retargeted', null, `#${input.pullRequest}:${publication.base}->${input.branch} (top #${input.basePullRequest})`);
       publication.base = input.branch;
       publication.pullRequest = { ...pull, base: input.branch };
       publication.updatedAt = at;
@@ -153,13 +151,13 @@ export function createStackedWorkDesk(deps: {
         if (sameStop(current, next)) return 'unchanged' as const;
         work.stackStop = next;
         work.impediments = [...others, impediment({ code: stackStopImpediment, scope: 'work', since: at, nextStep: stackStopStep(next) })];
-        history(work, 'stack-stopped', stackStopStep(next));
+        publicationHistory(work, 'stack-stopped', null, stackStopStep(next));
         return 'stopped' as const;
       }
       if (!current || !lifts.includes(current.cause)) return 'unchanged' as const;
       work.stackStop = null;
       work.impediments = others;
-      history(work, 'stack-resumed', current.cause);
+      publicationHistory(work, 'stack-resumed', null, current.cause);
       return 'resumed' as const;
     });
   }
