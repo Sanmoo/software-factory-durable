@@ -28,7 +28,7 @@ export async function operator(t: { after(fn: () => Promise<void> | void): void 
 /** Runs the CLI's `main` in-process against the world's Control over the same socket; what it prints is captured as its output. */
 export async function inProcessOperator(t: { after(fn: () => Promise<void> | void): void }, w: World) {
   await serve(t, w);
-  return inProcessCli(w);
+  return Object.assign(inProcessCli(w), { text: inProcessText(w) });
 }
 
 /** Both operators over one socket: `main` in-process for the views, the process for what only the process shows. */
@@ -56,6 +56,14 @@ function processCli(w: World) {
 function inProcessCli(w: World) {
   return async (...args: string[]): Promise<CliResult> => {
     const result = await runMain([...args, '--root', w.root, '--json']);
+    return { ...result, json: result.stdout ? JSON.parse(result.stdout) : undefined };
+  };
+}
+
+/** The same `main` in-process, printing the text the Operator reads: the command as given, without `--json` added. */
+function inProcessText(w: World) {
+  return async (...args: string[]): Promise<CliResult> => {
+    const result = await runMain([...args, '--root', w.root]);
     return { ...result, json: result.stdout ? JSON.parse(result.stdout) : undefined };
   };
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
-import type { QuestionView, RefusedTicketView, ShowView } from '../../src/control/index.js';
+import type { ControlStatus, QuestionView, RefusedTicketView, ShowView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { failedGateReason } from '../control/publication-doubles.js';
 import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
@@ -1608,6 +1608,62 @@ Then('a CLI mostra a transição da Execução do Ticket {string} para a Defini�
   return statusShown(this, `a transição da Execução do Ticket "${name}"`, status =>
     (status.definitionTransitions ?? []).some(item => item.commit === this.definitionCommits.at(-2)),
   );
+});
+/** The transition `status` lists, by the Work and the commit each Execution still runs: the same in the text and in `--json`. */
+const transitionItems = (view: ControlStatus) =>
+  (view.definitionTransitions ?? []).map(({ work_id, executionId, commit }) => ({ work_id, executionId, commit }));
+
+/** The Painel's line of the Executions still running under the Factory definition the installation replaced. */
+const previousDefinition = (page: string) => /<p class="note">([\s\S]*?Definição da fábrica anterior[\s\S]*?)<\/p>/.exec(page)?.[1];
+
+Then('a CLI mostra a transição só na Execução do Ticket {string}, em texto e em --json', async function (this: FactoryWorld, name: string) {
+  const previous = this.definitionCommits.at(-2)!;
+  const [work] = await worksOf(this, name);
+  if (!work?.execution) throw new Error(`a CLI não mostra a Execução do Ticket "${name}"`);
+  const expected = [{ work_id: work.work_id, executionId: work.execution.executionId, commit: previous }];
+  let last: unknown;
+  return this.until(
+    () => `a CLI não mostra a transição só na Execução do Ticket "${name}": ${JSON.stringify(last)}`,
+    async () => {
+      const status = await this.status();
+      const text = await this.statusText();
+      const [json, printed] = [transitionItems(status), transitionItems(text.view)];
+      last = { json, printed, oldCommitInText: text.text.includes(previous) };
+      return json.length === expected.length &&
+        JSON.stringify(json) === JSON.stringify(expected) &&
+        JSON.stringify(printed) === JSON.stringify(expected) &&
+        text.text.includes(previous)
+        ? true
+        : undefined;
+    },
+  );
+});
+Then('o Painel mostra a transição só na Execução do Ticket {string}', async function (this: FactoryWorld, name: string) {
+  const previous = this.definitionCommits.at(-2)!;
+  const [work] = await worksOf(this, name);
+  if (!work) throw new Error(`a CLI não mostra Trabalho do Ticket "${name}"`);
+  return homeShown(this, `o Painel não mostra a transição da Execução do Ticket "${name}"`, page => {
+    const shown = previousDefinition(page);
+    const works = [...(shown ?? '').matchAll(/\/works\/([^"/]+)/g)].map(match => decodeURIComponent(match[1]!));
+    return shown !== undefined && works.length > 0 && works.every(item => item === work.work_id) && shown.includes(previous);
+  });
+});
+Then('a CLI deixa de mostrar a transição da Execução do Ticket {string}', function (this: FactoryWorld, name: string) {
+  const previous = this.definitionCommits.at(-2)!;
+  let last: unknown;
+  return this.until(
+    () => `a CLI continua mostrando a transição da Execução do Ticket "${name}": ${JSON.stringify(last)}`,
+    async () => {
+      const status = await this.status();
+      const text = await this.statusText();
+      const [json, printed] = [transitionItems(status), transitionItems(text.view)];
+      last = { json, printed, oldCommitInText: text.text.includes(previous) };
+      return json.length === 0 && printed.length === 0 && !text.text.includes(previous) ? true : undefined;
+    },
+  );
+});
+Then('o Painel deixa de mostrar a transição', function (this: FactoryWorld) {
+  return homeShown(this, 'o Painel continua mostrando a transição', page => previousDefinition(page) === undefined);
 });
 Then('a fábrica não reiniciou', async function (this: FactoryWorld) {
   await this.status();

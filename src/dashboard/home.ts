@@ -1,4 +1,4 @@
-import type { ListView, ListWorkSummary } from '../control/index.js';
+import type { ControlStatus, ListView, ListWorkSummary } from '../control/index.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { githubUsage } from './github.js';
@@ -31,6 +31,23 @@ const labels: Record<string, string> = {
 };
 const results: Record<string, string> = { cancelled: 'Cancelado', 'closed-unmerged': 'PR fechado sem merge' };
 
+/**
+ * The Executions still running under the Factory definition the installation replaced, each in the commit it fixed: the transition, shown
+ * while it lasts. The definition in force is the Installation block's; an Execution in it appears here never.
+ */
+function previousDefinition(status: ControlStatus): Html | null {
+  const transitions = status.definitionTransitions;
+  if (!transitions?.length) return null;
+  const lead =
+    transitions.length === 1
+      ? '1 Execução continua na Definição da fábrica anterior, no commit que fixou'
+      : `${transitions.length} Execuções continuam na Definição da fábrica anterior, cada uma no commit que fixou`;
+  return html`<p class="note">
+    ${lead}:
+    ${transitions.map((item, index) => html`${index ? ' · ' : ''}<a href="${workPath(item.work_id)}">${item.work_id}</a> <code>${item.commit}</code>`)}.
+  </p>`;
+}
+
 /** The row title: the controller's next step, otherwise a label of the result or of the phase (the code itself when unknown). */
 const title = ({ result, phase }: ListWork) => phase.nextStep ?? results[result] ?? labels[phase.code] ?? phase.code;
 
@@ -49,9 +66,18 @@ export const maxPages = 10;
 
 /** What the main screen shows of `status` and `list` in its designed place; everything else goes to "Instalação". */
 const placed = new Set([
-  ...['paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'questions.open', 'delivery.cleanup.pending', 'github', 'polling.repositories.*.refusals'].map(
-    path => `status.${path}`,
-  ),
+  ...[
+    'paused',
+    'definitionTransitions',
+    'dispatch',
+    'dispatchReason',
+    'slots',
+    'queues',
+    'questions.open',
+    'delivery.cleanup.pending',
+    'github',
+    'polling.repositories.*.refusals',
+  ].map(path => `status.${path}`),
   ...['kind', 'paused', 'dispatch', 'dispatchReason', 'slots', 'queues', 'works', 'page'].map(path => `list.${path}`),
 ]);
 
@@ -73,7 +99,7 @@ export const home: Screen = {
     const [first, last] = [pages[0]!, pages.at(-1)!];
     const works = pages.flatMap(page => page.works);
     const groups: Turn[] = ['Sua vez', 'Vez da fábrica', 'Encerrados'];
-    return html`${
+    return html`${previousDefinition(status)}${
       last.page.nextCursor !== null
         ? html`<p class="note warn">
             Esta lista incompleta mostra ${works.length} de ${last.page.total} Trabalhos: ${maxPages} páginas não chegaram ao fim, e os mais recentes ficaram de

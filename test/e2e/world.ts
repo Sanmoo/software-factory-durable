@@ -386,6 +386,16 @@ export class FactoryWorld {
     return shown;
   }
 
+  /** `factory status` as the CLI prints it without `--json`: the text the Operator reads, with the view it printed parsed. */
+  async statusText(): Promise<{ text: string; view: ControlStatus }> {
+    const { cli } = await this.factory();
+    const result = await cli.text('status');
+    if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
+    const view = result.json as ControlStatus;
+    this.runIds.add(view.controller_run_id);
+    return { text: result.stdout, view };
+  }
+
   /** The number of the Ticket `name`; without a name, the scenario's only Ticket, refused when the scenario names its Tickets. */
   ticketNumber(name?: string): number {
     if (name === undefined) {
