@@ -1,8 +1,14 @@
 // The pure rules of the Retro: which Works a Retro may take at all (eligible), which of the ones it may take are difficult, the order and the
-// fixed ceiling of what one Retro hands to the Retrospector, and what a Retro settles when nothing is investigated. Every fact of a Work
-// arrives by parameter; the clock, the storage and the agent are the callers'.
-
-import type { RetroWorkState } from './retro-result.js';
+// fixed ceiling of what one Retro hands to the Retrospector, what a Retro settles when nothing is investigated, and how many attempts and how
+// much investigation time it has left. Every fact arrives by parameter; the clock, the storage and the agent are the callers'.
+import {
+  holdsInvestigationCapacity,
+  investigationBalance,
+  permanentAttemptCodes,
+  type InvestigationAttemptFacts,
+  type InvestigationBudget,
+} from './investigation.js';
+import { retroResultRefusal, type RetroWorkState } from './retro-result.js';
 
 /** The two Retro outputs of the definition, with the defaults of an absent block: both on. */
 export const retroOutputs = (settings: { repository?: boolean; factory?: boolean } | undefined) => ({
@@ -140,4 +146,33 @@ export function retroSettlement(works: readonly RetroWorkFacts[]): RetroSettleme
     chosen: [],
     passing: works.filter(work => retroEligible(work) && difficultWorkSignals(work).length === 0).map(work => work.work_id),
   };
+}
+
+// ---- The limits of one Retro: investigation time and attempts ----
+/** The two installation limits of one Retro (`retro.investigationMinutes`, `retro.attempts`). */
+export type RetroBudget = InvestigationBudget;
+/** The investigation clock ran out during the attempt, or no time is left for another one. */
+export const retroTimeExhausted = 'RETRO_INVESTIGATION_TIME_EXHAUSTED';
+/** The last attempt of the Retro ended without a result. */
+export const retroAttemptsExhausted = 'RETRO_ATTEMPTS_EXHAUSTED';
+/** The code an attempt or a Retro cancelled by the operator ends with. */
+export const retroCancelledByOperator = 'CANCELLED_BY_OPERATOR';
+/** An attempt holds the single unit of Retro capacity until the environment CONFIRMED its cessation. */
+export const holdsRetroCapacity = holdsInvestigationCapacity;
+
+/** What a Retro has left: only the time of its ended attempts is spent, the waiting costs nothing and a restart gives nothing back. */
+export const retroBalance = investigationBalance;
+
+/**
+ * What becomes of a Retro still `investigating` when its latest attempt (the last of `attempts`) ended without a result: a new session when
+ * the end was transient and both attempts and time are left, `failed` with the code of the axis that ran out otherwise. A result refused by
+ * the validation and a refusal of the release profile itself are not transient: they fail with their own code.
+ */
+export function afterRetroAttempt(budget: RetroBudget, attempts: readonly InvestigationAttemptFacts[]): { retry: true } | { retry: false; code: string } {
+  const code = attempts.at(-1)?.end?.code ?? 'RETRO_ATTEMPT_FAILED';
+  const balance = investigationBalance(budget, attempts);
+  if (code === retroTimeExhausted || balance.remainingMs <= 0) return { retry: false, code: retroTimeExhausted };
+  if (retroResultRefusal(code) || permanentAttemptCodes.includes(code)) return { retry: false, code };
+  if (balance.attemptsLeft <= 0) return { retry: false, code: retroAttemptsExhausted };
+  return { retry: true };
 }

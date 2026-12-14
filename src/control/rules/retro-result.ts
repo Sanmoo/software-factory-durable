@@ -4,6 +4,11 @@
 
 import { builderNoteMaxChars, builderNoteTextCode } from '../../contracts/index.js';
 
+/** The code of an attempt whose session ended without registering a result: transient, another session may register one. */
+export const retroResultNotRecorded = 'RETRO_RESULT_NOT_RECORDED';
+/** The code of a result refused by the validation: another session would be refused alike, so the attempt is not retried. */
+export const retroResultRefusal = (code: string) => code.startsWith('RETRO_RESULT_') && code !== retroResultNotRecorded;
+
 export const retroWorkStates = ['investigated', 'addressed', 'not-reached'] as const;
 /** What became of one handed Work: its sessions were read, what treated it is known, or it was not reached (time or room). */
 export type RetroWorkState = (typeof retroWorkStates)[number];

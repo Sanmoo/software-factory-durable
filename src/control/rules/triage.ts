@@ -1,5 +1,12 @@
 // Pure rules of the Triage request from `needs-triage` up to `queued`. No I/O, clock, storage or tracker
 // types: callers pass the observed facts. A decision here never writes to the tracker and never creates a Work.
+import {
+  holdsInvestigationCapacity,
+  investigationBalance,
+  permanentAttemptCodes,
+  type InvestigationAttemptFacts,
+  type InvestigationBudget,
+} from './investigation.js';
 
 /** The seven states of a Triage request. There is no retry state: between attempts the request is `queued` again. */
 export const triageRequestStates = ['queued', 'investigating', 'suspended', 'publishing', 'concluded', 'abandoned', 'failed'] as const;
@@ -153,8 +160,7 @@ export const triageHoldNextStep: Record<TriageHoldCode, string> = {
  * An attempt holds Triage capacity from its start until the environment CONFIRMED its cessation, whatever became of its
  * request (a request abandoned while investigating is terminal at once; its attempt is not over).
  */
-export const holdsTriageCapacity = (attempt: { end: { cessation: { cessationConfirmed: boolean }; attestation?: unknown } | null }) =>
-  !attempt.end || !(attempt.end.cessation.cessationConfirmed || attempt.end.attestation);
+export const holdsTriageCapacity = holdsInvestigationCapacity;
 /** Why an attempt that ended without a recorded Verdict ended, from what its session reported. */
 export function attemptEndCode(completion: { status: 'failure'; code: string } | { status: 'completed' | 'interrupted'; closedBy: string | null }): string {
   if (completion.status === 'failure') return completion.code;
@@ -172,43 +178,20 @@ export const startHold = (request: { state: TriageRequestState; startHold?: { co
 
 // ---- The budget of a request, the Triage capacity and the retained capacity ----
 /** The two installation limits of one request (`triager.investigationMinutes`, `triager.attempts`); the third axis is the model's, per attempt. */
-export type TriageBudget = { investigationMs: number; attempts: number };
+export type TriageBudget = InvestigationBudget;
 /** What the rules read of an attempt record: the investigation time it spent and how its stop was answered (`end: null` = still open). */
-type TriageAttemptFacts = {
-  end: { at: string; code: string; spentMs?: number; cessation: { cessationConfirmed: boolean; code?: string }; attestation?: unknown } | null;
-};
+type TriageAttemptFacts = InvestigationAttemptFacts;
 /** The investigation clock ran out during the attempt, or no time is left for another one. */
 export const triageTimeExhausted = 'TRIAGE_INVESTIGATION_TIME_EXHAUSTED';
 /** The last attempt of the request ended without a Verdict. */
 export const triageAttemptsExhausted = 'TRIAGE_ATTEMPTS_EXHAUSTED';
-/** A session the release profile itself refuses: another attempt would be refused alike, so it is not a transient failure. */
-const permanentAttemptCodes: readonly string[] = [
-  'WORKER_MODEL_MISMATCH',
-  'WORKER_THINKING_LEVEL_UNSUPPORTED',
-  'WORKER_MODEL_NOT_FOUND',
-  'WORKER_MODEL_OAUTH_UNSUPPORTED',
-];
+export { interruptedAttemptSpentMs } from './investigation.js';
 
 /**
  * What a request has left. Only the time of its attempts is spent (`end.spentMs` of each ended one, `openMs` for the one still open): the
  * queue costs nothing, and the balance is read from the durable attempts, so a restart of the Control gives nothing back.
  */
-export function triageBalance(budget: TriageBudget, attempts: readonly TriageAttemptFacts[], openMs = 0): { attemptsLeft: number; remainingMs: number } {
-  const spent = attempts.reduce((sum, attempt) => sum + Math.max(0, attempt.end ? (attempt.end.spentMs ?? 0) : openMs), 0);
-  return { attemptsLeft: Math.max(0, budget.attempts - attempts.length), remainingMs: Math.max(0, budget.investigationMs - spent) };
-}
-
-/**
- * The investigation time charged to an attempt a dead Control left open (it is never reattached: the new Control ends it at `endedAt`).
- * `recorded`: the instants its durable record gained while it ran (today: each clone delivered to its session). With one after the
- * start, the attempt is charged up to the latest: what the records show it consumed, never the span no Control was running. With none
- * the records bound nothing, and the whole span up to `endedAt` is charged, that downtime included.
- */
-export function interruptedAttemptSpentMs(input: { startedAt: number; recorded: readonly number[]; endedAt: number }): number {
-  const latest = Math.max(input.startedAt, ...input.recorded);
-  const until = latest > input.startedAt ? Math.min(latest, input.endedAt) : input.endedAt;
-  return Math.max(0, until - input.startedAt);
-}
+export const triageBalance = investigationBalance;
 
 /**
  * What becomes of a request still `investigating` when its latest attempt (the last of `attempts`) ended without a Verdict: back to the

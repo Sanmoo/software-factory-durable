@@ -6,7 +6,7 @@ import type { ControlInput, ControlReceipt, TriageAttempt, TriageInterventionRec
 import { holdsTriageCapacity, isTerminalTriageState } from '../rules/triage.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
-import { readInstallation, readRequestRecord, requestIn } from './documents.js';
+import { acceptOnce, readInstallation, readRequestRecord, recordedReceipt } from './documents.js';
 import type { Session } from './store.js';
 import { readTriageRequest, readTriageRequests, ticketTriageRequests, transitionTriageRequestIn, triageRequests } from './triage-requests.js';
 
@@ -20,32 +20,6 @@ type Refused = { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' | 'INVALID_COMMAND
 type Input = Extract<ControlInput, { operation: 'triage-cancel' | 'triage-release' | 'triage-complete' }>;
 type Receipt = TriageInterventionReceipt;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
-/** The recorded result of a request identity: its receipt for the same content, a conflict for another, undefined when it is new. */
-function recordedReceipt<R>(accepted: { input?: unknown; receipt?: unknown }, input: ControlInput): R | Refused | undefined {
-  if (!accepted.input) return undefined;
-  if (JSON.stringify(accepted.input) !== JSON.stringify(input)) return { kind: 'refused', code: 'REQUEST_ID_CONFLICT' };
-  return copy(accepted.receipt) as R;
-}
-/**
- * Deduplicated acceptance of an operator command, in ONE commit: the same identity and content returns the recorded receipt, other
- * content is `REQUEST_ID_CONFLICT`, and a new identity is decided on what the commit reads and recorded with its receipt.
- */
-export async function acceptOnce<I extends ControlInput, R extends ControlReceipt>(
-  session: Session,
-  input: I,
-  decide: (tx: Tx) => Promise<R>,
-): Promise<R | Refused> {
-  return session.commit(async tx => {
-    const accepted = await requestIn(tx, input.request_id);
-    const known = recordedReceipt<R>(accepted, input);
-    if (known) return known;
-    const receipt = await decide(tx);
-    accepted.input = input;
-    accepted.receipt = receipt;
-    return copy(receipt);
-  }, BACKGROUND_CONTEXT);
-}
 
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const reference = z.string().regex(triageReferencePattern);
