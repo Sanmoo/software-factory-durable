@@ -1,7 +1,7 @@
 // Writes a new version of the skill pack: it registers the version main published and gives the source the next id, so a change to the
 // pack, and the Repair after parallel Works chose the same number, take one command instead of the manual steps
 // (docs/adr/0005-skill-packs-built-from-git.md). It runs by hand alone: the build, the Entry Points' prepare step and the pre-commit hook
-// never call it, because it rewrites versioned files nobody asked it to rewrite.
+// never call it, because it rewrites versioned files without anyone asking for it.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { publishedVersions, skillPackSource, skillPackVersions, type Published } from './materialize.ts';
 
-export const skillPackIds = 'src/contracts/skill-pack.ts';
+export const skillPackIdList = 'src/contracts/skill-pack.ts';
 
 type ManifestFile = { path: string; sha256: string };
 type Manifest = { id: string; version: string; guestDirectory: string; prompts: { name: string; path: string }[]; files: ManifestFile[] };
-type Base = { ref: string; id: string; tree: string };
+type Base = { id: string; tree: string };
 export type SkillPackVersion = { id: string; changed: string[] };
 
 const manifestPath = `${skillPackSource}/manifest.json`;
@@ -43,7 +43,7 @@ const baseOf = (root: string): Base => {
   });
   if (!ref) throw new Error(`SKILL_PACK_BASE_MISSING: neither origin/main nor main carries ${skillPackSource}`);
   const manifest = JSON.parse(git(root, ['show', `${ref}:${manifestPath}`])) as { id: string };
-  return { ref, id: manifest.id, tree: git(root, ['rev-parse', `${ref}:${skillPackSource}`]) };
+  return { id: manifest.id, tree: git(root, ['rev-parse', `${ref}:${skillPackSource}`]) };
 };
 
 // The tree of the source as the working tree holds it, hashed by git through an index of its own: the repository's index is never touched.
@@ -65,7 +65,7 @@ const filesUnder = (directory: string): string[] =>
 
 // Every file the command would rewrite: the whole source of the pack, the registry of the published versions and the list of the ids.
 const conflicting = (root: string): string[] =>
-  [join(root, skillPackSource), join(root, skillPackVersions), join(root, skillPackIds)]
+  [join(root, skillPackSource), join(root, skillPackVersions), join(root, skillPackIdList)]
     .flatMap(path => (statSync(path).isDirectory() ? filesUnder(path) : [path]))
     .filter(path => conflictMarkers.test(readFileSync(path, 'utf8')))
     .map(path => relative(root, path));
@@ -82,7 +82,7 @@ const renderVersions = (published: readonly Published[]): string =>
 const renderIds = (ids: readonly string[]): string => `export const factorySkillPackIds = [\n${ids.map(id => `  '${id}',`).join('\n')}\n] as const;`;
 
 const idsText = (current: string, ids: readonly string[]): string => {
-  if (!idsList.test(current)) throw new Error(`SKILL_PACK_IDS_INVALID: ${skillPackIds} declares no factorySkillPackIds list`);
+  if (!idsList.test(current)) throw new Error(`SKILL_PACK_IDS_INVALID: ${skillPackIdList} declares no factorySkillPackIds list`);
   return current.replace(idsList, renderIds(ids));
 };
 
@@ -116,7 +116,7 @@ const renew = (root: string, manifest: Manifest, base: Base): SkillPackVersion =
     writeIfChanged(root, manifestPath, renderManifest(renewed)),
     ...[...prompts].map(([path, body]) => writeIfChanged(root, `${skillPackSource}/${path}`, body)),
     writeIfChanged(root, skillPackVersions, renderVersions(registered)),
-    writeIfChanged(root, skillPackIds, idsText(readFileSync(join(root, skillPackIds), 'utf8'), ids)),
+    writeIfChanged(root, skillPackIdList, idsText(readFileSync(join(root, skillPackIdList), 'utf8'), ids)),
   ].filter(path => path !== undefined);
   return { id, changed: changed.sort() };
 };
