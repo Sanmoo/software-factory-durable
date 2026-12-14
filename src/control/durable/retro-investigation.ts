@@ -2,9 +2,10 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { reviewerResubmissionsPerAttempt } from '../../contracts/index.js';
 import type { InvestigationIntent, InvestigationRecord } from '../../sandbox/index.js';
 import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
-import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorPorts, RetroSummaryView } from '../types.js';
+import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorConclusion, RetrospectorPorts, RetroSummaryView } from '../types.js';
 import { ticketLabel } from '../rules/admission.js';
 import { executionsOf } from '../rules/executions.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
@@ -29,8 +30,9 @@ import type { Session } from './store.js';
 
 // The ONE attempt of a Retro: the Retrospector is launched in its Investigation Environment with the index of each handed Work and the
 // clone of the repository at the tip of its base, both read-only, and its result is recorded through the completion tool of its session.
-// An attempt that ends without a result, or whose result is refused until the session ends, fails the Retro and leaves every Work of it
-// eligible. Nothing is retried.
+// A result outside the format is refused with a resend request in the same session, within the Reviewers' limit; once the limit is spent
+// the attempt fails with the code. An attempt that ends without a result fails the Retro and leaves every Work of it eligible. Nothing is
+// retried.
 
 type Activation = Awaited<ReturnType<RetroPorts['retrospector']['activate']>>;
 type Opened = Extract<Awaited<ReturnType<RetroPorts['environment']['open']>>, { status: 'success' }>;
@@ -51,9 +53,15 @@ export const retroFailures = {
 
 /** What the session of the attempt hands over before its session ends: the result it registered, or why it did not. */
 type Taken = {
-  result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] };
+  result?: {
+    works: readonly RetroWorkResult[];
+    candidates: RetroSummaryView['candidates'];
+    rejected: RetroSummaryView['rejectedCandidates'];
+  };
   /** The code of the validation that refused the result outside the format: the attempt fails with it, and nothing is recorded. */
   invalid?: string;
+  /** How many results the session registered and the Factory refused: the resend requests it already carried. */
+  resubmissions: number;
 };
 
 /** What the clone of the Retro's repository is made from: the repository, the branch of its base and the identities of the fetch. */
@@ -218,17 +226,31 @@ export function createRetroInvestigations(deps: {
    * The result as the Control accepts it: refused with its errors, or taken as this attempt's result. Nothing is committed here, inside the
    * session's own call: the completion commit of the Retro is the attempt's, once its session ended.
    */
-  async function accept(retro_id: string, result: Record<string, unknown>) {
+  async function accept(retro_id: string, conclusion: RetrospectorConclusion, commits: readonly string[]) {
     const open = (await readRetroDocument(session, retro_id))?.retro;
     if (open?.state !== 'investigating') return { status: 'refused' as const, errors: notInvestigating.errors };
-    const checked = validateRetroResult(result, {
+    const checked = validateRetroResult(conclusion.result, {
       handed: open.works.map(work => ({ work_id: work.work_id, ticket: work.ticket })),
       investigatedWorks,
       outputs: outputs(),
+      commits,
+      secretCandidates: conclusion.withheldSecrets,
     });
     return checked.valid
-      ? { status: 'recorded' as const, result: { works: checked.works, candidates: checked.candidates } }
+      ? { status: 'recorded' as const, result: { works: checked.works, candidates: checked.candidates, rejected: checked.rejected } }
       : { status: 'refused' as const, errors: checked.errors };
+  }
+
+  /**
+   * The answer of one registration: recorded; or refused with its errors, going back to the session as a resend request while the limit of
+   * the Reviewers' resend requests lasts; or terminal once the limit is spent, with the code that fails the attempt.
+   */
+  function concludeRefused(taken: Taken, errors: { code: string; message: string }[]) {
+    if (errors.every(error => error.code === 'RETRO_NOT_INVESTIGATING')) return { status: 'refused' as const, errors, terminal: true };
+    taken.resubmissions += 1;
+    const terminal = taken.resubmissions > reviewerResubmissionsPerAttempt;
+    if (terminal) taken.invalid = errors[0]?.code ?? retroFailures.invalidResult;
+    return { status: 'refused' as const, errors, terminal };
   }
 
   /** The activation of the attempt: the prompt from the Works and the two paths the environment gave the mounts. */
@@ -239,7 +261,7 @@ export function createRetroInvestigations(deps: {
     works: readonly WorkRecord[],
     facts: readonly RetroWorkIndex[],
     clone: { repository: string; base: string },
-    mounted: { index: string; clone: string; commit: string },
+    mounted: { index: string; clone: string; commit: string; commits: readonly string[] },
   ) {
     return ports!.retrospector.activate({
       attempt,
@@ -256,14 +278,10 @@ export function createRetroInvestigations(deps: {
         remainingMs: minutes(),
       }),
       host: {
-        conclude: async (result: Record<string, unknown>) => {
+        conclude: async conclusion => {
           if (taken.invalid !== undefined) return { status: 'refused' as const, errors: notInvestigating.errors, terminal: true };
-          const answer = await accept(retro_id, result);
-          if (answer.status === 'refused') {
-            // Outside the format: the whole result is refused, nothing is recorded, and this attempt fails with the code of the refusal.
-            if (answer.errors.some(error => error.code !== 'RETRO_NOT_INVESTIGATING')) taken.invalid = answer.errors[0]?.code ?? retroFailures.invalidResult;
-            return { status: 'refused' as const, errors: answer.errors, terminal: true };
-          }
+          const answer = await accept(retro_id, conclusion, mounted.commits);
+          if (answer.status === 'refused') return concludeRefused(taken, answer.errors);
           taken.result = answer.result;
           return { status: 'recorded' as const };
         },
@@ -286,8 +304,10 @@ export function createRetroInvestigations(deps: {
       base: clone.base,
     });
     if (cloned.status !== 'success') throw new Error(retroFailures.clone);
+    const listed = await ports!.clones.commits(cloned.path);
+    if (listed.status !== 'success') throw new Error(retroFailures.clone);
     const mountedClone = await ports!.environment.mountReadOnly(attempt, { name: retroMountNames.clone, source: cloned.path });
-    return { index: mountedIndex.path, clone: mountedClone.path, commit: cloned.commit };
+    return { index: mountedIndex.path, clone: mountedClone.path, commit: cloned.commit, commits: listed.commits };
   }
 
   /** The environment of the attempt, opened with the agent its activation starts and given its two read-only inputs. */
@@ -308,7 +328,7 @@ export function createRetroInvestigations(deps: {
     const repositoryId = works[0]?.repository.repositoryId;
     if (!configured || repositoryId === undefined) throw new Error(retroFailures.clone);
     const clone = { repository: configured.repository, base: configured.base, repositoryId, installationId: configured.installationId };
-    const taken: Taken = {};
+    const taken: Taken = { resubmissions: 0 };
     let activation: Awaited<ReturnType<RetrospectorPorts['activate']>> | undefined;
     let opened: Opened | undefined;
     const stop = () => (opened ? portsNow.environment.stop(opened.record).catch(() => unconfirmedStop) : Promise.resolve(unconfirmedStop));

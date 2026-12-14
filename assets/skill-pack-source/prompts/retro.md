@@ -33,6 +33,7 @@ Factory activation data
 
 ## How this Retro ends
 
-Call `concluir_retro` once with the result: the state of every handed Work and the Candidates in order of severity. The Factory
-validates it; a result outside the format fails this Retro with a code and nothing is registered. A session that ends without it
-registers no result and fails this Retro.
+Call `concluir_retro` with the result: the state of every handed Work and the Candidates in order of severity. The Factory
+validates it; a result outside the format is refused with a resend request in this session, and after the limit of resend requests
+the Retro fails with a code and nothing is registered. A Candidate that is invalid falls alone with the reason the Factory records.
+A session that ends without it registers no result and fails this Retro.

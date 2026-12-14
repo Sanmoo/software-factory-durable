@@ -501,6 +501,9 @@ Given('um PR de outra pessoa que fecha o Ticket {string}', function (this: Facto
 Given('um repositório com PRs empilhados ligados', function (this: FactoryWorld) {
   this.configureRepository({ stackedPullRequests: true });
 });
+Given('um repositório com uma vaga de investigação por Retro', function (this: FactoryWorld) {
+  this.configureRetro({ investigatedWorks: 1 });
+});
 Given(
   'os Tickets {string} e {string} no GitHub, cada um com o seu Trabalho e o seu PR aberto contra o tronco',
   async function (this: FactoryWorld, first: string, second: string) {
@@ -577,6 +580,101 @@ Then('a CLI mostra a Retro concluída com o Candidato', async function (this: Fa
     'the Candidate the Operator reads',
   );
   assert.ok(retro.candidates[0]!.works.length >= 1, 'the Candidate cites the Works that sustain it');
+});
+
+When(
+  'o Retrospector marca o Work do Ticket {string} como já tratado e investiga o Work do Ticket {string}',
+  async function (this: FactoryWorld, treated: string, investigated: string) {
+    const { agents } = await this.factory();
+    const retro = await this.untilRetro(r => r.state === 'investigating');
+    const reference = await this.retroCloneCommit();
+    const treatedTicket = this.ticketReference(treated);
+    const investigatedTicket = this.ticketReference(investigated);
+    const works = retro.works.map(work => {
+      if (work.ticket === treatedTicket) return { work_id: work.work_id, state: 'addressed', reference };
+      if (work.ticket === investigatedTicket) return { work_id: work.work_id, state: 'investigated' };
+      throw new Error(`o Work ${work.ticket} não é nenhum dos dois do cenário`);
+    });
+    await agents.retrospectorConcludes((missing, probe) => this.until(missing, probe), { works, candidates: [] });
+  },
+);
+
+Then(
+  'a CLI mostra a Retro concluída com o Work do Ticket {string} já tratado e o do Ticket {string} investigado',
+  async function (this: FactoryWorld, treated: string, investigated: string) {
+    const retro = await this.untilRetro(r => r.state === 'completed');
+    assert.equal(retro.code, null, JSON.stringify(retro));
+    const byTicket = new Map(retro.works.map(work => [work.ticket, work]));
+    const reference = await this.retroCloneCommit();
+    assert.deepEqual(
+      [byTicket.get(this.ticketReference(treated))?.state, byTicket.get(this.ticketReference(treated))?.reference],
+      ['addressed', reference],
+      'o Work já tratado aponta o commit do clone que o tratou',
+    );
+    assert.equal(byTicket.get(this.ticketReference(investigated))?.state, 'investigated');
+    assert.equal(retro.passed, 2, 'os dois Works passaram');
+  },
+);
+
+When(
+  'o Retrospector não alcança o Work do Ticket {string} e investiga o Work do Ticket {string}',
+  async function (this: FactoryWorld, unreached: string, investigated: string) {
+    const { agents } = await this.factory();
+    const retro = await this.untilRetro(r => r.state === 'investigating');
+    const unreachedTicket = this.ticketReference(unreached);
+    const investigatedTicket = this.ticketReference(investigated);
+    const works = retro.works.map(work => {
+      if (work.ticket === unreachedTicket) return { work_id: work.work_id, state: 'not-reached' };
+      if (work.ticket === investigatedTicket) return { work_id: work.work_id, state: 'investigated' };
+      throw new Error(`o Work ${work.ticket} não é nenhum dos dois do cenário`);
+    });
+    await agents.retrospectorConcludes((missing, probe) => this.until(missing, probe), { works, candidates: [] });
+  },
+);
+
+Then(
+  'a CLI mostra a Retro concluída com o Work do Ticket {string} não alcançado e o do Ticket {string} investigado',
+  async function (this: FactoryWorld, unreached: string, investigated: string) {
+    const retro = await this.untilRetro(r => r.state === 'completed');
+    assert.equal(retro.code, null, JSON.stringify(retro));
+    const byTicket = new Map(retro.works.map(work => [work.ticket, work]));
+    assert.equal(byTicket.get(this.ticketReference(unreached))?.state, 'not-reached');
+    assert.equal(byTicket.get(this.ticketReference(investigated))?.state, 'investigated');
+    assert.equal(retro.passed, 1, 'o Work investigado passou; o não alcançado continua elegível');
+  },
+);
+
+Then('a CLI mostra a Retro em investigação só com o Work do Ticket {string}', async function (this: FactoryWorld, name: string) {
+  const retro = await this.untilRetro(r => r.state === 'investigating');
+  assert.deepEqual(
+    retro.works.map(work => work.ticket),
+    [this.ticketReference(name)],
+    'só o Work não alcançado volta na Retro seguinte',
+  );
+});
+
+When('o Retrospector investiga o Work entregue', async function (this: FactoryWorld) {
+  const { agents } = await this.factory();
+  const retro = await this.untilRetro(r => r.state === 'investigating');
+  await agents.retrospectorConcludes((missing, probe) => this.until(missing, probe), {
+    works: retro.works.map(work => ({ work_id: work.work_id, state: 'investigated' })),
+    candidates: [],
+  });
+});
+
+Then('a CLI mostra a Retro concluída com o Work investigado', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'completed');
+  assert.equal(retro.code, null, JSON.stringify(retro));
+  assert.deepEqual(
+    retro.works.map(work => work.state),
+    ['investigated'],
+  );
+  assert.equal(retro.passed, 1);
+});
+
+Then('a CLI mostra a Retro concluída sem Work entregue', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'completed' && r.works.length === 0);
+  assert.deepEqual([retro.code, retro.works, retro.passed], [null, [], 0]);
 });
 
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
@@ -737,6 +835,9 @@ When('o Builder retoma o Trabalho e entrega uma proposta', async function (this:
 });
 When('o desenvolvedor tira a label do Ticket/card', function (this: FactoryWorld) {
   return developerRemovesLabel(this);
+});
+When('o desenvolvedor tira a label do Ticket {string}', function (this: FactoryWorld, name: string) {
+  return this.developerRemovesLabel(name);
 });
 When('o operador cancela o Trabalho pela CLI', function (this: FactoryWorld) {
   return this.operatorCancels();
@@ -1006,6 +1107,9 @@ Then('a CLI mostra o Trabalho como Cancelado', function (this: FactoryWorld) {
 });
 Then('a CLI mostra o Trabalho como Cancelado, sem Execução em curso', function (this: FactoryWorld) {
   return showsCancelledWithoutExecution(this);
+});
+Then('a CLI mostra o Trabalho do Ticket {string} como Cancelado', function (this: FactoryWorld, name: string) {
+  return shown(this, 'Cancelado', terms.Cancelado, name);
 });
 const showsTwoCycles: Step = world =>
   cyclesShown(world, 'dois Trabalhos para o Ticket, o novo em execução', works => works.length === 2 && terms['em execução'](works[1]!));

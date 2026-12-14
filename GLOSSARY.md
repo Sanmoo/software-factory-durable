@@ -158,7 +158,7 @@ Resultado que um Revisor registra para uma tentativa de uma rodada de revisão: 
 _Avoid_: veredito, parecer (do Revisor)
 
 **Resubmission request** (Pedido de reenvio):
-Mensagem que a fábrica manda ao Revisor, na mesma sessão, quando a Opinião dele está fora do formato: diz o erro e pede só o reenvio da Opinião inteira, sem refazer a revisão.
+Mensagem que a fábrica manda ao Revisor ou ao Retrospector, na mesma sessão, quando o resultado dele está fora do formato: diz o erro e pede só o reenvio do resultado inteiro, sem refazer a revisão ou a investigação.
 _Avoid_: pedido de correção (a correção é a do Preservation gate)
 
 **Finding** (Achado):

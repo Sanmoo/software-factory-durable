@@ -102,3 +102,15 @@ test('a second attempt gets its own copy from the same cache; a name already tak
   assert.deepEqual(await w.clones.create(request(other, '../escape')), { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' });
   assert.deepEqual(await w.clones.create({ ...request(other, 'x'), repository: 'acme/../etc' }), { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' });
 });
+
+test('the commits of a clone are its whole history, and a path that is no clone has none', async t => {
+  const w = await world(t);
+  const result = await w.clones.create(request(w.directory));
+  assert.equal(result.status, 'success');
+  const commits = await w.clones.commits(join(w.directory, 'acme__project'));
+  assert.equal(commits.status, 'success');
+  if (commits.status === 'success')
+    assert.deepEqual(commits.commits, [git(w.upstream, 'rev-parse', 'main'), git(w.upstream, 'rev-parse', 'main~1')], 'the tip and its history');
+  assert.deepEqual(await w.clones.commits(join(w.dir, 'missing')), { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' });
+  assert.deepEqual(await w.clones.commits(join(w.upstream, 'README.md')), { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' });
+});

@@ -86,7 +86,20 @@ function shownRetro(view: RetroView): RetroSummaryView {
 }
 
 /** The keys a Retro view carries: the repository, its state, the failure's code, the chosen Works, the Candidates and the cost. Never a session. */
-const retroKeys = ['candidates', 'code', 'costUsd', 'endedAt', 'passed', 'registeredAt', 'repository', 'retro_id', 'sequence', 'state', 'works'];
+const retroKeys = [
+  'candidates',
+  'code',
+  'costUsd',
+  'endedAt',
+  'passed',
+  'registeredAt',
+  'rejectedCandidates',
+  'repository',
+  'retro_id',
+  'sequence',
+  'state',
+  'works',
+];
 
 test('`retro run` registers the Retro of an eligible repository and nothing is shown of any session', async t => {
   const w = await world(t, [delivered, questioned, cancelled, open, cleaned]);
@@ -110,7 +123,11 @@ test('`retro run` registers the Retro of an eligible repository and nothing is s
   const retro = shownRetro(shown.json as RetroView);
   assert.deepEqual(Object.keys(retro).sort(), retroKeys, 'no session content, no log: the view is a Retro, not a transcript');
   assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'investigating', null]);
-  assert.deepEqual([retro.candidates, retro.costUsd, retro.endedAt], [[], null, null], 'no result is recorded yet, and no cost is measured');
+  assert.deepEqual(
+    [retro.candidates, retro.rejectedCandidates, retro.costUsd, retro.endedAt],
+    [[], [], null, null],
+    'no result is recorded yet, and no cost is measured',
+  );
   assert.deepEqual(
     retro.works,
     receipt.works.map(work => ({ ...work, costUsd: 0 })),

@@ -32,6 +32,8 @@ type FetchedBase = { cache: string; home: string; gitLock: string; baseCommit: s
 /** A per-attempt copy of one candidate repository for a Triager, created under the attempt's clones directory. */
 export type InvestigationCloneRequest = CacheRequest & { directory: string; name: string };
 export type InvestigationCloneResult = { status: 'success'; path: string; commit: string } | { status: 'failure' | 'indeterminate'; code: string };
+/** The commit identities one investigation clone holds (its history), read on the Host for the Factory to check a reference. */
+export type InvestigationCloneCommits = { status: 'success'; commits: string[] } | { status: 'failure'; code: string };
 
 class CheckoutFailure extends Error {
   constructor(
@@ -283,6 +285,25 @@ export function createCheckouts(options: {
     return { status: 'success' as const, path: target, commit: baseCommit };
   }
 
+  /** The commit identities a clone holds (its history), read with the same fixed git and no credential. */
+  async function investigationCloneCommits(directory: string): Promise<InvestigationCloneCommits> {
+    if (!directory.startsWith('/') || directory.includes('\0')) return { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' };
+    const info = await lstat(directory).catch(() => null);
+    if (!info?.isDirectory() || info.isSymbolicLink()) return { status: 'failure', code: 'CHECKOUT_REQUEST_INVALID' };
+    try {
+      await privateDirectory(join(options.root, 'cache'));
+      const home = await mkdtemp(join(options.root, 'cache', 'git-home-'));
+      try {
+        const listed = await run(['-C', directory, 'rev-list', 'HEAD'], directory, home, undefined, 600000);
+        return { status: 'success', commits: listed.split('\n').filter(line => /^[0-9a-f]{40}$/.test(line)) };
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    } catch {
+      return { status: 'failure', code: 'CHECKOUT_COMMITS_UNAVAILABLE' };
+    }
+  }
+
   return {
     /**
      * Fetches the repository's base into the Factory-exclusive bare cache with the Host's read credential and creates
@@ -300,6 +321,7 @@ export function createCheckouts(options: {
           : { status: 'indeterminate', code: 'CHECKOUT_PREPARATION_UNAVAILABLE' };
       }
     },
+    commits: investigationCloneCommits,
   };
 }
 

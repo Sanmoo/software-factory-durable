@@ -79,8 +79,10 @@ test('the Retrospector triages before reading, checks before registering and rec
     '**Triage before reading.**',
     '**Check before registering.**',
     '**Register one result.**',
-    'the completion tool (`concluir_retro`) once',
-    'A result outside the format fails the attempt',
+    'the completion tool (`concluir_retro`) with',
+    'A result outside the format is refused, nothing is registered, and the Factory sends a resend request in this session',
+    'after the limit of resend requests the attempt fails with a code and the Works stay eligible for the next Retro',
+    'falls alone, with the reason the Factory records',
     'ending without calling it registers nothing',
     'asks for an **automated check** (`automated-check`)',
     'Only what is **judgement** becomes a rule in prose',
@@ -107,8 +109,9 @@ test('the Retrospector triages before reading, checks before registering and rec
     '{{outputs}}',
     '{{investigatedWorks}}',
     '{{remainingInvestigationTime}}',
-    'Call `concluir_retro` once with the result',
-    'a result outside the format fails this Retro with a code',
+    'Call `concluir_retro` with the result',
+    'a result outside the format is refused with a resend request in this session',
+    'after the limit of resend requests the Retro fails with a code',
   ]);
 });
 

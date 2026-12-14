@@ -2,6 +2,8 @@
 // fixed ceiling of what one Retro hands to the Retrospector, and what a Retro settles when nothing is investigated. Every fact of a Work
 // arrives by parameter; the clock, the storage and the agent are the callers'.
 
+import type { RetroWorkState } from './retro-result.js';
+
 /** A signal that makes a Work difficult, as the operator reads it in `factory retro <id>`. */
 export const retroSignals = [
   'correction',
@@ -44,6 +46,14 @@ export type RetroWorkFacts = {
 
 /** The fixed ceiling of Works one Retro hands to the Retrospector. */
 export const difficultWorksCeiling = 20;
+
+/**
+ * Whether a Work of a recorded result passes (leaves the Retro queue): `investigated` and `addressed` pass; `not-reached` stays eligible
+ * for the next Retro.
+ */
+export function retroWorkPasses(state: RetroWorkState): boolean {
+  return state === 'investigated' || state === 'addressed';
+}
 
 /** The signals this Work carries, in the order the operator reads them; a Work without one is not difficult. */
 export function difficultWorkSignals(work: RetroWorkFacts): RetroSignal[] {
