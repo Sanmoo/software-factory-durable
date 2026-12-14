@@ -146,24 +146,28 @@ test('the sessions of a Work are asked of every Execution, oldest first, with it
     executions: [
       {
         executionId: 'e-1',
+        invocationId: null,
         boot: 'boot-a',
         builder: { ref: ref('e-1', 'boot-a'), sha256: hash('b'), format: 'pi-session-jsonl-v3' },
         copies: [{ name: 'e-1', role: 'builder', sha256: hash('b'), state: 'preserved', code: null, usage: false }],
       },
       {
         executionId: 'e-2',
+        invocationId: null,
         boot: 'boot-b',
         builder: { ref: ref('e-2', 'boot-b'), sha256: hash('c'), format: 'claude-code-native' },
         copies: [{ name: 'e-2--rv-0123456789abcdef', role: 'reviewer', sha256: hash('d'), state: 'preserved', code: null, usage: true }],
       },
       {
         executionId: 'e-3',
+        invocationId: null,
         boot: null,
         builder: null,
         copies: [{ name: 'e-3', role: 'builder', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE', usage: false }],
       },
       {
         executionId: 'e-9',
+        invocationId: null,
         boot: null,
         builder: null,
         copies: [

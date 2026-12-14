@@ -161,6 +161,8 @@ export type RetroSessionCopy = {
 /** One Execution of a handed Work, as the sessions it left are looked up. */
 export type RetroSessionExecution = {
   executionId: string;
+  /** The invocation of the Execution, which names its Builder in the launch record of a boot that returned no session. */
+  invocationId: string | null;
   /** The boot's runtime tree holding the Execution's sessions (host-only), or null when none was recorded. */
   boot: string | null;
   /** The Builder session the Execution returned, with the ref, hash and format its record names. */

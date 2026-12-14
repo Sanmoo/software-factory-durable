@@ -3559,6 +3559,9 @@ export type DetailPorts = {
     executionId: string;
     invocationId: string;
   }): Promise<{ ref: string; sha256: string; bytes: number } | null>;
+  /** The name of the preserved copy of a Reviewer's session of `executionId` born in the runtime tree at `ref`: one tag per ref, the
+   * same rule the preservation and the Retro's handover use. */
+  reviewerSessionName(input: { executionId: string; ref: string }): string;
   /** Copies a session (verified by its hash) into the Work's Records `sessions/<name ?? executionId>.jsonl` BEFORE its environment is removed;
    * with the usage record its Claude Code worker kept beside it, if any (`usage`: the copy's hash and size). */
   preserveSession(input: {

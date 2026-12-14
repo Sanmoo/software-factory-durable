@@ -1176,3 +1176,59 @@ test('a handed Work without preserved copies receives the sessions its runtime t
   const retro = await w.settled(registered.retro_id, 'completed');
   assert.equal(retro.code, null);
 });
+
+test('the Builder session of an Execution that returned none is named by the launch record of its boot, not taken for a Reviewer', async t => {
+  const boot = 'boot-cccccccc-cccc-4ccc-cccc-cccccccccccc';
+  const runtime = `r/${Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url')}`;
+  const builderText = piSession('b-7', 'o Builder foi cancelado no meio da ativação');
+  const reviewerText = claudeCodeSession('c-7', 'o Revisor da rodada');
+  const reviewerName = `e-1--rv-${createHash('sha256').update(`${runtime}/w-reviewer/profile/sessions/rev.jsonl`).digest('hex').slice(0, 16)}`;
+  const work: SeededWork = {
+    number: 1,
+    patch: {
+      result: 'cancelled',
+      previousExecutions: [runtimeExecution('e-1', null, boot)],
+      execution: null,
+    },
+  };
+  const w = await retroWorld(t, {
+    works: [work],
+    script: [
+      body => {
+        const index = /one file under (\S+):/.exec(firstPrompt(body))?.[1];
+        assert.ok(index);
+        return call('bash', { command: `cat ${index}/*.md` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.match(seen, /builder · Execution e-1 · pi-session-jsonl-v3 · \S+\/e-1\.jsonl/);
+        assert.match(seen, new RegExp(`reviewer · Execution e-1 · claude-code-native · \\S+/${reviewerName}\\.jsonl`));
+        const paths = [...seen.matchAll(/· (\/\S+\.jsonl)/g)].map(match => match[1]!);
+        assert.equal(paths.length, 2, `the Builder and the Reviewer of the boot have their own role:\n${seen}`);
+        return call('bash', { command: `cat ${paths.join(' ')}` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.ok(seen.includes('o Builder foi cancelado no meio da ativação'));
+        assert.ok(seen.includes('o Revisor da rodada'));
+        return call('concluir_retro', { works: [{ work_id: w.ids[0]!, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  const tree = join(w.root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
+  const builderProfile = join(tree, 'w-builder', 'profile');
+  const reviewerSessions = join(tree, 'w-reviewer', 'profile', 'sessions');
+  await mkdir(join(builderProfile, 'sessions'), { recursive: true, mode: 0o700 });
+  await mkdir(reviewerSessions, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(tree, 'w-builder', 'launch.json'),
+    JSON.stringify({ version: 1, workId: w.ids[0]!, executionId: 'e-1', invocationId: 'i-e-1', role: 'builder' }),
+    { mode: 0o600 },
+  );
+  await writeFile(join(builderProfile, 'sessions', 's-7.jsonl'), builderText, { mode: 0o600 });
+  await writeFile(join(reviewerSessions, 'rev.jsonl'), reviewerText, { mode: 0o600 });
+
+  const registered = await w.runRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null);
+});

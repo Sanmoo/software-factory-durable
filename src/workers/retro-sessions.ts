@@ -3,10 +3,9 @@
 // with no copy yet (a cancelled Work, or one whose environment still stands) reads the sessions its runtime tree still holds: the
 // Builder's recorded session and every other session of its boot, the Reviewers'. Only those session files are read: never a profile,
 // never a credential, and never a Work the Retro did not hand over.
-import { createHash } from 'node:crypto';
-import { sessionFormats, type RetroSessionExecution, type RetroSessionRead, type RetroSessionsRequest, type SessionFormat } from '../contracts/index.js';
-import { bootSessions, readConfinedFile, readPreservedSession } from '../platform/host/index.js';
-import { readPreservedSessionCopy, recordedCopyFormat, sessionHeader } from './session-copy.js';
+import type { RetroSessionExecution, RetroSessionRead, RetroSessionsRequest, SessionFormat } from '../contracts/index.js';
+import { bootSessions, invocationSession, readConfinedFile, readPreservedSession } from '../platform/host/index.js';
+import { readPreservedSessionCopy, recordedCopyFormat, reviewerSessionCopyName, sessionFormatOfFile } from './session-copy.js';
 
 type RuntimeRead = { state: 'read'; format: SessionFormat; data: Buffer } | { state: 'unavailable'; code: string };
 
@@ -23,7 +22,7 @@ export function createRetroSessions(root: string) {
 
 /** The sessions of one Execution: its retained copies, or, with none, the sessions its runtime tree still holds. */
 async function executionSessions(root: string, workId: string, execution: RetroSessionExecution): Promise<RetroSessionRead[]> {
-  return execution.copies.length ? copySessions(root, workId, execution) : runtimeSessions(root, execution);
+  return execution.copies.length ? copySessions(root, workId, execution) : runtimeSessions(root, workId, execution);
 }
 
 /** One copy of the Work's Records area: a preserved copy is read confined and verified; the rest keep the code the record gave them. */
@@ -55,15 +54,22 @@ async function runtimeSession(root: string, input: { ref: string; format: Sessio
   const read = input.format === null ? await readConfinedFile(root, input.ref) : await readPreservedSession(root, input.ref, input.format);
   if (read.state !== 'read') return { state: 'unavailable', code: read.code };
   if (input.sha256 !== null && read.sha256 !== input.sha256) return { state: 'unavailable', code: 'SESSION_ALTERED' };
-  return {
-    state: 'read',
-    format: input.format ?? (sessionHeader(read.data) ? sessionFormats.pi : sessionFormats['claude-code']),
-    data: read.data,
-  };
+  return { state: 'read', format: input.format ?? sessionFormatOfFile(read.data), data: read.data };
 }
 
-/** The sessions the runtime tree of the Execution's boot still holds: the Builder's recorded one and every other session of the boot. */
-async function runtimeSessions(root: string, execution: RetroSessionExecution): Promise<RetroSessionRead[]> {
+/** The Builder session a boot holds for an Execution that returned none: the launch record of the boot names it, and it is no Reviewer's. */
+async function launchedBuilder(root: string, workId: string, execution: RetroSessionExecution): Promise<string | null> {
+  if (execution.boot === null || execution.invocationId === null) return null;
+  const found = await invocationSession(root, execution.boot, {
+    workId,
+    executionId: execution.executionId,
+    invocationId: execution.invocationId,
+  }).catch(() => null);
+  return found?.state === 'found' ? found.ref : null;
+}
+
+/** The sessions the runtime tree of the Execution's boot still holds: its Builder's and every other session of the boot, the Reviewers'. */
+async function runtimeSessions(root: string, workId: string, execution: RetroSessionExecution): Promise<RetroSessionRead[]> {
   const listed: RetroSessionRead[] = [];
   const builder = execution.builder;
   if (builder) {
@@ -71,9 +77,14 @@ async function runtimeSessions(root: string, execution: RetroSessionExecution): 
     listed.push(outcome('builder', execution.executionId, execution.executionId, builder.format, read));
   }
   if (execution.boot === null) return listed;
+  const launched = builder === null ? await launchedBuilder(root, workId, execution) : null;
+  if (launched !== null) {
+    const read = await runtimeSession(root, { ref: launched, format: null, sha256: null });
+    listed.push(outcome('builder', execution.executionId, execution.executionId, null, read));
+  }
   for (const session of await bootSessions(root, execution.boot).catch(() => [])) {
-    if (session.ref === builder?.ref) continue;
-    const name = `${execution.executionId}--rv-${createHash('sha256').update(session.ref).digest('hex').slice(0, 16)}`;
+    if (session.ref === builder?.ref || session.ref === launched) continue;
+    const name = reviewerSessionCopyName(execution.executionId, session.ref);
     if ('code' in session) {
       listed.push({ state: 'unavailable', role: 'reviewer', executionId: execution.executionId, format: null, name, code: session.code });
       continue;
