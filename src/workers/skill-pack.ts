@@ -22,7 +22,7 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * declares (passed/failed/not-run with the reason) trusted by the Factory, which never verifies that a gate ran, and the PR section that lists
  * the gates declared failed or not run; v27 = v26 plus the Nota do Builder, which the Builder records with `ticket_note` and the Factory
  * publishes on the Ticket when the Execution ends; v28 = v27 plus the rule of use of the Nota do Builder: only when the Ticket, a human
- * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution; v29 = v28
+ * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution; v31 = v30
  * plus the Retrospector's `retro` skill and activation prompt). */
 const pack = <T extends string>(id: T) =>
   Object.freeze({
