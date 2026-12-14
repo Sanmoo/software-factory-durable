@@ -197,6 +197,8 @@ export type Remote = {
   >;
   /** Ticket 21: tip of the base `main` in the refs listing (default 'b'*40); changing it models the base merely advancing. */
   main?: string;
+  /** The comparison of the trunk with a merge commit does not conclude: the reach of a stack's merge to the trunk is never read. */
+  trunkReachUnread?: boolean;
   /** What readEnvironmentDeclaration observes or lists (default: `declaredEnvironment` at the tip of the branch read); not tracked in `calls`. */
   environment?: EnvironmentDeclarationRead extends infer O ? (O extends unknown ? Omit<O, 'observedAt'> : never) : never;
   environmentReads?: number;
@@ -1229,6 +1231,7 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
  */
 function trunkReachOf(remote: Remote, merged: boolean, baseRef: string, commit: string | null): OwnPullRequestFacts['trunkReach'] {
   if (!merged || baseRef === 'main') return null;
+  if (remote.trunkReachUnread) return { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED:GITHUB_QUERY_FAILED' };
   if (!commit) return { state: 'unread', code: 'MERGE_COMMIT_UNREAD' };
   return reachable(remote, commit, trunkTip(remote)) ? { state: 'on-trunk' } : { state: 'not-on-trunk' };
 }
