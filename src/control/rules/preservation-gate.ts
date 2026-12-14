@@ -34,11 +34,11 @@ const refusedDecision = (code: GateRefusalCode, detail: string): GateDecision =>
 const refusedFrom = (refusal: GateRefusal): GateDecision => refusedDecision(refusal.code, refusal.detail);
 
 /** What the guest's own workspace refuses: dirty, stashed, or off the Work branch. */
-function localRefusal(observation: Extract<PreservationObservation, { status: 'observed' }>, branch: string): GateRefusal | null {
+function localRefusal(observation: Extract<PreservationObservation, { status: 'observed' }>, branch: string | null): GateRefusal | null {
   if (observation.modified > 0) return { code: 'WORKSPACE_MODIFIED', detail: `${observation.modified} tracked path(s) with uncommitted changes` };
   if (observation.untracked > 0) return { code: 'WORKSPACE_UNTRACKED', detail: `${observation.untracked} untracked file(s) not ignored` };
   if (observation.stashes > 0) return { code: 'STASH_PRESENT', detail: `${observation.stashes} stash entr(ies)` };
-  if (observation.branch !== branch)
+  if (branch !== null && observation.branch !== branch)
     return {
       code: 'BRANCH_MISMATCH',
       detail: `the checkout is not on the Work branch '${branch}': found ${branchStateLabel(observation.branch, observation.head)}`,
@@ -65,7 +65,8 @@ function gateDecision({
 }: {
   observation: PreservationObservation;
   origin: OriginObservation | null;
-  branch: string;
+  /** The Work branch to require, or null to ignore the checkout branch (the checkpoint already published HEAD on it). */
+  branch: string | null;
 }): GateDecision {
   if (observation.status !== 'observed')
     return refusedDecision('GATE_OBSERVATION_UNAVAILABLE', `the guest workspace could not be observed (${observation.code})`);
@@ -182,6 +183,9 @@ const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', '
  * commit of the Factory when there is nothing left uncommitted).
  */
 const checkpointRefusals: readonly GateRefusalCode[] = [...uncommittedRefusals, 'BRANCH_MISMATCH', 'HEAD_NOT_PUBLISHED'];
+/** Whether the Factory's checkpoint can save what the refusal found: an off-branch checkout with HEAD already on the Work branch has nothing to publish. */
+const checkpointable = (observation: PreservationObservation, code: GateRefusalCode) =>
+  checkpointRefusals.includes(code) && (code !== 'BRANCH_MISMATCH' || unpublishedHeads(observation).length > 0);
 /**
  * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
  * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.
@@ -346,16 +350,17 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
    * `lease`: the tip a refusal of the same return of control recorded; `leasing`: this check may take the lease, so an unpublished HEAD
    * also reads the push activity of the Work branch. It records nothing.
    */
-  async function check(lease: GateLease | null = null, leasing = false): Promise<GateCheck> {
+  async function checkWithBranch(lease: GateLease | null, leasing: boolean, expectedBranch: string | null): Promise<GateCheck> {
     const observation = await effects.observe();
     // gateDecision never accepts an origin it was not given: everything the guest itself reports as not preserved is refused here.
-    const unread = gateDecision({ observation, origin: null, branch }) as Extract<GateDecision, { outcome: 'refused' }>;
+    const unread = gateDecision({ observation, origin: null, branch: expectedBranch }) as Extract<GateDecision, { outcome: 'refused' }>;
     if (!originRefusals.includes(unread.code)) return { observation, decision: unread, origin: null };
     const compareFrom = lease?.human ? lease.sha : undefined;
     const { origin, comparison, activity } = await effects.readOrigin({ compareFrom, activity: leasing && capturesLease(unread, lease) });
-    const decision = leaseDivergence(gateDecision({ observation, origin, branch }), origin, lease?.sha ?? null);
+    const decision = leaseDivergence(gateDecision({ observation, origin, branch: expectedBranch }), origin, lease?.sha ?? null);
     return { observation, decision: humanTipCheck(decision, lease, comparison), origin, activity };
   }
+  const check = (lease: GateLease | null = null, leasing = false) => checkWithBranch(lease, leasing, branch);
   /** What tells whose an origin tip is: the facts the Work records now, with the push activity Control read. */
   const tipFacts = async (activity: PushActivity | undefined): Promise<TipFacts> => ({ ...(await effects.tipFacts()), activity });
   /** The refused HEADs an accepted commit does not contain, by Control's own comparison on origin; a comparison that does not conclude proves nothing. */
@@ -468,7 +473,8 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     await effects.recordCheckpoint(outcome).catch(() => {});
     effects.observed('preservation-checkpoint', [outcome.status === 'pushed' ? outcome.commit : outcome.code]);
     if (outcome.status !== 'pushed') return { refusal: checkpointRefusal(refusal, outcome), saved: null };
-    const { decision } = await check();
+    // The checkpoint published HEAD on the Work branch: the checkout's branch no longer decides whether the work is preserved.
+    const { decision } = await checkWithBranch(null, false, null);
     const confirmed = accepted(decision) && decision.commit === outcome.commit;
     await effects
       .recordCheck({
@@ -501,7 +507,7 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     if (occasion === 'boot-end') await recording.catch(() => {});
     else if ((await recording) === 'stale') return { outcome: 'stale' };
     observedOnce(decision);
-    if (!refusal || !checkpointRefusals.includes(refusal.code)) return { outcome: 'checked', refusal, saved: null };
+    if (!refusal || !checkpointable(observation, refusal.code)) return { outcome: 'checked', refusal, saved: null };
     // Only an observed workspace is refused for work nobody committed or published.
     return { outcome: 'checked', ...(await checkpointed(occasion, observation as Observed, refusal)) };
   }

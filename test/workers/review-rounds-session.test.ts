@@ -346,6 +346,7 @@ for (const item of [
       assert.match(bodies[1]!, /HANDOFF_BRANCH_MISMATCH: .*no review round happened/);
       assert.ok(bodies[1]!.includes("Expected branch 'factory/3-abcdef12'"), bodies[1]);
       assert.match(bodies[1]!, item.found);
+      assert.match(bodies[1]!, /call handoff again/);
       assert.doesNotMatch(bodies[1]!, /FACTORY REVIEW RESULTS/);
       assert.match(bodies[2]!, /FACTORY REVIEW RESULTS round 1/);
       assert.deepEqual(
@@ -402,6 +403,8 @@ test('a closing capture off the Work branch is refused to the Builder without co
   assert.equal(result.status, 'completed');
   assert.match(bodies[1]!, /HANDOFF_BRANCH_MISMATCH/);
   assert.match(bodies[1]!, /HEAD destacado em b{40}/);
+  assert.match(bodies[1]!, /end your turn/);
+  assert.doesNotMatch(bodies[1]!, /call handoff again/);
   assert.deepEqual(
     events.map(event => [event.round, event.closing, event.status]),
     [[1, true, 'captured']],

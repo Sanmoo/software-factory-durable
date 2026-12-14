@@ -257,11 +257,13 @@ export const handoffCommand = (round: number, baseCommit: string, preserve?: str
  * The refusal of a handoff whose captured checkout is not on the Work branch, or null when it is. The refusal names the expected branch
  * and the state found, and states that no review round happened.
  */
-export const handoffBranchRefusal = (expected: string, captured: Pick<ProposalHandoff, 'branch' | 'head'>): string | null =>
+export const handoffBranchRefusal = (expected: string, captured: Pick<ProposalHandoff, 'branch' | 'head'>, closing = false): string | null =>
   captured.branch === expected
     ? null
     : `HANDOFF_BRANCH_MISMATCH: no review round happened. Expected branch '${expected}'; found ${branchStateLabel(captured.branch, captured.head)}. ` +
-      `Return the checkout to '${expected}' and call handoff again.`;
+      (closing
+        ? `Return the checkout to '${expected}' and end your turn: the closing capture runs again.`
+        : `Return the checkout to '${expected}' and call handoff again.`);
 
 const guestPath = (prefix: string) =>
   z
