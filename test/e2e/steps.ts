@@ -501,7 +501,7 @@ Given('um PR de outra pessoa que fecha o Ticket {string}', function (this: Facto
 Given('um repositório com PRs empilhados ligados', function (this: FactoryWorld) {
   this.configureRepository({ stackedPullRequests: true });
 });
-Given('um repositório com uma vaga de investigação por Retro', function (this: FactoryWorld) {
+Given('uma instalação com uma vaga de investigação por Retro', function (this: FactoryWorld) {
   this.configureRetro({ investigatedWorks: 1 });
 });
 Given(

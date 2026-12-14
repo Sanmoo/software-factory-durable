@@ -231,8 +231,6 @@ test('an addressed Work with a commit of the clone is accepted; one with a commi
   assert.equal(w.bodies.length, 2, 'one resend after the unknown commit, then the accepted result');
   assert.match(toolResults(w.bodies[1]!)[0]!, /RETRO_RESULT_REFERENCE_UNKNOWN/);
   assert.equal(retro.passed, 1, 'an addressed Work passes');
-  const again = await w.runRetro();
-  assert.deepEqual([again.state, again.works], ['completed', []], 'the addressed Work is not handed to the next Retro');
 });
 
 test('a Candidate that falls alone is recorded with its reason, the others stay, and no secret is shown', async t => {

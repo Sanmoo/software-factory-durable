@@ -21,7 +21,7 @@ Funcionalidade: Retro
     Então a CLI mostra a Retro concluída com o Candidato
 
   Cenário: Um Work já tratado não gasta vaga de investigação
-    Dado um repositório com uma vaga de investigação por Retro
+    Dado uma instalação com uma vaga de investigação por Retro
     E um Ticket "A" no GitHub
     E um Ticket "B" no GitHub
     Quando o desenvolvedor marca o Ticket "A" como pronto para agente
