@@ -145,17 +145,18 @@ const humanCommitsOf = (work: WorkRecord) => work.incorporationReports?.length ?
 
 /**
  * What one Work tells a Retro, taken from its record: how it ended, whether its details still exist, whether a completed Retro passed it,
- * the count behind each signal and what it spent.
+ * the count behind each signal and what it spent. The one reading of a Work's facts, shared by the Retro's choice of Works and by the index
+ * it writes for each handed one, so both speak of the same signals.
  */
-async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (work: WorkRecord) => Promise<number>): Promise<RetroWorkFacts> {
+export function workFactsOf(work: WorkRecord, known: { details: boolean; passed: boolean; costUsd: number }): RetroWorkFacts {
   const executions = executionsOf(work);
   const gates = gateRefusals(executions);
   return {
     work_id: work.work_id,
     ticket: ticketLabel(work.ticket),
     result: work.result,
-    details: detailsExist(work),
-    passed: passed.has(work.work_id),
+    details: known.details,
+    passed: known.passed,
     corrections: correctionsOf(work),
     losses: work.losses?.length ?? 0,
     recoveries: recoveriesOf(executions),
@@ -164,8 +165,13 @@ async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (wor
     preservationGateRefusals: gates.preservation,
     descriptionGateRefusals: gates.description,
     humanCommits: humanCommitsOf(work),
-    costUsd: await cost(work),
+    costUsd: known.costUsd,
   };
+}
+
+/** What one Work tells a Retro, with its cost measured by the caller and whether a completed Retro already passed it. */
+async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (work: WorkRecord) => Promise<number>): Promise<RetroWorkFacts> {
+  return workFactsOf(work, { details: detailsExist(work), passed: passed.has(work.work_id), costUsd: await cost(work) });
 }
 
 /** What a Retro needed from its caller to be registered: the block with the repositories it serves, the instant and the cost measured. */

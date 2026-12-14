@@ -54,7 +54,7 @@ type ActivatedRetrospector = {
 export type RetrospectorConfiguration = {
   /** Installation root; the attempts live under `<root>/retro/a/<attempt>` (private). */
   root: string;
-  /** The `retro` role's profile. The Pi only: the configuration refuses Claude Code for this role until the Claude Code ticket. */
+  /** The `retro` role's profile. The Pi only: the configuration refuses Claude Code for this role, which has no other Harness yet. */
   profile: ReviewerProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
   skillPack: SkillPackId;
   /** The agent start for a bootstrap file: the fixed Retrospector entrypoint in production. */

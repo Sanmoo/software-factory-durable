@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hostPathFree, retroWorkIndexText, withoutHostPaths, type RetroWorkIndex } from '../../src/control/rules/retro-index.js';
 
-// The index the Factory writes for each Work it hands to the Retrospector: every item of the spec's "Entradas" and no path of the Host.
+// The index the Factory writes for each Work it hands to the Retrospector: the timeline, the signals, the Corrections, the Opinions, the
+// Findings, the Treatments, the Validations and the cost, and no path of the Host.
 const facts = (patch: Partial<RetroWorkIndex> = {}): RetroWorkIndex => ({
   ticket: 'acme/project#12',
   repository: 'acme/project',
@@ -16,11 +17,11 @@ const facts = (patch: Partial<RetroWorkIndex> = {}): RetroWorkIndex => ({
   opinions: [{ round: 1, role: 'standards', conclusion: 'clean', code: null }],
   findings: [{ round: 1, role: 'spec', summary: 'the page misses the validation' }],
   treatments: [{ round: 1, role: 'spec', finding: 'F1', outcome: 'fixed', justification: null }],
-  validations: [{ at: '2026-01-05T00:00:00.000Z', gate: 'preservation', outcome: 'accepted', code: null }],
+  validations: [{ at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null }],
   ...patch,
 });
 
-test('AC3: the index carries every item the Retrospector decides on, and the cost as the SDK estimates it', () => {
+test('the index carries every item the Retrospector decides on, and the cost as the SDK estimates it', () => {
   const text = retroWorkIndexText(facts());
   for (const rule of [
     '# Work acme/project#12',
@@ -43,14 +44,14 @@ test('AC3: the index carries every item the Retrospector decides on, and the cos
     '## Treatments',
     'round 1 · spec · fixed · F1',
     '## Validations',
-    'preservation · accepted',
+    '2026-01-05T00:00:00.000Z test:ci · passed',
   ])
     assert.ok(text.includes(rule), rule);
   assert.match(retroWorkIndexText(facts({ costUsd: null, signals: [] })), /- Cost: not measured\n.*- Signals: none/s);
   assert.match(retroWorkIndexText(facts({ timeline: [], corrections: [] })), /## Timeline\n\n- none/);
 });
 
-test('AC3: no path of the Host reaches the index, whatever the text a person wrote', () => {
+test('no path of the Host reaches the index, whatever the text a person wrote', () => {
   const text = retroWorkIndexText(
     facts({
       findings: [{ round: 1, role: 'spec', summary: 'the file /workspace/checkout/src/x.ts is read from /repos/clone' }],
@@ -62,6 +63,10 @@ test('AC3: no path of the Host reaches the index, whatever the text a person wro
   assert.equal(hostPathFree('a relative path docs/x.md is fine'), true);
   assert.equal(hostPathFree('see https://github.com/acme/project'), true);
   assert.equal(withoutHostPaths('/var/tmp/x'), '<path>');
+  // A single segment of the Host's tree is a path too, and a fraction or a URL is not.
+  assert.equal(withoutHostPaths('the logs sat in /tmp and the credential in /root'), 'the logs sat in <path> and the credential in <path>');
+  assert.equal(withoutHostPaths('/workspace'), '<path>');
+  assert.equal(hostPathFree('half of 1/2 and the page https://example.invalid/a/b'), true);
   // A text with a line break never breaks the list it belongs to.
   assert.match(retroWorkIndexText(facts({ timeline: [{ at: 'now', what: 'one\ntwo' }] })), /- now one two/);
 });

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { retroCategories, validateRetroResult, type RetroResultContext } from '../../src/control/rules/retro-result.js';
 
-// The result of a Retrospector as the Factory validates it: the two lists of the spec, the states of the handed Works and the Candidates
-// with their evidence. Pure: no storage, no clock and no agent.
+// The result of a Retrospector as the Factory validates it: the states of the handed Works and the Candidates with their evidence. Pure: no
+// storage, no clock and no agent.
 const context: RetroResultContext = {
   handed: [
     { work_id: 'w-1', ticket: 'acme/project#1' },
@@ -33,7 +33,7 @@ const codes = (input: unknown, overrides: Partial<RetroResultContext> = {}) => {
   return checked.valid ? [] : checked.errors.map(error => error.code);
 };
 
-test('AC6: a well formed result states every handed Work and records its Candidates in the order given', () => {
+test('a well formed result states every handed Work and records its Candidates in the order given', () => {
   const checked = validateRetroResult(result(), context);
   assert.equal(checked.valid, true, JSON.stringify(checked));
   if (!checked.valid) return;
@@ -51,7 +51,7 @@ test('AC6: a well formed result states every handed Work and records its Candida
   );
 });
 
-test('AC7: a result outside the format is refused as a whole, and the refusal says what to correct', () => {
+test('a result outside the format is refused as a whole, and the refusal says what to correct', () => {
   assert.deepEqual(codes({}), ['RETRO_RESULT_WORKS_INVALID', 'RETRO_RESULT_CANDIDATES_INVALID']);
   assert.deepEqual(codes(result({ works: [{ work_id: 'w-1', state: 'investigated' }] })), ['RETRO_RESULT_WORK_MISSING']);
   assert.deepEqual(
@@ -74,7 +74,7 @@ test('AC7: a result outside the format is refused as a whole, and the refusal sa
         ],
       }),
     ),
-    // A state outside the three of the spec leaves that Work without one, and the result as a whole must still state every Work.
+    // A state outside the three leaves that Work without one, and the result as a whole must still state every Work.
     ['RETRO_RESULT_WORK_INVALID', 'RETRO_RESULT_WORK_MISSING'],
   );
   assert.deepEqual(
@@ -120,7 +120,7 @@ test('AC7: a result outside the format is refused as a whole, and the refusal sa
   assert.deepEqual(codes(result({ candidates: [candidate({ title: 'x'.repeat(300) })] })), ['RETRO_RESULT_CANDIDATE_INVALID']);
 });
 
-test('AC6: an addressed Work names the commit that treated it, and a Candidate of a destination that is off is discarded', () => {
+test('an addressed Work names the commit that treated it, and a Candidate of a destination that is off is discarded', () => {
   const addressed = validateRetroResult(
     result({
       works: [
@@ -145,6 +145,6 @@ test('AC6: an addressed Work names the commit that treated it, and a Candidate o
     'the Candidate of the destination that is off never appears, and the others stay',
   );
   assert.equal(off.discarded, 1);
-  // Every category of the spec is accepted, whatever the destination.
+  // Every category is accepted, whatever the destination.
   for (const category of retroCategories) assert.deepEqual(codes(result({ candidates: [candidate({ category })] })), [], category);
 });

@@ -3940,9 +3940,9 @@ export type TriagePorts = {
   clones: { create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult> };
 };
 /**
- * The Retrospector as one attempt of a Retro needs it, on the Pi Harness (the `retro` role has no other: `harness: claude-code` is a
- * configuration error until the Claude Code ticket). A Retrospector session has the shell and `read` of its Investigation Environment and
- * the completion tool: no MCP, no `ask_user`, nothing that writes.
+ * The Retrospector as one attempt of a Retro needs it, on the Pi Harness (the `retro` role runs on no other yet: `harness: claude-code`
+ * there is a configuration error). A Retrospector session has the shell and `read` of its Investigation Environment and the completion
+ * tool: no MCP, no `ask_user`, nothing that writes.
  */
 export type RetrospectorPorts = {
   /**

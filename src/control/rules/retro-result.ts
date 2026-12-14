@@ -1,6 +1,6 @@
-// The result a Retrospector registers, as the Factory validates it before recording anything: the two lists of the spec's "Resultado"
-// section, the state of every Work the Retro handed over and the Candidates in the severity order the agent chose. Pure: the caller passes
-// the handed Works, the ceiling of investigated Works and which outputs are on.
+// The result a Retrospector registers, as the Factory validates it before recording anything: the state of every Work the Retro handed
+// over and the Candidates in the severity order the agent chose. Pure: the caller passes the handed Works, the ceiling of investigated Works
+// and which outputs are on.
 
 export const retroWorkStates = ['investigated', 'addressed', 'not-reached'] as const;
 /** What became of one handed Work: its sessions were read, what treated it is known, or it was not reached (time or room). */
@@ -58,7 +58,7 @@ export type RetroResultContext = {
 export type RetroResultCheck =
   { valid: true; works: RetroWorkResult[]; candidates: RetroCandidateView[]; discarded: number } | { valid: false; errors: RetroResultError[] };
 
-/** The bounds of one Candidate: the Nota do Builder's limits (#936) are the full validation's; these keep one text bounded. */
+/** The bounds of one Candidate: the Nota do Builder's limits are the full validation's; these keep one text bounded. */
 export const retroResultLimits = { title: 200, text: 4000, moment: 300, reference: 200, candidates: 200 } as const;
 
 const stateOf = (value: unknown): RetroWorkState | null =>

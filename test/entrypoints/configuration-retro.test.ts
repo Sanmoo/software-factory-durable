@@ -53,7 +53,7 @@ test('the block alone takes every default, with the reasoning level of the Retro
   if (!result.valid) return;
   assert.deepEqual(result.effective.retro, {
     everyDays: 7,
-    // Ticket 955: the block carries the Investigation Environment limits, with the form and the defaults of `triager.environment`.
+    // The block carries the Investigation Environment limits, with the form and the defaults of `triager.environment`.
     environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
     repository: true,
     factory: true,
@@ -99,7 +99,7 @@ test('the block accepts its fields with their types and refuses a field it does 
     );
 });
 
-test('AC9: `harness: claude-code` in `models.retro` is a configuration error with the reason, and the Pi entry stays valid', () => {
+test('`harness: claude-code` in `models.retro` is a configuration error with the reason, and the Pi entry stays valid', () => {
   const claudeCode = definitionOf({
     retroModel: true,
     retro: '{}',

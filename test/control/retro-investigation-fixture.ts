@@ -12,6 +12,7 @@ import type { Control, RetroPorts, RetroSettings, RetroSummaryView } from '../..
 import { createInvestigationClones, type InvestigationAgent } from '../../src/sandbox/index.js';
 import { createRetrospector, createRetrospectorDetails, runRetrospectorAgent, type RetrospectorConfiguration } from '../../src/workers/index.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
+import { until } from '../runner/budget.js';
 import { githubDoubles, manualClock, scope } from './doubles.js';
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
@@ -221,12 +222,10 @@ export async function retroWorld(
   await polling.sleeping();
 
   /** One full polling cycle: the Retro's pass included. */
-  // One cycle, then a turn of the event loop: a cycle is driven by microtasks, and the attempt the pass starts runs on a macrotask.
+  // A cycle is driven by microtasks; the attempt the pass starts runs on a macrotask, so the wait between cycles is the runner's own.
   const poll = async () => {
     if (polling.isSleeping()) polling.advance();
     await polling.sleeping();
-    // A turn of the event loop: the attempt the pass started runs on a macrotask, and its session needs real time between cycles.
-    await new Promise(resolve => setTimeout(resolve, 25));
   };
   const retro = async (retro_id: string) => {
     const view = (await control.inspect({ kind: 'retro', retro_id })) as { retro?: RetroSummaryView };
@@ -234,16 +233,17 @@ export async function retroWorld(
   };
   /** The Retro `retro run` registered, once it reached `state`: the controller runs a cycle whenever its poller is sleeping. */
   const settled = async (retro_id: string, state: RetroSummaryView['state']) => {
-    const deadline = Date.now() + 30_000;
     let seen = 'nothing';
-    for (;;) {
-      const current = await retro(retro_id);
-      seen = current ? `${current.state} ${current.code ?? ''}` : 'no Retro';
-      if (current?.state === state) return current;
-      if (Date.now() > deadline) throw new Error(`the Retro did not reach ${state} (last seen: ${seen}; ${bodies.length} model requests)`);
-      if (polling.isSleeping()) await poll();
-      else await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    return until(
+      () => `the Retro to reach ${state} (last seen: ${seen}; ${bodies.length} model requests)`,
+      async () => {
+        const current = await retro(retro_id);
+        seen = current ? `${current.state} ${current.code ?? ''}` : 'no Retro';
+        if (current?.state === state) return current;
+        if (polling.isSleeping()) await poll();
+        return undefined;
+      },
+    );
   };
 
   return {

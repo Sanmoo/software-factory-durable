@@ -145,12 +145,12 @@
     },
     {
       "path": "prompts/retro.md",
+      "sha256": "f1a41dbfcdd3982bc37b5c34789cda4396cd6dde18844993c80243c6179550e9",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
       },
-      "change": "factory-own",
-      "sha256": "f1a41dbfcdd3982bc37b5c34789cda4396cd6dde18844993c80243c6179550e9"
+      "change": "factory-own"
     },
     {
       "path": "prompts/triage.md",
@@ -263,6 +263,7 @@
     },
     {
       "path": "skills/retro/SKILL.md",
+      "sha256": "36016d3ce49a740db4a7ad88d25e1e37690c81c2cf071f761968e3f2c12007d1",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -271,8 +272,7 @@
         "sha256": null,
         "license": "MIT"
       },
-      "change": "adapted",
-      "sha256": "dcb46fd115d6d3cdb463ea20e3f5f71c5c1296af0a316e980bb37d03503e3492"
+      "change": "adapted"
     },
     {
       "path": "skills/tdd/SKILL.md",
