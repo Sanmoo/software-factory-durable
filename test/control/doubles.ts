@@ -1231,7 +1231,7 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
  */
 function trunkReachOf(remote: Remote, merged: boolean, baseRef: string, commit: string | null): OwnPullRequestFacts['trunkReach'] {
   if (!merged || baseRef === 'main') return null;
-  if (remote.trunkReachUnread) return { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED:GITHUB_QUERY_FAILED' };
+  if (remote.trunkReachUnread) return { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED' };
   if (!commit) return { state: 'unread', code: 'MERGE_COMMIT_UNREAD' };
   return reachable(remote, commit, trunkTip(remote)) ? { state: 'on-trunk' } : { state: 'not-on-trunk' };
 }

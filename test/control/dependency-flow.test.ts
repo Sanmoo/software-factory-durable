@@ -3182,7 +3182,7 @@ test('a merge of the whole stack whose reach to the trunk cannot be read neither
   );
   for (const number of [2, 3]) {
     assert.equal(works[number]!.delivery!.observations.at(-1)!.outcome, 'merge-unconfirmed', `#${number} waits for its read`);
-    assert.deepEqual(works[number]!.delivery!.observations.at(-1)!.reasons, ['MERGE_TRUNK_UNCONFIRMED']);
+    assert.deepEqual(works[number]!.delivery!.observations.at(-1)!.reasons, ['MERGE_TRUNK_UNCONFIRMED:TRUNK_COMPARE_READ_FAILED']);
   }
   assert.deepEqual(
     works[2]!.impediments.map(item => item.code),
