@@ -11,7 +11,7 @@ import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
-// I-local: the REAL release builder output (emitted JS, manifest declaring storage format 9) extracted NEXT TO a
+// I-local: the REAL release builder output (emitted JS, manifest declaring storage format 10) extracted NEXT TO a
 // release on storage format 1 selected by its pinned launcher (a synthetic tree with a real manifest that still pins guest assets; it carries no code).
 // The host Node runs the new release's `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
 // controller (paused, no repository configured: no GitHub/network call), the local CLI reads/answers the pending Question over the real

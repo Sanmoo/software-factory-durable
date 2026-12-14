@@ -9,8 +9,8 @@ import type { WorkView } from '../../src/control/types.js';
 import { storageWithPendingQuestion, storedBytesExceptInstallation, storedDocuments, writeFormatSix } from './upgrade-fixture.js';
 
 // Flow level: a REAL Control + Pi Durable + SQLite storage re-expressed as format 6, its Works carrying a Dependency evaluation whose access
-// evidence is GitHub's principals; the explicit factory-storage-6-to-7 migration runs on it, followed by factory-storage-7-to-8 and 8-to-9 into the
-// current format.
+// evidence is GitHub's principals; the explicit factory-storage-6-to-7 migration runs on it, followed by factory-storage-7-to-8, 8-to-9 and 9-to-10
+// into the current format.
 const directory = () => mkdtemp(join(tmpdir(), 'factory-format7-'));
 const storage = (inspection: StorageInspection) => {
   assert.equal(inspection.kind, 'storage');
@@ -48,7 +48,7 @@ test('factory-storage-6-to-7 rewrites the access evidence of every Work as neutr
   await writeFormatSix(source, path, { patch: { 'factory.work': recordedBefore } });
   const before = storage(await inspectStorage(path));
   assert.deepEqual([before.format, before.operational, before.documents['factory.work']], [6, 'migration-required', { count: 2, versions: { 2: 2 } }]);
-  // The path ends with factory-storage-8-to-9, which moves the short references out of the Jira comment document (kept by the digest).
+  // The path ends with factory-storage-9-to-10, which adds the Retro documents; factory-storage-8-to-9 moves the short references out of the Jira comment document (kept by the digest).
   const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']);
 
   const options = { upgradeId: 'up-7', release: 'access-1', previousRelease: 'dependencies-1', expectedDigest: before.preserved!.digest };
