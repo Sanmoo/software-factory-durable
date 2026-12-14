@@ -423,6 +423,9 @@ async function jiraAccessResults(access: AccessDependencies) {
       jiraResults.push(await jira.checkAccess({ tracker: 'jira', siteId: source.siteId, url: source.url, projectId: source.projectId, label: source.label }));
   return jiraResults;
 }
+/** The Control calendar: the injected one, else the execution calendar, else the system's. */
+const controlCalendar = (input: { calendar?: { now(): number } }, execution: AdapterExecutionPorts | undefined) =>
+  input.calendar ?? execution?.calendar ?? { now: () => Date.now() };
 /** The retention desk reads the injected calendar when one is composed (its own clock otherwise). */
 const retentionClock = (options: { execution?: AdapterExecutionPorts | undefined }) =>
   options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
@@ -527,6 +530,8 @@ export async function openControl(input: {
   durability?: StorageDurability;
   /** Host inventory of own runtime resources taken after the lock (ticket 26). `empty`/`unknown` are the coarse legacy forms. */
   runtimeInventory: 'empty' | 'unknown' | RuntimeInventory;
+  /** Calendar clock of the Control (default the execution calendar, or the system's); tests substitute it. */
+  calendar?: { now(): number };
   access?: AccessDependencies;
   polling?: PollingOptions;
   /** Execution boundaries (sandbox lifecycle, Workers activation, Builder credentials). Absent: dispatch stays closed (EXECUTION_NOT_ENABLED). */
@@ -573,7 +578,7 @@ export async function openControl(input: {
   let dispatcher: ReturnType<typeof createDispatcher> | undefined;
   let stopped = false;
   let recovery: RecoveryView | null = null;
-  const calendar = options.execution?.calendar ?? { now: () => Date.now() };
+  const calendar = controlCalendar(input, options.execution);
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
   // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
   const credentials = executionCredentials(options.execution);
@@ -754,12 +759,16 @@ export async function openControl(input: {
     { investigations, publications },
   );
   // The Retrospector of the Retros registered with a difficult Work, launched when its ports are composed.
+  const retroNow = () => new Date(calendar.now()).toISOString();
+  const retroCost = async (work: WorkRecord) => (await workSpend(work, options.execution)).usd;
   const retroInvestigations = createRetroInvestigations({
     session: state,
     options: options.retro,
     ports: options.retroInvestigation,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
+    now: retroNow,
+    cost: retroCost,
   });
   const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {
@@ -1486,8 +1495,8 @@ export async function openControl(input: {
   const retro = retroDesk({
     session: state,
     options: options.retro,
-    now: () => new Date(calendar.now()).toISOString(),
-    cost: async work => (await workSpend(work, options.execution)).usd,
+    now: retroNow,
+    cost: retroCost,
   });
   const inspectRetros = control.inspect;
   control.inspect = query => retro.inspect(query, inspectRetros);

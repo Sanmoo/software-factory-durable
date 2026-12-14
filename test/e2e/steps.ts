@@ -468,6 +468,9 @@ Given('um Trabalho com PR rascunho publicado', function (this: FactoryWorld) {
 Given('um Trabalho Pronto para revisão humana', function (this: FactoryWorld) {
   return replay(this, toReady);
 });
+Given('a Retro está ligada', function (this: FactoryWorld) {
+  this.enableRetro();
+});
 Given('um Trabalho aguardando a resposta da Pergunta da fábrica sobre o orçamento de correções', function (this: FactoryWorld) {
   return replay(this, toBudgetQuestion);
 });
@@ -542,6 +545,10 @@ Then('a CLI mostra a Retro em investigação', async function (this: FactoryWorl
   assert.equal(retro.state, 'investigating', JSON.stringify(retro));
 });
 
+When('o Retrospector termina sem registrar resultado', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.retrospectorEndsWithoutResult(this.until.bind(this));
+});
+
 When('o Retrospector registra um Candidato', async function (this: FactoryWorld) {
   const { agents } = await this.factory();
   const retro = await this.untilRetro(r => r.state === 'investigating');
@@ -564,6 +571,60 @@ When('o Retrospector registra um Candidato', async function (this: FactoryWorld)
     retro.works[0]?.ticket,
   );
 });
+
+Then('a CLI mostra a Retro do repositório em espera na fila', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'queued', 'a CLI não mostra a Retro em espera na fila');
+  assert.equal(retro.state, 'queued');
+});
+
+Then('a CLI continua sem mostrar a Retro em investigação', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual(
+    (await this.retros()).filter(retro => retro.state === 'investigating').map(retro => retro.retro_id),
+    [],
+    'a Retro começou',
+  );
+});
+
+Then('a CLI continua sem mostrar outra Retro em investigação', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual(
+    (await this.retros()).filter(retro => retro.state === 'investigating').map(retro => retro.retro_id),
+    [],
+    'outra Retro começou',
+  );
+});
+
+Then('a Retro em curso não ocupa Slot nem Capacidade de Triagem', function (this: FactoryWorld) {
+  return statusShown(this, 'a Retro em curso sem ocupar Slot nem Capacidade de Triagem', status => {
+    return (
+      status.slots.held === 0 &&
+      status.slots.capacity === 2 &&
+      status.triage?.capacity.configured === 1 &&
+      status.triage.capacity.investigating === 0 &&
+      status.triage.capacity.retained === 0
+    );
+  });
+});
+
+Then(
+  /^a CLI mostra no status a última Retro (concluída|falha)(?:, com o código "([A-Z0-9_]+)")?, e a próxima em (\d+) dias$/,
+  async function (this: FactoryWorld, outcome: string, code: string | undefined, days: string) {
+    const expectedState = outcome === 'falha' ? 'failed' : 'completed';
+    const status = await statusShown(this, `no status a última Retro ${outcome}`, view => {
+      const last = view.retro?.repositories[0]?.last;
+      return last?.state === expectedState && (code === undefined || last.code === code);
+    });
+    const printed = await this.statusText();
+    const repository = status.retro!.repositories[0]!;
+    const last = repository.last!;
+    assert.equal(repository.repository, 'acme/project');
+    assert.equal(last.code, code ?? null);
+    assert.equal(repository.nextDueAt, new Date(Date.parse(last.startedAt!) + Number(days) * 86_400_000).toISOString());
+    assert.deepEqual(printed.view.retro, status.retro, 'o status em texto mostra a mesma Retro e o mesmo vencimento');
+    if (code !== undefined) assert.ok(printed.text.includes(code), 'o status em texto traz o código da falha');
+  },
+);
 
 Then('a CLI mostra a Retro concluída com o Candidato', async function (this: FactoryWorld) {
   const retro = await this.untilRetro(r => r.state === 'completed');
@@ -679,6 +740,9 @@ Then('a CLI mostra a Retro concluída sem Work entregue', async function (this: 
 
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
   return this.developerMerges();
+});
+When('passam {int} dias', function (this: FactoryWorld, days: number) {
+  return this.daysPass(days);
 });
 When('o desenvolvedor faz o merge do PR do Ticket {string}', function (this: FactoryWorld, name: string) {
   return this.developerMerges(name);
@@ -1690,6 +1754,10 @@ When('o desenvolvedor faz o merge de uma Definição da fábrica que a composiç
 When('o operador pausa a fábrica pela CLI', async function (this: FactoryWorld) {
   const result = await (await this.factory()).cli('pause');
   assert.equal(result.code, 0, `factory pause saiu com ${result.code}: ${result.stderr}`);
+});
+When('o operador retoma a fábrica pela CLI', async function (this: FactoryWorld) {
+  const result = await (await this.factory()).cli('unpause');
+  assert.equal(result.code, 0, `factory unpause saiu com ${result.code}: ${result.stderr}`);
 });
 Then(/^a CLI mostra a Definição da fábrica do (?:último )?merge como aplicada$/, function (this: FactoryWorld) {
   return appliedShown(this);

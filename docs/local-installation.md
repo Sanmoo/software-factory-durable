@@ -644,20 +644,30 @@ retro:
 - `everyDays` precisa ser pelo menos 1 e menor que o `retentionDays` do `config.yaml`. Com um período igual ou maior, a
   configuração é recusada com `RETRO_EVERY_DAYS_ABOVE_RETENTION` no caminho `retro.everyDays`, para a Retro nunca perder
   Works que a retenção já limpou.
-- Com pelo menos um Work difícil, a Retro registra a investigação e lança o Retrospector no Ambiente de Investigação, com o
-  índice de cada Work entregue e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem credencial de tracker.
-  A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue sem estado ou um estado para Work que não foi
-  entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed` cuja referência não é um commit do clone, ou
-  categoria fora da lista fixa e `audience` fora da regra do destino gera um Pedido de reenvio na mesma sessão, com o mesmo limite
-  de 2 dos Revisores. Esgotado o limite de reenvios, ou com o fim da sessão sem resultado, a Retro termina como falha com código e
-  os Works continuam elegíveis. Um Candidato inválido (evidência que cita um Work fora dos entregues, segredo conhecido, caracteres
-  de controle ou tamanho acima dos limites da Nota do Builder) cai sozinho e fica registrado com o motivo, sem mostrar o segredo.
-  Um Work `investigated` ou `addressed` passa e não volta na Retro seguinte; um `not-reached` continua elegível. Sem Work difícil,
-  ela conclui sem investigação e os Works elegíveis passam, sem lançar agente.
-- `factory retro run <owner/repo>` registra uma Retro agora, `factory retros` lista as Retros e `factory retro <id>` mostra o
-  estado de uma: o repositório, o estado, o código da falha, o custo da sessão, o estado de cada Work entregue, de cada Candidato o
-  título, o destino, a categoria e os Works citados, e cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum mostra
-  conteúdo de sessão.
+- A Retro de um repositório vence quando passaram `everyDays` desde o início da última Retro dele, concluída ou não, e existe
+  ao menos um Work elegível; sem Retro anterior, ela vence assim que existe um Work elegível. Vencido o período sem Work
+  elegível, nenhuma Retro é registrada: ela roda quando um Work elegível aparece. O controlador parado no vencimento não perde
+  a Retro: ela roda uma vez na volta, não uma por período perdido.
+- As Retros vencidas e as pedidas por comando entram numa fila da Instalação e rodam uma por vez; uma Retro não ocupa Slot nem
+  Capacidade de Triagem. `factory pause` segura a fila: nenhuma Retro começa, e ao retomar ela anda. A retenção não espera a
+  Retro: um Work cujos detalhes foram limpos deixa de ser elegível e não é entregue a nenhuma Retro.
+- Quando a fila dá a vez a uma Retro com pelo menos um Work difícil, ela registra a investigação e lança o Retrospector no
+  Ambiente de Investigação, com o índice de cada Work entregue e o clone do repositório na ponta da `base`, só para leitura,
+  sem rede e sem credencial de tracker. A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue
+  sem estado ou um estado para Work que não foi entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed`
+  cuja referência não é um commit do clone, ou categoria fora da lista fixa e `audience` fora da regra do destino gera um Pedido
+  de reenvio na mesma sessão, com o mesmo limite de 2 dos Revisores. Esgotado o limite de reenvios, ou com o fim da sessão sem
+  resultado, a Retro termina como falha com código e os Works continuam elegíveis. Um Candidato inválido (evidência que cita um
+  Work fora dos entregues, segredo conhecido, caracteres de controle ou tamanho acima dos limites da Nota do Builder) cai
+  sozinho e fica registrado com o motivo, sem mostrar o segredo. Um Work `investigated` ou `addressed` passa e não volta na
+  Retro seguinte; um `not-reached` continua elegível. Sem Work difícil, ela conclui sem investigação e os Works elegíveis
+  passam, sem lançar agente.
+- `factory retro run <owner/repo>` põe uma Retro na fila agora, ignorando só o período; `factory retros` lista as Retros, em
+  ordem de chegada, e `factory retro <id>` mostra o estado de uma: o repositório, o estado (`queued`, `investigating`,
+  `completed` ou `failed`), o início e o código da falha, o custo da sessão, o estado de cada Work entregue, de cada Candidato o
+  título, o destino, a categoria e os Works citados, e cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum
+  mostra conteúdo de sessão. `status` mostra, por repositório atendido, a última Retro com o resultado dela (inclusive o código
+  de uma falha) e quando vence a próxima, também em `--json`.
 - Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label dos Tickets que a fábrica cria a
   partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria. Declarar o bloco
   não liga nada: os campos valem quando a publicação dos Candidatos entrar.

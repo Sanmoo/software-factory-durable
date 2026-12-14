@@ -7,10 +7,12 @@ import type { Control, RetroSettings, RetroSummaryView, RetrosView, RetroView } 
 import { serveControl } from '../../src/entrypoints/controller/serve.js';
 import { main } from '../../src/entrypoints/cli.js';
 import { seedRetroWorks, type SeededWork } from '../control/retro-fixture.js';
+import { githubDoubles, manualClock, scope } from '../control/doubles.js';
 
 // The Retro the operator registers by command, through the REAL CLI in process over the real controller socket and a real Control storage:
 // `factory retro run <owner/repo>`, `factory retros` and `factory retro <id>`. Which Works a Retro takes is decided in
-// test/control/retro-rules.test.ts; here what the operator reads, and that nothing about a session is shown.
+// test/control/retro-rules.test.ts; here what the operator reads, that a command enters the installation's queue and that nothing about a
+// session is shown.
 const settings: RetroSettings = {
   everyDays: 7,
   environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
@@ -34,24 +36,53 @@ const cleaned: SeededWork = {
 };
 
 type Cli = { code: number; json: unknown; failure: { code: string } | undefined; stderr: string };
+type Receipt = { outcome: string; state: string; code: string | null; works: { ticket: string; signals: string[]; work_id: string }[]; retro_id: string };
 async function world(t: { after(fn: () => Promise<void> | void): void }, works: readonly SeededWork[], retro = true) {
   const root = await mkdtemp(join(tmpdir(), 'factory-retro-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const ids = await seedRetroWorks(root, works);
-  const control: Control = await openControl(root, retro);
+  const github = githubDoubles({ issues: [], pulls: {} });
+  const polling = manualClock();
+  const control: Control = await openControl(root, retro, polling.clock, github);
+  const stop = new AbortController();
+  const running = polling.watch(control.run(stop.signal));
+  t.after(async () => {
+    if (!stop.signal.aborted) {
+      stop.abort();
+      await running;
+    }
+  });
+  await polling.sleeping();
   await mkdir(join(root, 'run'), { recursive: true, mode: 0o700 });
   const status = (await control.inspect({ kind: 'status' })) as { controller_run_id: string };
   const server = await serveControl(join(root, 'run', 'control.sock'), control, status.controller_run_id, () => {});
   t.after(() => server.close());
-  return { ids, cli: (...args: string[]) => invoke(root, args) };
+  /** One complete polling cycle: the queue starts the Retro waiting in it. */
+  const poll = async () => {
+    if (polling.isSleeping()) polling.advance();
+    await polling.sleeping();
+  };
+  return { ids, poll, cli: (...args: string[]) => invoke(root, args) };
 }
 
 /** The installation's Control over its own storage: the Retro is composed only with its block (`retro: false` stands for a definition without it). */
-async function openControl(root: string, retro: boolean): Promise<Control> {
+async function openControl(
+  root: string,
+  retro: boolean,
+  clock: ReturnType<typeof manualClock>['clock'],
+  github: ReturnType<typeof githubDoubles>,
+): Promise<Control> {
   const { openControl: open } = await import('../../src/control/index.js');
   return open({
     storagePath: join(root, 'data/control.sqlite'),
     runtimeInventory: 'empty',
+    access: {
+      tracker: github.tracker,
+      repository: github.repository,
+      repositories: [scope],
+      sources: [{ tracker: 'github', repository: 'acme/project', discover: false }],
+    },
+    polling: { intervalSeconds: 60, clock },
     ...(retro ? { retro: { settings, repositories: ['acme/project'] } } : {}),
   });
 }
@@ -97,20 +128,26 @@ const retroKeys = [
   'repository',
   'retro_id',
   'sequence',
+  'startedAt',
   'state',
   'works',
 ];
 
-test('`retro run` registers the Retro of an eligible repository and nothing is shown of any session', async t => {
+test('the schedule queues a due Retro, the queue starts it, and the CLI shows it with nothing of any session', async t => {
   const w = await world(t, [delivered, questioned, cancelled, open, cleaned]);
-  const { code, json } = await w.cli('retro', 'run', 'acme/project');
-  assert.equal(code, 0, JSON.stringify(json));
-  const receipt = json as { outcome: string; state: string; code: string | null; works: { ticket: string; signals: string[] }[]; retro_id: string };
-  assert.equal(receipt.outcome, 'accepted');
-  // The Retrospector exists: the Retro is registered `investigating`, with the Works it hands over, and nothing passes yet.
-  assert.deepEqual([receipt.state, receipt.code], ['investigating', null]);
+  const listed = (await w.cli('retros')).json as RetrosView;
+  assert.equal(listed.retros.length, 1, 'the first Retro of the repository runs by itself');
+  const retro = shownRetro((await w.cli('retro', listed.retros[0]!.retro_id)).json as RetroView);
+  assert.deepEqual(Object.keys(retro).sort(), retroKeys, 'no session content, no log: the view is a Retro, not a transcript');
+  assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'investigating', null]);
+  assert.ok(retro.startedAt, 'the start of the Retro is recorded when it leaves the queue');
   assert.deepEqual(
-    receipt.works.map(work => [work.ticket, work.signals]),
+    [retro.candidates, retro.rejectedCandidates, retro.costUsd, retro.endedAt],
+    [[], [], null, null],
+    'no result is recorded yet, and no cost is measured',
+  );
+  assert.deepEqual(
+    retro.works.map(work => [work.ticket, work.signals]),
     [
       ['acme/project#3', ['loss', 'cancelled']],
       ['acme/project#2', ['correction']],
@@ -118,47 +155,48 @@ test('`retro run` registers the Retro of an eligible repository and nothing is s
     'the cancelled Work with two signals first; the open Work and the cleaned one are not eligible',
   );
 
-  const shown = await w.cli('retro', receipt.retro_id);
-  assert.equal(shown.code, 0);
-  const retro = shownRetro(shown.json as RetroView);
-  assert.deepEqual(Object.keys(retro).sort(), retroKeys, 'no session content, no log: the view is a Retro, not a transcript');
-  assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'investigating', null]);
-  assert.deepEqual(
-    [retro.candidates, retro.rejectedCandidates, retro.costUsd, retro.endedAt],
-    [[], [], null, null],
-    'no result is recorded yet, and no cost is measured',
-  );
-  assert.deepEqual(
-    retro.works,
-    receipt.works.map(work => ({ ...work, costUsd: 0 })),
-    'each handed Work is shown with its signals, and no state before the result',
-  );
+  const { code, json } = await w.cli('retro', 'run', 'acme/project');
+  assert.equal(code, 0, JSON.stringify(json));
+  const receipt = json as Receipt;
+  assert.equal(receipt.outcome, 'accepted');
+  assert.deepEqual([receipt.state, receipt.code, receipt.works], ['queued', null, []], 'the command enters the installation queue');
+  const queued = shownRetro((await w.cli('retro', receipt.retro_id)).json as RetroView);
+  assert.deepEqual([queued.state, queued.startedAt, queued.endedAt, queued.works], ['queued', null, null, []]);
 
-  const listed = await w.cli('retros');
-  assert.equal(listed.code, 0);
-  const list = listed.json as RetrosView;
+  await w.poll();
+  const list = (await w.cli('retros')).json as RetrosView;
   assert.deepEqual(
     list.retros.map(item => [item.repository, item.state, item.code, item.works.length]),
-    [['acme/project', 'investigating', null, 2]],
+    [
+      ['acme/project', 'investigating', null, 2],
+      ['acme/project', 'queued', null, 0],
+    ],
   );
 });
 
-test('the Retro with a difficult Work passes nothing, and the next one chooses the same Works', async t => {
+test('a Retro asked while another one investigates waits in the queue and starts only on its turn', async t => {
   const w = await world(t, [delivered, questioned]);
-  const first = (await w.cli('retro', 'run', 'acme/project')).json as { retro_id: string; works: { work_id: string }[] };
-  const second = (await w.cli('retro', 'run', 'acme/project')).json as { retro_id: string; works: { work_id: string }[] };
-  assert.notEqual(first.retro_id, second.retro_id);
+  const first = (await w.cli('retros')).json as RetrosView;
+  const running = first.retros[0]!;
+  assert.equal(running.state, 'investigating');
+  const second = (await w.cli('retro', 'run', 'acme/project')).json as Receipt;
+  assert.notEqual(running.retro_id, second.retro_id);
+  assert.deepEqual([second.state, second.works], ['queued', []], 'the second Retro waits for the first');
+  await w.poll();
+  const list = (await w.cli('retros')).json as RetrosView;
   assert.deepEqual(
-    second.works.map(work => work.work_id),
-    first.works.map(work => work.work_id),
-    'a failed Retro leaves every Work eligible, so the same ones come back',
+    list.retros.map(item => [item.retro_id, item.state]),
+    [
+      [running.retro_id, 'investigating'],
+      [second.retro_id, 'queued'],
+    ],
+    'one Retro at a time: the second keeps waiting while the first investigates',
   );
-  const shown = shownRetro((await w.cli('retro', second.retro_id)).json as RetroView);
-  assert.equal(shown.passed, 0, 'the delivered Work without a signal did not pass either: nothing is investigated');
+  assert.equal(shownRetro((await w.cli('retro', running.retro_id)).json as RetroView).passed, 0, 'nothing passes before the result is recorded');
 });
 
 test('a repository that is not served is refused with the reason, and nothing is registered', async t => {
-  const w = await world(t, [delivered]);
+  const w = await world(t, []);
   const refused = await w.cli('retro', 'run', 'acme/other');
   assert.equal(refused.code, 2);
   assert.deepEqual(refused.json, { kind: 'refused', code: 'RETRO_REPOSITORY_NOT_SERVED' });
@@ -168,12 +206,17 @@ test('a repository that is not served is refused with the reason, and nothing is
 
 test('without Work difficult the Retro completes without investigation, and the next one finds no eligible Work', async t => {
   const w = await world(t, [delivered]);
-  const first = (await w.cli('retro', 'run', 'acme/project')).json as { state: string; code: string | null; works: unknown[]; retro_id: string };
-  assert.deepEqual([first.state, first.code, first.works], ['completed', null, []]);
-  assert.equal(shownRetro((await w.cli('retro', first.retro_id)).json as RetroView).passed, 1, 'the eligible Work without a signal passed');
-  const second = (await w.cli('retro', 'run', 'acme/project')).json as { state: string; works: unknown[]; retro_id: string };
-  assert.deepEqual([second.state, second.works], ['completed', []]);
-  assert.equal(shownRetro((await w.cli('retro', second.retro_id)).json as RetroView).passed, 0, 'nothing was left to pass');
+  const auto = (await w.cli('retros')).json as RetrosView;
+  const done = auto.retros[0]!;
+  assert.deepEqual([done.state, done.code, done.works], ['completed', null, []]);
+  assert.equal(done.passed, 1, 'the eligible Work without a signal passed');
+  assert.ok(done.startedAt && done.endedAt, 'a Retro that settled without investigation names its start and its end');
+  const second = (await w.cli('retro', 'run', 'acme/project')).json as Receipt;
+  assert.deepEqual([second.state, second.works], ['queued', []]);
+  await w.poll();
+  const again = shownRetro((await w.cli('retro', second.retro_id)).json as RetroView);
+  assert.deepEqual([again.state, again.works], ['completed', []]);
+  assert.equal(again.passed, 0, 'nothing was left to pass');
 });
 
 test('a Factory definition without the `retro` block registers nothing, and a Retro that does not exist is told so', async t => {
@@ -187,7 +230,7 @@ test('a Factory definition without the `retro` block registers nothing, and a Re
 });
 
 test('the command line: `retro run` needs a repository, `retro` needs an identity, and a view takes no request identity', async t => {
-  const w = await world(t, [delivered]);
+  const w = await world(t, []);
   for (const line of [
     ['retro'],
     ['retro', 'run'],

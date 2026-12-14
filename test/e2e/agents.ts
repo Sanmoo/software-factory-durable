@@ -547,6 +547,16 @@ export function narratedAgents(input: {
       call.finish(triagerEnd('completed'));
     },
 
+    /** The Retrospector of the Retro whose activation data names `ticket` (any) ends its session without registering a result. */
+    async retrospectorEndsWithoutResult(until: Until, ticket?: string) {
+      const call = await until(
+        () => `a fábrica não chamou o Retrospector${ticket === undefined ? '' : ` de ${ticket}`} neste ponto`,
+        () => retrospecting.find(entry => ticket === undefined || entry.activation.index.includes(ticket)),
+      );
+      retrospecting.splice(retrospecting.indexOf(call), 1);
+      call.finish({ status: 'completed', concluded: false, transcript: null, closedBy: null });
+    },
+
     /**
      * The Builder hands its proposal at `commit` to review: the capture of a round, with the result of its validation (passed unless
      * `validation` says otherwise). With `request`, the step fails when the factory's call does not carry it.
