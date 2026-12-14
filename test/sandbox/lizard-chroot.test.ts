@@ -1,15 +1,14 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { agentBoot, bootRootfs, type BootPayload } from '../../src/sandbox/lizard/chroot.js';
+import { ended } from '../runner/budget.js';
 
 // The boot of the rootfs, run the way the Sandbox runs it: a real `/bin/sh` parses the command line the adapter generates, with the tools
 // of the sandbox and the Factory agent replaced by stand-ins of this host. Nothing here is a dublê of the adapter: only of what it calls.
-const execFileAsync = promisify(execFile);
 const payload: BootPayload = { builder: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC7hZmq3xK1eF8f0oQ2w', boot: 'boot-1e1f8d2a-0000-4000-8000-000000000000' };
 
 /** One executable of the PATH of the shell: the sandbox's tools, as this host can be them. */
@@ -29,17 +28,18 @@ async function world(t: TestContext) {
   await standIn(join(bin, 'chroot'), 'shift; exec "$@"');
   const agent = join(directory, 'factory-agent');
   const log = join(directory, 'factory-boot.log');
-  /** One step in this host's `/bin/sh`, with the stand-ins first on its PATH: its exit code, its stdout and its stderr. */
+  /**
+   * One step in this host's `/bin/sh`, with the stand-ins first on its PATH: its exit code, its stdout and its stderr. The bound is what
+   * remains of the runner's budget, and what the command left behind in its group is killed at the end, never waited for.
+   */
   const shell = async (argv: readonly string[]) => {
-    try {
-      const { stdout, stderr } = await execFileAsync(argv[0]!, argv.slice(1), {
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` },
-      });
-      return { exitCode: 0, stdout, stderr };
-    } catch (failure) {
-      const ended = failure as { code?: number; stdout?: string; stderr?: string };
-      return { exitCode: ended.code ?? 1, stdout: ended.stdout ?? '', stderr: ended.stderr ?? '' };
-    }
+    const child = spawn(argv[0]!, argv.slice(1), { env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` }, detached: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (data: Buffer) => (stdout += data.toString('utf8')));
+    child.stderr?.on('data', (data: Buffer) => (stderr += data.toString('utf8')));
+    const exit = await ended(child, () => 'the command that boots the agent');
+    return { exitCode: exit.code ?? 1, stdout, stderr };
   };
   /**
    * The native exec of the sandbox: the steps that prepare the rootfs are the sandbox's own (this host mounts nothing), and the step that
@@ -57,8 +57,9 @@ test('the agent boot hands the payload to the agent as the environment of a real
   // A payload with the apostrophe, the space and the double quote that a shell breaks a bare word with.
   const awkward: BootPayload = { builder: `${payload.builder} 'quoted' "quoted"`, boot: `${payload.boot} a b` };
   const received = join(directory, 'received.json');
-  // The stand-in takes what the adapter's command line gives it and stays up long enough for the step to see it: it is the whole agent.
-  await standIn(agent, `printf '%s' "$FACTORY_BOOT_PAYLOAD" > '${received}'\nexec sleep 3`);
+  // The stand-in takes what the adapter's command line gives it and lives far past the window the step watches it: the step's success
+  // never rests on a race, and the end of the shell kills what it left behind.
+  await standIn(agent, `printf '%s' "$FACTORY_BOOT_PAYLOAD" > '${received}'\nexec sleep 30`);
   const step = agentBoot(awkward, rootfs, { agent, log });
   assert.equal(step.name, 'agent-boot');
   const ran = await shell(step.argv);

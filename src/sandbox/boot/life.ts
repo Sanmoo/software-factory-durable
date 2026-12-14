@@ -24,7 +24,7 @@ import {
 } from '../lambda/transport.js';
 
 import { bootWaits, type BootClock } from './cessation.js';
-import { bootRecordFields, bootRecordSchemas, machineIdOf, type BootAdapter, type BootRecord, type BootRecordOf } from './records.js';
+import { bootDiagnosisLimits, bootRecordFields, bootRecordSchemas, machineIdOf, type BootAdapter, type BootRecord, type BootRecordOf } from './records.js';
 export type { BootAdapter, BootRecord, LambdaBootRecord } from './records.js';
 export { defaultBootClock, bootWaits, type BootClock } from './cessation.js';
 
@@ -68,10 +68,6 @@ export type BootMachine = {
  * into a guest, so nothing of it can appear here.
  */
 export type BootDiagnosis = { at: string; ingress?: { status?: number; detail?: string }; bootLog?: string };
-
-/** How much of the agent's boot log a diagnosis keeps, and how much of the ingress' own text. */
-const bootLogLimit = 2048;
-const ingressDetailLimit = 300;
 
 /**
  * How the adapter starts the machine of a new boot: its own fields of the record, the codes of a machine that never runs, and the run
@@ -217,7 +213,7 @@ async function endAndConfirm(machine: BootMachine, clock: BootClock, ask = true)
 /** The ingress' own answer to a contact, in the shape the record keeps: the status it gave, when it gave one, and its text. */
 function ingressAnswer(contact: GuestRefusal | { status: 'lost'; detail?: string }): BootDiagnosis['ingress'] {
   const status = 'code' in contact ? contact.httpStatus : undefined;
-  const detail = contact.detail?.slice(0, ingressDetailLimit);
+  const detail = contact.detail?.slice(0, bootDiagnosisLimits.ingressDetail);
   if (status === undefined && detail === undefined) return undefined;
   return { ...(status === undefined ? {} : { status }), ...(detail === undefined ? {} : { detail }) };
 }
@@ -239,7 +235,7 @@ async function readableDiagnosis(machine: BootMachine): Promise<{ bootLog?: stri
 async function channelDiagnosis(clock: BootClock, machine: BootMachine, contact: GuestRefusal | { status: 'lost'; detail?: string }): Promise<BootDiagnosis> {
   const observed = await readableDiagnosis(machine);
   const ingress = ingressAnswer(contact);
-  const bootLog = observed?.bootLog?.slice(0, bootLogLimit);
+  const bootLog = observed?.bootLog?.slice(0, bootDiagnosisLimits.bootLog);
   return {
     at: iso(clock),
     ...(ingress === undefined ? {} : { ingress }),

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GuestExecRequest, GuestExecResult, GuestRefusal, GuestTarget, GuestTransport } from './transport.js';
+import { refusalDetailLimit, type GuestExecRequest, type GuestExecResult, type GuestRefusal, type GuestTarget, type GuestTransport } from './transport.js';
 
 /**
  * v2 ticket 04 (V2-20): the production transport, made of ready-made components only. The host's OpenSSH client runs one program per
@@ -143,7 +143,7 @@ function classify(stderr: string): GuestRefusal | { status: 'lost'; detail?: str
     .map(line => line.trim())
     .filter(Boolean)
     .at(-1)
-    ?.slice(0, 300);
+    ?.slice(0, refusalDetailLimit);
   const httpStatus = ingressStatus(stderr);
   const refused = (code: GuestRefusal['code']): GuestRefusal => ({
     status: 'refused',

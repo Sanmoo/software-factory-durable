@@ -1,3 +1,4 @@
+import { bootDiagnosisLimits } from '../boot/records.js';
 import { lambdaGuestPin } from '../lambda/guest-image.js';
 import { describeFailure, oneLine } from './failure.js';
 import type { LizardCommandResult, LizardServiceResult } from './service.js';
@@ -11,11 +12,9 @@ export const lizardRootfs = '/img/rootfs';
 const lizardAgentPath = `${lambdaGuestPin.directory}/factory-agent`;
 /**
  * Where the agent's boot writes its output: the VM's filesystem, outside the rootfs, so the words outlive the step that started it and a
- * diagnosis can read them before the Sandbox is deleted.
+ * diagnosis can read them before the Sandbox is deleted. The step and the diagnosis keep the same beginning of it.
  */
 export const lizardBootLog = '/var/log/factory-boot.log';
-/** How much of that log a failed step or a diagnosis carries. */
-export const lizardBootLogLimit = 2048;
 /** How long the step that starts the agent watches it, before it says that nothing of the agent stayed up. */
 const agentStartSeconds = 2;
 
@@ -74,7 +73,7 @@ export function agentBoot(payload: BootPayload, rootfs: string = lizardRootfs, p
       '-c',
       `${environment} setsid chroot ${rootfs} ${agent} boot >${log} 2>&1 </dev/null & pid=$!; sleep ${agentStartSeconds}; ` +
         `kill -0 "$pid" 2>/dev/null && exit 0; echo 'agent-boot: the agent did not stay up' >&2; ` +
-        `[ -s ${log} ] && head -c ${lizardBootLogLimit} ${log} >&2; exit 1`,
+        `[ -s ${log} ] && head -c ${bootDiagnosisLimits.bootLog} ${log} >&2; exit 1`,
     ],
   };
 }

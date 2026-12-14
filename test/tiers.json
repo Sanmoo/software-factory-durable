@@ -119,6 +119,10 @@
       "requires": ["systemd-user"],
       "reason": "The one real SIGKILL of a controller child during an investigation, with the real Investigation Environment (transient unit of the user manager, production Triager agent inside it), then a new Control on the same storage that stops the unit and investigates again in a second unit. Fails, never skips, without bwrap (docs/guides/testing-strategy.md: real crashes stay out of fast). Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
     },
+    "test/sandbox/lizard-chroot.test.ts": {
+      "slow": true,
+      "reason": "Runs the command line the adapter generates for the agent's boot in this host's real /bin/sh, three times, and each of them waits the 2 s window in which the step watches that the agent it detached stayed up: 6.1 s alone (2026-12-14). Nothing cheaper proves it: a shell dublê would prove only that the argv has the shape the test already asserts, which is how the payload word quoted whole passed every gate."
+    },
     "test/sandbox/investigation-environment.test.ts": {
       "slow": true,
       "requires": ["systemd-user"],
