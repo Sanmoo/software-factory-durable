@@ -24,7 +24,7 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * publishes on the Ticket when the Execution ends; v28 = v27 plus the rule of use of the Nota do Builder: only when the Ticket, a human
  * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution; v31 = v30
  * plus the Retrospector's `retro` skill and activation prompt; v32 = v31 plus a Candidate's title and text in the language of the
- * repository). */
+ * repository; v34 = v33 plus the Retrospector's reading of the sessions of the handed Works, in both Harness formats). */
 const pack = <T extends string>(id: T) =>
   Object.freeze({
     id,
