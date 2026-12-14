@@ -45,6 +45,7 @@ test('the verbatim real payload of open draft PR #5 parses into its facts', asyn
     headRepositoryId: 1256893534,
     baseRef: 'main',
     baseRepositoryId: 1256893534,
+    trunkReach: null,
     reported: { mergeCommitSha: 'value', merged: 'value' },
   });
 });
