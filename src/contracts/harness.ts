@@ -64,7 +64,6 @@ export type HarnessChoice<P extends PinnedPi = PinnedPi> =
   | { harness: 'claude-code'; providerId: 'anthropic'; modelId: string; thinkingLevel: WorkerThinkingLevel; credentialFile: string };
 /** Why a role cannot run, and the field of its entry that says so. */
 export type HarnessRefusal =
-  | { code: 'HARNESS_ROLE_UNSUPPORTED'; field: 'harness' }
   | { code: 'HARNESS_PROVIDER_MISMATCH'; field: 'provider' }
   | { code: 'CONFIGURATION_INVALID'; field: 'model' }
   | { code: 'HARNESS_CREDENTIAL_FILE'; field: 'credentialFile' }
@@ -72,9 +71,6 @@ export type HarnessRefusal =
   | { code: 'HARNESS_THINKING_LEVEL_UNSUPPORTED'; field: 'thinkingLevel' }
   | { code: 'WORKER_PROFILE_UNSUPPORTED'; field: 'model' };
 type ConfigurationRefusal = Exclude<HarnessRefusal, { code: 'WORKER_PROFILE_UNSUPPORTED' }>;
-
-/** The roles that run on the Pi only, whatever their configuration says, until their own Claude Code support exists. */
-export const piOnlyRoles: readonly string[] = ['retro'];
 
 /** The refusals of an opencode-go entry: its one model, for the Builder and the Reviewers, at a level it accepts, from the file the login writes. */
 function opencodeGoRefusal(configured: ConfiguredModel, role: string | undefined): ConfigurationRefusal | null {
@@ -94,8 +90,6 @@ function opencodeGoRefusal(configured: ConfiguredModel, role: string | undefined
  */
 export function harnessConfigurationRefusal(configured: ConfiguredModel, role?: string): ConfigurationRefusal | null {
   const claudeCode = configured.harness === 'claude-code';
-  // A role that runs on the Pi only refuses Claude Code here, before any credential or model rule: it is a configuration error.
-  if (claudeCode && role !== undefined && piOnlyRoles.includes(role)) return { code: 'HARNESS_ROLE_UNSUPPORTED', field: 'harness' };
   if (claudeCode !== (configured.provider === 'anthropic')) return { code: 'HARNESS_PROVIDER_MISMATCH', field: 'provider' };
   if (configured.provider === opencodeGoModel.providerId) return opencodeGoRefusal(configured, role);
   if (!claudeCode) return null;

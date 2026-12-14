@@ -1,6 +1,9 @@
 import type { OutputReference } from '../../records/index.js';
+import type { RetrospectorSessionOptions, RetrospectorSessionResult } from '../retrospector-session.js';
 import type { Invocation } from '../worker-start.js';
 import type { HarnessStart, SessionUsage, WithoutDirectory } from './types.js';
+
+export type { RetrospectorSessionOptions, RetrospectorSessionResult } from '../retrospector-session.js';
 
 // Apart from the data types (`types.ts`) because a session's types are its code's: the worker start, which the sessions import, reads
 // only those.
@@ -26,6 +29,8 @@ export type HarnessAdapter<Profile extends { directory: string }> = HarnessStart
   workerSession(options: WorkerSessionOptions & { profile: Profile }, invocation: Invocation, receipt: OutputReference): Promise<WorkerSessionResult>;
   /** One Triager session of an attempt. */
   triagerSession(options: TriagerSessionOptions & { profile: Profile }): Promise<TriagerSessionResult>;
+  /** One Retrospector session of an attempt. */
+  retrospectorSession(options: Omit<RetrospectorSessionOptions, 'profile'> & { profile: Profile }): Promise<RetrospectorSessionResult>;
   /** The usage of a preserved session, from the file in which this Harness records it; `sessionId` names it when that file does not. */
   sessionUsage(data: Buffer, sessionId: string): SessionUsage;
 };

@@ -367,7 +367,6 @@ const installationSchema = z
   .transform(({ sandbox: _sandbox, concurrency: _concurrency, ...settings }) => settings);
 const opencodeGo = `The provider ${opencodeGoModel.providerId}`;
 const harnessRefusalMessages = {
-  HARNESS_ROLE_UNSUPPORTED: 'The `retro` role runs on the Harness pi only: `harness: claude-code` in `models.retro` is not supported yet',
   HARNESS_PROVIDER_MISMATCH: `The provider anthropic goes with the Harness claude-code, and only with it; ${opencodeGoModel.providerId} goes with the Harness pi`,
   CONFIGURATION_INVALID: 'A Claude Code model id is letters, digits, dots, underscores and dashes',
   HARNESS_MODEL_UNSUPPORTED:

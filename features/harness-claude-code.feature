@@ -1,7 +1,9 @@
 # language: pt
 Funcionalidade: Harness Claude Code
-  O operador escolhe o Claude Code como Harness do Builder e dos Revisores. Quando a
-  credencial ou a quota falham, a fábrica mostra a causa e não gasta as recuperações do Trabalho.
+  O operador escolhe o Claude Code como Harness do Builder, dos Revisores, do Triager e do
+  Retrospector. Quando a credencial ou a quota falham, a fábrica mostra a causa e não gasta as
+  recuperações do Trabalho. O Retrospector no Claude Code investiga o ambiente e registra o
+  resultado pela mesma ferramenta de conclusão.
 
   Cenário: O limite de quota faz o Trabalho esperar e voltar sozinho
     Dado uma instalação com o Builder no Harness Claude Code
@@ -40,3 +42,19 @@ Funcionalidade: Harness Claude Code
     Quando o Revisor de Spec tem a credencial recusada pelo Harness
     Então a CLI mostra o Trabalho com um Bloqueio de credencial do Harness
     E a CLI mostra `factory login --harness claude-code` como próximo passo
+
+  Cenário: O Retrospector no Harness Claude Code registra um Candidato e a CLI mostra a Retro concluída
+    Dado uma instalação com o Retrospector no Harness Claude Code
+    E um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    E o Builder pergunta "Qual banco de dados usar?" e para
+    Quando o desenvolvedor responde "PostgreSQL" no Ticket
+    E o Builder recebe a resposta "PostgreSQL" e entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Quando o desenvolvedor faz o merge do PR
+    Então a CLI mostra o Trabalho como Entregue
+    Quando o operador pede a Retro do repositório
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro concluída com o Candidato

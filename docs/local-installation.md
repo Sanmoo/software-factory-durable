@@ -217,7 +217,7 @@ redução silenciosa.
 
 `models.<papel>.harness` (opcional) é o Harness do papel. Ausente, vale `pi`, e uma configuração
 existente continua válida sem edição. `claude-code` é aceito em qualquer papel: ver
-[Claude Code no Builder, nos Revisores e no Triager](#claude-code-no-builder-nos-revisores-e-no-triager).
+[Claude Code no Builder, nos Revisores, no Triager e no Retrospector](#claude-code-no-builder-nos-revisores-no-triager-e-no-retrospector).
 No Pi, o Builder e os Revisores também aceitam o `deepseek-v4.1-flash` do provedor `opencode-go`, com uma
 API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-nos-revisores).
 
@@ -344,12 +344,12 @@ Um papel no Pi com o `provider` e o `model` da release (`openai` / `gpt-6-luna`)
 privado (`credential-file:factory-oauth`), sem ler nem testar a credencial, e a primeira Execução prova o acesso ao
 modelo.
 
-## Claude Code no Builder, nos Revisores e no Triager
+## Claude Code no Builder, nos Revisores, no Triager e no Retrospector
 
-O Builder, o Revisor de Standards, o Revisor de Spec e o Triager podem rodar no Claude Code, com um
-modelo da Anthropic. Cada papel escolhe o seu Harness, independente dos outros: o Builder no Pi com os
-Revisores no Claude Code, o inverso, um Revisor em cada Harness, só o Triager no Claude Code ou os
-quatro nele são configurações válidas. Sem `harness`, o Triager continua no Pi.
+O Builder, o Revisor de Standards, o Revisor de Spec, o Triager e o Retrospector podem rodar no Claude
+Code, com um modelo da Anthropic. Cada papel escolhe o seu Harness, independente dos outros: o Builder
+no Pi com os Revisores no Claude Code, o inverso, um Revisor em cada Harness, só o Triager no Claude
+Code ou os cinco nele são configurações válidas. Sem `harness`, o Triager continua no Pi.
 
 ```yaml
 models:
@@ -364,12 +364,20 @@ models:
     harness: claude-code
     credentialFile: credentials/claude-code.json
   spec: { provider: openai, model: gpt-6-luna } # este Revisor fica no Pi
+  retro: # o papel do Retrospector, obrigatório só com o bloco `retro:` da Definição
+    provider: anthropic
+    model: claude-haiku-5-5
+    harness: claude-code
+    credentialFile: credentials/claude-code.json
 ```
 
 Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read` e `bash` de leitura), o prompt da
 fábrica para o seu papel, o orçamento `reviewer-v1` e o mesmo formato de parecer. O Triager no Claude Code tem as mesmas ferramentas que no Pi (`bash`, `read`,
 `request_clone`, `concluir_triagem` e as ferramentas selecionadas dos Perfis MCP ativos), o orçamento
-`triager-v1` e o mesmo Veredito.
+`triager-v1` e o mesmo Veredito. O Retrospector no Claude Code tem as mesmas ferramentas que no Pi
+(`bash`, `read` e `concluir_retro`, sem MCP nem `ask_user`), o orçamento `retro-v1`, a mesma skill
+`retro` no primeiro pedido, a mesma validação do resultado e o mesmo registro de consumo, de onde
+`usage` mede o custo da Retro.
 
 - O provedor `anthropic` vai com `harness: claude-code`, e só com ele. `pi` com `anthropic`, ou
   `claude-code` com outro provedor, são recusados com `HARNESS_PROVIDER_MISMATCH`.
@@ -407,8 +415,9 @@ do seu tipo (`claude-code-credential:models.<papel>`). O token de assinatura val
 (`worker-profile:builder`) sai `ok`: ele foi provado por um aceite real, com um Trabalho entregue na
 Lambda (#291). Os perfis dos Revisores no Claude Code (`worker-profile:standards` e `worker-profile:spec`)
 também saem `ok`: eles foram provados por Trabalhos entregues na Lambda, com rodadas que continuam a
-sessão da anterior (#362). O do Triager (`worker-profile:triager`) continua `unverified`: **o Triager no
-Claude Code é aceito e ainda não foi provado** numa instalação real.
+sessão da anterior (#362). O do Triager (`worker-profile:triager`) sai `ok`: ele foi provado por um
+aceite real. O do Retrospector (`worker-profile:retro`) sai `unverified`: **o Retrospector no Claude
+Code é aceito e ainda não foi provado** numa instalação real.
 
 Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
 `factory login --harness claude-code`. O limite de quota da assinatura faz o Trabalho esperar até o
@@ -637,8 +646,8 @@ retro:
   (`CONFIGURATION_INVALID` no caminho `retro`).
 - `models.retro` segue a forma dos outros papéis (`provider`, `model`, `thinkingLevel` e `harness`) e é obrigatório só quando
   o bloco existe: uma Definição que não tem o bloco continua válida sem ele (`CONFIGURATION_INVALID` no caminho
-  `models.retro` quando falta). Hoje o papel `retro` roda só no Harness Pi: `harness: claude-code` em `models.retro` é erro de
-  configuração (`HARNESS_ROLE_UNSUPPORTED`).
+  `models.retro` quando falta). No Pi, o papel usa o perfil da release; no Claude Code, `models.retro` aceita
+  `harness: claude-code` com as mesmas regras de provedor, modelo e credencial dos outros papéis.
 - `retro.environment` tem a forma e os padrões de `triager.environment` (`memoryGiB`, `processes`, `commandSeconds`) e limita o
   Ambiente de Investigação do Retrospector.
 - `everyDays` precisa ser pelo menos 1 e menor que o `retentionDays` do `config.yaml`. Com um período igual ou maior, a

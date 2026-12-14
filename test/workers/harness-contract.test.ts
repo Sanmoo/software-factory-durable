@@ -12,7 +12,7 @@ import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { startWorker, type Invocation } from '../../src/workers/worker-start.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { remainingMs } from '../runner/budget.js';
-import { buildInProcess, reviewInProcess, triageInProcess } from './claude-code-harness.fixture.js';
+import { buildInProcess, retrospectorInProcess, reviewInProcess, triageInProcess } from './claude-code-harness.fixture.js';
 import { attemptShell } from './claude-code-triager.fixture.js';
 import { offlineProfile, offlineProvider } from './offline-session.fixture.js';
 
@@ -143,6 +143,7 @@ type Sessions = {
   build(t: TestContext): Promise<Outcome>;
   review(t: TestContext): Promise<{ opinion: Outcome }>;
   triage(t: TestContext): Promise<Outcome>;
+  retro(t: TestContext): Promise<Outcome>;
 };
 
 function sessions(name: string, run: Sessions) {
@@ -155,6 +156,10 @@ function sessions(name: string, run: Sessions) {
   });
   test(`${name}: a Triager's session that ends without a Verdict completes unconcluded`, { timeout: remainingMs() }, async t => {
     const completion = await run.triage(t);
+    assert.deepEqual([completion.status, completion.concluded], ['completed', false]);
+  });
+  test(`${name}: a Retrospector's session that ends without a result completes unconcluded`, { timeout: remainingMs() }, async t => {
+    const completion = await run.retro(t);
     assert.deepEqual([completion.status, completion.concluded], ['completed', false]);
   });
 }
@@ -197,6 +202,16 @@ sessions('pi', {
     const shell = attemptShell(directory);
     return harness.triagerSession({ profile, prompt: 'Triage the Ticket.', shell, host, signal: new AbortController().signal });
   },
+  async retro(t) {
+    offlineProvider(t, () => ({ text: 'No result.' }));
+    const directory = await mkdtemp(join(tmpdir(), 'harness-contract-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const profile = offlineProfile(join(directory, 'profile'));
+    await mkdir(join(profile.directory, 'sessions'), { recursive: true, mode: 0o700 });
+    const host = { conclude: async () => assert.fail('no result') };
+    const shell = attemptShell(directory);
+    return harness.retrospectorSession({ profile, prompt: 'Investigate.', shell, host, signal: new AbortController().signal });
+  },
 });
 
 sessions('claude-code', {
@@ -204,4 +219,5 @@ sessions('claude-code', {
   // The model answers no verdict, to the first turn and to each resubmission request, as the Pi's offline provider does.
   review: async t => (await reviewInProcess(t, [{ text: '' }, { text: '' }, { text: '' }], { review })).result,
   triage: async t => (await triageInProcess(t, [{ text: 'No verdict.' }])).completion,
+  retro: async t => (await retrospectorInProcess(t, [{ text: 'No result.' }])).completion,
 });

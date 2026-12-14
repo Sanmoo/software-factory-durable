@@ -477,20 +477,42 @@ export const piModelsAccepted =
   opencodeGoModel.roles.join(', ');
 
 /**
- * Exact configured provider/model of every role against the release's production worker profiles (no fallback).
+ * Exact configured provider/model of every role against the release's production worker profiles (no fallback). The Retrospector is
+ * checked only when its entry exists: without the `retro` block of the Factory definition, no such entry is required.
  */
-export function productionModelChecks(models: Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredModel>): Diagnostic[] {
-  const configured = { builder: models.builder, standards: models.standards, spec: models.spec, triager: models.triager };
-  const names: Record<keyof typeof configured, string> = { builder: 'Builder', standards: 'Standards Reviewer', spec: 'Spec Reviewer', triager: 'Triager' };
-  return Object.entries(configured).map(([role, model]) => {
+export function productionModelChecks(
+  models: Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredModel> & { retro?: ConfiguredModel | undefined },
+): Diagnostic[] {
+  const configured: [string, ConfiguredModel][] = [
+    ['builder', models.builder],
+    ['standards', models.standards],
+    ['spec', models.spec],
+    ['triager', models.triager],
+  ];
+  if (models.retro) configured.push(['retro', models.retro]);
+  const names: Record<string, string> = {
+    builder: 'Builder',
+    standards: 'Standards Reviewer',
+    spec: 'Spec Reviewer',
+    triager: 'Triager',
+    retro: 'Retrospector',
+  };
+  return configured.map(([role, model]) => {
     const choice = chooseHarness(model, productionProfile, role);
-    // The real acceptances of every role on the Claude Code Harness passed: the Builder's, the Reviewers' and the Triager's.
-    if (choice.status === 'chosen' && choice.profile.harness === 'claude-code')
+    // The real acceptances of the Builder, the Reviewers and the Triager passed; the Retrospector's is still to come.
+    if (choice.status === 'chosen' && choice.profile.harness === 'claude-code' && role !== 'retro')
       return {
         id: `worker-profile:${role}`,
         status: 'ok' as const,
-        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role as keyof typeof configured]} with ${model.model}: proven by a real acceptance; model access not tested offline.`,
+        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role]} with ${model.model}: proven by a real acceptance; model access not tested offline.`,
         nextStep: 'None required.',
+      };
+    if (choice.status === 'chosen' && choice.profile.harness === 'claude-code')
+      return {
+        id: `worker-profile:${role}`,
+        status: 'unverified' as const,
+        message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role]} with ${model.model}: accepted and not yet proven by a real acceptance.`,
+        nextStep: 'None required; the Harness is marked proven once its real acceptance passes. Model access is not tested offline.',
       };
     const supported = choice.status === 'chosen';
     const auth = choice.status === 'chosen' && choice.profile.harness === 'pi' ? choice.profile.auth : productionProfile.model.auth;

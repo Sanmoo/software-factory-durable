@@ -46,6 +46,8 @@ test('a role on Claude Code runs its configured Anthropic model with its credent
   });
   const chosen = chooseHarness({ ...claudeCode, thinkingLevel: 'high' }, pi);
   assert.equal(chosen.status === 'chosen' && chosen.profile.thinkingLevel, 'high');
+  // Every role, the Retrospector included, runs on Claude Code under the same rules.
+  for (const role of ['builder', 'standards', 'spec', 'triager', 'retro'] as const) assert.equal(chooseHarness(claudeCode, pi, role).status, 'chosen', role);
 });
 
 test('the provider anthropic goes with Claude Code and only with it', () => {
@@ -102,9 +104,10 @@ test('a Builder or Reviewer on the Pi with opencode-go runs deepseek-v4.1-flash 
   assert.equal(chooseHarness({ provider: 'openai', model: 'pinned-model' }, pi, 'spec').status, 'chosen');
 });
 
-test('opencode-go runs only deepseek-v4.1-flash, at low, high or max, from credentials/opencode-go.json, never for the Triager', () => {
+test('opencode-go runs only deepseek-v4.1-flash, at low, high or max, from credentials/opencode-go.json, never for the Triager or the Retrospector', () => {
   assert.deepEqual(harnessConfigurationRefusal({ ...opencodeGo, model: 'other-model' }, 'builder'), { code: 'HARNESS_MODEL_UNSUPPORTED', field: 'model' });
   assert.deepEqual(harnessConfigurationRefusal(opencodeGo, 'triager'), { code: 'HARNESS_MODEL_UNSUPPORTED', field: 'model' });
+  assert.deepEqual(harnessConfigurationRefusal(opencodeGo, 'retro'), { code: 'HARNESS_MODEL_UNSUPPORTED', field: 'model' });
   for (const thinkingLevel of ['medium', 'xhigh'] as const)
     assert.deepEqual(
       harnessConfigurationRefusal({ ...opencodeGo, thinkingLevel }, 'spec'),

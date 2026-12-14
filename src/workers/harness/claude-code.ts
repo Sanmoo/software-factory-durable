@@ -23,5 +23,9 @@ export const claudeCodeHarness: HarnessAdapter<ClaudeCodeProfile> = {
   async triagerSession({ factoryRoot: _, ...options }) {
     return (await import('../claude-code-triager-session.js')).runClaudeCodeTriagerSession(options);
   },
+  // An investigation role reads its own credential file; the installation root is the Pi credential store's.
+  async retrospectorSession({ factoryRoot: _, ...options }) {
+    return (await import('../claude-code-retrospector-session.js')).runClaudeCodeRetrospectorSession(options);
+  },
   sessionUsage: claudeCodeUsage,
 };

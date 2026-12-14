@@ -409,6 +409,21 @@ test('the composition of a Factory definition is ONE function of it: the ports C
   if (composedRetro.status !== 'composed') return;
   assert.deepEqual(composedRetro.composed.retroInvestigation?.limits, retro.environment);
   assert.deepEqual(composedRetro.composed.retroInvestigation?.repositories, [{ repository: 'owner/repo', base: 'main', installationId: 456 }]);
+  const composedRetroClaude = await composeFactoryDefinition({
+    root: '/installation',
+    effective: {
+      ...withRetro,
+      models: {
+        ...withRetro.models,
+        retro: { provider: 'anthropic', model: 'claude-retro', harness: 'claude-code', credentialFile: 'credentials/claude-code.json' },
+      },
+    },
+    triage: { status: 'off' },
+    github,
+    release: 'release-under-test',
+  });
+  assert.equal(composedRetroClaude.status, 'composed', JSON.stringify(composedRetroClaude));
+  if (composedRetroClaude.status === 'composed') assert.deepEqual(composedRetroClaude.composed.retroInvestigation?.limits, retro.environment);
   const retroRefused = await composeFactoryDefinition({
     root: '/installation',
     effective: { ...withRetro, models: { ...withRetro.models, retro: { provider: 'openai', model: 'other-model' } } },
@@ -501,9 +516,56 @@ test('the Retro composition is off without the retro block, hands the Retrospect
   assert.match(bootstrap.prompt, /Start the Factory `retro` skill now/);
   assert.match(bootstrap.prompt, /Up to 4 Works may be investigated/);
   await activated.close();
+  // The same Retrospector composes on the Claude Code Harness from its configured entry.
+  const composedClaude = await composeProductionRetro({
+    root,
+    release: 'release-under-test',
+    effective: {
+      retro,
+      models: {
+        builder: model,
+        retro: { provider: 'anthropic', model: 'claude-retro', harness: 'claude-code' as const, credentialFile: 'credentials/claude-code.json' },
+      },
+      repositories: [repository],
+    },
+    github,
+  });
+  assert.equal(composedClaude.status, 'composed', JSON.stringify(composedClaude));
+  if (composedClaude.status === 'composed') {
+    const startedClaude = await composedClaude.ports.retrospector.start({ attempt: 'composition-claude' });
+    const activatedClaude = await composedClaude.ports.retrospector.activate({
+      attempt: 'composition-claude',
+      activation: {
+        index: 'One index per handed Work: w-1.md (owner/repo#7).',
+        repository: 'owner/repo is cloned at /mounts/clone (read-only, with its history), on the branch `main`, at commit ' + 'a'.repeat(40) + '.',
+        outputs: 'On: `repository` and `factory`.',
+        investigatedWorks: 'Up to 4 Works may be investigated; a result that states more is refused.',
+        remainingInvestigationTime: '30 minutes',
+      },
+      host: { conclude: async () => ({ status: 'recorded' }) },
+    });
+    const claudeBootstrap = JSON.parse(await readFile(startedClaude.agent.argv.at(-1)!, 'utf8')) as {
+      profile: Record<string, unknown>;
+      prompt: string;
+    };
+    assert.deepEqual(
+      [
+        claudeBootstrap.profile.harness,
+        claudeBootstrap.profile.providerId,
+        claudeBootstrap.profile.modelId,
+        claudeBootstrap.profile.thinkingLevel,
+        claudeBootstrap.profile.systemPrompt,
+      ],
+      ['claude-code', 'anthropic', 'claude-retro', 'max', productionProfile.prompts.retro],
+    );
+    assert.equal(claudeBootstrap.profile.credentialFile, join(root, 'credentials', 'claude-code.json'));
+    assert.equal(claudeBootstrap.profile.directory, join(root, 'retro', 'a', 'composition-claude', 'profile'));
+    assert.match(claudeBootstrap.prompt, /Start the Factory `retro` skill now/);
+    await activatedClaude.close();
+  }
   for (const retroModel of [
     { provider: 'openai', model: 'other-model' },
-    { provider: 'anthropic', model: 'claude-retro', harness: 'claude-code' as const, credentialFile: 'credentials/claude-code.json' },
+    { provider: 'anthropic', model: 'claude-retro', harness: 'pi' as const, credentialFile: 'credentials/claude-code.json' },
   ]) {
     const refused = await composeProductionRetro({
       root,

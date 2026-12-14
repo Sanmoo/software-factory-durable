@@ -1,7 +1,7 @@
 import { harnessOf, type Harness } from '../../contracts/index.js';
 import type { OutputReference } from '../../records/index.js';
 import type { Invocation } from '../worker-start.js';
-import type { HarnessAdapter, TriagerSessionOptions, WorkerSessionOptions } from './adapter.js';
+import type { HarnessAdapter, RetrospectorSessionOptions, RetrospectorSessionResult, TriagerSessionOptions, WorkerSessionOptions } from './adapter.js';
 import type { LaunchProfile, WorkerProfile } from './types.js';
 import { piHarness } from './pi.js';
 import { claudeCodeHarness } from './claude-code.js';
@@ -20,5 +20,7 @@ export const workerSession = (options: WorkerSessionOptions & { profile: WorkerP
   adapterOf(harnessOf(options.profile.harness)).workerSession(options, invocation, receipt);
 export const triagerSession = (options: TriagerSessionOptions & { profile: WorkerProfile }) =>
   adapterOf(harnessOf(options.profile.harness)).triagerSession(options);
+export const retrospectorSession = (options: Omit<RetrospectorSessionOptions, 'profile'> & { profile: WorkerProfile }): Promise<RetrospectorSessionResult> =>
+  adapterOf(harnessOf(options.profile.harness)).retrospectorSession(options);
 /** The usage of a session the Harness `harness` preserved, from the file that Harness records it in. */
 export const sessionUsage = (harness: Harness, data: Buffer, sessionId: string) => adapterOf(harness).sessionUsage(data, sessionId);

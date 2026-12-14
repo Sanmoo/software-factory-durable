@@ -799,10 +799,10 @@ export function triagerAgentStart(bootstrap: string): InvestigationAgent {
 
 /**
  * Production composition of the Retro's ports, only where the Factory definition has the `retro` block. The Retrospector is the release's
- * single worker profile, at the configured reasoning level: the `retro` role runs on the Pi only, so a Claude Code entry refuses the
- * composition instead of moving the role to another Harness. Its agent is the fixed `retrospector` entrypoint, started by the Investigation
- * Environment with a closed environment and the attempt's bootstrap file as its only argument; the repository of the Retro is cloned from the
- * same bare cache the Works and the Triages use, at the tip of its configured base.
+ * single worker profile, or its configured model on the Claude Code Harness, at the configured reasoning level: a `retro` role on the Pi
+ * that is not the release profile refuses the composition instead of moving the role to another Harness. Its agent is the fixed
+ * `retrospector` entrypoint, started by the Investigation Environment with a closed environment and the attempt's bootstrap file as its only
+ * argument; the repository of the Retro is cloned from the same bare cache the Works and the Triages use, at the tip of its configured base.
  */
 export async function composeProductionRetro(input: {
   root: string;

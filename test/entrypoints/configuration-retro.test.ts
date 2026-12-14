@@ -99,17 +99,45 @@ test('the block accepts its fields with their types and refuses a field it does 
     );
 });
 
-test('`harness: claude-code` in `models.retro` is a configuration error with the reason, and the Pi entry stays valid', () => {
-  const claudeCode = definitionOf({
-    retroModel: true,
-    retro: '{}',
-    retroModelEntry: '{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json}',
-  });
-  assert.equal(claudeCode.valid, false);
-  if (!claudeCode.valid) {
-    const error = claudeCode.errors.find(item => item.path === 'models.retro.harness');
-    assert.ok(error, JSON.stringify(claudeCode.errors));
-    assert.match(String(error.message), /Harness pi only/);
+test('`models.retro` accepts Claude Code under the same rules of provider, model and credential as the other roles', () => {
+  const entry = '{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json}';
+  const claudeCode = definitionOf({ retroModel: true, retro: '{}', retroModelEntry: entry });
+  assert.equal(claudeCode.valid, true, JSON.stringify(claudeCode));
+  if (claudeCode.valid)
+    assert.deepEqual(claudeCode.effective.models.retro, {
+      provider: 'anthropic',
+      model: 'claude-sonnet-5-5',
+      harness: 'claude-code',
+      credentialFile: 'credentials/claude-code.json',
+      thinkingLevel: 'max',
+    });
+  const refusals: [string, string, string][] = [
+    [
+      '{provider: openai, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json}',
+      'HARNESS_PROVIDER_MISMATCH',
+      'models.retro.provider',
+    ],
+    ['{provider: anthropic, model: claude-sonnet-5-5, credentialFile: credentials/claude-code.json}', 'HARNESS_PROVIDER_MISMATCH', 'models.retro.provider'],
+    [
+      '{provider: anthropic, model: claude/../x, harness: claude-code, credentialFile: credentials/claude-code.json}',
+      'CONFIGURATION_INVALID',
+      'models.retro.model',
+    ],
+    [
+      '{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/other.json}',
+      'HARNESS_CREDENTIAL_FILE',
+      'models.retro.credentialFile',
+    ],
+    ['{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code}', 'HARNESS_CREDENTIAL_FILE', 'models.retro.credentialFile'],
+  ];
+  for (const [retroModelEntry, code, path] of refusals) {
+    const refused = definitionOf({ retroModel: true, retro: '{}', retroModelEntry });
+    assert.equal(refused.valid, false, retroModelEntry);
+    if (!refused.valid) {
+      const error = refused.errors.find(item => item.path === path);
+      assert.ok(error, JSON.stringify(refused.errors));
+      assert.equal(error.code, code, retroModelEntry);
+    }
   }
 });
 

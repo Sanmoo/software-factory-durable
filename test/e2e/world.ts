@@ -258,6 +258,8 @@ export class FactoryWorld {
   private claudeCodeBuilder = false;
   /** The installation's Reviewers run on the Claude Code Harness instead of the Pi. */
   private claudeCodeReviewers = false;
+  /** The installation's Retrospector runs on the Claude Code Harness instead of the Pi. */
+  private claudeCodeRetro = false;
   /** The installation's Sandboxes are on Daytona instead of Lambda. */
   private onDaytona = false;
   /** The installation's one Sandbox adapter is `lizard`, instead of the `lambda` one. */
@@ -345,6 +347,12 @@ export class FactoryWorld {
   reviewersOnClaudeCode() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.claudeCodeReviewers = true;
+  }
+
+  /** The installation's Retrospector runs on the Claude Code Harness, with the credential file `factory login` writes, before the factory starts. */
+  retrospectorOnClaudeCode() {
+    if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.claudeCodeRetro = true;
   }
 
   /** The repository's correction limit, cost ceiling and Execution timeout, before the factory starts. */
@@ -640,7 +648,7 @@ export class FactoryWorld {
       release: 'release-under-test',
       effective: {
         retro: this.retroSettings,
-        models: { builder: effective.models.builder, retro: effective.models.builder },
+        models: { builder: effective.models.builder, retro: this.claudeCodeRetro ? claudeCodeBuilder : effective.models.builder },
         repositories: effective.repositories,
       },
       github: sandboxed.github,
