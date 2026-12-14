@@ -5,11 +5,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
-import { openControl } from './flow-storage.js';
-import type { Control, RetroPorts, RetroSettings, RetroSummaryView } from '../../src/control/types.js';
+import { openControl, openStore } from './flow-storage.js';
+import type { Control, ControlStatus, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
 import { createRetrospector, createRetrospectorDetails, runRetrospectorAgent, type RetrospectorConfiguration } from '../../src/workers/index.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
@@ -17,9 +19,6 @@ import { until } from '../runner/budget.js';
 import { githubDoubles, manualClock, scope } from './doubles.js';
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
-
-/** The Ticket source of the world: the repository is served, and nothing is discovered (no issue is listed). */
-const githubSource = { tracker: 'github' as const, repository: 'acme/project', discover: false };
 
 const usage = { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 };
 const sse = (choices: unknown[]) =>
@@ -112,6 +111,10 @@ export async function retroWorld(
     settings?: Partial<RetroSettings>;
     profile?: (root: string) => RetrospectorConfiguration['profile'];
     ports?: Partial<RetroPorts>;
+    /** The executable repositories the Retro serves, in the configured order (default `acme/project`). */
+    repositories?: readonly string[];
+    /** The installation starts paused (the queue holds; nothing starts until the unpause). */
+    paused?: boolean;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retro-inv-'));
@@ -191,58 +194,102 @@ export async function retroWorld(
     environment,
     limits: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
     clock: clock.clock,
-    repositories: [{ repository: 'acme/project', base: 'main', installationId: 2 }],
+    repositories: (options.repositories ?? ['acme/project']).map(repository => ({ repository, base: 'main', installationId: 2 })),
     retrospector: { start: request => retrospector.start(request), activate: request => retrospector.activate(request) },
     clones,
     usage: attempt => details.usage(attempt),
     ...options.ports,
   };
   const github = githubDoubles({ issues: [], pulls: {} });
-  const polling = manualClock();
-  // The seeded Works live in the installation's own storage (`<root>/data/control.sqlite`), as `seedRetroWorks` left them.
   const storagePath = join(root, 'data', 'control.sqlite');
-  const control: Control = await openControl({
-    storagePath,
-    runtimeInventory: 'empty',
-    // The repository is served by a Ticket source: a Work whose source disappeared is swept, and this world wants the Works to stay.
-    access: { tracker: github.tracker, repository: github.repository, repositories: [scope], sources: [githubSource] },
-    polling: { intervalSeconds: 60, clock: polling.clock },
-    retro: { settings: { ...retroSettings, ...options.settings }, repositories: ['acme/project'] },
-    retroInvestigation: ports,
-  });
-  const stop = new AbortController();
-  const running = polling.watch(control.run(stop.signal));
+  const repositories = options.repositories ?? ['acme/project'];
+  const calendar = { now: Date.UTC(2026, 0, 1) };
+  let requestSequence = 0;
+  let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; polling: ReturnType<typeof manualClock> } | undefined;
+
+  /** Starts a Control over the storage of this world and waits for its first complete polling iteration. */
+  async function start() {
+    const polling = manualClock();
+    const control = await openControl({
+      storagePath,
+      runtimeInventory: 'empty',
+      calendar: { now: () => calendar.now },
+      // The repository is served by a Ticket source: a Work whose source disappeared is swept, and this world wants the Works to stay.
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: repositories.map(name => ({ ...scope, repository: name })),
+        sources: [{ tracker: 'github', repository: repositories[0]!, discover: false }],
+      },
+      polling: { intervalSeconds: 60, clock: polling.clock },
+      retro: { settings: { ...retroSettings, ...options.settings }, repositories },
+      retroInvestigation: ports,
+    });
+    if (options.paused) await control.accept({ request_id: `pause-${++requestSequence}`, operation: 'pause', origin: 'local-cli' });
+    const stop = new AbortController();
+    current = { control, stop, running: polling.watch(control.run(stop.signal)), polling };
+    await polling.sleeping();
+  }
+  async function stop() {
+    if (!current || current.stop.signal.aborted) return;
+    current.stop.abort();
+    assert.deepEqual(await current.running, { kind: 'clean' });
+  }
   t.after(async () => {
-    if (!stop.signal.aborted) {
-      stop.abort();
-      await running;
-    }
+    await stop();
     await rm(dir, { recursive: true, force: true });
   });
-  await polling.sleeping();
+  await start();
 
   /** One full polling cycle: the Retro's pass included. */
   // A cycle is driven by microtasks; the attempt the pass starts runs on a macrotask, so the wait between cycles is the runner's own.
   const poll = async () => {
-    if (polling.isSleeping()) polling.advance();
-    await polling.sleeping();
+    if (current!.polling.isSleeping()) current!.polling.advance();
+    await current!.polling.sleeping();
   };
+  const controlNow = () => current!.control;
   const retro = async (retro_id: string) => {
-    const view = (await control.inspect({ kind: 'retro', retro_id })) as { retro?: RetroSummaryView };
+    const view = (await controlNow().inspect({ kind: 'retro', retro_id })) as { retro?: RetroSummaryView };
     return view.retro;
   };
-  /** The Retro `retro run` registered, once it reached `state`: the controller runs a cycle whenever its poller is sleeping. */
+  const retros = async () => ((await controlNow().inspect({ kind: 'retros' })) as RetrosView).retros;
+  const status = async () => (await controlNow().inspect({ kind: 'status' })) as ControlStatus;
+  const setPaused = async (operation: 'pause' | 'unpause') => {
+    const receipt = await controlNow().accept({ request_id: `${operation}-${++requestSequence}`, operation, origin: 'local-cli' });
+    assert.equal(receipt.kind, 'durable');
+  };
+  /** Advances the installation's calendar by `ms`: the schedule and the retention see the new instant on the next cycle. */
+  const advance = (ms: number) => {
+    calendar.now += ms;
+  };
+  /** Replaces fields of a Work in the stopped storage (the outcome a retention sweep leaves, a direct observation). */
+  const updateWork = async (work_id: string, patch: Partial<WorkRecord>) => {
+    const store = await openStore(storagePath);
+    try {
+      await store.session.commit(async tx => {
+        const work = (await tx.doc(works, work_id, null)).work;
+        if (!work) throw new Error('WORK_NOT_FOUND');
+        Object.assign(work, patch);
+      }, BACKGROUND_CONTEXT);
+    } finally {
+      await store.close();
+    }
+  };
+  /** The first Retro the schedule registered for the repository (the world starts with eligible Works: the first one runs by itself). */
+  const firstRetro = () => until('the scheduled Retro to be registered', async () => (await retros())[0]);
+  /** The Retro `retro run` queued, once it reached `state`: the controller runs a cycle whenever its poller is sleeping. */
   const settled = async (retro_id: string, state: RetroSummaryView['state']) => {
     let seen = 'nothing';
     return until(
       () => `the Retro to reach ${state} (last seen: ${seen}; ${bodies.length} model requests)`,
       async () => {
-        const current = await retro(retro_id);
-        seen = current ? `${current.state} ${current.code ?? ''}` : 'no Retro';
-        if (current?.state === state) return current;
-        if (polling.isSleeping()) await poll();
+        const found = await retro(retro_id);
+        seen = found ? `${found.state} ${found.code ?? ''}` : 'no Retro';
+        if (found?.state === state) return found;
+        if (current!.polling.isSleeping()) await poll();
         return undefined;
       },
+      1,
     );
   };
 
@@ -255,15 +302,27 @@ export async function retroWorld(
     agents,
     environment,
     ports,
-    control,
-    running,
     ids,
+    start,
+    stop,
     poll,
     retro,
+    retros,
+    firstRetro,
+    status,
+    setPaused,
+    advance,
+    updateWork,
     settled,
+    control: controlNow,
     /** `factory retro run acme/project`, as the CLI asks the controller. */
     async runRetro(repository = 'acme/project') {
-      const receipt = (await control.accept({ request_id: `req-${Date.now()}`, operation: 'retro-run', repository, origin: 'local-cli' })) as {
+      const receipt = (await controlNow().accept({
+        request_id: `req-${++requestSequence}`,
+        operation: 'retro-run',
+        repository,
+        origin: 'local-cli',
+      })) as {
         retro_id?: string;
         state?: string;
         works?: { work_id: string }[];
@@ -273,7 +332,7 @@ export async function retroWorld(
     },
     /** `factory usage` of the installation. */
     async usage() {
-      return (await control.inspect({ kind: 'usage' })) as unknown as {
+      return (await controlNow().inspect({ kind: 'usage' })) as unknown as {
         retros?: { state: string; usd: number | null; items: { retro_id: string; usd: number | null }[] };
         works: { work_id: string; total: { cost?: { usd: number | null } } }[];
       };

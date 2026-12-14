@@ -10,14 +10,19 @@ import { ticketLabel } from '../rules/admission.js';
 import { executionsOf } from '../rules/executions.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
 import { difficultWorkSignals } from '../rules/retro.js';
+import { retroDue } from '../rules/retro-schedule.js';
 import { retroWorkIndexText, type RetroWorkIndex } from '../rules/retro-index.js';
 import { retrospectorActivation } from '../rules/retro-prompt.js';
 import { validateRetroResult } from '../rules/retro-result.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import {
+  enqueueRetro,
   failRetro,
+  passedWorks,
   readRetroDocument,
   readRetros,
+  scheduleFactsOf,
+  startQueuedRetro,
   recordRetroInvocation,
   recordRetroPack,
   recordRetroResult,
@@ -28,10 +33,11 @@ import {
 } from './retro.js';
 import type { Session } from './store.js';
 
-// The ONE attempt of a Retro: the Retrospector is launched in its Investigation Environment with the index of each handed Work and the
-// clone of the repository at the tip of its base, both read-only, and its result is recorded through the completion tool of its session.
-// A result outside the format is refused with a resend request in the same session, within the Reviewers' limit; once the limit is spent
-// the attempt fails with the code. An attempt that ends without a result fails the Retro and leaves every Work of it eligible. Nothing is
+// The schedule, the installation's queue and the ONE attempt of a Retro: a due repository enters the queue and the queue starts one Retro
+// at a time. The Retrospector is launched in its Investigation Environment with the index of each handed Work and the clone of the
+// repository at the tip of its base, both read-only, and its result is recorded through the completion tool of its session. A result
+// outside the format is refused with a resend request in the same session, within the Reviewers' limit; once the limit is spent the
+// attempt fails with the code. An attempt that ends without a result fails the Retro and leaves every Work of it eligible. Nothing is
 // retried.
 
 type Activation = Awaited<ReturnType<RetroPorts['retrospector']['activate']>>;
@@ -187,6 +193,10 @@ export function createRetroInvestigations(deps: {
   ports: RetroPorts | undefined;
   paused(): Promise<boolean>;
   stopped(): boolean;
+  /** The installation's calendar instant, in ISO: the Retro period and the start of each Retro run on it. */
+  now(): string;
+  /** What one Work spent, in dollars of the SDK's estimate: the tie-break between Works with the same number of signals. */
+  cost(work: WorkRecord): Promise<number>;
 }) {
   const { session, ports } = deps;
   /** Attempts whose session this process runs (memory only): an attempt of another process is never reattached. */
@@ -416,40 +426,68 @@ export function createRetroInvestigations(deps: {
     await failRetro(session, retro.retro_id, retroFailures.interrupted, stamp(nowMs()));
   }
 
-  /** The first Retro waiting for its one attempt starts it now; a paused installation starts none. */
-  async function launchNext() {
-    if (!ports || deps.stopped() || (await deps.paused())) return;
-    const next = (await readRetros(session)).find(retro => retro.state === 'investigating' && !running.has(retro.retro_id));
-    if (!next || (await readRetroDocument(session, next.retro_id))?.attempt) return;
-    const attempt = `r${next.sequence}-${randomBytes(4).toString('hex')}`;
-    const intent = await ports.environment.plan(attempt);
-    const started = await startRetroAttempt(session, next.retro_id, { attempt, startedAt: stamp(nowMs()), environment: intent, skillPack: null });
-    if (!started) return;
-    // The attempt starts on its own turn of the event loop: the pass runs inside the polling cycle's commit, and the attempt's own commits
-    // (its pack, its invocation, its result) wait for that commit to close, never for the attempt to end.
+  /** The schedule of one pass: every served repository whose Retro is due enters the queue, once. */
+  async function scheduleDue() {
+    const options = deps.options;
+    if (!options) return;
+    const [records, works, passed] = await Promise.all([readRetros(session), readWorks(session), passedWorks(session)]);
+    const at = deps.now();
+    const now = Date.parse(at);
+    for (const repository of options.repositories) {
+      const facts = scheduleFactsOf(records, repository, works, passed);
+      if (retroDue({ everyDays: options.settings.everyDays, now, ...facts })) await enqueueRetro(session, repository, at);
+    }
+  }
+
+  /** Runs the attempt of one Retro on its own turn of the event loop and keeps it active until it settles. */
+  function run(retro_id: string, attempt: string) {
     let finish!: () => void;
     const done = new Promise<void>(resolve => (finish = resolve));
-    running.set(next.retro_id, done);
+    running.set(retro_id, done);
     setImmediate(() => {
-      void attemptOf(next.retro_id, attempt)
+      void attemptOf(retro_id, attempt)
         .catch(() => {})
         .finally(() => {
-          running.delete(next.retro_id);
+          running.delete(retro_id);
           finish();
         });
     });
   }
 
+  /** Launches the attempt of the Retro that is already investigating when it has none; one attempt of this process at a time. */
+  async function launchPending(retros: readonly RetroSummaryView[]) {
+    if (!ports || deps.stopped() || (await deps.paused()) || running.size) return;
+    const next = retros.find(retro => retro.state === 'investigating');
+    if (!next || (await readRetroDocument(session, next.retro_id))?.attempt) return;
+    const attempt = `r${next.sequence}-${randomBytes(4).toString('hex')}`;
+    const intent = await ports.environment.plan(attempt);
+    const started = await startRetroAttempt(session, next.retro_id, { attempt, startedAt: stamp(nowMs()), environment: intent, skillPack: null });
+    if (!started) return;
+    // The attempt starts on its own turn of the event loop: the pass runs inside the polling cycle, and the attempt's own commits (its
+    // pack, its invocation, its result) wait for that pass to close, never for the attempt to end.
+    run(next.retro_id, attempt);
+  }
+
+  /** The queue's turn: with none investigating, the first queued Retro starts; a paused installation starts none. */
+  async function startNext(retros: readonly RetroSummaryView[]) {
+    if (await deps.paused()) return;
+    if (retros.some(retro => retro.state === 'investigating')) return launchPending(retros);
+    const next = retros.find(retro => retro.state === 'queued');
+    if (!next) return;
+    const started = await startQueuedRetro(session, next.retro_id, { options: deps.options, now: deps.now, cost: deps.cost });
+    if (started?.state === 'investigating') await launchPending(await readRetros(session));
+  }
+
   return {
-    /** One pass: an attempt left open by another process is stopped and spent, then the next Retro is launched. */
+    /** One pass: interrupted attempts are stopped and spent, due repositories enter the queue, and one Retro starts at a time. */
     async pass() {
       // A Factory definition without the `retro` block registers no Retro and investigates none: the pass reads nothing at all.
       if (deps.stopped() || !deps.options) return;
       const retros = await readRetros(session);
-      // No Retro was ever registered: nothing to reconcile and nothing to launch, and this pass reads nothing else of the installation.
-      if (!retros.length) return;
       for (const retro of retros) await reconcileInterrupted(retro);
-      await launchNext();
+      await scheduleDue();
+      if (deps.stopped()) return;
+      await startNext(await readRetros(session));
     },
     /** Controller stop: every attempt running here has its environment stopped, so its session ends and the Retro is settled. */
     async stop() {

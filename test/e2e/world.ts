@@ -12,6 +12,7 @@ import type {
   QuestionView,
   RefusedTicketView,
   RetroPorts,
+  RetrosView,
   RetroSettings,
   RetroSummaryView,
   ShowView,
@@ -245,6 +246,8 @@ export class FactoryWorld {
   private lastRetro: string | undefined;
   /** The installation's `retro` block, before the factory starts: a step may change it like the repository's configuration. */
   private retroSettings: RetroSettings = { ...retro };
+  /** The installation has the Retro turned on (the `retro` block of the Factory definition); off by default. */
+  private retroOn = false;
   /** The local upstream the Retro's repository clone is fetched from, created once per world: `main` with one commit of history. */
   private retroUpstreamPath: string | undefined;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
@@ -386,6 +389,12 @@ export class FactoryWorld {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
     this.lizardDown = true;
     this.inventoryAtStart = true;
+  }
+
+  /** The installation turns the Retro on, before the factory starts. */
+  enableRetro() {
+    if (this.started) throw new Error('a Retro muda antes de a fábrica começar');
+    this.retroOn = true;
   }
 
   /** The installation's capacity, before the factory starts. */
@@ -590,8 +599,7 @@ export class FactoryWorld {
         ...(storage ? { storage } : {}),
         concurrency: this.slots,
         triage,
-        retro: this.retroSettings,
-        retroInvestigation: await this.retroPorts(sandboxed, agents),
+        ...(this.retroOn ? { retro: this.retroSettings, retroInvestigation: await this.retroPorts(sandboxed, agents) } : {}),
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
         repository: this.repository,
@@ -930,15 +938,30 @@ export class FactoryWorld {
     session.calendar += Math.max(0, Date.parse(instant) - (Date.now() + session.calendar)) + 1000;
   }
 
-  /** The Retro the operator registered, once `holds` accepts it as the CLI shows it. */
+  /** `factory retros`: every Retro as the CLI lists it, in arrival order. */
+  async retros(): Promise<RetroSummaryView[]> {
+    const { cli } = await this.factory();
+    const result = await cli('retros');
+    if (result.code !== 0) throw new Error(`factory retros saiu com ${result.code}: ${result.stderr}`);
+    return (result.json as RetrosView).retros;
+  }
+
+  /** The latest Retro the CLI lists that `holds` accepts, once it holds; the factory works until then. */
   untilRetro(holds: (retro: RetroSummaryView) => boolean, missing = 'a CLI não mostra a Retro esperada'): Promise<RetroSummaryView> {
     return this.until(
       () => missing,
       async () => {
-        const retro = await this.retroShown();
-        return retro !== undefined && holds(retro) ? retro : undefined;
+        const retro = (await this.retros()).findLast(holds);
+        if (retro !== undefined) this.lastRetro = retro.retro_id;
+        return retro;
       },
     );
+  }
+
+  /** `days` pass once on the factory's calendar: the Retro schedule sees the new instant on the next cycle. */
+  async daysPass(days: number) {
+    const { session } = await this.factory();
+    session.calendar += days * 86_400_000;
   }
 
   /**
@@ -1259,11 +1282,11 @@ export class FactoryWorld {
     }).trim();
   }
 
-  /** `factory retro <id>`: the Retro as the CLI shows it (the last one the operator registered, without `id`). */
+  /** `factory retro <id>`: the Retro as the CLI shows it (the last one the operator registered or the latest listed, without `id`). */
   async retroShown(id?: string): Promise<RetroSummaryView | undefined> {
-    const { cli } = await this.factory();
-    const target = id ?? this.lastRetro;
+    const target = id ?? this.lastRetro ?? (await this.retros()).at(-1)?.retro_id;
     if (target === undefined) return undefined;
+    const { cli } = await this.factory();
     const result = await cli('retro', target);
     if (result.code === 2 && (result.json as { kind?: string } | undefined)?.kind === 'retro-not-found') return undefined;
     if (result.code !== 0) throw new Error(`factory retro saiu com ${result.code}: ${result.stderr}`);

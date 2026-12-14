@@ -7,8 +7,8 @@ import { openStore } from './flow-storage.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { ticket } from './doubles.js';
 
-/** One seeded Work of `acme/project`: its Ticket number and the record of the flow it stands for. */
-export type SeededWork = { number: number; patch?: Partial<WorkRecord> };
+/** One seeded Work of a repository (default `acme/project`): its Ticket number and the record of the flow it stands for. */
+export type SeededWork = { number: number; repository?: string; patch?: Partial<WorkRecord> };
 
 /** Writes the installation's storage under `root` with one Work per entry, in admission order; returns their identities. */
 export async function seedRetroWorks(root: string, seeded: readonly SeededWork[]): Promise<string[]> {
@@ -17,10 +17,12 @@ export async function seedRetroWorks(root: string, seeded: readonly SeededWork[]
   try {
     await initialize(opened.session);
     const ids: string[] = [];
-    for (const { number, patch } of seeded) {
+    for (const { number, repository: name, patch } of seeded) {
+      const repository = name ?? 'acme/project';
+      const repositoryId = repository === 'acme/project' ? 3 : 4;
       const admitted = await admitTicket(opened.session, {
-        ticket: ticket(number),
-        repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+        ticket: ticket(number, { repository, repositoryId, url: `https://github.com/${repository}/issues/${number}` }),
+        repository: { repository, repositoryId, base: 'main' },
         observedAt: 'now',
         label: { id: 55, name: 'ready-for-agent' },
         publication: { observedAt: 'now', limitations: [] },
