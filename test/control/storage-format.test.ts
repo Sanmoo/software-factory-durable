@@ -46,7 +46,7 @@ async function status(storagePath: string, run = true) {
   return { view: started, end: await running, control };
 }
 
-test('format 9: a fresh storage is created at the current format; the controller lifecycle tells a clean stop from a crash', async t => {
+test('format 10: a fresh storage is created at the current format; the controller lifecycle tells a clean stop from a crash', async t => {
   const dir = await directory(t);
   const path = join(dir, 'control.sqlite');
   assert.deepEqual(await inspectStorage(path), { kind: 'absent' });
@@ -93,7 +93,7 @@ test('a flow that proves no power cut opens its storage with process-loss durabi
   await reopened.close();
 });
 
-test('format 1 is never adopted implicitly; the explicit 1→2→3→4→5→6→7→8→9 path (one commit) preserves everything and the pending Question stays answerable', async t => {
+test('format 1 is never adopted implicitly; the explicit 1→2→3→4→5→6→7→8→9→10 path (one commit) preserves everything and the pending Question stays answerable', async t => {
   const dir = await directory(t);
   const source = join(dir, 'source.sqlite'),
     path = join(dir, 'control.sqlite');
@@ -110,7 +110,7 @@ test('format 1 is never adopted implicitly; the explicit 1→2→3→4→5→6�
     (error: unknown) => error instanceof StorageFormatError && error.code === 'STORAGE_MIGRATION_REQUIRED',
   );
   assert.deepEqual(storage(await inspectStorage(path)), before);
-  // Explicit migration: one commit through the existing 1→2 step, then 2→3, 3→4, 4→5, 5→6, 6→7, 7→8 and 8→9; ids, index/cycles, FIFO, Questions, Slots, limits, history unchanged.
+  // Explicit migration: one commit through the existing 1→2 step, then 2→3, 3→4, 4→5, 5→6, 6→7, 7→8, 8→9 and 9→10; ids, index/cycles, FIFO, Questions, Slots, limits, history unchanged.
   const migrated = await migrateStorage(path, { upgradeId: 'up-1', release: 'mvp-33.1', previousRelease: 'mvp-32.1' });
   assert.deepEqual(
     [migrated.kind, migrated.kind === 'migrated' && migrated.migration],

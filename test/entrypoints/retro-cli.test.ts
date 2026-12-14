@@ -87,7 +87,7 @@ function shownRetro(view: RetroView): RetroSummaryView {
 /** The keys a Retro view may carry: the repository, the state, the failure's code and the chosen Works with their signals. Never a session. */
 const retroKeys = ['code', 'passed', 'registeredAt', 'repository', 'retro_id', 'sequence', 'state', 'works'];
 
-test('AC1/AC2: `retro run` registers the Retro of an eligible repository and nothing is shown of any session', async t => {
+test('`retro run` registers the Retro of an eligible repository and nothing is shown of any session', async t => {
   const w = await world(t, [delivered, questioned, cancelled, open, cleaned]);
   const { code, json } = await w.cli('retro', 'run', 'acme/project');
   assert.equal(code, 0, JSON.stringify(json));
@@ -122,7 +122,7 @@ test('AC1/AC2: `retro run` registers the Retro of an eligible repository and not
   );
 });
 
-test('AC3: the Retro with a difficult Work passes nothing, and the next one chooses the same Works', async t => {
+test('the Retro with a difficult Work passes nothing, and the next one chooses the same Works', async t => {
   const w = await world(t, [delivered, questioned]);
   const first = (await w.cli('retro', 'run', 'acme/project')).json as { retro_id: string; works: { work_id: string }[] };
   const second = (await w.cli('retro', 'run', 'acme/project')).json as { retro_id: string; works: { work_id: string }[] };
@@ -136,7 +136,7 @@ test('AC3: the Retro with a difficult Work passes nothing, and the next one choo
   assert.equal(shown.passed, 0, 'the delivered Work without a signal did not pass either: nothing is investigated');
 });
 
-test('AC4: a repository that is not served is refused with the reason, and nothing is registered', async t => {
+test('a repository that is not served is refused with the reason, and nothing is registered', async t => {
   const w = await world(t, [delivered]);
   const refused = await w.cli('retro', 'run', 'acme/other');
   assert.equal(refused.code, 2);
@@ -145,7 +145,7 @@ test('AC4: a repository that is not served is refused with the reason, and nothi
   assert.deepEqual(list.retros, []);
 });
 
-test('AC5: without Work difficult the Retro completes without investigation, and the next one finds no eligible Work', async t => {
+test('without Work difficult the Retro completes without investigation, and the next one finds no eligible Work', async t => {
   const w = await world(t, [delivered]);
   const first = (await w.cli('retro', 'run', 'acme/project')).json as { state: string; code: string | null; works: unknown[]; retro_id: string };
   assert.deepEqual([first.state, first.code, first.works], ['completed', null, []]);
@@ -155,7 +155,7 @@ test('AC5: without Work difficult the Retro completes without investigation, and
   assert.equal(shownRetro((await w.cli('retro', second.retro_id)).json as RetroView).passed, 0, 'nothing was left to pass');
 });
 
-test('AC1: a Factory definition without the `retro` block registers nothing, and a Retro that does not exist is told so', async t => {
+test('a Factory definition without the `retro` block registers nothing, and a Retro that does not exist is told so', async t => {
   const w = await world(t, [delivered], false);
   assert.deepEqual(((await w.cli('retros')).json as RetrosView).retros, [], 'the list is empty');
   const refused = await w.cli('retro', 'run', 'acme/project');

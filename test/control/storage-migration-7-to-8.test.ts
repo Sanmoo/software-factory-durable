@@ -52,7 +52,7 @@ async function migrated(kind: Case) {
     [before.format, before.operational, before.documents['factory.work'], before.documents['factory.question']],
     [7, 'migration-required', { count: 2, versions: { 3: 2 } }, { count: 2, versions: { 1: 2 } }],
   );
-  // The path ends with factory-storage-8-to-9, which moves the short references out of the Jira comment document (kept by the digest).
+  // The path ends with factory-storage-9-to-10, which adds the Retro documents; factory-storage-8-to-9 moves the short references out of the Jira comment document (kept by the digest).
   const bytes = storedBytesExceptInstallation(path, ['factory.work', 'factory.question', 'factory.jira-comment']);
   const options = { upgradeId: `up-8-${kind}`, release: 'incorporation-1', previousRelease: 'access-1', expectedDigest: before.preserved!.digest };
   const result = await migrateStorage(path, options);

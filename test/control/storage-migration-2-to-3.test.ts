@@ -12,7 +12,7 @@ import { untilHolds } from '../runner/budget.js';
 
 // Flow level: a REAL Control + Pi Durable + SQLite storage holding a published GitHub Question, re-expressed
 // as format 2 (every release before the Jira origin) through the public Pi Durable API, plus the minimal memory of a forgotten Work. The
-// explicit migration path of a format-2 storage (factory-storage-2-to-3, then factory-storage-3-to-4 since Triage factory-storage-4-to-5 since the Slots per adapter factory-storage-5-to-6 since the current Dependency evaluations factory-storage-6-to-7 since their neutral access evidence, factory-storage-7-to-8 since no divergence waits for a Question and factory-storage-8-to-9 since the conversation seam's states) runs on it; then the current Control answers the same Question twice. GitHub and Jira are doubles
+// explicit migration path of a format-2 storage (factory-storage-2-to-3, then factory-storage-3-to-4 since Triage factory-storage-4-to-5 since the Slots per adapter factory-storage-5-to-6 since the current Dependency evaluations factory-storage-6-to-7 since their neutral access evidence, factory-storage-7-to-8 since no divergence waits for a Question, factory-storage-8-to-9 since the conversation seam's states and factory-storage-9-to-10 since the Retro documents) runs on it; then the current Control answers the same Question twice. GitHub and Jira are doubles
 // that record every call. NOT evidence of a real VM, worker, model, GitHub or Jira.
 async function directory(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-format3-'));
@@ -74,7 +74,7 @@ function jiraRecorder() {
   return { calls, tracker: tracker as never };
 }
 
-test('format 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9: the explicit migration is one commit that preserves everything; the published GitHub Question is answered once, twice delivered', async t => {
+test('format 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10: the explicit migration is one commit that preserves everything; the published GitHub Question is answered once, twice delivered', async t => {
   const dir = await directory(t);
   const source = join(dir, 'source.sqlite'),
     path = join(dir, 'control.sqlite');

@@ -34,7 +34,7 @@ function errorsOf(options: Parameters<typeof definitionText>[0]) {
   return result.errors.map(error => [error.code, error.path]);
 }
 
-test('AC1: a Factory definition without the `retro` block stays valid and no Retro field takes effect', () => {
+test('a Factory definition without the `retro` block stays valid and no Retro field takes effect', () => {
   const result = definitionOf();
   assert.equal(result.valid, true, JSON.stringify(result));
   if (!result.valid) return;
@@ -43,7 +43,7 @@ test('AC1: a Factory definition without the `retro` block stays valid and no Ret
   assert.equal(definitionOf({ retroModel: true }).valid, true, 'a models.retro without the block is accepted');
 });
 
-test('AC2: the block alone takes every default of the spec, with the reasoning level of the Retrospector made explicit', () => {
+test('the block alone takes every default, with the reasoning level of the Retrospector made explicit', () => {
   const result = definitionOf({ retroModel: true, retro: '{}' });
   assert.equal(result.valid, true, JSON.stringify(result));
   if (!result.valid) return;
@@ -59,7 +59,7 @@ test('AC2: the block alone takes every default of the spec, with the reasoning l
   assert.deepEqual(result.effective.models.retro, { provider: 'example', model: 'retro-model', thinkingLevel: 'max' });
 });
 
-test('AC2: the block accepts the fields of the spec with their types and refuses a field it does not know', () => {
+test('the block accepts its fields with their types and refuses a field it does not know', () => {
   const declared = definitionOf({
     retroModel: true,
     retro: '{everyDays: 3, repository: false, factory: false, investigatedWorks: 9, tickets: 1, investigationMinutes: 20, attempts: 4}',
@@ -82,7 +82,7 @@ test('AC2: the block accepts the fields of the spec with their types and refuses
     assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 1.5}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a whole number`);
 });
 
-test('AC2: each Ticket source takes its own `retro` block, with the label default and, on Jira, the Card type it creates', () => {
+test('each Ticket source takes its own `retro` block, with the label default and, on Jira, the Card type it creates', () => {
   const github = definitionOf({ sources: '  - {tracker: github, repository: owner/project, discover: true, retro: {}}\n' });
   assert.equal(github.valid, true, JSON.stringify(github));
   if (github.valid) assert.deepEqual(github.effective.ticketSources[0]?.retro, { label: 'factory:retro' });
@@ -113,12 +113,12 @@ test('AC2: each Ticket source takes its own `retro` block, with the label defaul
   assert.equal(unknown.valid, false);
 });
 
-test('AC3: a period below 1 is refused at its own field', () => {
+test('a period below 1 is refused at its own field', () => {
   for (const everyDays of [0, -3])
     assert.deepEqual(errorsOf({ retroModel: true, retro: `{everyDays: ${everyDays}}` }), [['CONFIGURATION_INVALID', 'retro.everyDays']]);
 });
 
-test('AC4: the block is refused without `models.retro`, and `models.retro` is not required without the block', () => {
+test('the block is refused without `models.retro`, and `models.retro` is not required without the block', () => {
   assert.deepEqual(errorsOf({ retro: '{}' }), [['CONFIGURATION_INVALID', 'models.retro']]);
   assert.equal(definitionOf({ retroModel: true }).valid, true, 'a models.retro without the block is not a refusal');
 });
@@ -146,7 +146,7 @@ repositories:
 ${retro}
 `;
 
-test('AC3: a period equal to or above the retention of the Work details invalidates the configuration at the field', async () => {
+test('a period equal to or above the retention of the Work details invalidates the configuration at the field', async () => {
   for (const [days, retention] of [
     [30, 30],
     [45, 30],
@@ -169,7 +169,7 @@ test('AC3: a period equal to or above the retention of the Work details invalida
   assert.equal(accepted.configuration.effective.retentionDays, 30);
 });
 
-test('AC3: a definition a repository gives is refused where its period reaches the retention, so no tip applies one', async () => {
+test('a definition a repository gives is refused where its period reaches the retention, so no tip applies one', async () => {
   const installation = parseInstallationConfiguration(
     configurationDocument(`schemaVersion: 5
 githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
@@ -203,7 +203,7 @@ retentionDays: 30
   assert.deepEqual(await compose(definition(29)), { status: 'composed', composed: { composed: true } }, 'a period below the retention composes');
 });
 
-test('AC1: without the block nothing changes and no period is checked against the retention', async () => {
+test('without the block nothing changes and no period is checked against the retention', async () => {
   const result = await read(installation(1, ''));
   assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
   if (!result.configuration.valid) return;

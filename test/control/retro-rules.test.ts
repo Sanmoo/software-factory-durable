@@ -30,7 +30,7 @@ const work = (patch: Partial<RetroWorkFacts> = {}): RetroWorkFacts => ({
   ...patch,
 });
 
-test('AC1: an eligible Work ended Delivered or Cancelled; open, cleaned details and an already passed Work are not eligible', () => {
+test('an eligible Work ended Delivered or Cancelled; open, cleaned details and an already passed Work are not eligible', () => {
   assert.equal(retroEligible(work({ result: 'delivered' })), true);
   assert.equal(retroEligible(work({ result: 'cancelled' })), true);
   assert.equal(retroEligible(work({ result: 'open' })), false, 'a Work in progress is never eligible');
@@ -39,7 +39,7 @@ test('AC1: an eligible Work ended Delivered or Cancelled; open, cleaned details 
   assert.equal(retroEligible(work({ passed: true })), false, 'a Work a completed Retro already passed never comes back');
 });
 
-test('AC2: each fact of the Work is one signal of the spec, and a Work without any of them is not difficult', () => {
+test('each fact of the Work is one signal, and a Work without any of them is not difficult', () => {
   assert.deepEqual(difficultWorkSignals(work()), []);
   assert.deepEqual(
     retroSignals.map(signal => [signal, difficultWorkSignals(factOf(signal))]),
@@ -49,7 +49,7 @@ test('AC2: each fact of the Work is one signal of the spec, and a Work without a
   assert.deepEqual(difficultWorkSignals(work({ result: 'cancelled', losses: 1 })), ['loss', 'cancelled']);
 });
 
-/** One Work holding exactly one signal of the spec. */
+/** One Work holding exactly one signal. */
 function factOf(signal: (typeof retroSignals)[number]): RetroWorkFacts {
   const facts: Record<(typeof retroSignals)[number], Partial<RetroWorkFacts>> = {
     correction: { corrections: 1 },
@@ -65,7 +65,7 @@ function factOf(signal: (typeof retroSignals)[number]): RetroWorkFacts {
   return work(facts[signal]);
 }
 
-test('AC3: the difficult Works are ordered by number of signals and, on a tie, by cost, and keep their identity', () => {
+test('the difficult Works are ordered by number of signals and, on a tie, by cost, and keep their identity', () => {
   const chosen = difficultWorks([
     work({ work_id: 'cheap', ticket: 'acme/project#1', questions: 1, costUsd: 1 }),
     work({ work_id: 'expensive', ticket: 'acme/project#2', questions: 1, costUsd: 9 }),
@@ -83,7 +83,7 @@ test('AC3: the difficult Works are ordered by number of signals and, on a tie, b
   );
 });
 
-test('AC4: at most 20 difficult Works are chosen; the ones beyond the ceiling stay eligible, never passed', () => {
+test('at most 20 difficult Works are chosen; the ones beyond the ceiling stay eligible, never passed', () => {
   const many = Array.from({ length: 23 }, (_, index) => work({ work_id: `w-${index}`, ticket: `acme/project#${index}`, questions: 1, costUsd: index }));
   assert.equal(difficultWorksCeiling, 20);
   const chosen = difficultWorks(many);
@@ -96,7 +96,7 @@ test('AC4: at most 20 difficult Works are chosen; the ones beyond the ceiling st
   assert.deepEqual(retroSettlement(many).passing, [], 'a Retro with difficult Works passes nothing, the ones beyond the ceiling included');
 });
 
-test('AC5: without a difficult Work the Retro completes without investigation and passes the eligible Works; with one it fails on the missing Retrospector', () => {
+test('without a difficult Work the Retro completes without investigation and passes the eligible Works; with one it fails on the missing Retrospector', () => {
   const completed = retroSettlement([
     work({ work_id: 'a' }),
     work({ work_id: 'b' }),
