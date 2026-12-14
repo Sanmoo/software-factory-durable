@@ -19,8 +19,7 @@ Funcionalidade: A Definição da fábrica nova vale a partir do despacho seguint
     E a CLI continua mostrando um Trabalho em execução para o Ticket "A"
     E a fábrica não reiniciou
     Quando o desenvolvedor marca o Ticket "B" como pronto para agente
-    Então a CLI mostra um Trabalho em execução para o Ticket "B"
-    E a CLI mostra a Definição da fábrica do merge na Execução do Ticket "B"
+    Então a CLI mostra a Definição da fábrica do merge na Execução do Ticket "B"
     E a CLI mostra um Trabalho em execução para o Ticket "B"
 
   Cenário: Um merge válido mais novo passa a ser o em vigor, e um inválido depois dele não o troca

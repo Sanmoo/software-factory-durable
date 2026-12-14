@@ -187,6 +187,26 @@ export function createPoller(deps: {
   // The ticket tracker and code repository of the definition in force: re-read at every cycle, with the repositories and sources.
   let { tracker, repository } = deps.access;
   const interval = deps.intervalSeconds;
+  /**
+   * One list of polling states reconciled with the definition in force: what it no longer configures is dropped, what it keeps is updated
+   * in place (due time, failures and last view preserved) and what it adds enters due at once.
+   */
+  function reconcile<T, C>(
+    current: T[],
+    configured: readonly C[],
+    keyOf: (entry: T) => string,
+    keyOfConfigured: (item: C) => string,
+    update: (kept: T, item: C) => void,
+    enter: (item: C) => T,
+  ) {
+    for (let index = current.length - 1; index >= 0; index -= 1)
+      if (!configured.some(item => keyOfConfigured(item) === keyOf(current[index]!))) current.splice(index, 1);
+    for (const item of configured) {
+      const kept = current.find(entry => keyOf(entry) === keyOfConfigured(item));
+      if (kept) update(kept, item);
+      else current.push(enter(item));
+    }
+  }
   /** The polling state of one configured repository, due at once. */
   const repositoryState = (scope: ConfiguredRepository): RepositoryState => ({
     scope,
@@ -235,22 +255,22 @@ export function createPoller(deps: {
    */
   function syncDefinitionInForce() {
     ({ tracker, repository } = deps.access);
-    const configured = deps.access.repositories;
-    for (let index = repositories.length - 1; index >= 0; index -= 1)
-      if (!configured.some(scope => scope.repository.toLowerCase() === repositories[index]!.scope.repository.toLowerCase())) repositories.splice(index, 1);
-    for (const scope of configured) {
-      const kept = repositories.find(entry => entry.scope.repository.toLowerCase() === scope.repository.toLowerCase());
-      if (kept) kept.scope = scope;
-      else repositories.push(repositoryState(scope));
-    }
-    const jiraSources = deps.access.sources.filter((source): source is JiraSource => source.tracker === 'jira');
-    for (let index = sources.length - 1; index >= 0; index -= 1)
-      if (!jiraSources.some(source => sourceKeyOf(source) === sourceKeyOf(sources[index]!.source))) sources.splice(index, 1);
-    for (const source of jiraSources) {
-      const kept = sources.find(entry => sourceKeyOf(entry.source) === sourceKeyOf(source));
-      if (kept) kept.source = source;
-      else sources.push(sourceState(source));
-    }
+    reconcile(
+      repositories,
+      deps.access.repositories,
+      entry => entry.scope.repository.toLowerCase(),
+      scope => scope.repository.toLowerCase(),
+      (kept, scope) => void (kept.scope = scope),
+      repositoryState,
+    );
+    reconcile(
+      sources,
+      deps.access.sources.filter((source): source is JiraSource => source.tracker === 'jira'),
+      entry => sourceKeyOf(entry.source),
+      sourceKeyOf,
+      (kept, source) => void (kept.source = source),
+      sourceState,
+    );
   }
   // Jira ticket 04: GitHub identity of each executable repository, from its latest complete listing in this owner run (destination of a Jira Work).
   const repositoryIds = new Map<string, number>();

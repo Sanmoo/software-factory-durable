@@ -8,12 +8,12 @@ import { openControl, type ControlStatus } from '../../src/control/index.js';
 import { openStore } from '../../src/control/durable/store.js';
 import { installation } from '../../src/control/durable/documents.js';
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
-import { untilHolds } from '../runner/budget.js';
+import { remainingMs, untilHolds } from '../runner/budget.js';
 
 // The automatic pause a former Release recorded for an application of a Factory definition no longer exists: it is discarded at the start of
 // the controller, and the installation it belonged to is not paused by it.
 
-test('the automatic pause a former Release recorded is discarded at the start, and the installation is not paused', { timeout: 120000 }, async t => {
+test('the automatic pause a former Release recorded is discarded at the start, and the installation is not paused', { timeout: remainingMs() }, async t => {
   const remote: Remote = { pulls: {}, issues: [] };
   const github = githubDoubles(remote);
   const dir = await mkdtemp(join(tmpdir(), 'factory-definition-'));
