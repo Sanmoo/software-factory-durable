@@ -32,7 +32,6 @@ import {
 import { migrated } from '../entrypoints/configuration-migration.fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
-import type { SandboxAdapter } from '../../src/sandbox/index.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
