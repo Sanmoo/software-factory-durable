@@ -57,6 +57,9 @@ export const mergeExpectation = (work: {
 const ownBaseRecorded = (own: OwnPullRequestIdentity, expect: { base: string; stackedOn?: string | null }) =>
   own.base === expect.base || (Boolean(expect.stackedOn) && own.base === expect.stackedOn);
 
+export type MergeDecision =
+  { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
+
 /** A Stacked Work's pull request recorded on its Base's branch, which is where it sits until GitHub merges it. */
 const onStackBase = (expect: { stackedOn?: string | null }, facts: OwnPullRequestFacts) => Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
 /** The pull request's base as Control recorded it: the trunk, or a Stacked Work's Base branch. */
@@ -79,9 +82,6 @@ function decisionOfReasons(reasons: string[]): MergeDecision {
   const definitive = reasons.filter(code => code !== 'MERGE_TRUNK_UNCONFIRMED');
   return definitive.length ? { outcome: 'identity-mismatch', reasons: definitive } : { outcome: 'merge-unconfirmed', reasons };
 }
-
-export type MergeDecision =
-  { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
 
 /** The facts recorded for the confirmed merge, with where its commit came from when the read reported it. */
 const mergeFactsOf = (facts: OwnPullRequestFacts, mergedAt: string): MergeFacts => ({
