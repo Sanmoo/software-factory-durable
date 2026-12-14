@@ -32,20 +32,24 @@ function triageIssue(number: number): RemoteIssue {
 }
 const conclude = () => call('concluir_triagem', { outcome: 'needs-info', category: 'bug', text: `Observado: o total ignora o cupom. ${verdictCanary}` });
 type World = Awaited<ReturnType<typeof triageWorld>>;
-/**
- * The CLI of every test of this file. Whatever a command prints (the receipts of `cancel`, `release` and `complete`, accepted
- * or not, and the views read beside them) is metadata: the Ticket text and the Verdict text are in none of it.
- */
-async function operator(t: Parameters<typeof cliOperator>[0], w: World): Promise<InProcessOperator> {
-  const cli = await cliOperator(t, w);
-  const checked = async (...args: string[]) => {
-    const result = await cli(...args);
+/** The same command through `read`, refusing any output that carries the Ticket text or the Verdict text. */
+const withoutCanaries =
+  (read: (...args: string[]) => Promise<CliResult>) =>
+  async (...args: string[]): Promise<CliResult> => {
+    const result = await read(...args);
     for (const canary of [bodyCanary, verdictCanary])
       assert.ok(!(result.stdout + result.stderr).includes(canary), `${canary} in the output of \`factory ${args.join(' ')}\``);
     return result;
   };
-  // The text of the same command is checked the same way: it is the same view printed.
-  return Object.assign(checked, { text: checked });
+
+/**
+ * The CLI of every test of this file, in both printings: the view in `--json` and the text the Operator reads. Whatever a command prints (the
+ * receipts of `cancel`, `release` and `complete`, accepted or not, and the views read beside them) is metadata: the Ticket text and the
+ * Verdict text are in none of it.
+ */
+async function operator(t: Parameters<typeof cliOperator>[0], w: World): Promise<InProcessOperator> {
+  const cli = await cliOperator(t, w);
+  return Object.assign(withoutCanaries(cli), { text: withoutCanaries(cli.text) });
 }
 type Receipt = TriageInterventionReceipt;
 const receiptOf = (result: CliResult) => result.json as Receipt;
