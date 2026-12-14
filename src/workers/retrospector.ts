@@ -8,7 +8,6 @@ import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js
 import { agentProfileDirectory, profileSessionsDirectory } from '../platform/host/index.js';
 import { loadSkillPack, retrospectorActivationPrompt, skillPacks, type RetrospectorActivation, type SkillPackId } from './skill-pack.js';
 import type { RetrospectorHost } from './retrospector-tools.js';
-import { runRetrospectorSession } from './retrospector-session.js';
 import type { ReviewerProfile } from './worker-start.js';
 
 export type { RetrospectorHost } from './retrospector-tools.js';
@@ -196,6 +195,8 @@ export async function runRetrospectorAgent(
     try {
       const profile = bootstrap.profile as unknown as ReviewerProfile;
       const shell = await options.shell(bootstrap.attempt, bootstrap.factoryRoot);
+      // The session is loaded only when it runs: the registry the controller loads at its start never pulls the Pi SDK in.
+      const { runRetrospectorSession } = await import('./retrospector-session.js');
       completion = await runRetrospectorSession({ prompt: bootstrap.prompt, shell, host, signal, profile, factoryRoot: bootstrap.factoryRoot });
     } catch (error) {
       // Allowlisted codes only: never an exception text, provider output or a path.

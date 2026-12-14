@@ -765,9 +765,9 @@ export async function openControl(input: {
   const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
-    // The Retro is not a Triage and not a Work: its own activity, its own environment, its own cost.
-    await attributedTo('triage', () => retrospections.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
+    // The Retro is not a Triage and not a Work: its own activity, its own environment, its own cost, after the Triage's passes.
+    await attributedTo('triage', () => retrospections.pass()).catch(() => {});
     await operator.sweep().catch(() => {});
     await attributedTo('readiness', async () => checks?.pass(tracking.signal)).catch(() => {});
     await attributedTo('readiness', async () => readiness?.pass(tracking.signal)).catch(() => {});

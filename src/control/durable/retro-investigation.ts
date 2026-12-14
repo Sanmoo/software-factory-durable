@@ -430,8 +430,12 @@ export function createRetrospections(deps: {
   return {
     /** One pass: an attempt left open by another process is stopped and spent, then the next Retro is launched. */
     async pass() {
-      if (deps.stopped()) return;
-      for (const retro of await readRetros(session)) await reconcileInterrupted(retro);
+      // A Factory definition without the `retro` block registers no Retro and investigates none: the pass reads nothing at all.
+      if (deps.stopped() || !deps.options) return;
+      const retros = await readRetros(session);
+      // No Retro was ever registered: nothing to reconcile and nothing to launch, and this pass reads nothing else of the installation.
+      if (!retros.length) return;
+      for (const retro of retros) await reconcileInterrupted(retro);
       await launchNext();
     },
     /** Controller stop: every attempt running here has its environment stopped, so its session ends and the Retro is settled. */
