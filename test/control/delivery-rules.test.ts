@@ -803,6 +803,30 @@ test('a merged head whose patch differs, or that does not sit over the Base anch
     decision,
     'no published head to prove against: today’s refusal',
   );
+  assert.deepEqual(
+    decideMergedContent({ stack: proofWork.stack }, [proofBase], proofMerged, {
+      before: proofAnchored(proofBaseHead),
+      after: proofAnchored(proofMergeCommit),
+    }),
+    decision,
+    'no publication at all: today’s refusal',
+  );
+  const otherBase = { ...proofBase, work_id: 'w-bottom', result: 'open' };
+  assert.deepEqual(
+    mergedContentQuery(proofWork, [otherBase, proofBase], proofMerged),
+    mergedContentQuery(proofWork, [proofBase], proofMerged),
+    'the Base the Work knows is found among the other Works',
+  );
+  assert.deepEqual(
+    decideMergedContent(proofWork, [otherBase, proofBase], proofMerged, {
+      before: proofAnchored(proofBaseHead),
+      after: proofAnchored(proofMergeCommit),
+    }),
+    {
+      outcome: 'own-content',
+      proof: { base: 'w-base', baseHead: proofBaseHead, baseMerged: proofMergeCommit, publishedHead: proofPublished, mergedHead: proofMerged },
+    },
+  );
 });
 
 test('a comparison that does not conclude leaves the merge unconfirmed with the code of the read', () => {

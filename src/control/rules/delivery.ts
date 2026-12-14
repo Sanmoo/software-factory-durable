@@ -411,7 +411,7 @@ export const branchOutcome = (result: BranchCleanupResult): { outcome: CleanupOu
 });
 
 /** Separate, operator-facing explanations (spec §12.1): delivery never depends on cleanup. */
-export function deliveryNextStep(state: DeliveryView['state'], last: string | null, reasons: readonly string[] = []): string {
+export function deliveryNextStep(state: DeliveryView['state'], last: string | null, reasons?: readonly string[]): string {
   if (state === 'delivered')
     return 'Delivered: a human merged the own pull request and the Factory confirmed it. No new agent action follows; cleanup is reported separately.';
   if (last === 'closed-unmerged')
@@ -420,13 +420,13 @@ export function deliveryNextStep(state: DeliveryView['state'], last: string | nu
     return 'The observed pull request is not the linked own pull request of this cycle: nothing is delivered. Operator must inspect it on GitHub.';
   if (last === 'unavailable') return 'The own pull request could not be read: nothing is concluded; it is read again on a later cycle.';
   if (last === 'merge-unconfirmed') {
-    if (reasons.includes('BASE_NOT_DELIVERED'))
+    if (reasons?.includes('BASE_NOT_DELIVERED'))
       return (
         'The own pull request is merged at a head the Factory did not publish, and its Base is not Delivered yet: the own content is proved ' +
         'against the Base once it is Delivered. Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and ' +
         'no action is needed.'
       );
-    const notCompared = reasons.find(code => code.startsWith('PROOF_NOT_COMPARED'));
+    const notCompared = reasons?.find(code => code.startsWith('PROOF_NOT_COMPARED'));
     if (notCompared)
       return (
         `The own pull request is merged at a head the Factory did not publish, and the proof of its own content could not be compared yet ` +
