@@ -1,6 +1,6 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
 import type { RetroSignal } from './rules/retro.js';
-import type { RetroCandidateView, RetroWorkState } from './rules/retro-result.js';
+import type { RetroCandidateRejection, RetroCandidateView, RetroWorkState } from './rules/retro-result.js';
 import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
@@ -46,6 +46,7 @@ import type {
   StopResult,
   BootRef,
   InvestigationAgent,
+  InvestigationCloneCommits,
   InvestigationCloneRequest,
   InvestigationCloneResult,
   InvestigationEnvironmentPort,
@@ -3940,6 +3941,11 @@ export type TriagePorts = {
   clones: { create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult> };
 };
 /**
+ * The result a Retrospector session registers, with the positions (0-based) of the Candidates it withheld for carrying a known secret:
+ * their content never reaches the Control.
+ */
+export type RetrospectorConclusion = { result: Record<string, unknown>; withheldSecrets: number[] };
+/**
  * The Retrospector as one attempt of a Retro needs it, on the Pi Harness (the `retro` role runs on no other yet: `harness: claude-code`
  * there is a configuration error). A Retrospector session has the shell and `read` of its Investigation Environment and the completion
  * tool: no MCP, no `ask_user`, nothing that writes.
@@ -3956,10 +3962,10 @@ export type RetrospectorPorts = {
     activation: RetrospectorActivationText;
     host: {
       /**
-       * The result the session registers. A refusal is terminal: outside the format, nothing is recorded, the session ends and the attempt
-       * fails with the code of the refusal.
+       * The result the session registers. A refusal outside the format records nothing and goes back to the same session as a resend
+       * request; once the limit of resend requests is spent the refusal is terminal, the session ends and the attempt fails with the code.
        */
-      conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: RetroResultError[]; terminal: true }>;
+      conclude(conclusion: RetrospectorConclusion): Promise<{ status: 'recorded' } | { status: 'refused'; errors: RetroResultError[]; terminal: boolean }>;
     };
   }): Promise<{
     completed: Promise<
@@ -3989,7 +3995,11 @@ export type RetroPorts = {
   repositories: readonly { repository: string; base: string; installationId: number }[];
   retrospector: RetrospectorPorts;
   /** The clone of the repository at the tip of its base, created under the attempt's directory (the read credential stays on the Host). */
-  clones: { create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult> };
+  clones: {
+    create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult>;
+    /** The commits the clone holds, for the Factory to check an addressed Work's reference. */
+    commits(directory: string): Promise<InvestigationCloneCommits>;
+  };
   /** What the session of an attempt cost, read from the file the Harness left (never reported by the agent). */
   usage(attempt: string): Promise<SessionUsage>;
 };
@@ -4218,6 +4228,11 @@ export type RetroSummaryView = {
   works: RetroWorkView[];
   /** The Candidates of the recorded result, in the severity order the Retrospector gave them; empty before a result is recorded. */
   candidates: RetroCandidateView[];
+  /**
+   * The Candidates the Factory rejected one by one, in the order of the result, with the reason the Operator reads. A secret is never
+   * shown. Empty before a result is recorded.
+   */
+  rejectedCandidates: RetroCandidateRejection[];
   /** How many eligible Works passed. */
   passed: number;
   /** When the Retrospector's attempt ended; null while it runs, and on a Retro that never launched one. */

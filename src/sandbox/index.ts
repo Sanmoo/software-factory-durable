@@ -125,7 +125,7 @@ export type { EvidenceExport } from './evidence-export.js';
 export type { RemoveResult, ResourceRemoval } from './remove.js';
 // The Investigation Environment of an attempt (a Triage request's, or any other occupant's), behind its own port (never `sandbox.adapter`).
 export * from './investigation/index.js';
-export type { InvestigationCloneRequest, InvestigationCloneResult } from './checkout.js';
+export type { InvestigationCloneCommits, InvestigationCloneRequest, InvestigationCloneResult } from './checkout.js';
 /**
  * Where the installation keeps the directories of the Investigation Environment of one kind of occupant (one per attempt inside), for the
  * Control and for the agent. Each kind has its own subtree, so no attempt of one kind is ever named after an attempt of another.
@@ -137,7 +137,10 @@ export const investigationEnvironmentRoot = (occupantKind: InvestigationOccupant
  */
 export function createInvestigationClones(options: Parameters<typeof createCheckouts>[0]) {
   const checkouts = createCheckouts(options);
-  return { create: (request: Parameters<typeof checkouts.investigationClone>[0]) => checkouts.investigationClone(request) };
+  return {
+    create: (request: Parameters<typeof checkouts.investigationClone>[0]) => checkouts.investigationClone(request),
+    commits: (directory: string) => checkouts.commits(directory),
+  };
 }
 import { connectReadTools, type ToolCall, type ReadResult, type ToolContext } from './read-tools.js';
 export type { ToolContext, ToolCall, ReadCall, ReadResult, ToolProjection, ReadBinding } from './read-tools.js';

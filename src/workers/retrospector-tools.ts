@@ -3,15 +3,14 @@ import type { InvestigationShell } from '../sandbox/index.js';
 import { budgetFor } from './oauth-qualification.js';
 
 /**
- * What a Retrospector session asks of the Control: the result it registers. A refusal is terminal: nothing was recorded, the session ends
- * and the attempt fails with the code (the result outside the format, or a Retro no longer investigating). There is no clone request (the
- * clone of the repository is mounted before the session starts), no MCP and no `ask_user`.
+ * What a Retrospector session asks of the Control: the result it registers, with the positions of the Candidates whose text it withheld
+ * because it carried a known secret (their content never leaves the session). A refusal outside the format goes back to the same session as
+ * a resend request; once the limit of resend requests is spent the refusal is terminal, the session ends and the attempt fails with the code.
+ * There is no clone request (the clone of the repository is mounted before the session starts), no MCP and no `ask_user`.
  */
-export type RetrospectorHost = {
-  conclude(
-    result: Record<string, unknown>,
-  ): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal: true }>;
-};
+export type RetrospectorConclusion = { result: Record<string, unknown>; withheldSecrets: number[] };
+export type RetrospectorConclusionAnswer = { status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal: boolean };
+export type RetrospectorHost = { conclude(conclusion: RetrospectorConclusion): Promise<RetrospectorConclusionAnswer> };
 
 /** The limits of ONE Retrospector session: the model budget fixed in the release for the `retro` role. */
 export function retrospectorAttemptLimits(prompt: string, signal: AbortSignal) {
@@ -104,70 +103,85 @@ function read(hooks: Hooks): ToolDefinition {
   };
 }
 
+/** The strings of a Candidate, at any depth: a known secret in any of them withholds the Candidate as a whole. */
+function candidateTexts(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(candidateTexts);
+  if (value !== null && typeof value === 'object') return Object.values(value).flatMap(candidateTexts);
+  return [];
+}
+
+/**
+ * The result as the session hands it to the Control: a Candidate carrying a known secret is withheld (its content never leaves the session)
+ * and named by its position, so the Factory rejects it alone with the reason and never shows the secret.
+ */
+function withheldSecrets(result: Record<string, unknown>, withheld: (text: string) => boolean): RetrospectorConclusion {
+  if (!Array.isArray(result.candidates)) return { result, withheldSecrets: [] };
+  const withheldSecrets: number[] = [];
+  const candidates = result.candidates.map((entry, position) => {
+    if (!candidateTexts(entry).some(withheld)) return entry;
+    withheldSecrets.push(position);
+    return null;
+  });
+  return withheldSecrets.length ? { result: { ...result, candidates }, withheldSecrets } : { result, withheldSecrets };
+}
+
+/**
+ * The fixed resend request of a result the Factory refused, modelled on the Reviewers' Resubmission request: it names the error and asks for
+ * only the whole result again, in the format the agent already has, without redoing the investigation or repeating the refused result.
+ */
+export function retroResubmissionRequest(errors: readonly { code: string; message: string }[]): string {
+  const detail = errors.map(error => `${error.code}: ${error.message}`).join(' ');
+  return (
+    `Your result was not accepted by the Factory, and nothing was recorded (${errors.map(error => error.code).join(', ') || 'RETRO_RESULT_INVALID'}): ${detail} ` +
+    'Send ONLY the whole result again, calling `concluir_retro` with the corrected JSON: do not redo the investigation, do not read the inputs ' +
+    'again, and do not repeat, quote or repair the refused result. Your tools stay available if one detail is needed, and the investigation ' +
+    'you already did is what the new result states.'
+  );
+}
+
 function conclude(hooks: Hooks): ToolDefinition {
   return {
     name: 'concluir_retro',
     label: 'concluir_retro',
     executionMode: 'sequential',
     description:
-      'Record the result of this Retro, once: `works` states every Work handed to this Retro and `candidates` lists the changes proposed, ' +
-      'in order of severity. A result outside the format is refused: nothing is recorded, this attempt fails and the Works stay eligible ' +
-      'for the next Retro. Once accepted nothing else runs in this session, and ending without calling it records nothing.',
-    parameters: schema(
-      {
+      'Record the result of this Retro: `works` states every Work handed to this Retro and `candidates` lists the changes proposed, ' +
+      'in order of severity. A result outside the format is refused and the Factory asks again in this session, within the limit of resend ' +
+      'requests: nothing is recorded, and once the limit is spent this attempt fails and the Works stay eligible for the next Retro. A ' +
+      'Candidate citing a Work outside the sequence, carrying a known secret, control characters or size above the limit falls alone. Once ' +
+      'accepted nothing else runs in this session, and ending without calling it records nothing.',
+    parameters: {
+      type: 'object',
+      additionalProperties: true,
+      properties: {
         works: {
-          type: 'array',
-          minItems: 1,
-          description: 'One entry per Work handed to this Retro, with its `work_id`, `state` and, when addressed, `reference`.',
-          items: schema(
-            {
-              work_id: { type: 'string', minLength: 1, maxLength: 128 },
-              state: { type: 'string', description: 'One of: investigated, addressed, not-reached.' },
-              reference: { type: 'string', maxLength: 200, description: 'The commit of the clone that treated an addressed Work.' },
-            },
-            ['work_id', 'state'],
-          ),
+          description:
+            'One entry per Work handed to this Retro, in the order of the activation data: `work_id`, `state` (investigated, addressed ' +
+            'or not-reached) and, when addressed, `reference` (the commit of the clone that treated it).',
         },
         candidates: {
-          type: 'array',
-          description: 'The Candidates, in order of severity (an empty list when this Retro proposes nothing).',
-          items: schema(
-            {
-              destination: { type: 'string', description: 'One of: repository, factory.' },
-              audience: { type: 'string', description: 'For a Factory Candidate: operator or maintainer.' },
-              category: {
-                type: 'string',
-                description: 'One of: navigation, automated-check, review-standard, agents-md, tool-economy, no-op, information-access, environment.',
-              },
-              title: { type: 'string', minLength: 1, maxLength: 200 },
-              text: { type: 'string', minLength: 1, maxLength: 4000 },
-              evidence: {
-                type: 'array',
-                minItems: 1,
-                description: 'The Works that sustain it, each with the moment.',
-                items: schema(
-                  {
-                    work_id: { type: 'string', minLength: 1, maxLength: 128 },
-                    moment: { type: 'string', minLength: 1, maxLength: 300 },
-                  },
-                  ['work_id', 'moment'],
-                ),
-              },
-            },
-            ['destination', 'category', 'title', 'text', 'evidence'],
-          ),
+          description:
+            'The Candidates in order of severity (an empty list when this Retro proposes nothing), each with `destination` (repository or ' +
+            'factory), `category` (navigation, automated-check, review-standard, agents-md, tool-economy, no-op, information-access or ' +
+            'environment), `title`, `text`, `audience` (operator or maintainer; Factory only) and `evidence` (the Works that sustain it, ' +
+            'each with `work_id` and `moment`).',
         },
       },
-      ['works', 'candidates'],
-    ),
+    } as unknown as ToolDefinition['parameters'],
     async execute(_id, args) {
       if (hooks.concluded()) throw new Error('RETRO_ALREADY_RECORDED: the result is recorded; nothing else runs.');
-      const answer = await hooks.host.conclude(args as Record<string, unknown>);
+      const result = args !== null && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+      const answer = await hooks.host.conclude(withheldSecrets(result, hooks.withheld));
       if (answer.status === 'refused') {
-        // Outside the format: the refusal is terminal, nothing was recorded and the attempt fails with the code of the refusal.
-        const detail = answer.errors.map(error => `${error.code}: ${error.message}`).join(' ');
-        hooks.onConcluded();
-        throw new Error(`RETRO_RESULT_INVALID: ${detail} Nothing was recorded; the Retro fails with a code and its Works stay eligible.`);
+        if (answer.terminal) {
+          // The resend limit is spent: nothing was recorded, the session ends and the attempt fails with the code of the refusal.
+          const detail = answer.errors.map(error => `${error.code}: ${error.message}`).join(' ');
+          hooks.onConcluded();
+          throw new Error(`RETRO_RESULT_NOT_RECORDED: ${detail} Nothing was recorded; the Retro fails with a code and its Works stay eligible.`);
+        }
+        // Outside the format: the refusal goes back to the SAME session as a resend request, with the error.
+        throw new Error(retroResubmissionRequest(answer.errors));
       }
       hooks.onConcluded();
       return text('Recorded the result of this Retro.', { recorded: true });

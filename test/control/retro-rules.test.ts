@@ -7,6 +7,7 @@ import {
   retroEligible,
   retroSettlement,
   retroSignals,
+  retroWorkPasses,
   type RetroWorkFacts,
 } from '../../src/control/rules/retro.js';
 
@@ -107,4 +108,10 @@ test('without a difficult Work the Retro completes without investigation and pas
   const investigating = retroSettlement([work({ work_id: 'a' }), work({ work_id: 'b', questions: 1 })]);
   assert.deepEqual(investigating, { state: 'investigating', chosen: [work({ work_id: 'b', questions: 1 })], passing: [] });
   assert.deepEqual(retroSettlement([]), { state: 'completed', chosen: [], passing: [] }, 'an empty repository completes without investigation');
+});
+
+test('an investigated or addressed Work passes; a not-reached Work stays eligible for the next Retro', () => {
+  assert.equal(retroWorkPasses('investigated'), true);
+  assert.equal(retroWorkPasses('addressed'), true);
+  assert.equal(retroWorkPasses('not-reached'), false);
 });

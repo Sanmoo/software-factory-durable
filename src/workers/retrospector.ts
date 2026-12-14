@@ -33,6 +33,7 @@ const sessionResult = z.strictObject({
   closedBy: z.enum(['requests', 'tools', 'provider']).nullable(),
 });
 const completionSchema = z.union([sessionResult, z.strictObject({ status: z.literal('failure'), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/) })]);
+const conclusionSchema = z.strictObject({ result: z.record(z.string(), z.json()), withheldSecrets: z.array(z.number().int().nonnegative()) });
 
 /** How one attempt's session ended, as the agent reported it. `transcript`: the session file, relative to the installation root. */
 export type RetrospectorCompletion =
@@ -111,7 +112,15 @@ export function createRetrospector(configuration: RetrospectorConfiguration) {
       };
       const answer = async (envelope: Envelope, channel: Channel) => {
         if (envelope.kind === 'retrospector-conclude') {
-          await send(channel, 'retrospector-result', await request.host.conclude(envelope.payload), envelope.message_id);
+          const conclusion = conclusionSchema.safeParse(envelope.payload);
+          const reply = conclusion.success
+            ? await request.host.conclude(conclusion.data)
+            : {
+                status: 'refused' as const,
+                errors: [{ code: 'RETRO_RESULT_INVALID', message: 'The result must be an object with `works` and `candidates`.' }],
+                terminal: false,
+              };
+          await send(channel, 'retrospector-result', reply, envelope.message_id);
         } else if (envelope.kind === 'retrospector-completed') {
           const parsed = completionSchema.safeParse(envelope.payload);
           settle(completionOf(parsed.success ? parsed.data : { status: 'failure', code: 'RETROSPECTOR_COMPLETION_INVALID' }));
@@ -186,8 +195,11 @@ export async function runRetrospectorAgent(
   const signal = AbortSignal.any([options.signal, lifetime.signal]);
   const ask = asker(channel);
   const host: RetrospectorHost = {
-    conclude: async result =>
-      (await ask('retrospector-conclude', z.record(z.string(), z.json()).parse(result))) as Awaited<ReturnType<RetrospectorHost['conclude']>>,
+    conclude: async conclusion =>
+      (await ask('retrospector-conclude', {
+        result: z.record(z.string(), z.json()).parse(conclusion.result),
+        withheldSecrets: conclusion.withheldSecrets,
+      })) as Awaited<ReturnType<RetrospectorHost['conclude']>>,
   };
   try {
     let completion: z.infer<typeof completionSchema>;

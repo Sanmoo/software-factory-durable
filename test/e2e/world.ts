@@ -243,6 +243,8 @@ export class FactoryWorld {
   private slots = 2;
   /** The Retro the operator registered last (`factory retro <id>` without an identity reads it). */
   private lastRetro: string | undefined;
+  /** The installation's `retro` block, before the factory starts: a step may change it like the repository's configuration. */
+  private retroSettings: RetroSettings = { ...retro };
   /** The local upstream the Retro's repository clone is fetched from, created once per world: `main` with one commit of history. */
   private retroUpstreamPath: string | undefined;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
@@ -346,6 +348,12 @@ export class FactoryWorld {
   configureRepository(change: RepositoryChange) {
     if (this.started) throw new Error('o repositório muda antes de a fábrica começar');
     Object.assign(this.repository, change);
+  }
+
+  /** Changes the installation's `retro` block before the factory starts, as a "Dado" does. */
+  configureRetro(change: Partial<RetroSettings>) {
+    if (this.started) throw new Error('a Retro muda antes de a fábrica começar');
+    this.retroSettings = { ...this.retroSettings, ...change };
   }
 
   /** What each narrated activity costs, before the factory starts: the prices the providers report are the world's, not a step's. */
@@ -582,7 +590,7 @@ export class FactoryWorld {
         ...(storage ? { storage } : {}),
         concurrency: this.slots,
         triage,
-        retro,
+        retro: this.retroSettings,
         retroInvestigation: await this.retroPorts(sandboxed, agents),
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
@@ -623,7 +631,7 @@ export class FactoryWorld {
       root,
       release: 'release-under-test',
       effective: {
-        retro,
+        retro: this.retroSettings,
         models: { builder: effective.models.builder, retro: effective.models.builder },
         repositories: effective.repositories,
       },
@@ -1176,13 +1184,13 @@ export class FactoryWorld {
     });
   }
 
-  /** The developer removes the admission label from the Ticket (or from the Card). */
-  async developerRemovesLabel() {
+  /** The developer removes the admission label from the Ticket `name` (or the scenario's only Ticket, or the Card). */
+  async developerRemovesLabel(name?: string) {
     if (this.tracker === 'jira') {
       const { jira, jiraCard } = await this.factory();
       return jira.edit(jiraCard, { labels: [{ remove: jiraSource.label }] }, { accountId: jiraDeveloper });
     }
-    return this.onTicket(undefined, { event: 'unlabeled', label: { name: readyForAgent.name } }, ticket => {
+    return this.onTicket(name, { event: 'unlabeled', label: { name: readyForAgent.name } }, ticket => {
       ticket.labels = ticket.labels.filter(label => label.name !== readyForAgent.name);
     });
   }
@@ -1237,6 +1245,18 @@ export class FactoryWorld {
     const receipt = result.json as { retro_id: string; state: string; works: unknown[] };
     this.lastRetro = receipt.retro_id;
     return receipt;
+  }
+
+  /** The commit at the tip of the Retro's clone (the local upstream's `main`): a commit an addressed Work may name. */
+  async retroCloneCommit(): Promise<string> {
+    await this.factory();
+    const upstream = this.retroUpstreamPath;
+    if (!upstream) throw new Error('a Retro não foi composta');
+    return execFileSync('git', ['rev-parse', 'main'], {
+      cwd: upstream,
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', HOME: upstream, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    }).trim();
   }
 
   /** `factory retro <id>`: the Retro as the CLI shows it (the last one the operator registered, without `id`). */

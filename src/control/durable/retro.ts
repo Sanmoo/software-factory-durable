@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ticketLabel } from '../rules/admission.js';
 import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
-import { difficultWorkSignals, retroEligible, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
+import { difficultWorkSignals, retroEligible, retroSettlement, retroWorkPasses, type RetroWorkFacts } from '../rules/retro.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
 import type {
   BudgetCounter,
@@ -74,6 +74,7 @@ const normalized = (document: Readonly<RetroDocument> | null | undefined): Retro
         retro: {
           ...document.retro,
           candidates: document.retro.candidates ?? [],
+          rejectedCandidates: document.retro.rejectedCandidates ?? [],
           endedAt: document.retro.endedAt ?? null,
           costUsd: document.retro.costUsd ?? null,
           works: document.retro.works.map(work => ({ ...work, state: work.state ?? null, reference: work.reference ?? null })),
@@ -225,6 +226,7 @@ export async function acceptRetroRun(
       code: null,
       works: chosen,
       candidates: [],
+      rejectedCandidates: [],
       passed: settlement.passing.length,
       endedAt: settlement.state === 'completed' ? registeredAt : null,
       costUsd: null,
@@ -284,14 +286,19 @@ export async function recordRetroInvocation(session: Session, retro_id: string, 
 }
 
 /**
- * The Retrospector's result, recorded in ONE commit: the state of every handed Work and the Candidates in the order it gave them. Every
- * Work the Retro handed over passes here; the rule by state arrives with the complete validation. The repository's eligible Works that are
- * not difficult pass in the first completed Retro after their closure, so they pass here too.
+ * The Retrospector's result, recorded in ONE commit: the state of every handed Work, the Candidates in the order it gave them and the ones
+ * that fell alone with the reason. A handed Work passes only when its state passes (`investigated` or `addressed`); `not-reached` stays
+ * eligible. The repository's eligible Works that are not difficult pass in the first completed Retro after their closure, so they pass here
+ * too.
  */
 export async function recordRetroResult(
   session: Session,
   retro_id: string,
-  result: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] },
+  result: {
+    works: readonly RetroWorkResult[];
+    candidates: RetroSummaryView['candidates'];
+    rejected: RetroSummaryView['rejectedCandidates'];
+  },
   at: string,
 ): Promise<'recorded' | 'not-investigating'> {
   // Read before the one commit: the repository's eligible Works that are not difficult, under the Works already passed.
@@ -315,13 +322,15 @@ export async function recordRetroResult(
     document.retro.code = null;
     document.retro.endedAt = at;
     document.retro.candidates = [...result.candidates];
+    document.retro.rejectedCandidates = [...result.rejected];
     document.retro.works = document.retro.works.map(work => {
       const stated = states.get(work.work_id);
       return { ...work, state: stated?.state ?? null, reference: stated?.reference ?? null };
     });
     const index = await tx.doc(retroIndex);
-    for (const work of document.retro.works) index.passed[work.work_id] = retro_id;
-    document.retro.passed += document.retro.works.length;
+    const passing = document.retro.works.filter(work => work.state !== null && retroWorkPasses(work.state));
+    for (const work of passing) index.passed[work.work_id] = retro_id;
+    document.retro.passed += passing.length;
     // A non-difficult Work that another Retro passed while this one ran is left to that Retro.
     for (const work_id of nonDifficult) {
       if (work_id in index.passed) continue;

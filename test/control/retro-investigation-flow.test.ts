@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
+import { builderNoteMaxChars } from '../../src/contracts/index.js';
 import { until } from '../runner/budget.js';
 import { retroIndexFacts } from '../../src/control/durable/retro-investigation.js';
 import { retroUsageView } from '../../src/control/durable/retro.js';
@@ -15,6 +17,13 @@ import type { SeededWork } from './retro-fixture.js';
 const difficult: SeededWork = { number: 1, patch: { result: 'delivered', corrections: [{ correctionId: 'c-1' } as never] } };
 /** The delivered Work without a signal: it is not difficult, and a Retro that completes passes it. */
 const easy: SeededWork = { number: 2, patch: { result: 'delivered' } };
+/** The commit at the tip of the local upstream the Retro's clone carries. */
+const upstreamCommit = (cwd: string) =>
+  execFileSync('git', ['rev-parse', 'main'], {
+    cwd,
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+  }).trim();
 
 test('the Retrospector reads the index and the clone, registers one Candidate, and the CLI shows the completed Retro', async t => {
   const w = await retroWorld(t, {
@@ -124,6 +133,7 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
         code: 'RETRO_SESSION_FAILED',
         works: [],
         candidates: [],
+        rejectedCandidates: [],
         passed: 0,
         endedAt: '2026-01-01T00:01:00.000Z',
         costUsd: null,
@@ -140,23 +150,53 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
   );
 });
 
-test('a result outside the format fails the attempt with a code, and the Works of the Retro stay eligible', async t => {
+test('an invalid result goes back as a resend request in the same session, and the corrected result concludes without a new investigation', async t => {
   let workId = '';
   const w = await retroWorld(t, {
     works: [difficult],
     script: [
-      // A Work stated as not reached WITH a reference: the Factory refuses the whole result and nothing is recorded.
+      // A Work stated as not reached WITH a reference: the Factory refuses the whole result, and the error goes back to the session.
       () => call('concluir_retro', { works: [{ work_id: workId, state: 'not-reached', reference: 'cafe' }], candidates: [] }),
-      // A corrected call would not be accepted: the attempt already failed and no further model request is made.
+      // The same session resends the corrected result: the Retro concludes.
       () => call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] }),
     ],
   });
   workId = w.ids[0]!;
   const registered = await w.runRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null);
+  assert.deepEqual(
+    retro.works.map(work => [work.ticket, work.state]),
+    [['acme/project#1', 'investigated']],
+  );
+  assert.equal(w.bodies.length, 2, 'the first prompt and exactly one resend turn of the same session');
+  assert.equal(w.agents.length, 1, 'the investigation environment of one attempt only');
+  const [resend] = toolResults(w.bodies[1]!);
+  assert.match(resend!, /Your result was not accepted by the Factory/);
+  assert.match(resend!, /RETRO_RESULT_REFERENCE_UNEXPECTED/);
+  assert.match(resend!, /Send ONLY the whole result again, calling `concluir_retro`/);
+  assert.match(resend!, /do not redo the investigation/);
+});
+
+test('the resend requests have the Reviewers limit: once it is spent, the attempt fails with a code and the Works stay eligible', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    script: [
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'not-reached', reference: 'cafe' }], candidates: [] }),
+      () => call('concluir_retro', { works: [], candidates: [] }),
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [{}] }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.runRetro();
   const failed = await w.settled(registered.retro_id, 'failed');
-  assert.equal(failed.code, 'RETRO_RESULT_REFERENCE_UNEXPECTED', 'the invalid result fails the attempt with the validation code');
-  assert.equal(w.bodies.length, 1, 'no further model request after the invalid result: one attempt only');
+  assert.equal(failed.code, 'RETRO_RESULT_CANDIDATE_INVALID', 'the last refusal fails the attempt with its code');
+  assert.equal(w.bodies.length, 3, 'the first prompt and exactly two resend turns: the limit is never passed');
+  assert.match(toolResults(w.bodies[1]!)[0]!, /RETRO_RESULT_REFERENCE_UNEXPECTED/);
+  assert.match(toolResults(w.bodies[2]!)[0]!, /RETRO_RESULT_WORK_MISSING/);
   assert.deepEqual(failed.candidates, []);
+  assert.deepEqual(failed.rejectedCandidates, []);
   assert.deepEqual(
     failed.works.map(work => [work.ticket, work.state]),
     [['acme/project#1', null]],
@@ -168,6 +208,129 @@ test('a result outside the format fails the attempt with a code, and the Works o
     again.works.map(work => work.work_id),
     [w.ids[0]],
   );
+});
+
+test('an addressed Work with a commit of the clone is accepted; one with a commit the clone does not hold is refused and resent', async t => {
+  let workId = '';
+  let commit = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    script: [
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'addressed', reference: 'f'.repeat(40) }], candidates: [] }),
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'addressed', reference: commit }], candidates: [] }),
+    ],
+  });
+  workId = w.ids[0]!;
+  commit = upstreamCommit(w.upstream);
+  const registered = await w.runRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.deepEqual(
+    retro.works.map(work => [work.ticket, work.state, work.reference]),
+    [['acme/project#1', 'addressed', commit]],
+  );
+  assert.equal(w.bodies.length, 2, 'one resend after the unknown commit, then the accepted result');
+  assert.match(toolResults(w.bodies[1]!)[0]!, /RETRO_RESULT_REFERENCE_UNKNOWN/);
+  assert.equal(retro.passed, 1, 'an addressed Work passes');
+  const again = await w.runRetro();
+  assert.deepEqual([again.state, again.works], ['completed', []], 'the addressed Work is not handed to the next Retro');
+});
+
+test('a Candidate that falls alone is recorded with its reason, the others stay, and no secret is shown', async t => {
+  let workId = '';
+  const valid = {
+    destination: 'repository',
+    category: 'automated-check',
+    title: 'Um check para o total',
+    text: 'O mesmo erro voltou duas vezes: um teste evitaria a Correção.',
+    evidence: [{ work_id: '', moment: 'Correção c-1' }],
+  };
+  const w = await retroWorld(t, {
+    works: [difficult],
+    script: [
+      () => {
+        const evidence = [{ work_id: workId, moment: 'Correção c-1' }];
+        return call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [
+            { ...valid, evidence },
+            { ...valid, evidence: [{ work_id: 'w-unknown', moment: 'x' }] },
+            { ...valid, evidence, text: 'Causa\u0007medida' },
+            { ...valid, evidence, text: 'a'.repeat(builderNoteMaxChars + 1) },
+            { ...valid, evidence, text: 'A chave é synthetic-key' },
+          ],
+        });
+      },
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.runRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.deepEqual(
+    retro.candidates.map(candidate => candidate.title),
+    ['Um check para o total'],
+    'only the valid Candidate is recorded',
+  );
+  assert.deepEqual(
+    retro.rejectedCandidates.map(candidate => [candidate.position, candidate.reason]),
+    [
+      [2, 'RETRO_CANDIDATE_EVIDENCE_UNKNOWN'],
+      [3, 'RETRO_CANDIDATE_CONTROL_CHARACTERS'],
+      [4, 'RETRO_CANDIDATE_TOO_LONG'],
+      [5, 'RETRO_CANDIDATE_CONTAINS_SECRET'],
+    ],
+    'each fallen Candidate is recorded with the reason it fell',
+  );
+  assert.equal(retro.rejectedCandidates.at(-1)?.title, null, 'the withheld Candidate shows no title');
+  const shown = JSON.stringify(retro);
+  assert.ok(!shown.includes('synthetic-key'), 'the secret never appears in what the Operator reads');
+  assert.ok(!shown.includes('A chave é'), 'the withheld Candidate text never appears');
+  assert.equal(retro.passed, 1);
+});
+
+test('investigated and addressed Works do not return in the next Retro; a not-reached Work is handed again', async t => {
+  const works: SeededWork[] = [1, 2, 3].map(number => ({ number, patch: { result: 'delivered', corrections: [{ correctionId: `c-${number}` } as never] } }));
+  let ids: string[] = [];
+  let commit = '';
+  const w = await retroWorld(t, {
+    works,
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [
+            { work_id: ids[0]!, state: 'investigated' },
+            { work_id: ids[1]!, state: 'addressed', reference: commit },
+            { work_id: ids[2]!, state: 'not-reached' },
+          ],
+          candidates: [],
+        }),
+      () => call('concluir_retro', { works: [{ work_id: ids[2]!, state: 'investigated' }], candidates: [] }),
+    ],
+  });
+  ids = w.ids;
+  commit = upstreamCommit(w.upstream);
+  const first = await w.runRetro();
+  assert.equal(first.works.length, 3);
+  const firstRetro = await w.settled(first.retro_id, 'completed');
+  const states = new Map(firstRetro.works.map(work => [work.work_id, work.state]));
+  assert.deepEqual(
+    ids.map(work_id => states.get(work_id)),
+    ['investigated', 'addressed', 'not-reached'],
+  );
+  assert.equal(firstRetro.passed, 2, 'the investigated and the addressed Work passed; the not-reached did not');
+  const second = await w.runRetro();
+  assert.deepEqual(
+    second.works.map(work => work.work_id),
+    [ids[2]],
+    'only the not-reached Work comes back in the next Retro',
+  );
+  const secondRetro = await w.settled(second.retro_id, 'completed');
+  assert.deepEqual(
+    secondRetro.works.map(work => [work.work_id, work.state]),
+    [[ids[2], 'investigated']],
+  );
+  assert.equal(secondRetro.passed, 1);
+  const third = await w.runRetro();
+  assert.deepEqual([third.state, third.works], ['completed', []], 'no Work is left eligible');
 });
 
 test('the result of the Retrospector comes through the completion tool only: a final message registers nothing', async t => {

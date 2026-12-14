@@ -477,7 +477,7 @@ export function narratedAgents(input: {
       const completed = new Promise<TriagerEnd>(resolve => {
         finish = resolve;
       });
-      const entry: HeldRetrospector = { attempt, activation, conclude: result => host.conclude(result), finish };
+      const entry: HeldRetrospector = { attempt, activation, conclude: result => host.conclude({ result, withheldSecrets: [] }), finish };
       startedRetrospectors.set(attempt, entry);
       retrospecting[retrospecting.length] = entry;
       return { completed, close: async () => void startedRetrospectors.delete(attempt) };
