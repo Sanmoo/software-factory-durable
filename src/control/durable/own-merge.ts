@@ -5,10 +5,12 @@ import { ownPullRequestOf } from '../rules/delivery.js';
 import type { ConfiguredRepository } from '../types.js';
 import type { WorkRecord } from './work-record.js';
 
-/** The Work's own pull request and the repository configuration its delivery read takes. */
+/** The Work's own pull request, the repository configuration its delivery read takes and the trunk Control recorded for it. */
 export type OwnMergeTarget = {
   repositoryId: number;
   scope: ConfiguredRepository;
+  /** Control's record of the Work's trunk: the same branch its delivery is judged against, never the configuration read now. */
+  trunk: string;
   pullRequest: { number: number; pullRequestId: number; nodeId: string };
 };
 
@@ -24,6 +26,7 @@ export function ownMergeTarget(work: Pick<WorkRecord, 'publication' | 'repositor
   return {
     repositoryId: work.repository.repositoryId,
     scope,
+    trunk: work.repository.base,
     pullRequest: { number: own.number, pullRequestId: own.pullRequestId, nodeId: own.nodeId },
   };
 }
@@ -32,5 +35,5 @@ export function ownMergeTarget(work: Pick<WorkRecord, 'publication' | 'repositor
 export async function readOwnMergeOf(repository: CodeRepository, target: OwnMergeTarget): Promise<OwnPullRequestObservation | null> {
   const read = repository.readOwnMerge;
   if (!read) return null;
-  return read({ repo: target.scope, repositoryId: target.repositoryId, ...target.pullRequest, trunk: target.scope.base }).catch(() => null);
+  return read({ repo: target.scope, repositoryId: target.repositoryId, ...target.pullRequest, trunk: target.trunk }).catch(() => null);
 }

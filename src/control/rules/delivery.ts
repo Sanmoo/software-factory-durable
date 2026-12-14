@@ -53,33 +53,40 @@ export const mergeExpectation = (work: {
   stack?: unknown;
   publication?: { base: string } | null;
 }) => ({ repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base, stackedOn: stackedOn(work) });
-/** A Stacked Work's pull request targets its Base's branch until GitHub merges the stack into the trunk with it. */
-const ownBaseRecorded = (own: OwnPullRequestIdentity, expect: { base: string; stackedOn?: string | null }) =>
-  own.base === expect.base || (Boolean(expect.stackedOn) && own.base === expect.stackedOn);
 
 export type MergeDecision =
   { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
 
-/** A Stacked Work's pull request recorded on its Base's branch, which is where it sits until GitHub merges it. */
-const onStackBase = (expect: { stackedOn?: string | null }, facts: OwnPullRequestFacts) => Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
-/** The pull request's base as Control recorded it: the trunk, or a Stacked Work's Base branch. */
-const baseRecorded = (own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) =>
-  (facts.baseRef === expect.base || onStackBase(expect, facts)) && ownBaseRecorded(own, expect) && facts.baseRepositoryId === expect.repositoryId;
-/** A merge recorded on the Base's branch of a stack: GitHub's whole-stack merge takes the commits to the trunk and leaves every base as it was. */
-const mergedOnStackBase = (expect: { stackedOn?: string | null }, facts: OwnPullRequestFacts) => facts.merged && onStackBase(expect, facts);
 /**
- * What the base costs the delivery: nothing, `BASE_MISMATCH`, or `MERGE_TRUNK_UNCONFIRMED` — such a merge is accepted only with the proof that
- * its merge commit reaches the trunk, and without that read nothing is concluded: never a delivery and never a mismatch.
+ * A base Control recorded for the pull request — the one in the read, or the one in the identity it linked — as it stands: the trunk, or a
+ * Stacked Work's Base branch, which is where its pull request sits until GitHub merges the stack into the trunk with it.
+ */
+const baseRecorded = (recorded: string, expect: { base: string; stackedOn?: string | null }) =>
+  recorded === expect.base || (Boolean(expect.stackedOn) && recorded === expect.stackedOn);
+/** Both records of the pull request's base agree with Control's, on its repository. */
+const basesRecorded = (own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) =>
+  baseRecorded(facts.baseRef, expect) && baseRecorded(own.base, expect) && facts.baseRepositoryId === expect.repositoryId;
+/** A merge recorded on the Base's branch of a stack: GitHub's whole-stack merge takes the commits to the trunk and leaves every base as it was. */
+const mergedOnStackBase = (expect: { base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) =>
+  facts.merged && Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
+/**
+ * What the base costs the delivery: nothing, `BASE_MISMATCH`, or the missing proof that such a merge reaches the trunk — `MERGE_TRUNK_UNCONFIRMED`
+ * with the reason the comparison did not conclude, so the Work's history says why no delivery is decided. Without that proof nothing is
+ * concluded: never a delivery and never a mismatch.
  */
 function baseReason(own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) {
-  if (!baseRecorded(own, expect, facts)) return ['BASE_MISMATCH'];
+  if (!basesRecorded(own, expect, facts)) return ['BASE_MISMATCH'];
   if (!mergedOnStackBase(expect, facts)) return [];
   const reach = facts.trunkReach;
-  return reach?.state === 'on-trunk' ? [] : reach?.state === 'not-on-trunk' ? ['BASE_MISMATCH'] : ['MERGE_TRUNK_UNCONFIRMED'];
+  if (reach?.state === 'on-trunk') return [];
+  if (reach?.state === 'not-on-trunk') return ['BASE_MISMATCH'];
+  return [reach ? `MERGE_TRUNK_UNCONFIRMED:${reach.code}` : 'MERGE_TRUNK_UNCONFIRMED'];
 }
+/** A reason that only says the trunk proof is missing: it concludes nothing on its own, whatever the read named. */
+const unprovenBase = (code: string) => code.startsWith('MERGE_TRUNK_UNCONFIRMED');
 /** The decision a set of identity reasons gives: the base alone may be unproven, which concludes nothing either way. */
 function decisionOfReasons(reasons: string[]): MergeDecision {
-  const definitive = reasons.filter(code => code !== 'MERGE_TRUNK_UNCONFIRMED');
+  const definitive = reasons.filter(code => !unprovenBase(code));
   return definitive.length ? { outcome: 'identity-mismatch', reasons: definitive } : { outcome: 'merge-unconfirmed', reasons };
 }
 

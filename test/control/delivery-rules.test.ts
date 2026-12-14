@@ -658,12 +658,16 @@ test("a Stacked Work's merged pull request is delivered only when its merge comm
     { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
     'merged into the Base branch and never reaching the trunk: not delivered',
   );
-  for (const unread of [null, { state: 'unread' as const, code: 'TRUNK_COMPARE_READ_FAILED' }])
-    assert.deepEqual(
-      decideMerge(stacked, onBase, { ...onStackBase, trunkReach: unread }),
-      { outcome: 'merge-unconfirmed', reasons: ['MERGE_TRUNK_UNCONFIRMED'] },
-      'an unread reach is neither delivery nor a mismatch',
-    );
+  assert.deepEqual(
+    decideMerge(stacked, onBase, { ...onStackBase, trunkReach: null }),
+    { outcome: 'merge-unconfirmed', reasons: ['MERGE_TRUNK_UNCONFIRMED'] },
+    'a reach nobody read is neither delivery nor a mismatch',
+  );
+  assert.deepEqual(
+    decideMerge(stacked, onBase, { ...onStackBase, trunkReach: { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED' } }),
+    { outcome: 'merge-unconfirmed', reasons: ['MERGE_TRUNK_UNCONFIRMED:TRUNK_COMPARE_READ_FAILED'] },
+    'an unread reach names why it could not conclude, so the operator sees it in the Work history',
+  );
   assert.deepEqual(
     decideMerge(stacked, expect, facts()),
     { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
