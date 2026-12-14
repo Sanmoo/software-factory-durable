@@ -1032,7 +1032,7 @@ test('the freshness of each side read is incomplete when the read says so, and a
   );
 });
 
-test('the phase follows priority: delivered, a cancellation stopping on a held Execution, executing or reviewing, open question, impediment, queue, awaiting human, publication, idle', () => {
+test('the phase follows priority: delivered, a cancellation stopping on a held Execution, executing or reviewing, open question, impediment, queue, awaiting human, publication, held, idle', () => {
   const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
   const running = (state: string, held: boolean, roundState = 'delivered') =>
     basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
@@ -1065,7 +1065,11 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
           '2026-11-15T10:00:00.000Z; its Slot stays occupied until a controller restart confirms that cessation.',
       },
     ],
-    [{ ...cancelling, cancellation: { ...cancelling.cancellation!, state: 'ceased' } }, [], { code: 'idle', waitingFor: null, nextStep: null }],
+    [
+      { ...cancelling, cancellation: { ...cancelling.cancellation!, state: 'ceased' } },
+      [],
+      { code: 'held', waitingFor: 'held:REVIEWER_RETRY_LIMIT', nextStep: 'decide' },
+    ],
     [
       { result: 'delivered', cleanup: cleanup('waiting') },
       [],
@@ -1117,6 +1121,19 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       [],
       { code: 'idle', waitingFor: null, nextStep: null },
     ],
+    [
+      {
+        execution: basisExecution('e-held', {
+          state: 'held',
+          slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
+          end: null,
+          held: { code: 'REVALIDATE_UNEXPECTED_FAILURE', phase: 'booted', at, nextStep: 'The Slot stays occupied until a controller restart.' },
+        }),
+      },
+      [],
+      { code: 'held', waitingFor: 'held:REVALIDATE_UNEXPECTED_FAILURE', nextStep: 'The Slot stays occupied until a controller restart.' },
+    ],
+    [{ ...blocking }, [], { code: 'blocked', waitingFor: 'impediment:X', nextStep: 'fix' }],
     [{ publication: { state: 'linked', nextStep: 'pub-step' } as never }, [], { code: 'publication-linked', waitingFor: null, nextStep: 'pub-step' }],
     // A Delivered Base whose merge commit was not read yet: the Work waits with that code, before its queue or its publication.
     [
@@ -1835,6 +1852,37 @@ test('a Reviewer whose worker died after it started is looked up by its invocati
   ended.review!.rounds[0]!.reviewers = { standards: { ...reviewer('standards-i', 'r'), state: 'ended', failure: null }, spec: reviewer('spec-i', null) };
   const [unfailed] = usageSubjects(work({ execution: ended })).filter(item => item.role === 'standards');
   assert.deepEqual([unfailed!.unreturned, unfailed!.missing?.code], [undefined, 'SESSION_NOT_RECORDED'], 'a Reviewer that did not fail is not searched');
+});
+
+test('a held Execution occupying its Slot gives the phase held; without the Slot there is no held phase, and cancelling-held and an Impediment keep precedence', () => {
+  const heldExecution = (overrides: Record<string, unknown> = {}) =>
+    basisExecution('e-held', {
+      state: 'held',
+      slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
+      end: null,
+      held: { code: 'REVALIDATE_UNEXPECTED_FAILURE', phase: 'booted', at, nextStep: 'The Slot stays occupied until a controller restart.' },
+      ...overrides,
+    });
+  assert.deepEqual(phaseOf(work({ execution: heldExecution() }), []), {
+    code: 'held',
+    waitingFor: 'held:REVALIDATE_UNEXPECTED_FAILURE',
+    nextStep: 'The Slot stays occupied until a controller restart.',
+  });
+  assert.equal(phaseOf(work({ execution: heldExecution({ slot: { held: false, capacity: 1, reservedAt: at, releasedAt: at } }) }), []).code, 'idle');
+  assert.equal(phaseOf(work({ execution: heldExecution({ held: null }) }), []).code, 'idle');
+  assert.equal(
+    phaseOf(work({ execution: heldExecution(), impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', owner: 'operator', nextStep: 'fix' }] }), []).code,
+    'blocked',
+  );
+  const cancellation = { request_id: 'c', requestedAt: at, state: 'stopping' as const, ceasedAt: null, executionId: 'e-held', nextStep: 'stop' };
+  assert.deepEqual(phaseOf(work({ execution: heldExecution(), cancellation }), []), {
+    code: 'cancelling-held',
+    waitingFor: 'held:REVALIDATE_UNEXPECTED_FAILURE',
+    nextStep:
+      'The cancellation waits for the confirmed cessation of Execution e-held, which is held with REVALIDATE_UNEXPECTED_FAILURE since ' +
+      '2026-11-15T10:00:00.000Z; its Slot stays occupied until a controller restart confirms that cessation.',
+  });
+  assert.deepEqual(work({ execution: heldExecution() }).impediments, [], 'the held phase is derived, never a recorded Impediment');
 });
 
 test('an Execution held while it still occupies its Slot is shown with its Work, code and since when; a released or running one is not', () => {

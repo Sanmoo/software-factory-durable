@@ -77,7 +77,13 @@ async function harness(
   assert.equal(admitted.kind, 'admitted');
   const work_id = admitted.work_id;
   /** What the revalidation before the activation reads: each knob changes one fact, as a test sets it before the step. */
-  const facts = { authorization: true, dependencies: 'satisfied' as DependencyEvaluation['conclusion'], paused: false };
+  const facts = {
+    authorization: true,
+    dependencies: 'satisfied' as DependencyEvaluation['conclusion'],
+    paused: false,
+    /** The unexpected failure the fresh evaluation of the revalidation throws, once (`null`: none). */
+    failure: null as Error | null,
+  };
   const freshEvaluation = async (work: WorkRecord, conclusion = facts.dependencies) => {
     const attemptId = randomUUID();
     const evaluation = evaluated(attemptId, conclusion);
@@ -105,7 +111,14 @@ async function harness(
     },
     revalidateAuthorization: async () =>
       facts.authorization ? { ok: true, observedAt: new Date().toISOString() } : { ok: false, reasons: ['AUTHORIZATION_LABEL_ABSENT'] },
-    freshEvaluation: work => freshEvaluation(work),
+    freshEvaluation: work => {
+      if (facts.failure) {
+        const failure = facts.failure;
+        facts.failure = null;
+        throw failure;
+      }
+      return freshEvaluation(work);
+    },
     appIdentity: async () => app,
     discover: () => Promise.reject(new Error('NOT_IN_THESE_SCENARIOS')),
     observeDiscovery: () => Promise.reject(new Error('NOT_IN_THESE_SCENARIOS')),
@@ -894,10 +907,45 @@ test('an unexpected error holds the Execution under the code of its phase, a pro
   await (
     await h.conduct()
   ).done;
-  const execution = (await h.record()).execution!;
+  const work = await h.record();
+  const execution = work.execution!;
   assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['held', 'START_SANDBOX_EXPLODED', true]);
-  assert.equal(execution.held?.nextStep, 'No worker was launched; the reservation was released without consumption. Never retried automatically.');
+  assert.equal(
+    execution.held?.nextStep,
+    'No worker was launched; the reservation was released without consumption. The Slot stays occupied until the cessation of the boot is confirmed, ' +
+      'by this stop or by a controller restart. Never retried automatically.',
+  );
+  assert.deepEqual(
+    work.history.filter(item => item.event === 'execution-held').map(item => ('detail' in item ? item.detail : null)),
+    ['START_SANDBOX_EXPLODED: SANDBOX_EXPLODED'],
+  );
   assert.deepEqual(h.observed.at(-1), { outcome: 'held', reasons: ['START_SANDBOX_EXPLODED'] });
+  assert.equal(h.kinds().includes('stop'), false, 'no boot stands to stop');
+});
+
+test('an unexpected failure at the revalidation stops the boot and settles the hold with the confirmed cessation', async t => {
+  const h = await harness(t);
+  const opened = await h.open();
+  const token = 'ghp_' + 'a'.repeat(36);
+  h.facts.failure = new Error(`revalidation exploded (${token})`);
+  await opened.run();
+  const work = await h.record();
+  const execution = work.execution!;
+  assert.deepEqual([execution.state, execution.slot.held, execution.held?.code], ['released', false, 'REVALIDATE_UNEXPECTED_FAILURE']);
+  assert.equal(execution.held?.nextStep?.includes('The Slot stays occupied until the cessation of the boot is confirmed'), true);
+  assert.deepEqual(h.kinds().filter(kind => kind === 'stop').length, 1, 'the boot is stopped right after the failure');
+  assert.ok(work.history.some(item => item.event === 'slot-released' && item.executionId === execution.executionId));
+  assert.equal(
+    work.history.filter(item => item.event === 'execution-held').map(item => ('detail' in item ? item.detail : null))[0],
+    'REVALIDATE_UNEXPECTED_FAILURE: revalidation exploded (***)',
+  );
+  const impediment = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED');
+  assert.ok(impediment?.nextStep.includes('REVALIDATE_UNEXPECTED_FAILURE'), impediment?.nextStep);
+  assert.deepEqual(
+    execution.recovery?.map(item => [item.trigger, item.decision, item.cessation.result, item.code]),
+    [['unexpected-failure', 'blocked', 'confirmed', 'REVALIDATE_UNEXPECTED_FAILURE']],
+  );
+  assert.equal(h.kinds().includes('activate'), false, 'no Builder was activated');
 });
 
 test('an origin the preparation cannot read releases the Execution before its start, with nothing booted', async t => {
@@ -1008,7 +1056,7 @@ test('hold: an unexpected failure holds the Execution under the code of its phas
   const h = await harness(t);
   const opened = await h.open();
   await walk(opened, 1);
-  assert.equal(await opened.step({ kind: 'failed', code: 'SANDBOX_EXPLODED', provenNonStart: false }), null);
+  assert.equal(await opened.step({ kind: 'failed', code: 'SANDBOX_EXPLODED', provenNonStart: false, message: 'SANDBOX_EXPLODED' }), null);
   const execution = (await h.record()).execution!;
   assert.deepEqual([execution.state, execution.held?.code, execution.slot.held], ['held', 'START_SANDBOX_EXPLODED', true]);
   assert.equal(execution.held?.nextStep, 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).');

@@ -38,8 +38,8 @@ export type PhaseEvent =
    * branch) already recorded the end: the conductor only ends, with the observation `observed` when the preparation names it.
    */
   | { kind: 'settled'; observed?: EndObservation }
-  /** An unexpected error: held under the code of the phase, a proven non-start when no worker request can exist. */
-  | { kind: 'failed'; code: string; provenNonStart: boolean };
+  /** An unexpected error: held under the code of the phase, a proven non-start when no worker request can exist, with its message (never the stack). */
+  | { kind: 'failed'; code: string; provenNonStart: boolean; message: string };
 
 /** The observation an end makes when its cause names it. */
 export type EndObservation = { outcome: string; reasons: string[] };
@@ -404,3 +404,14 @@ export function durableWriteRequired(write: DurableOnlyWrite, pair: DurablePair)
 
 /** The code a failure in `phase` is held under. */
 export const phaseCode = (phase: ExecutionPhase, code: string) => `${phase.toUpperCase()}_${code}`;
+
+/**
+ * The message an unexpected failure leaves in the Work's history: the credential formats the Factory handles and a Bearer credential are replaced
+ * by `***` before the bound of 512 characters cuts it, so the history carries neither a token nor an unbounded error text.
+ */
+export function maskedFailureDetail(message: string): string {
+  return message
+    .replace(/\bBearer\s+\S+/g, 'Bearer ***')
+    .replace(/\b(?:gh[pso]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)/g, '***')
+    .slice(0, 512);
+}
