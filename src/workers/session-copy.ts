@@ -68,6 +68,13 @@ export function sessionHeader(data: Buffer): { id: string } | null {
   }
 }
 
+/** The name of the preserved copy of a Reviewer's session of `executionId`: it was born in the runtime tree at `ref`, whose 16-hex tag names it. */
+export const reviewerSessionCopyName = (executionId: string, ref: string) =>
+  `${executionId}--rv-${createHash('sha256').update(ref).digest('hex').slice(0, 16)}`;
+
+/** The format of a session file whose record names none: the Pi's when its JSONL v3 header is there, else the Claude Code's own transcript. */
+export const sessionFormatOfFile = (data: Buffer): SessionFormat => (sessionHeader(data) ? sessionFormats.pi : sessionFormats['claude-code']);
+
 /** The format a preserved copy's own record names: a Builder's recorded session carries it, and a Reviewer's is the Claude Code's own
  * only when the Work kept the usage record that worker writes beside it. Null when the record names none: the file itself says which. */
 export function recordedCopyFormat(copy: { role: 'builder' | 'reviewer'; usage: boolean }, builder: SessionFormat | null): SessionFormat | null {
@@ -98,5 +105,5 @@ export async function readPreservedSessionCopy(
   const read = await readCopy(root, copy.workId, `${copy.name}.jsonl`, copy.sha256, 'session');
   if (!Buffer.isBuffer(read)) return { state: 'unavailable', code: read.code };
   if (copy.format === sessionFormats.pi && !sessionHeader(read)) return { state: 'unavailable', code: 'SESSION_HEADER_INVALID' };
-  return { state: 'read', data: read, format: copy.format ?? (sessionHeader(read) ? sessionFormats.pi : sessionFormats['claude-code']) };
+  return { state: 'read', data: read, format: copy.format ?? sessionFormatOfFile(read) };
 }

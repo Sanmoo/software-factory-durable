@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type {
   ControlInput,
@@ -199,7 +199,7 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
       return 'failed';
     }
     for (const source of found.filter(item => item.ref !== recorded?.ref)) {
-      const name = `${execution.executionId}--rv-${createHash('sha256').update(source.ref).digest('hex').slice(0, 16)}`;
+      const name = details.reviewerSessionName({ executionId: execution.executionId, ref: source.ref });
       if ('code' in source) {
         // Not safely readable (e.g. a symlink or foreign file): never followed or copied; the environment is kept and the record names it.
         await recordSessionPreservation(session, work.work_id, {

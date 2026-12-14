@@ -19,6 +19,7 @@ export type RetroIndexSession = {
 /** The part of one Execution the sessions of a Work are read from: its identity, its boot and the Builder session it returned. */
 export type RetroSessionExecutionView = {
   executionId: string;
+  invocationId?: string | null;
   dispatch?: { boot: string | null } | null;
   end: { session?: { ref: string; sha256: string; format?: SessionFormat | undefined } | null } | null;
 };
@@ -113,11 +114,12 @@ export function retroSessionRequest(work: RetroSessionWork): RetroSessionsReques
     executions: [
       ...executions.map(execution => ({
         executionId: execution.executionId,
+        invocationId: execution.invocationId ?? null,
         boot: execution.dispatch?.boot ?? null,
         builder: builderOf(execution),
         copies: copiesOf(execution.executionId, sessions),
       })),
-      ...orphans.map(executionId => ({ executionId, boot: null, builder: null, copies: copiesOf(executionId, sessions) })),
+      ...orphans.map(executionId => ({ executionId, invocationId: null, boot: null, builder: null, copies: copiesOf(executionId, sessions) })),
     ],
   };
 }

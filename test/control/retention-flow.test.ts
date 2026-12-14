@@ -16,6 +16,7 @@ import type { DetailPorts, ExplicitCleanupSelection } from '../../src/control/ty
 import { createRecords, listDetails, preserveSessionWithUsage, removeRecordsDetail } from '../../src/records/index.js';
 import { scope } from './doubles.js';
 import { deliveryRepository, environment, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
+import { reviewerSessionCopyName } from '../../src/workers/index.js';
 
 // Ticket 30 storage-real flows: Pi Durable + SQLite, the REAL Records area (captures written by Records, inventory, session copies, confined
 // removal), REAL Sandbox removal/evidence export on synthetic Lambda environments. The host session read is covered in delivery-composition. Doubled: GitHub
@@ -102,6 +103,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
   // The same composition as production `detailPorts` (records + host session read), with a call log and injectable faults.
   const details: DetailPorts = {
     list: ({ workId }) => listDetails(root, workId),
+    reviewerSessionName: ({ executionId, ref }) => reviewerSessionCopyName(executionId, ref),
     async runtimeSessions({ boot }) {
       const directory = join(root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
       const found: ({ ref: string; sha256: string; bytes: number } | { ref: string; code: string })[] = [];
