@@ -57,12 +57,8 @@ test('the agent boot hands the payload to the agent as the environment of a real
   // A payload with the apostrophe, the space and the double quote that a shell breaks a bare word with.
   const awkward: BootPayload = { builder: `${payload.builder} 'quoted' "quoted"`, boot: `${payload.boot} a b` };
   const received = join(directory, 'received.json');
-  const pid = join(directory, 'agent.pid');
-  await standIn(agent, `printf '%s' "$FACTORY_BOOT_PAYLOAD" > '${received}'\necho $$ > '${pid}'\nexec sleep 30`);
-  t.after(async () => {
-    const started = Number(await readFile(pid, 'utf8').catch(() => ''));
-    if (Number.isInteger(started) && started > 0) process.kill(started, 'SIGKILL');
-  });
+  // The stand-in takes what the adapter's command line gives it and stays up long enough for the step to see it: it is the whole agent.
+  await standIn(agent, `printf '%s' "$FACTORY_BOOT_PAYLOAD" > '${received}'\nexec sleep 3`);
   const step = agentBoot(awkward, rootfs, { agent, log });
   assert.equal(step.name, 'agent-boot');
   const ran = await shell(step.argv);
