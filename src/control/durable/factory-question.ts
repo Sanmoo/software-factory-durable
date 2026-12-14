@@ -4,6 +4,7 @@ import type { ConfiguredRepository, QuestionView } from '../types.js';
 import { costCeiling, costLimitCode, counterOf, defaultLimits, exhaustionCodes, initialCost, usd, type BudgetCounterName } from '../rules/budget.js';
 import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount, continueCostAmount, costQuestion } from '../rules/budget-question.js';
 import { occupying } from '../rules/cycles.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { impediment } from '../rules/impediment-owner.js';
 import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons } from '../rules/publication.js';
 import { readinessAction, withoutOwnQuestions } from '../rules/readiness.js';
@@ -60,7 +61,7 @@ const stopsOfWork = (work: WorkRecord, own: ConversionQuestions) =>
     blockedRequest: work.execution?.blockedRequest,
     publication: blockedPublication(work),
     returning: work.queue.pending || Boolean(work.pendingRecovery),
-    ownPullRequest: Boolean(work.pullRequest),
+    ownPullRequest: ownPullRequestOf(work) !== null,
     conversionNotApplied: Boolean(awaitingConversion(work, own)),
   });
 /** What the Work needs a decision on now. */
