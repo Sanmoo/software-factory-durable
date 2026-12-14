@@ -57,7 +57,14 @@ export const retroCandidateRejectionReasons = [
 export type RetroCandidateRejectionReason = (typeof retroCandidateRejectionReasons)[number];
 
 /** One Candidate that fell alone: where it was, why, and what the Operator reads; never a secret. */
-export type RetroCandidateRejection = { position: number; reason: RetroCandidateRejectionReason; title: string | null; message: string };
+export type RetroCandidateRejection = {
+  /** 1-based position of the Candidate in the result the Retrospector gave. */
+  position: number;
+  reason: RetroCandidateRejectionReason;
+  /** The Candidate's title when it was read and safe to show; null when its content was withheld (a secret never appears). */
+  title: string | null;
+  message: string;
+};
 
 /** What the caller knows of the Retro when the result arrives. */
 export type RetroResultContext = {
@@ -281,7 +288,7 @@ const rejectionOf = (position: number, reason: RetroCandidateRejectionReason, ti
   message: rejectionMessages[reason](position),
 });
 
-/** Whether a text carries control characters: the Nota do Builder's own rule, asked through its text check. */
+/** Whether a text carries control characters: the Nota do Builder's own rule, asked through its text check (the guard keeps a text over the size limit classified as too long below). */
 const controlCharacters = (text: string): boolean => text.length <= builderNoteMaxChars && builderNoteTextCode(text) === 'BUILDER_NOTE_CONTROL_CHARACTERS';
 
 /** Why a Candidate falls alone: evidence outside the handed Works, control characters, or size above the Nota do Builder's limit. */
