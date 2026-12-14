@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { until } from '../runner/budget.js';
 import { call, firstPrompt, toolNames, toolResults } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
 import type { SeededWork } from './retro-fixture.js';
@@ -88,12 +89,14 @@ test('AC2/AC3/AC5/AC6: the Retrospector reads the index and the clone, registers
   assert.match(w.bodies[0]!, /Factory Retrospector policy\./);
 
   // The cost of the Retro is shown outside the cost of any Work.
-  // The cost of the attempt is recorded just after its result: the test waits for the measurement, never for a fixed time.
-  let usage = await w.usage();
-  for (let attempt = 0; attempt < 100 && usage.retros?.state === 'unavailable'; attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 25));
-    usage = await w.usage();
-  }
+  // The cost of the attempt is recorded just after its result: the test waits for the measurement within the runner's own budget.
+  const usage = await until(
+    () => 'the cost of the Retro to be measured',
+    async () => {
+      const current = await w.usage();
+      return current.retros?.state === 'unavailable' ? undefined : current;
+    },
+  );
   // The first Retro launched a session, the second investigated nothing: one measured cost and one unavailable, never a zero.
   assert.equal(usage.retros?.state, 'partial');
   assert.deepEqual(
