@@ -51,7 +51,8 @@ const registry = (published: readonly { id: string; tree: string }[]) =>
   `{\n  "published": [\n${published.map(entry => `    { "id": "${entry.id}", "tree": "${entry.tree}" }`).join(',\n')}\n  ]\n}\n`;
 const idList = (ids: readonly string[]) =>
   `// The versioned packs, oldest first, the source last.\nexport const factorySkillPackIds = [\n${ids.map(id => `  '${id}',`).join('\n')}\n] as const;\n`;
-const idsOf = (text: string) => [...text.matchAll(/'([^']+)'/g)].map(match => match[1]);
+const idsOf = (text: string) =>
+  [...(/export const factorySkillPackIds = \[([\s\S]*?)\] as const;/.exec(text)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(match => match[1]);
 const publishedOf = (repo: Repo) => (JSON.parse(repo.read(versionsPath)) as { published: { id: string; tree: string }[] }).published;
 
 function repository() {
