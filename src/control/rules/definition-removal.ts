@@ -12,8 +12,8 @@ export function removedRepositoryNextStep(repository: string, workId: string) {
   return (
     `\`${repository}\` is not an executable repository of the Factory definition in force (a repository moved to \`dependencyRepositories\` ` +
     'counts as removed): nothing is dispatched for this Work and the Factory neither reads nor writes in that repository while it lasts. ' +
-    'Put the repository back under `repositories` of the definition and the next polling cycle lifts this Impediment, and the Discovery that ' +
-    `follows recovers the Work; or end the Work on this installation with \`factory cancel ${workId}\`.`
+    'Put the repository back under `repositories` of the definition and the next polling cycle lifts this Impediment; the Discovery that ' +
+    `follows recovers the Work. Or end the Work on this installation with \`factory cancel ${workId}\`.`
   );
 }
 
