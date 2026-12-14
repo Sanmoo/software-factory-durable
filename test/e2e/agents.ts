@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
-import type { TriagePorts } from '../../src/control/index.js';
+import type { RetrospectorPorts, TriagePorts } from '../../src/control/index.js';
 import { reviewContextPath, type ReviewOpinion } from '../../src/contracts/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
@@ -76,7 +76,7 @@ const pageAt = (commit: string) => (commit === proposalHead ? page : page.replac
 /** The text of every Verdict the narrated Triager records: what the Ticket's comment and the Builder's call carry. */
 export const verdictText = 'Brief: add docs/FACTORY_SMOKE.md with the smoke page, validated by test -f docs/FACTORY_SMOKE.md.';
 
-export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards' | 'o Triador';
+export type AgentName = 'o Builder' | 'o Revisor de Spec' | 'o Revisor de Standards' | 'o Triador' | 'o Retrospector';
 /** A failure the Harness of `agent` reported: the code the worker gives it, and the quota's reset when there is one. */
 export type HarnessFailure = { agent: AgentName; code: string; quotaResetsAt?: string };
 /** What one Reviewer answers: no findings, one finding with its summary, or a failure its Harness reported. */
@@ -113,6 +113,14 @@ interface AgentTools {
 
 type TriagerActivation = Parameters<TriagePorts['triager']['activate']>[0];
 type TriagerEnd = Awaited<Awaited<ReturnType<TriagePorts['triager']['activate']>>['completed']>;
+/** A Retrospector attempt whose agent the environment started, waiting for a step: how it registers its result and ends. */
+type HeldRetrospector = {
+  attempt: string;
+  activation: { index: string; repository: string; outputs: string };
+  conclude: (result: Record<string, unknown>) => Promise<{ status: string; errors?: { code: string; message: string }[] }>;
+  finish(end: TriagerEnd): void;
+};
+
 /** A Triager attempt whose agent the environment started, waiting for a step: its Ticket (`origin`) and how it records or ends. */
 type HeldTriage = { attempt: string; origin: string; conclude: TriagerActivation['host']['conclude']; finish(end: TriagerEnd): void };
 const triagerEnd = (status: 'completed' | 'interrupted'): TriagerEnd => ({ status, concluded: status === 'completed', transcript: null, closedBy: null });
@@ -454,10 +462,33 @@ export function narratedAgents(input: {
       };
     },
   };
+  // The Retrospector: an attempt the factory activates is held once its environment starts its agent, and its stop lets it go.
+  const retrospecting: HeldRetrospector[] = [];
+  const startedRetrospectors = new Map<string, HeldRetrospector>();
+  const retrospector: RetrospectorPorts = {
+    async start({ attempt }) {
+      return {
+        agent: { executable: process.execPath, argv: ['narrated-retrospector', attempt], env: {} },
+        skillPack: { id: 'factory-skills', version: 'narrated', manifestSha256: '0'.repeat(64) },
+      };
+    },
+    async activate({ attempt, activation, host }) {
+      let finish!: (end: TriagerEnd) => void;
+      const completed = new Promise<TriagerEnd>(resolve => {
+        finish = resolve;
+      });
+      const entry: HeldRetrospector = { attempt, activation, conclude: result => host.conclude(result), finish };
+      startedRetrospectors.set(attempt, entry);
+      retrospecting[retrospecting.length] = entry;
+      return { completed, close: async () => void startedRetrospectors.delete(attempt) };
+    },
+  };
   /** How the Investigation Environment starts the agent of an attempt: the call waits for a step until the environment stops it. */
   const investigationLaunch = (_agent: InvestigationAgent, attempt: string) => {
     const entry = activated.get(attempt);
     if (entry) triaging.push(entry);
+    const carried = startedRetrospectors.get(attempt);
+    if (carried && !retrospecting.includes(carried)) retrospecting.push(carried);
     return {
       async stop() {
         if (!entry || !triaging.includes(entry)) return;
@@ -470,13 +501,15 @@ export function narratedAgents(input: {
   return {
     launcher,
     triager,
+    retrospector,
     investigationLaunch,
     /** The agents whose calls still wait for a step. */
-    waiting: () => [...held.map(entry => entry.agent), ...triaging.map((): AgentName => 'o Triador')],
+    waiting: () => [...held.map(entry => entry.agent), ...triaging.map((): AgentName => 'o Triador'), ...retrospecting.map((): AgentName => 'o Retrospector')],
     failures: () => [...failures],
     abandonAll: () => {
       held.splice(0).forEach(entry => entry.abandon());
       triaging.splice(0).forEach(entry => entry.finish(triagerEnd('interrupted')));
+      retrospecting.splice(0).forEach(entry => entry.finish(triagerEnd('interrupted')));
     },
 
     /**
@@ -491,6 +524,21 @@ export function narratedAgents(input: {
       triaging.splice(triaging.indexOf(call), 1);
       const recorded = await call.conclude({ outcome, category: 'enhancement', text: verdictText, ...(component ? { component } : {}) });
       if (recorded.status !== 'recorded') throw new Error(`a fábrica recusou o Parecer: ${JSON.stringify(recorded)}`);
+      call.finish(triagerEnd('completed'));
+    },
+
+    /**
+     * The Retrospector of the Retro whose activation data names `ticket` (any, without it) registers its result through the conclusion
+     * call the real session uses, then its session ends.
+     */
+    async retrospectorConcludes(until: Until, result: Record<string, unknown>, ticket?: string) {
+      const call = await until(
+        () => `a fábrica não chamou o Retrospector${ticket === undefined ? '' : ` de ${ticket}`} neste ponto`,
+        () => retrospecting.find(entry => ticket === undefined || entry.activation.index.includes(ticket)),
+      );
+      retrospecting.splice(retrospecting.indexOf(call), 1);
+      const recorded = await call.conclude(result);
+      if (recorded.status !== 'recorded') throw new Error(`a fábrica recusou o resultado do Retrospector: ${JSON.stringify(recorded)}`);
       call.finish(triagerEnd('completed'));
     },
 

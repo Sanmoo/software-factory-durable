@@ -12,6 +12,8 @@ import {
   type ListView,
   type FactoryDefinitionPort,
   type PollingClock,
+  type RetroPorts,
+  type RetroSettings,
   type TriagePorts,
   type WorkView,
 } from '../../src/control/index.js';
@@ -366,6 +368,10 @@ export async function runComposedControl(
     concurrency?: number;
     /** What composes a Triager attempt: Triage is on for the sources with a `triage` block; off by default. */
     triage?: TriagePorts;
+    /** The `retro` block of the Factory definition: off by default. */
+    retro?: RetroSettings;
+    /** What investigates a Retro: absent, a registered Retro stays `investigating` and nothing is launched. */
+    retrospection?: RetroPorts;
     /** The `models.builder` entry; the release's Pi profile by default. */
     builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
     /** The `models.standards` and `models.spec` entry; the release's Pi profile by default. */
@@ -388,6 +394,7 @@ export async function runComposedControl(
     repositories: [{ ...repository, ...input.repository }],
     ticketSources: input.sources?.ticketSources ?? effective.ticketSources,
     triage: input.triage ? ({ status: 'on' } as const) : effective.triage,
+    ...(input.retro ? { retro: input.retro } : {}),
     models: {
       ...effective.models,
       builder: input.builder ?? effective.models.builder,
@@ -424,6 +431,8 @@ export async function runComposedControl(
     access,
     polling: { intervalSeconds: 60, clock: time.clock },
     ...(input.triage ? { triage: input.triage } : {}),
+    ...(input.retro ? { retro: { settings: input.retro, repositories: [repository.repository] } } : {}),
+    ...(input.retrospection ? { retrospection: input.retrospection } : {}),
     ...(input.definition ? { definition: input.definition } : {}),
   });
   const stop = new AbortController();

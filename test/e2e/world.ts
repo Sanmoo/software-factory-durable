@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type {
@@ -10,6 +10,9 @@ import type {
   ListView,
   QuestionView,
   RefusedTicketView,
+  RetroPorts,
+  RetroSettings,
+  RetroSummaryView,
   ShowView,
   TriageDetailView,
   TriagePorts,
@@ -95,6 +98,17 @@ const environmentBase = '5'.repeat(40);
 const body = 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md';
 /** The `triage` block of every Ticket source of the world: the default label names. */
 export const triageLabels = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix' };
+/** The installation's `retro` block: the defaults of the configuration, with the environment of the Retrospector. */
+const retro: RetroSettings = {
+  everyDays: 7,
+  environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
+  repository: true,
+  factory: true,
+  investigatedWorks: 5,
+  tickets: 3,
+  investigationMinutes: 60,
+  attempts: 2,
+};
 /** The installation's `triager` block: the defaults of the configuration. */
 const triager = { capacity: 1, investigationMinutes: 15, attempts: 2, environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 }, mcpProfiles: [] };
 const githubSource = { tracker: 'github' as const, repository: 'acme/project', discover: true, triage: triageLabels };
@@ -219,6 +233,8 @@ export class FactoryWorld {
   /** The Declaração de ambiente the developer merged into the base: its commit and hash. */
   environmentChange: { commit: string; sha256: string } | undefined;
   private slots = 2;
+  /** The Retro the operator registered last (`factory retro <id>` without an identity reads it). */
+  private lastRetro: string | undefined;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
   private cardWithoutComponent = false;
   /** The scenario's Card is blocked by another Card of the project, not done. */
@@ -556,6 +572,8 @@ export class FactoryWorld {
         ...(storage ? { storage } : {}),
         concurrency: this.slots,
         triage,
+        retro,
+        retrospection: await this.retroPorts(sandboxed, agents),
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
         repository: this.repository,
@@ -578,6 +596,35 @@ export class FactoryWorld {
     this.after(() => this.closeSocket());
     const cli = await this.serve(sandboxed.world.root, run);
     return { ...sandboxed, ...run, agents, cli, jira, jiraCard, compose };
+  }
+
+  /**
+   * The Retro's ports: the Retrospector is narrated and the Investigation Environment is the in-process one, whose agent is the
+   * narrated Retrospector's call. The clone of the repository at its base is a real directory of this world, so the activation names it.
+   */
+  private async retroPorts(sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world'>, agents: ReturnType<typeof narratedAgents>): Promise<RetroPorts> {
+    const root = sandboxed.world.root;
+    const environmentRoot = join(root, 'retro');
+    await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
+    const environment = createInProcessInvestigationEnvironment({ occupantKind: 'retro', root: environmentRoot, launch: agents.investigationLaunch });
+    return {
+      release: 'release-under-test',
+      environment,
+      limits: { ...retro.environment },
+      investigationMinutes: retro.investigationMinutes,
+      repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
+      retrospector: agents.retrospector,
+      // The clone of the repository at the tip of its base: a real directory of the Host, with the branch the configuration names.
+      clones: {
+        async create({ directory, name, base }) {
+          const path = join(directory, name);
+          await mkdir(path, { recursive: true, mode: 0o700 });
+          await writeFile(join(path, 'README.md'), '# acme/project\n', { mode: 0o600 });
+          return { status: 'success', path, commit: createHash('sha1').update(`${base}:${name}`).digest('hex') };
+        },
+      },
+      usage: async () => ({ state: 'unavailable', code: 'RETROSPECTOR_SESSION_ABSENT' }),
+    };
   }
 
   /**
@@ -833,6 +880,17 @@ export class FactoryWorld {
    * boot, an agent's launch) is not tied to them, so the bound is a number of cycles, never a point where it looks idle. A stopped factory
    * runs no cycle: `probe` looks once.
    */
+  /** The Retro the operator registered, once `holds` accepts it as the CLI shows it. */
+  untilRetro(holds: (retro: RetroSummaryView) => boolean, missing = 'a CLI não mostra a Retro esperada'): Promise<RetroSummaryView> {
+    return this.until(
+      () => missing,
+      async () => {
+        const retro = await this.retroShown();
+        return retro !== undefined && holds(retro) ? retro : undefined;
+      },
+    );
+  }
+
   async until<T>(missing: () => string, probe: () => Promise<T | undefined> | T | undefined): Promise<T> {
     if (this.stopped) {
       const value = await probe();
@@ -1124,7 +1182,28 @@ export class FactoryWorld {
     return (result.json as TriageDetailView).request;
   }
 
-  /** `factory triage cancel <Ticket>`: the operator cancels the Ticket's Triage request. */
+  /** `factory retro run <owner/repo>`: the operator registers the Retro of the repository now; the CLI's receipt. */
+  async operatorRunsRetro(repository = 'acme/project'): Promise<{ retro_id: string; state: string }> {
+    const { cli } = await this.factory();
+    const result = await cli('retro', 'run', repository);
+    if (result.code !== 0) throw new Error(`factory retro run saiu com ${result.code}: ${result.stdout}${result.stderr}`);
+    const receipt = result.json as { retro_id: string; state: string; works: unknown[] };
+    this.lastRetro = receipt.retro_id;
+    return receipt;
+  }
+
+  /** `factory retro <id>`: the Retro as the CLI shows it (the last one the operator registered, without `id`). */
+  async retroShown(id?: string): Promise<RetroSummaryView | undefined> {
+    const { cli } = await this.factory();
+    const target = id ?? this.lastRetro;
+    if (target === undefined) return undefined;
+    const result = await cli('retro', target);
+    if (result.code === 2 && (result.json as { kind?: string } | undefined)?.kind === 'retro-not-found') return undefined;
+    if (result.code !== 0) throw new Error(`factory retro saiu com ${result.code}: ${result.stderr}`);
+    return (result.json as { retro: RetroSummaryView }).retro;
+  }
+
+  /** `factory retro cancel <Ticket>`: the operator cancels the Ticket's Triage request. */
   async operatorCancelsTriage(name?: string) {
     const { cli } = await this.factory();
     const result = await cli('triage', 'cancel', this.ticketReference(name));
