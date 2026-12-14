@@ -64,6 +64,11 @@ export function repairOwnPullRequestTarget(work: WorkRecord, configured?: Pick<C
   return ownPullRequestOf(work) !== null ? targetOf(work, publication, configured) : null;
 }
 
+/** The own PR whose checks a repair reads: the published one, or the refused one of an open correction. */
+export function repairChecksTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
+  return checksTarget(work, configured) ?? repairOwnPullRequestTarget(work, configured);
+}
+
 const codes = (evaluation: ChecksEvaluation) =>
   evaluation.reasons.map(reason => `${reason.category}:${reason.code}${reason.subject ? `:${reason.subject}` : ''}`);
 const summary = (evaluation: ChecksEvaluation): ChecksView['history'][number] => ({
@@ -85,7 +90,7 @@ export async function recordChecks(
   evaluation: ChecksEvaluation,
 ): Promise<'recorded' | 'stale'> {
   const sameTarget = (work: WorkRecord) => {
-    const current = checksTarget(work) ?? repairOwnPullRequestTarget(work);
+    const current = repairChecksTarget(work);
     return !!current && current.number === target.number && current.nodeId === target.nodeId;
   };
   return guardedChange(session, work_id, allOf(openCurrentWork, sameTarget), work => {
