@@ -304,9 +304,11 @@ export async function triageWorld(
     current = { control, stop, running: time.watch(control.run(stop.signal)), time };
     await time.sleeping();
   }
+  /** Stopping is the same however often it is asked: a test stops the Control itself, and this world's own hook then finds it stopped. */
   async function stop() {
-    current!.stop.abort();
-    assert.deepEqual(await current!.running, { kind: 'clean' });
+    if (!current) return;
+    if (!current.stop.signal.aborted) current.stop.abort();
+    assert.deepEqual(await current.running, { kind: 'clean' });
   }
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
