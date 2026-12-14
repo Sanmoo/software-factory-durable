@@ -80,12 +80,12 @@ const sha256Hex = /^[0-9a-f]{64}$/;
 export async function readPreservedSessionCopy(
   root: string,
   copy: { workId: string; name: string; sha256: string; format: SessionFormat },
-): Promise<{ state: 'read'; data: Buffer; sha256: string } | { state: 'unavailable'; code: string }> {
+): Promise<{ state: 'read'; data: Buffer } | { state: 'unavailable'; code: string }> {
   if (!workName.test(copy.workId) || !copyName.test(copy.name) || !sha256Hex.test(copy.sha256))
     return { state: 'unavailable', code: 'SESSION_COPY_NAME_INVALID' };
   if (!(Object.values(sessionFormats) as string[]).includes(copy.format)) return { state: 'unavailable', code: 'SESSION_FORMAT_INVALID' };
   const read = await readCopy(root, copy.workId, `${copy.name}.jsonl`, copy.sha256, 'session');
   if (!Buffer.isBuffer(read)) return { state: 'unavailable', code: read.code };
   if (copy.format === sessionFormats.pi && !sessionHeader(read)) return { state: 'unavailable', code: 'SESSION_HEADER_INVALID' };
-  return { state: 'read', data: read, sha256: createHash('sha256').update(read).digest('hex') };
+  return { state: 'read', data: read };
 }

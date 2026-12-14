@@ -47,11 +47,6 @@ async function claudeCodeSessionUsage(root: string, ref: string, sha256: string 
 }
 
 /**
- * Reads a session by its recorded Builder `ref` (hash-checked) or a reviewer's recorded absolute `file`, bound to ONE boot of the Work: the
- * session must lie in that boot's runtime tree (`boot`, from the Execution record). A path outside it, with `..`, or not normalized is foreign:
- * `unavailable`, never measured. A reviewer session has no recorded hash: it is read but `unverified` (never complete).
- */
-/**
  * Usage of a Records session copy `<root>/<workId>/sessions/<name>.jsonl` (preserved before its environment was removed), read
  * confined (private directories, no-follow, regular single-link file of this uid, bounded) and verified against the hash retention recorded.
  * A copy preserved with the usage record of its Claude Code worker (`usage`, its recorded hash) is measured by that record, with the
@@ -97,6 +92,11 @@ function executionRef(root: string, session: { ref: string } | { file: string },
   return ref.startsWith(`${runtime}/`) ? { ref } : { state: 'unavailable', code: 'SESSION_NOT_OF_EXECUTION' };
 }
 
+/**
+ * Reads a session by its recorded Builder `ref` (hash-checked) or a reviewer's recorded absolute `file`, bound to ONE boot of the Work: the
+ * session must lie in that boot's runtime tree (`boot`, from the Execution record). A path outside it, with `..`, or not normalized is foreign:
+ * `unavailable`, never measured. A reviewer session has no recorded hash: it is read but `unverified` (never complete).
+ */
 export async function observeSessionUsage(
   root: string,
   session: { ref: string; sha256: string } | { file: string },

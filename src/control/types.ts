@@ -4092,7 +4092,7 @@ export type RetroPorts = {
       name: string;
       sha256: string;
       format: SessionFormat;
-    }): Promise<{ state: 'read'; data: Uint8Array; sha256: string } | { state: 'unavailable'; code: string }>;
+    }): Promise<{ state: 'read'; data: Uint8Array } | { state: 'unavailable'; code: string }>;
   };
   /** What the session of an attempt cost, read from the file the Harness left (never reported by the agent). */
   usage(attempt: string): Promise<SessionUsage>;
