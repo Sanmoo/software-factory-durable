@@ -57,10 +57,27 @@ export const mergeExpectation = (work: {
 const ownBaseRecorded = (own: OwnPullRequestIdentity, expect: { base: string; stackedOn?: string | null }) =>
   own.base === expect.base || (Boolean(expect.stackedOn) && own.base === expect.stackedOn);
 
-/** The pull request's base as Control recorded it; unmerged, a Stacked Work's still targets its Base's branch (GitHub merges it only into the trunk). */
-function baseMatches(own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) {
-  const onBase = !facts.merged && Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
-  return (facts.baseRef === expect.base || onBase) && ownBaseRecorded(own, expect) && facts.baseRepositoryId === expect.repositoryId;
+/** A Stacked Work's pull request recorded on its Base's branch, which is where it sits until GitHub merges it. */
+const onStackBase = (expect: { stackedOn?: string | null }, facts: OwnPullRequestFacts) => Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
+/** The pull request's base as Control recorded it: the trunk, or a Stacked Work's Base branch. */
+const baseRecorded = (own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) =>
+  (facts.baseRef === expect.base || onStackBase(expect, facts)) && ownBaseRecorded(own, expect) && facts.baseRepositoryId === expect.repositoryId;
+/** A merge recorded on the Base's branch of a stack: GitHub's whole-stack merge takes the commits to the trunk and leaves every base as it was. */
+const mergedOnStackBase = (expect: { stackedOn?: string | null }, facts: OwnPullRequestFacts) => facts.merged && onStackBase(expect, facts);
+/**
+ * What the base costs the delivery: nothing, `BASE_MISMATCH`, or `MERGE_TRUNK_UNCONFIRMED` — such a merge is accepted only with the proof that
+ * its merge commit reaches the trunk, and without that read nothing is concluded: never a delivery and never a mismatch.
+ */
+function baseReason(own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) {
+  if (!baseRecorded(own, expect, facts)) return ['BASE_MISMATCH'];
+  if (!mergedOnStackBase(expect, facts)) return [];
+  const reach = facts.trunkReach;
+  return reach?.state === 'on-trunk' ? [] : reach?.state === 'not-on-trunk' ? ['BASE_MISMATCH'] : ['MERGE_TRUNK_UNCONFIRMED'];
+}
+/** The decision a set of identity reasons gives: the base alone may be unproven, which concludes nothing either way. */
+function decisionOfReasons(reasons: string[]): MergeDecision {
+  const definitive = reasons.filter(code => code !== 'MERGE_TRUNK_UNCONFIRMED');
+  return definitive.length ? { outcome: 'identity-mismatch', reasons: definitive } : { outcome: 'merge-unconfirmed', reasons };
 }
 
 export type MergeDecision =
@@ -95,8 +112,8 @@ export function decideMerge(
   if (!expect.branch) reasons.push('OWN_BRANCH_UNKNOWN');
   else if (facts.headRef !== expect.branch || own.headRef !== expect.branch) reasons.push('HEAD_BRANCH_MISMATCH');
   if (facts.headRepositoryId !== expect.repositoryId) reasons.push('HEAD_REPOSITORY_MISMATCH');
-  if (!baseMatches(own, expect, facts)) reasons.push('BASE_MISMATCH');
-  if (reasons.length) return { outcome: 'identity-mismatch', reasons };
+  reasons.push(...baseReason(own, expect, facts));
+  if (reasons.length) return decisionOfReasons(reasons);
   if (facts.state === 'open' && !facts.merged) return { outcome: 'open', reasons: [] };
   if (!facts.merged) return { outcome: 'closed-unmerged', reasons: ['CLOSED_WITHOUT_MERGE'] };
   if (facts.state !== 'closed' || !facts.mergedAt) return { outcome: 'merge-unconfirmed', reasons: ['MERGE_EVIDENCE_INCOMPLETE'] };
@@ -289,6 +306,11 @@ export function deliveryNextStep(state: DeliveryView['state'], last: string | nu
   if (last === 'identity-mismatch')
     return 'The observed pull request is not the linked own pull request of this cycle: nothing is delivered. Operator must inspect it on GitHub.';
   if (last === 'unavailable') return 'The own pull request could not be read: nothing is concluded; it is read again on a later cycle.';
+  if (last === 'merge-unconfirmed')
+    return (
+      'The own pull request is merged, but no read proved yet that its merge commit reaches the trunk (a merge of the whole stack keeps ' +
+      'every pull request on the base it had): nothing is delivered and nothing is refused; the reach is read again on a later cycle.'
+    );
   return 'Waiting for a human to merge the own pull request; the Factory never merges it. Ticket or pull request closure alone is not delivery.';
 }
 export function cleanupNextStep(view: Pick<CleanupView, 'state' | 'eligibility' | 'resources'>): string {

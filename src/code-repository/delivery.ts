@@ -1,13 +1,17 @@
 import { z } from 'zod';
 import type { GitHubScope } from '../contracts/index.js';
+import { comparisonOf } from './publication-facts.js';
 import { cleanupRefusal, type BranchCleanupSelection, type CleanupFacts } from './ref-facts.js';
 import { AccessFailure, InvalidGitHubObservation, type GitHubAccess, type GitHubSession } from '../platform/github/index.js';
 
 // Ticket 17 operations of the approved CodeRepository contract (Q4B): `readOwnMerge` (facts of a KNOWN own pull request, never a
 // decision) and `cleanupBranch` (deletion of the selected own branch under its own cleanup grant, with ownership/concurrency checks).
 
-/** The own pull request Control already linked (identity recorded by the publication discovery). */
-export type PullRequestRef = { repo: GitHubScope; repositoryId: number; number: number; pullRequestId: number; nodeId: string };
+/**
+ * The own pull request Control already linked (identity recorded by the publication discovery), with the trunk Control records for its
+ * repository: the branch the merge has to land in to be a delivery.
+ */
+export type PullRequestRef = { repo: GitHubScope; repositoryId: number; number: number; pullRequestId: number; nodeId: string; trunk: string };
 /** Current facts of a pull request as GitHub reports them. `merged`/`mergedAt`/`mergeCommitSha` are reported, never inferred from `closed`. */
 export type OwnPullRequestFacts = {
   pullRequestId: number;
@@ -21,6 +25,8 @@ export type OwnPullRequestFacts = {
   mergeCommitSha: string | null;
   /** Where `mergeCommitSha` came from; null while the pull request is not merged, so no merge commit is recorded. */
   mergeCommitOrigin: MergeCommitOrigin | null;
+  /** Whether that commit reaches the trunk, and why not when that could not be read (`null`: not merged, on the trunk, or no commit read). */
+  trunkReach: MergeTrunkReach | null;
   headRef: string;
   headSha: string;
   headRepositoryId: number | null;
@@ -34,6 +40,12 @@ export type OwnPullRequestFacts = {
  * longer sends `merge_commit_sha` on a merged pull request), or a read that did not give it (`unread`, with the reason it is missing).
  */
 export type MergeCommitOrigin = { from: 'pull-request' } | { from: 'merged-event' } | { from: 'unread'; reason: string };
+/**
+ * Whether the merge commit of a MERGED pull request is reachable from the trunk. It is the proof that a merge of a Stacked Work's pull
+ * request landed in the trunk: a whole-stack merge takes the commits to the trunk and leaves every pull request on the base it had, so the
+ * base alone proves nothing. `unread` is a read that did not conclude (never a reach and never its absence).
+ */
+export type MergeTrunkReach = { state: 'on-trunk' } | { state: 'not-on-trunk' } | { state: 'unread'; code: string };
 /** An unavailable read never proves a merge, a closure or its absence. */
 export type OwnPullRequestObservation =
   | { kind: 'observed'; source: 'github-rest'; observedAt: string; repositoryId: number; pullRequest: OwnPullRequestFacts }
@@ -136,6 +148,34 @@ async function mergeCommitOf(
   return read.commit === null ? { sha: null, origin: { from: 'unread', reason: read.reason } } : { sha: read.commit, origin: { from: 'merged-event' } };
 }
 
+/**
+ * The comparison `trunk...commit` as a reach: `behind` means the commit is an ancestor of the trunk and `identical` that it IS the trunk, so
+ * the trunk holds it. A failed or unreadable comparison is `unread` with its code, never an answer: the merge itself stands and only where
+ * it landed is unknown.
+ */
+async function readReach(session: GitHubSession, repository: string, trunk: string, commit: string): Promise<MergeTrunkReach> {
+  try {
+    const compared = comparisonOf(trunk, commit, await session.get(`/repos/${repository}/compare/${encode(trunk)}...${commit}`));
+    if (!compared || compared.state !== 'complete') return { state: 'unread', code: 'TRUNK_COMPARE_PAYLOAD_INVALID' };
+    return { state: compared.status === 'behind' || compared.status === 'identical' ? 'on-trunk' : 'not-on-trunk' };
+  } catch (error) {
+    if (!(error instanceof AccessFailure || error instanceof InvalidGitHubObservation)) throw error;
+    return { state: 'unread', code: `TRUNK_COMPARE_READ_FAILED:${error instanceof AccessFailure ? error.code : 'INVALID_GITHUB_PAYLOAD'}` };
+  }
+}
+/** Whether the merge of a merged pull request reaches the trunk; nothing is read while it targets the trunk itself. */
+async function trunkReachOf(
+  session: GitHubSession,
+  repository: string,
+  trunk: string,
+  baseRef: string,
+  merged: boolean,
+  commit: string | null,
+): Promise<MergeTrunkReach | null> {
+  if (!merged || baseRef === trunk) return null;
+  return commit ? readReach(session, repository, trunk, commit) : { state: 'unread', code: 'MERGE_COMMIT_UNREAD' };
+}
+
 /** Tip of one exact branch from a complete matching-refs listing: null = absent. */
 async function branchTip(session: GitHubSession, repository: string, branch: string): Promise<string | null> {
   const parsed = z
@@ -152,7 +192,13 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
     async readOwnMerge(pr: PullRequestRef): Promise<OwnPullRequestObservation> {
       if (!Number.isSafeInteger(pr.number) || pr.number <= 0) throw new Error('INVALID_PULL_REQUEST_REF');
       type Checked =
-        | { ok: true; pull: z.infer<typeof pullSchema>; merged: boolean; commit: { sha: string | null; origin: MergeCommitOrigin | null } }
+        | {
+            ok: true;
+            pull: z.infer<typeof pullSchema>;
+            merged: boolean;
+            commit: { sha: string | null; origin: MergeCommitOrigin | null };
+            reach: MergeTrunkReach | null;
+          }
         | { ok: false; code: string; detail: string };
       // Each check is reported by its own code (never one generic invalid payload), so a real-run hold names exactly what failed.
       const read = await options.github.read(pr.repo, 'delivery-read', async (session): Promise<Checked> => {
@@ -169,7 +215,8 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
         const merged = mergedOf(parsed.data);
         if (merged === null) return { ok: false, code: 'PULL_REQUEST_MERGE_FACTS_INCONSISTENT', detail: '`merged` contradicts `merged_at`.' };
         const commit = await mergeCommitOf(session, pr.repo.repository, pr.number, parsed.data.merge_commit_sha, merged);
-        return { ok: true, pull: parsed.data, merged, commit };
+        const reach = await trunkReachOf(session, pr.repo.repository, pr.trunk, parsed.data.base.ref, merged, commit.sha);
+        return { ok: true, pull: parsed.data, merged, commit, reach };
       });
       if (!read.ok)
         return {
@@ -188,7 +235,7 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
           code: read.value.code,
           nextStep: `Pull request state unknown (no merge, closure or absence concluded). ${read.value.detail}`,
         };
-      const { pull, merged, commit } = read.value;
+      const { pull, merged, commit, reach } = read.value;
       return {
         kind: 'observed',
         source: 'github-rest',
@@ -205,6 +252,7 @@ export function deliveryOperations(options: { github: GitHubAccess }) {
           mergedAt: pull.merged_at,
           mergeCommitSha: commit.sha,
           mergeCommitOrigin: commit.origin,
+          trunkReach: reach,
           headRef: pull.head.ref,
           headSha: pull.head.sha,
           headRepositoryId: pull.head.repo?.id ?? null,

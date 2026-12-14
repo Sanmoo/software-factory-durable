@@ -10,7 +10,7 @@ import type { GitHubAccess, GitHubSession } from '../../src/platform/github/inde
 // longer carries. `fixtures/github-issue-5-events-merged.json` is the shape of GET /repos/{repo}/issues/5/events after that merge, as
 // GitHub's REST reference documents it: the commit is on the `merged` event.
 const repo = { repository: 'Sanmoo/java-springboot-event-sourcing', installationId: 177599217, workflows: false };
-const ref = { repo, repositoryId: 1256893534, number: 5, pullRequestId: 5321820867, nodeId: 'PR_kwDOSuqsXs8AAAABPTSKww' };
+const ref = { repo, repositoryId: 1256893534, number: 5, pullRequestId: 5321820867, nodeId: 'PR_kwDOSuqsXs8AAAABPTSKww', trunk: 'main' };
 const real = async () => JSON.parse(await readFile('test/entrypoints/fixtures/github-pull-5-real.json', 'utf8')) as Record<string, unknown>;
 const mergedEvents = async () => JSON.parse(await readFile('test/entrypoints/fixtures/github-issue-5-events-merged.json', 'utf8')) as unknown[];
 // Only the transport is stubbed (it hands the adapter the payload); parsing and every check are the real adapter's.

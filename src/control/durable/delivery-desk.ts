@@ -112,6 +112,7 @@ export function createDeliveryDesk(deps: {
             number: own.number,
             pullRequestId: own.pullRequestId,
             nodeId: own.nodeId,
+            trunk: memory.repository.base,
           })
           .catch(() => ({ kind: 'unavailable' as const, code: 'DELIVERY_READ_FAILED' }));
         await recordForgottenMerge(

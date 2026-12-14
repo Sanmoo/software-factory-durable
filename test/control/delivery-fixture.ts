@@ -118,6 +118,7 @@ export function ownFacts(overrides: Partial<OwnPullRequestFacts> = {}): OwnPullR
     mergedAt: null,
     mergeCommitSha: null,
     mergeCommitOrigin: null,
+    trunkReach: null,
     headRef: 'factory/3-own',
     headSha,
     headRepositoryId: 3,

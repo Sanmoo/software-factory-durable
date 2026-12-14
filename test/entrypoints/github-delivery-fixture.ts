@@ -40,6 +40,8 @@ export type DeliveryWorld = {
   mergedEventCommit?: string;
   /** Issue events per pull request number, served at /issues/{n}/events; absent: a merged pull request has one `merged` event. */
   issueEvents?: Record<number, unknown[]>;
+  /** Comparisons served at /compare/{from}...{to}; absent: the commit is unknown there and GitHub answers 404. */
+  comparisons?: Record<string, unknown>;
 };
 export type DeliveryTrace = { method: string; endpoint: string; permissions?: Record<string, string>; token?: string; body?: string };
 
@@ -157,6 +159,9 @@ else if (/^\\/pulls\\/\\d+$/.test(rest) && method === 'GET') {
   const merged = pull && pull.merged_at ? [{ id: 76000 + pull.number, node_id: 'MEE_' + pull.number, event: 'merged',
     commit_id: world.mergedEventCommit ?? ${JSON.stringify(mergeSha)}, created_at: pull.merged_at, actor: { id: 9, login: 'human', type: 'User' }, performed_via_github_app: null }] : null;
   if (declared) body = declared; else if (merged) body = merged; else { status = 404; body = { message: 'Not Found' }; }
+} else if (rest.startsWith('/compare/') && method === 'GET') {
+  const declared = world.comparisons?.[decodeURIComponent(rest.slice('/compare/'.length))];
+  if (declared) body = declared; else { status = 404; body = { message: 'Not Found' }; }
 } else if (rest.startsWith('/git/matching-refs/heads/') && method === 'GET') {
   const prefix = decodeURIComponent(rest.slice('/git/matching-refs/heads/'.length));
   body = Object.entries(world.refs).filter(([name]) => name.startsWith(prefix)).map(([name, sha]) => ({ ref: 'refs/heads/' + name, object: { sha, type: 'commit' } }));
