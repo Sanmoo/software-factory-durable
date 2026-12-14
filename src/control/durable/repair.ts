@@ -15,7 +15,7 @@ import {
   type TriggerOutcome,
 } from '../rules/repair.js';
 import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
-import { incompleteReviewOf } from '../rules/recovery.js';
+import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, stackTrunkConflict, trunkConflictQuery, type BaseHead } from '../rules/stack-rebase.js';
 import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
@@ -54,7 +54,7 @@ function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['out
       since: now,
       conflict: work.checks?.latest.conflict === 'conflict',
       ownPullRequest: Boolean(work.publication?.pullRequest),
-      reviewIncomplete: incompleteReviewOf(work),
+      reviewIncomplete: reviewIncompleteStepOf(work),
     }),
   );
 }

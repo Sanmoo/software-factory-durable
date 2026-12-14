@@ -68,6 +68,11 @@ test('the publication stops the Factory asks about', () => {
   const blockedPublication = { reevaluable: false, rereading: false };
   assert.deepEqual(work(['PUBLICATION_NOT_PUBLISHABLE']), ['PUBLICATION_NOT_PUBLISHABLE']);
   assert.deepEqual(work(['PUBLICATION_NOT_PUBLISHABLE'], { returning: true }), [], 'a scope update or a new review round already brings it back');
+  assert.deepEqual(
+    work(['PUBLICATION_NOT_PUBLISHABLE'], { ownPullRequest: true }),
+    [],
+    'a Work with its own pull request is told the operator commands by its Impediment: no Question about it',
+  );
   assert.deepEqual(work(['PUBLICATION_BLOCKED'], { publication: blockedPublication }), ['PUBLICATION_BLOCKED']);
   assert.deepEqual(
     work(['PUBLICATION_BLOCKED', 'GUEST_EFFECT_OUT_OF_SCOPE'], { publication: blockedPublication }),

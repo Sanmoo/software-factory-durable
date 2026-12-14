@@ -43,6 +43,11 @@ export function stopsOf(input: {
   publication?: { reevaluable: boolean; rereading: boolean } | null;
   /** The Work already comes back by itself (a scope update or a new review round is queued). */
   returning?: boolean;
+  /**
+   * The Work has its own pull request: a refused publication then leaves an Impediment naming the operator's own commands
+   * (`--new-review-round`, `repair`, `update-scope`, `cancel`), which is the signal the state shows, so no Question is asked about it.
+   */
+  ownPullRequest?: boolean;
   /** A not-applied conversion waits for a decision. */
   conversionNotApplied?: boolean;
 }): StopCode[] {
@@ -58,7 +63,7 @@ export function stopsOf(input: {
     NO_PROGRESS_BETWEEN_BOOTS: () => true,
     EXECUTION_TIMEOUT: () => true,
     RECOVERY_CONTEXT_INSUFFICIENT: () => true,
-    PUBLICATION_NOT_PUBLISHABLE: () => !input.returning,
+    PUBLICATION_NOT_PUBLISHABLE: () => !input.returning && !input.ownPullRequest,
     GUEST_EFFECT_OUT_OF_SCOPE: () => Boolean(blocked),
     // One Question per block: the one about what the publication session did, when it did something out of its scope.
     PUBLICATION_BLOCKED: () => Boolean(blocked && !has('GUEST_EFFECT_OUT_OF_SCOPE')),

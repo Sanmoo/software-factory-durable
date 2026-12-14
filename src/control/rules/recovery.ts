@@ -763,7 +763,7 @@ export function reviewIncompleteStep(workId: string, reviewers: Record<ReviewerR
  * The next step of the Work's not-publishable basis when its review ended incomplete: each reviewer without a complete opinion, the inputs it
  * left unread and the new review round. Null for any other refused publication.
  */
-export function incompleteReviewOf(work: {
+export function reviewIncompleteStepOf(work: {
   work_id: string;
   publication?: PublicationView | null;
   previousExecutions?: readonly ExecutionView[];

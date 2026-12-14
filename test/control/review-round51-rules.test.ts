@@ -7,7 +7,7 @@ import {
   reviewerCredentialImpediment,
   reviewerProviderRefusedImpediment,
   reviewerRetryLimitImpediment,
-  incompleteReviewOf,
+  reviewIncompleteStepOf,
   reviewIncompleteRefused,
   reviewIncompleteStep,
   type NewReviewRoundFacts,
@@ -194,14 +194,14 @@ test('the incomplete reviewers of the Work come from the reviewed round of the r
       })) as never,
   });
   assert.equal(
-    incompleteReviewOf(work()),
+    reviewIncompleteStepOf(work()),
     'The review ended incomplete (REVIEW_INCOMPLETE): standards reviewer: REVIEWER_DECLARED_LIMITATION. ' +
       'To review it again on the preserved work, `factory resume w-1 --new-review-round --request-id <id>` (one operational recovery unit).',
   );
-  assert.equal(incompleteReviewOf(work({ publication: publication({ reasons: ['REVIEW_NOT_VERIFIED'] }) })), null, 'refused for another reason');
-  assert.equal(incompleteReviewOf(work({ publication: publication({ basisExecutionId: 'e-2' }) })), null, 'another Execution');
+  assert.equal(reviewIncompleteStepOf(work({ publication: publication({ reasons: ['REVIEW_NOT_VERIFIED'] }) })), null, 'refused for another reason');
+  assert.equal(reviewIncompleteStepOf(work({ publication: publication({ basisExecutionId: 'e-2' }) })), null, 'another Execution');
   assert.equal(
-    incompleteReviewOf(work({ execution: execution('e-1', null, { standards: opinion('clean', []), spec: opinion('clean', []) }) })),
+    reviewIncompleteStepOf(work({ execution: execution('e-1', null, { standards: opinion('clean', []), spec: opinion('clean', []) }) })),
     null,
     'a basis without a reviewed round names no incomplete reviewer',
   );

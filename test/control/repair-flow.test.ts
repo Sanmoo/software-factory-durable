@@ -24,12 +24,12 @@ async function harness(
   remote: Remote,
   scripts: Script[],
   limits: { correctionLimit?: number; repairUpdate?: RepairUpdate } = {},
-  /** Refusals the Sandbox returns instead of a preparation (undefined = the ordinary success). */
-  sandbox: Parameters<typeof executionDoubles>[2] = {},
+  /** The options of the execution doubles: a preparation the Sandbox refuses, and what its reviewers end with. */
+  portOptions: Parameters<typeof executionDoubles>[2] = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-repair-'));
   const github = githubDoubles(remote);
-  const execution = executionDoubles(remote, scripts, sandbox);
+  const execution = executionDoubles(remote, scripts, portOptions);
   // Calendar of the persisted recovery wait (ticket 26), shifted explicitly instead of sleeping.
   let shifted = 0;
   execution.ports.calendar = { now: () => Date.now() + shifted };
@@ -614,6 +614,12 @@ test('a correction of a Work with its own PR that ends without anything publisha
   // The status shows the block and its next step, never the readiness reason of the evaluation made during the Execution.
   const listed = (await h.list()).works[0]!;
   assert.deepEqual([listed.phase.code, listed.phase.nextStep], ['blocked', block.nextStep]);
+  // The Impediment is the signal of a Work with its own pull request: the Factory asks no Question about it, and later cycles keep the block.
+  await h.cycles(3);
+  const later = (await h.list()).works[0]!;
+  assert.deepEqual([later.phase.code, later.phase.nextStep], ['blocked', block.nextStep]);
+  const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
+  assert.equal('work' in shown ? shown.questions.length : -1, 0, 'no Question about a refused publication of a Work with its own pull request');
   // The operator's command answers it: ONE operational recovery reviews again, and the block goes at its admission.
   const receipt = await h.control.accept({
     request_id: 'incomplete-repair-round',
