@@ -29,6 +29,7 @@ test('the manifest writes the role of every skill and prompt, starts implement a
   for (const file of pack.manifest.files)
     if (file.change !== 'factory-own') assert.deepEqual([file.origin.package, file.origin.license], ['mattpocock-skills', 'MIT'], file.path);
   assertRules(await text('CREDITS.md'), ['mattpocock-skills` 1.3.1', 'Dex Horthy']);
+  assert.doesNotMatch(await text('CREDITS.md'), /factory-skills-v\d+/, 'the credits carry the attribution alone, with no version id or entry');
   assert.match(await readFile(join(directory, 'LICENSE.mattpocock-skills'), 'utf8'), /^MIT License/);
   // `continuation` is the Builder protocol only: a Triager attempt is always a new session.
   assert.equal(await skillPackContinues(current), true);
@@ -220,7 +221,6 @@ test('the Builder registers a Nota do Builder on the Ticket only when a record i
     'the tool takes no target',
     'A refused note says what to correct and the activation goes on',
   ]);
-  assert.match(await text('CREDITS.md'), /factory-skills-v28` \(28\.0\.0, /);
 });
 
 test('the Builder publishes only inside a Factory-requested activation, one draft pull request with a short body under its own identity', async () => {
