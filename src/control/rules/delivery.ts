@@ -426,11 +426,11 @@ export function deliveryNextStep(state: DeliveryView['state'], last: string | nu
         'against the Base once it is Delivered. Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and ' +
         'no action is needed.'
       );
-    const notCompared = reasons.filter(code => code.startsWith('PROOF_NOT_COMPARED'));
-    if (notCompared.length)
+    const notCompared = reasons.find(code => code.startsWith('PROOF_NOT_COMPARED'));
+    if (notCompared)
       return (
         `The own pull request is merged at a head the Factory did not publish, and the proof of its own content could not be compared yet ` +
-        `(${notCompared.join(', ')}). Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and no action is needed.`
+        `(${notCompared}). Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and no action is needed.`
       );
     return (
       'The own pull request is merged, but no read proved yet that its merge commit reaches the trunk (a merge of the whole stack keeps ' +
