@@ -65,15 +65,16 @@ test('with the Lizard adapter, a Work without external waits goes from the Ticke
   const argv = fake.calls
     .filter(call => call.operation === 'run' && (call.input as { sandboxId: string }).sandboxId === sandbox.id)
     .map(call => (call.input as { argv: string[] }).argv);
-  assert.deepEqual(argv.slice(0, 7), [
+  assert.deepEqual(argv.slice(0, 6), [
     ['mount', '--bind', '/img/rootfs', '/img/rootfs'],
     ['mount', '-t', 'proc', 'proc', '/img/rootfs/proc'],
     ['mount', '--rbind', '/sys', '/img/rootfs/sys'],
     ['mount', '--rbind', '/dev', '/img/rootfs/dev'],
     ['mount', '-t', 'cgroup2', 'cgroup2', '/img/rootfs/sys/fs/cgroup'],
     ['cp', '/etc/resolv.conf', '/img/rootfs/etc/resolv.conf'],
-    ['/bin/sh', '-c', 'pkill -x dockerd; pkill -x sshd; exit 0'],
   ]);
+  // Then the stop-vm-daemons command of the preparation (its content is proved in `test/sandbox/lizard-chroot.test.ts`), and the agent.
+  assert.deepEqual(argv[6]!.slice(0, 2), ['/bin/sh', '-c']);
   assert.match(argv[7]!.join(' '), /setsid chroot \/img\/rootfs \/opt\/factory\/factory-agent boot/);
   assert.deepEqual([...new Set(fake.calls.filter(call => call.operation === 'exposePort').map(call => (call.input as { port: number }).port))], [8022]);
 

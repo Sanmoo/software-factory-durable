@@ -22,6 +22,61 @@ const agentStartSeconds = 2;
 export type RootfsStep = { name: string; argv: string[] };
 
 /**
+ * The step that stops the VM's daemons and proves port 22 free for the environment: the VM's sshd rewrites its own process title, so a
+ * `pkill -x` against the title never matches it. Each daemon is stopped through its OpenRC service and by the kernel name of its
+ * processes (`/proc/<pid>/comm`), which the rewrite does not touch; a daemon the VM did not start is the usual case and not a failure.
+ * The platform's own `socat` keeps port 22 on its link-local address, which the environment's sshd does not bind, so a listener counts
+ * only on the wildcard or loopback addresses the VM's sshd holds and the environment's sshd needs.
+ */
+const stopVmDaemons = `pids_of() {
+  found=
+  for dir in /proc/[0-9]*; do
+    comm=
+    IFS= read -r comm 2>/dev/null < "$dir/comm" || :
+    [ "$comm" = "$1" ] && found="$found \${dir#/proc/}"
+  done
+  printf '%s' "\${found# }"
+}
+stop_daemon() {
+  command -v rc-service >/dev/null 2>&1 && rc-service "$2" stop >/dev/null 2>&1
+  for pid in $(pids_of "$1"); do kill -TERM "$pid" 2>/dev/null; done
+  tries=0
+  while [ -n "$(pids_of "$1")" ] && [ "$tries" -lt 5 ]; do sleep 1; tries=$((tries + 1)); done
+  for pid in $(pids_of "$1"); do kill -KILL "$pid" 2>/dev/null; done
+  tries=0
+  while [ -n "$(pids_of "$1")" ] && [ "$tries" -lt 2 ]; do sleep 1; tries=$((tries + 1)); done
+}
+stop_daemon sshd sshd
+stop_daemon dockerd docker
+held=
+for table in /proc/net/tcp /proc/net/tcp6; do
+  [ -r "$table" ] || continue
+  while read -r slot address peer state rest; do
+    [ "$state" = 0A ] || continue
+    case "$address" in
+      *:0016) ;;
+      *) continue ;;
+    esac
+    case "\${address%:0016}" in
+      00000000) held="$held, 0.0.0.0:22" ;;
+      0100007F) held="$held, 127.0.0.1:22" ;;
+      00000000000000000000000000000000) held="$held, [::]:22" ;;
+      00000000000000000000000001000000) held="$held, [::1]:22" ;;
+    esac
+  done < "$table"
+done
+if [ -n "$held" ]; then
+  echo "port 22 is still listening after stopping the VM sshd (\${held#, })" >&2
+  exit 1
+fi
+alive=$(pids_of sshd)
+if [ -n "$alive" ]; then
+  echo "the VM sshd is still running (pid $alive)" >&2
+  exit 1
+fi
+exit 0`;
+
+/**
  * The steps that prepare the rootfs for the Factory agent, in order, each one a short call of the native exec:
  *
  * - the rootfs bound OVER ITSELF, because the root of a `chroot` must be a mount point: without it `docker run` dies with a failed
@@ -31,7 +86,8 @@ export type RootfsStep = { name: string; argv: string[] };
  *   cgroup directory into the rootfs, where the environment's `dockerd` refuses to start;
  * - the resolver, so the environment resolves names as the VM does;
  * - the VM's `dockerd` and `sshd` stopped: the environment starts its own, its `sshd` needs port 22 (which the VM's OpenRC service holds,
- *   and a session reaching the VM's would refuse the key), and the agent only starts a `dockerd` when it finds none running.
+ *   and a session reaching the VM's would refuse the key), and the agent only starts a `dockerd` when it finds none running. The step
+ *   fails when the VM's `sshd` still holds port 22 or remains alive, so a boot never hands the session to it.
  */
 export function rootfsPreparation(rootfs: string = lizardRootfs): RootfsStep[] {
   return [
@@ -41,8 +97,7 @@ export function rootfsPreparation(rootfs: string = lizardRootfs): RootfsStep[] {
     { name: 'mount-dev', argv: ['mount', '--rbind', '/dev', `${rootfs}/dev`] },
     { name: 'mount-cgroup2', argv: ['mount', '-t', 'cgroup2', 'cgroup2', `${rootfs}/sys/fs/cgroup`] },
     { name: 'resolv-conf', argv: ['cp', '/etc/resolv.conf', `${rootfs}/etc/resolv.conf`] },
-    // No matching process is the usual case for a daemon the VM did not start: only a failing `sh` is a failure.
-    { name: 'stop-vm-daemons', argv: ['/bin/sh', '-c', 'pkill -x dockerd; pkill -x sshd; exit 0'] },
+    { name: 'stop-vm-daemons', argv: ['/bin/sh', '-c', stopVmDaemons] },
   ];
 }
 
