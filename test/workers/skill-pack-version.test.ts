@@ -13,8 +13,9 @@ const source = 'assets/skill-pack-source';
 const manifestPath = `${source}/manifest.json`;
 const versionsPath = 'assets/skill-pack-versions.json';
 const idsPath = 'src/contracts/skill-pack.ts';
-// A commit identity of the test's own, so no ambient configuration decides what the repository holds. The GIT_ variables of an enclosing
-// hook or shell (GIT_DIR, GIT_INDEX_FILE, ...) are dropped: the fixture never reaches another repository, the shared checkout above all.
+// The environment every git of this test runs with, the command's own included: a commit identity of the test's own and no global or
+// system configuration, so no ambient configuration decides what the repository holds. The GIT_ variables of an enclosing hook or shell
+// (GIT_DIR, GIT_INDEX_FILE, ...) are dropped: the fixture never reaches another repository, the shared checkout above all.
 const ambient = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
 const identity = {
   GIT_AUTHOR_NAME: 'f',
@@ -24,6 +25,7 @@ const identity = {
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
 };
+const commandEnv = { ...ambient, ...identity };
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const promptOf = (id: string) => `Read /artifacts/factory/skill-pack/${id}/skills/implement/SKILL.md and follow it.\n`;
 
@@ -59,8 +61,7 @@ const publishedOf = (repo: Repo) => (JSON.parse(repo.read(versionsPath)) as { pu
 
 function repository() {
   const dir = mkdtempSync(join(tmpdir(), 'skill-pack-version-'));
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...ambient, ...identity }, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: commandEnv, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -111,7 +112,7 @@ test('a source with the tree of main changes nothing', t => {
   const repo = main(1);
   t.after(repo.cleanup);
   const before = repo.snapshot();
-  assert.deepEqual(writeSkillPackVersion(repo.dir), { id: 'factory-skills-v2', changed: [] });
+  assert.deepEqual(writeSkillPackVersion(repo.dir, commandEnv), { id: 'factory-skills-v2', changed: [] });
   assert.deepEqual(repo.snapshot(), before);
 });
 
@@ -121,7 +122,7 @@ test('a source changed under the id of main is published as the next version, ev
   repo.git('switch', '-q', '-c', 'work');
   repo.write(`${source}/skills/implement/SKILL.md`, 'Do it, carefully.\n');
   const baseTree = repo.tree('main');
-  assert.deepEqual(writeSkillPackVersion(repo.dir), {
+  assert.deepEqual(writeSkillPackVersion(repo.dir, commandEnv), {
     id: 'factory-skills-v3',
     changed: [manifestPath, `${source}/prompts/implement.md`, versionsPath, idsPath].sort(),
   });
@@ -145,7 +146,7 @@ test('a base that already reached the number the branch chose is registered, and
   for (const [path, text] of Object.entries(pack(3, 'Do it, my way.\n'))) repo.write(path, text);
   repo.write(versionsPath, `${repo.git('show', `main:${versionsPath}`)}\n`);
   repo.write(idsPath, idList(['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3']));
-  assert.equal(writeSkillPackVersion(repo.dir).id, 'factory-skills-v4');
+  assert.equal(writeSkillPackVersion(repo.dir, commandEnv).id, 'factory-skills-v4');
   assert.deepEqual(publishedOf(repo), [...repo.published, { id: 'factory-skills-v3', tree: baseTree }]);
   assert.deepEqual(idsOf(repo.read(idsPath)), ['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3', 'factory-skills-v4']);
   const manifest = JSON.parse(repo.read(manifestPath)) as { id: string; files: { path: string; sha256: string }[] };
@@ -162,7 +163,7 @@ test('the base is origin/main, and main answers only when the clone has no remot
   repo.git('update-ref', 'refs/heads/main', repo.commits[1]!);
   repo.write(versionsPath, registry(repo.published));
   repo.write(`${source}/skills/implement/SKILL.md`, 'Do it, mine.\n');
-  assert.equal(writeSkillPackVersion(repo.dir).id, 'factory-skills-v4', 'the local main a shared clone left behind is not the base');
+  assert.equal(writeSkillPackVersion(repo.dir, commandEnv).id, 'factory-skills-v4', 'the local main a shared clone left behind is not the base');
   assert.deepEqual(publishedOf(repo), [...repo.published, { id: 'factory-skills-v3', tree: baseTree }]);
 });
 
@@ -173,7 +174,7 @@ test('a source changed under an earlier id also registers the version main publi
   repo.git('switch', '-q', '-c', 'work', repo.commits[1]!);
   repo.write(versionsPath, `${repo.git('show', `main:${versionsPath}`)}\n`);
   repo.write(`${source}/skills/implement/SKILL.md`, 'Do it, mine.\n');
-  assert.equal(writeSkillPackVersion(repo.dir).id, 'factory-skills-v4');
+  assert.equal(writeSkillPackVersion(repo.dir, commandEnv).id, 'factory-skills-v4');
   assert.deepEqual(publishedOf(repo), [...repo.published, { id: 'factory-skills-v3', tree: baseTree }]);
   assert.deepEqual(idsOf(repo.read(idsPath)), ['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3', 'factory-skills-v4']);
 });
@@ -187,7 +188,7 @@ test('a source with an id main does not know only gets its hashes recalculated',
   repo.write(idsPath, idList(['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3']));
   repo.write(`${source}/skills/implement/SKILL.md`, 'Do it, my way, with a late edit.\n');
   const [versions, ids] = [repo.read(versionsPath), repo.read(idsPath)];
-  assert.deepEqual(writeSkillPackVersion(repo.dir), { id: 'factory-skills-v3', changed: [manifestPath] });
+  assert.deepEqual(writeSkillPackVersion(repo.dir, commandEnv), { id: 'factory-skills-v3', changed: [manifestPath] });
   assert.deepEqual([repo.read(versionsPath), repo.read(idsPath)], [versions, ids], 'the registry and the list keep their content');
   const manifest = JSON.parse(repo.read(manifestPath)) as { files: { path: string; sha256: string }[] };
   assert.deepEqual(manifest.files[1], { path: 'skills/implement/SKILL.md', sha256: sha256('Do it, my way, with a late edit.\n') });
@@ -198,9 +199,9 @@ test('running the command again leaves the second run with nothing to write', t 
   t.after(repo.cleanup);
   repo.git('switch', '-q', '-c', 'work');
   repo.write(`${source}/skills/implement/SKILL.md`, 'Do it, carefully.\n');
-  const first = writeSkillPackVersion(repo.dir);
+  const first = writeSkillPackVersion(repo.dir, commandEnv);
   const after = repo.snapshot();
-  assert.deepEqual(writeSkillPackVersion(repo.dir), { id: first.id, changed: [] });
+  assert.deepEqual(writeSkillPackVersion(repo.dir, commandEnv), { id: first.id, changed: [] });
   assert.deepEqual(repo.snapshot(), after);
 });
 
@@ -214,7 +215,7 @@ test('a conflict marker in the pack, the registry or the list of ids fails the c
   const before = repo.snapshot();
   const failed = (() => {
     try {
-      writeSkillPackVersion(repo.dir);
+      writeSkillPackVersion(repo.dir, commandEnv);
     } catch (error) {
       return error as Error;
     }
