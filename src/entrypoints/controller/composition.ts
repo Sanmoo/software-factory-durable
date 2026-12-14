@@ -809,7 +809,7 @@ export async function composeProductionRetro(input: {
   /** The running release, recognized by its manifest, recorded on every attempt it starts. */
   release: string;
   effective: {
-    retro: RetroConfiguration | undefined;
+    retro?: RetroConfiguration | undefined;
     models: { builder: ConfiguredModel; retro?: ConfiguredModel | undefined };
     /** The executable repositories, with the base branch each Retro's clone is made at. */
     repositories: readonly (GitHubScope & { base: string })[];
