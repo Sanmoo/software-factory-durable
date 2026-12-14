@@ -91,6 +91,9 @@ export const triagerBudget = Object.freeze({
   providerBytes: 16 * 1024 * 1024,
   deadlineMs: triagerBudgetV1.requestTimeoutMinutes * 60 * 1000,
 });
+/** The budget of ONE Retrospector session (`retro-v1`): the first prompt carries the `retro` skill and the listing of the handed Works, and
+ * the index of each Work is read with the tools, so the prompt bound is the Triager's; same observation limits, never a billing cap. */
+export const retroBudget = Object.freeze({ ...triagerBudget });
 export type QualificationLimits = {
   readonly requests: number;
   readonly tools: number;
@@ -104,7 +107,7 @@ export type QualificationLimits = {
  * holds no bound of its own: its prompt arrives whole, however large (the repository's environment and its own parts bound it). */
 export const promptWithinLimits = (prompt: string, limits: QualificationLimits) => Buffer.byteLength(prompt) <= limits.promptBytes;
 /** Budgets of the roles added after the Builder and the Reviewers, by `role:budget`. */
-const roleBudgets: Readonly<Record<string, QualificationLimits>> = { 'triager:triager-v1': triagerBudget };
+const roleBudgets: Readonly<Record<string, QualificationLimits>> = { 'triager:triager-v1': triagerBudget, 'retro:retro-v1': retroBudget };
 const laterRoleBudget = (role: string, modelBudget: string | undefined) => roleBudgets[`${role}:${modelBudget}`] ?? oauthQualification;
 /** Host policy -> limits; a budget never applies to a role it was not made for. A repository override (validated again here: never above
  * 8x) replaces only requests/tools/request timeout of `builder-v1` for the Builder or of `reviewer-v1` for Standards/Spec; an override
