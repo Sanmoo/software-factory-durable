@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readConfiguration } from '../../src/entrypoints/configuration.js';
-import { configurationDocument, parseFactoryDefinition } from '../../src/entrypoints/configuration-schema.js';
+import { definitionComposer, readConfiguration } from '../../src/entrypoints/configuration.js';
+import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // The `retro` block and `models.retro`: the fields, their defaults and the refusals of the Factory definition over the text alone, and the
@@ -167,6 +167,40 @@ test('AC3: a period equal to or above the retention of the Work details invalida
   if (!accepted.configuration.valid) return;
   assert.equal(accepted.configuration.effective.retro?.everyDays, 29);
   assert.equal(accepted.configuration.effective.retentionDays, 30);
+});
+
+test('AC3: a definition a repository gives is refused where its period reaches the retention, so no tip applies one', async () => {
+  const installation = parseInstallationConfiguration(
+    configurationDocument(`schemaVersion: 5
+githubApp: {appId: 1, privateKeyFile: credentials/app.pem}
+retentionDays: 30
+`),
+  );
+  assert.equal(installation.valid, true, JSON.stringify(installation));
+  if (!installation.valid) return;
+  // The composer every definition a repository gives passes: the tip at the start and each tip of a running controller.
+  const compose = definitionComposer<{ composed: true }>(
+    { ...installation.effective, sandboxes: [] },
+    async () => [],
+    async () => ({ status: 'composed', composed: { composed: true } }),
+  );
+  const definition = (everyDays: number) => {
+    const parsed = definitionOf({ retroModel: true, retro: `{everyDays: ${everyDays}}` });
+    assert.equal(parsed.valid, true, JSON.stringify(parsed));
+    if (!parsed.valid) throw new Error('unreachable');
+    return parsed.effective;
+  };
+  assert.deepEqual(await compose(definition(30)), {
+    status: 'refused',
+    errors: [
+      {
+        code: 'RETRO_EVERY_DAYS_ABOVE_RETENTION',
+        path: 'retro.everyDays',
+        message: 'everyDays must be smaller than retentionDays (30), the retention of the Work details.',
+      },
+    ],
+  });
+  assert.deepEqual(await compose(definition(29)), { status: 'composed', composed: { composed: true } }, 'a period below the retention composes');
 });
 
 test('AC1: without the block nothing changes and no period is checked against the retention', async () => {
