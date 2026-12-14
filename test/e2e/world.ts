@@ -140,6 +140,9 @@ const requiredChecksRule = (context: string) => ({
 });
 export type ListedWork = ListView['works'][number];
 
+/** `factory status` as the CLI prints it, with the Factory definition report the controller adds to the view. */
+type StatusShown = ControlStatus & { definition?: { commit: string | null; tip?: { commit: string; errors: { code: string }[] } | { unread: string } } };
+
 /** The repository of the Factory definition, when a "Dado" puts it there: its own branch, on its own App installation. */
 const definitionSource: FactoryDefinitionSource = { repository: 'acme/factory-definition', branch: 'factory', installationId: 7 };
 /** A valid factory.yaml: the models of the release's profile, no repository of its own (the world's configuration is the factory's). */
@@ -375,21 +378,19 @@ export class FactoryWorld {
   }
 
   /** `factory status`, as the CLI prints it. */
-  async status(): Promise<
-    ControlStatus & { definition?: { commit: string | null; tip?: { commit: string; errors: { code: string }[] } | { unread: string } } }
-  > {
-    const { cli } = await this.factory();
-    const result = await cli('status');
-    if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
-    const shown = result.json as ControlStatus;
-    this.runIds.add(shown.controller_run_id);
-    return shown;
+  async status(): Promise<StatusShown> {
+    return (await this.printedStatus('json')).view;
   }
 
   /** `factory status` as the CLI prints it without `--json`: the text the Operator reads, with the view it printed parsed. */
-  async statusText(): Promise<{ text: string; view: ControlStatus }> {
+  async statusText(): Promise<{ text: string; view: StatusShown }> {
+    return this.printedStatus('text');
+  }
+
+  /** `factory status` in the given form, with the view it printed: the text is the same view, printed. */
+  private async printedStatus(format: 'json' | 'text'): Promise<{ text: string; view: StatusShown }> {
     const { cli } = await this.factory();
-    const result = await cli.text('status');
+    const result = format === 'json' ? await cli('status') : await cli.text('status');
     if (result.code !== 0) throw new Error(`factory status saiu com ${result.code}: ${result.stderr}`);
     const view = result.json as ControlStatus;
     this.runIds.add(view.controller_run_id);

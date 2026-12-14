@@ -4,6 +4,7 @@ import { After, Given, Then, When, setDefaultTimeout, setWorldConstructor } from
 import type { ControlStatus, QuestionView, RefusedTicketView, ShowView } from '../../src/control/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { failedGateReason } from '../control/publication-doubles.js';
+import { previousDefinitionLine } from '../dashboard/previous-definition.js';
 import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
@@ -1608,9 +1609,6 @@ Then('a CLI mostra a Definição da fábrica do merge na Execução do Ticket {s
 const transitionItems = (view: ControlStatus) =>
   (view.definitionTransitions ?? []).map(({ work_id, executionId, commit }) => ({ work_id, executionId, commit }));
 
-/** The Painel's line of the Executions still running under the Factory definition the installation replaced. */
-const previousDefinition = (page: string) => /<p class="note">([\s\S]*?Definição da fábrica anterior[\s\S]*?)<\/p>/.exec(page)?.[1];
-
 /**
  * `status` in the text and in `--json`, once `holds` on the transition each one prints; the factory works until then. The text and `--json`
  * print the same view, so a step fails when either of them leaves a transition out.
@@ -1651,7 +1649,7 @@ Then('o Painel mostra a transição só na Execução do Ticket {string}', async
   const [work] = await worksOf(this, name);
   if (!work) throw new Error(`a CLI não mostra Trabalho do Ticket "${name}"`);
   return homeShown(this, `o Painel não mostra a transição da Execução do Ticket "${name}"`, page => {
-    const shown = previousDefinition(page);
+    const shown = previousDefinitionLine(page);
     const works = [...(shown ?? '').matchAll(/\/works\/([^"/]+)/g)].map(match => decodeURIComponent(match[1]!));
     return shown !== undefined && works.length > 0 && works.every(item => item === work.work_id) && shown.includes(previous);
   });
@@ -1664,7 +1662,7 @@ Then('a CLI deixa de mostrar a transição da Execução do Ticket {string}', fu
   );
 });
 Then('o Painel deixa de mostrar a transição', function (this: FactoryWorld) {
-  return homeShown(this, 'o Painel continua mostrando a transição', page => previousDefinition(page) === undefined);
+  return homeShown(this, 'o Painel continua mostrando a transição', page => previousDefinitionLine(page) === undefined);
 });
 Then('a fábrica não reiniciou', async function (this: FactoryWorld) {
   await this.status();

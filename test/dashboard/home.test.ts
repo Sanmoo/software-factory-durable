@@ -6,6 +6,7 @@ import { page } from '../../src/dashboard/page.js';
 import { routes } from '../../src/dashboard/routes.js';
 import type { Envelope } from '../../src/protocol/index.js';
 import { hostile, hostileView, markedView } from './leaf-walk.js';
+import { previousDefinitionLine } from './previous-definition.js';
 
 type ListWork = ListView['works'][number];
 
@@ -295,16 +296,13 @@ test('the main screen never shows an application waiting for Slots: a Factory de
   assert.ok(!text.includes('então reinicia'), text);
 });
 
-/** The main screen's line of the Executions still running under the Factory definition the installation replaced. */
-const previousDefinition = (text: string) => /<p class="note">([\s\S]*?Definição da fábrica anterior[\s\S]*?)<\/p>/.exec(text)?.[1];
-
 test('the main screen names the Executions still running under the previous Factory definition, with the commit each fixed', async () => {
   const commit = 'e'.repeat(40);
   const { text } = await rendered(() => list([blocked]), {
     ...status,
     definitionTransitions: [{ work_id: 'w-1', executionId: 'x-1', commit }],
   } as unknown as ControlStatus);
-  const shown = previousDefinition(text);
+  const shown = previousDefinitionLine(text);
   assert.ok(shown !== undefined, text);
   assert.ok(shown.includes('1 Execução continua'), shown);
   assert.ok(shown.includes('w-1') && shown.includes(`/works/w-1`), shown);
@@ -316,7 +314,7 @@ test('the main screen names the Executions still running under the previous Fact
 
 test('the main screen says nothing about a previous Factory definition when every Execution is in the one in force', async () => {
   const { text } = await rendered(() => list([blocked]), status);
-  assert.equal(previousDefinition(text), undefined, text);
+  assert.equal(previousDefinitionLine(text), undefined, text);
   const two = await rendered(() => list([blocked]), {
     ...status,
     definitionTransitions: [
@@ -324,5 +322,5 @@ test('the main screen says nothing about a previous Factory definition when ever
       { work_id: 'w-2', executionId: 'x-2', commit: '2'.repeat(40) },
     ],
   } as unknown as ControlStatus);
-  assert.ok(previousDefinition(two.text)!.includes('2 Execuções continuam'), two.text);
+  assert.ok(previousDefinitionLine(two.text)!.includes('2 Execuções continuam'), two.text);
 });

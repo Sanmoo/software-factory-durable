@@ -15,7 +15,7 @@ import { applyLabel, remoteIssue, removeLabel, type Remote, type RemoteIssue } f
 import { card, jiraSource, relabel } from '../control/jira-doubles.js';
 import { call, hang, trackerWrites, triageWorld } from '../control/triage-investigation-fixture.js';
 import { until } from '../runner/budget.js';
-import { inProcessOperator as cliOperator, type CliResult } from './triage-cli-fixture.js';
+import { inProcessOperator as cliOperator, type CliResult, type InProcessOperator } from './triage-cli-fixture.js';
 
 // The operator's interventions on a Triage request, through the CLI's `main` in-process over the real controller socket; the CLI as a
 // process (identity on stderr, exit code, one result on stdout) is in triage-intervention-cli.test.ts.
@@ -36,14 +36,16 @@ type World = Awaited<ReturnType<typeof triageWorld>>;
  * The CLI of every test of this file. Whatever a command prints (the receipts of `cancel`, `release` and `complete`, accepted
  * or not, and the views read beside them) is metadata: the Ticket text and the Verdict text are in none of it.
  */
-async function operator(t: Parameters<typeof cliOperator>[0], w: World): Promise<(...args: string[]) => Promise<CliResult>> {
+async function operator(t: Parameters<typeof cliOperator>[0], w: World): Promise<InProcessOperator> {
   const cli = await cliOperator(t, w);
-  return async (...args) => {
+  const checked = async (...args: string[]) => {
     const result = await cli(...args);
     for (const canary of [bodyCanary, verdictCanary])
       assert.ok(!(result.stdout + result.stderr).includes(canary), `${canary} in the output of \`factory ${args.join(' ')}\``);
     return result;
   };
+  // The text of the same command is checked the same way: it is the same view printed.
+  return Object.assign(checked, { text: checked });
 }
 type Receipt = TriageInterventionReceipt;
 const receiptOf = (result: CliResult) => result.json as Receipt;
