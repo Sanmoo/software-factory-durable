@@ -1,17 +1,7 @@
 import { impediment } from '../rules/impediment-owner.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type {
-  ControlInput,
-  ControlReceipt,
-  DescriptionGateView,
-  DivergenceView,
-  ExecutionView,
-  PublicationDiscovery,
-  PublicationView,
-  ObservedStackStop,
-  StackStop,
-} from '../types.js';
+import type { ControlInput, ControlReceipt, DescriptionGateView, DivergenceView, ExecutionView, PublicationDiscovery, PublicationView } from '../types.js';
 import {
   failingReconciliation,
   lostCommit,
@@ -48,8 +38,6 @@ import {
 import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
-import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
-import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
 import { linkRequest } from './admission.js';
 import { allOf, currentExecution, guardedChange, loadWork, openCurrentWork, reconcilableWork, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
@@ -203,134 +191,6 @@ type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 // Ticket 25: a cancelled Work's attempted publication is still reconciled (publicationStep gates what may happen to it).
 const onWork = <T>(session: Session, work_id: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>, reconcile = false) =>
   guardedChange(session, work_id, reconcile ? reconcilableWork : openCurrentWork, change);
-
-/**
- * The native stack a Stacked Work's own pull request joined, right above its Base's: recorded once, while that pull request is still its
- * own and, after a retarget to the stack's top, while that top is still the recorded Base.
- */
-export async function recordStack(
-  session: Session,
-  work_id: string,
-  input: { base: string; ticket: string; basePullRequest: number; pullRequest: number; stack: number },
-): Promise<'recorded' | 'stale'> {
-  return onWork(session, work_id, work => {
-    if ((work.stack && (work.stack.stack !== null || work.stack.base !== input.base)) || work.publication?.pullRequest?.number !== input.pullRequest)
-      return 'stale' as const;
-    work.stack = {
-      ...work.stack,
-      base: input.base,
-      ticket: input.ticket,
-      basePullRequest: input.basePullRequest,
-      stack: input.stack,
-      at: new Date().toISOString(),
-    };
-    history(work, 'stack-joined', null, `#${input.pullRequest} on #${input.basePullRequest} in stack ${input.stack}`);
-    return 'recorded' as const;
-  });
-}
-
-/**
- * The own pull request retargeted to the branch of the stack's top, another Work of the Factory, which becomes its Base: it joins the stack
- * once it contains that top's head (the stack rebase Repair takes it there). Recorded while the pull request is still its own, off any stack.
- */
-export async function retargetStack(
-  session: Session,
-  work_id: string,
-  input: { base: string; ticket: string; basePullRequest: number; branch: string; pullRequest: number },
-): Promise<'recorded' | 'stale'> {
-  return onWork(session, work_id, work => {
-    const publication = work.publication;
-    const pull = publication?.pullRequest;
-    if (work.stack?.stack != null || !publication || pull?.number !== input.pullRequest) return 'stale' as const;
-    const at = new Date().toISOString();
-    history(work, 'stack-retargeted', null, `#${input.pullRequest}:${publication.base}->${input.branch} (top #${input.basePullRequest})`);
-    publication.base = input.branch;
-    publication.pullRequest = { ...pull, base: input.branch };
-    publication.updatedAt = at;
-    work.stack = { base: input.base, ticket: input.ticket, basePullRequest: input.basePullRequest, stack: null, at };
-    return 'recorded' as const;
-  });
-}
-
-/**
- * A Work above in a pile its Base moved: its pull request left native stack `stack` with the pile, so it joins again right above its Base
- * once it contains that Base's head, as a retargeted one does. Recorded only while it is still recorded on that stack.
- */
-export async function leaveStack(session: Session, work_id: string, stack: number): Promise<'recorded' | 'stale'> {
-  return onWork(session, work_id, work => {
-    if (work.stack?.stack !== stack) return 'stale' as const;
-    work.stack = { ...work.stack, stack: null };
-    return 'recorded' as const;
-  });
-}
-
-/**
- * The stop of an open Stacked Work, with its `STACK_STOPPED` Impediment, or none: a stop that persists keeps its instant (and so its
- * Notice); `null` lifts only a stop of one of the `lifts` causes, the ones the caller's read can see gone.
- */
-export async function recordStackStop(
-  session: Session,
-  work_id: string,
-  stop: ObservedStackStop | null,
-  lifts: readonly StackStop['cause'][],
-): Promise<'stopped' | 'resumed' | 'unchanged' | 'stale'> {
-  return onWork(session, work_id, work => {
-    const at = new Date().toISOString();
-    const current = work.stackStop ?? null;
-    const others = work.impediments.filter(item => item.code !== stackStopImpediment);
-    if (stop) {
-      const next = { ...stop, since: at } as StackStop;
-      if (sameStop(current, next)) return 'unchanged' as const;
-      work.stackStop = next;
-      work.impediments = [...others, impediment({ code: stackStopImpediment, scope: 'work', since: at, nextStep: stackStopStep(next) })];
-      history(work, 'stack-stopped', null, stackStopStep(next));
-      return 'stopped' as const;
-    }
-    if (!current || !lifts.includes(current.cause)) return 'unchanged' as const;
-    work.stackStop = null;
-    work.impediments = others;
-    history(work, 'stack-resumed', null, current.cause);
-    return 'resumed' as const;
-  });
-}
-
-/** The verified content moves to the adopted head; the head the Reviewers verified is kept. */
-function moveVerified(publication: PublicationView, adoption: BaseMergeAdoption) {
-  const verified = publication.verified;
-  if (verified?.head === adoption.from.head && !retargetedOnly(adoption))
-    publication.verified = { ...verified, head: adoption.to.head, basisHead: verified.basisHead ?? adoption.from.head };
-}
-/** A base change the discovery recorded is lifted: the next discovery re-reads with the trunk as the base. */
-function liftBaseChange(work: WorkRecord, publication: PublicationView) {
-  if (publication.state !== 'base-changed') return;
-  publication.state = 'awaiting-discovery';
-  publication.baseChange = null;
-  work.impediments = work.impediments.filter(item => item.code !== baseChangeImpediment);
-}
-
-/**
- * GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's branch and head, while that pull
- * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round). Only
- * retargeted, the pull request keeps its head on the trunk, and the Repair onto the trunk follows.
- */
-export async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption): Promise<'adopted' | 'stale'> {
-  return onWork(session, work_id, work => {
-    const publication = work.publication;
-    const pull = publication?.pullRequest;
-    if (!publication || pull?.headSha !== adoption.from.head || publication.base !== adoption.from.branch) return 'stale' as const;
-    const at = new Date().toISOString();
-    publication.base = adoption.to.branch;
-    publication.pullRequest = { ...pull, base: adoption.to.branch, headSha: adoption.to.head };
-    publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), adoption.to.head])].slice(-20);
-    moveVerified(publication, adoption);
-    publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
-    liftBaseChange(work, publication);
-    publication.updatedAt = at;
-    const { from, to } = adoption;
-    history(work, 'publication-base-merge-adopted', null, `#${pull.number}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
-    return 'adopted' as const;
-  });
-}
 
 /**
  * A reconciliation that produced nothing publishable (e.g. FETCH_HEAD was another tip, the tip was not preserved) settles its authorization
