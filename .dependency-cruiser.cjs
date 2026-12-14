@@ -28,7 +28,7 @@ const allowed = {
   dashboard: ['contracts', 'protocol', 'control'],
 };
 
-const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|retro-cli|retro-cli-arguments|command-flags|operator-cli|setup|doctor|alert|image-cleanup|configuration|configuration-document|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\.ts$|^src/entrypoints/(controller|worker|triager|dashboard)(\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack|release)/|^(\.dependency-cruiser\.cjs|eslint\.config\.mjs)$`;
+const classified = `^(src|test)/(${zones.join('|')})/|^src/entrypoints/(cli|cli-arguments|triage-cli|triage-cli-arguments|retro-cli|retro-cli-arguments|command-flags|operator-cli|setup|doctor|alert|image-cleanup|configuration|configuration-document|configuration-schema|factory-definition|dashboard-configuration|release|release-build)\.ts$|^src/entrypoints/(controller|worker|triager|retrospector|dashboard)(\.ts$|/)|^test/(entrypoints|architecture|runner|e2e)/|^scripts/(test-runner|agent-checks|skill-pack|release)/|^(\.dependency-cruiser\.cjs|eslint\.config\.mjs)$`;
 
 const compositions = {
   cli: ['contracts', 'protocol', 'records', 'sandbox', 'control', 'workers'],
@@ -36,6 +36,8 @@ const compositions = {
   worker: ['contracts', 'workers', 'protocol', 'records'],
   // Spec #68 §6: the agent of a Triager attempt runs the Workers session with the shell of the Sandbox's Investigation Environment.
   triager: ['contracts', 'workers', 'sandbox', 'protocol', 'records'],
+  // Spec #952 ticket #955: the agent of a Retrospector attempt runs the same session machinery with the shell of the environment.
+  retrospector: ['contracts', 'workers', 'sandbox', 'protocol', 'records'],
   // `factory web`: the Painel and the parser of its own config.yaml block, never the Sandbox the rest of the configuration names.
   dashboard: ['contracts', 'protocol', 'dashboard'],
 };

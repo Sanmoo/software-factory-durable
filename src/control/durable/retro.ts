@@ -95,8 +95,7 @@ export async function readRetroDocuments(session: Session): Promise<RetroDocumen
 }
 
 /** Every recorded Retro, in arrival order, as the Operator reads it. */
-export const readRetros = async (session: Session): Promise<RetroRecord[]> =>
-  (await readRetroDocuments(session)).map(document => document.retro!);
+export const readRetros = async (session: Session): Promise<RetroRecord[]> => (await readRetroDocuments(session)).map(document => document.retro!);
 
 /** One recorded Retro document, or nothing. */
 export const readRetroDocument = async (session: Session, retro_id: string): Promise<RetroDocument | undefined> =>
@@ -359,11 +358,20 @@ export function retroDesk(deps: { session: Session } & RetroAcceptDependencies) 
 /** The cost of the installation's Retros as `factory usage` shows it: the Retrospector is no Work's role, so it never enters a Work's total. */
 export function retroUsageView(documents: readonly RetroDocument[]) {
   const items = documents.flatMap(document =>
-    document.retro ? [{ retro_id: document.retro.retro_id, repository: document.retro.repository, state: document.retro.state, usd: document.retro.costUsd }] : [],
+    document.retro
+      ? [{ retro_id: document.retro.retro_id, repository: document.retro.repository, state: document.retro.state, usd: document.retro.costUsd }]
+      : [],
   );
   const measured = items.filter(item => item.usd !== null);
   return {
-    state: items.length === 0 ? ('none' as const) : measured.length === items.length ? ('measured' as const) : measured.length ? ('partial' as const) : ('unavailable' as const),
+    state:
+      items.length === 0
+        ? ('none' as const)
+        : measured.length === items.length
+          ? ('measured' as const)
+          : measured.length
+            ? ('partial' as const)
+            : ('unavailable' as const),
     usd: measured.reduce((total, item) => total + (item.usd ?? 0), 0),
     count: items.length,
     items,

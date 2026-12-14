@@ -56,8 +56,7 @@ export type RetroResultContext = {
 };
 
 export type RetroResultCheck =
-  | { valid: true; works: RetroWorkResult[]; candidates: RetroCandidateView[]; discarded: number }
-  | { valid: false; errors: RetroResultError[] };
+  { valid: true; works: RetroWorkResult[]; candidates: RetroCandidateView[]; discarded: number } | { valid: false; errors: RetroResultError[] };
 
 /** The bounds of one Candidate: the Nota do Builder's limits (#936) are the full validation's; these keep one text bounded. */
 export const retroResultLimits = { title: 200, text: 4000, moment: 300, reference: 200, candidates: 200 } as const;
@@ -68,119 +67,205 @@ const oneOf = <T extends string>(values: readonly T[], value: unknown): T | null
   typeof value === 'string' && (values as readonly string[]).includes(value) ? (value as T) : null;
 const object = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-const bounded = (value: unknown, max: number): string | null =>
-  typeof value === 'string' && value.trim().length > 0 && value.length <= max ? value : null;
+const bounded = (value: unknown, max: number): string | null => (typeof value === 'string' && value.trim().length > 0 && value.length <= max ? value : null);
 
-/** The states of the handed Works, in the order the Retro handed them: one entry each, never a Work it did not hand over. */
-function worksOf(input: Record<string, unknown>, context: RetroResultContext, errors: RetroResultError[]): RetroWorkResult[] {
-  const listed = input.works;
-  if (!Array.isArray(listed)) {
-    errors.push({ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the state of every Work handed to this Retro, in `works`.' });
-    return [];
-  }
+/** A parsed item, or the refusal that names what it lacks. */
+type Parsed<T> = { ok: true; value: T } | { ok: false; error: RetroResultError };
+const refused = (code: string, message: string): Parsed<never> => ({ ok: false, error: { code, message } });
+
+/** The identity and the state an entry of `works` names, when they are its own. */
+function workIdentity(entry: unknown, index: number): Parsed<{ work_id: string; state: RetroWorkState; item: Record<string, unknown> }> {
+  const item = object(entry);
+  const work_id = typeof item?.work_id === 'string' ? item.work_id : null;
+  const state = stateOf(item?.state);
+  if (!item || work_id === null || state === null)
+    return refused('RETRO_RESULT_WORK_INVALID', `Entry ${index + 1} of \`works\` needs \`work_id\` and one of ${retroWorkStates.join(', ')}.`);
+  return { ok: true, value: { work_id, state, item } };
+}
+
+/** The reference an entry of `works` names: only an addressed Work names one, and it is then required. */
+function workReference(item: Record<string, unknown>, work_id: string, state: RetroWorkState): Parsed<string | null> {
+  const reference = item.reference === undefined || item.reference === null ? null : bounded(item.reference, retroResultLimits.reference);
+  if (state === 'addressed' && reference === null)
+    return refused('RETRO_RESULT_REFERENCE_MISSING', `${work_id} is addressed: name the commit of the clone that treated it in \`reference\`.`);
+  if (state !== 'addressed' && reference !== null)
+    return refused('RETRO_RESULT_REFERENCE_UNEXPECTED', `${work_id} is ${state}: only an addressed Work names a reference.`);
+  return { ok: true, value: reference };
+}
+
+/** One entry of `works`: a handed Work stated once, with its state and, only when addressed, its reference. */
+function workEntryOf(
+  entry: unknown,
+  handed: ReadonlyMap<string, { work_id: string; ticket: string }>,
+  stated: ReadonlySet<string>,
+  index: number,
+): Parsed<RetroWorkResult> {
+  const identity = workIdentity(entry, index);
+  if (!identity.ok) return identity;
+  const { work_id, state, item } = identity.value;
+  const known = handed.get(work_id);
+  if (!known) return refused('RETRO_RESULT_WORK_UNKNOWN', `${work_id} was not handed to this Retro: state only the Works of the activation data.`);
+  if (stated.has(work_id)) return refused('RETRO_RESULT_WORK_REPEATED', `${work_id} is stated more than once.`);
+  const reference = workReference(item, work_id, state);
+  if (!reference.ok) return reference;
+  return { ok: true, value: { work_id, ticket: known.ticket, state, reference: reference.value } };
+}
+
+/** The states the result gives, in the order the Retro handed the Works; the refusals are appended to `errors`. */
+function statedWorks(listed: readonly unknown[], context: RetroResultContext, errors: RetroResultError[]): RetroWorkResult[] {
   const handed = new Map(context.handed.map(work => [work.work_id, work]));
   const stated = new Map<string, RetroWorkResult>();
   for (const [index, entry] of listed.entries()) {
-    const item = object(entry);
-    const work_id = typeof item?.work_id === 'string' ? item.work_id : null;
-    const state = stateOf(item?.state);
-    if (!item || work_id === null || state === null) {
-      errors.push({ code: 'RETRO_RESULT_WORK_INVALID', message: `Entry ${index + 1} of \`works\` needs \`work_id\` and one of ${retroWorkStates.join(', ')}.` });
-      continue;
-    }
-    const known = handed.get(work_id);
-    if (!known) {
-      errors.push({ code: 'RETRO_RESULT_WORK_UNKNOWN', message: `${work_id} was not handed to this Retro: state only the Works of the activation data.` });
-      continue;
-    }
-    if (stated.has(work_id)) {
-      errors.push({ code: 'RETRO_RESULT_WORK_REPEATED', message: `${work_id} is stated more than once.` });
-      continue;
-    }
-    const reference = item.reference === undefined || item.reference === null ? null : bounded(item.reference, retroResultLimits.reference);
-    if (state === 'addressed' && reference === null) {
-      errors.push({ code: 'RETRO_RESULT_REFERENCE_MISSING', message: `${work_id} is addressed: name the commit of the clone that treated it in \`reference\`.` });
-      continue;
-    }
-    if (state !== 'addressed' && reference !== null) {
-      errors.push({ code: 'RETRO_RESULT_REFERENCE_UNEXPECTED', message: `${work_id} is ${state}: only an addressed Work names a reference.` });
-      continue;
-    }
-    stated.set(work_id, { work_id, ticket: known.ticket, state, reference });
+    const parsed = workEntryOf(entry, handed, new Set(stated.keys()), index);
+    if (parsed.ok) stated.set(parsed.value.work_id, parsed.value);
+    else errors.push(parsed.error);
   }
-  const missing = context.handed.filter(work => !stated.has(work.work_id));
-  if (missing.length)
-    errors.push({
-      code: 'RETRO_RESULT_WORK_MISSING',
-      message: `No state for ${missing.map(work => work.ticket).join(', ')}: every Work handed to this Retro needs one of ${retroWorkStates.join(', ')}.`,
-    });
-  const investigated = [...stated.values()].filter(work => work.state === 'investigated').length;
-  if (investigated > context.investigatedWorks)
-    errors.push({
-      code: 'RETRO_RESULT_INVESTIGATED_OVER_CEILING',
-      message: `${investigated} Works are investigated; the configuration allows ${context.investigatedWorks} (retro.investigatedWorks).`,
-    });
-  // The Retro's own order is the activation data's, so the Operator reads the Works as the Retro handed them.
   return context.handed.flatMap(work => stated.get(work.work_id) ?? []);
 }
 
+/** The Works a result left out, and the ones over the ceiling of investigated Works: each is a refusal of the whole result. */
+function worksCoverage(context: RetroResultContext, works: readonly RetroWorkResult[]): RetroResultError[] {
+  const stated = new Set(works.map(work => work.work_id));
+  const missing = context.handed.filter(work => !stated.has(work.work_id));
+  const investigated = works.filter(work => work.state === 'investigated').length;
+  return [
+    ...(missing.length
+      ? [
+          {
+            code: 'RETRO_RESULT_WORK_MISSING',
+            message: `No state for ${missing.map(work => work.ticket).join(', ')}: every Work handed to this Retro needs one of ${retroWorkStates.join(', ')}.`,
+          },
+        ]
+      : []),
+    ...(investigated > context.investigatedWorks
+      ? [
+          {
+            code: 'RETRO_RESULT_INVESTIGATED_OVER_CEILING',
+            message: `${investigated} Works are investigated; the configuration allows ${context.investigatedWorks} (retro.investigatedWorks).`,
+          },
+        ]
+      : []),
+  ];
+}
+
+/** The states of the handed Works, in the order the Retro handed them: one entry each, never a Work it did not hand over. */
+function worksOf(input: Record<string, unknown>, context: RetroResultContext, errors: RetroResultError[]): RetroWorkResult[] {
+  if (!Array.isArray(input.works)) {
+    errors.push({ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the state of every Work handed to this Retro, in `works`.' });
+    return [];
+  }
+  const works = statedWorks(input.works, context, errors);
+  errors.push(...worksCoverage(context, works));
+  return works;
+}
+
+/** One citation of a Candidate: a handed Work and the moment that sustains it. */
+function evidenceOf(
+  cited: unknown,
+  handed: ReadonlyMap<string, { work_id: string; ticket: string }>,
+  at: string,
+  position: number,
+): Parsed<RetroCandidateView['works'][number]> {
+  const citation = object(cited);
+  const work_id = typeof citation?.work_id === 'string' ? citation.work_id : null;
+  const moment = bounded(citation?.moment, retroResultLimits.moment);
+  const work = work_id === null ? undefined : handed.get(work_id);
+  if (!citation || !work || moment === null)
+    return refused(
+      'RETRO_RESULT_EVIDENCE_INVALID',
+      `${at}, evidence ${position + 1}: cite a handed Work by \`work_id\` and the \`moment\` (up to ${retroResultLimits.moment} characters) that sustains it.`,
+    );
+  return { ok: true, value: { work_id: work.work_id, ticket: work.ticket, moment } };
+}
+
+/** Where a Candidate goes and who acts on it: only a Factory Candidate names an audience, and it needs one. */
+function destinationOf(destination: RetroDestination | null, audience: RetroAudience | null, at: string): Parsed<RetroAudience | null> {
+  if (destination === 'factory' && audience === null)
+    return refused('RETRO_RESULT_AUDIENCE_MISSING', `${at} goes to the Factory: name its \`audience\` (${retroAudiences.join(', ')}).`);
+  if (destination !== 'factory' && audience !== null)
+    return refused('RETRO_RESULT_AUDIENCE_UNEXPECTED', `${at} goes to the repository: only a Factory Candidate names an audience.`);
+  return { ok: true, value: audience };
+}
+
+/** A Candidate's own fields, or the refusal that names what it lacks. */
+function candidateFields(
+  item: Record<string, unknown>,
+  at: string,
+): Parsed<{ destination: RetroDestination; audience: RetroAudience | null; category: RetroCategory; title: string; text: string }> {
+  const destination = oneOf(retroDestinations, item.destination);
+  const category = oneOf(retroCategories, item.category);
+  const title = bounded(item.title, retroResultLimits.title);
+  const text = bounded(item.text, retroResultLimits.text);
+  const audience = item.audience === undefined || item.audience === null ? null : oneOf(retroAudiences, item.audience);
+  if (destination === null || category === null || title === null || text === null)
+    return refused(
+      'RETRO_RESULT_CANDIDATE_INVALID',
+      `${at} needs \`destination\` (${retroDestinations.join(', ')}), \`category\` (${retroCategories.join(', ')}), a \`title\` up to ${retroResultLimits.title} characters and a \`text\` up to ${retroResultLimits.text}.`,
+    );
+  const who = destinationOf(destination, audience, at);
+  if (!who.ok) return who;
+  return { ok: true, value: { destination, audience: who.value, category, title, text } };
+}
+
+/** The Works a Candidate cites; a Candidate that cites none is a refusal. */
+function evidenceList(
+  item: Record<string, unknown>,
+  handed: ReadonlyMap<string, { work_id: string; ticket: string }>,
+  at: string,
+): Parsed<RetroCandidateView['works']> {
+  const evidence = Array.isArray(item.evidence) ? item.evidence : [];
+  const works: RetroCandidateView['works'] = [];
+  for (const [index, cited] of evidence.entries()) {
+    const parsed = evidenceOf(cited, handed, at, index);
+    if (!parsed.ok) return parsed;
+    works.push(parsed.value);
+  }
+  if (!works.length)
+    return refused('RETRO_RESULT_EVIDENCE_MISSING', `${at} cites no Work in \`evidence\`: a Candidate needs at least one moment that sustains it.`);
+  return { ok: true, value: works };
+}
+
+/** One entry of `candidates`, or the refusal that names what it lacks (a Candidate of a destination that is off is discarded later). */
+function candidateOf(entry: unknown, handed: ReadonlyMap<string, { work_id: string; ticket: string }>, position: number): Parsed<RetroCandidateView> {
+  const at = `Candidate ${position + 1}`;
+  const item = object(entry);
+  if (!item) return refused('RETRO_RESULT_CANDIDATE_INVALID', `${at} must be an object.`);
+  const fields = candidateFields(item, at);
+  if (!fields.ok) return fields;
+  const evidence = evidenceList(item, handed, at);
+  if (!evidence.ok) return evidence;
+  return { ok: true, value: { ...fields.value, works: evidence.value } };
+}
+
 /** The Candidates, in the order the agent gave them (severity), dropping the ones of a destination that is off. */
-function candidatesOf(input: Record<string, unknown>, context: RetroResultContext, errors: RetroResultError[]): { kept: RetroCandidateView[]; discarded: number } {
-  const listed = input.candidates;
-  if (!Array.isArray(listed)) {
-    errors.push({ code: 'RETRO_RESULT_CANDIDATES_INVALID', message: 'The result must list its Candidates in `candidates` (an empty list when it proposes nothing).' });
+function candidatesOf(
+  input: Record<string, unknown>,
+  context: RetroResultContext,
+  errors: RetroResultError[],
+): { kept: RetroCandidateView[]; discarded: number } {
+  if (!Array.isArray(input.candidates)) {
+    errors.push({
+      code: 'RETRO_RESULT_CANDIDATES_INVALID',
+      message: 'The result must list its Candidates in `candidates` (an empty list when it proposes nothing).',
+    });
     return { kept: [], discarded: 0 };
   }
-  if (listed.length > retroResultLimits.candidates)
-    errors.push({ code: 'RETRO_RESULT_CANDIDATES_OVER_CEILING', message: `The result lists ${listed.length} Candidates; at most ${retroResultLimits.candidates} are accepted.` });
+  if (input.candidates.length > retroResultLimits.candidates)
+    errors.push({
+      code: 'RETRO_RESULT_CANDIDATES_OVER_CEILING',
+      message: `The result lists ${input.candidates.length} Candidates; at most ${retroResultLimits.candidates} are accepted.`,
+    });
   const handed = new Map(context.handed.map(work => [work.work_id, work]));
   const kept: RetroCandidateView[] = [];
   let discarded = 0;
-  for (const [index, entry] of listed.entries()) {
-    const item = object(entry);
-    const at = `Candidate ${index + 1}`;
-    const destination = oneOf(retroDestinations, item?.destination);
-    const category = oneOf(retroCategories, item?.category);
-    const title = bounded(item?.title, retroResultLimits.title);
-    const text = bounded(item?.text, retroResultLimits.text);
-    const audience = item?.audience === undefined || item?.audience === null ? null : oneOf(retroAudiences, item.audience);
-    if (!item || destination === null || category === null || title === null || text === null) {
-      errors.push({
-        code: 'RETRO_RESULT_CANDIDATE_INVALID',
-        message: `${at} needs \`destination\` (${retroDestinations.join(', ')}), \`category\` (${retroCategories.join(', ')}), a \`title\` up to ${retroResultLimits.title} characters and a \`text\` up to ${retroResultLimits.text}.`,
-      });
+  for (const [position, entry] of input.candidates.entries()) {
+    const parsed = candidateOf(entry, handed, position);
+    if (!parsed.ok) {
+      errors.push(parsed.error);
       continue;
     }
-    if (destination === 'factory' && audience === null) {
-      errors.push({ code: 'RETRO_RESULT_AUDIENCE_MISSING', message: `${at} goes to the Factory: name its \`audience\` (${retroAudiences.join(', ')}).` });
-      continue;
-    }
-    if (destination !== 'factory' && audience !== null) {
-      errors.push({ code: 'RETRO_RESULT_AUDIENCE_UNEXPECTED', message: `${at} goes to the repository: only a Factory Candidate names an audience.` });
-      continue;
-    }
-    const evidence = Array.isArray(item.evidence) ? item.evidence : [];
-    const works = evidence.flatMap((cited, position) => {
-      const citation = object(cited);
-      const work_id = typeof citation?.work_id === 'string' ? citation.work_id : null;
-      const moment = bounded(citation?.moment, retroResultLimits.moment);
-      const work = work_id === null ? undefined : handed.get(work_id);
-      if (!citation || !work || moment === null) {
-        errors.push({
-          code: 'RETRO_RESULT_EVIDENCE_INVALID',
-          message: `${at}, evidence ${position + 1}: cite a handed Work by \`work_id\` and the \`moment\` (up to ${retroResultLimits.moment} characters) that sustains it.`,
-        });
-        return [];
-      }
-      return [{ work_id: work.work_id, ticket: work.ticket, moment }];
-    });
-    if (!works.length && !evidence.length)
-      errors.push({ code: 'RETRO_RESULT_EVIDENCE_MISSING', message: `${at} cites no Work in \`evidence\`: a Candidate needs at least one moment that sustains it.` });
-    if (!context.outputs[destination]) {
-      discarded += 1;
-      continue;
-    }
-    kept.push({ destination, audience, category, title, text, works });
+    if (!context.outputs[parsed.value.destination]) discarded += 1;
+    else kept.push(parsed.value);
   }
   return { kept, discarded };
 }

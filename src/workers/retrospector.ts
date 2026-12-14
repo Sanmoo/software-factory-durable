@@ -109,7 +109,14 @@ export function createRetrospector(configuration: RetrospectorConfiguration) {
       const bootstrap = join(directory, 'bootstrap.json');
       await writeFile(
         bootstrap,
-        JSON.stringify({ version: 1, attempt: request.attempt, endpoint, factoryRoot: configuration.root, prompt, profile: { ...configuration.profile, directory: profile } }),
+        JSON.stringify({
+          version: 1,
+          attempt: request.attempt,
+          endpoint,
+          factoryRoot: configuration.root,
+          prompt,
+          profile: { ...configuration.profile, directory: profile },
+        }),
         { mode: 0o600, flag: 'wx' },
       );
       return {
@@ -151,7 +158,8 @@ export async function runRetrospectorAgent(
   const signal = AbortSignal.any([options.signal, lifetime.signal]);
   const ask = asker(channel);
   const host: RetrospectorHost = {
-    conclude: async result => (await ask('retrospector-conclude', z.record(z.string(), z.json()).parse(result))) as Awaited<ReturnType<RetrospectorHost['conclude']>>,
+    conclude: async result =>
+      (await ask('retrospector-conclude', z.record(z.string(), z.json()).parse(result))) as Awaited<ReturnType<RetrospectorHost['conclude']>>,
   };
   try {
     let completion: z.infer<typeof completionSchema>;

@@ -36,7 +36,10 @@ export const withoutHostPaths = (text: string) => text.replace(hostPath, '<path>
 /** Whether a text names no absolute path of the Host. */
 export const hostPathFree = (text: string) => withoutHostPaths(text) === text;
 
-const line = (text: string) => withoutHostPaths(text).replace(/[\r\n]+/g, ' ').trim();
+const line = (text: string) =>
+  withoutHostPaths(text)
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
 const optional = (value: string | null | undefined) => (value === null || value === undefined || value === '' ? '' : ` · ${line(value)}`);
 const section = (title: string, items: readonly string[]) => [`## ${title}`, '', ...(items.length ? items.map(item => `- ${item}`) : ['- none']), ''];
 
@@ -46,32 +49,58 @@ const section = (title: string, items: readonly string[]) => [`## ${title}`, '',
  */
 export function retroWorkIndexText(facts: RetroWorkIndex): string {
   const cost = facts.costUsd === null ? 'not measured' : `${facts.costUsd.toFixed(2)} USD (SDK estimate)`;
-  return (
-    [
-      `# Work ${facts.ticket}`,
-      '',
-      `- Repository: ${facts.repository}`,
-      `- Result: ${facts.result}`,
-      `- Cost: ${cost}`,
-      `- Signals: ${facts.signals.length ? facts.signals.join(', ') : 'none'}`,
-      '',
-      ...section('Timeline', facts.timeline.map(moment => `${moment.at} ${line(moment.what)}`)),
-      ...section('Corrections', facts.corrections.map(reason => `${reason.at} ${reason.code}${optional(reason.subject)}`)),
-      ...section('Human repair requests', facts.humanRepairs.map(moment => `${moment.at} ${line(moment.what)}`)),
-      ...section('Human commits incorporated', facts.humanCommits.map(commit => `${commit.at} ${commit.commit} ${line(commit.summary)}`)),
-      ...section('Opinions', facts.opinions.map(opinion => `round ${opinion.round} · ${opinion.role} · ${opinion.conclusion}${optional(opinion.code)}`)),
-      ...section('Findings', facts.findings.map(finding => `round ${finding.round} · ${finding.role} · ${line(finding.summary)}`)),
-      ...section(
-        'Treatments',
-        facts.treatments.map(treatment => `round ${treatment.round} · ${treatment.role} · ${treatment.outcome} · ${line(treatment.finding)}${optional(treatment.justification)}`),
+  return [
+    `# Work ${facts.ticket}`,
+    '',
+    `- Repository: ${facts.repository}`,
+    `- Result: ${facts.result}`,
+    `- Cost: ${cost}`,
+    `- Signals: ${facts.signals.length ? facts.signals.join(', ') : 'none'}`,
+    '',
+    ...section(
+      'Timeline',
+      facts.timeline.map(moment => `${moment.at} ${line(moment.what)}`),
+    ),
+    ...section(
+      'Corrections',
+      facts.corrections.map(reason => `${reason.at} ${reason.code}${optional(reason.subject)}`),
+    ),
+    ...section(
+      'Human repair requests',
+      facts.humanRepairs.map(moment => `${moment.at} ${line(moment.what)}`),
+    ),
+    ...section(
+      'Human commits incorporated',
+      facts.humanCommits.map(commit => `${commit.at} ${commit.commit} ${line(commit.summary)}`),
+    ),
+    ...section(
+      'Opinions',
+      facts.opinions.map(opinion => `round ${opinion.round} · ${opinion.role} · ${opinion.conclusion}${optional(opinion.code)}`),
+    ),
+    ...section(
+      'Findings',
+      facts.findings.map(finding => `round ${finding.round} · ${finding.role} · ${line(finding.summary)}`),
+    ),
+    ...section(
+      'Treatments',
+      facts.treatments.map(
+        treatment => `round ${treatment.round} · ${treatment.role} · ${treatment.outcome} · ${line(treatment.finding)}${optional(treatment.justification)}`,
       ),
-      ...section('Validations', facts.validations.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.code)}`)),
-    ].join('\n')
-  );
+    ),
+    ...section(
+      'Validations',
+      facts.validations.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.code)}`),
+    ),
+  ].join('\n');
 }
 
 /** The activation's list of the Works and where their index is, as the Retrospector reads it. */
 export function retroIndexListing(facts: readonly { ticket: string; file: string; signals: readonly string[] }[], directory: string): string {
   if (!facts.length) return `No Work was handed to this Retro.\n`;
-  return [`The index of each handed Work is one file under ${directory}:`, '', ...facts.map(work => `- ${work.ticket}: ${directory}/${work.file} (signals: ${work.signals.join(', ') || 'none'})`), ''].join('\n');
+  return [
+    `The index of each handed Work is one file under ${directory}:`,
+    '',
+    ...facts.map(work => `- ${work.ticket}: ${directory}/${work.file} (signals: ${work.signals.join(', ') || 'none'})`),
+    '',
+  ].join('\n');
 }
