@@ -125,7 +125,7 @@ export const heldExecutions = (works: Work[]) => works.map(heldExecutionOf).filt
  * transition, shown while it lasts. An Execution in the commit in force shows nothing, and neither does one recorded before an Execution
  * fixed its commit: that commit is never inferred.
  */
-export function definitionTransitions(works: readonly Pick<Work, 'work_id' | 'execution'>[], commitInForce: string | null): DefinitionTransitionView[] {
+export function definitionTransitions(works: readonly Pick<Work, 'work_id' | 'execution'>[], commitInForce: string): DefinitionTransitionView[] {
   const items: DefinitionTransitionView[] = [];
   for (const { work_id, execution } of works) {
     const commit = execution?.definitionCommit;

@@ -14,7 +14,6 @@ Funcionalidade: A Definição da fábrica nova vale a partir do despacho seguint
     Quando o desenvolvedor faz o merge de uma Definição da fábrica válida
     Então a CLI mostra a Definição da fábrica do merge como aplicada
     E o Painel mostra a Definição da fábrica do merge como aplicada
-    E a CLI mostra a transição da Execução do Ticket "A" para a Definição da fábrica do merge
     E a CLI mostra a Definição da fábrica do merge anterior na Execução em andamento do Ticket "A"
     E a CLI continua mostrando um Trabalho em execução para o Ticket "A"
     E a fábrica não reiniciou

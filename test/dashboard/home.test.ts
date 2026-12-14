@@ -308,6 +308,7 @@ test('the main screen names the Executions still running under the previous Fact
   assert.ok(shown !== undefined, text);
   assert.ok(shown.includes('1 Execução continua'), shown);
   assert.ok(shown.includes('w-1') && shown.includes(`/works/w-1`), shown);
+  assert.ok(shown.includes('Execução x-1'), shown);
   assert.ok(shown.includes(commit), shown);
   // The line is the designed place of the field: the Installation block does not repeat it.
   assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('definitionTransitions'), text);

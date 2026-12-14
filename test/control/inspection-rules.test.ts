@@ -1968,10 +1968,3 @@ test('the transition lists the Executions still running under a replaced Factory
   ]);
   assert.deepEqual(definitionTransitions([], inForce), [], 'nothing to show without a Work in progress');
 });
-
-test('without a definition in force every committed Execution in progress is a transition, and the uncommitted ones are never one', () => {
-  const commit = 'c'.repeat(40);
-  assert.deepEqual(definitionTransitions([running('started', 'started', commit), running('legacy', 'started')], null), [
-    { work_id: 'w-started', executionId: 'started', commit },
-  ]);
-});
