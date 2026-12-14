@@ -66,6 +66,18 @@ export const bootRecordFields = {
       z.strictObject({ status: z.literal('lost'), at: instant, code: z.string() }),
     ])
     .optional(),
+  /**
+   * What the host read of a boot whose channel never opened, gathered before the machine was ended: the ingress' own answer to the last
+   * contact (its HTTP status when it gave one) and the beginning of the agent's boot log, read over the adapter's native exec. Nothing
+   * secret of the Factory travels into a guest, so nothing of it can appear here.
+   */
+  diagnosis: z
+    .strictObject({
+      at: instant,
+      ingress: z.strictObject({ status: z.number().int().min(100).max(599).optional(), detail: z.string().max(300).optional() }).optional(),
+      bootLog: z.string().max(2048).optional(),
+    })
+    .optional(),
   /** v2 ticket 08 (decision 3D): the `spec/`/`instructions/` versions the host re-sent into this boot at its start, their source boot and the boots whose versions were lost. */
   restored: z.strictObject({ restored: z.array(z.string()), from: z.string().nullable(), lost: z.array(z.string()) }).optional(),
 };

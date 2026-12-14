@@ -217,20 +217,39 @@ test('the Environment contract is verified once per key in a throwaway Sandbox r
     ['/bin/sh', '-c', 'pkill -x dockerd; pkill -x sshd; exit 0'],
   ]);
   const boot = commands[7]!;
+  // The value alone is quoted, so the shell reads the payload as an assignment of the agent's environment; the agent starts detached and
+  // the step watches that something of it stayed up before it answers.
+  assert.deepEqual(boot.slice(0, 2), ['/bin/sh', '-c']);
   assert.match(
-    boot.join(' '),
-    /^\/bin\/sh -c 'FACTORY_BOOT_PAYLOAD=\{"builder":"ssh-ed25519 [A-Za-z0-9+/=]+","boot":"verify-[a-f0-9]{12}"\}' setsid chroot \/img\/rootfs \/opt\/factory\/factory-agent boot >\/var\/log\/factory-boot\.log 2>&1 <\/dev\/null &$/,
+    boot[2]!,
+    /^FACTORY_BOOT_PAYLOAD='\{"builder":"ssh-ed25519 [A-Za-z0-9+/=]+","boot":"verify-[a-f0-9]{12}"\}' setsid chroot \/img\/rootfs \/opt\/factory\/factory-agent boot >\/var\/log\/factory-boot\.log 2>&1 <\/dev\/null & pid=\$!; sleep \d+; kill -0 "\$pid" 2>\/dev\/null && exit 0; .*; exit 1$/,
   );
   assert.deepEqual(commands[8], ['chroot', rootfs, agent, 'doctor']);
   assert.equal(commands.length, 9);
   // The payload is public material only, and the key of the account reaches neither the Sandbox nor a command.
-  const payload = /^'FACTORY_BOOT_PAYLOAD=(.*)' setsid /.exec(boot[2]!);
+  const payload = /^FACTORY_BOOT_PAYLOAD='(.*)' setsid /.exec(boot[2]!);
   assert.deepEqual(Object.keys(JSON.parse(payload![1]!)), ['builder', 'boot']);
   assert.doesNotMatch(JSON.stringify(fake.calls.map(call => call.input)), new RegExp(key));
   assert.deepEqual(
     fake.account.sandboxes.map(sandbox => sandbox.state),
     ['deleted', 'deleted'],
   );
+});
+
+test('an environment whose agent does not start is not met: the contract verification fails on the step that starts it', async t => {
+  const { fake, prepare } = await installation(t);
+  // The step that starts the agent is the only `/bin/sh` line that carries the payload; there the shell is left with nothing alive, which
+  // is what an agent that never comes up looks like to the native exec.
+  fake.account.commands['/bin/sh'] = {
+    exitCode: 1,
+    line: 'FACTORY_BOOT_PAYLOAD',
+    stderr: 'agent-boot: the agent did not stay up\n/bin/sh: FACTORY_BOOT_PAYLOAD=\'{"builder":"ssh-ed25519 …"}\': not found\n',
+  };
+  const refused = await prepare(works.first);
+  assert.deepEqual(codeOf(refused), ['failure', 'ENVIRONMENT_CONTRACT_UNMET']);
+  assert.ok(refused.status === 'failure');
+  assert.match(refused.detail ?? '', /^The image did not boot the Factory agent: agent-boot: exit 1 agent-boot: the agent did not stay up/);
+  assert.equal(fake.account.snapshots.length, 0, 'a snapshot whose agent never starts does not serve as the environment');
 });
 
 test('an unmet contract deletes the snapshot and refuses every Work of the key with every item; only the retry builds and verifies again', async t => {

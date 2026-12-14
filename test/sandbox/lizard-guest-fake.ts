@@ -26,7 +26,7 @@ export function lizardGuestHost(fake: ReturnType<typeof lizardAccountFake>): Fak
       .filter(call => call.operation === 'run' && (call.input as { sandboxId: string }).sandboxId === sandboxId)
       .map(call => (call.input as { argv: readonly string[] }).argv.join(' '))
       .findLast(text => text.includes('FACTORY_BOOT_PAYLOAD='))
-      ?.match(/FACTORY_BOOT_PAYLOAD=(\{[^}]*\})/)?.[1] ?? '{}';
+      ?.match(/FACTORY_BOOT_PAYLOAD='([^']*)'/)?.[1] ?? '{}';
   return {
     machine(endpoint) {
       const sandbox = sandboxOf(endpoint);

@@ -126,6 +126,16 @@ export function sshArguments(
   return ['-F', 'none', '-T', ...options.flatMap(option => ['-o', option]), `${target.user}@${hostAlias}`, '--', command];
 }
 
+/**
+ * The status the ingress answered a connection with, out of the client's own text: `websocat` reports a WebSocket it could not open
+ * (`Received unexpected status code (502 Bad Gateway)`), and a proxy that speaks plain HTTP reports the line's status.
+ */
+function ingressStatus(stderr: string): number | undefined {
+  const reported = /unexpected status code \((\d{3})\b|HTTP\/1\.[01] (\d{3})\b/.exec(stderr);
+  const status = Number(reported?.[1] ?? reported?.[2]);
+  return Number.isInteger(status) ? status : undefined;
+}
+
 /** `ssh` exit 255 means the CLIENT failed. These texts say whether the connection was never established (nothing ran) or was lost. */
 function classify(stderr: string): GuestRefusal | { status: 'lost'; detail?: string } {
   const detail = stderr
@@ -134,7 +144,13 @@ function classify(stderr: string): GuestRefusal | { status: 'lost'; detail?: str
     .filter(Boolean)
     .at(-1)
     ?.slice(0, 300);
-  const refused = (code: GuestRefusal['code']): GuestRefusal => ({ status: 'refused', code, ...(detail ? { detail } : {}) });
+  const httpStatus = ingressStatus(stderr);
+  const refused = (code: GuestRefusal['code']): GuestRefusal => ({
+    status: 'refused',
+    code,
+    ...(detail ? { detail } : {}),
+    ...(httpStatus === undefined ? {} : { httpStatus }),
+  });
   if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|host key .* has changed/i.test(stderr)) return refused('HOST_KEY_MISMATCH');
   if (/403|Forbidden/.test(stderr)) return refused('TOKEN_REFUSED');
   if (/Permission denied/.test(stderr)) return refused('AUTHENTICATION_REFUSED');

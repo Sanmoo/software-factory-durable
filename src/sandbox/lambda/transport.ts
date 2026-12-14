@@ -41,6 +41,11 @@ export type GuestRefusal = {
     /** Nothing answered: the MicroVM is gone or its `sshd` is not up yet. */
     | 'UNREACHABLE';
   detail?: string;
+  /**
+   * The status the service's ingress answered the connection with, when its client reported one (`502` for a published port nothing
+   * listens on yet, `403` for a token it refuses): the layer that closed the connection, told apart from the guest that never answered.
+   */
+  httpStatus?: number;
 };
 export type GuestExecResult =
   | { status: 'exited'; exitCode: number; stdout: string; stderr: string }
