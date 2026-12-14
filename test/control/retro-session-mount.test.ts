@@ -4,7 +4,7 @@
 // (`requires` in test/tiers.json).
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -90,7 +90,7 @@ test('the real environment mounts the handed Works sessions read-only and nothin
 
   const root = investigationEnvironmentRoot(retroOccupantKind, factoryRoot);
   const port = createInvestigationEnvironment({ occupantKind: retroOccupantKind, root, factoryRoot });
-  const attempt = `r1-${'a'.repeat(8)}`;
+  const attempt = `r1-${randomBytes(4).toString('hex')}`;
   const socket = join(factoryRoot, `agent-${attempt}.sock`);
   const limits: InvestigationLimits = { memoryGiB: 2, processes: 512, commandSeconds: 120 };
   const intent = await port.plan(attempt);
