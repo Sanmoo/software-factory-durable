@@ -91,24 +91,26 @@ function proofHead(publication: ProofPublication | undefined): string | null {
   if (!publication?.verified) return null;
   return publication.verified.basisHead ?? publication.verified.head;
 }
-/** A Base Delivered with a merged head, a merge commit and the head it published; null otherwise. */
-function proofBaseOf(base: ContentProofBase | undefined) {
-  if (!base || base.result !== 'delivered') return null;
+/** A Delivered Base with a merged head, a merge commit and the head it published; null otherwise (the decision of today stands). */
+function proofBaseOf(base: ContentProofBase) {
   const merge = base.delivery?.merge;
   const head = proofHead(base.publication);
   if (!merge || !merge.headSha || !merge.mergeCommitSha || !head) return null;
   return { base, headSha: merge.headSha, mergeCommit: merge.mergeCommitSha, head };
 }
 /**
- * The anchors of the proof, `{ unconfirmed: true }` when its Base is not Delivered with merged head and merge commit, or null when the
- * proof is not due (not a Stacked Work, or no published head to prove against: the decision of today stands).
+ * The anchors of the proof, `{ unconfirmed: true }` when its Base is not Delivered yet, or null when the proof is not due (not a Stacked
+ * Work, no published head to prove against or a Delivered Base without its merged head, merge commit and published head: the decision of
+ * today stands).
  */
 function proofAnchors(work: ContentProofWork, bases: readonly ContentProofBase[], mergedHead: string) {
   const baseId = work.stack?.base;
   const publishedHead = proofHead(work.publication);
   if (!baseId || !publishedHead) return null;
-  const found = proofBaseOf(bases.find(item => item.work_id === baseId));
-  if (!found) return { unconfirmed: true as const };
+  const base = bases.find(item => item.work_id === baseId);
+  if (!base || base.result !== 'delivered') return { unconfirmed: true as const };
+  const found = proofBaseOf(base);
+  if (!found) return null;
   // A Base that is the first of the pile entered the trunk before GitHub's rebase of the ones above: its merge commit sits under them.
   const baseMerged = found.base.stack ? found.headSha : found.mergeCommit;
   return {
@@ -135,17 +137,18 @@ export function mergedContentQuery(work: ContentProofWork, bases: readonly Conte
  * merged head and merge commit uses the proof, comparing the patch identity of the own commits measured over the Base below each side
  * (the head it published over before; the Base's merged head, or its merge commit when it is the first of the pile, after). Equal patches
  * deliver with the proof; a different patch, or a merged head not on the Base anchor, stays `HEAD_NOT_OWN_CONTENT`; a Base not Delivered
- * yet or a comparison that did not conclude leaves the merge unconfirmed, with the code of the read.
+ * yet, a proof due without its readings or a comparison that did not conclude leaves the merge unconfirmed, with the code of the read.
  */
 export function decideMergedContent(
   work: ContentProofWork,
   bases: readonly ContentProofBase[],
   mergedHead: string,
-  reads: { before: PatchFacts; after: PatchFacts },
+  reads: { before: PatchFacts; after: PatchFacts } | null,
 ): MergedContentDecision {
   const anchors = proofAnchors(work, bases, mergedHead);
   if (!anchors) return { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
   if (anchors.unconfirmed) return { outcome: 'merge-unconfirmed', reasons: ['BASE_NOT_DELIVERED'] };
+  if (!reads) return { outcome: 'merge-unconfirmed', reasons: ['PROOF_NOT_COMPARED:PROOF_NOT_READ'] };
   if (reads.before.state === 'unknown') return { outcome: 'merge-unconfirmed', reasons: [`PROOF_NOT_COMPARED:${reads.before.code}`] };
   if (reads.after.state === 'unknown') return { outcome: 'merge-unconfirmed', reasons: [`PROOF_NOT_COMPARED:${reads.after.code}`] };
   if (reads.after.mergeBase !== anchors.baseMerged || reads.after.behindBy !== 0) return { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };

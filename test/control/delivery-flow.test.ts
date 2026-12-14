@@ -518,10 +518,10 @@ test('a pile whose upper heads GitHub rewrote before their merges delivers every
     deliveredTop.history.some(item => item.event === 'delivery-content-proved' && item.detail.includes(`${middle.work_id}:${top.head}->${rewritten.top}`)),
   );
   assert.deepEqual(
-    [3, 4, 5].map(number => h.byNumber[number]!),
-    [bottom, middle, top],
+    [await h.work(3), await h.work(4), await h.work(5)].map(work => work.result),
+    ['delivered', 'delivered', 'delivered'],
+    'every Work of the pile is Delivered',
   );
-  assert.equal((await h.work(3)).result, 'delivered');
   assert.deepEqual(h.proofReads(), [
     { before: { from: bottom.head, to: middle.head }, after: { from: commits.bottom, to: rewritten.middle } },
     { before: { from: middle.head, to: top.head }, after: { from: rewritten.middle, to: rewritten.top } },
