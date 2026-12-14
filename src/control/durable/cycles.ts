@@ -1008,15 +1008,17 @@ export function createCycleDesk(deps: {
     /** Never throws: the question desk and the dispatcher run after it in the same owner cycle. */
     async cycle() {
       if (deps.stopped()) return;
-      await labelExit.pass().catch(() => {});
       let all: WorkRecord[];
       try {
         all = await deps.readWorks();
       } catch {
         return;
       }
-      await liftRetiredResumes(all);
+      // First, so that the Impediment of a repository the definition in force took away (or its lift) is recorded before anything of this
+      // pass reads or writes that repository: a Work whose repository is out is touched by nothing else here.
       await settleRemovedRepositories(all);
+      await labelExit.pass().catch(() => {});
+      await liftRetiredResumes(all);
       const tracked = all
         .filter(work => inCycle(work) && configured(work.repository.repository))
         .sort((a, b) => (a.authorization.lastObservedAt ?? '').localeCompare(b.authorization.lastObservedAt ?? ''));
