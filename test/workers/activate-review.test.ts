@@ -132,7 +132,7 @@ test('AC3: activate exposes the Builder handoff and delivers the review results 
     prompt: '/implement x',
     signal: new AbortController().signal,
     modelBudget: 'builder-v1',
-    handoff: { baseCommit: 'a'.repeat(40) },
+    handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x' },
   });
   t.after(() => handle.close());
   await handle.started;
@@ -149,7 +149,7 @@ test('AC3: activate exposes the Builder handoff and delivers the review results 
   assert.deepEqual(await handle.completed, { status: 'success', receipt });
   assert.equal(await handle.handoffs.next(), null, 'no handoff after completion');
   const launch = o.received.find(message => message.kind === 'launch-worker')!;
-  assert.deepEqual(launch.payload.handoff, { baseCommit: 'a'.repeat(40) });
+  assert.deepEqual(launch.payload.handoff, { baseCommit: 'a'.repeat(40), branch: 'factory/3-x' });
   const write = o.received.find(message => message.kind === 'write-review-context')!;
   assert.deepEqual([write.reply_to, write.payload], [launch.message_id, { round: 1, attempt: 1, content: 'context' }]);
   const deliver = o.received.find(message => message.kind === 'deliver-directive')!;
@@ -168,12 +168,13 @@ test('ticket 21: the reconciliation Builder launch carries the authorized remote
     prompt: 'Factory reconciliation instruction',
     signal: new AbortController().signal,
     modelBudget: 'builder-v1',
-    handoff: { baseCommit: 'a'.repeat(40), rounds: { first: 5, max: 4 }, preserve: '1'.repeat(40) },
+    handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x', rounds: { first: 5, max: 4 }, preserve: '1'.repeat(40) },
   });
   t.after(() => handle.close());
   await handle.started;
   assert.deepEqual(o.received.find(message => message.kind === 'launch-worker')!.payload.handoff, {
     baseCommit: 'a'.repeat(40),
+    branch: 'factory/3-x',
     rounds: { first: 5, max: 4 },
     preserve: '1'.repeat(40),
   });
@@ -182,7 +183,7 @@ test('ticket 21: the reconciliation Builder launch carries the authorized remote
       context: context('builder', 'builder-bad'),
       prompt: 'x',
       signal: new AbortController().signal,
-      handoff: { baseCommit: 'a'.repeat(40), preserve: 'HEAD' },
+      handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x', preserve: 'HEAD' },
     }),
     /WORKER_LAUNCH_INVALID/,
     'only an exact commit id, never a ref the guest resolves',
@@ -198,12 +199,13 @@ test('real run R-CAND v2: a continuation Builder launch carries the findings del
     prompt: 'continue',
     signal: new AbortController().signal,
     modelBudget: 'builder-v1',
-    handoff: { baseCommit: 'a'.repeat(40), rounds: { first: 5, max: 4, delivered } },
+    handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x', rounds: { first: 5, max: 4, delivered } },
   });
   t.after(() => handle.close());
   await handle.started;
   assert.deepEqual(o.received.find(message => message.kind === 'launch-worker')!.payload.handoff, {
     baseCommit: 'a'.repeat(40),
+    branch: 'factory/3-x',
     rounds: { first: 5, max: 4, delivered },
   });
   for (const bad of [[{ round: 5, standards: [], spec: ['S1'] }], [{ round: 4, standards: [], spec: ['S 1'] }]])
@@ -212,7 +214,7 @@ test('real run R-CAND v2: a continuation Builder launch carries the findings del
         context: context('builder', 'builder-bad'),
         prompt: 'x',
         signal: new AbortController().signal,
-        handoff: { baseCommit: 'a'.repeat(40), rounds: { first: 5, max: 4, delivered: bad } },
+        handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x', rounds: { first: 5, max: 4, delivered: bad } },
       }),
       /WORKER_LAUNCH_INVALID/,
     );
@@ -250,7 +252,12 @@ test("AC4/AC5: reviewers launch with their own configured profile, budget and re
   t.after(() => bad.close());
   await assert.rejects(bad.completed, /WORKER_EXECUTION_UNCERTAIN/, 'an opinion of another role is never accepted');
   await assert.rejects(
-    workers.activate({ context: context('spec', 'spec-2'), prompt: 'review', signal: new AbortController().signal, handoff: { baseCommit: 'a'.repeat(40) } }),
+    workers.activate({
+      context: context('spec', 'spec-2'),
+      prompt: 'review',
+      signal: new AbortController().signal,
+      handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x' },
+    }),
     /WORKER_LAUNCH_INVALID/,
   );
   await assert.rejects(

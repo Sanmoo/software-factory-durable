@@ -125,4 +125,13 @@ test('the capture program reads no mode but capture, and the fixed command carri
     handoffCommand(2, f.base, 'c'.repeat(40)),
     / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts capture c{40} <<'FACTORY_HANDOFF_EOF'\n/,
   );
+  assert.match(
+    handoffCommand(2, f.base, undefined, 'factory/3-abcdef12'),
+    / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts capture - factory\/3-abcdef12 <<'FACTORY_HANDOFF_EOF'\n/,
+  );
+  assert.match(
+    handoffCommand(2, f.base, 'c'.repeat(40), 'factory/3-abcdef12'),
+    / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts capture c{40} factory\/3-abcdef12 <<'FACTORY_HANDOFF_EOF'\n/,
+  );
+  assert.throws(() => handoffCommand(1, f.base, undefined, 'bad branch'), /HANDOFF_INPUT_INVALID/);
 });

@@ -25,7 +25,7 @@ test('a check accepts only a clean workspace without stash whose HEAD is the Wor
   assert.deepEqual(await decide(guest()), { outcome: 'accepted', commit: head });
 });
 
-test('the six dirty cases are refused, each with its own reason', async () => {
+test('the dirty or off-branch cases are refused, each with its own reason', async () => {
   const refusal = async (observation: PreservationObservation, control = tip(head)) => {
     const decision = await decide(observation, control);
     assert.equal(decision.outcome, 'refused');
@@ -35,12 +35,23 @@ test('the six dirty cases are refused, each with its own reason', async () => {
     await refusal(guest({ modified: 2 })),
     await refusal(guest({ untracked: 1 })),
     await refusal(guest({ stashes: 1 })),
+    await refusal(guest({ branch: 'factory/other' })),
+    await refusal(guest({ branch: null })),
     await refusal(guest({ remote: { state: 'present', sha: other } })),
     await refusal(guest({ remote: { state: 'unavailable' } })),
     // The guest says "published", Control's own read of `origin` does not show that commit.
     await refusal(guest(), tip(other)),
   ];
-  assert.deepEqual(codes, ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT', 'HEAD_NOT_PUBLISHED', 'REMOTE_UNAVAILABLE', 'REMOTE_UNCONFIRMED']);
+  assert.deepEqual(codes, [
+    'WORKSPACE_MODIFIED',
+    'WORKSPACE_UNTRACKED',
+    'STASH_PRESENT',
+    'BRANCH_MISMATCH',
+    'BRANCH_MISMATCH',
+    'HEAD_NOT_PUBLISHED',
+    'REMOTE_UNAVAILABLE',
+    'REMOTE_UNCONFIRMED',
+  ]);
   // A branch that does not exist on `origin` yet is an unpublished commit; a read Control could not make confirms nothing.
   assert.equal(await refusal(guest({ remote: { state: 'absent' } })), 'HEAD_NOT_PUBLISHED');
   assert.equal(await refusal(guest(), unread), 'REMOTE_UNCONFIRMED');
@@ -61,6 +72,8 @@ test('every refusal of a check carries its exact diagnostic, bounded to 400 char
   assert.equal(await detail(guest({ modified: 2 })), '2 tracked path(s) with uncommitted changes');
   assert.equal(await detail(guest({ untracked: 3 })), '3 untracked file(s) not ignored');
   assert.equal(await detail(guest({ stashes: 4 })), '4 stash entr(ies)');
+  assert.equal(await detail(guest({ branch: 'factory/other' })), `the checkout is not on the Work branch '${branch}': found branch 'factory/other'`);
+  assert.equal(await detail(guest({ branch: null })), `the checkout is not on the Work branch '${branch}': found HEAD destacado em ${head}`);
   assert.equal(await detail(guest({ remote: { state: 'unavailable' } })), 'origin did not answer ls-remote from the guest');
   assert.equal(await detail(guest({ remote: { state: 'absent' } })), `HEAD ${head} is not published: the Work branch does not exist on origin`);
   assert.equal(await detail(guest({ remote: { state: 'present', sha: other } })), `HEAD ${head} is not the tip of the Work branch on origin (${other})`);
@@ -460,6 +473,36 @@ test('the correction of a human tip fetches and integrates it, and its one push 
   assert.ok(prompt.includes(`and resolve any conflict yourself; ${human} must be an ancestor of your HEAD (the push checks it).\n`));
 });
 
+test('an off-branch checkout is returned to the Builder with the expected branch and the state found, and an accepted correction follows', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ branch: 'factory/other' }), guest()] });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['BRANCH_MISMATCH', head]);
+  assert.equal(log.launched.length, 1);
+  const correction = log.launched[0]!;
+  assert.match(correction.prompt, new RegExp(`BRANCH_MISMATCH: the checkout is not on the Work branch '${branch}': found branch 'factory/other'`));
+  assert.ok(correction.prompt.includes(`git -C /workspace/checkout checkout ${branch}`));
+  assert.deepEqual(
+    [correction.pushPolicy.branch, correction.pushPolicy.head, correction.pushPolicy.remote, correction.pushPolicy.wip, correction.pushPolicy.expected],
+    [branch, head, remote, true, null],
+  );
+});
+
+test('an off-branch checkout with a detached HEAD names its commit, and its refusals count toward the limit', async () => {
+  const { log, gate } = gateOver({
+    observations: [guest({ branch: null }), guest({ branch: 'factory/other' }), guest({ branch: null })],
+  });
+  const outcome = await gate.gate('question', returned());
+  assert.deepEqual(outcome.outcome === 'lost' && [outcome.refusal.code, outcome.refusal.detail, outcome.refusals], [
+    'BRANCH_MISMATCH',
+    `the checkout is not on the Work branch '${branch}': found HEAD destacado em ${head}`,
+    3,
+  ]);
+  assert.deepEqual(codes(log), ['BRANCH_MISMATCH', 'BRANCH_MISMATCH', 'BRANCH_MISMATCH']);
+  assert.equal(log.launched.length, 2);
+  assert.match(log.launched[0]!.prompt, new RegExp(`HEAD destacado em ${head}`));
+  assert.match(log.launched[1]!.prompt, new RegExp(`found branch 'factory/other'`));
+});
+
 test('the instruction returned to the Builder is exactly this text, for every occasion', async () => {
   const opening: Record<PreservationOccasion, string> = {
     question: 'your Question is recorded and the environment is about to be shut down while the answer is awaited',
@@ -476,7 +519,7 @@ test('the instruction returned to the Builder is exactly this text, for every oc
       [
         `Factory preservation gate: ${text}. This environment keeps NO disk: whatever is not on the Work branch ${branch} on origin is lost.`,
         'The gate refused (refusal 1 of 3; after 3 in a row this environment is ended and what is not on origin is LOST): STASH_PRESENT: 1 stash entr(ies)',
-        'Correct exactly that, in /workspace/checkout, and end your turn; the Factory checks again by itself. The gate accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
+        `Correct exactly that, in /workspace/checkout, and end your turn; the Factory checks again by itself. The gate accepts only: no uncommitted change, no untracked file that is not ignored, no stash, the checkout on the Work branch ${branch}, and HEAD equal to the tip of the Work branch on origin.`,
         '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
         `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${plainPush}`,
         '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',

@@ -90,7 +90,13 @@ test('AC3: the owner forwards the suspended Builder handoff to the host-boot cha
   const messages = channel.messages[Symbol.asyncIterator]();
   const send = (id: string, kind: string, payload: Record<string, unknown>, replyTo: string | null = null) =>
     channel.send({ protocol_version: protocolVersion, controller_run_id: null, message_id: id, reply_to: replyTo, kind, payload: payload as never });
-  await send('l1', 'launch-worker', { context, prompt: '/implement x', profile, knownSecrets: [], handoff: { baseCommit: 'a'.repeat(40) } });
+  await send('l1', 'launch-worker', {
+    context,
+    prompt: '/implement x',
+    profile,
+    knownSecrets: [],
+    handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x' },
+  });
   assert.deepEqual((await messages.next()).value!.payload, { status: 'requested', worker: 'builder-1' });
   assert.equal((await messages.next()).value!.kind, 'worker-started');
   notify!({ round: 1, status: 'failure', code: 'HANDOFF_CAPTURE_FAILED' });

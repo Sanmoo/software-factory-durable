@@ -5,7 +5,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, unlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { handoffCaptureProgram, handoffCommand, handoffFailureDetailSchema, handoffSummarySchema, parseHandoffSummary } from '../../src/workers/handoff.js';
+import {
+  handoffBranchRefusal,
+  handoffCaptureProgram,
+  handoffCommand,
+  handoffFailureDetailSchema,
+  handoffSummarySchema,
+  parseHandoffSummary,
+} from '../../src/workers/handoff.js';
 import { captureHandoff } from '../../src/workers/builder-handoff.js';
 
 // The capture program is GUEST code (constant, Factory-owned, run by the Host through the Builder's own binding). This test runs the same
@@ -64,7 +71,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   }
   return { dir, checkout, artifacts, base };
 }
-const run = (f: { checkout: string; artifacts: string; base: string }, round = '1', preserve?: string) =>
+const run = (f: { checkout: string; artifacts: string; base: string }, round = '1', preserve?: string, branch?: string) =>
   execFileSync(
     '/usr/bin/python3',
     [
@@ -78,7 +85,7 @@ const run = (f: { checkout: string; artifacts: string; base: string }, round = '
       f.base,
       '/workspace/checkout',
       '/artifacts',
-      ...(preserve === undefined ? [] : ['capture', preserve]),
+      ...(preserve === undefined && branch === undefined ? [] : ['capture', preserve ?? '-', ...(branch === undefined ? [] : [branch])]),
     ],
     { encoding: 'utf8', stdio: 'pipe' },
   );
@@ -115,6 +122,30 @@ test('AC1: the handoff index covers committed, staged, unstaged, new and removed
   assert.match(await readFile(join(f.artifacts, 'review', 'r1', 'staged.patch'), 'utf8'), /\+two/);
   assert.match(await readFile(join(f.artifacts, 'review', 'r1', 'committed.patch'), 'utf8'), /new committed/);
   assert.match(index.reviewerNote, /read/);
+});
+
+test('a handoff refused for the checkout branch names the expected branch and the state found, or a detached HEAD by its commit', () => {
+  const expected = 'factory/3-abcdef12';
+  assert.equal(handoffBranchRefusal(expected, { branch: expected, head: 'b'.repeat(40) }), null);
+  const other = handoffBranchRefusal(expected, { branch: 'factory/3-other', head: 'b'.repeat(40) })!;
+  assert.match(other, /^HANDOFF_BRANCH_MISMATCH: .*no review round happened/);
+  assert.match(other, new RegExp(`Expected branch '${expected}'`));
+  assert.match(other, /branch 'factory\/3-other'/);
+  const detached = handoffBranchRefusal(expected, { branch: null, head: 'b'.repeat(40) })!;
+  assert.match(detached, /^HANDOFF_BRANCH_MISMATCH: /);
+  assert.match(detached, /HEAD destacado em b{40}/);
+  assert.match(detached, new RegExp(`Expected branch '${expected}'`));
+});
+
+test('a capture off the expected branch reports the summary without leaving round files, so the same round is captured after the fix', async t => {
+  const f = await fixture(t);
+  const refused = JSON.parse(run(f, '1', undefined, 'factory/3-other'));
+  assert.equal(refused.branch, 'factory/3-abcdef12');
+  await assert.rejects(readFile(join(f.artifacts, 'review', 'r1', 'index.json'), 'utf8'), 'no index of a refused capture exists');
+  const captured = JSON.parse(run(f, '1', undefined, 'factory/3-abcdef12'));
+  assert.equal(captured.round, 1);
+  assert.equal(captured.branch, 'factory/3-abcdef12');
+  assert.ok((await readFile(join(f.artifacts, 'review', 'r1', 'index.json'), 'utf8')).length > 0);
 });
 
 test('the identity of the committed patch is kept by a clean rebase onto a moved base, and changes with the patch', async t => {
@@ -230,7 +261,12 @@ test('ticket 21: with `preserve` the capture reports whether the authorized remo
   git(f.checkout, 'commit', '-q', '-m', 'factory without the human commit');
   assert.deepEqual(JSON.parse(run(f, '2', human)).preserved, { commit: human, ancestor: false });
   assert.deepEqual(JSON.parse(run(f, '3', '9'.repeat(40))).preserved, { commit: '9'.repeat(40), ancestor: false }, 'a commit never fetched is not preserved');
-  assert.equal(JSON.parse(run(f, '4')).preserved, undefined, 'absent unless asked');
+  assert.deepEqual(JSON.parse(run(f, '4')).preserved, undefined, 'absent unless asked');
+  assert.deepEqual(
+    JSON.parse(run(f, '6', human, 'factory/3-abcdef12')).preserved,
+    { commit: human, ancestor: false },
+    'the expected branch travels with preserve',
+  );
   assert.throws(
     () =>
       execFileSync(

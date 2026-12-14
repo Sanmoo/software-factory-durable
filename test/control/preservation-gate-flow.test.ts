@@ -150,6 +150,47 @@ test('a Question on a sandbox without a persistent disk: the dirty workspace is 
   );
 });
 
+test('a checkout off the Work branch is refused with the expected branch and the state found, returned to the Builder, and accepted once it is back', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  const h = await harness(t, remote, guest => [
+    ask(),
+    {
+      kind: 'publish',
+      publish: (world, activation) => {
+        delete guest.branch;
+        pushWip(guest, wip)(world, activation);
+      },
+      end: 'success',
+    },
+  ]);
+  h.guest.branch = 'factory/3-other';
+  await h.settle('question ended', released);
+  const work = (await h.work())!;
+  const execution = work.execution!;
+  assert.deepEqual(
+    execution.preservationGate?.attempts.map(item => [item.outcome, item.code, item.commit ?? null, item.correction?.status ?? null]),
+    [
+      ['refused', 'BRANCH_MISMATCH', null, 'completed'],
+      ['accepted', null, wip, null],
+    ],
+  );
+  const [, correction] = h.activations() as [Activation, Activation];
+  assert.match(correction.prompt, new RegExp(`BRANCH_MISMATCH: the checkout is not on the Work branch '${work.branch}': found branch 'factory/3-other'`));
+  assert.ok(correction.prompt.includes(`git -C /workspace/checkout checkout ${work.branch}`));
+  assert.deepEqual(correction.pushPolicy, {
+    branch: work.branch,
+    head: main,
+    expected: null,
+    remote: 'https://github.com/acme/project.git',
+    wip: true,
+  });
+  assert.equal(remote.refs![work.branch!], wip);
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['QUESTION_PENDING'],
+  );
+});
+
 test('after the Execution completed (CI and readiness waits follow) the gate also precedes the stop: leftovers are refused until the Builder removes them', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const h = await harness(t, remote, guest => [

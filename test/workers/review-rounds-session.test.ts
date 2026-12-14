@@ -111,10 +111,9 @@ const gate = (id: string, command: string, extra: object = {}) => ({
   status: 'passed',
   ...extra,
 });
-const isCapture = (command: string) =>
-  /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/.test(
-    command,
-  );
+const captureCommand =
+  /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) [0-9a-f]{40} \/workspace\/checkout \/artifacts capture - [A-Za-z0-9._/-]+ <<'FACTORY_HANDOFF_EOF'\n/;
+const isCapture = (command: string) => captureCommand.test(command);
 
 test(
   'AC1-AC3: repeated handoffs carry the treatments and the gates the Builder declares, exactly as it gave them; the round limit and the closing capture are enforced',
@@ -127,10 +126,7 @@ test(
       exec(argv) {
         const command = argv[argv.length - 1]!;
         commands.push(command);
-        const capture =
-          /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts ([0-9]+) [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/.exec(
-            command,
-          );
+        const capture = captureCommand.exec(command);
         const round = capture ? Number(capture[1]) : 0;
         if (command.includes('echo fix')) {
           content = '2';
@@ -243,7 +239,7 @@ test(
       context: builder,
       prompt: 'Implement.',
       signal: f.authority.signal,
-      handoff: { baseCommit: base, rounds: { first: 1, max: 4 } },
+      handoff: { baseCommit: base, branch: 'factory/3-abcdef12', rounds: { first: 1, max: 4 } },
     });
     assert.equal(result.status, 'completed');
     assert.equal(bodies.length, 12, 'no provider request after the closing directive ended the activation');
@@ -299,6 +295,123 @@ test(
   },
 );
 
+for (const item of [
+  { label: 'another branch', branch: 'factory/3-other', found: /branch 'factory\/3-other'/ },
+  { label: 'a detached HEAD', branch: null, found: /HEAD destacado em b{40}/ },
+] as const) {
+  test(
+    `a handoff with the checkout on ${item.label} is refused to the Builder without consuming a round, and the retry is captured as round 1`,
+    { timeout: remainingMs() },
+    async t => {
+      const commands: string[] = [];
+      let captures = 0;
+      const f = await nativeOwner(builder, {
+        exec(argv) {
+          const command = argv[argv.length - 1]!;
+          commands.push(command);
+          const capture = captureCommand.exec(command);
+          const round = capture ? Number(capture[1]) : 0;
+          const branch = captures++ === 0 ? item.branch : 'factory/3-abcdef12';
+          return {
+            async *output() {
+              yield { stream: 'stdout' as const, data: Buffer.from(capture ? JSON.stringify({ ...summary(round), branch }) : '') };
+            },
+            result: Promise.resolve({ exitCode: capture ? 0 : 127 }),
+          };
+        },
+      });
+      t.after(() => f.close());
+      const bodies = provider(t, [{ tools: [{ name: 'handoff', arguments: {} }] }, { tools: [{ name: 'handoff', arguments: {} }] }, { text: 'done' }]);
+      const directory = join(f.root, 'profile');
+      await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
+      const events: HandoffEvent[] = [];
+      const session = createWorkerSession({
+        profile: profile(directory),
+        records: f.records,
+        sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+        async onHandoff(event) {
+          events.push(event);
+          return event.closing
+            ? { kind: 'review-results', round: event.round, prompt: 'Closing capture recorded.', end: true }
+            : { kind: 'review-results', round: event.round, prompt: `FACTORY REVIEW RESULTS round ${event.round}: both clean.` };
+        },
+      });
+      const result = await session.activate({
+        context: builder,
+        prompt: 'Implement.',
+        signal: f.authority.signal,
+        handoff: { baseCommit: base, branch: 'factory/3-abcdef12', rounds: { first: 1, max: 3 } },
+      });
+      assert.equal(result.status, 'completed');
+      assert.match(bodies[1]!, /HANDOFF_BRANCH_MISMATCH: .*no review round happened/);
+      assert.ok(bodies[1]!.includes("Expected branch 'factory/3-abcdef12'"), bodies[1]);
+      assert.match(bodies[1]!, item.found);
+      assert.doesNotMatch(bodies[1]!, /FACTORY REVIEW RESULTS/);
+      assert.match(bodies[2]!, /FACTORY REVIEW RESULTS round 1/);
+      assert.deepEqual(
+        events.map(event => [event.round, event.status, event.closing ?? false]),
+        [
+          [1, 'captured', false],
+          [2, 'captured', true],
+        ],
+      );
+      const captured = commands.filter(command => captureCommand.test(command)).map(command => captureCommand.exec(command)![1]);
+      assert.deepEqual(captured, ['1', '1', '2'], 'the refused capture consumed no round');
+    },
+  );
+}
+
+test('a closing capture off the Work branch is refused to the Builder without consuming the closing slot', { timeout: remainingMs() }, async t => {
+  const commands: string[] = [];
+  let captures = 0;
+  const f = await nativeOwner(builder, {
+    exec(argv) {
+      const command = argv[argv.length - 1]!;
+      commands.push(command);
+      const capture = captureCommand.exec(command);
+      const round = capture ? Number(capture[1]) : 0;
+      const branch = captures++ === 0 ? null : 'factory/3-abcdef12';
+      return {
+        async *output() {
+          yield { stream: 'stdout' as const, data: Buffer.from(capture ? JSON.stringify({ ...summary(round), branch }) : '') };
+        },
+        result: Promise.resolve({ exitCode: capture ? 0 : 127 }),
+      };
+    },
+  });
+  t.after(() => f.close());
+  const bodies = provider(t, [{ text: 'done' }, { text: 'fixed the checkout' }]);
+  const directory = join(f.root, 'profile');
+  await mkdir(join(directory, 'sessions'), { recursive: true, mode: 0o700 });
+  const events: HandoffEvent[] = [];
+  const session = createWorkerSession({
+    profile: profile(directory),
+    records: f.records,
+    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+    async onHandoff(event) {
+      events.push(event);
+      return { kind: 'review-results', round: event.round, prompt: 'Closing capture recorded.', end: true };
+    },
+  });
+  const result = await session.activate({
+    context: builder,
+    prompt: 'Implement.',
+    signal: f.authority.signal,
+    handoff: { baseCommit: base, branch: 'factory/3-abcdef12', rounds: { first: 1, max: 2 } },
+  });
+  assert.equal(result.status, 'completed');
+  assert.match(bodies[1]!, /HANDOFF_BRANCH_MISMATCH/);
+  assert.match(bodies[1]!, /HEAD destacado em b{40}/);
+  assert.deepEqual(
+    events.map(event => [event.round, event.closing, event.status]),
+    [[1, true, 'captured']],
+  );
+  assert.deepEqual(
+    commands.filter(command => captureCommand.test(command)).map(command => captureCommand.exec(command)![1]),
+    ['1', '1'],
+  );
+});
+
 test(
   'with a rounds policy, a session that ends without a handoff still gets the closing capture, and its failure is reported',
   { timeout: remainingMs() },
@@ -329,7 +442,7 @@ test(
       context: builder,
       prompt: 'Implement.',
       signal: f.authority.signal,
-      handoff: { baseCommit: base, rounds: { first: 1, max: 4 } },
+      handoff: { baseCommit: base, branch: 'factory/3-abcdef12', rounds: { first: 1, max: 4 } },
     });
     assert.equal(result.status, 'completed');
     assert.equal(bodies.length, 1, "the closing capture is the Host's: no further model request");
@@ -369,7 +482,12 @@ test('ticket 12 compatibility: without a rounds policy there is one round, no de
       return { kind: 'review-results', round: 1, prompt: 'results' };
     },
   });
-  const result = await session.activate({ context: builder, prompt: 'Implement.', signal: f.authority.signal, handoff: { baseCommit: base } });
+  const result = await session.activate({
+    context: builder,
+    prompt: 'Implement.',
+    signal: f.authority.signal,
+    handoff: { baseCommit: base, branch: 'factory/3-abcdef12' },
+  });
   assert.equal(result.status, 'completed');
   assert.deepEqual(
     events.map(event => [event.round, event.closing ?? false, event.declarations ?? null]),

@@ -23,6 +23,7 @@ export const app = { login: 'factory-app[bot]', id: 42 };
 export const guest = (patch: Partial<Extract<PreservationObservation, { status: 'observed' }>> = {}): PreservationObservation => ({
   status: 'observed',
   head,
+  branch,
   modified: 0,
   untracked: 0,
   stashes: 0,

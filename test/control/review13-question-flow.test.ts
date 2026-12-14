@@ -299,8 +299,12 @@ async function scenario(t: { after(fn: () => Promise<void>): void }, partialReco
   assert.deepEqual(
     builders.map(item => item.handoff),
     [
-      { baseCommit: 'b'.repeat(40), rounds: { first: 1, max: 4 } },
-      { baseCommit: 'b'.repeat(40), rounds: { first: 2, max: 4, delivered: [{ round: 1, standards: [], spec: ['S1'] }] } },
+      { baseCommit: 'b'.repeat(40), branch: resumed.execution!.request.branch, rounds: { first: 1, max: 4 } },
+      {
+        baseCommit: 'b'.repeat(40),
+        branch: resumed.execution!.request.branch,
+        rounds: { first: 2, max: 4, delivered: [{ round: 1, standards: [], spec: ['S1'] }] },
+      },
     ],
     'the recovery continues the Work round numbering (earlier /artifacts/review/r<N> are preserved) and its handoff knows the findings delivered before the Question',
   );

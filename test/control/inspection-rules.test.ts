@@ -265,6 +265,28 @@ test('AC6 usage subjects: one Builder per Execution plus each reviewer attempt t
   assert.equal(chain.observations[1]!.completeness, 'not-evaluated');
 });
 
+test('each review round shows the branch its capture read, or that HEAD was detached', () => {
+  const review = (round: number, branch: string | null, summary: boolean = true) => ({
+    round,
+    attempt: 1,
+    state: 'delivered',
+    conclusion: 'clean',
+    handoff: { summary: summary ? { branch, head: 'b'.repeat(40) } : null },
+    reviewers: {},
+  });
+  const execution = basisExecution('e-1', {
+    review: {
+      rounds: [review(1, 'factory/3-abcdef12'), review(2, null), review(3, null, false)],
+      verification: { status: 'verified', gates: [] },
+    },
+  });
+  const chain = chainOf(work({ execution }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: null });
+  assert.deepEqual(
+    chain.executions[0]!.reviews.map(item => item.branch),
+    ['factory/3-abcdef12', 'HEAD destacado', null],
+  );
+});
+
 test('AC1 phase/wait is derived in priority order and always names the next step it knows', () => {
   assert.equal(phaseOf(work(), []).code, 'idle');
   assert.deepEqual(phaseOf(work({ impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', owner: 'operator', nextStep: 'decide' }] }), []), {
@@ -601,6 +623,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
           round: 1,
           attempt: 2,
           kind: 'final',
+          branch: null,
           conclusion: 'findings',
           reviewers: {
             standards: { state: 'failed', failure: { code: 'REVIEWER_FAILED' } },
@@ -661,6 +684,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
           round: 1,
           attempt: 2,
           kind: 'final',
+          branch: null,
           conclusion: 'findings',
           reviewers: [
             { role: 'standards', state: 'failed', attempt: 1, conclusion: 'REVIEWER_FAILED', source: null, opinion: null, harness: null, profile: null },
@@ -671,6 +695,7 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
           round: 2,
           attempt: 1,
           kind: 'review',
+          branch: null,
           conclusion: null,
           reviewers: [
             { role: 'spec', state: 'ended', attempt: 1, conclusion: 'findings', source: 'notification', opinion: 'w/p', harness: null, profile: null },
@@ -680,10 +705,11 @@ test('a chained Execution carries its outcome, charge, duration, recoveries, blo
           round: 3,
           attempt: 1,
           kind: 'review',
+          branch: null,
           conclusion: null,
           reviewers: [{ role: 'standards', state: 'started', attempt: 1, conclusion: null, source: null, opinion: null, harness: null, profile: null }],
         },
-        { round: 4, attempt: 1, kind: 'review', conclusion: null, reviewers: [] },
+        { round: 4, attempt: 1, kind: 'review', branch: null, conclusion: null, reviewers: [] },
       ],
     },
   ]);

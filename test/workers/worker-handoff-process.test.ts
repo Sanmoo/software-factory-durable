@@ -99,7 +99,7 @@ test(
       recordsRoot,
       knownSecrets: ['synthetic-secret'],
       prompt: 'Implement then hand off.',
-      handoff: { baseCommit: 'a'.repeat(40) },
+      handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-x' },
       profile: {
         id: piProfileId,
         directory,

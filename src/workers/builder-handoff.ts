@@ -5,7 +5,7 @@ import type { ToolDefinition } from '#factory-pi';
 import { reviewContextPath, reviewContextPathPattern, type HandoffDeclarations, type ProposalHandoff } from '../contracts/index.js';
 import type { reviewContextWriteSchema } from '../platform/host/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
-import { handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
+import { handoffBranchRefusal, handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
 import { declaredHandoff, declarationsMaxBytes, declarationsSchema, type Declarations } from './declarations.js';
 
 /**
@@ -176,6 +176,12 @@ export function builderHandoff(policy?: HandoffRounds) {
       declarations = undefined;
       return value;
     },
+    /** A capture refused before any review round releases the round and the pending handoff it took. */
+    discard() {
+      if (rounds > 0) rounds--;
+      pending = false;
+      suspended = false;
+    },
     /** Ticket 13: the Host's closing capture after the session ended, while a capture is left; suspends the tools meanwhile. */
     closing(): number | null {
       if (!policy || pending || rounds >= policy.max) return null;
@@ -221,14 +227,21 @@ export async function reviewRound(round: {
   closing: number | null;
   context: ToolContext;
   sandbox: ToolProjection;
-  handoff: { baseCommit: string; preserve?: string | undefined };
+  handoff: { baseCommit: string; branch: string; preserve?: string | undefined };
   signal: AbortSignal;
   onHandoff: (event: HandoffEvent) => Promise<BuilderDirective>;
 }): Promise<BuilderDirective | null> {
   const { gate, closing, handoff, signal } = round;
   const number = closing ?? gate.round();
   const raw = closing === null ? gate.declarations() : undefined;
-  const captured = await captureHandoff(round.context, round.sandbox, number, handoff.baseCommit, signal, handoff.preserve);
+  const captured = await captureHandoff(round.context, round.sandbox, number, handoff.baseCommit, signal, handoff.preserve, handoff.branch);
+  if (captured.status === 'captured') {
+    const refusal = handoffBranchRefusal(handoff.branch, captured.summary);
+    if (refusal) {
+      gate.discard();
+      return { kind: 'review-results', round: number, prompt: refusal };
+    }
+  }
   const directive = await round.onHandoff(handoffEvent(captured, closing, raw));
   const answers = directive.kind === 'review-results' && directive.round === number && !(directive.end && closing === null);
   return answers && !signal.aborted ? directive : null;
@@ -253,13 +266,14 @@ export async function captureHandoff(
   baseCommit: string,
   signal: AbortSignal,
   preserve?: string,
+  branch?: string,
 ): Promise<HandoffEvent> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   try {
     const result = await sandbox.executeTool(
       context,
-      { name: 'bash', command: handoffCommand(round, baseCommit, preserve), timeout: 300, callId: `handoff-${randomUUID()}` },
+      { name: 'bash', command: handoffCommand(round, baseCommit, preserve, branch), timeout: 300, callId: `handoff-${randomUUID()}` },
       data => {
         bytes += data.length;
         if (bytes <= 65536) chunks.push(Buffer.from(data));

@@ -148,8 +148,11 @@ export async function launch(t: TestContext, turns: ScriptedTurn[], owner: Owner
   // The launcher's own environment holds the decoy while the worker runs; the worker's environment is closed.
   // The worker on Claude Code never opens a Pi session: the main file of the pi SDK is absent for it.
   const absentPiSdk = ['--import', fileURLToPath(new URL('./pi-sdk-index-absent.js', import.meta.url))];
+  // The worker is forked under the test runner: Node's own test flags must not reach it, or Node would run the worker entrypoint as a
+  // test file instead of speaking its IPC protocol.
+  const inheritedFlags = process.execArgv.filter(flag => !flag.startsWith('--test') && flag !== '--experimental-test-module-mocks');
   const child = fork(fileURLToPath(new URL('../../src/entrypoints/worker.js', import.meta.url)), [], {
-    execArgv: [...process.execArgv, ...absentPiSdk],
+    execArgv: [...inheritedFlags, ...absentPiSdk],
     env: {
       PATH: '',
       LANG: 'C',

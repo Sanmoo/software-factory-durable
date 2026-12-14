@@ -443,7 +443,12 @@ test(
         return { kind: 'review-results', round: 1, prompt: 'FACTORY REVIEW RESULTS round 1: standards clean, spec findings S1.' };
       },
     });
-    const result = await session.activate({ context: builder, prompt: 'Implement.', signal: f.authority.signal, handoff: { baseCommit: 'a'.repeat(40) } });
+    const result = await session.activate({
+      context: builder,
+      prompt: 'Implement.',
+      signal: f.authority.signal,
+      handoff: { baseCommit: 'a'.repeat(40), branch: 'factory/3-abcdef12' },
+    });
     assert.equal(result.status, 'completed');
     assert.deepEqual(events, [{ round: 1, status: 'captured', summary }]);
     assert.deepEqual(bodies[0]!.tools, ['bash', 'handoff', 'ticket_note', 'write']);

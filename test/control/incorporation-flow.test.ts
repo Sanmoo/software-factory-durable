@@ -162,7 +162,7 @@ test('a human push before the update is incorporated without a Question: the gat
   const [reconcile] = ofPhase(h.activations(), 'builder-reconciliation');
   assert.deepEqual(
     reconcile!.handoff,
-    { baseCommit: 'b'.repeat(40), rounds: { first: 5, max: 4 }, preserve: human },
+    { baseCommit: 'b'.repeat(40), branch, rounds: { first: 5, max: 4 }, preserve: human },
     'every capture checks the human tip as an ancestor',
   );
   assert.match(reconcile!.prompt, /Never push, force-push, open or edit a pull request/, 'publication is a separate activation');

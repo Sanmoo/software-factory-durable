@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ProposalHandoff } from '../contracts/index.js';
+import { branchStateLabel, type ProposalHandoff } from '../contracts/index.js';
 
 /**
  * GUEST-ONLY constant program (never model-supplied, never run by the Factory on a host tree). The Builder worker HOST runs it through the
@@ -8,10 +8,11 @@ import type { ProposalHandoff } from '../contracts/index.js';
  * staged, unstaged, new (untracked, not ignored) and removed paths, each with presence/mode/hash, plus HEAD/branch/base/merge-base and
  * the latest COMPLETE preserved request/instructions versions. No commit, clean tree, copy or snapshot is required. Git runs in the guest
  * with hooks/fsmonitor/pager/external diff disabled; this is a cooperative capture, not a freeze against concurrent writers.
- * argv: checkout artifacts round baseCommit checkoutView artifactsView [capture] [preserve].
+ * argv: checkout artifacts round baseCommit checkoutView artifactsView [capture] [preserve|-] [expectedBranch].
  * `preserve` (capture mode only) is the remote tip of the Work's branch whose concrete divergence the operator authorized to be
  * incorporated; the summary then states whether that commit is an ancestor of HEAD (`git merge-base --is-ancestor`), computed by this
- * constant program, never declared by the model.
+ * constant program, never declared by the model. `expectedBranch` gives the branch the checkout must be on: a capture off it still
+ * reports HEAD and branch in its summary, and writes no round files, so the same round is captured after the checkout is corrected.
  */
 export const handoffCaptureProgram = String.raw`import hashlib, json, os, re, stat, subprocess, sys
 stage = "input"
@@ -24,14 +25,18 @@ def unexpected(kind, value, trace):
     sys.stderr.flush()
     os._exit(5)
 sys.excepthook = unexpected
-if len(sys.argv) not in (7, 8, 9):
+if len(sys.argv) not in (7, 8, 9, 10):
     fail("INPUT_INVALID", 2)
 checkout, artifacts, rnd, base, checkout_view, artifacts_view = sys.argv[1:7]
 mode = sys.argv[7] if len(sys.argv) >= 8 else "capture"
-preserve = sys.argv[8] if len(sys.argv) == 9 else None
+raw_preserve = sys.argv[8] if len(sys.argv) >= 9 else None
+preserve = None if raw_preserve in (None, "-") else raw_preserve
+expected = sys.argv[9] if len(sys.argv) == 10 else None
 if mode != "capture" or not re.fullmatch(r"[1-9][0-9]?", rnd) or not re.fullmatch(r"[0-9a-f]{40}", base):
     fail("INPUT_INVALID", 2)
 if preserve is not None and not re.fullmatch(r"[0-9a-f]{40}", preserve):
+    fail("INPUT_INVALID", 2)
+if expected is not None and not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", expected):
     fail("INPUT_INVALID", 2)
 out = os.path.join(artifacts, "review", "r" + rnd)
 view = artifacts_view + "/review/r" + rnd
@@ -50,6 +55,7 @@ def text(b):
 stage = "git-head"
 head = text(git("rev-parse", "--verify", "HEAD^{commit}")).strip()
 branch = text(git("symbolic-ref", "-q", "--short", "HEAD", ok=(0, 1))).strip() or None
+off_branch = expected is not None and branch != expected
 stage = "git-merge-base"
 merge_base = text(git("merge-base", base, "HEAD", ok=(0, 1))).strip() or None
 preserved = None
@@ -150,13 +156,15 @@ head_matches = all((e["headSha256"] is not None and e.get("kind") in ("file", "s
 content = {"sha256": digest(json.dumps(identity, separators=(",", ":")).encode()), "clean": clean, "headMatches": head_matches}
 stage = "write"
 os.makedirs(os.path.join(artifacts, "review"), exist_ok=True)
-try:
-    os.mkdir(out, 0o755)
-except FileExistsError:
-    fail("ROUND_EXISTS")
+if not off_branch:
+    try:
+        os.mkdir(out, 0o755)
+    except FileExistsError:
+        fail("ROUND_EXISTS")
 def write(name, data):
-    with open(os.path.join(out, name), "xb") as handle:
-        handle.write(data)
+    if not off_branch:
+        with open(os.path.join(out, name), "xb") as handle:
+            handle.write(data)
     return {"path": view + "/" + name, "bytes": len(data), "sha256": digest(data)}
 # A patch written for the Reviewer names every changed file and never carries the content of a binary one: without --binary Git prints
 # "Binary files ... differ" for an image, where --binary would bury the text of the change under thousands of lines of GIT binary patch. The
@@ -230,14 +238,30 @@ sys.stdout.write(json.dumps(summary, sort_keys=True))
 `;
 
 const hex40 = /^[0-9a-f]{40}$/;
+const branchName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
+/** The capture mode and its options of the fixed program, or the empty text when neither option was asked. */
+function handoffOptions(preserve?: string, branch?: string): string {
+  if ((preserve !== undefined && !hex40.test(preserve)) || (branch !== undefined && !branchName.test(branch))) throw new Error('HANDOFF_INPUT_INVALID');
+  if (preserve === undefined && branch === undefined) return '';
+  return ` capture ${preserve ?? '-'}${branch === undefined ? '' : ` ${branch}`}`;
+}
 /** Fixed Builder-binding Bash command (Host-originated): the program arrives on a quoted heredoc, never interpolated. */
-export const handoffCommand = (round: number, baseCommit: string, preserve?: string) => {
-  if (!Number.isInteger(round) || round < 1 || round > 99 || !hex40.test(baseCommit)) throw new Error('HANDOFF_INPUT_INVALID');
-  if (preserve !== undefined && !hex40.test(preserve)) throw new Error('HANDOFF_INPUT_INVALID');
-  if (handoffCaptureProgram.includes('FACTORY_HANDOFF_EOF')) throw new Error('HANDOFF_INPUT_INVALID');
-  const extra = preserve !== undefined ? ` capture ${preserve}` : '';
+export const handoffCommand = (round: number, baseCommit: string, preserve?: string, branch?: string) => {
+  if (!Number.isInteger(round) || round < 1 || round > 99 || !hex40.test(baseCommit) || handoffCaptureProgram.includes('FACTORY_HANDOFF_EOF'))
+    throw new Error('HANDOFF_INPUT_INVALID');
+  const extra = handoffOptions(preserve, branch);
   return `exec /usr/bin/python3 -I -S - /workspace/checkout /artifacts ${round} ${baseCommit} /workspace/checkout /artifacts${extra} <<'FACTORY_HANDOFF_EOF'\n${handoffCaptureProgram}\nFACTORY_HANDOFF_EOF\n`;
 };
+
+/**
+ * The refusal of a handoff whose captured checkout is not on the Work branch, or null when it is. The refusal names the expected branch
+ * and the state found, and states that no review round happened.
+ */
+export const handoffBranchRefusal = (expected: string, captured: Pick<ProposalHandoff, 'branch' | 'head'>): string | null =>
+  captured.branch === expected
+    ? null
+    : `HANDOFF_BRANCH_MISMATCH: no review round happened. Expected branch '${expected}'; found ${branchStateLabel(captured.branch, captured.head)}. ` +
+      `Return the checkout to '${expected}' and call handoff again.`;
 
 const guestPath = (prefix: string) =>
   z

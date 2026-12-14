@@ -299,7 +299,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
         t,
         [{ toolUses: [{ name: 'mcp__factory__handoff', input: {} }, late] }, { toolUse: { name: 'mcp__factory__handoff', input: {} } }, { text: 'done' }],
         {
-          bootstrap: { handoff: { baseCommit, rounds: { first: 1, max: 3 } } },
+          bootstrap: { handoff: { baseCommit, branch: 'factory/1-x', rounds: { first: 1, max: 3 } } },
           answer(message, child, live) {
             if (message.kind !== 'worker-handoff') return;
             const { round, closing } = message.event as { round: number; closing?: true };

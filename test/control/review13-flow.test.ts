@@ -378,7 +378,7 @@ test('AC1/AC4/AC5/AC6: a fixed finding gets a new round of BOTH reviewers on the
   assert.match(h.execution.directives[2]!.prompt, /holds exactly the content reviewed in round 2/);
   assert.equal(execution.request.promptSha256 !== null, true);
   const builder = h.execution.invocations[0]!;
-  assert.deepEqual(builder.handoff, { baseCommit: 'b'.repeat(40), rounds: { first: 1, max: 4 } });
+  assert.deepEqual(builder.handoff, { baseCommit: 'b'.repeat(40), branch: execution.request.branch, rounds: { first: 1, max: 4 } });
   assert.match(builder.prompt, /reviews=factory-handoff review-rounds=multi/);
   const verification = execution.review!.verification!;
   assert.deepEqual(
