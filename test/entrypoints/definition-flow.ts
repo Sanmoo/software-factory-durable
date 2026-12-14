@@ -29,7 +29,6 @@ export type DefinitionContent = {
 
 export function definitionFlow(context: { root: string; ports: AdapterExecutionPorts; access: AccessDependencies; content: DefinitionContent }): {
   port: FactoryDefinitionPort;
-  commit: () => string;
   publish: (content: DefinitionContent) => void;
 } {
   const commitOf = (sequence: number) => String(sequence).repeat(40);
@@ -68,7 +67,6 @@ export function definitionFlow(context: { root: string; ports: AdapterExecutionP
   );
   return {
     port,
-    commit: () => tip.commit,
     /** Merges another definition into the branch: the next polling cycle reads it and applies it. */
     publish: (content: DefinitionContent) => {
       sequence += 1;

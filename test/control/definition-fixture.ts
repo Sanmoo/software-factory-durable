@@ -18,7 +18,6 @@ import type {
 import { initialize } from '../../src/control/durable/admission.js';
 import { openStore, type Session } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/work-record.js';
-import { repositoryRemovedImpediment } from '../../src/control/rules/definition-removal.js';
 import { deliveryRepository, ownFacts } from '../control/delivery-fixture.js';
 import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, scope, writtenContext, type Remote } from '../control/doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -133,9 +132,6 @@ export async function seedUnpublishedClaim(session: Session, work_id: string, bo
     };
   }, BACKGROUND_CONTEXT);
 }
-
-/** The code of the Impediment of a Work whose repository left the definition in force, as the operator reads it. */
-export const removedRepositoryCode = repositoryRemovedImpediment;
 
 /** What a definition port the test composes itself is given: the installation root, the doubled GitHub, the Execution boundaries and the
  * access the Control opens with (the base its composition builds on). */
