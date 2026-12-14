@@ -24,6 +24,7 @@ import type {
   BaseProtection,
   BranchComparison,
   OwnPullRequestObservation,
+  OwnPullRequestFacts,
   CodeRepository,
   PatchRead,
   ConversationCommentFact,
@@ -1222,6 +1223,18 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
   return { activity, ancestry };
 }
 
+/**
+ * Whether that merge commit reaches the trunk of the world: the same read the adapter takes (`compare` of the trunk with the merge commit),
+ * answered from `graph` and the trunk's tip; unknown while the world holds no trunk tip or no path to it.
+ */
+function trunkReachOf(remote: Remote, merged: boolean, baseRef: string, commit: string | null): OwnPullRequestFacts['trunkReach'] {
+  const trunk = 'main';
+  if (!merged || baseRef === trunk) return null;
+  const tip = remote.refs?.[trunk];
+  if (!commit || !tip) return { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED:GITHUB_NOT_FOUND_OR_HIDDEN' };
+  return reachable(remote, commit, tip) ? { state: 'on-trunk' } : { state: 'not-on-trunk' };
+}
+
 /** the own pull request as the delivery read reports it, from `pullRequests` and `ownMerges`. */
 function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
   const found = remote.pullRequests?.[number];
@@ -1246,6 +1259,7 @@ function ownMerge(remote: Remote, number: number): OwnPullRequestObservation {
       mergedAt,
       mergeCommitSha: pull.mergeCommitSha,
       mergeCommitOrigin: pull.mergeCommitSha ? { from: 'pull-request' } : null,
+      trunkReach: trunkReachOf(remote, pull.merged, pull.baseRef, pull.mergeCommitSha),
       headRef: pull.headRef,
       headSha: pull.headSha,
       headRepositoryId: pull.headRepositoryId,

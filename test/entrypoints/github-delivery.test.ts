@@ -13,7 +13,7 @@ const selection = {
   expectedTip: ownSha,
   pullRequest: { number: 42, pullRequestId: 9042 },
 };
-const ref = { repo: deliveryScope, repositoryId: 3, number: 42, pullRequestId: 9042, nodeId: 'PR_own42' };
+const ref = { repo: deliveryScope, repositoryId: 3, number: 42, pullRequestId: 9042, nodeId: 'PR_own42', trunk: 'main' };
 const adapter = (root: string, executable: string) =>
   createCodeRepository({ github: createGitHubAccess({ root, appId: 1, privateKeyFile: 'credentials/app.pem', executable }) });
 
@@ -37,6 +37,7 @@ test('readOwnMerge reports merge facts of the known own pull request under a rea
     headRepositoryId: 3,
     baseRef: 'main',
     baseRepositoryId: 3,
+    trunkReach: null,
     reported: { mergeCommitSha: 'absent', merged: 'value' },
   });
   const trace = await world.trace();
@@ -120,6 +121,48 @@ test('the LAST merged event of the issue names the merge commit', async t => {
     mergeSha,
     { from: 'merged-event' },
   ]);
+});
+
+test('a merge recorded on the Base branch of a stack reports whether its merge commit reaches the trunk', async t => {
+  const onStackBase = { ref: 'factory/1-a', repo: { id: 3 } };
+  const world = await deliveryWorld(t, {
+    pulls: [ownPull({ base: onStackBase })],
+    refs: { 'factory/3-abcdef12': ownSha },
+    comparisons: { [`main...${mergeSha}`]: { status: 'behind', ahead_by: 0, behind_by: 2, total_commits: 0, commits: [] } },
+  });
+  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.deepEqual(observation.kind === 'observed' && [observation.pullRequest.baseRef, observation.pullRequest.trunkReach], [
+    'factory/1-a',
+    { state: 'on-trunk' },
+  ]);
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/compare/')).map(entry => [entry.method, entry.endpoint]),
+    [['GET', `/repos/acme/project/compare/main...${mergeSha}`]],
+    'the trunk is compared with the merge commit in the same read',
+  );
+  await world.update(state => {
+    state.comparisons = { [`main...${mergeSha}`]: { status: 'ahead', ahead_by: 2, behind_by: 0, total_commits: 2, commits: [] } };
+  });
+  const ahead = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.deepEqual(ahead.kind === 'observed' && ahead.pullRequest.trunkReach, { state: 'not-on-trunk' }, 'ahead of the trunk is no reach');
+  await world.update(state => {
+    state.faults = { '/compare/': 502 };
+  });
+  const failed = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.equal(failed.kind, 'observed', 'the merge itself stands when only the reach could not be read');
+  assert.deepEqual(failed.kind === 'observed' && failed.pullRequest.trunkReach, { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED:GITHUB_QUERY_FAILED' });
+  assert.doesNotMatch(JSON.stringify(failed), /synthetic-installation-secret/);
+});
+
+test('a pull request merged into the trunk itself proves its reach by its base, reading no comparison', async t => {
+  const world = await deliveryWorld(t, { pulls: [ownPull()], refs: { 'factory/3-abcdef12': ownSha } });
+  const observation = await adapter(world.root, world.executable).readOwnMerge!(ref);
+  assert.deepEqual(observation.kind === 'observed' && observation.pullRequest.trunkReach, null);
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/compare/')),
+    [],
+    'the trunk needs no comparison with itself',
+  );
 });
 
 const restDeletes = (trace: { method: string; endpoint: string }[]) =>

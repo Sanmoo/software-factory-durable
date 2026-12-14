@@ -32,5 +32,5 @@ export function ownMergeTarget(work: Pick<WorkRecord, 'publication' | 'repositor
 export async function readOwnMergeOf(repository: CodeRepository, target: OwnMergeTarget): Promise<OwnPullRequestObservation | null> {
   const read = repository.readOwnMerge;
   if (!read) return null;
-  return read({ repo: target.scope, repositoryId: target.repositoryId, ...target.pullRequest }).catch(() => null);
+  return read({ repo: target.scope, repositoryId: target.repositoryId, ...target.pullRequest, trunk: target.scope.base }).catch(() => null);
 }

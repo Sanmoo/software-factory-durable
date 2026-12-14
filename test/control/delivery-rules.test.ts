@@ -50,6 +50,7 @@ const facts = (overrides: Partial<OwnPullRequestFacts> = {}): OwnPullRequestFact
   headRepositoryId: 3,
   baseRef: 'main',
   baseRepositoryId: 3,
+  trunkReach: null,
   reported: { mergeCommitSha: 'value', merged: 'value' },
   ...overrides,
 });
@@ -605,6 +606,11 @@ test('the delivery next step names the delivered state or the last observation',
   );
   assert.equal(deliveryNextStep('watching', 'unavailable'), 'The own pull request could not be read: nothing is concluded; it is read again on a later cycle.');
   assert.equal(
+    deliveryNextStep('watching', 'merge-unconfirmed'),
+    'The own pull request is merged, but no read proved yet that its merge commit reaches the trunk (a merge of the whole stack keeps ' +
+      'every pull request on the base it had): nothing is delivered and nothing is refused; the reach is read again on a later cycle.',
+  );
+  assert.equal(
     deliveryNextStep('watching', 'open'),
     'Waiting for a human to merge the own pull request; the Factory never merges it. Ticket or pull request closure alone is not delivery.',
   );
@@ -637,18 +643,41 @@ test('the cleanup next step reports completion, the waiting reasons, or the open
   );
 });
 
-test("a Stacked Work's pull request, recorded on its Base's branch, is delivered when GitHub merged it into the trunk with the stack", () => {
+test("a Stacked Work's merged pull request is delivered only when its merge commit is proven to reach the trunk", () => {
   const stacked = { ...own, base: 'factory/1-a' };
-  assert.equal(decideMerge(stacked, { ...expect, stackedOn: 'factory/1-a' }, facts()).outcome, 'merged');
-  assert.deepEqual(
-    decideMerge(stacked, { ...expect, stackedOn: 'factory/1-a' }, facts({ baseRef: 'factory/1-a' })),
-    { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
-    'merged into the Base branch, not the trunk: not delivered',
+  const onBase = { ...expect, stackedOn: 'factory/1-a' };
+  const onStackBase = facts({ baseRef: 'factory/1-a' });
+  assert.equal(
+    decideMerge(stacked, onBase, { ...onStackBase, trunkReach: { state: 'on-trunk' } }).outcome,
+    'merged',
+    'the whole stack was merged into the trunk and the pull request kept the base it had',
   );
+  assert.equal(decideMerge(stacked, onBase, facts()).outcome, 'merged', 'merged into the trunk itself: nothing to prove');
+  assert.deepEqual(
+    decideMerge(stacked, onBase, { ...onStackBase, trunkReach: { state: 'not-on-trunk' } }),
+    { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
+    'merged into the Base branch and never reaching the trunk: not delivered',
+  );
+  for (const unread of [null, { state: 'unread' as const, code: 'TRUNK_COMPARE_READ_FAILED' }])
+    assert.deepEqual(
+      decideMerge(stacked, onBase, { ...onStackBase, trunkReach: unread }),
+      { outcome: 'merge-unconfirmed', reasons: ['MERGE_TRUNK_UNCONFIRMED'] },
+      'an unread reach is neither delivery nor a mismatch',
+    );
   assert.deepEqual(
     decideMerge(stacked, expect, facts()),
     { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
     'not stacked: the record must be on the trunk',
+  );
+  assert.deepEqual(
+    decideMerge(stacked, onBase, { ...onStackBase, trunkReach: { state: 'on-trunk' }, headSha: 'e'.repeat(40) }),
+    { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] },
+    'a proven reach never turns a third-party head into own content',
+  );
+  assert.deepEqual(
+    decideMerge(stacked, onBase, { ...onStackBase, trunkReach: { state: 'not-on-trunk' }, headRepositoryId: 99 }),
+    { outcome: 'identity-mismatch', reasons: ['HEAD_REPOSITORY_MISMATCH', 'BASE_MISMATCH'] },
+    'a definitive mismatch of its own still wins over an unproven base',
   );
 });
 
