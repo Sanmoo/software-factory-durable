@@ -5,8 +5,10 @@ import {
   cleanupEligibility,
   cleanupNextStep,
   cleanupState,
+  decideMergedContent,
   decideMerge,
   deliveryNextStep,
+  mergedContentQuery,
   environmentOutcomes,
   explicitCancelledCleanup,
   explicitPending,
@@ -698,5 +700,155 @@ test("a Stacked Work's pull request on its Base's branch is open, or closed with
     decideMerge(stacked, onBase, facts({ baseRef: 'factory/9-z', state: 'closed', ...unmerged })),
     { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
     'on another branch: not this Work',
+  );
+});
+
+// The merged head the Factory did not publish (GitHub's rebase of a pile before the merge): the own content is proved by patch identity.
+const proofBaseHead = '1'.repeat(40);
+const proofPublished = '2'.repeat(40);
+const proofMerged = '3'.repeat(40);
+const proofBaseMerged = '4'.repeat(40);
+const proofMergeCommit = '5'.repeat(40);
+const proofAnchored = (base: string, digest = 'p'.repeat(64)) => ({ state: 'complete' as const, mergeBase: base, behindBy: 0, patch: digest });
+const unknownRead = (code: string) => ({ state: 'unknown' as const, code });
+const proofWork = {
+  result: 'open',
+  repository: { base: 'main' },
+  stack: { base: 'w-base', basePullRequest: 7, stack: 1 },
+  publication: { base: 'factory/1-a', verified: { head: proofPublished } },
+};
+const proofBase = {
+  work_id: 'w-base',
+  result: 'delivered',
+  publication: { verified: { head: proofBaseHead } },
+  delivery: { merge: { headSha: proofBaseMerged, mergeCommitSha: proofMergeCommit } },
+};
+
+test('a merged head measured with the same patch over the Base below each side is own content, with the proof recorded', () => {
+  // The Base is the first of the pile: it entered the trunk before the rebase, so the merged side is measured over its merge commit.
+  assert.deepEqual(mergedContentQuery(proofWork, [proofBase], proofMerged), {
+    before: { from: proofBaseHead, to: proofPublished },
+    after: { from: proofMergeCommit, to: proofMerged },
+  });
+  assert.deepEqual(decideMergedContent(proofWork, [proofBase], proofMerged, { before: proofAnchored(proofBaseHead), after: proofAnchored(proofMergeCommit) }), {
+    outcome: 'own-content',
+    proof: {
+      base: 'w-base',
+      baseHead: proofBaseHead,
+      baseMerged: proofMergeCommit,
+      publishedHead: proofPublished,
+      mergedHead: proofMerged,
+    },
+  });
+  // A Base that is itself stacked: the merged side is measured over its merged head.
+  const middle = { ...proofBase, stack: { base: 'w-bottom', basePullRequest: 5, stack: 1 } };
+  assert.deepEqual(mergedContentQuery(proofWork, [middle], proofMerged), {
+    before: { from: proofBaseHead, to: proofPublished },
+    after: { from: proofBaseMerged, to: proofMerged },
+  });
+  assert.deepEqual(decideMergedContent(proofWork, [middle], proofMerged, { before: proofAnchored(proofBaseHead), after: proofAnchored(proofBaseMerged) }), {
+    outcome: 'own-content',
+    proof: { base: 'w-base', baseHead: proofBaseHead, baseMerged: proofBaseMerged, publishedHead: proofPublished, mergedHead: proofMerged },
+  });
+  // GitHub's rebase already adopted on either side: the heads the Factory published are the pre-adoption ones.
+  const adoptedWork = { ...proofWork, publication: { base: 'main', verified: { head: '6'.repeat(40), basisHead: proofPublished } } };
+  const adoptedBase = {
+    ...proofBase,
+    publication: { verified: { head: '7'.repeat(40), basisHead: proofBaseHead } },
+  };
+  assert.deepEqual(mergedContentQuery(adoptedWork, [adoptedBase], proofMerged), {
+    before: { from: proofBaseHead, to: proofPublished },
+    after: { from: proofMergeCommit, to: proofMerged },
+  });
+});
+
+test('a merged head whose patch differs, or that does not sit over the Base anchor, stays refused', () => {
+  const decision = { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
+  assert.deepEqual(
+    decideMergedContent(proofWork, [proofBase], proofMerged, { before: proofAnchored(proofBaseHead), after: proofAnchored(proofMergeCommit, 'q'.repeat(64)) }),
+    decision,
+    'a patch the Factory did not publish is never own content',
+  );
+  assert.deepEqual(
+    decideMergedContent(proofWork, [proofBase], proofMerged, {
+      before: proofAnchored(proofBaseHead),
+      after: { ...proofAnchored(proofMergeCommit), mergeBase: '8'.repeat(40) },
+    }),
+    decision,
+    'the merged head does not sit over the Base anchor',
+  );
+  assert.deepEqual(
+    decideMergedContent(proofWork, [proofBase], proofMerged, {
+      before: proofAnchored(proofBaseHead),
+      after: { ...proofAnchored(proofMergeCommit), behindBy: 1 },
+    }),
+    decision,
+    'the merged head is behind the Base anchor',
+  );
+  assert.equal(mergedContentQuery({ ...proofWork, stack: null }, [proofBase], proofMerged), null);
+  assert.deepEqual(
+    decideMergedContent({ ...proofWork, stack: null }, [proofBase], proofMerged, {
+      before: proofAnchored(proofBaseHead),
+      after: proofAnchored(proofMergeCommit),
+    }),
+    decision,
+    'only a Stacked Work uses the proof',
+  );
+  assert.deepEqual(
+    decideMergedContent({ ...proofWork, publication: { verified: null } }, [proofBase], proofMerged, {
+      before: proofAnchored(proofBaseHead),
+      after: proofAnchored(proofMergeCommit),
+    }),
+    decision,
+    'no published head to prove against: today’s refusal',
+  );
+});
+
+test('a comparison that does not conclude leaves the merge unconfirmed with the code of the read', () => {
+  assert.deepEqual(
+    decideMergedContent(proofWork, [proofBase], proofMerged, { before: unknownRead('FILE_PATCH_ABSENT'), after: proofAnchored(proofMergeCommit) }),
+    {
+      outcome: 'merge-unconfirmed',
+      reasons: ['PROOF_NOT_COMPARED:FILE_PATCH_ABSENT'],
+    },
+  );
+  assert.deepEqual(
+    decideMergedContent(proofWork, [proofBase], proofMerged, { before: proofAnchored(proofBaseHead), after: unknownRead('COMPARISON_FILES_CAPPED') }),
+    {
+      outcome: 'merge-unconfirmed',
+      reasons: ['PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED'],
+    },
+  );
+});
+
+test('a Base not Delivered yet, or without its merged head and merge commit, leaves the merge unconfirmed', () => {
+  const unconfirmed = { outcome: 'merge-unconfirmed', reasons: ['BASE_NOT_DELIVERED'] };
+  const reads = { before: proofAnchored(proofBaseHead), after: proofAnchored(proofMergeCommit) };
+  for (const [label, bases] of [
+    ['Base open', [{ ...proofBase, result: 'open' }]],
+    ['Base cancelled', [{ ...proofBase, result: 'cancelled' }]],
+    ['no delivery record', [{ ...proofBase, delivery: null }]],
+    ['merged head unknown', [{ ...proofBase, delivery: { merge: { headSha: '', mergeCommitSha: proofMergeCommit } } }]],
+    ['merge commit unknown', [{ ...proofBase, delivery: { merge: { headSha: proofBaseMerged, mergeCommitSha: null } } }]],
+    ['published head unknown', [{ ...proofBase, publication: { verified: null } }]],
+    ['Base not in the listing', []],
+  ] as const) {
+    assert.equal(mergedContentQuery(proofWork, bases, proofMerged), null, label);
+    assert.deepEqual(decideMergedContent(proofWork, bases, proofMerged, reads), unconfirmed, label);
+  }
+});
+
+test('the delivery next step explains the unconfirmed merge of a rewritten stacked head and says nobody must act', () => {
+  const base = deliveryNextStep('watching', 'merge-unconfirmed', ['BASE_NOT_DELIVERED']);
+  assert.match(base, /Base is not Delivered yet/);
+  assert.match(base, /reads it again on a later cycle and no action is needed/);
+  assert.doesNotMatch(base, /reaches the trunk/);
+  const comparison = deliveryNextStep('watching', 'merge-unconfirmed', ['PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED']);
+  assert.match(comparison, /could not be compared yet \(PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED\)/);
+  assert.match(comparison, /reads it again on a later cycle and no action is needed/);
+  assert.match(
+    deliveryNextStep('watching', 'merge-unconfirmed', ['MERGE_TRUNK_UNCONFIRMED:TRUNK_COMPARE_READ_FAILED']),
+    /reaches the trunk/,
+    'the trunk reach wait keeps its own explanation',
   );
 });
