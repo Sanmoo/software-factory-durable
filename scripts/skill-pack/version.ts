@@ -20,7 +20,8 @@ const conflictMarkers = /^(?:<{7}|={7}|>{7})(?: |$)/m;
 const idsList = /export const factorySkillPackIds = \[[\s\S]*?\] as const;/;
 
 // Git always reads and writes the repository it is given: the variables an enclosing hook or shell exports (GIT_DIR, GIT_INDEX_FILE,
-// GIT_WORK_TREE, ...) would point it at another one, so only the variables a call sets on purpose survive.
+// GIT_WORK_TREE, ...) would point it at another one, so only the variables a call sets on purpose survive. The rest of the environment
+// is the one the caller passes, the command's own when nobody passes another.
 const redirected = [
   'GIT_DIR',
   'GIT_WORK_TREE',
@@ -31,14 +32,15 @@ const redirected = [
   'GIT_NAMESPACE',
   'GIT_CEILING_DIRECTORIES',
 ];
-const environment = (extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
-  const env = { ...process.env, ...extra };
-  for (const name of redirected) if (!(name in extra)) delete env[name];
-  return env;
-};
 
-const git = (root: string, args: string[], extra: NodeJS.ProcessEnv = {}): string =>
-  execFileSync('git', args, { cwd: root, encoding: 'utf8', env: environment(extra), stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+/** Runs git on the repository at `root`, with the given environment less the variables that would point it at another repository. */
+const gitIn =
+  (root: string, base: NodeJS.ProcessEnv) =>
+  (args: string[], extra: NodeJS.ProcessEnv = {}): string => {
+    const env = { ...base, ...extra };
+    for (const name of redirected) if (!(name in extra)) delete env[name];
+    return execFileSync('git', args, { cwd: root, encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  };
 
 const versionNumber = (id: string): number => {
   const found = /^factory-skills-v(\d+)$/.exec(id);
@@ -50,27 +52,27 @@ const manifestOf = (root: string): Manifest => JSON.parse(readFileSync(join(root
 
 // The version the upstream branch published, read through git like the versions test does: origin/main first, main when the clone has
 // no remote.
-const upstreamOf = (root: string): Published => {
+const upstreamOf = (root: string, git: ReturnType<typeof gitIn>): Published => {
   const ref = ['origin/main', 'main'].find(candidate => {
     try {
-      git(root, ['rev-parse', '--verify', '-q', `${candidate}:${skillPackSource}`]);
+      git(['rev-parse', '--verify', '-q', `${candidate}:${skillPackSource}`]);
       return true;
     } catch {
       return false;
     }
   });
   if (!ref) throw new Error(`SKILL_PACK_UPSTREAM_MISSING: neither origin/main nor main carries ${skillPackSource}`);
-  const manifest = JSON.parse(git(root, ['show', `${ref}:${manifestPath}`])) as { id: string };
-  return { id: manifest.id, tree: git(root, ['rev-parse', `${ref}:${skillPackSource}`]) };
+  const manifest = JSON.parse(git(['show', `${ref}:${manifestPath}`])) as { id: string };
+  return { id: manifest.id, tree: git(['rev-parse', `${ref}:${skillPackSource}`]) };
 };
 
 // The tree of the source as the working tree holds it, hashed by git through an index of its own: the repository's index is never touched.
-const sourceTree = (root: string): string => {
+const sourceTree = (root: string, git: ReturnType<typeof gitIn>): string => {
   const directory = mkdtempSync(join(tmpdir(), 'skill-pack-tree-'));
   const index = { GIT_INDEX_FILE: join(directory, 'index') };
   try {
-    git(root, ['add', '--all', '--', skillPackSource], index);
-    return git(root, ['rev-parse', `${git(root, ['write-tree'], index)}:${skillPackSource}`], index);
+    git(['add', '--all', '--', skillPackSource], index);
+    return git(['rev-parse', `${git(['write-tree'], index)}:${skillPackSource}`], index);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -145,12 +147,13 @@ const refreshHashes = (root: string, manifest: Manifest): SkillPackVersion => {
   return { id: manifest.id, changed: path ? [path] : [] };
 };
 
-export function writeSkillPackVersion(root: string): SkillPackVersion {
+export function writeSkillPackVersion(root: string, env: NodeJS.ProcessEnv = process.env): SkillPackVersion {
   const conflicts = conflicting(root);
   if (conflicts.length) throw new Error(`SKILL_PACK_CONFLICT: conflict markers in ${conflicts.join(', ')}`);
-  const upstream = upstreamOf(root);
+  const git = gitIn(root, env);
+  const upstream = upstreamOf(root, git);
   const manifest = manifestOf(root);
-  if (sourceTree(root) === upstream.tree) return { id: manifest.id, changed: [] };
+  if (sourceTree(root, git) === upstream.tree) return { id: manifest.id, changed: [] };
   return versionNumber(manifest.id) <= versionNumber(upstream.id) ? renew(root, manifest, upstream) : refreshHashes(root, manifest);
 }
 
