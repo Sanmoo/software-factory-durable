@@ -25,16 +25,19 @@ export async function operator(t: { after(fn: () => Promise<void> | void): void 
   return processCli(w);
 }
 
+/** The operator of a world: a command's view in `--json`, and the same command printed as the Operator reads it in `text`. */
+export type InProcessOperator = ((...args: string[]) => Promise<CliResult>) & { text: (...args: string[]) => Promise<CliResult> };
+
 /** Runs the CLI's `main` in-process against the world's Control over the same socket; what it prints is captured as its output. */
-export async function inProcessOperator(t: { after(fn: () => Promise<void> | void): void }, w: World) {
+export async function inProcessOperator(t: { after(fn: () => Promise<void> | void): void }, w: World): Promise<InProcessOperator> {
   await serve(t, w);
-  return Object.assign(inProcessCli(w), { text: inProcessText(w) });
+  return inProcessOperatorOf(w);
 }
 
 /** Both operators over one socket: `main` in-process for the views, the process for what only the process shows. */
 export async function operators(t: { after(fn: () => Promise<void> | void): void }, w: World) {
   await serve(t, w);
-  return { cli: inProcessCli(w), processCli: processCli(w) };
+  return { cli: inProcessOperatorOf(w), processCli: processCli(w) };
 }
 
 function processCli(w: World) {
@@ -53,17 +56,15 @@ function processCli(w: World) {
   };
 }
 
-function inProcessCli(w: World) {
+/** The `main` of this process against the world's Control: `--json` for the view, the command as given for the text the Operator reads. */
+function cliOf(w: World, format: 'json' | 'text') {
   return async (...args: string[]): Promise<CliResult> => {
-    const result = await runMain([...args, '--root', w.root, '--json']);
+    const result = await runMain([...args, '--root', w.root, ...(format === 'json' ? ['--json'] : [])]);
     return { ...result, json: result.stdout ? JSON.parse(result.stdout) : undefined };
   };
 }
 
-/** The same `main` in-process, printing the text the Operator reads: the command as given, without `--json` added. */
-function inProcessText(w: World) {
-  return async (...args: string[]): Promise<CliResult> => {
-    const result = await runMain([...args, '--root', w.root]);
-    return { ...result, json: result.stdout ? JSON.parse(result.stdout) : undefined };
-  };
+/** Both printings of that `main`: the view in `--json` and the same command's text. */
+function inProcessOperatorOf(w: World): InProcessOperator {
+  return Object.assign(cliOf(w, 'json'), { text: cliOf(w, 'text') });
 }
