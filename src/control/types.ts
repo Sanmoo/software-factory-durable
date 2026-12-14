@@ -2600,6 +2600,8 @@ export type WorkView = {
         event:
           | 'delivery-observed'
           | 'delivery-confirmed'
+          /** A merged head the Factory did not publish was proved to be the own content of the Work, over its Base. */
+          | 'delivery-content-proved'
           /** The merge commit of a Delivered Base, recorded without it, completed by a later read of its own pull request. */
           | 'delivery-merge-completed'
           | 'cleanup-evaluated'

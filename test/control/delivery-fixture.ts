@@ -13,6 +13,8 @@ import type {
   CodeRepository,
   OwnPullRequestFacts,
   OwnPullRequestObservation,
+  PatchProofQuery,
+  PatchRead,
 } from '../../src/code-repository/index.js';
 import type { CleanupPorts, ExecutionView, PublicationView } from '../../src/control/types.js';
 import { admitTicket, initialize } from '../../src/control/durable/admission.js';
@@ -164,13 +166,17 @@ export function branchCleanupDouble(branch: Record<string, string>, forced?: () 
     return result('removed', 'BRANCH_DELETED', tip);
   };
 }
-/** CodeRepository double of a delivery (only the merge read and the own cleanup operations; everything else throws). */
+/** CodeRepository double of a delivery (only the merge read, the content proof read and the own cleanup operations; everything else throws). */
 export function deliveryRepository(state: {
-  pull: OwnPullRequestFacts | 'unavailable';
+  pull?: OwnPullRequestFacts | 'unavailable';
+  /** Per pull request number what the delivery read observes; absent numbers fall back to `pull`. */
+  pulls?: Record<number, OwnPullRequestFacts | 'unavailable'>;
   branch: Record<string, string>;
   branchOutcomes?: BranchCleanupResult['outcome'][];
   /** v2 ticket 12: loss marker refs on the remote (full ref name → sha); `markersUnreadable`: their listing fails. */ markers?: Record<string, string>;
   markersUnreadable?: boolean;
+  /** The merged-content proof read: the two comparisons it answers; absent (`unavailable`): the read does not conclude. */
+  proof?: (query: PatchProofQuery) => { before: PatchRead; after: PatchRead } | 'unavailable';
 }) {
   const calls: { method: string; args: unknown }[] = [];
   const repository: CodeRepository = {
@@ -189,9 +195,18 @@ export function deliveryRepository(state: {
     async readOwnMerge(pr): Promise<OwnPullRequestObservation> {
       calls.push({ method: 'readOwnMerge', args: pr });
       const observedAt = new Date().toISOString();
-      return state.pull === 'unavailable'
+      const pull = state.pulls && pr.number in state.pulls ? state.pulls[pr.number] : state.pull;
+      return pull === undefined || pull === 'unavailable'
         ? { kind: 'unavailable', source: 'github-rest', observedAt, code: 'GITHUB_QUERY_FAILED', nextStep: 'synthetic' }
-        : { kind: 'observed', source: 'github-rest', observedAt, repositoryId: 3, pullRequest: structuredClone(state.pull) };
+        : { kind: 'observed', source: 'github-rest', observedAt, repositoryId: 3, pullRequest: structuredClone(pull) };
+    },
+    async readPatchProof(_repo, query) {
+      calls.push({ method: 'readPatchProof', args: query });
+      const observedAt = new Date().toISOString();
+      const found = state.proof?.(query);
+      return found && found !== 'unavailable'
+        ? { kind: 'observed' as const, observedAt, before: found.before, after: found.after }
+        : { kind: 'unavailable' as const, observedAt, code: 'GITHUB_QUERY_FAILED', nextStep: 'synthetic' };
     },
     cleanupBranch(selection, effect) {
       calls.push({ method: 'cleanupBranch', args: { selection, effect } });
@@ -227,16 +242,17 @@ export function deliveryRepository(state: {
 }
 
 /** Ticket 14's record of a linked own draft PR (typed PublicationView), as its discovery leaves it after `publication-linked`. */
-export function ownPublication(work_id: string, options: { branch: string; pr?: number; at?: string; head?: string }): PublicationView {
+export function ownPublication(work_id: string, options: { branch: string; base?: string; pr?: number; at?: string; head?: string }): PublicationView {
   const pr = options.pr ?? 42,
     at = options.at ?? new Date().toISOString(),
-    head = options.head ?? headSha;
+    head = options.head ?? headSha,
+    base = options.base ?? 'main';
   return {
     state: 'published',
     basisExecutionId: 'e-1',
     marker: `<!-- software-factory:work:${work_id} -->`,
     branch: options.branch,
-    base: 'main',
+    base,
     verified: { executionId: 'e-1', head, contentSha256: 'd'.repeat(64), verifiedAt: at, reviewedRound: 1, gates: [], requiredChecks: [] },
     expectedRemote: { state: 'absent' },
     requestedAt: at,
@@ -250,7 +266,7 @@ export function ownPublication(work_id: string, options: { branch: string; pr?: 
       draft: true,
       headRef: options.branch,
       headSha: head,
-      base: 'main',
+      base,
       author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
       linkedAt: at,
       bodySha256: null,
@@ -270,10 +286,25 @@ export function ownPublication(work_id: string, options: { branch: string; pr?: 
 /** Admitted Work (real Admit-Work commit) completed by one ended Execution and linked to its own PR, like tickets 09-14 would leave it. */
 export async function seedPublishedWork(
   session: Session,
-  options: { cessation?: 'confirmed' | 'unconfirmed'; active?: boolean; environmentFor?: (workId: string) => string; number?: number; pr?: number } = {},
+  options: {
+    cessation?: 'confirmed' | 'unconfirmed';
+    active?: boolean;
+    environmentFor?: (workId: string) => string;
+    number?: number;
+    pr?: number;
+    /** The Work's own branch (default `factory/3-own`). */
+    branch?: string;
+    /** The branch the own pull request targets (default `main`). */
+    base?: string;
+    /** The published head (default `headSha`). */
+    head?: string;
+    /** The Base whose branch the Work is stacked over, when it is a Stacked Work. */
+    stack?: { base: string; ticket?: string; basePullRequest: number; stack: number | null };
+  } = {},
 ) {
   const number = options.number ?? 3;
   const pr = options.pr ?? 42;
+  const branch = options.branch ?? 'factory/3-own';
   const admitted = await admitTicket(session, {
     ticket: ticket(number),
     repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
@@ -306,7 +337,7 @@ export async function seedPublishedWork(
         ticket: work.ticket.url,
         repository: 'acme/project',
         base: 'main',
-        branch: 'factory/3-own',
+        branch,
         baseCommit: 'c'.repeat(40),
         checkout: '/workspace/checkout',
         promptSha256: null,
@@ -331,13 +362,20 @@ export async function seedPublishedWork(
     };
     Object.assign(work, {
       execution,
-      branch: 'factory/3-own',
+      branch,
       queue: { ...work.queue, pending: false },
       impediments: [],
       pullRequest: { number: pr, url: `https://github.com/acme/project/pull/${pr}` },
+      ...(options.stack ? { stack: { ...options.stack, at: now } } : {}),
     });
     // Ticket 14's own-PR link, in its real PublicationView shape (state published, linked head recorded in linkedHeads).
-    work.publication = ownPublication(work_id, { branch: 'factory/3-own', pr, at: now });
+    work.publication = ownPublication(work_id, {
+      branch,
+      base: options.base ?? 'main',
+      pr,
+      at: now,
+      ...(options.head ? { head: options.head } : {}),
+    });
   }, BACKGROUND_CONTEXT);
   return work_id;
 }

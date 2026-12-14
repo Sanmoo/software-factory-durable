@@ -1,20 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import type { CodeRepository } from '../../code-repository/index.js';
+import type { CodeRepository, OwnPullRequestFacts } from '../../code-repository/index.js';
 import type { EnvironmentRef } from '../../sandbox/index.js';
 import type { CleanupPorts, ConfiguredRepository } from '../types.js';
 import {
   markersOutcome,
   branchOutcome,
   cleanupEligibility,
+  decideMergedContent,
   decideMerge,
   environmentOutcomes,
   explicitCancelledCleanup,
   explicitPending,
   mergeReads,
+  mergedContentQuery,
+  mergedWithProof,
   ownPullRequestOf,
   planCleanup,
   selectPending,
   mergeExpectation,
+  type ContentProofQuery,
+  type MergeDecision,
 } from '../rules/delivery.js';
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { consumeExplicitCleanup, recordCleanupIntent, recordCleanupResult, recordMergeObservation, recordPreservation, recordSweep } from './delivery.js';
@@ -78,13 +83,36 @@ export function createDeliveryDesk(deps: {
     for (const work of candidates) {
       if (deps.stopped()) return;
       try {
-        await observeOne(work);
+        await observeOne(work, works);
       } catch (error) {
         failed(work.work_id, 'merge-observation', error);
       }
     }
   }
-  async function observeOne(work: WorkRecord) {
+  const proofUnread = (code: string) => ({
+    before: { state: 'unknown' as const, code },
+    after: { state: 'unknown' as const, code },
+  });
+  /**
+   * The two readings of the content proof: the patch pairs of `readPatchProof` when a read is due, else the unknown read that leaves the
+   * decision to the rule (the Work is not stacked, or its Base is not Delivered yet).
+   */
+  async function readContentProof(work: WorkRecord, query: ContentProofQuery | null) {
+    if (!query) return proofUnread('PROOF_NOT_READ');
+    const scope = configured(work.repository.repository);
+    if (!scope || !deps.repository.readPatchProof) return proofUnread('PATCH_PROOF_UNAVAILABLE');
+    const observation = await deps.repository.readPatchProof(scope, query).catch(() => ({ kind: 'unavailable' as const, code: 'PATCH_PROOF_READ_FAILED' }));
+    return observation.kind === 'observed' ? { before: observation.before, after: observation.after } : proofUnread(observation.code);
+  }
+  /** The decision of one observed own pull request: the existing decision, or the own-content proof of a merged head it did not publish. */
+  async function decideOwnMerge(work: WorkRecord, works: readonly WorkRecord[], pull: OwnPullRequestFacts): Promise<MergeDecision> {
+    const decision = decideMerge(ownPullRequestOf(work)!, mergeExpectation(work), pull);
+    if (decision.outcome !== 'identity-mismatch' || decision.reasons.length !== 1 || decision.reasons[0] !== 'HEAD_NOT_OWN_CONTENT') return decision;
+    const reads = await readContentProof(work, mergedContentQuery(work, works, pull.headSha));
+    const proved = decideMergedContent(work, works, pull.headSha, reads);
+    return proved.outcome === 'own-content' ? mergedWithProof(pull, proved.proof) : proved;
+  }
+  async function observeOne(work: WorkRecord, works: readonly WorkRecord[]) {
     const own = ownPullRequestOf(work)!;
     const target = ownMergeTarget(work, deps.repositories());
     const observation =
@@ -92,7 +120,7 @@ export function createDeliveryDesk(deps: {
       ({ kind: 'unavailable' as const, code: 'DELIVERY_READ_FAILED', observedAt: null } satisfies { kind: 'unavailable'; code: string; observedAt: null });
     const decision =
       observation.kind === 'observed'
-        ? decideMerge(own, mergeExpectation(work), observation.pullRequest)
+        ? await decideOwnMerge(work, works, observation.pullRequest)
         : { outcome: 'unavailable' as const, reasons: [observation.code] };
     const recorded = await recordMergeObservation(deps.session, work.work_id, { own, observedAt: observation.observedAt, decision });
     // Merge during an activity is still delivery; the activity is interrupted so the agent takes no new action (its commits already refuse).
