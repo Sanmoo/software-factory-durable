@@ -22,7 +22,7 @@ import {
   retiredResumeRequired,
   settleCancellation,
 } from '../rules/cycles.js';
-import { repositoryRemovalChange, repositoryRemovedImpediment } from '../rules/definition-removal.js';
+import { repositoryRemovalChange } from '../rules/definition-removal.js';
 import { decideMerge, mergeExpectation, ownPullRequestOf } from '../rules/delivery.js';
 import { noProgressCode } from '../rules/boot-rotation.js';
 import {
@@ -745,7 +745,7 @@ export async function recordRepositoryRemoval(
   return guardedChange(
     session,
     work_id,
-    work => work.result === 'open' || hasImpediment(work, repositoryRemovedImpediment),
+    work => repositoryRemovalChange(work, { executableRepositories, at }).kind !== 'none',
     work => {
       const change = repositoryRemovalChange(work, { executableRepositories, at });
       if (change.kind === 'none') return 'unchanged' as const;
@@ -992,11 +992,7 @@ export function createCycleDesk(deps: {
     const executableRepositories = deps.access.repositories.map(scope => scope.repository);
     const at = new Date().toISOString();
     // Only a Work the definition in force actually changes costs a commit: the rule is re-read inside it, against the Work as it is then.
-    const changing = all.filter(
-      work =>
-        (work.result === 'open' || hasImpediment(work, repositoryRemovedImpediment)) &&
-        repositoryRemovalChange(work, { executableRepositories, at }).kind !== 'none',
-    );
+    const changing = all.filter(work => repositoryRemovalChange(work, { executableRepositories, at }).kind !== 'none');
     for (const work of changing) {
       if (deps.stopped()) return;
       await recordRepositoryRemoval(deps.session, work.work_id, executableRepositories, at).catch(() => failed(work.work_id, 'definition-removal'));

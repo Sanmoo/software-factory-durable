@@ -1,6 +1,5 @@
 import type { GitHubTicketRef, IssueTracker } from '../../issue-tracker/index.js';
-import { hasImpediment } from '../rules/cycles.js';
-import { repositoryRemovedImpediment } from '../rules/definition-removal.js';
+import { repositoryRemovalImpeded } from '../rules/definition-removal.js';
 import type { WorkRecord } from './work-record.js';
 import { readQuestions, recordInputsCursor } from './questions.js';
 import { ingestComment } from './feedback.js';
@@ -10,11 +9,11 @@ import type { Session } from './store.js';
 const hasRun = (work: WorkRecord) => Boolean(work.pullRequest || work.correction || work.execution);
 
 /**
- * The Works this pass reads: an open GitHub Work that already ran. A Work whose repository left the Factory definition in force is not read
- * at all: its Ticket lives in that repository, and its exit is the installation's (`factory cancel`), never a command on the Ticket.
+ * The Works whose Ticket comments this pass reads: an open GitHub Work that already ran. A Work whose repository left the Factory definition in
+ * force is not read at all: its Ticket lives in that repository, and its exit is the installation's (`factory cancel`), never a command on it.
  */
-const readable = (work: WorkRecord): work is WorkRecord & { ticket: GitHubTicketRef } =>
-  work.result === 'open' && work.ticket.tracker === 'github' && !hasImpediment(work, repositoryRemovedImpediment);
+const readsTicketComments = (work: WorkRecord): work is WorkRecord & { ticket: GitHubTicketRef } =>
+  work.result === 'open' && work.ticket.tracker === 'github' && !repositoryRemovalImpeded(work);
 
 /** The comment-listing cursor the Work recorded, when it is one. */
 function inputsCursorOf(work: WorkRecord) {
@@ -35,7 +34,7 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
   async function ingestAnswers() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (!readable(work)) continue;
+      if (!readsTicketComments(work)) continue;
       // Ticket 23: the Ticket also carries `/factory repair` once the Work has run at least once (answered, refused with its next step when
       // there is no own PR yet). A Work only admitted reads no comments (admission stays read-minimal); its later command is still eligible.
       const open = (await readQuestions(session, work)).some(question => question.state === 'open');

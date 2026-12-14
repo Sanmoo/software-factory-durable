@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { impedimentOwner } from '../../src/control/rules/impediment-owner.js';
-import { repositoryRemovalChange, repositoryRemovedImpediment } from '../../src/control/rules/definition-removal.js';
+import { repositoryRemovalChange, repositoryRemovalImpeded, repositoryRemovedImpediment } from '../../src/control/rules/definition-removal.js';
 import type { WorkView } from '../../src/control/types.js';
 
 // Pure rule of a Work whose repository left the Factory definition in force: the Impediment the Operator resolves, its lift, and the next
@@ -57,6 +57,12 @@ test('lifting it leaves every other Impediment of the Work in place', () => {
   });
   const still = repositoryRemovalChange(waiting, { executableRepositories: ['acme/other'], at });
   assert.equal(still.kind, 'none', 'a Work stopped by the Operator for another reason is not disturbed');
+});
+
+test('the Impediment of a removed repository is the one condition the reads of that repository ask about', () => {
+  assert.equal(repositoryRemovalImpeded(work({ impediments: [otherImpediment(repositoryRemovedImpediment)] })), true);
+  assert.equal(repositoryRemovalImpeded(work()), false);
+  assert.equal(repositoryRemovalImpeded(work({ impediments: [otherImpediment('QUESTION_PENDING')] })), false, 'another Impediment is not that one');
 });
 
 test('a Work that is no longer open neither receives nor keeps the Impediment', () => {
