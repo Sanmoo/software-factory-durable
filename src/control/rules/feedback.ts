@@ -102,7 +102,7 @@ export function commentCommand(
 }
 
 /** Where the Work is for an explicit repair (decided from durable facts by the caller). */
-export type RepairPhase = 'idle-published' | 'activity' | 'question-wait' | 'publication-under-way' | 'no-own-pull-request';
+export type RepairPhase = 'idle-published' | 'idle-not-publishable' | 'activity' | 'question-wait' | 'publication-under-way' | 'no-own-pull-request';
 export type RepairRequestDecision =
   | { outcome: 'accepted' | 'deferred'; during: RepairPhase }
   | { outcome: 'already-covered'; code: 'REPAIR_ALREADY_PENDING' }
@@ -127,7 +127,7 @@ export function repairRequestDecision(input: {
   if (input.unresolved.includes(input.sha256)) return { outcome: 'already-covered', code: 'REPAIR_ALREADY_PENDING' };
   // Without the Work's own published PR there is nothing to repair yet; an implementation or publication under way carries it later.
   if (input.phase === 'no-own-pull-request') return { outcome: 'not-applied', code: 'REPAIR_REQUIRES_OWN_PULL_REQUEST' };
-  return { outcome: input.phase === 'idle-published' ? 'accepted' : 'deferred', during: input.phase };
+  return { outcome: input.phase === 'idle-published' || input.phase === 'idle-not-publishable' ? 'accepted' : 'deferred', during: input.phase };
 }
 
 /** What an operator does with a Work that has no own pull request: authorize a concrete scope change, or end the Work. */
@@ -180,16 +180,29 @@ export function repairReplyBody(input: {
   ].join('\n');
 }
 
-/** Repair phase from durable facts: an active/held Execution, a Question wait, a publication not yet linked, or the idle published Work. */
-export function repairPhase(input: { activeExecution: boolean; questionWait: boolean; publication: string | null; anyExecution: boolean }): RepairPhase {
+/**
+ * Repair phase from durable facts: an active/held Execution, a Question wait, a publication not yet linked, the idle published Work, or the
+ * idle Work whose own pull request had its last publication refused and carries the block.
+ */
+export function repairPhase(input: {
+  activeExecution: boolean;
+  questionWait: boolean;
+  publication: string | null;
+  anyExecution: boolean;
+  ownPullRequest: boolean;
+  notPublishableBlock: boolean;
+}): RepairPhase {
   if (input.activeExecution) return 'activity';
   if (input.questionWait) return 'question-wait';
   if (input.publication === 'published') return 'idle-published';
+  if (refusedOwnRepair(input)) return 'idle-not-publishable';
   if (input.publication && ['requested', 'awaiting-discovery', 'reconciling', 'diverged', 'base-changed'].includes(input.publication))
     return 'publication-under-way';
   // Implementation never started or ended without publication: nothing of the Work's own PR to repair yet.
   return input.anyExecution && !input.publication ? 'publication-under-way' : 'no-own-pull-request';
 }
+const refusedOwnRepair = (input: { publication: string | null; ownPullRequest: boolean; notPublishableBlock: boolean }) =>
+  input.publication === 'not-publishable' && input.ownPullRequest && input.notPublishableBlock;
 
 /** The human reasons of a correction (or of none) from the Work's feedback records: pending ones and those already in `correctionId`. */
 export function humanReasons(requests: readonly FeedbackRequest[], correctionId: string | null, head: string): RepairReason[] {

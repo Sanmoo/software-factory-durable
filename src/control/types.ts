@@ -2530,7 +2530,14 @@ export type WorkView = {
     | { at: string; event: 'timeout-reached' | 'duration-reconciled'; origin: 'controller-clock'; executionId: string; detail: string }
     | {
         at: string;
-        event: 'repair-consolidated' | 'repair-withdrawn' | 'repair-revalidated' | 'repair-repeated' | 'correction-closed' | 'repair-continued';
+        event:
+          | 'repair-consolidated'
+          | 'repair-withdrawn'
+          | 'repair-revalidated'
+          | 'repair-repeated'
+          | 'correction-closed'
+          | 'repair-continued'
+          | 'repair-block-recovered';
         origin: 'controller-repair';
         correctionId: string | null;
         detail: string;

@@ -10,6 +10,7 @@ import {
   repairDecision,
   repairTriggers,
   repeatedImpediment,
+  unpublishedRepairClosure,
   unpublishedRepairImpediment,
   type RepairDecision,
   type TriggerOutcome,
@@ -44,9 +45,9 @@ const summary = (reasons: readonly RepairReason[]) =>
     .slice(0, 200);
 
 /** A correction that closed `not-publishable` blocks the Work with its next step, whether or not GitHub confirms a conflict. */
-function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['outcome'], correctionId: string, now: string) {
-  if (outcome !== 'not-publishable') return;
-  if (work.impediments.some(item => item.code === notPublishableImpediment)) return;
+function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['outcome'], correctionId: string, now: string): boolean {
+  if (outcome !== 'not-publishable') return false;
+  if (work.impediments.some(item => item.code === notPublishableImpediment)) return false;
   work.impediments.push(
     unpublishedRepairImpediment({
       workId: work.work_id,
@@ -58,6 +59,36 @@ function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['out
       reviewIncomplete: reviewIncompleteStepOf(work),
     }),
   );
+  return true;
+}
+
+/** A Work whose correction closed `not-publishable` before the block existed receives it on the repair pass, once. */
+function recoverUnpublishedBlock(work: WorkRecord, now: string, event: (name: 'repair-block-recovered', detail: string) => void) {
+  const recovered = unpublishedRepairClosure(work);
+  if (recovered && blockUnpublishedRepair(work, recovered.outcome, recovered.correctionId, now)) event('repair-block-recovered', recovered.correctionId);
+}
+
+/** The Work's own PR whose last publication was refused while its block stands. */
+function refusedOwnPullRequest(work: WorkRecord): boolean {
+  if (work.publication?.state !== 'not-publishable') return false;
+  if (ownPullRequestOf(work) === null) return false;
+  return work.impediments.some(item => item.code === notPublishableImpediment);
+}
+/** Whether a human request enters the correction now: anything on a published own PR, an explicit repair on its refused one. */
+function humanRequestEligible(item: { state: string; code: string }, published: boolean, refusedOwn: boolean): boolean {
+  if (published) return true;
+  if (item.state === 'in-correction') return true;
+  return refusedOwn && item.code === 'EXPLICIT_REPAIR';
+}
+/**
+ * Human reasons entering the correction: pending requests only on the Work's published own PR, or an explicit repair on its own PR whose last
+ * publication was refused while the block stands.
+ */
+function humanReasonsFor(work: WorkRecord, head: string) {
+  const published = work.publication?.state === 'published';
+  const refusedOwn = !published && refusedOwnPullRequest(work);
+  const eligible = (work.feedback?.requests ?? []).filter(item => humanRequestEligible(item, published, refusedOwn));
+  return humanReasons(eligible, work.correction?.correctionId ?? null, head);
 }
 
 /**
@@ -77,7 +108,7 @@ export async function observeRepair(
     refreshTrunkConflict(work, base, now);
     // An active (reserved/started/held/not ceased) Execution: new facts wait for its next safe activation (no parallel writer).
     if (activeExecution(work.execution ?? null)) return { outcome: 'busy' as const, correctionId: work.correction?.correctionId ?? null, reasons: [] };
-    const event = (name: 'repair-consolidated' | 'repair-withdrawn' | 'repair-repeated' | 'repair-continued', detail: string) =>
+    const event = (name: 'repair-consolidated' | 'repair-withdrawn' | 'repair-repeated' | 'repair-continued' | 'repair-block-recovered', detail: string) =>
       work.history.push({
         at: now,
         event: name,
@@ -86,7 +117,7 @@ export async function observeRepair(
         detail: detail.slice(0, 512),
       });
     const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
-    const head = work.publication?.verified?.head ?? work.checks?.latest.pullRequest.headSha ?? '';
+    const head = work.publication?.verified?.head ?? work.checks?.latest.pullRequest.headSha ?? work.publication?.pullRequest?.headSha ?? '';
     const requests = work.feedback?.requests ?? [];
     // Ticket 23 (spec §10 step 5): human requests recorded while a CHARGED correction is open entered it (commit order) and stay in the same
     // correction/charge; nothing reaches its running activity. They wait for its next safe activation (`continuing`).
@@ -128,10 +159,11 @@ export async function observeRepair(
       noteWaiting(work, now);
       return { outcome: 'closed' as const, correctionId, reasons: [closure.outcome] };
     }
+    // A Work whose correction closed `not-publishable` before the block existed still receives the same Impediment and next step.
+    recoverUnpublishedBlock(work, now, event);
     const observed = observedTriggers(work, base, listing, now);
-    // Ticket 23: human triggers join the observed ones — pending requests open/extend a correction only on the Work's published own PR.
-    const published = work.publication?.state === 'published';
-    const human = humanReasons(published ? requests : requests.filter(item => item.state === 'in-correction'), work.correction?.correctionId ?? null, head);
+    // Human triggers join the observed ones, on the published own PR or an explicit repair on its refused one.
+    const human = humanReasonsFor(work, head);
     const combined = [...(observed.kind === 'triggers' ? observed.reasons : []), ...human];
     // The checks' certainty decides only impediment reasons: a correction of human requests only, none of them left, is certainly empty.
     const humanOnlyCorrection = Boolean(work.correction?.reasons?.length) && (work.correction?.reasons ?? []).every(isHumanReason);
@@ -323,7 +355,7 @@ export const recordRepairRevalidation = (session: Session, work_id: string, corr
  */
 function repairDue(work: WorkRecord, listing: readonly WorkRecord[]): boolean {
   const pending = (work.feedback?.requests ?? []).some(item => item.state === 'pending') || Boolean(work.feedback?.waiting);
-  if (work.correction || work.publication?.state === 'published' || pending) return true;
+  if (work.correction || work.publication?.state === 'published' || pending || unpublishedRepairClosure(work)) return true;
   return ontoTrunkDue(work, listing);
 }
 /** The repair pass of the owner loop (after checks and readiness): one observation per open published Work not running in this owner. */

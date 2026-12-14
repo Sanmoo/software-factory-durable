@@ -254,6 +254,21 @@ export function repeatedImpediment(reasons: readonly RepairReason[], correctionI
 }
 
 /**
+ * A correction closed `not-publishable` before the block existed still owes its Impediment: no correction is open, the last closed one
+ * ended `not-publishable`, the publication stays `not-publishable` and the Work carries no such block. Null for any other Work.
+ */
+export function unpublishedRepairClosure(input: {
+  correction?: WorkCorrection | null | undefined;
+  corrections?: readonly ClosedCorrection[] | undefined;
+  publication?: { state: string } | null | undefined;
+  impediments: readonly { code: string }[];
+}): ClosedCorrection | null {
+  const last = input.corrections?.at(-1);
+  if (input.correction || input.publication?.state !== 'not-publishable' || last?.outcome !== 'not-publishable') return null;
+  return input.impediments.some(item => item.code === notPublishableImpediment) ? null : last;
+}
+
+/**
  * A correction closed `not-publishable`: nothing reopens it on its own (neither the same conflict on the same head nor a review that ended
  * incomplete), so the Work shows a block with the operator's next step instead of stopping silently, with or without a confirmed conflict.
  */
@@ -326,11 +341,18 @@ export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
  */
 export const ontoTrunkOnly = (reasons: readonly RepairReason[] | undefined) => Boolean(reasons?.length) && reasons!.every(item => item.code === 'BASE_MERGED');
 /**
- * Whether a Repair may resume from the Work's publication: its own published pull request, or, for a Repair onto the trunk, its verified
- * content not published yet (the Repair takes that publication's place).
+ * Whether a Repair may resume from the Work's publication: its own published pull request, its own pull request whose last publication was
+ * refused (`ownPullRequest`), or, for a Repair onto the trunk, its verified content not published yet (the Repair takes that publication's
+ * place).
  */
-export const repairablePublication = (publication: { state: string; pullRequest: unknown } | null | undefined, reasons: readonly RepairReason[] | undefined) =>
-  publication?.state === 'published' || (ontoTrunkOnly(reasons) && notYetPublished(publication));
+export const repairablePublication = (
+  publication: { state: string; pullRequest: unknown } | null | undefined,
+  reasons: readonly RepairReason[] | undefined,
+  ownPullRequest = false,
+) =>
+  publication?.state === 'published' ||
+  (ownPullRequest && publication?.state === 'not-publishable') ||
+  (ontoTrunkOnly(reasons) && notYetPublished(publication));
 /** A discovery of the publication still ahead holds an Execution back, except the Repair onto the trunk that replaces that publication. */
 export const discoveryAhead = (publication: { state: string } | null | undefined, repair: { reasons: readonly RepairReason[] } | null | undefined) =>
   publication?.state === 'awaiting-discovery' && !ontoTrunkOnly(repair?.reasons);

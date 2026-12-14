@@ -5,6 +5,7 @@ import { blockedRequestReference, type RevocationResult } from '../../contracts/
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { installationPaused } from '../rules/admission.js';
 import { discoveryAhead, feedbackPublicationDue, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { leftStack } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
 import { undeliveredHuman } from '../rules/feedback.js';
@@ -313,7 +314,7 @@ export async function admitExecution(
         !asked ||
         asked.correctionId !== correction.correctionId ||
         JSON.stringify(asked.reasons) !== JSON.stringify(correction.reasons ?? []) ||
-        !repairablePublication(publication, asked.reasons) ||
+        !repairablePublication(publication, asked.reasons, ownPullRequestOf(work) !== null) ||
         input.resume.previousExecutionId !== publication!.basisExecutionId ||
         input.resume.questionId !== null ||
         !sameScope

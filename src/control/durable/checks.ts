@@ -1,6 +1,7 @@
 import type { AccessDependencies, ChecksEvaluation, ChecksView, ConfiguredRepository } from '../types.js';
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { requiresBaseProtection } from '../rules/publication.js';
 import { allOf, guardedChange, openCurrentWork, readWork, type WorkRecord } from './work-record.js';
 import { observeBaseMerge } from './base-merge.js';
@@ -17,14 +18,13 @@ export type ChecksTarget = { number: number; nodeId: string; expect: ChecksExpec
 const rulesWaiver = (configured: Pick<ConfiguredRepository, 'requireBaseProtection'> | undefined) =>
   requiresBaseProtection(configured?.requireBaseProtection) ? {} : { baseRulesWaived: true };
 
-/**
- * The linked own PR of an open Work whose publication is `published`, or null: nothing else is ever evaluated or adopted here.
- * `configured`, the Work's repository configuration, carries the Operator's decision on the base rules; absent, they are required.
- */
-export function checksTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
-  const publication = work.result === 'open' && work.publication?.state === 'published' ? work.publication : null;
+function targetOf(
+  work: WorkRecord,
+  publication: WorkRecord['publication'] | null | undefined,
+  configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>,
+): ChecksTarget | null {
   const pull = publication?.pullRequest;
-  if (!publication || !pull) return null;
+  if (work.result !== 'open' || !publication || !pull) return null;
   return {
     number: pull.number,
     nodeId: pull.nodeId,
@@ -44,6 +44,24 @@ export function checksTarget(work: WorkRecord, configured?: Pick<ConfiguredRepos
       ...rulesWaiver(configured),
     },
   };
+}
+
+/**
+ * The linked own PR of an open Work whose publication is `published`, or null: nothing else is ever evaluated or adopted here.
+ * `configured`, the Work's repository configuration, carries the Operator's decision on the base rules; absent, they are required.
+ */
+export function checksTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
+  const publication = work.result === 'open' && work.publication?.state === 'published' ? work.publication : null;
+  return targetOf(work, publication, configured);
+}
+
+/**
+ * The linked own PR of an open Work whose last publication was refused (`not-publishable`): the fresh revalidation of an open correction
+ * reads it before its Repair starts. Never tracked nor adopted for readiness.
+ */
+export function repairOwnPullRequestTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
+  const publication = work.result === 'open' && work.publication?.state === 'not-publishable' ? work.publication : null;
+  return ownPullRequestOf(work) !== null ? targetOf(work, publication, configured) : null;
 }
 
 const codes = (evaluation: ChecksEvaluation) =>
@@ -67,7 +85,7 @@ export async function recordChecks(
   evaluation: ChecksEvaluation,
 ): Promise<'recorded' | 'stale'> {
   const sameTarget = (work: WorkRecord) => {
-    const current = checksTarget(work);
+    const current = checksTarget(work) ?? repairOwnPullRequestTarget(work);
     return !!current && current.number === target.number && current.nodeId === target.nodeId;
   };
   return guardedChange(session, work_id, allOf(openCurrentWork, sameTarget), work => {

@@ -28,12 +28,13 @@ import { evaluatePublication } from './publication.js';
 import { installationCapacity } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
-import { fingerprint, queueOrder, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
+import { fingerprint, queueOrder, repairablePublication, repairHumanTip, repairTriggers, observationDriven, ontoTrunkOnly } from '../rules/repair.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
 import { baseMergeCommitUnread } from '../rules/base-merge.js';
 import { observeFeedback } from './feedback.js';
 import { isHumanReason, undeliveredHuman } from '../rules/feedback.js';
-import { checksTarget, recordChecks } from './checks.js';
+import { checksTarget, recordChecks, repairOwnPullRequestTarget } from './checks.js';
 import { evaluateChecks } from '../rules/checks.js';
 import { codeOf } from '../rules/effect-failures.js';
 import { createConductor, publishOnly, workingMcp, type ExecutionHandle } from './conductor.js';
@@ -267,6 +268,9 @@ export function createDispatcher(deps: {
     return true;
   }
 
+  /** The own PR whose checks the revalidation reads: the published one, or the refused one of an open correction. */
+  const repairTargetOf = (work: WorkRecord, configured: Parameters<typeof checksTarget>[1]) =>
+    checksTarget(work, configured) ?? repairOwnPullRequestTarget(work, configured);
   /**
    * Ticket 22: fresh complete read of the own PR (ticket 15 explanation, recorded), then the repair observation decides again in its own
    * commit. Only a correction still open, not charged, with its reasons current proceeds to admission; a failed read decides nothing.
@@ -279,7 +283,7 @@ export function createDispatcher(deps: {
     | { kind: 'repair-withdrawn' | 'repair-not-revalidated'; reasons: string[] }
   > {
     const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const target = checksTarget(work, configured);
+    const target = repairTargetOf(work, configured);
     if (!target || !configured) return { kind: 'repair-not-revalidated', reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
     // Ticket 23: the human feedback is read again too — a review approved/dismissed just before the start withdraws ITS reason (no charge
     // when nothing remains); an unreadable feedback never confirms a review request that is still relevant.
@@ -331,7 +335,7 @@ export function createDispatcher(deps: {
       !correction ||
       correction.correctionId !== work.correction?.correctionId ||
       (correction.consumed && !continues) ||
-      fresh.publication?.state !== 'published'
+      !repairablePublication(fresh.publication, correction.reasons, ownPullRequestOf(fresh) !== null)
     ) {
       return { kind: 'repair-withdrawn', reasons: [observed.outcome, ...observed.reasons] };
     }
@@ -345,7 +349,7 @@ export function createDispatcher(deps: {
     );
     return {
       kind: 'repair',
-      basisExecutionId: fresh.publication.basisExecutionId,
+      basisExecutionId: fresh.publication!.basisExecutionId,
       request: {
         correctionId: correction.correctionId,
         reasons: structuredClone(reasons),

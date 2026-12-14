@@ -256,6 +256,17 @@ test('a Repair onto the trunk resumes from verified content never published, whi
   }
   assert.equal(repairablePublication({ state: 'published', pullRequest: { number: 8 } }, [reason('MERGE_CONFLICT')]), true);
   assert.equal(repairablePublication({ state: 'requested', pullRequest: { number: 8 } }, [merged]), false, 'with its own pull request');
+  assert.equal(
+    repairablePublication({ state: 'not-publishable', pullRequest: { number: 8 } }, [reason('MERGE_CONFLICT')], true),
+    true,
+    'its own pull request whose last publication was refused',
+  );
+  assert.equal(
+    repairablePublication({ state: 'not-publishable', pullRequest: { number: 8 } }, [reason('MERGE_CONFLICT')], false),
+    false,
+    'without its own pull request',
+  );
+  assert.equal(repairablePublication({ state: 'published', pullRequest: { number: 8 } }, []), true);
   for (const state of ['blocked', 'not-publishable', 'diverged']) assert.equal(repairablePublication(unpublished(state), [merged]), false, state);
   assert.equal(repairablePublication(null, [merged]), false);
   assert.equal(repairablePublication(unpublished('requested'), []), false, 'no reason at all');

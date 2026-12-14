@@ -3,8 +3,11 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, RepairUpdate, WorkView } from '../../src/control/types.js';
+import { openStore } from '../../src/control/durable/store.js';
+import { works } from '../../src/control/durable/work-record.js';
 import { githubDoubles, manualClock, reachable, remoteIssue, scope, type AssociationOptional, type Remote } from './doubles.js';
 import type { ReviewFact } from '../../src/code-repository/index.js';
 import { app, executionDoubles, humanPush, leasedPublish, pushAs, type Activation, type Script } from './publication-doubles.js';
@@ -28,37 +31,45 @@ async function harness(
   portOptions: Parameters<typeof executionDoubles>[2] = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-repair-'));
+  const storagePath = join(dir, 'control.sqlite');
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts, portOptions);
   // Calendar of the persisted recovery wait (ticket 26), shifted explicitly instead of sleeping.
   let shifted = 0;
   execution.ports.calendar = { now: () => Date.now() + shifted };
-  const time = manualClock();
-  const control: Control = await openControl({
-    storagePath: join(dir, 'control.sqlite'),
-    runtimeInventory: 'empty',
-    execution: execution.ports,
-    access: {
-      tracker: github.tracker,
-      repository: github.repository,
-      repositories: [{ ...scope, ...limits }],
-      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      factoryApp: async () => app,
-    },
-    polling: { intervalSeconds: 60, clock: time.clock },
-  });
-  const stop = new AbortController();
-  const running = control.run(stop.signal);
-  await time.sleeping();
+  let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
+  async function start() {
+    const time = manualClock();
+    const control: Control = await openControl({
+      storagePath,
+      runtimeInventory: 'empty',
+      execution: execution.ports,
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [{ ...scope, ...limits }],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        factoryApp: async () => app,
+      },
+      polling: { intervalSeconds: 60, clock: time.clock },
+    });
+    const stop = new AbortController();
+    current = { control, stop, running: control.run(stop.signal), time };
+    await time.sleeping();
+    return current;
+  }
+  async function stop() {
+    if (!current || current.stop.signal.aborted) return;
+    current.stop.abort();
+    assert.deepEqual(await current.running, { kind: 'clean' });
+  }
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
-    if (!stop.signal.aborted) {
-      stop.abort();
-      await running;
-    }
+    await stop();
     await rm(dir, { recursive: true, force: true });
   });
-  const list = async () => (await control.inspect({ kind: 'list' })) as ListView;
+  await start();
+  const list = async () => (await current!.control.inspect({ kind: 'list' })) as ListView;
   const work = async () => (await list()).works[0] as WorkView;
   // Ticket 40: bounded by the runner budget, never an iteration count.
   const settle = async (predicate: (work: WorkView) => boolean, label: string) => {
@@ -68,7 +79,7 @@ async function harness(
       async () => {
         last = await work();
         if (predicate(last)) return true;
-        if (time.isSleeping()) time.advance();
+        if (current!.time.isSleeping()) current!.time.advance();
         return false;
       },
       5,
@@ -76,17 +87,33 @@ async function harness(
   };
   const cycles = async (n: number) => {
     for (let i = 0; i < n; i++) {
-      time.advance();
-      await time.sleeping();
+      current!.time.advance();
+      await current!.time.sleeping();
       await new Promise(resolve => setTimeout(resolve, 10));
     }
   };
   const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
-  const pause = (operation: 'pause' | 'unpause', n: number) => control.accept({ request_id: `${operation}-${n}`, operation, origin: 'local-cli' });
+  const pause = (operation: 'pause' | 'unpause', n: number) => current!.control.accept({ request_id: `${operation}-${n}`, operation, origin: 'local-cli' });
   const shift = (ms: number) => {
     shifted += ms;
   };
-  return { github, execution, list, work, settle, cycles, activations, pause, control, shift };
+  return {
+    github,
+    execution,
+    list,
+    work,
+    settle,
+    cycles,
+    activations,
+    pause,
+    shift,
+    start,
+    stop,
+    storagePath,
+    get control() {
+      return current!.control;
+    },
+  };
 }
 /** The ticket 15 observation of the own PR #4 at `sha` (mergeability, base tip, rules and results as GitHub would report them). */
 function observe(
@@ -110,6 +137,18 @@ function observe(
   (remote.pullRequests ??= {})[4] = observed;
 }
 const executionsOf = (work: WorkView): ExecutionView[] => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
+/** The state a release before the block left behind: the same Work without the Impediment, opened by a new controller over the same storage. */
+async function restartWithoutNotPublishableBlock(h: Awaited<ReturnType<typeof harness>>, work_id: string) {
+  await h.stop();
+  const store = await openStore(h.storagePath);
+  await store.session.commit(async tx => {
+    const document = await tx.doc(works, work_id, null);
+    const work = document.work!;
+    work.impediments = work.impediments.filter(item => item.code !== 'PUBLICATION_NOT_PUBLISHABLE');
+  }, BACKGROUND_CONTEXT);
+  await store.close();
+  await h.start();
+}
 const events = (work: WorkView, name: string) => work.history.filter(item => item.event === name).length;
 const complete = <T>(value: T) => ({ state: 'complete' as const, value });
 const failingCi = (observed: ReturnType<typeof observedPull>, sha: string, conclusion: string | null = 'failure', status = 'completed') => {
@@ -699,4 +738,142 @@ test('a repair whose start fell into a start-remedy begins charged as a recovery
   assert.ok(block, JSON.stringify(work.impediments));
   assert.match(block.nextStep, new RegExp(`Correction ${closed.correctionId} ended without anything publishable`));
   assert.deepEqual([work.queue.category, work.queue.pending, (await h.list()).queues.repair], ['normal', false, []], 'out of the repair queue');
+});
+
+test('a Work whose correction closed not publishable before the block existed receives the same block and the new review round on a repair pass, once, and the new review round is accepted', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  let reviewers = 0;
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: repaired, pushes: true },
+    ],
+    {},
+    { reviewerIncomplete: () => ++reviewers > 2 },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  observe(remote, first, { baseTip: advanced });
+  // The developer asks for a change on the current head: the correction's review ends incomplete, so nothing is published.
+  const review = 501;
+  const reviewsOf = () => ((remote.feedback ??= {})[4] ??= {}) as { reviews?: AssociationOptional<ReviewFact>[] };
+  reviewsOf().reviews = [
+    {
+      reviewId: review,
+      author: { login: 'operator-one', id: 7, type: 'User' },
+      state: 'CHANGES_REQUESTED',
+      commitId: first,
+      submittedAt: new Date(Date.now() + review).toISOString(),
+      body: 'Rename the `--dry` flag to `--dry-run` in docs/a.md.',
+      url: `https://github.com/acme/project/pull/4#pullrequestreview-${review}`,
+    },
+  ];
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed not publishable');
+  const closed = await h.work();
+  const block = closed.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(block, JSON.stringify(closed.impediments));
+  assert.deepEqual([closed.publication?.state, closed.publication?.pullRequest?.number], ['not-publishable', 4]);
+  assert.ok(block.nextStep.includes(`factory resume ${closed.work_id} --new-review-round`), block.nextStep);
+  await restartWithoutNotPublishableBlock(h, closed.work_id);
+  await h.settle(work => work.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'), 'block recovered on a repair pass');
+  const recovered = await h.work();
+  const same = recovered.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!;
+  assert.equal(same.nextStep, block.nextStep, 'the same next step as the closure');
+  assert.deepEqual({ ...same, since: block.since }, block, 'the same Impediment as the closure');
+  assert.equal(events(recovered, 'repair-block-recovered'), 1);
+  await h.cycles(3);
+  const later = await h.work();
+  assert.equal(events(later, 'repair-block-recovered'), 1, 'the recovery is idempotent');
+  assert.equal(later.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!.nextStep, block.nextStep);
+  const receipt = await h.control.accept({
+    request_id: 'inherited-review-round',
+    operation: 'resume',
+    work_id: closed.work_id,
+    new_review_round: true,
+    origin: 'local-cli',
+  });
+  assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  const decided = await h.work();
+  assert.equal(decided.execution!.reviewRetryLimit!.decision, 'new-review-round');
+  assert.ok(decided.pendingRecovery, 'one operational recovery is requested');
+});
+
+test('a Work whose own pull request publication was refused before the block existed receives it on a repair pass, and an explicit repair is accepted, charged and published on the same pull request', async t => {
+  const resolved = 'c'.repeat(40);
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, resolved, { baseTip: advanced });
+  };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], graph: { [repaired]: [first] } };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: repaired, committed: false, pushes: true },
+    { kind: 'implement', head: resolved, hold },
+    { kind: 'publish', publish: publishRepair, end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  remote.main = advanced;
+  observe(remote, first, { mergeable: false, baseTip: advanced });
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed not publishable');
+  const closed = await h.work();
+  const block = closed.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(block, JSON.stringify(closed.impediments));
+  assert.ok(block.nextStep.includes(`factory repair ${closed.work_id} --reason <text>`), block.nextStep);
+  assert.deepEqual([closed.publication?.state, closed.publication?.pullRequest?.number, closed.budget!.corrections.consumed], ['not-publishable', 4, 1]);
+  await restartWithoutNotPublishableBlock(h, closed.work_id);
+  await h.settle(work => work.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'), 'block recovered on a repair pass');
+  const recovered = await h.work();
+  assert.equal(recovered.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!.nextStep, block.nextStep);
+  const receipt = await h.control.accept({
+    request_id: 'repair-refused-publication',
+    operation: 'repair',
+    work_id: closed.work_id,
+    reason: 'Resolve the conflict with main and push the fixed head.',
+    origin: 'local-cli',
+  });
+  assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  await h.settle(
+    work => work.execution?.request.resume?.reason === 'REPAIR_REQUESTED' && work.execution.state === 'started' && work.correction?.consumed === true,
+    'repair running',
+  );
+  const running = await h.work();
+  assert.ok(
+    !running.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'),
+    `admission lifts the block: ${JSON.stringify(running.impediments)}`,
+  );
+  assert.deepEqual(
+    [running.correction!.trigger, running.correction!.consumed, running.budget!.corrections.consumed],
+    ['human-feedback', true, 2],
+    'the new correction is charged to the corrections budget',
+  );
+  const feedbackId = running.correction!.reasons![0]!.subject!;
+  assert.ok(feedbackId.startsWith('repair-'), feedbackId);
+  assert.deepEqual(
+    running.execution!.request.repair!.reasons.map(item => [item.code, item.subject]),
+    [['EXPLICIT_REPAIR', feedbackId]],
+  );
+  assert.equal(running.execution!.request.resume!.previousExecutionId, closed.corrections![0]!.basisExecutionId);
+  const builder = h.activations().find(item => item.executionId === running.execution!.executionId && item.prompt.includes('Factory repair'))!;
+  assert.ok(builder.prompt.includes('Resolve the conflict with main and push the fixed head.'), builder.prompt);
+  assert.ok(builder.prompt.includes(feedbackId), builder.prompt);
+  release();
+  await h.settle(work => work.publication?.state === 'published' && work.correction === null && (work.corrections ?? []).length === 2, 'repair published');
+  const published = await h.work();
+  assert.deepEqual(
+    published.corrections!.map(item => [item.outcome, item.charged]),
+    [
+      ['not-publishable', true],
+      ['published', true],
+    ],
+  );
+  assert.deepEqual([published.budget!.corrections.consumed, published.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')], [2, false]);
+  assert.deepEqual([remote.pulls[3]!.length, remote.pulls[3]![0]!.headSha, remote.refs![published.branch!]], [1, resolved, resolved]);
+  assert.equal(published.publication!.pullRequest!.number, 4, 'the same own pull request');
 });
