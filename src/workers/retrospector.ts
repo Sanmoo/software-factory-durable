@@ -48,9 +48,6 @@ export type RetrospectorCompletion =
     }
   | { status: 'failure'; code: string };
 type ActivatedRetrospector = {
-  agent: InvestigationAgent;
-  /** The pack whose `retro` skill this attempt runs (operator metadata). */
-  skillPack: { id: string; version: string; manifestSha256: string };
   completed: Promise<RetrospectorCompletion>;
   /** Closes the attempt's endpoint. A session still running loses its channel and ends without a result. */
   close(): Promise<void>;
@@ -59,12 +56,14 @@ export type RetrospectorConfiguration = {
   /** Installation root; the attempts live under `<root>/retro/a/<attempt>` (private). */
   root: string;
   /** The `retro` role's profile. The Pi only: the configuration refuses Claude Code for this role until the Claude Code ticket. */
-  profile: ReviewerProfile;
+  profile: ReviewerProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
   skillPack: SkillPackId;
   /** The agent start for a bootstrap file: the fixed Retrospector entrypoint in production. */
   agent(bootstrap: string): InvestigationAgent;
 };
 
+/** How long the agent of an attempt waits for the Control's bootstrap (the mounts of the attempt are prepared before it). */
+const bootstrapWaitMs = 60_000;
 const send = (channel: Channel, kind: string, payload: Envelope['payload'], reply_to: string | null = null) =>
   channel.send({ protocol_version: protocolVersion, controller_run_id: null, message_id: randomUUID(), reply_to, kind, payload });
 const privateDirectory = async (path: string) => {
@@ -73,17 +72,37 @@ const privateDirectory = async (path: string) => {
 };
 export const retrospectorAttemptDirectory = (root: string, attempt: string) => join(root, 'retro', 'a', attempt);
 
-/** Host facade of the Retrospector role: one `activate` per attempt, always a new session. It grants nothing: the Control validates the result. */
+/**
+ * Host facade of the Retrospector role, in two steps because the activation names the mounts the environment gives the attempt: `start`
+ * names the agent and `activate` writes the prompt once the index and the clone are mounted. It grants nothing: the Control validates the
+ * result.
+ */
 export function createRetrospector(configuration: RetrospectorConfiguration) {
+  const checked = (attempt: string) => {
+    if (!triageAttemptPattern.test(attempt) || attempt.length > 64) throw new Error('RETROSPECTOR_ATTEMPT_INVALID');
+    return retrospectorAttemptDirectory(configuration.root, attempt);
+  };
   return {
+    async start(request: { attempt: string }) {
+      const directory = checked(request.attempt);
+      const pack = await loadSkillPack(skillPacks[configuration.skillPack].directory, configuration.skillPack);
+      for (const path of [
+        join(configuration.root, 'retro'),
+        join(configuration.root, 'retro', 'a'),
+        directory,
+        profileSessionsDirectory(agentProfileDirectory(directory)),
+      ])
+        await privateDirectory(path);
+      return {
+        agent: configuration.agent(join(directory, 'bootstrap.json')),
+        skillPack: { id: pack.id, version: pack.version, manifestSha256: pack.manifestSha256 },
+      };
+    },
     async activate(request: { attempt: string; activation: RetrospectorActivation; host: RetrospectorHost }): Promise<ActivatedRetrospector> {
-      if (!triageAttemptPattern.test(request.attempt) || request.attempt.length > 64) throw new Error('RETROSPECTOR_ATTEMPT_INVALID');
+      const directory = checked(request.attempt);
       const pack = await loadSkillPack(skillPacks[configuration.skillPack].directory, configuration.skillPack);
       const prompt = await retrospectorActivationPrompt(pack, request.activation);
-      const directory = retrospectorAttemptDirectory(configuration.root, request.attempt);
       const profile = agentProfileDirectory(directory);
-      for (const path of [join(configuration.root, 'retro'), join(configuration.root, 'retro', 'a'), directory, profileSessionsDirectory(profile)])
-        await privateDirectory(path);
       const endpoint = join(directory, 't.sock');
       let settle!: (completion: RetrospectorCompletion) => void;
       const completed = new Promise<RetrospectorCompletion>(resolve => (settle = resolve));
@@ -120,8 +139,6 @@ export function createRetrospector(configuration: RetrospectorConfiguration) {
         { mode: 0o600, flag: 'wx' },
       );
       return {
-        agent: configuration.agent(bootstrap),
-        skillPack: { id: pack.id, version: pack.version, manifestSha256: pack.manifestSha256 },
         completed,
         async close() {
           await server.close().catch(() => {});
@@ -130,6 +147,17 @@ export function createRetrospector(configuration: RetrospectorConfiguration) {
       };
     },
   };
+}
+
+/** The bootstrap as soon as the Control writes it, or the end of the wait (a fixed bound) with the signal aborted first. */
+async function readUntil(path: string, signal: AbortSignal): Promise<string> {
+  const until = Date.now() + bootstrapWaitMs;
+  for (;;) {
+    const text = await readFile(path, 'utf8').catch(() => null);
+    if (text !== null) return text;
+    if (signal.aborted || Date.now() > until) throw new Error('RETROSPECTOR_BOOTSTRAP_MISSING');
+    await new Promise(resolve => setTimeout(resolve, 50).unref?.());
+  }
 }
 
 /** One request to the Control over the attempt's channel; the channel serves one call at a time (the session's tools are sequential). */
@@ -152,7 +180,9 @@ export async function runRetrospectorAgent(
   bootstrapPath: string,
   options: { shell(attempt: string, factoryRoot: string): Promise<InvestigationShell>; signal: AbortSignal },
 ) {
-  const bootstrap = bootstrapSchema.parse(JSON.parse(await readFile(bootstrapPath, 'utf8')));
+  // The environment starts this process BEFORE the Control writes the bootstrap: the mounts the activation names must exist first. A
+  // bootstrap that never comes ends the process as a failure, never as a session without an activation.
+  const bootstrap = bootstrapSchema.parse(JSON.parse(await readUntil(bootstrapPath, options.signal)));
   const channel = await connect(bootstrap.endpoint, { kind: 'worker-tool', binding: { attempt: bootstrap.attempt } });
   const lifetime = new AbortController();
   const signal = AbortSignal.any([options.signal, lifetime.signal]);

@@ -3,7 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
-import type { ExecutionView, RetroOptions, RetroPorts } from '../types.js';
+import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorPorts, RetroSummaryView } from '../types.js';
+import type { RetroWorkResult } from '../rules/retro-result.js';
 import { difficultWorkSignals } from '../rules/retro.js';
 import { retroWorkIndexText, type RetroWorkIndex } from '../rules/retro-index.js';
 import { retrospectorActivation } from '../rules/retro-prompt.js';
@@ -65,7 +66,7 @@ function executionMoments(execution: ExecutionView, current: boolean): { at: str
 const correctionMoments = (work: WorkRecord) => [
   ...(work.corrections ?? []).flatMap(correction => [
     { at: correction.openedAt, what: `Correction ${correction.correctionId} opened` },
-    { at: correction.closedAt, what: `Correction ${correction.correctionId} closed: ${correction.outcome}` },
+    ...(correction.closedAt ? [{ at: correction.closedAt, what: `Correction ${correction.correctionId} closed: ${correction.outcome}` }] : []),
   ]),
   ...(work.correction ? [{ at: work.correction.openedAt, what: `Correction ${work.correction.correctionId} under way` }] : []),
 ];
@@ -81,9 +82,10 @@ const otherMoments = (work: WorkRecord) => [
 function timelineOf(work: WorkRecord): { at: string; what: string }[] {
   const executions = executionsOfWork(work);
   const current = work.execution;
-  return [...otherMoments(work), ...executions.flatMap(execution => executionMoments(execution, execution === current)), ...correctionMoments(work)].sort(
-    (left, right) => left.at.localeCompare(right.at),
-  );
+  // A moment the record does not date (an older record, a partial one) is left out: the timeline never invents an instant.
+  return [...otherMoments(work), ...executions.flatMap(execution => executionMoments(execution, execution === current)), ...correctionMoments(work)]
+    .filter(moment => typeof moment.at === 'string' && moment.at.length > 0)
+    .sort((left, right) => left.at.localeCompare(right.at));
 }
 
 /** The signals of the Work, as the Retro's own rule reads them from its record. */
@@ -167,7 +169,7 @@ export function retroIndexFacts(work: WorkRecord, costUsd: number | null): Retro
     signals: signalFacts(work, executions, costUsd),
     timeline: timelineOf(work),
     corrections: (work.corrections ?? []).flatMap(correction =>
-      correction.reasons.map(reason => ({ at: correction.openedAt, code: reason.code, subject: reason.subject ?? null })),
+      (correction.reasons ?? []).map(reason => ({ at: correction.openedAt, code: reason.code, subject: reason.subject ?? null })),
     ),
     humanRepairs: (work.feedback?.requests ?? []).map(request => ({ at: request.recordedAt, what: `human repair request: ${request.code}` })),
     humanCommits: (work.incorporationReports ?? []).map(report => ({ at: report.recordedAt, commit: report.publishedTip, summary: report.body })),
@@ -239,27 +241,32 @@ export function createRetrospections(deps: {
     errors: [{ code: 'RETRO_NOT_INVESTIGATING', message: 'This Retro is no longer being investigated; nothing was recorded. Stop here.' }],
   };
 
-  /** The result as the Control records it: refused with its errors, or recorded in the Retro's completion commit. */
-  async function conclude(retro_id: string, result: Record<string, unknown>) {
+  /**
+   * The result as the Control accepts it: refused with its errors, or taken as this attempt's result. Nothing is committed here, inside the
+   * session's own call: the completion commit of the Retro is the attempt's, once its session ended.
+   */
+  async function accept(retro_id: string, result: Record<string, unknown>) {
     const open = (await readRetroDocument(session, retro_id))?.retro;
-    if (open?.state !== 'investigating') return notInvestigating;
+    if (open?.state !== 'investigating') return { status: 'refused' as const, errors: notInvestigating.errors };
     const checked = validateRetroResult(result, {
       handed: open.works.map(work => ({ work_id: work.work_id, ticket: work.ticket })),
       investigatedWorks,
       outputs: outputs(),
     });
-    if (!checked.valid) return { status: 'refused' as const, errors: checked.errors };
-    const recorded = await recordRetroResult(session, retro_id, { works: checked.works, candidates: checked.candidates }, stamp(nowMs()));
-    return recorded === 'recorded' ? { status: 'recorded' as const } : notInvestigating;
+    return checked.valid
+      ? { status: 'recorded' as const, result: { works: checked.works, candidates: checked.candidates } }
+      : { status: 'refused' as const, errors: checked.errors };
   }
 
-  /** The activation of the attempt: the prompt from the Works and the two paths the environment gives the mounts. */
+  /** The activation of the attempt: the prompt from the Works and the two paths the environment gave the mounts. */
   async function activateAttempt(
     retro_id: string,
+    taken: { result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } },
     attempt: string,
     works: readonly WorkRecord[],
     facts: readonly RetroWorkIndex[],
-    clone: { repository: string; base: string },
+    clone: { repository: string; base: string; commit: string },
+    paths: { index: string; clone: string },
   ) {
     return ports!.retrospector.activate({
       attempt,
@@ -269,15 +276,23 @@ export function createRetrospections(deps: {
           signals: facts[position]!.signals,
           file: `${work.work_id}.md`,
         })),
-        clone: { path: `/repos/${retroMountNames.clone}`, repository: clone.repository, base: clone.base, commit: '' },
+        clone: { ...clone, path: paths.clone },
+        indexDirectory: paths.index,
         outputs: outputs(),
         remainingMs: minutes(),
       }),
-      host: { conclude: (result: Record<string, unknown>) => conclude(retro_id, result) },
+      host: {
+        conclude: async (result: Record<string, unknown>) => {
+          const answer = await accept(retro_id, result);
+          if (answer.status === 'refused') return { status: 'refused' as const, errors: answer.errors };
+          taken.result = answer.result;
+          return { status: 'recorded' as const };
+        },
+      },
     });
   }
 
-  /** The two inputs of the attempt, written in its own host directory and mounted read-only. */
+  /** The index of each handed Work and the clone of the repository, written in the attempt's own host directory and mounted read-only. */
   async function mountInputs(
     attempt: string,
     opened: Opened,
@@ -288,7 +303,7 @@ export function createRetrospections(deps: {
     const index = join(opened.mounts, retroMountNames.index);
     await mkdir(index, { recursive: true, mode: 0o700 });
     for (const [position, work] of works.entries()) await writeFile(join(index, `${work.work_id}.md`), retroWorkIndexText(facts[position]!), { mode: 0o600 });
-    await ports!.environment.mountReadOnly(attempt, { name: retroMountNames.index, source: index });
+    const mountedIndex = await ports!.environment.mountReadOnly(attempt, { name: retroMountNames.index, source: index });
     const cloned = await ports!.clones.create({
       directory: opened.mounts,
       name: retroMountNames.clone,
@@ -298,10 +313,11 @@ export function createRetrospections(deps: {
       base: clone.base,
     });
     if (cloned.status !== 'success') throw new Error(retroFailures.clone);
-    await ports!.environment.mountReadOnly(attempt, { name: retroMountNames.clone, source: cloned.path });
+    const mountedClone = await ports!.environment.mountReadOnly(attempt, { name: retroMountNames.clone, source: cloned.path });
+    return { index: mountedIndex.path, clone: mountedClone.path, commit: cloned.commit };
   }
 
-  /** The session itself: the activation, the environment with its inputs, and how the attempt ended. */
+  /** The session itself: the environment with its inputs, the activation, and how the attempt ended. */
   async function investigate(retro_id: string, attempt: string, works: readonly WorkRecord[], facts: readonly RetroWorkIndex[]) {
     const portsNow = ports!;
     const record = (await readRetroDocument(session, retro_id))!.retro!;
@@ -309,23 +325,27 @@ export function createRetrospections(deps: {
     const repositoryId = works[0]?.repository.repositoryId;
     if (!configured || repositoryId === undefined) throw new Error(retroFailures.clone);
     const clone = { repository: configured.repository, base: configured.base, repositoryId, installationId: configured.installationId };
-    let activation: Activation | undefined;
+    const taken: { result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } } = {};
+    let activation: Awaited<ReturnType<RetrospectorPorts['activate']>> | undefined;
     let opened: Opened | undefined;
     const stop = () => (opened ? portsNow.environment.stop(opened.record).catch(() => unconfirmed) : Promise.resolve(unconfirmed));
     const deadline = deadlineOf(minutes(), sleep, stop);
     try {
-      activation = await activateAttempt(retro_id, attempt, works, facts, clone);
-      await recordRetroPack(session, retro_id, activation.skillPack);
+      const started = await portsNow.retrospector.start({ attempt });
       if (deps.stopped()) throw new Error(retroFailures.stopped);
-      if (deadline.due()) throw new Error(retroFailures.timeExhausted);
       const intent: InvestigationIntent = await portsNow.environment.plan(attempt);
-      const environment = await portsNow.environment.open(intent, { limits: portsNow.limits, agent: activation.agent });
+      const environment = await portsNow.environment.open(intent, { limits: portsNow.limits, agent: started.agent });
       if (environment.status === 'failure') throw new Error(retroFailures.environment);
       opened = environment;
+      // The inputs come first: the activation names the paths the environment gave them.
+      const mounted = await mountInputs(attempt, environment, works, facts, clone);
+      if (deps.stopped()) throw new Error(retroFailures.stopped);
+      if (deadline.due()) throw new Error(retroFailures.timeExhausted);
+      activation = await activateAttempt(retro_id, taken, attempt, works, facts, { ...clone, commit: mounted.commit }, mounted);
+      await recordRetroPack(session, retro_id, started.skillPack);
       await recordRetroInvocation(session, retro_id, environment.record.invocation);
-      await mountInputs(attempt, environment, works, facts, clone);
       const completion = await Promise.race([activation.completed, agentGone(opened.record)]);
-      return await activationDone(completion, deadline.due());
+      return { code: activationDone(completion, deadline.due()), result: taken.result };
     } finally {
       await deadline.cancel();
       await activation?.close().catch(() => {});
@@ -352,14 +372,19 @@ export function createRetrospections(deps: {
 
   /** The whole attempt: settled with its code (or none) and its cost, whatever threw. */
   async function attemptOf(retro_id: string, attempt: string) {
-    const record = (await readRetroDocument(session, retro_id))!.retro!;
-    const works = (await readWorks(session)).filter(work => record.works.some(chosen => chosen.work_id === work.work_id));
-    const costs = new Map(record.works.map(chosen => [chosen.work_id, chosen.costUsd] as const));
-    const facts = works.map(work => retroIndexFacts(work, costs.get(work.work_id) ?? null));
     let code: string | null = null;
     try {
+      const record = (await readRetroDocument(session, retro_id))!.retro!;
+      const works = (await readWorks(session)).filter(work => record.works.some(chosen => chosen.work_id === work.work_id));
+      const costs = new Map(record.works.map(chosen => [chosen.work_id, chosen.costUsd] as const));
+      const facts = works.map(work => retroIndexFacts(work, costs.get(work.work_id) ?? null));
       if (deps.stopped()) throw new Error(retroFailures.stopped);
-      code = await investigate(retro_id, attempt, works, facts);
+      const outcome = await investigate(retro_id, attempt, works, facts);
+      // The completion commit of the attempt: the result it took, or the code it fails with. One commit, after its session ended.
+      if (outcome.result) {
+        await recordRetroResult(session, retro_id, outcome.result, stamp(nowMs()));
+        code = null;
+      } else code = outcome.code ?? retroFailures.noResult;
     } catch (error) {
       code = ownCode(error);
     }
@@ -386,12 +411,19 @@ export function createRetrospections(deps: {
     const intent = await ports.environment.plan(attempt);
     const started = await startRetroAttempt(session, next.retro_id, { attempt, startedAt: stamp(nowMs()), environment: intent, skillPack: null });
     if (!started) return;
-    running.set(
-      next.retro_id,
-      attemptOf(next.retro_id, attempt)
+    // The attempt starts on its own turn of the event loop: the pass runs inside the polling cycle's commit, and the attempt's own commits
+    // (its pack, its invocation, its result) wait for that commit to close, never for the attempt to end.
+    let finish!: () => void;
+    const done = new Promise<void>(resolve => (finish = resolve));
+    running.set(next.retro_id, done);
+    setImmediate(() => {
+      void attemptOf(next.retro_id, attempt)
         .catch(() => {})
-        .finally(() => void running.delete(next.retro_id)),
-    );
+        .finally(() => {
+          running.delete(next.retro_id);
+          finish();
+        });
+    });
   }
 
   return {

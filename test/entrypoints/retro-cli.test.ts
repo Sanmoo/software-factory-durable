@@ -13,6 +13,7 @@ import { seedRetroWorks, type SeededWork } from '../control/retro-fixture.js';
 // test/control/retro-rules.test.ts; here what the operator reads, and that nothing about a session is shown.
 const settings: RetroSettings = {
   everyDays: 7,
+  environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
   repository: true,
   factory: true,
   investigatedWorks: 5,
