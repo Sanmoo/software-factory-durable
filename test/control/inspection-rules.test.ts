@@ -14,6 +14,7 @@ import {
   trimEntry,
   chainOf,
   combineAggregates,
+  definitionTransitions,
   entryRole,
   fitPage,
   heldExecutionOf,
@@ -1938,4 +1939,39 @@ test('show says the Harness and the profile of each started Reviewer: the ones o
       [2, 'spec', null, null],
     ],
   );
+});
+
+/** A Work record as the transition rule reads it: its identity and its current Execution. */
+const running = (executionId: string, state: ExecutionView['state'], definitionCommit?: string) => ({
+  work_id: `w-${executionId}`,
+  execution: { ...basisExecution(executionId), state, ...(definitionCommit === undefined ? {} : { definitionCommit }) } as ExecutionView,
+});
+
+test('the transition lists the Executions still running under a replaced Factory definition, each with the commit it fixed', () => {
+  const previous = 'a'.repeat(40);
+  const inForce = 'b'.repeat(40);
+  // The one in progress under the definition that was replaced, and the one in progress under the one in force: only the first is a
+  // transition. A transition ends with its Execution, and an Execution recorded before it fixed a commit has none to show.
+  const works = [
+    running('started-old', 'started', previous),
+    running('reserved-old', 'reserved', previous),
+    running('started-current', 'started', inForce),
+    running('reserved-current', 'reserved', inForce),
+    running('ended-old', 'ended', previous),
+    running('held-old', 'held', previous),
+    running('released-old', 'released', previous),
+    running('legacy', 'started'),
+  ];
+  assert.deepEqual(definitionTransitions(works, inForce), [
+    { work_id: 'w-started-old', executionId: 'started-old', commit: previous },
+    { work_id: 'w-reserved-old', executionId: 'reserved-old', commit: previous },
+  ]);
+  assert.deepEqual(definitionTransitions([], inForce), [], 'nothing to show without a Work in progress');
+});
+
+test('without a definition in force every committed Execution in progress is a transition, and the uncommitted ones are never one', () => {
+  const commit = 'c'.repeat(40);
+  assert.deepEqual(definitionTransitions([running('started', 'started', commit), running('legacy', 'started')], null), [
+    { work_id: 'w-started', executionId: 'started', commit },
+  ]);
 });

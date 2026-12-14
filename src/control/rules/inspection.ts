@@ -12,6 +12,7 @@ import type {
   ChainTreatmentView,
   ChainView,
   CostEstimate,
+  DefinitionTransitionView,
   EvidenceState,
   ExecutionView,
   HeldExecutionView,
@@ -118,6 +119,22 @@ export function heldExecutionOf(work: Work): HeldExecutionView | null {
 }
 
 export const heldExecutions = (works: Work[]) => works.map(heldExecutionOf).filter(item => item !== null);
+
+/**
+ * The Executions still running under a Factory definition the installation replaced, each in the commit it fixed at its dispatch: the
+ * transition, shown while it lasts. An Execution in the commit in force shows nothing, and neither does one recorded before an Execution
+ * fixed its commit: that commit is never inferred.
+ */
+export function definitionTransitions(works: readonly Pick<Work, 'work_id' | 'execution'>[], commitInForce: string | null): DefinitionTransitionView[] {
+  const items: DefinitionTransitionView[] = [];
+  for (const { work_id, execution } of works) {
+    const commit = execution?.definitionCommit;
+    if (!execution || !commit || commit === commitInForce) continue;
+    // Only an Execution in progress: the transition ends with it, never lingering on a record that already ended.
+    if (execution.state === 'reserved' || execution.state === 'started') items.push({ work_id, executionId: execution.executionId, commit });
+  }
+  return items;
+}
 
 function purposeOf(execution: ExecutionView): ChainExecutionView['purpose'] {
   if (execution.request.publication) return 'publication';

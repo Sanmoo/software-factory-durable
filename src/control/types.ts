@@ -2820,6 +2820,9 @@ export type QuestionQueryView =
  * holds it. A flow test that proves no power cut opens its storage this way instead of paying one fsync per commit; nothing else may.
  */
 export type StorageDurability = 'power-loss' | 'process-loss';
+/** One Execution still running under a Factory definition the installation replaced, in the commit it fixed at its dispatch. */
+export type DefinitionTransitionView = { work_id: string; executionId: string; commit: string };
+
 /** The pragma each durability asks for, as `status` reports it. */
 export type StorageDurabilityView = 'FULL' | 'NORMAL';
 
@@ -2837,7 +2840,7 @@ export type ControlStatus = {
    * The in-progress Executions whose fixed Factory definition commit is not the one in force (absent: none in transition, or no definition
    * of a repository). It shows the transition while it lasts; every Execution ends in the definition it fixed.
    */
-  definitionTransitions?: { work_id: string; executionId: string; commit: string }[];
+  definitionTransitions?: DefinitionTransitionView[];
   dispatch: 'closed' | 'open';
   dispatchReason: DispatchReason | null;
   slots: SlotsView;

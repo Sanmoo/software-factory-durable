@@ -109,7 +109,18 @@ import { queueOrder } from '../rules/repair.js';
 import { unpublishedClaim } from '../rules/claims.js';
 import { conversationPending, type ConversationPublication } from '../rules/conversation.js';
 import { unverifiedBaseBranchOf } from '../rules/publication.js';
-import { boundedListWork, chainOf, compactWork, fitPage, heldExecutionOf, heldExecutions, inspectionLimits, page, phaseOf } from '../rules/inspection.js';
+import {
+  boundedListWork,
+  chainOf,
+  compactWork,
+  definitionTransitions,
+  fitPage,
+  heldExecutionOf,
+  heldExecutions,
+  inspectionLimits,
+  page,
+  phaseOf,
+} from '../rules/inspection.js';
 import { executionsOf } from '../rules/executions.js';
 import { inspectHistory, inspectLog, inspectLogs, inspectUsage, viewBudgetBytes, workSpend } from './inspection.js';
 
@@ -493,17 +504,10 @@ async function applyDefinitionInForce(
 /** How a run ended. */
 const runEnd = (kind: 'clean' | 'failed' | 'uncertain') => ({ kind });
 
-/** The in-progress Executions whose fixed definition commit is not the one in force: the transition, shown while it lasts. */
-function definitionTransitions(works: readonly WorkRecord[], port: FactoryDefinitionPort | undefined) {
+/** The transition of the replaced Factory definition, as `status` reports it; absent when there is no definition to compare with. */
+function statusTransitions(works: readonly WorkRecord[], port: FactoryDefinitionPort | undefined) {
   if (!port) return {};
-  const inForce = port.commit();
-  const items = works.flatMap(work => {
-    const execution = work.execution;
-    if (!execution?.definitionCommit || execution.definitionCommit === inForce) return [];
-    return execution.state === 'reserved' || execution.state === 'started'
-      ? [{ work_id: work.work_id, executionId: execution.executionId, commit: execution.definitionCommit }]
-      : [];
-  });
+  const items = definitionTransitions(works, port.commit());
   return items.length ? { definitionTransitions: items } : {};
 }
 
@@ -1252,7 +1256,7 @@ export async function openControl(input: {
       return {
         controller_run_id,
         paused: current.paused,
-        ...definitionTransitions(works, options.definition),
+        ...statusTransitions(works, options.definition),
         dispatch: dispatchReason ? 'closed' : 'open',
         dispatchReason,
         slots,

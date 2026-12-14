@@ -36,7 +36,7 @@ type World = Awaited<ReturnType<typeof triageWorld>>;
  * The CLI of every test of this file. Whatever a command prints (the receipts of `cancel`, `release` and `complete`, accepted
  * or not, and the views read beside them) is metadata: the Ticket text and the Verdict text are in none of it.
  */
-async function operator(t: Parameters<typeof cliOperator>[0], w: World): ReturnType<typeof cliOperator> {
+async function operator(t: Parameters<typeof cliOperator>[0], w: World): Promise<(...args: string[]) => Promise<CliResult>> {
   const cli = await cliOperator(t, w);
   return async (...args) => {
     const result = await cli(...args);

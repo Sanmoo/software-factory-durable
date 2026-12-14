@@ -20,6 +20,8 @@ Funcionalidade: A Definição da fábrica nova vale a partir do despacho seguint
     E a fábrica não reiniciou
     Quando o desenvolvedor marca o Ticket "B" como pronto para agente
     Então a CLI mostra a Definição da fábrica do merge na Execução do Ticket "B"
+    E a CLI mostra a transição só na Execução do Ticket "A", em texto e em --json
+    E o Painel mostra a transição só na Execução do Ticket "A"
     E a CLI mostra um Trabalho em execução para o Ticket "B"
 
   Cenário: Um merge válido mais novo passa a ser o em vigor, e um inválido depois dele não o troca
@@ -55,6 +57,21 @@ Funcionalidade: A Definição da fábrica nova vale a partir do despacho seguint
     Então a CLI mostra a Definição da fábrica do merge como recusada pela composição, com o commit e o motivo
     E o Painel mostra a Definição da fábrica do merge como recusada pela composição, com o commit e os erros
     E a CLI continua mostrando a Definição da fábrica anterior como aplicada, sem pausa e sem reinício
+
+  Cenário: A Execução na definição anterior termina e a transição some
+    Dado uma instalação com a Definição da fábrica num repositório
+    E um Ticket "A" no GitHub
+    Quando o desenvolvedor marca o Ticket "A" como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o Ticket "A"
+    Quando o desenvolvedor faz o merge de uma Definição da fábrica válida
+    Então a CLI mostra a Definição da fábrica do merge como aplicada
+    E a CLI mostra a transição só na Execução do Ticket "A", em texto e em --json
+    E o Painel mostra a transição só na Execução do Ticket "A"
+    Quando o Builder entrega uma proposta
+    E os Revisores não apontam achados
+    E o Builder publica a proposta num PR rascunho
+    Então a CLI deixa de mostrar a transição da Execução do Ticket "A"
+    E o Painel deixa de mostrar a transição
 
   Cenário: A pausa do operador continua valendo depois da aplicação
     Dado uma instalação com a Definição da fábrica num repositório
