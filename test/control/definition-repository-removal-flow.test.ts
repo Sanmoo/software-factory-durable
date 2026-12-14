@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { test } from 'node:test';
+import type { WorkView } from '../../src/control/types.js';
 import { works } from '../../src/control/durable/work-record.js';
 import { definitionHarness } from './definition-fixture.js';
 import { markDelivered, merged, seedPublishedWork } from './delivery-fixture.js';
@@ -12,7 +13,13 @@ const removedCode = 'REPOSITORY_REMOVED_FROM_DEFINITION';
 const second = '2'.repeat(40);
 const third = '3'.repeat(40);
 
-const harness = definitionHarness;
+const impedimentIn = (work?: WorkView) => work?.impediments.find(item => item.code === removedCode);
+/** Waits until the Work of the removed repository carries the Impediment while the factory keeps cycling. */
+const untilImpediment = (
+  h: { until(label: string, predicate: () => Promise<boolean> | boolean): Promise<void>; work(number?: number): Promise<WorkView | undefined> },
+  number?: number,
+) => h.until('the Impediment of the removed repository', async () => Boolean(impedimentIn(await h.work(number))));
+
 test(
   'a repository the definition removes stops its open Work with the Operator Impediment, never interrupting the Execution it fixed',
   { timeout: 120000 },
@@ -21,7 +28,7 @@ test(
     const hang = new Promise<void>(resolve => (release = resolve));
     t.after(() => release());
     const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-    const h = await harness(t, { remote, hang: () => hang });
+    const h = await definitionHarness(t, { remote, hang: () => hang });
     await h.until('the Work of the repository is admitted and its Execution is dispatched', async () => {
       const state = (await h.work())?.execution?.state;
       return state === 'reserved' || state === 'started';
@@ -31,7 +38,7 @@ test(
     // The operator merges a definition that no longer lists the repository: it is in force from the end of that cycle.
     h.definition.apply({ commit: second, repositories: [] });
     await h.cycle();
-    await h.until('the Impediment of the removed repository', async () => Boolean((await h.work())?.impediments.some(item => item.code === removedCode)));
+    await untilImpediment(h);
     const stopped = (await h.work())!;
     const impediment = stopped.impediments.find(item => item.code === removedCode)!;
     assert.deepEqual([impediment.owner, stopped.result, ['reserved', 'started'].includes(stopped.execution!.state)], ['operator', 'open', true]);
@@ -83,7 +90,7 @@ test(
   'the repository coming back lifts the Impediment by itself, and the Discovery that follows recovers a merge made meanwhile',
   { timeout: 120000 },
   async t => {
-    const h = await harness(t, {
+    const h = await definitionHarness(t, {
       remote: { pulls: {}, issues: [remoteIssue(3)] },
       seed: async session => {
         await seedPublishedWork(session);
@@ -94,7 +101,7 @@ test(
     // The operator merges a definition without the repository.
     h.definition.apply({ commit: second, repositories: [] });
     await h.cycle();
-    await h.until('the Impediment of the removed repository', async () => Boolean((await h.work())?.impediments.some(item => item.code === removedCode)));
+    await untilImpediment(h);
     const reads = h.delivery.calls.length;
     const calls = h.github.calls.length;
     // A merge happens in the interval: the Factory neither reads it nor finishes the Work while the repository is out.
@@ -130,7 +137,7 @@ test(
 );
 
 test('a repository moved to dependencyRepositories counts as removed for its open Works', { timeout: 120000 }, async t => {
-  const h = await harness(t, {
+  const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3)] },
     seed: async session => {
       await seedPublishedWork(session);
@@ -139,7 +146,7 @@ test('a repository moved to dependencyRepositories counts as removed for its ope
   await h.until('the own pull request of the Work is read', () => h.delivery.calls.length > 0);
   h.definition.apply({ commit: second, repositories: [], dependencyRepositories: [scope] });
   await h.cycle();
-  await h.until('the Impediment of the removed repository', async () => Boolean((await h.work())?.impediments.some(item => item.code === removedCode)));
+  await untilImpediment(h);
   const reads = h.github.calls.length;
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
   const work = (await h.work())!;
@@ -148,7 +155,7 @@ test('a repository moved to dependencyRepositories counts as removed for its ope
 });
 
 test('the Operator cancels the Work a removed repository stopped, and the Cleanup keeps the remote branch', { timeout: 120000 }, async t => {
-  const h = await harness(t, {
+  const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3), remoteIssue(7)] },
     seed: async session => {
       await seedPublishedWork(session);
@@ -159,7 +166,7 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
   const delivered_id = (await h.work(7))!.work_id;
   h.definition.apply({ commit: second, repositories: [] });
   await h.cycle();
-  await h.until('the Impediment of the removed repository', async () => Boolean((await h.work(3))?.impediments.some(item => item.code === removedCode)));
+  await untilImpediment(h, 3);
   // `cancel` on the installation is the other exit of the Impediment: the Work is cancelled, and nothing else of it was.
   const cancelled = await h.accept({ request_id: 'cancel-1', operation: 'cancel', work_id, origin: 'local-cli' });
   assert.equal((cancelled as { outcome: string }).outcome, 'accepted');
@@ -196,7 +203,7 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
 });
 
 test('a comment the Work still owes waits for the repository to come back: nothing of it is read or written meanwhile', { timeout: 120000 }, async t => {
-  const h = await harness(t, {
+  const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3)] },
     // The factory starts with the repository already out of the definition; the Work still owes its Claim on the Ticket.
     initial: [],
@@ -213,7 +220,7 @@ test('a comment the Work still owes waits for the repository to come back: nothi
       }, BACKGROUND_CONTEXT);
     },
   });
-  await h.until('the Impediment of the removed repository', async () => Boolean((await h.work())?.impediments.some(item => item.code === removedCode)));
+  await untilImpediment(h);
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
   const waiting = (await h.work())!;
   assert.deepEqual(
