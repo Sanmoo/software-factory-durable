@@ -387,7 +387,7 @@ export function createConversation(deps: {
     }
   }
 
-  /** Every comment still to publish or decide, one turn each; a Work whose origin left the definition in force turns none. */
+  /** Every comment still to publish or decide, one turn each; a Work the definition in force no longer serves turns none. */
   async function everyComment() {
     await recordOwedNotices();
     for (const work of await deps.readWorks()) {

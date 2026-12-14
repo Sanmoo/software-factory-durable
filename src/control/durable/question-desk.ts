@@ -9,8 +9,8 @@ import type { Session } from './store.js';
 const hasRun = (work: WorkRecord) => Boolean(work.pullRequest || work.correction || work.execution);
 
 /**
- * The Works whose Ticket comments this pass reads: an open GitHub Work that already ran. A Work whose origin left the Factory definition in
- * force is not read at all: its Ticket lives in that origin, and its exit is the installation's (`factory cancel`), never a command on it.
+ * The Works whose Ticket comments this pass reads: an open GitHub Work that already ran. A Work the Factory definition in force no longer
+ * serves is not read at all: its Ticket lives in that source, and its exit is the installation's (`factory cancel`), never a command on it.
  */
 const readsTicketComments = (work: WorkRecord): work is WorkRecord & { ticket: GitHubTicketRef } =>
   work.result === 'open' && work.ticket.tracker === 'github' && !definitionRemovalImpeded(work);

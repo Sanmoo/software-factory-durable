@@ -1,21 +1,28 @@
-// Pure rule of a Work whose origin left the Factory definition in force: the Impediment the Operator resolves, its lift, and the next step
-// that names the two exits. No I/O, clock or storage: the caller passes what the definition in force serves and the instant.
+// Pure rule of an open Work the Factory definition in force no longer serves, by its repository or by the Ticket source it was admitted from:
+// the Impediment the Operator resolves, its lift, and the next step that names the two exits. No I/O, clock or storage: the caller passes what
+// the definition in force serves and the instant.
 import type { Impediment, TicketSource, WorkView } from '../types.js';
 import { hasImpediment } from './cycles.js';
 import { impediment } from './impediment-owner.js';
 
-/** The stable code of that Impediment when the repository left: whoever reads it knows why the Work is stopped, whatever its next step. */
+/** The stable code of that Impediment when the Work's repository left: whoever reads it knows why the Work is stopped, whatever its next step. */
 export const repositoryRemovedImpediment = 'REPOSITORY_REMOVED_FROM_DEFINITION';
 /** The same, when the Ticket source the Work was admitted from left while its repository stayed. */
 export const ticketSourceRemovedImpediment = 'TICKET_SOURCE_REMOVED_FROM_DEFINITION';
 
+/**
+ * What the Factory definition in force serves the Works through: the repositories it makes executable and the Ticket sources it lists. An open
+ * Work whose own two are not here carries the Operator's Impediment, and none of it is read or written while it lasts.
+ */
+export type ServedByDefinition = { repositories: readonly string[]; ticketSources: readonly TicketSource[] };
+
 /** What both removals share: what the Impediment means meanwhile, the exit that lifts it and the installation's exit. */
 const removalNextStep = (cause: string, restore: string, workId: string) =>
-  `${cause}: nothing is dispatched for this Work and the Factory neither reads nor writes in that repository while it lasts. ` +
+  `${cause}: nothing is dispatched for this Work and nothing of it is read or written while it lasts. ` +
   `${restore} and the next polling cycle lifts this Impediment; the Discovery that follows recovers the Work. ` +
   `Or end the Work on this installation with \`factory cancel ${workId}\`.`;
 
-/** The two exits of the repository Impediment, and what it means meanwhile: no dispatch, no read and no write of that repository. */
+/** The two exits of the repository Impediment, and what it means meanwhile: no dispatch, and no read or write of the Work anywhere. */
 export function removedRepositoryNextStep(repository: string, workId: string) {
   return removalNextStep(
     `\`${repository}\` is not an executable repository of the Factory definition in force (a repository moved to \`dependencyRepositories\` ` +
@@ -41,10 +48,7 @@ export type DefinitionRemovalChange = {
   events: { event: 'repository-removed' | 'repository-restored' | 'ticket-source-removed' | 'ticket-source-restored'; detail: string }[];
 };
 
-/** Whether that pass leaves the Work as it is: no commit is worth one that changes nothing. */
-export const definitionRemovalChanged = (change: DefinitionRemovalChange): boolean => change.add.length > 0 || change.remove.length > 0;
-
-/** One way the definition in force can stop serving the origin of a Work: its code, whether it is gone now, its next step and its name. */
+/** One way the definition in force can stop serving a Work: its code, whether it is gone now, its next step and its name in the message. */
 type Cause = {
   code: typeof repositoryRemovedImpediment | typeof ticketSourceRemovedImpediment;
   removed: boolean;
@@ -54,16 +58,19 @@ type Cause = {
   restoredEvent: 'repository-restored' | 'ticket-source-restored';
 };
 
-/** Whether the Work carries either Impediment: what no read and no write of its origin is done while it lasts. */
+/** Whether the Work carries either Impediment: what no read and no write of it is done while it lasts. */
 export const definitionRemovalImpeded = (work: Pick<WorkView, 'impediments'>): boolean =>
   hasImpediment(work, repositoryRemovedImpediment) || hasImpediment(work, ticketSourceRemovedImpediment);
+
+/** A Work as this rule reads it: what it was admitted from — its destination repository and its Ticket source — and the cycle it is in. */
+type Work = Pick<WorkView, 'work_id' | 'result' | 'repository' | 'ticket' | 'authorization'>;
 
 /** The Jira project the Work recorded at admission; null for a GitHub Work, and for a Card admitted before the project was recorded. */
 const jiraProjectOf = (work: Pick<WorkView, 'ticket' | 'authorization'>): string | null =>
   work.ticket.tracker === 'jira' && work.authorization.source === 'jira-rest' ? work.authorization.basis.projectId : null;
 
-/** The Work's origin as the definition in force must serve it; null when the Work records too little to compare (never invented). */
-const originName = (work: Pick<WorkView, 'ticket' | 'authorization'>): string | null => {
+/** The Work's Ticket source as the definition in force must still list it; null when the Work records too little to compare (never invented). */
+const ticketSourceName = (work: Pick<WorkView, 'ticket' | 'authorization'>): string | null => {
   const ticket = work.ticket;
   if (ticket.tracker !== 'jira') return ticket.repository;
   const projectId = jiraProjectOf(work);
@@ -73,24 +80,22 @@ const originName = (work: Pick<WorkView, 'ticket' | 'authorization'>): string | 
 /** A repository name and a source's repository are compared ignoring their case, as every other read of the definition does. */
 const named = (repository: string, names: readonly string[]) => names.some(item => item.toLowerCase() === repository.toLowerCase());
 
-/** Whether the definition in force still serves the Work's origin: the repository of a GitHub Ticket, or the project of a Jira Card. */
-const served = (work: Pick<WorkView, 'ticket' | 'authorization'>, sources: readonly TicketSource[]): boolean => {
+/** Whether the definition in force still lists the Work's Ticket source: the repository of a GitHub Ticket, or the project of a Jira Card. */
+const ticketSourceListed = (work: Pick<WorkView, 'ticket' | 'authorization'>, ticketSources: readonly TicketSource[]): boolean => {
   const ticket = work.ticket;
-  if (ticket.tracker !== 'jira') return sources.some(source => source.tracker === 'github' && named(ticket.repository, [source.repository]));
+  if (ticket.tracker !== 'jira') return ticketSources.some(source => source.tracker === 'github' && named(ticket.repository, [source.repository]));
   const projectId = jiraProjectOf(work);
-  return projectId === null || sources.some(source => source.tracker === 'jira' && source.siteId === ticket.siteId && source.projectId === projectId);
+  return projectId === null || ticketSources.some(source => source.tracker === 'jira' && source.siteId === ticket.siteId && source.projectId === projectId);
 };
 
-type Origin = Pick<WorkView, 'work_id' | 'result' | 'repository' | 'ticket' | 'authorization'>;
-
 /**
- * The ways one pass of the definition in force takes the Work's origin away: its repository, and the Ticket source it was admitted from.
- * A GitHub Work whose repository left lost its source with it, and one Impediment says so; a Jira Work loses the two independently.
+ * The ways one pass of the definition in force stops serving a Work: its repository, and the Ticket source it was admitted from. A GitHub Work
+ * whose repository left lost its source with it, and one Impediment says so; a Jira Work loses the two independently.
  */
-function causes(work: Origin, input: { executableRepositories: readonly string[]; sources: readonly TicketSource[] }): Cause[] {
+function causes(work: Work, servedBy: ServedByDefinition): Cause[] {
   const open = work.result === 'open';
   const repository = work.repository.repository;
-  const executable = named(repository, input.executableRepositories);
+  const executable = named(repository, servedBy.repositories);
   const list: Cause[] = [
     {
       code: repositoryRemovedImpediment,
@@ -101,14 +106,14 @@ function causes(work: Origin, input: { executableRepositories: readonly string[]
       restoredEvent: 'repository-restored',
     },
   ];
-  const source = originName(work);
+  const source = ticketSourceName(work);
   const lostWithTheRepository = work.ticket.tracker !== 'jira' && !executable;
   if (source === null || lostWithTheRepository) return list;
   return [
     ...list,
     {
       code: ticketSourceRemovedImpediment,
-      removed: open && !served(work, input.sources),
+      removed: open && !ticketSourceListed(work, servedBy.ticketSources),
       nextStep: removedTicketSourceNextStep(source, work.work_id),
       detail: source,
       removedEvent: 'ticket-source-removed',
@@ -118,25 +123,27 @@ function causes(work: Origin, input: { executableRepositories: readonly string[]
 }
 
 /**
- * What one pass of the definition in force changes on one Work: an open Work of an origin it no longer serves gets the Impediment of that
- * cause, and a Work holding it gets it lifted once the origin is served again or its cycle is no longer open. Nothing else of the Work
- * changes: no cancellation and no command reaches it.
+ * What one pass of the definition in force changes on one Work, or null when it leaves the Work as it is: an open Work the definition no longer
+ * serves gets the Impediment of that cause, and a Work holding it gets it lifted once the place is served again or its cycle is no longer open.
+ * Nothing else of the Work changes: no cancellation and no command reaches it.
  */
 export function definitionRemovalChange(
-  work: Origin & Pick<WorkView, 'impediments'>,
-  input: { executableRepositories: readonly string[]; sources: readonly TicketSource[]; at: string },
-): DefinitionRemovalChange {
-  const change: DefinitionRemovalChange = { add: [], remove: [], events: [] };
-  for (const cause of causes(work, input)) {
+  work: Work & Pick<WorkView, 'impediments'>,
+  servedBy: ServedByDefinition & { at: string },
+): DefinitionRemovalChange | null {
+  const add: Impediment[] = [];
+  const remove: string[] = [];
+  const events: DefinitionRemovalChange['events'] = [];
+  for (const cause of causes(work, servedBy)) {
     const holds = hasImpediment(work, cause.code);
     if (cause.removed && !holds) {
-      change.add.push(impediment({ code: cause.code, scope: 'work', since: input.at, nextStep: cause.nextStep }));
-      change.events.push({ event: cause.removedEvent, detail: cause.detail });
+      add.push(impediment({ code: cause.code, scope: 'work', since: servedBy.at, nextStep: cause.nextStep }));
+      events.push({ event: cause.removedEvent, detail: cause.detail });
     }
     if (!cause.removed && holds) {
-      change.remove.push(cause.code);
-      change.events.push({ event: cause.restoredEvent, detail: cause.detail });
+      remove.push(cause.code);
+      events.push({ event: cause.restoredEvent, detail: cause.detail });
     }
   }
-  return change;
+  return add.length || remove.length ? { add, remove, events } : null;
 }

@@ -274,7 +274,10 @@ export async function admitTicket(
   }, BACKGROUND_CONTEXT);
 }
 
-/** Open Works of one repository with their own pull request published and no pending queue work, by admission sequence. */
+/**
+ * Open Works of one repository with their own pull request published and no pending queue work, by admission sequence, minus the ones the
+ * definition in force no longer serves: their place waits for the definition to serve them again.
+ */
 export async function publishedWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
   return (await readWorks(session)).filter(
     work =>
@@ -286,7 +289,10 @@ export async function publishedWorks(session: Session, repositoryId: number): Pr
   );
 }
 
-/** Open Works with pending queue work of one repository (by immutable id), FIFO by admission sequence. */
+/**
+ * Open Works with pending queue work of one repository (by immutable id), FIFO by admission sequence, minus the ones the definition in force no
+ * longer serves: nothing of them is read while their Impediment lasts.
+ */
 export async function pendingWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
   return (await readWorks(session)).filter(
     work => work.repository.repositoryId === repositoryId && work.result === 'open' && work.queue.pending && !definitionRemovalImpeded(work),

@@ -218,7 +218,7 @@ export function createChecksTracker(deps: ChecksTrackerOptions) {
   };
   /**
    * A Work whose checks are read now: it has a linked own pull request, nothing is about to touch it, its turn is due and the definition in
-   * force still serves its origin (nothing of that origin is read while its removal lasts).
+   * force still serves the Work (nothing of it is read while its removal lasts).
    */
   const dueNow = (work: WorkRecord, now: number): { work: WorkRecord; target: ChecksTarget; at: number } | null => {
     const target = checksTarget(work, configuredOf(work));
