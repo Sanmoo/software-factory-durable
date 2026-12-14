@@ -128,7 +128,7 @@ test('Start restores a Sandbox of the snapshot, prepares its rootfs in order and
   const argv = argvOf(sandboxId);
   assert.deepEqual(argv.slice(0, prepared.length), prepared);
   const agentBoot = argv[prepared.length]!.join(' ');
-  const payload = JSON.parse(/FACTORY_BOOT_PAYLOAD=(\{[^}]*\})/.exec(agentBoot)![1]!) as Record<string, string>;
+  const payload = JSON.parse(/FACTORY_BOOT_PAYLOAD='([^']*)'/.exec(agentBoot)![1]!) as Record<string, string>;
   assert.deepEqual(Object.keys(payload), ['builder', 'boot']);
   assert.equal(payload['boot'], boot);
   assert.match(payload['builder']!, /^ssh-ed25519 [A-Za-z0-9+/=]+$/);
@@ -171,6 +171,28 @@ test('a chroot step the Sandbox refuses ends the boot with its cause and kills t
   );
   const record = (await sandbox.bootRecord({ environment, boot }))!;
   assert.deepEqual([record.phase, record.end?.reason, record.end?.code], ['ended', 'end', 'SANDBOX_ROOTFS_PREPARATION_FAILED']);
+});
+
+test('a boot whose channel never opens records the ingress answer and the agent boot log, read before the Sandbox is deleted', async t => {
+  const { fake, guests, sandbox, environment, start } = await installation(t, {
+    afterPrepare: { commands: { head: { exitCode: 0, stdout: '{"boot":"refused","reason":"FACTORY_BOOT_PAYLOAD is absent or invalid"}\n' } } },
+  });
+  // The bridge never answers on the published port: every contact ends at the ingress, before the guest's banner.
+  guests.world.sshReadySeconds = 100_000;
+  const result = await start();
+  assert.deepEqual([result.status, 'code' in result && result.code], ['failure', 'CHANNEL_UNREACHABLE']);
+  const record = (await sandbox.bootRecord({ environment, boot: bootOf(result as { boot: BootRef }) }))!;
+  assert.deepEqual(record.diagnosis?.ingress, { status: 502, detail: 'Connection closed by UNKNOWN port 65535' });
+  assert.match(record.diagnosis?.bootLog ?? '', /FACTORY_BOOT_PAYLOAD is absent or invalid/);
+  // The log was read over the native exec while the Sandbox still existed, before the boot ended it.
+  const read = fake.calls.findIndex(call => call.operation === 'run' && (call.input as { argv: string[] }).argv[0] === 'head');
+  const killed = fake.calls.findIndex(call => call.operation === 'deleteSandbox');
+  assert.ok(read >= 0 && killed > read, `the log read at ${read}, the delete at ${killed}`);
+  // Nothing of the diagnosis carries the token of the port or a private key.
+  const tokens = fake.account.exposedPorts.map(port => port.token);
+  assert.ok(tokens.length > 0);
+  assert.doesNotMatch(JSON.stringify(record), new RegExp(tokens.join('|')));
+  assert.doesNotMatch(JSON.stringify(record), /PRIVATE KEY|BEGIN OPENSSH/);
 });
 
 test('Stop collects the evidence over the channel, kills the Sandbox and confirms only when a direct read says it is gone', async t => {

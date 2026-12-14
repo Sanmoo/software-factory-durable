@@ -90,8 +90,11 @@ export type FakeLizardAccount = {
   exposedPorts: FakePort[];
   /** Files of every Sandbox: the ones the Factory wrote and the ones its software wrote, newest last. */
   files: FakeFile[];
-  /** What `run` answers in a Sandbox, by the command's first word; else exit 0 with no output. */
-  commands: Record<string, { exitCode: number; stdout?: string; stderr?: string; seconds?: number }>;
+  /**
+   * What `run` answers in a Sandbox, by the command's first word; else exit 0 with no output. `line` narrows the answer to the commands
+   * whose line carries that text, because one first word runs more than one step (`/bin/sh` is the shell of two of them).
+   */
+  commands: Record<string, { exitCode: number; stdout?: string; stderr?: string; seconds?: number; line?: string }>;
 };
 export type FakeLizardCall = { operation: keyof LizardService; apiKey: string; input?: unknown };
 
@@ -353,7 +356,8 @@ export function lizardAccountFake(overrides: Partial<FakeLizardAccount> = {}) {
             if (!sandbox) return refused('not-found');
             if (sandbox.state !== 'running') return refused('conflict', 'SANDBOX_NOT_RUNNING');
             if (argv.length === 0) return refused('conflict', 'COMMAND_REQUIRED');
-            const command = account.commands[argv[0] ?? ''] ?? { exitCode: 0 };
+            const named = account.commands[argv[0] ?? ''];
+            const command = named !== undefined && (named.line === undefined || argv.join(' ').includes(named.line)) ? named : { exitCode: 0 };
             const seconds = command.seconds ?? 0;
             if (seconds > commandSeconds) return refused('limit', 'COMMAND_ABOVE_LIMIT');
             account.clock.now += seconds * 1000;

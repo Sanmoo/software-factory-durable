@@ -9,6 +9,15 @@ import type { LizardCommandResult, LizardServiceResult } from './service.js';
 export const lizardRootfs = '/img/rootfs';
 /** The Factory agent inside the rootfs, at the path the other adapters' images carry it too. */
 const lizardAgentPath = `${lambdaGuestPin.directory}/factory-agent`;
+/**
+ * Where the agent's boot writes its output: the VM's filesystem, outside the rootfs, so the words outlive the step that started it and a
+ * diagnosis can read them before the Sandbox is deleted.
+ */
+export const lizardBootLog = '/var/log/factory-boot.log';
+/** How much of that log a failed step or a diagnosis carries. */
+export const lizardBootLogLimit = 2048;
+/** How long the step that starts the agent watches it, before it says that nothing of the agent stayed up. */
+const agentStartSeconds = 2;
 
 /** One short command of the native exec: a name for the Operator and the argv the Sandbox runs without a shell. */
 export type RootfsStep = { name: string; argv: string[] };
@@ -41,15 +50,32 @@ export function rootfsPreparation(rootfs: string = lizardRootfs): RootfsStep[] {
 /** What the agent boots with: the session's PUBLIC key and the boot's identity. Nothing secret is ever put here. */
 export type BootPayload = { builder: string; boot: string };
 
+/** Where the step that starts the agent finds it and writes its log; the rootfs' own paths unless a test runs it somewhere else. */
+export type AgentPaths = { agent?: string | undefined; log?: string | undefined };
+
 /**
  * The agent started in the rootfs, detached from the native exec (which has no stdin and ends a command at 600 s): `setsid`, no stdin,
- * the boot payload as its environment only, its output in the rootfs' log. The Work's boot and the verification boot both start here.
+ * the boot payload as its environment only, its output in the VM's log. The Work's boot and the verification boot both start here.
+ *
+ * The step answers success only when something of the agent is still alive a moment after it was detached: a shell that never ran it (a
+ * payload word quoted whole, an agent that is not there) and an agent that dies at once both leave nothing, and the log's beginning is
+ * then the step's own failure. A step that ends in `&` cannot report an exit status, so the watch is what tells them apart.
  */
-export function agentBoot(payload: BootPayload, rootfs: string = lizardRootfs): RootfsStep {
-  const environment = shellQuote(`FACTORY_BOOT_PAYLOAD=${JSON.stringify(payload)}`);
+export function agentBoot(payload: BootPayload, rootfs: string = lizardRootfs, paths: AgentPaths = {}): RootfsStep {
+  const agent = paths.agent ?? lizardAgentPath;
+  const log = paths.log ?? lizardBootLog;
+  // The shell recognizes an assignment only when the name and the `=` are bare: the value alone goes quoted, so a payload with quotes,
+  // spaces and braces reaches the agent as the environment it is.
+  const environment = `FACTORY_BOOT_PAYLOAD=${shellQuote(JSON.stringify(payload))}`;
   return {
     name: 'agent-boot',
-    argv: ['/bin/sh', '-c', `${environment} setsid chroot ${rootfs} ${lizardAgentPath} boot >/var/log/factory-boot.log 2>&1 </dev/null &`],
+    argv: [
+      '/bin/sh',
+      '-c',
+      `${environment} setsid chroot ${rootfs} ${agent} boot >${log} 2>&1 </dev/null & pid=$!; sleep ${agentStartSeconds}; ` +
+        `kill -0 "$pid" 2>/dev/null && exit 0; echo 'agent-boot: the agent did not stay up' >&2; ` +
+        `[ -s ${log} ] && head -c ${lizardBootLogLimit} ${log} >&2; exit 1`,
+    ],
   };
 }
 
@@ -63,13 +89,16 @@ export type NativeExec = (argv: readonly string[]) => Promise<LizardServiceResul
 
 export type RootfsBoot = { ok: true } | { ok: false; code: string; detail: string };
 
+/** What a boot of the rootfs carries besides the payload: where it boots, and where a test finds the agent and its log. */
+export type RootfsBootOptions = { payload: BootPayload; rootfs?: string } & AgentPaths;
+
 /**
  * Prepares the rootfs and starts the agent in it, step by step: the first step the Sandbox refuses stops the boot with its name and the
  * reason. Both the verification of an environment and the boot of a Work go through here, so an environment is never checked with a boot
- * the Work would not get.
+ * the Work would not get; an agent that does not stay up fails here too.
  */
-export async function bootRootfs(run: NativeExec, { payload, rootfs = lizardRootfs }: { payload: BootPayload; rootfs?: string }): Promise<RootfsBoot> {
-  for (const step of [...rootfsPreparation(rootfs), agentBoot(payload, rootfs)]) {
+export async function bootRootfs(run: NativeExec, { payload, rootfs = lizardRootfs, agent, log }: RootfsBootOptions): Promise<RootfsBoot> {
+  for (const step of [...rootfsPreparation(rootfs), agentBoot(payload, rootfs, { agent, log })]) {
     const result = await run(step.argv);
     if (!result.ok) return { ok: false, code: 'SANDBOX_ROOTFS_PREPARATION_FAILED', detail: `${step.name}: ${describeFailure(result.failure)}` };
     if (result.value.exitCode !== 0)

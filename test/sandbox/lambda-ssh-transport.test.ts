@@ -134,8 +134,15 @@ test('a client failure is a refusal when the connection was never established an
   // Observed in the proof (T4): websocat's text for an expired token, then ssh exit 255.
   assert.deepEqual(
     await failing('websocat: WebSocketError: Received unexpected status code (403 Forbidden)\nkex_exchange_identification: Connection closed by remote host\n'),
-    { status: 'refused', code: 'TOKEN_REFUSED', detail: 'kex_exchange_identification: Connection closed by remote host' },
+    { status: 'refused', code: 'TOKEN_REFUSED', detail: 'kex_exchange_identification: Connection closed by remote host', httpStatus: 403 },
   );
+  // A published port nothing listens on: the ingress' 502 reaches the host as websocat's status, behind ssh's own closed connection.
+  assert.deepEqual(await failing('websocat: Received unexpected status code (502 Bad Gateway)\nConnection closed by UNKNOWN port 65535\n'), {
+    status: 'refused',
+    code: 'UNREACHABLE',
+    detail: 'Connection closed by UNKNOWN port 65535',
+    httpStatus: 502,
+  });
   assert.equal(((await failing('builder@factory-microvm: Permission denied (publickey).\n')) as { code?: string }).code, 'AUTHENTICATION_REFUSED');
   assert.equal(((await failing('kex_exchange_identification: Connection closed by remote host\n')) as { code?: string }).code, 'UNREACHABLE');
   assert.deepEqual(await failing('Timeout, server factory-microvm not responding.\n'), {
@@ -163,6 +170,7 @@ test('the first contact of a boot returns the host key the guest presented over 
     status: 'refused',
     code: 'TOKEN_REFUSED',
     detail: 'Received unexpected status code (403 Forbidden)',
+    httpStatus: 403,
   });
 });
 

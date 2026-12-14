@@ -17,6 +17,7 @@ import {
   guestSshPort,
   openChannel,
   type GuestTransport,
+  type GuestRefusal,
   type GuestUser,
   type IngressToken,
   type LambdaChannel,
@@ -54,7 +55,24 @@ export type BootMachine = {
   /** Only ASKS the end (idempotent); cessation is what a later `read` says. */
   end(): Promise<void>;
   ingressToken: IngressToken;
+  /**
+   * What the adapter can still read of a boot whose channel never opened, over its own native exec (the Lizard agent's boot log on the
+   * VM); absent when it has nothing to read. A deleted machine takes it away, so it is read BEFORE the end. Bounded text only.
+   */
+  diagnose?(): Promise<{ bootLog?: string } | null>;
 };
+
+/**
+ * What the host read of a channel that never opened, gathered while the machine still exists: the ingress' own answer to the last contact
+ * (its HTTP status when it gave one, and its text) and a bounded beginning of the agent's boot log. Nothing secret of the Factory travels
+ * into a guest, so nothing of it can appear here.
+ */
+export type BootDiagnosis = { at: string; ingress?: { status?: number; detail?: string }; bootLog?: string };
+
+/** How much of the agent's boot log a diagnosis keeps, and how much of the ingress' own text. */
+const bootLogLimit = 2048;
+const ingressDetailLimit = 300;
+
 /**
  * How the adapter starts the machine of a new boot: its own fields of the record, the codes of a machine that never runs, and the run
  * itself with the boot's public payload (never a secret). A run whose answer could not be read is `unconfirmed`: a machine may exist.
@@ -194,6 +212,39 @@ async function endAndConfirm(machine: BootMachine, clock: BootClock, ask = true)
     if (clock.now() >= deadline) return { confirmed: false };
     await clock.sleep(bootWaits.intervalSeconds * 1000);
   }
+}
+
+/** The ingress' own answer to a contact, in the shape the record keeps: the status it gave, when it gave one, and its text. */
+function ingressAnswer(contact: GuestRefusal | { status: 'lost'; detail?: string }): BootDiagnosis['ingress'] {
+  const status = 'code' in contact ? contact.httpStatus : undefined;
+  const detail = contact.detail?.slice(0, ingressDetailLimit);
+  if (status === undefined && detail === undefined) return undefined;
+  return { ...(status === undefined ? {} : { status }), ...(detail === undefined ? {} : { detail }) };
+}
+
+/** What the adapter can still read of the machine; `null` when it offers nothing and when its own read fails. */
+async function readableDiagnosis(machine: BootMachine): Promise<{ bootLog?: string } | null> {
+  if (!machine.diagnose) return null;
+  try {
+    return await machine.diagnose();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a channel that never opened leaves behind: the ingress' own answer to the last contact and whatever the adapter can still read of
+ * the machine. The adapter reads first, because the boot ends the machine right after this and a deleted machine has no log to give.
+ */
+async function channelDiagnosis(clock: BootClock, machine: BootMachine, contact: GuestRefusal | { status: 'lost'; detail?: string }): Promise<BootDiagnosis> {
+  const observed = await readableDiagnosis(machine);
+  const ingress = ingressAnswer(contact);
+  const bootLog = observed?.bootLog?.slice(0, bootLogLimit);
+  return {
+    at: iso(clock),
+    ...(ingress === undefined ? {} : { ingress }),
+    ...(bootLog === undefined ? {} : { bootLog }),
+  };
 }
 
 function ended<R extends BootRecord>(record: R, reason: BootEndReason, clock: BootClock, microvm?: BootMachineView, code?: string): R {
@@ -389,7 +440,9 @@ export async function startBoot(
   await save({ ...record, phase: 'running', ...run.fields, ...(run.endpoint ? { endpoint: run.endpoint } : {}) } as BootRecord);
   const machine = dependencies.machine(record)!;
   let channel: LambdaChannel | null = null;
-  const fail = async (code: string, detail?: string): Promise<StartResult> => {
+  const fail = async (code: string, detail?: string, diagnosis?: BootDiagnosis): Promise<StartResult> => {
+    // Written first: a machine that is ended takes its own answer with it.
+    if (diagnosis) await save({ ...record, diagnosis });
     if (channel) await save((await collectEvidence(dependencies, record, channel, 'start-failure').catch(() => null)) ?? record);
     channel?.close();
     await rm(identityFile, { force: true });
@@ -436,7 +489,7 @@ export async function startBoot(
     }
     // `sshd` is born in the agent's boot at the run hook, a few seconds after the MicroVM runs: nothing answering yet is expected.
     if (contact.status === 'refused' && contact.code !== 'UNREACHABLE') return fail(`CHANNEL_${contact.code}`, contact.detail);
-    if (clock.now() >= deadline) return fail('CHANNEL_UNREACHABLE', contact.detail);
+    if (clock.now() >= deadline) return fail('CHANNEL_UNREACHABLE', contact.detail, await channelDiagnosis(clock, machine, contact));
     await clock.sleep(interval);
   }
   if (hostKey === null || !bootRecordFields.hostKey.safeParse(hostKey).success) return fail('CHANNEL_HOST_KEY_UNREADABLE');

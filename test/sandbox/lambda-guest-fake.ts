@@ -545,7 +545,10 @@ export function guestFake(host: FakeGuestHost) {
     if (world.channelDown) return { status: 'refused', code: 'UNREACHABLE' };
     if (admitted === 'forbidden') return { status: 'refused', code: 'TOKEN_REFUSED', detail: 'Received unexpected status code (403 Forbidden)' };
     const microvm = host.machine(target.endpoint)!;
-    if (host.now() < microvm.runningAt + world.sshReadySeconds * 1000) return { status: 'refused', code: 'UNREACHABLE' };
+    // The ingress answers for a published port that nothing listens on yet: its 502 reaches the client as websocat's status and ssh's own
+    // closed connection, which is all a host sees of the layer that refused.
+    if (host.now() < microvm.runningAt + world.sshReadySeconds * 1000)
+      return { status: 'refused', code: 'UNREACHABLE', httpStatus: 502, detail: 'Connection closed by UNKNOWN port 65535' };
     const guest = guestOf(target.endpoint)!;
     let presented: string | null = null;
     try {
