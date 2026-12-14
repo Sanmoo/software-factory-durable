@@ -13,8 +13,7 @@ import {
 } from '../rules/conversation.js';
 import { claimOwed, claimPending } from '../rules/claims.js';
 import { builderNoteOwed } from '../rules/builder-notes.js';
-import { hasImpediment } from '../rules/cycles.js';
-import { repositoryRemovedImpediment } from '../rules/definition-removal.js';
+import { repositoryRemovalImpeded } from '../rules/definition-removal.js';
 import { noticeDestination } from '../rules/notices.js';
 import type { IncorporationReport, QuestionView } from '../types.js';
 import { loadWork, type WorkRecord } from './work-record.js';
@@ -388,17 +387,11 @@ export function createConversation(deps: {
     }
   }
 
-  /**
-   * A Work whose repository left the Factory definition in force reads and writes nothing of it, its comments on that Ticket or own pull
-   * request included: what it still owes waits for the repository to come back.
-   */
-  const readable = (work: WorkRecord) => !hasImpediment(work, repositoryRemovedImpediment);
-
-  /** Every comment still to publish or decide, one turn each. */
+  /** Every comment still to publish or decide, one turn each; a Work whose repository left the definition in force turns none. */
   async function everyComment() {
     await recordOwedNotices();
     for (const work of await deps.readWorks()) {
-      if (!readable(work)) continue;
+      if (repositoryRemovalImpeded(work)) continue;
       for (const owed of await workComments(work, session)) {
         if (deps.stopped()) return;
         await turn(owed);

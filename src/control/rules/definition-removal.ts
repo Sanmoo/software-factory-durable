@@ -18,6 +18,12 @@ export function removedRepositoryNextStep(repository: string, workId: string) {
   );
 }
 
+/**
+ * Whether the Work carries that Impediment: nothing of its Ticket and nothing of its own pull request — both in that repository — is read or
+ * written for it while it lasts.
+ */
+export const repositoryRemovalImpeded = (work: Pick<WorkView, 'impediments'>): boolean => hasImpediment(work, repositoryRemovedImpediment);
+
 /** What one pass of the definition in force changes on one Work. */
 export type RepositoryRemovalChange = { kind: 'added'; impediment: Impediment } | { kind: 'lifted'; remove: string[] } | { kind: 'none' };
 
