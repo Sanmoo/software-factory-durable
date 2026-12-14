@@ -333,6 +333,7 @@ export function createRetrospections(deps: {
   /** The whole attempt: settled with its code (or none) and its cost, whatever threw. */
   async function attemptOf(retro_id: string, attempt: string) {
     let code: string | null = null;
+    let taken: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } | undefined;
     try {
       const record = (await readRetroDocument(session, retro_id))!.retro!;
       const works = (await readWorks(session)).filter(work => record.works.some(chosen => chosen.work_id === work.work_id));
@@ -342,15 +343,17 @@ export function createRetrospections(deps: {
       const outcome = await investigate(retro_id, attempt, works, facts);
       // The completion commit of the attempt: the result it took, or the code it fails with. One commit, after its session ended.
       if (outcome.result) {
-        await recordRetroResult(session, retro_id, outcome.result, stamp(nowMs()));
+        taken = outcome.result;
         code = null;
       } else code = outcome.code ?? retroFailures.noResult;
     } catch (error) {
       code = ownCode(error);
     }
-    const stillOpen = (await readRetroDocument(session, retro_id))?.retro?.state === 'investigating';
-    if (stillOpen) await failRetro(session, retro_id, code ?? retroFailures.session, stamp(nowMs()));
+    // The cost is recorded before the Retro settles: once the Operator sees it completed or failed, its cost is already there.
     await recordRetroUsage(session, retro_id, await usageOf(attempt));
+    if (taken) await recordRetroResult(session, retro_id, taken, stamp(nowMs()));
+    else if ((await readRetroDocument(session, retro_id))?.retro?.state === 'investigating')
+      await failRetro(session, retro_id, code ?? retroFailures.session, stamp(nowMs()));
   }
 
   /** An attempt of an earlier process: its unit is asked to stop, and the Retro fails spent (there is one attempt only). */
