@@ -13,7 +13,19 @@ export { migrateStorage } from './durable/migration.js';
 export { StorageFormatError } from './durable/store.js';
 export type { StorageInspection, StorageProblem } from './durable/format.js';
 export type { MigrationResult } from './durable/migration.js';
-export type { RetroOptions, RetroPorts, RetroSettings, RetrospectorPorts, RetroSummaryView, RetroView, RetroWorkView, RetrosView } from './types.js';
+export type {
+  RetroOptions,
+  RetroPorts,
+  RetroRepositoryView,
+  RetroSettings,
+  RetroState,
+  RetroStatusView,
+  RetrospectorPorts,
+  RetroSummaryView,
+  RetroView,
+  RetroWorkView,
+  RetrosView,
+} from './types.js';
 export type {
   AccessDependencies,
   AccessView,
