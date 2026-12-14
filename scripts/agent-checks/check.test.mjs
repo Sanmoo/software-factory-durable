@@ -168,10 +168,13 @@ test('Guide pointers: a backticked repository path in a Guide must exist; placeh
   assert.deepEqual(JSON.parse(result.stdout).findings, [{ code: 'MISSING_PATH', path: 'docs/guides/g.md', target: 'src/gone.ts' }]);
 });
 
-test('Guide pointers: a Guide names only the Entry Points and the full Entry Point modes as commands', async t => {
+test('Guide pointers: a Guide names only the Entry Points, the full Entry Point modes and the pack version command', async t => {
   const root = await repository(t);
   await mkdir(join(root, 'docs/guides'), { recursive: true });
-  await writeFile(join(root, 'AGENTS.md'), 'Run `npm run test:fast`, `npm run test:ci` or `npm run test:full`; then `git push origin main`.\n');
+  await writeFile(
+    join(root, 'AGENTS.md'),
+    'Run `npm run test:fast`, `npm run test:ci`, `npm run test:full` or `npm run skill-pack:version`; then `git push origin main`.\n',
+  );
   await writeFile(join(root, 'docs/guides/g.md'), 'Never `npx eslint src`; `node --test dist/x.js` neither.\n\n```sh\nnpm run lint\n```\n');
   const result = check(root);
   assert.equal(result.status, 1);
