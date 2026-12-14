@@ -7,7 +7,13 @@ import { openControl } from '../../src/control/index.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
-import { type ProposalHandoff, type ProposalIdentity, type ReviewOpinion } from '../../src/contracts/index.js';
+import {
+  type CheckpointOutcome,
+  type PreservationObservation,
+  type ProposalHandoff,
+  type ProposalIdentity,
+  type ReviewOpinion,
+} from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
@@ -93,9 +99,16 @@ function doubles(
     /** The reset a reviewer's Harness gives with a `quota` behaviour. */
     quotaResetsAt?: string;
     credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
+    /**
+     * The guest workspace the preservation gate observes, and the Factory's checkpoint of it: the Work branch is absent on `origin` until
+     * that checkpoint publishes HEAD there. Absent: the double's published gate, a clean guest at the Work branch tip.
+     */
+    guest?: { head: string; modified?: number; untracked?: number; stashes?: number };
   },
 ) {
   const directives: BuilderDirective[] = [];
+  /** The Factory's checkpoints of this world, in order: the grant each ran with, and what it was given to publish. */
+  const checkpoints: { credential: { readonly token: string }; branch: string; lease: string | null; published: string | null }[] = [];
   const invocations: Invocation[] = [];
   /** The review contexts the Builder host wrote, in order. */
   const contexts: { round: number; attempt: number; content: string }[] = [];
@@ -124,6 +137,29 @@ function doubles(
     invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
   });
   let delivered: ((directive: BuilderDirective) => void) | undefined;
+  const { guest } = script;
+  /** The guest's fixed programs as the real ones answer: what the workspace holds, and the checkpoint that publishes HEAD on the Work branch. */
+  const guestProgram = guest
+    ? {
+        async preservationGate(input: { branch: string }): Promise<PreservationObservation> {
+          const tip = world.refs?.[input.branch];
+          const remote =
+            tip === undefined ? { state: 'absent' as const } : tip === 'unknown' ? { state: 'unavailable' as const } : { state: 'present' as const, sha: tip };
+          return { status: 'observed', head: guest.head, modified: guest.modified ?? 0, untracked: guest.untracked ?? 0, stashes: guest.stashes ?? 0, remote };
+        },
+        async checkpoint(input: {
+          branch: string;
+          lease: string | null;
+          published: string | null;
+          credential: { readonly token: string };
+        }): Promise<CheckpointOutcome> {
+          checkpoints.push({ credential: input.credential, branch: input.branch, lease: input.lease, published: input.published });
+          (world.refs ??= {})[input.branch] = guest.head;
+          const automatic = (guest.modified ?? 0) + (guest.untracked ?? 0) + (guest.stashes ?? 0) > 0;
+          return { status: 'pushed', commit: guest.head, ...(automatic ? { automatic: true as const } : {}) };
+        },
+      }
+    : {};
   // Calendar of the persisted recovery waits, jumped by the test (never slept).
   let calendarOffsetMs = 0;
   const prepared = new Set<string>();
@@ -169,6 +205,7 @@ function doubles(
         configuration: { schemaVersion: 1 },
         sandbox: {
           ...lambdaSandbox(world),
+          ...guestProgram,
           async prepare(input) {
             // A later Execution of the same Work reuses its preserved environment (required by a recovery's continuation context).
             const reused = prepared.has(input.workId);
@@ -355,6 +392,7 @@ function doubles(
     kinds,
     sleeps,
     contexts,
+    checkpoints,
     jumpCalendar: (ms: number) => {
       calendarOffsetMs += ms;
     },
@@ -765,13 +803,13 @@ test("a failure inside one role's recovery never abandons the sibling: all roles
   assert.equal(h.execution.directives.length, 0, 'nothing is delivered to the suspended Builder');
 });
 
-/** The Execution stopped by REVIEWER_RETRY_LIMIT, once its own boot was stopped and the Execution settled (Slot released). */
-const retryLimited = (h: Awaited<ReturnType<typeof harness>>) =>
-  h.settle('REVIEWER_RETRY_LIMIT settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+/** The Execution a reviewer stop settled, once its own boot was stopped and the Execution settled (Slot released). */
+const stoppedByReview = (h: Awaited<ReturnType<typeof harness>>) =>
+  h.settle('reviewer stop settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
 
 test('after 2 failed retries of the same role in the round the Execution stops REVIEWER_RETRY_LIMIT, even with budget left, and the Factory opens a new review round by itself', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'fail' : 'clean') }, { recoveryLimit: 10 });
-  const work = await retryLimited(h);
+  const work = await stoppedByReview(h);
   const round = work.execution!.review!.rounds[0]!;
   assert.deepEqual(activations(h.execution.kinds), [
     'activate-builder',
@@ -799,6 +837,57 @@ test('after 2 failed retries of the same role in the round the Execution stops R
   );
 });
 
+/** The two stops of a review round that settle the Execution, which enter through the same settle. */
+const reviewerStops: { code: string; behaviour: (role: Role, round: number, attempt: number) => Behaviour }[] = [
+  { code: 'REVIEWER_RETRY_LIMIT', behaviour: role => (role === 'spec' ? 'fail' : 'clean') },
+  { code: 'REVIEWER_CREDENTIAL_REFUSED', behaviour: role => (role === 'spec' ? 'credential' : 'clean') },
+];
+
+for (const stop of reviewerStops)
+  test(`a reviewer stop ${stop.code} checks the workspace of the boot with the grant still in force: the Factory checkpoint publishes the work nobody published, and nothing is lost`, async t => {
+    const head = '7'.repeat(40);
+    const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: stop.behaviour, guest: { head } }, { recoveryLimit: 10 });
+    const work = await stoppedByReview(h);
+    assert.deepEqual([work.execution!.held?.code, work.execution!.end?.code], [stop.code, stop.code], 'held for the operator, never left running');
+    // The Work branch does not exist on origin: the check of the boot refuses the HEAD and the Factory publishes it with the Builder's grant.
+    const [checkpoint, ...others] = h.execution.checkpoints;
+    assert.deepEqual(others, [], 'one checkpoint for the boot');
+    assert.equal(checkpoint!.credential.token, 'ghs_synthetic', 'the checkpoint ran with the Builder grant still in force');
+    assert.deepEqual(
+      [checkpoint!.branch, checkpoint!.lease, checkpoint!.published],
+      [work.execution!.request.branch, null, null],
+      'nothing on origin to lease or to scan from',
+    );
+    assert.deepEqual([h.remote.refs?.[checkpoint!.branch], work.preservation?.commit], [head, head], 'the work is on the Work branch and confirmed');
+    assert.deepEqual([work.preservation?.occasion, work.losses ?? []], ['boot-end', []]);
+    assert.deepEqual([work.execution!.bootEndCheck?.outcome, work.execution!.bootEndCheck?.reason], ['published', null]);
+    assert.deepEqual(
+      work.execution!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.commit ?? item.checkpoint?.commit]),
+      [
+        ['refused', 'HEAD_NOT_PUBLISHED', head],
+        ['accepted', null, head],
+      ],
+      'the Factory accepted exactly the commit its checkpoint published',
+    );
+    // The credentials are withdrawn and revoked after it, and the Slot is released once the cessation is confirmed.
+    assert.deepEqual([work.execution!.credentialLifecycle.state, work.execution!.credentialLifecycle.reason], ['withdrawn', 'held']);
+    assert.ok(work.execution!.credentialIssuance!.revocationAttemptedAt, 'the revocation of the grant was attempted');
+    assert.deepEqual([work.execution!.end?.cessation, work.execution!.slot.held], ['confirmed', false]);
+  });
+
+test('a reviewer stop at the retry limit with nothing but its clone in the workspace records nothing-unpublished and makes no checkpoint', async t => {
+  const h = await harness(
+    t,
+    { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'fail' : 'clean'), guest: { head: 'b'.repeat(40) } },
+    { recoveryLimit: 10 },
+  );
+  const work = await stoppedByReview(h);
+  assert.deepEqual(h.execution.checkpoints, [], 'nothing to publish');
+  assert.deepEqual([work.execution!.bootEndCheck?.outcome, work.execution!.bootEndCheck?.reason], ['nothing-unpublished', null]);
+  assert.deepEqual([work.preservation ?? null, work.losses ?? []], [null, []]);
+  assert.deepEqual([work.execution!.credentialLifecycle.state, work.execution!.credentialLifecycle.reason], ['withdrawn', 'held']);
+});
+
 test('the recovery after a round stopped at the retry limit carries the preserved review state and long scope changes whole, over 15.000 bytes', async t => {
   const h = await harness(
     t,
@@ -809,7 +898,7 @@ test('the recovery after a round stopped at the retry limit carries the preserve
     },
     { recoveryLimit: 10 },
   );
-  const work = await retryLimited(h);
+  const work = await stoppedByReview(h);
   // The operator authorizes long scope changes while the Work waits for its recovery: they travel whole, next to the review state.
   for (let n = 0; n < 4; n++) {
     const receipt = (await h.control.accept({
@@ -849,7 +938,7 @@ test('the new review round the Factory opened comes back through ONE operational
     },
     { recoveryLimit: 10 },
   );
-  const work = await retryLimited(h);
+  const work = await stoppedByReview(h);
   const again = await h.control.accept({ request_id: 'r51-again', operation: 'resume', work_id: work.work_id, new_review_round: true, origin: 'local-cli' });
   assert.deepEqual(['outcome' in again && again.outcome, 'reason' in again && again.reason], ['already-satisfied', 'NEW_REVIEW_ROUND_ALREADY_DECIDED']);
   // The persisted wait (5 s: the reviewer retries consumed no recovery) runs on the calendar; then the recovery Execution hands off and is reviewed again.
@@ -870,7 +959,7 @@ test('the new review round the Factory opened comes back through ONE operational
 
 test('a cancel during the wait of that new review round cancels the Work at once (nothing held, no Slot, no restart)', async t => {
   const h = await harness(t, { captures: [capture(1, '1', true)], behaviour: role => (role === 'spec' ? 'fail' : 'clean') }, { recoveryLimit: 10 });
-  const work = await retryLimited(h);
+  const work = await stoppedByReview(h);
   const receipt = await h.control.accept({ request_id: 'r51-cancel', operation: 'cancel', work_id: work.work_id, origin: 'local-cli' });
   assert.equal('outcome' in receipt && receipt.outcome, 'accepted');
   const after = await h.settle('cancellation ceased', value => value.cancellation?.state === 'ceased');

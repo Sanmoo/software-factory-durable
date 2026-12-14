@@ -840,9 +840,17 @@ async function reviewHandoffs(state: ExecutionState, ports: PhasePorts): Promise
 async function settleReviewerStop(state: ExecutionState, ports: PhasePorts) {
   const shown = await readWork(ports.session, ports.work.work_id);
   const stopped = heldRoundStop(shown, ports.execution.executionId);
-  if (!stopped) return;
+  // The hold of the round left the credentials in force for the check below; the withdrawal is this settle's, right after it.
+  const withdraw = () => state.lifecycle?.withdraw('held', { notifyWorker: true });
+  if (!stopped) {
+    await withdraw();
+    return;
+  }
   ports.stopTimer();
+  // The Factory's ONE check of the workspace runs while the Builder's grant is still in force: the work that is not on origin is
+  // published by its checkpoint, not lost. The credentials are withdrawn only after it, and the suspended Builder never resumes.
   await ports.checkBeforeStop(stopped.why);
+  await withdraw();
   const stop = await ports.bootClock.stop(ports.stopReasonOf(`${stopped.code}: waiting for ${stopped.waiting}`));
   const { decision } = await ports
     .reconcile(shown!, 'review-retry-limit', {
@@ -1661,16 +1669,26 @@ function conductorOf(deps: ConductorDependencies) {
             'WORKER_PROFILE_NOT_CONFIGURED',
             'WORKER_POLICY_ROLE_DENIED',
           ].includes(error.message)));
+    /** The durable hold of the Execution, and its event: the withdrawal of its credentials is the caller's. */
+    const recordHold = async (code: string, nextStep: string, provenNonStart: boolean, detail?: string, quota?: HarnessQuota) => {
+      await holdExecution(session, work.work_id, executionId, code, nextStep, provenNonStart, detail, quota);
+      observe(work.work_id, 'held', [code]);
+    };
     // A held Execution is not authorized to advance: its credentials are withdrawn and known grants revocation is attempted, even if the
     // hold commit itself fails.
     const hold = async (code: string, nextStep: string, provenNonStart = false, detail?: string, quota?: HarnessQuota) => {
       try {
-        await holdExecution(session, work.work_id, executionId, code, nextStep, provenNonStart, detail, quota);
-        observe(work.work_id, 'held', [code]);
+        await recordHold(code, nextStep, provenNonStart, detail, quota);
       } finally {
         await state.lifecycle?.withdraw('held', { notifyWorker: true });
       }
     };
+    /**
+     * The hold of a review round, whose boot Control ends right after it (`settleReviewerStop`). Its withdrawal is the settle's, right
+     * after the Factory's ONE check of the workspace: that check runs while the Builder's grant is still in force, so the work that is not
+     * on `origin` is published by its checkpoint instead of being lost, and no reviewer ever receives that grant.
+     */
+    const holdInReview = (code: string, nextStep: string, quota?: HarnessQuota) => recordHold(code, nextStep, false, undefined, quota);
     /**
      * Ticket 50: a boot/preparation the Sandbox REFUSED (a returned definitive refusal: nothing of it still runs) is settled at once by the
      * ordinary reconciliation with that confirmed cessation — Slot freed, proven non-start — instead of waiting for a controller restart: a
@@ -2690,7 +2708,7 @@ function conductorOf(deps: ConductorDependencies) {
           state.boot!,
           builder,
           event,
-          (code, nextStep, quota) => hold(code, nextStep, false, undefined, quota),
+          (code, nextStep, quota) => holdInReview(code, nextStep, quota),
           { wait, signal: activitySignal, interrupted, activity },
           first,
         ),
