@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { WorkView } from '../../src/control/index.js';
-import { definitionHarness, removedRepositoryCode, seedUnpublishedClaim, type DefinitionContext } from '../control/definition-fixture.js';
+import { repositoryRemovedImpediment, type WorkView } from '../../src/control/index.js';
+import { definitionHarness, seedUnpublishedClaim, type DefinitionContext } from '../control/definition-fixture.js';
 import { definitionFlow, type DefinitionContent } from './definition-flow.js';
 import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 
-// Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite). Doubled: GitHub (tracker and code repository), the Sandbox
-// host, Workers and credentials, and the Factory definition in force, which the test applies through the port the production Host gives.
-const removedCode = removedRepositoryCode;
+// Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite) and the production Factory definition port, whose branch read
+// and composition the test supplies as the Host does. Doubled: GitHub (tracker and code repository), the Sandbox host, Workers and credentials.
 
 /**
  * The definition branch of the flow: the production port over the installation root the harness creates, with the document the test last
@@ -21,7 +20,7 @@ const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext
 const appSource = { tracker: 'github' as const, repository: scope.repository, discover: true };
 const openDefinition = () => definitionOf({ repositories: [scope], sources: [appSource] });
 
-const impedimentIn = (work?: WorkView) => work?.impediments.find(item => item.code === removedCode);
+const impedimentIn = (work?: WorkView) => work?.impediments.find(item => item.code === repositoryRemovedImpediment);
 /** Waits until the Work of the removed repository carries the Impediment while the factory keeps cycling. */
 const untilImpediment = (
   h: { until(label: string, predicate: () => Promise<boolean> | boolean): Promise<void>; work(number?: number): Promise<WorkView | undefined> },
@@ -48,14 +47,14 @@ test(
     await h.cycle();
     await untilImpediment(h);
     const stopped = (await h.work())!;
-    const impediment = stopped.impediments.find(item => item.code === removedCode)!;
+    const impediment = stopped.impediments.find(item => item.code === repositoryRemovedImpediment)!;
     assert.deepEqual([impediment.owner, stopped.result, ['reserved', 'started'].includes(stopped.execution!.state)], ['operator', 'open', true]);
     assert.match(impediment.nextStep, /`repositories`/);
     assert.match(impediment.nextStep, new RegExp(`factory cancel ${work_id}`));
-    assert.equal((await h.status()).impediments.codes[removedCode], 1, 'the status counts the Impediment');
+    assert.equal((await h.status()).impediments.codes[repositoryRemovedImpediment], 1, 'the status counts the Impediment');
     assert.deepEqual(
       (await h.shown(work_id)).work.impediments.map(item => item.code),
-      [removedCode],
+      [repositoryRemovedImpediment],
       'factory show lists it, with its next step',
     );
 
@@ -82,7 +81,7 @@ test(
     for (let pass = 0; pass < 3; pass += 1) await h.cycle();
     const queued = (await h.work())!;
     assert.deepEqual([queued.dispatch.state, queued.queue.pending], ['held', true]);
-    assert.ok(queued.dispatch.reasons.includes(removedCode), queued.dispatch.reasons.join(','));
+    assert.ok(queued.dispatch.reasons.includes(repositoryRemovedImpediment), queued.dispatch.reasons.join(','));
     assert.equal(h.calls.filter(call => call === 'activate').length, activations, 'nothing is dispatched for the Work');
     assert.deepEqual(h.github.calls.slice(reads), [], 'nothing of that repository is read or written');
 
@@ -132,7 +131,7 @@ test(
     await h.until('the Work delivered', async () => (await h.work())?.result === 'delivered');
     const delivered = (await h.work())!;
     assert.equal(
-      delivered.impediments.some(item => item.code === removedCode),
+      delivered.impediments.some(item => item.code === repositoryRemovedImpediment),
       false,
       'the Impediment leaves by itself',
     );
@@ -160,7 +159,7 @@ test('a repository moved to dependencyRepositories counts as removed for its ope
   const reads = h.github.calls.length;
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
   const work = (await h.work())!;
-  assert.deepEqual([work.result, work.impediments.find(item => item.code === removedCode)?.owner], ['open', 'operator']);
+  assert.deepEqual([work.result, work.impediments.find(item => item.code === repositoryRemovedImpediment)?.owner], ['open', 'operator']);
   assert.deepEqual(h.github.calls.slice(reads), [], 'a dependency-only repository is read nowhere for the Work');
 });
 
@@ -187,7 +186,7 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
   });
   const branchCalls = () => h.delivery.calls.filter(call => call.method === 'cleanupBranch').length;
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
-  assert.deepEqual([branchCalls(), (await h.work(3))!.impediments.some(item => item.code === removedCode)], [0, false]);
+  assert.deepEqual([branchCalls(), (await h.work(3))!.impediments.some(item => item.code === repositoryRemovedImpediment)], [0, false]);
   // The Cleanup of the cancelled Work keeps the remote branch, with the refusal recorded.
   const plan = (await h.accept({
     request_id: 'cleanup-1',
