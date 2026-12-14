@@ -4,12 +4,15 @@ import type {
   FeedbackRequest,
   HumanFeedback,
   HumanFeedbackCode,
+  PublicationView,
   RepairReason,
   ReviewCommentFact,
   ReviewFact,
   WorkCorrection,
 } from '../types.js';
 import { fenced, scopeReasonDecision } from './continuation.js';
+import { ownPullRequestOf } from './delivery.js';
+import { notPublishableImpediment } from './dependencies.js';
 import { authorizeCommentAuthor, parseFactoryCommand } from './questions.js';
 
 // Pure rules of human feedback: which human feedback is a trigger (a developer's CHANGES_REQUESTED review, an explicit
@@ -181,6 +184,19 @@ export function repairReplyBody(input: {
 }
 
 /**
+ * A Work whose own pull request had its last publication refused (`not-publishable`) while the block stands: an explicit repair is accepted
+ * and enters its correction.
+ */
+export function refusedOwnRepair(work: {
+  publication?: (Pick<PublicationView, 'pullRequest' | 'linkedHeads'> & { state: string }) | null;
+  impediments: readonly { code: string }[];
+}): boolean {
+  if (work.publication?.state !== 'not-publishable') return false;
+  if (ownPullRequestOf(work) === null) return false;
+  return work.impediments.some(item => item.code === notPublishableImpediment);
+}
+
+/**
  * Repair phase from durable facts: an active/held Execution, a Question wait, a publication not yet linked, the idle published Work, or the
  * idle Work whose own pull request had its last publication refused and carries the block.
  */
@@ -189,20 +205,17 @@ export function repairPhase(input: {
   questionWait: boolean;
   publication: string | null;
   anyExecution: boolean;
-  ownPullRequest: boolean;
-  notPublishableBlock: boolean;
+  refusedOwnRepair: boolean;
 }): RepairPhase {
   if (input.activeExecution) return 'activity';
   if (input.questionWait) return 'question-wait';
   if (input.publication === 'published') return 'idle-published';
-  if (refusedOwnRepair(input)) return 'idle-not-publishable';
+  if (input.refusedOwnRepair) return 'idle-not-publishable';
   if (input.publication && ['requested', 'awaiting-discovery', 'reconciling', 'diverged', 'base-changed'].includes(input.publication))
     return 'publication-under-way';
   // Implementation never started or ended without publication: nothing of the Work's own PR to repair yet.
   return input.anyExecution && !input.publication ? 'publication-under-way' : 'no-own-pull-request';
 }
-const refusedOwnRepair = (input: { publication: string | null; ownPullRequest: boolean; notPublishableBlock: boolean }) =>
-  input.publication === 'not-publishable' && input.ownPullRequest && input.notPublishableBlock;
 
 /** The human reasons of a correction (or of none) from the Work's feedback records: pending ones and those already in `correctionId`. */
 export function humanReasons(requests: readonly FeedbackRequest[], correctionId: string | null, head: string): RepairReason[] {

@@ -7,6 +7,7 @@ import {
   feedbackLimits,
   feedbackSection,
   humanReasons,
+  refusedOwnRepair,
   repairNextStep,
   repairPhase,
   repairReplyBody,
@@ -185,8 +186,7 @@ test('AC6: an explicit repair answers by phase — accepted, deferred during act
       questionWait: false,
       publication: 'published',
       anyExecution: true,
-      ownPullRequest: false,
-      notPublishableBlock: false,
+      refusedOwnRepair: false,
       ...change,
     });
   assert.equal(phase({ activeExecution: true }), 'activity');
@@ -195,20 +195,46 @@ test('AC6: an explicit repair answers by phase — accepted, deferred during act
   assert.equal(phase({}), 'idle-published');
   assert.equal(phase({ publication: null, anyExecution: false }), 'no-own-pull-request');
   assert.equal(
-    phase({ publication: 'not-publishable', ownPullRequest: true, notPublishableBlock: true }),
+    phase({ publication: 'not-publishable', refusedOwnRepair: true }),
     'idle-not-publishable',
     'its own pull request whose last publication was refused accepts a repair',
   );
+  assert.equal(phase({ publication: 'not-publishable', refusedOwnRepair: false }), 'no-own-pull-request');
+});
+
+test('an explicit repair over a refused publication belongs to its own pull request while the block stands', () => {
+  const pullRequest = {
+    pullRequestId: 9004,
+    nodeId: 'PR_node4',
+    number: 4,
+    url: 'https://github.com/acme/project/pull/4',
+    state: 'open' as const,
+    merged: false,
+    draft: true,
+    headRef: 'factory/3-abcdef12',
+    headSha: current,
+    base: 'main',
+    author: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
+    linkedAt: 'x',
+    bodySha256: null,
+  };
+  const publication = (change: { state?: string; pullRequest?: typeof pullRequest | null; linkedHeads?: string[] } = {}) => ({
+    state: 'not-publishable',
+    pullRequest,
+    linkedHeads: [current],
+    ...change,
+  });
+  const blocked = { publication: publication(), impediments: [{ code: 'PUBLICATION_NOT_PUBLISHABLE' }] };
+  assert.equal(refusedOwnRepair(blocked), true);
+  assert.equal(refusedOwnRepair({ ...blocked, publication: publication({ state: 'published' }) }), false, 'another publication state');
+  assert.equal(refusedOwnRepair({ ...blocked, publication: publication({ pullRequest: null }) }), false, 'no linked pull request');
   assert.equal(
-    phase({ publication: 'not-publishable', ownPullRequest: false, notPublishableBlock: true }),
-    'no-own-pull-request',
-    'without its own pull request there is nothing to repair',
+    refusedOwnRepair({ ...blocked, publication: publication({ linkedHeads: [], pullRequest: { ...pullRequest, headSha: 'not-a-sha' } }) }),
+    false,
+    'no own pull request identity',
   );
-  assert.equal(
-    phase({ publication: 'not-publishable', ownPullRequest: true, notPublishableBlock: false }),
-    'no-own-pull-request',
-    'without the block of a refused publication a repair is not accepted',
-  );
+  assert.equal(refusedOwnRepair({ ...blocked, impediments: [] }), false, 'without the block');
+  assert.equal(refusedOwnRepair({ ...blocked, impediments: [{ code: 'CORRECTION_LIMIT_REACHED' }] }), false, 'another impediment');
 });
 
 const request = (feedbackId: string, state: FeedbackRequest['state'], correctionId: string | null = null): FeedbackRequest => ({
@@ -437,7 +463,7 @@ test('the repair reply states the outcome, the optional reason, record and next 
 
 test('every publication still under way defers a repair; another publication state or none started has no own pull request', () => {
   const phase = (publication: string | null, anyExecution = true) =>
-    repairPhase({ activeExecution: false, questionWait: false, publication, anyExecution, ownPullRequest: false, notPublishableBlock: false });
+    repairPhase({ activeExecution: false, questionWait: false, publication, anyExecution, refusedOwnRepair: false });
   for (const publication of ['requested', 'awaiting-discovery', 'reconciling', 'diverged', 'base-changed'])
     assert.equal(phase(publication), 'publication-under-way', publication);
   assert.equal(phase(null), 'publication-under-way', 'an implementation without publication yet');
