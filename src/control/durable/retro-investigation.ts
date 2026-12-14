@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { reviewerResubmissionsPerAttempt } from '../../contracts/index.js';
-import type { InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
+import type { InvestigationEnvironmentPort, InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
 import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorConclusion, RetroSummaryView, TriageClock } from '../types.js';
 import { ticketLabel } from '../rules/admission.js';
@@ -21,7 +21,7 @@ import {
   retroTimeExhausted,
   type RetroBudget,
 } from '../rules/retro.js';
-import { retroWorkIndexText, type RetroWorkIndex } from '../rules/retro-index.js';
+import { retroSessionRecords, retroWorkIndexText, type RetroIndexSession, type RetroWorkIndex } from '../rules/retro-index.js';
 import { retrospectorActivation } from '../rules/retro-prompt.js';
 import { retroResultNotRecorded, validateRetroResult } from '../rules/retro-result.js';
 import { readWorks, type WorkRecord } from './work-record.js';
@@ -53,17 +53,17 @@ import {
 import type { Session } from './store.js';
 
 // The schedule, the installation's queue and each attempt of a Retro: a due repository enters the queue and the queue starts one Retro
-// at a time. The Retrospector is launched in its Investigation Environment with the index of each handed Work and the clone of the
-// repository at the tip of its base, both read-only, and its result is recorded through the completion tool of its session. A result
-// outside the format is refused with a resend request in the same session, within the Reviewers' limit; once the limit is spent the
-// attempt fails with the code. An attempt that fails for a transient reason gives way to the next until the attempts or the
-// investigation time run out; a failed or cancelled Retro leaves every Work of it eligible. One attempt runs at a time, and the next one
-// starts only after the environment confirms the stop of the previous one.
+// at a time. The Retrospector is launched in its Investigation Environment with the index of each handed Work, the sessions of its
+// Executions and the clone of the repository at the tip of its base, all read-only, and its result is recorded through the completion
+// tool of its session. A result outside the format is refused with a resend request in the same session, within the Reviewers' limit;
+// once the limit is spent the attempt fails with the code. An attempt that fails for a transient reason gives way to the next until the
+// attempts or the investigation time run out; a failed or cancelled Retro leaves every Work of it eligible. One attempt runs at a time,
+// and the next one starts only after the environment confirms the stop of the previous one.
 
 type Activation = Awaited<ReturnType<RetroPorts['retrospector']['activate']>>;
 type Opened = Extract<Awaited<ReturnType<RetroPorts['environment']['open']>>, { status: 'success' }>;
-/** The names of the two read-only mounts of an attempt: the environment shows them as `/repos/<name>`. */
-export const retroMountNames = { index: 'index', clone: 'clone' } as const;
+/** The names of the read-only mounts of an attempt: the environment shows them as `/repos/<name>`. */
+export const retroMountNames = { index: 'index', sessions: 'sessions', clone: 'clone' } as const;
 
 /** Why an attempt or a Retro ends without a result. */
 export const retroFailures = {
@@ -94,7 +94,7 @@ type CloneFacts = { repository: string; base: string; repositoryId: number; inst
 
 /** The moments one Execution gives the timeline: its reservation, its start and how it ended. */
 function executionMoments(execution: ExecutionView, current: boolean): { at: string; what: string }[] {
-  const which = current ? 'current Execution' : 'earlier Execution';
+  const which = `${current ? 'current Execution' : 'earlier Execution'} ${execution.executionId}`;
   const end = execution.end && {
     at: execution.end.at,
     what: `${which} ended: ${execution.end.outcome}${execution.end.code ? ` (${execution.end.code})` : ''}`,
@@ -179,9 +179,10 @@ function correctionReasons(work: WorkRecord) {
 
 /**
  * The index of one handed Work as the Factory writes it: the timeline, the signals, the reasons of the Corrections, the human repair
- * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the declared gates and the cost. Nothing of the Host.
+ * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the declared gates, the cost and the sessions the
+ * caller mounted for it. Nothing of the Host.
  */
-export function retroIndexFacts(work: WorkRecord, costUsd: number | null): RetroWorkIndex {
+export function retroIndexFacts(work: WorkRecord, costUsd: number | null, sessions: readonly RetroIndexSession[] = []): RetroWorkIndex {
   const executions = executionsOf(work);
   const rounds = roundsOfWork(executions);
   const review = reviewFacts(rounds);
@@ -199,7 +200,57 @@ export function retroIndexFacts(work: WorkRecord, costUsd: number | null): Retro
     humanCommits: (work.incorporationReports ?? []).map(report => ({ at: report.recordedAt, commit: report.publishedTip, summary: report.body })),
     ...review,
     gates: gateFacts(executions),
+    sessions,
   };
+}
+
+/**
+ * Writes the preserved sessions of the handed Works into the attempt's own directory and mounts it read-only: every copy is read
+ * confined from the Records area, so an unsafe, altered or missing one is left out and its Work's index names its code. Nothing else of
+ * the runtime tree or of the Records area is copied, and no Work the Retro did not hand over is read. Returns what each Work's index lists.
+ */
+export async function mountRetroSessions(input: {
+  attempt: string;
+  mounts: string;
+  works: readonly WorkRecord[];
+  environment: Pick<InvestigationEnvironmentPort, 'mountReadOnly'>;
+  sessions: RetroPorts['sessions'];
+}): Promise<Map<string, RetroIndexSession[]>> {
+  const directory = join(input.mounts, retroMountNames.sessions);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const mounted = await input.environment.mountReadOnly(input.attempt, { name: retroMountNames.sessions, source: directory });
+  const listed = new Map<string, RetroIndexSession[]>();
+  for (const work of input.works) listed.set(work.work_id, await handWorkSessions(input, work, directory, mounted.path));
+  return listed;
+}
+
+/** One Work's sessions in the attempt: each preserved copy that passes the confined read is written; the rest is named by its code. */
+async function handWorkSessions(
+  input: { sessions: RetroPorts['sessions'] },
+  work: WorkRecord,
+  directory: string,
+  mountedPath: string,
+): Promise<RetroIndexSession[]> {
+  const listed: RetroIndexSession[] = [];
+  for (const session of retroSessionRecords(work)) {
+    const identity = { role: session.role, executionId: session.executionId, format: session.format };
+    if (session.state !== 'preserved') {
+      listed.push({ ...identity, path: null, code: session.code ?? 'SESSION_UNAVAILABLE' });
+      continue;
+    }
+    const read = await input.sessions
+      .read({ workId: work.work_id, name: session.name, sha256: session.sha256, format: session.format })
+      .catch(() => ({ state: 'unavailable' as const, code: 'SESSION_COPY_UNREADABLE' }));
+    if (read.state !== 'read') {
+      listed.push({ ...identity, path: null, code: read.code });
+      continue;
+    }
+    const own = join(directory, work.work_id);
+    await mkdir(own, { recursive: true, mode: 0o700 });
+    await writeFile(join(own, `${session.name}.jsonl`), read.data, { mode: 0o600, flag: 'wx' });
+    listed.push({ ...identity, path: `${mountedPath}/${work.work_id}/${session.name}.jsonl`, code: null });
+  }
+  return listed;
 }
 
 /** The code an exception carries when it is one of the Retro's own (never an exception text, a provider output or a path). */
@@ -340,7 +391,7 @@ export function createRetroInvestigations(deps: {
     return { repository: configured.repository, base: configured.base, repositoryId, installationId: configured.installationId };
   }
 
-  /** Opens the environment with the agent its activation starts and gives it its two read-only inputs; `track` sees it as soon as it opens. */
+  /** Opens the environment with the agent its activation starts and gives it its read-only inputs; `track` sees it as soon as it opens. */
   async function openAttempt(
     attempt: string,
     intent: InvestigationIntent,
@@ -365,11 +416,15 @@ export function createRetroInvestigations(deps: {
     if (halt.due()) throw new Error(halt.code());
   }
 
-  /** The index of each handed Work and the clone of the repository, written in the attempt's own host directory and mounted read-only. */
+  /** The sessions, the index of each handed Work and the clone of the repository, written in the attempt's own host directory and mounted read-only. */
   async function mountInputs(attempt: string, opened: Opened, works: readonly WorkRecord[], facts: readonly RetroWorkIndex[], clone: CloneFacts) {
+    const sessions = await mountRetroSessions({ attempt, mounts: opened.mounts, works, environment: ports!.environment, sessions: ports!.sessions });
     const index = join(opened.mounts, retroMountNames.index);
     await mkdir(index, { recursive: true, mode: 0o700 });
-    for (const [position, work] of works.entries()) await writeFile(join(index, `${work.work_id}.md`), retroWorkIndexText(facts[position]!), { mode: 0o600 });
+    for (const [position, work] of works.entries())
+      await writeFile(join(index, `${work.work_id}.md`), retroWorkIndexText({ ...facts[position]!, sessions: sessions.get(work.work_id) ?? [] }), {
+        mode: 0o600,
+      });
     const mountedIndex = await ports!.environment.mountReadOnly(attempt, { name: retroMountNames.index, source: index });
     const cloned = await ports!.clones.create({
       directory: opened.mounts,

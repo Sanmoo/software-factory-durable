@@ -681,8 +681,12 @@ retro:
   Capacidade de Triagem. `factory pause` segura a fila: nenhuma Retro começa, e ao retomar ela anda. A retenção não espera a
   Retro: um Work cujos detalhes foram limpos deixa de ser elegível e não é entregue a nenhuma Retro.
 - Quando a fila dá a vez a uma Retro com pelo menos um Work difícil, ela registra a investigação e lança o Retrospector no
-  Ambiente de Investigação, com o índice de cada Work entregue e o clone do repositório na ponta da `base`, só para leitura,
-  sem rede e sem credencial de tracker. A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue
+  Ambiente de Investigação, com o índice de cada Work entregue, as sessões preservadas do Builder e dos Revisores de cada Execution
+  dele e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem credencial de tracker. O índice aponta cada
+  sessão pelo papel, pela Execution, pelo formato em que o Harness a gravou (Pi ou Claude Code) e pelo caminho que os comandos veem;
+  uma sessão que não passa na leitura confinada ou que já não existe não é montada, e o índice diz que está indisponível, com o
+  código. Nada mais da árvore de runtime entra no ambiente, e as sessões de Triagem não entram. A fábrica confere o resultado
+  inteiro: um resultado fora do formato, um Work entregue
   sem estado ou um estado para Work que não foi entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed`
   cuja referência não é um commit do clone, ou categoria fora da lista fixa e `audience` fora da regra do destino gera um Pedido
   de reenvio na mesma sessão, com o mesmo limite de 2 dos Revisores. Esgotado o limite de reenvios, a tentativa falha com o

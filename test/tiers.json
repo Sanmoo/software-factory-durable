@@ -127,6 +127,11 @@
       "requires": ["unprivileged-namespaces"],
       "reason": "Runs the stop-vm-daemons command in bubblewrap, over a fake /proc and two stand-in daemons, in five cases: under 1 s alone (2026-12-17). Requires the unprivileged-namespaces capability to start bubblewrap: a host without it, like the Factory's guest under the lizard adapter's chroot, runs it in no tier and the report lists it. Fails, never skips, without bwrap. Nothing cheaper proves the command: a shell dublê would prove only that the argv has the shape the other file asserts, which is how the payload word quoted whole passed every gate."
     },
+    "test/control/retro-session-mount.test.ts": {
+      "slow": true,
+      "requires": ["systemd-user"],
+      "reason": "The real Investigation Environment (bubblewrap inside a transient user unit) mounts and confines the preserved sessions of a handed Work: the production mounting read, a refused write, and only the session files visible. Requires the systemd user manager (transient units): a host without one, like the Factory's Alpine guest, runs it in no tier and the report lists it."
+    },
     "test/sandbox/investigation-environment.test.ts": {
       "slow": true,
       "requires": ["systemd-user"],

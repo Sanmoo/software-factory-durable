@@ -34,6 +34,7 @@ import type {
   ReviewOpinion,
   ReviewerNote,
   RevocationResult,
+  SessionFormat,
   StartProfile,
   StartRetryRemedy,
 } from '../contracts/index.js';
@@ -4082,6 +4083,16 @@ export type RetroPorts = {
     create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult>;
     /** The commits the clone holds, for the Factory to check an addressed Work's reference. */
     commits(directory: string): Promise<InvestigationCloneCommits>;
+  };
+  /** The preserved session copies of the handed Works' Executions, read confined from the installation's Records area (never the runtime
+   * tree): the session file as its Harness wrote it, or the code that kept it out. */
+  sessions: {
+    read(copy: {
+      workId: string;
+      name: string;
+      sha256: string;
+      format: SessionFormat;
+    }): Promise<{ state: 'read'; data: Uint8Array; sha256: string } | { state: 'unavailable'; code: string }>;
   };
   /** What the session of an attempt cost, read from the file the Harness left (never reported by the agent). */
   usage(attempt: string): Promise<SessionUsage>;
