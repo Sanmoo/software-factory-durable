@@ -15,10 +15,10 @@ import { readClaudeCodeCredential } from './claude-code.js';
 import { openMcpTools } from './mcp-client.js';
 import { containsSecret } from './secret-scan.js';
 import { triagerAttemptLimits, triagerTools } from './triager-tools.js';
-import type { TriagerSessionOptions, TriagerSessionResult } from './triager-session.js';
+import type { InvestigationSessionOptions, InvestigationSessionResult } from './triager-session.js';
 import type { ClaudeCodeProfile } from './worker-start.js';
 
-type Options = Omit<TriagerSessionOptions, 'profile' | 'factoryRoot'> & { profile: ClaudeCodeProfile };
+type Options = Omit<InvestigationSessionOptions, 'profile' | 'factoryRoot'> & { profile: ClaudeCodeProfile };
 /** What the Host knows of the session: whether the Control accepted a Verdict, and how many calls of each tool reached it. */
 type SessionState = { concluded: boolean; toolCalls: Record<string, number> };
 type ModelNotFound = { status: 'failure'; code: 'WORKER_MODEL_NOT_FOUND' };
@@ -61,7 +61,7 @@ function resultOf(
   ended: boolean,
   failure: HarnessFailure | undefined,
   closure: BudgetClosure | undefined,
-): Pick<TriagerSessionResult, 'status' | 'concluded' | 'closedBy'> | ModelNotFound {
+): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy'> | ModelNotFound {
   if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
   if (ended) return { status: 'completed', concluded: false, closedBy: null };
   const closedBy = closedByBudget(closure);
@@ -89,7 +89,7 @@ async function converse(turns: ReturnType<typeof sessionTurns>, input: ReturnTyp
  * the attempt's Investigation Environment, and none of the binary's own. An accepted Verdict ends it: no further model request or tool call
  * starts. A refused inventory or another model's response ends it with the code the other roles use.
  */
-export async function runClaudeCodeTriagerSession(options: Options): Promise<TriagerSessionResult | ModelNotFound> {
+export async function runClaudeCodeTriagerSession(options: Options): Promise<InvestigationSessionResult | ModelNotFound> {
   const { profile } = options;
   const limits = triagerAttemptLimits(options.prompt, options.signal);
   const secrets: string[] = [];

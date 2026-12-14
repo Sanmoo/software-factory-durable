@@ -45,6 +45,7 @@ import {
 import { migrated } from '../entrypoints/configuration-migration.fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
+import { investigationEnvironmentRoot, retroOccupantKind } from '../../src/sandbox/index.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
@@ -604,9 +605,13 @@ export class FactoryWorld {
    */
   private async retroPorts(sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world'>, agents: ReturnType<typeof narratedAgents>): Promise<RetroPorts> {
     const root = sandboxed.world.root;
-    const environmentRoot = join(root, 'retro');
+    const environmentRoot = investigationEnvironmentRoot(retroOccupantKind, root);
     await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
-    const environment = createInProcessInvestigationEnvironment({ occupantKind: 'retro', root: environmentRoot, launch: agents.investigationLaunch });
+    const environment = createInProcessInvestigationEnvironment({
+      occupantKind: retroOccupantKind,
+      root: environmentRoot,
+      launch: agents.investigationLaunch,
+    });
     return {
       environment,
       limits: { ...retro.environment },

@@ -20,7 +20,11 @@ import { triagerAttemptLimits, triagerTools, type TriagerHost } from './triager-
 import { catalogModel, sessionRefusal, thinkingLevelOf } from './worker-session.js';
 import type { ReviewerProfile } from './worker-start.js';
 
-export type TriagerSessionOptions = {
+/**
+ * What one investigation session (the Triager's, the Retrospector's) needs to run: the Host of its attempt, the shell of its environment, its
+ * first prompt and the guards of the role. The `tools` of a role that brings its own are built over the same Host facts.
+ */
+export type InvestigationSessionOptions = {
   profile: ReviewerProfile;
   /** The complete first prompt (the pack's activation template, already filled). Sent as it is: no template of the session expands it. */
   prompt: string;
@@ -40,10 +44,10 @@ export type TriagerSessionOptions = {
   limits?: (prompt: string, signal: AbortSignal) => QualificationLimits;
 };
 /**
- * `concluded`: the Control accepted a Verdict in this session. `closedBy`: which Host count or failure closed a session that did not end
- * by itself (the attempt's distinct end codes are the Control's).
+ * How one investigation session ended, whatever the role. `concluded`: the Control accepted the role's result in this session. `closedBy`:
+ * which Host count or failure closed a session that did not end by itself (the attempt's distinct end codes are the Control's).
  */
-export type TriagerSessionResult = {
+export type InvestigationSessionResult = {
   status: 'completed' | 'interrupted';
   concluded: boolean;
   sessionFile: string | null;
@@ -75,7 +79,7 @@ const resources = (systemPrompt: string): ResourceLoader => ({
 export const workerProfileRoots = (factoryRoot: string): string[] => [join(factoryRoot, 'r'), join(factoryRoot, 'triage')].filter(path => existsSync(path));
 
 /** The profile's model runtime: the Factory OAuth store for the release profile, the profile's own key otherwise. Never a personal one. */
-async function openRuntime(options: TriagerSessionOptions, secrets: string[], signal: AbortSignal) {
+async function openRuntime(options: InvestigationSessionOptions, secrets: string[], signal: AbortSignal) {
   const { profile } = options;
   if ('apiKey' in profile) {
     const runtime = await ModelRuntime.create({
@@ -179,7 +183,7 @@ function countBudget(runtime: ModelRuntime, signal: AbortSignal, abort: () => vo
 type Conversation = { concluded: boolean; interrupted: boolean; abort(): void };
 
 /** A new SDK session over the attempt's temporary directory, with exactly the Triager tools; refused when it is not the profile's model. */
-async function openSession(options: TriagerSessionOptions, runtime: ModelRuntime, tools: ToolDefinition[], qualification: Qualification) {
+async function openSession(options: InvestigationSessionOptions, runtime: ModelRuntime, tools: ToolDefinition[], qualification: Qualification) {
   const { profile } = options;
   const manager = SessionManager.create(options.shell.temporary, profileSessionsDirectory(profile.directory));
   const { session } = await createAgentSession({
@@ -203,7 +207,7 @@ async function openSession(options: TriagerSessionOptions, runtime: ModelRuntime
 }
 
 /** How the session ended, from Host facts only: an accepted Verdict is a completed session whatever aborted it afterwards. */
-function resultOf(state: Conversation, aborted: boolean, qualification: Qualification): Pick<TriagerSessionResult, 'status' | 'concluded' | 'closedBy'> {
+function resultOf(state: Conversation, aborted: boolean, qualification: Qualification): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy'> {
   if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
   if (!aborted && !state.interrupted && !qualification.failed()) return { status: 'completed', concluded: false, closedBy: null };
   const provider = qualification.providerFailed() ? ('provider' as const) : null;
@@ -211,7 +215,7 @@ function resultOf(state: Conversation, aborted: boolean, qualification: Qualific
 }
 
 /** The conversation itself: the first prompt, then whatever the model does with its tools until it concludes, stops or is closed. */
-async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, secrets: string[], signal: AbortSignal, qualification: Qualification) {
+async function converse(options: InvestigationSessionOptions, runtime: ModelRuntime, secrets: string[], signal: AbortSignal, qualification: Qualification) {
   const state: Conversation = { concluded: false, interrupted: false, abort() {} };
   // After the accepted Verdict the investigation is over: the request itself is refused, not merely aborted later.
   const stream = runtime.streamSimple.bind(runtime);
@@ -271,12 +275,12 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
  * clone request, the tools of the active MCP Profiles and `concluir_triagem`; there is no tracker write and no `ask_user`. An accepted Verdict ends it: no further model
  * request or tool call starts. Never continued: every attempt is a new session.
  */
-export async function runTriagerSession(options: TriagerSessionOptions): Promise<TriagerSessionResult> {
+export async function runTriagerSession(options: InvestigationSessionOptions): Promise<InvestigationSessionResult> {
   return runInvestigationSession(options);
 }
 
 /** One session of an investigation role: the Triager's, or the Retrospector's with its own tools and budget. */
-export async function runInvestigationSession(options: TriagerSessionOptions): Promise<TriagerSessionResult> {
+export async function runInvestigationSession(options: InvestigationSessionOptions): Promise<InvestigationSessionResult> {
   const { profile } = options;
   const limits = (options.limits ?? triagerAttemptLimits)(options.prompt, options.signal);
   const closed = new AbortController();

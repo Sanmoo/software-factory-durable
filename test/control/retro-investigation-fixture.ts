@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, RetroPorts, RetroSettings, RetroSummaryView } from '../../src/control/types.js';
-import { createInvestigationClones, type InvestigationAgent } from '../../src/sandbox/index.js';
+import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
 import { createRetrospector, createRetrospectorDetails, runRetrospectorAgent, type RetrospectorConfiguration } from '../../src/workers/index.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { until } from '../runner/budget.js';
@@ -118,7 +118,8 @@ export async function retroWorld(
   await mkdir(root, { mode: 0o700 });
   await mkdir(join(root, 'credentials'), { recursive: true, mode: 0o700 });
   // The Host root of the in-process Investigation Environment (one directory per attempt lives inside it).
-  await mkdir(join(dir, 'e'), { mode: 0o700 });
+  const environmentRoot = investigationEnvironmentRoot(retroOccupantKind, dir);
+  await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
   const ids = await seedRetroWorks(root, options.works);
   // The upstream the Retro's clone is fetched from: two commits on `main`, so "with history" is observable.
   const upstream = join(dir, 'upstream');
@@ -150,8 +151,8 @@ export async function retroWorld(
 
   const agents: InvestigationAgent[] = [];
   const environment = createInProcessInvestigationEnvironment({
-    occupantKind: 'retro',
-    root: join(dir, 'e'),
+    occupantKind: retroOccupantKind,
+    root: environmentRoot,
     // The agent of the attempt, run here: the real Retrospector agent and session over the shell this environment gives.
     launch(agent) {
       agents[agents.length] = agent;

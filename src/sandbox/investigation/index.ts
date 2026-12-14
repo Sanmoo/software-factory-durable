@@ -1,6 +1,7 @@
 export {
   defaultOutputBytes,
   investigationUnit,
+  retroOccupantKind,
   triageOccupantKind,
   type InvestigationAgent,
   type InvestigationAttemptRef,

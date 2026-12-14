@@ -1,5 +1,5 @@
 // The index the Factory writes for each Work it hands to the Retrospector: the timeline, the signals, the reasons of the Corrections, the
-// human repair requests, the human commits it incorporated, the Opinions, the Findings, the Treatments, the Validations and the cost. Pure:
+// human repair requests, the human commits it incorporated, the Opinions, the Findings, the Treatments, the declared gates and the cost. Pure:
 // the caller passes the facts it took from the Work's record, and nothing of the Host reaches the text.
 
 /** One instant of the Work, as the index lists it. */
@@ -26,7 +26,7 @@ export type RetroWorkIndex = {
   findings: readonly { round: number; role: string; summary: string }[];
   treatments: readonly { round: number; role: string; finding: string; outcome: string; justification: string | null }[];
   /** What its Builder declared of each gate of the repository on delivery, and the reason it gave for a failure or a gate not run. */
-  validations: readonly { at: string; gate: string; outcome: string; reason: string | null }[];
+  gates: readonly { at: string; gate: string; outcome: string; reason: string | null }[];
 };
 
 /** An absolute path of the Host, in a text a person wrote (a Reviewer's finding, a Correction's subject): never in the index. */
@@ -89,8 +89,8 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
       ),
     ),
     ...section(
-      'Validations',
-      facts.validations.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.reason)}`),
+      'Declared gates',
+      facts.gates.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.reason)}`),
     ),
   ].join('\n');
 }
