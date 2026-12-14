@@ -3,14 +3,14 @@ import type { InvestigationShell } from '../sandbox/index.js';
 import { budgetFor } from './oauth-qualification.js';
 
 /**
- * What a Retrospector session asks of the Control: the result it registers. A refusal is data for the session: nothing was recorded, and a
- * terminal refusal (the result outside the format) ends the session and fails the attempt. There is no clone request (the clone of the
- * repository is mounted before the session starts), no MCP and no `ask_user`.
+ * What a Retrospector session asks of the Control: the result it registers. A refusal is terminal: nothing was recorded, the session ends
+ * and the attempt fails with the code (the result outside the format, or a Retro no longer investigating). There is no clone request (the
+ * clone of the repository is mounted before the session starts), no MCP and no `ask_user`.
  */
 export type RetrospectorHost = {
   conclude(
     result: Record<string, unknown>,
-  ): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal?: boolean }>;
+  ): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal: true }>;
 };
 
 /** The limits of ONE Retrospector session: the model budget fixed in the release for the `retro` role. */
@@ -164,13 +164,10 @@ function conclude(hooks: Hooks): ToolDefinition {
       if (hooks.concluded()) throw new Error('RETRO_ALREADY_RECORDED: the result is recorded; nothing else runs.');
       const answer = await hooks.host.conclude(args as Record<string, unknown>);
       if (answer.status === 'refused') {
+        // Outside the format: the refusal is terminal, nothing was recorded and the attempt fails with the code of the refusal.
         const detail = answer.errors.map(error => `${error.code}: ${error.message}`).join(' ');
-        if (answer.terminal) {
-          // The result is out of the format: the attempt fails, nothing was recorded and no correction is accepted.
-          hooks.onConcluded();
-          throw new Error(`RETRO_RESULT_INVALID: ${detail} Nothing was recorded; the Retro fails with a code and its Works stay eligible.`);
-        }
-        throw new Error(`RETRO_RESULT_REFUSED: ${detail} Nothing was recorded; correct the result and call it again.`);
+        hooks.onConcluded();
+        throw new Error(`RETRO_RESULT_INVALID: ${detail} Nothing was recorded; the Retro fails with a code and its Works stay eligible.`);
       }
       hooks.onConcluded();
       return text('Recorded the result of this Retro.', { recorded: true });

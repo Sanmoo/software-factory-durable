@@ -3957,8 +3957,11 @@ export type RetrospectorPorts = {
     attempt: string;
     activation: RetrospectorActivationText;
     host: {
-      /** The result the session registers; a refusal reaches it as data and it corrects the call. */
-      conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: RetroResultError[] }>;
+      /**
+       * The result the session registers. A refusal is terminal: outside the format, nothing is recorded, the session ends and the attempt
+       * fails with the code of the refusal.
+       */
+      conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: RetroResultError[]; terminal: true }>;
     };
   }): Promise<{
     completed: Promise<
