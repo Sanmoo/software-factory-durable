@@ -67,6 +67,9 @@ Checagem que a fábrica faz da descrição do PR do Work logo depois de o Builde
 **Loss** (Perda):
 Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
 
+**Hold** (Execução segurada):
+Execution parada à espera de uma decisão ou de uma prova de cessação; nunca é retomada sozinha e mantém o Slot enquanto a cessação não é confirmada. Não é um Impediment.
+
 **Recovery** (Recuperação):
 Execution que a fábrica começa sozinha depois de uma falha que não pede o julgamento de ninguém, como uma Perda; cada uma gasta uma unidade do orçamento de recuperações do Work. A retomada depois de um reinício feito pelo operador não é uma Recovery.
 
