@@ -1,5 +1,6 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
 import type { RetroSignal } from './rules/retro.js';
+import type { RetroCandidateView, RetroWorkState } from './rules/retro-result.js';
 import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
@@ -54,6 +55,8 @@ import type {
 } from '../sandbox/index.js';
 import type { TriageIntendedEffect, TriageOutcome, VerdictCategory, VerdictError } from './rules/triage-verdict.js';
 import type { TriageActivationText } from './rules/triage-prompt.js';
+import type { RetrospectorActivationText } from './rules/retro-prompt.js';
+import type { RetroResultError } from './rules/retro-result.js';
 import type { ConversationPublication, ConversationState } from './rules/conversation.js';
 import type { NewCycleRefusalCode } from './rules/new-cycle.js';
 import type { PublicationMode, RouteFallback } from './rules/triage-publication.js';
@@ -71,6 +74,7 @@ import type {
   OpinionObservation,
   QuestionObservation,
   BuilderNotesObservation,
+  SessionUsage,
 } from '../workers/index.js';
 export type { SessionObservation, WorkerSessionRef as SessionRef } from '../workers/index.js';
 import type {
@@ -3935,6 +3939,52 @@ export type TriagePorts = {
   /** A candidate's copy from the bare cache, created under the attempt's clones directory (the read credential stays on the Host). */
   clones: { create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult> };
 };
+/**
+ * The Retrospector as one attempt of a Retro needs it, on the Pi Harness (the `retro` role has no other: `harness: claude-code` is a
+ * configuration error until the Claude Code ticket). A Retrospector session has the shell and `read` of its Investigation Environment and
+ * the completion tool: no MCP, no `ask_user`, nothing that writes.
+ */
+export type RetrospectorPorts = {
+  /** Prepares the Host side of one attempt's session and names the agent the environment starts. Always a new session. */
+  activate(request: {
+    attempt: string;
+    activation: RetrospectorActivationText;
+    host: {
+      /** The result the session registers; a refusal reaches it as data and it corrects the call. */
+      conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: RetroResultError[] }>;
+    };
+  }): Promise<{
+    agent: InvestigationAgent;
+    skillPack: { id: string; version: string; manifestSha256: string };
+    completed: Promise<
+      | { status: 'completed' | 'interrupted'; concluded: boolean; transcript: string | null; closedBy: 'requests' | 'tools' | 'provider' | null; toolCalls?: Record<string, number> }
+      | { status: 'failure'; code: string }
+    >;
+    close(): Promise<void>;
+  }>;
+};
+/** What the Retro needs from its caller to investigate: the investigation environment, the session of the Retrospector and its inputs. */
+export type RetroPorts = {
+  /** The identity of the running release, recorded on the attempt it starts. */
+  release: string;
+  /** The Investigation Environment of the Host (never `sandbox.adapter`), of the occupant kind `retro`. */
+  environment: InvestigationEnvironmentPort;
+  /** `retro.environment` of the configuration. */
+  limits: InvestigationLimits;
+  /** `retro.investigationMinutes`: the investigation clock of one Retro. */
+  investigationMinutes: number;
+  /** Calendar clock of the investigation time (default the system's); tests substitute it. `sleep` ends early on abort. */
+  clock?: TriageClock;
+  /** How often a running attempt's environment is observed for an agent that ended without reporting (default 2000 ms). */
+  agentWatchMs?: number;
+  /** The executable repositories of the Retro, as the configuration resolves them: the clone is made at the tip of `base`. */
+  repositories: readonly { repository: string; base: string; installationId: number }[];
+  retrospector: RetrospectorPorts;
+  /** The clone of the repository at the tip of its base, created under the attempt's directory (the read credential stays on the Host). */
+  clones: { create(request: InvestigationCloneRequest): Promise<InvestigationCloneResult> };
+  /** What the session of an attempt cost, read from the file the Harness left (never reported by the agent). */
+  usage(attempt: string): Promise<SessionUsage>;
+};
 // ---- What the operator sees of the Triage requests ----
 /** The local details of the attempts of Triage requests: the session files under the installation root. Never called for metadata. */
 export type TriageDetailPorts = {
@@ -4116,11 +4166,23 @@ export type TriageUsageView = {
   note: string;
 };
 // ---- The Retro: what the operator sees of the Retros the factory registered by command ----
-/** One Work a Retro handed to the Retrospector (a difficult Work), with the signals that made it so and what it spent. */
-export type RetroWorkView = { work_id: string; ticket: string; signals: RetroSignal[]; costUsd: number };
 /**
- * One Retro as `factory retros` and `factory retro <id>` show it: the repository, how it ended, the code of its failure and the Works it
- * chose with their signals. Never session content, never a log.
+ * One Work a Retro handed to the Retrospector (a difficult Work), with the signals that made it so, what it spent and what the
+ * Retrospector's result said of it: no state before the result is recorded.
+ */
+export type RetroWorkView = {
+  work_id: string;
+  ticket: string;
+  signals: RetroSignal[];
+  costUsd: number;
+  /** `investigated`, `addressed` or `not-reached` once the result is recorded; null while the investigation runs. */
+  state: RetroWorkState | null;
+  /** What treated an addressed Work (a commit of the clone); null otherwise. */
+  reference: string | null;
+};
+/**
+ * One Retro as `factory retros` and `factory retro <id>` show it: the repository, the state it is in, the code of its failure, the Works it
+ * chose with their signals and, once recorded, the Candidates of the Retrospector's result in severity order. Never session content.
  */
 export type RetroSummaryView = {
   retro_id: string;
@@ -4128,13 +4190,22 @@ export type RetroSummaryView = {
   registeredAt: string;
   /** Arrival order of the installation. */
   sequence: number;
-  /** `completed`: it settled without investigation (no difficult Work); `failed`: it ended because the Retrospector is not available yet. */
-  state: 'completed' | 'failed';
-  /** Why it failed; null when it completed. */
+  /**
+   * `investigating`: the Retrospector was handed the Works and its result is not recorded yet; `completed`: the result is recorded (or no
+   * difficult Work was handed over); `failed`: it ended without a result, and every Work stays eligible.
+   */
+  state: 'investigating' | 'completed' | 'failed';
+  /** Why it failed; null unless it failed. */
   code: string | null;
   works: RetroWorkView[];
-  /** How many eligible Works passed without investigation. */
+  /** The Candidates of the recorded result, in the severity order the Retrospector gave them; empty before a result is recorded. */
+  candidates: RetroCandidateView[];
+  /** How many eligible Works passed. */
   passed: number;
+  /** When the Retrospector's attempt ended; null while it runs, and on a Retro that never launched one. */
+  endedAt: string | null;
+  /** What the Retrospector's session cost, as the SDK estimates it: outside the cost of every Work. Null when not measured. */
+  costUsd: number | null;
 };
 export type RetrosView = { kind: 'retros'; scope: 'installation'; retros: RetroSummaryView[]; nextStep: string };
 export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
