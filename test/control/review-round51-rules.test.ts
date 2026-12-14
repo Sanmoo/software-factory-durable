@@ -7,8 +7,9 @@ import {
   reviewerCredentialImpediment,
   reviewerProviderRefusedImpediment,
   reviewerRetryLimitImpediment,
+  incompleteReviewOf,
+  reviewIncompleteRefused,
   reviewIncompleteStep,
-  unpublishedIncompleteReview,
   type NewReviewRoundFacts,
 } from '../../src/control/rules/recovery.js';
 import { interruptedEnd } from '../../src/control/rules/questions.js';
@@ -150,18 +151,60 @@ test('the block of an incomplete review names each incomplete reviewer, its reas
   assert.match(declared, /standards reviewer: CONTEXT_INSUFFICIENT; spec reviewer: no opinion\./);
 });
 
-test('nothing published only because the review ended incomplete is a refused publication of this Execution without an own pull request', () => {
+test('nothing published from that Execution only because the review ended incomplete, with or without an own pull request', () => {
   const publication = (change: Partial<PublicationView> = {}) =>
     ({ state: 'not-publishable', pullRequest: null, basisExecutionId: 'e-1', reasons: ['VERIFICATION:REVIEW_INCOMPLETE'], ...change }) as PublicationView;
-  assert.equal(unpublishedIncompleteReview(publication(), 'e-1'), true);
-  assert.equal(unpublishedIncompleteReview(publication({ reasons: ['VERIFICATION:GATE_FAILED', 'VERIFICATION:REVIEW_INCOMPLETE'] }), 'e-1'), true);
-  assert.equal(unpublishedIncompleteReview(publication({ state: 'published' }), 'e-1'), false);
-  assert.equal(unpublishedIncompleteReview(publication({ pullRequest: { number: 7 } as PublicationView['pullRequest'] }), 'e-1'), false);
-  assert.equal(unpublishedIncompleteReview(publication(), 'e-2'), false, 'refused for another Execution');
-  assert.equal(unpublishedIncompleteReview(publication({ reasons: ['VERIFICATION:GATE_FAILED'] }), 'e-1'), false, 'refused for another reason');
-  assert.equal(unpublishedIncompleteReview(publication({ reasons: [] }), 'e-1'), false);
-  assert.equal(unpublishedIncompleteReview(null, 'e-1'), false);
-  assert.equal(unpublishedIncompleteReview(undefined, undefined), false);
+  assert.equal(reviewIncompleteRefused(publication(), 'e-1'), true);
+  assert.equal(reviewIncompleteRefused(publication({ reasons: ['VERIFICATION:GATE_FAILED', 'VERIFICATION:REVIEW_INCOMPLETE'] }), 'e-1'), true);
+  assert.equal(reviewIncompleteRefused(publication({ state: 'published' }), 'e-1'), false);
+  assert.equal(
+    reviewIncompleteRefused(publication({ pullRequest: { number: 7 } as PublicationView['pullRequest'] }), 'e-1'),
+    true,
+    'a Work with its own PR published nothing from this Execution either',
+  );
+  assert.equal(reviewIncompleteRefused(publication(), 'e-2'), false, 'refused for another Execution');
+  assert.equal(reviewIncompleteRefused(publication({ reasons: ['VERIFICATION:GATE_FAILED'] }), 'e-1'), false, 'refused for another reason');
+  assert.equal(reviewIncompleteRefused(publication({ reasons: [] }), 'e-1'), false);
+  assert.equal(reviewIncompleteRefused(null, 'e-1'), false);
+  assert.equal(reviewIncompleteRefused(undefined, undefined), false);
+});
+
+test('the incomplete reviewers of the Work come from the reviewed round of the refused basis Execution, once, for any Work', () => {
+  const opinion = (conclusion: ReviewOpinion['conclusion'], downgraded: string[]) => ({
+    opinion: { conclusion, hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded }, limitations: [] },
+  });
+  const publication = (change: Partial<PublicationView> = {}) =>
+    ({ state: 'not-publishable', pullRequest: null, basisExecutionId: 'e-1', reasons: ['VERIFICATION:REVIEW_INCOMPLETE'], ...change }) as PublicationView;
+  const execution = (id: string, reviewedRound: number | null, reviewers: Record<'standards' | 'spec', { opinion: unknown }>) =>
+    ({
+      executionId: id,
+      review: {
+        rounds: [{ round: 1, reviewers }],
+        verification: { reviewedRound },
+      },
+    }) as never;
+  const work = (change: { publication?: PublicationView; execution?: unknown } = {}) => ({
+    work_id: 'w-1',
+    publication: change.publication ?? publication({ pullRequest: { number: 7 } as PublicationView['pullRequest'] }),
+    previousExecutions: [],
+    execution: (change.execution ??
+      execution('e-1', 1, {
+        standards: opinion('incomplete', ['REVIEWER_DECLARED_LIMITATION']),
+        spec: opinion('clean', []),
+      })) as never,
+  });
+  assert.equal(
+    incompleteReviewOf(work()),
+    'The review ended incomplete (REVIEW_INCOMPLETE): standards reviewer: REVIEWER_DECLARED_LIMITATION. ' +
+      'To review it again on the preserved work, `factory resume w-1 --new-review-round --request-id <id>` (one operational recovery unit).',
+  );
+  assert.equal(incompleteReviewOf(work({ publication: publication({ reasons: ['REVIEW_NOT_VERIFIED'] }) })), null, 'refused for another reason');
+  assert.equal(incompleteReviewOf(work({ publication: publication({ basisExecutionId: 'e-2' }) })), null, 'another Execution');
+  assert.equal(
+    incompleteReviewOf(work({ execution: execution('e-1', null, { standards: opinion('clean', []), spec: opinion('clean', []) }) })),
+    null,
+    'a basis without a reviewed round names no incomplete reviewer',
+  );
 });
 
 test('the block of an incomplete review skips reviewers with findings, joins several reasons, names its conclusion when none and lists eight unread files at most', () => {

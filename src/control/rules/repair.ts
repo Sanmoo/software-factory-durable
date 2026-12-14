@@ -254,17 +254,34 @@ export function repeatedImpediment(reasons: readonly RepairReason[], correctionI
 }
 
 /**
- * A correction closed `not-publishable` while GitHub still confirms the conflict: nothing reopens it on its own (the same conflict on the
- * same head is already treated), so the Work shows a block with the operator's next step instead of stopping silently.
+ * A correction closed `not-publishable`: nothing reopens it on its own (neither the same conflict on the same head nor a review that ended
+ * incomplete), so the Work shows a block with the operator's next step instead of stopping silently, with or without a confirmed conflict.
  */
-export function unpublishedRepairImpediment(input: { workId: string; correctionId: string; reasons: readonly string[]; since: string }) {
+export function unpublishedRepairImpediment(input: {
+  workId: string;
+  correctionId: string;
+  reasons: readonly string[];
+  since: string;
+  /** The pull request still had a confirmed merge conflict when the correction closed. */
+  conflict?: boolean;
+  /** The Work has its own pull request: the head it shows is content the Factory never verified. */
+  ownPullRequest?: boolean;
+  /** The incomplete reviewers' next step, when the publication was refused because the review ended REVIEW_INCOMPLETE. */
+  reviewIncomplete?: string | null;
+}) {
+  const reasons = input.reasons.join(', ').slice(0, 200) || 'content not verified';
+  const conflict = input.conflict ? ' and the pull request still has a confirmed merge conflict' : '';
+  const unverified = input.ownPullRequest
+    ? ' The head the pull request shows is content the Factory never verified: the work preserved on its branch was never published as verified.'
+    : '';
+  const retry = input.reviewIncomplete
+    ? `${input.reviewIncomplete} Otherwise, ${retryOrCancelStep(input.workId)}.`
+    : `To try again, request a repair with \`factory repair ${input.workId} --reason <text>\`; otherwise ${retryOrCancelStep(input.workId)}.`;
   return impediment({
     code: notPublishableImpediment,
     scope: 'work' as const,
     since: input.since,
-    nextStep:
-      `Correction ${input.correctionId} ended without anything publishable (${input.reasons.join(', ').slice(0, 200) || 'content not verified'}) and the pull request ` +
-      `still has a confirmed merge conflict. To try again, request a repair with \`factory repair ${input.workId} --reason <text>\`; otherwise ${retryOrCancelStep(input.workId)}.`,
+    nextStep: `Correction ${input.correctionId} ended without anything publishable (${reasons})${conflict}.${unverified} ${retry}`,
   });
 }
 

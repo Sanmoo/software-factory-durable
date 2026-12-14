@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from '../../src/control/index.js';
 import type { Control, ExecutionView, ListView, RepairUpdate, WorkView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, reachable, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, reachable, remoteIssue, scope, type AssociationOptional, type Remote } from './doubles.js';
+import type { ReviewFact } from '../../src/code-repository/index.js';
 import { app, executionDoubles, humanPush, leasedPublish, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
@@ -537,11 +538,12 @@ test('review MED: an interrupted charged repair recovers WITH its repair request
 });
 
 test('a conflict repair that ends without anything publishable while GitHub still confirms the conflict leaves the Work blocked with its next step', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], graph: { [repaired]: [first] } };
+  // The Builder's captures declare the work uncommitted: the review of the repair is complete, and the content is what makes it unpublishable.
   const h = await harness(t, remote, [
     { kind: 'implement', head: first },
     { kind: 'publish', publish: leasedPublish, end: 'success' },
-    { kind: 'implement', head: repaired, closingFailure: 'HANDOFF_CAPTURE_FAILED' },
+    { kind: 'implement', head: repaired, committed: false, pushes: true },
   ]);
   await h.settle(work => work.publication?.state === 'published', 'first publication');
   remote.main = advanced;
@@ -554,6 +556,85 @@ test('a conflict repair that ends without anything publishable while GitHub stil
   assert.ok(block, JSON.stringify(work.impediments));
   assert.match(block.nextStep, new RegExp(`Correction ${closed!.correctionId} ended without anything publishable`));
   assert.match(block.nextStep, new RegExp(`factory repair ${work.work_id} --reason <text>`));
+});
+
+test('a correction of a Work with its own PR that ends without anything publishable, its review incomplete and no confirmed conflict, leaves the Work blocked with the new review round as its next step', async t => {
+  // Each new head of the Work sits on top of the one before it, so the Factory's checkpoint publishes it on the Work branch (ADR 0011).
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], graph: { [repaired]: [first], [advanced]: [repaired] } };
+  // The first Execution is reviewed cleanly; every reviewer of the repair (from the third reviewer activation on) ends WITHOUT a complete
+  // opinion, declaring a limitation the Factory never retries by itself.
+  let reviewers = 0;
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: repaired, pushes: true },
+      { kind: 'implement', head: advanced, pushes: true },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+    ],
+    {},
+    { reviewerIncomplete: () => ++reviewers > 2 },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  // The developer asks for a change on the current head: the Factory opens ONE correction and the Builder runs it. The pull request is
+  // mergeable, so no conflict is confirmed when the correction closes.
+  observe(remote, first, { baseTip: advanced });
+  const review = 501;
+  const reviewsOf = () => ((remote.feedback ??= {})[4] ??= {}) as { reviews?: AssociationOptional<ReviewFact>[] };
+  reviewsOf().reviews = [
+    {
+      reviewId: review,
+      author: { login: 'operator-one', id: 7, type: 'User' },
+      state: 'CHANGES_REQUESTED',
+      commitId: first,
+      submittedAt: new Date(Date.now() + review).toISOString(),
+      body: 'Rename the `--dry` flag to `--dry-run` in docs/a.md.',
+      url: `https://github.com/acme/project/pull/4#pullrequestreview-${review}`,
+    },
+  ];
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  const closed = work.corrections![0]!;
+  assert.deepEqual([closed.outcome, work.checks?.latest.conflict], ['not-publishable', 'none'], 'nothing publishable, no confirmed conflict');
+  const block = work.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE');
+  assert.ok(block, JSON.stringify(work.impediments));
+  assert.match(block.nextStep, new RegExp(`Correction ${closed.correctionId} ended without anything publishable \\(.*REVIEW_INCOMPLETE`));
+  for (const expected of [
+    'The head the pull request shows is content the Factory never verified',
+    'The review ended incomplete (REVIEW_INCOMPLETE):',
+    'standards reviewer: REVIEWER_DECLARED_LIMITATION',
+    'spec reviewer: REVIEWER_DECLARED_LIMITATION',
+    `factory resume ${work.work_id} --new-review-round --request-id <id>`,
+    `factory update-scope ${work.work_id}`,
+  ])
+    assert.ok(block.nextStep.includes(expected), `${expected} in: ${block.nextStep}`);
+  assert.ok(!block.nextStep.includes('confirmed merge conflict'), block.nextStep);
+  // The status shows the block and its next step, never the readiness reason of the evaluation made during the Execution.
+  const listed = (await h.list()).works[0]!;
+  assert.deepEqual([listed.phase.code, listed.phase.nextStep], ['blocked', block.nextStep]);
+  // The operator's command answers it: ONE operational recovery reviews again, and the block goes at its admission.
+  const receipt = await h.control.accept({
+    request_id: 'incomplete-repair-round',
+    operation: 'resume',
+    work_id: work.work_id,
+    new_review_round: true,
+    origin: 'local-cli',
+  });
+  assert.deepEqual(['outcome' in receipt && receipt.outcome, 'reason' in receipt && receipt.reason], ['accepted', null]);
+  const decided = await h.work();
+  assert.equal(decided.execution!.reviewRetryLimit!.decision, 'new-review-round');
+  assert.ok(decided.pendingRecovery, 'one operational recovery is requested');
+  assert.ok(
+    decided.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'),
+    'the block stays until that recovery is admitted',
+  );
+  h.shift(60000);
+  await h.settle(work => work.execution?.executionId !== decided.execution!.executionId, 'recovery admitted');
+  const recovered = await h.work();
+  assert.equal(recovered.execution!.interruption!.code, 'REVIEW_INCOMPLETE');
+  assert.ok(!recovered.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'), JSON.stringify(recovered.impediments));
 });
 
 test('a repair whose start fell into a start-remedy begins charged as a recovery, still closes its Correction not-publishable and leaves the Work blocked with its next step', async t => {

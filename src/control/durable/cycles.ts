@@ -33,7 +33,7 @@ import {
   isReviewerStop,
   reviewerRetryLimitCode,
   reviewIncompleteCode,
-  unpublishedIncompleteReview,
+  reviewIncompleteRefused,
 } from '../rules/recovery.js';
 import { newClaim, recordTicketPresentation } from './admission.js';
 import {
@@ -355,9 +355,9 @@ async function acceptBlockedRecoveryOverride(
  * the ordinary path (persisted wait; one `recoveries` unit at the confirmed start). The not-publishable block stays until that recovery's
  * admission lifts it. Nothing is launched here; the recovery's Builder hands off again for a new round.
  */
-/** What the new review round answers: REVIEW_INCOMPLETE when nothing was published from the current Execution for it, else the reviewer stop. */
+/** What the new review round answers: REVIEW_INCOMPLETE when the current Execution published nothing for it, with an own pull request or not. */
 const newReviewRoundCode = (work: WorkRecord | null | undefined) => {
-  if (unpublishedIncompleteReview(work?.publication, work?.execution?.executionId)) return reviewIncompleteCode;
+  if (reviewIncompleteRefused(work?.publication, work?.execution?.executionId)) return reviewIncompleteCode;
   const code = work?.execution?.end?.code;
   return code && isReviewerStop(code) ? code : reviewerRetryLimitCode;
 };

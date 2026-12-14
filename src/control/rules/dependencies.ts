@@ -419,8 +419,9 @@ export function dependencyImpediments(
 }
 
 /**
- * A refused publication without the Work's own PR: it shows the operator's next step (`update-scope` or `cancel`) but never prevents a
- * dispatch, so a correction or scope update that re-queues the Work is admitted; the admission of the next Execution lifts it.
+ * A refused publication — a Work without its own PR, or a correction that closed without anything publishable: it shows the operator's next
+ * step (`--new-review-round`, `repair`, `update-scope` or `cancel`) but never prevents a dispatch, so a correction or scope update that
+ * re-queues the Work is admitted; the admission of the next Execution lifts it.
  */
 export const notPublishableImpediment = 'PUBLICATION_NOT_PUBLISHABLE';
 

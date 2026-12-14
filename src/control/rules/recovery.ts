@@ -7,7 +7,8 @@ import {
   type ReviewOpinion,
   type StartRetryRemedy,
 } from '../../contracts/index.js';
-import type { Impediment, PublicationView, WorkView } from '../types.js';
+import type { ExecutionView, Impediment, PublicationView, WorkView } from '../types.js';
+import { executionsOf } from './executions.js';
 import { harnessQuotaWaitSeconds } from './budget.js';
 import { reviewerRoles } from './review.js';
 import { blockedRecoveryOwner, catalogedFailure, failurePhases, impediment } from './impediment-owner.js';
@@ -731,11 +732,10 @@ export function reviewerProviderRefusedImpediment(workId: string, refusals: read
 /** A completed Execution's verification reason when its reviewed round had no complete opinion of both reviewers. */
 export const reviewIncompleteCode = 'REVIEW_INCOMPLETE';
 type ReviewerOutcome = { opinion: Pick<ReviewOpinion, 'conclusion' | 'hostChecks' | 'limitations'> | null };
-/** The Work's publication was refused for the current Execution only because its review ended incomplete, with no own pull request. */
-export function unpublishedIncompleteReview(publication: PublicationView | null | undefined, executionId: string | undefined): boolean {
+/** The Work's publication was refused for that Execution because its review ended incomplete: nothing was published from it. */
+export function reviewIncompleteRefused(publication: PublicationView | null | undefined, executionId: string | undefined): boolean {
   return (
     publication?.state === 'not-publishable' &&
-    !publication.pullRequest &&
     publication.basisExecutionId === executionId &&
     publication.reasons.includes(`VERIFICATION:${reviewIncompleteCode}`)
   );
@@ -759,6 +759,24 @@ export function reviewIncompleteStep(workId: string, reviewers: Record<ReviewerR
   );
 }
 
+/**
+ * The next step of the Work's not-publishable basis when its review ended incomplete: each reviewer without a complete opinion, the inputs it
+ * left unread and the new review round. Null for any other refused publication.
+ */
+export function incompleteReviewOf(work: {
+  work_id: string;
+  publication?: PublicationView | null;
+  previousExecutions?: readonly ExecutionView[];
+  execution: ExecutionView | null;
+}): string | null {
+  const basis = executionsOf({ previousExecutions: work.previousExecutions ?? [], execution: work.execution }).find(
+    item => item.executionId === work.publication?.basisExecutionId,
+  );
+  if (!reviewIncompleteRefused(work.publication, basis?.executionId)) return null;
+  const reviewed = basis?.review?.rounds.find(item => item.round === basis.review?.verification?.reviewedRound);
+  return reviewed ? reviewIncompleteStep(work.work_id, reviewed.reviewers) : null;
+}
+
 export type NewReviewRoundFacts = {
   work: { result: string; current: boolean; impediments: readonly { code: string }[] } | null;
   execution: {
@@ -774,7 +792,7 @@ export type NewReviewRoundFacts = {
   cancelling: boolean;
   /** An operational recovery is already pending: the decision never opens a second one. */
   pendingRecovery: boolean;
-  /** Nothing was published from this Execution because its review ended REVIEW_INCOMPLETE (and the Work has no own pull request). */
+  /** Nothing was published from this Execution because its review ended REVIEW_INCOMPLETE. */
   reviewIncomplete: boolean;
 };
 
