@@ -770,6 +770,34 @@ test('a boot that ends with the commits of the Builder unpublished has them publ
   ]);
 });
 
+test('an off-branch checkout at boot end is refused, its unpublished commits are saved by the Factory checkpoint, and the check after it accepts what was published', async () => {
+  const off = (sha: string) => guest({ branch: 'factory/other', head: builderTip, remote: { state: 'present', sha } });
+  const { log, gate } = gateOver({
+    observations: [off(other), off(builderTip)],
+    origins: [tip(other), tip(builderTip)],
+    facts: { preserved: [other] },
+    checkpoint: { status: 'pushed', commit: builderTip, commits: builderCommits },
+  });
+  assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved: builderTip });
+  assert.deepEqual(codes(log), ['BRANCH_MISMATCH', builderTip]);
+  assert.deepEqual(log.checkpoints, [{ lease: other, published: other, grant: 'grant' }]);
+  assert.deepEqual(log.events, [
+    ['preservation-refused', ['BRANCH_MISMATCH']],
+    ['preservation-checkpoint', [builderTip]],
+    ['preservation-accepted', [builderTip]],
+  ]);
+});
+
+test('an off-branch checkout with nothing unpublished is refused without a checkpoint, naming the branch and the state found', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ branch: null })] });
+  assert.deepEqual(await gate.checkOnce('boot-end'), {
+    outcome: 'checked',
+    refusal: { code: 'BRANCH_MISMATCH', detail: `the checkout is not on the Work branch '${branch}': found HEAD destacado em ${head}` },
+    saved: null,
+  });
+  assert.deepEqual([log.checkpoints, log.reads, log.events], [[], [], [['preservation-refused', ['BRANCH_MISMATCH']]]]);
+});
+
 test('the same check in substitute-end publishes the commits of the Builder whose session failed, with no loss', async () => {
   const { log, gate } = unpublishedThenPublished();
   assert.deepEqual(await gate.checkOnce('substitute-end'), { outcome: 'checked', refusal: null, saved: builderTip });

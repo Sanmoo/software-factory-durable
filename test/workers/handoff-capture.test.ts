@@ -135,6 +135,10 @@ test('a handoff refused for the checkout branch names the expected branch and th
   assert.match(detached, /^HANDOFF_BRANCH_MISMATCH: /);
   assert.match(detached, /HEAD destacado em b{40}/);
   assert.match(detached, new RegExp(`Expected branch '${expected}'`));
+  assert.match(detached, /call handoff again/);
+  const closing = handoffBranchRefusal(expected, { branch: 'factory/3-other', head: 'b'.repeat(40) }, true)!;
+  assert.match(closing, /end your turn/);
+  assert.doesNotMatch(closing, /call handoff again/);
 });
 
 test('a capture off the expected branch reports the summary without leaving round files, so the same round is captured after the fix', async t => {

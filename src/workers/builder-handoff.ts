@@ -236,7 +236,7 @@ export async function reviewRound(round: {
   const raw = closing === null ? gate.declarations() : undefined;
   const captured = await captureHandoff(round.context, round.sandbox, number, handoff.baseCommit, signal, handoff.preserve, handoff.branch);
   if (captured.status === 'captured') {
-    const refusal = handoffBranchRefusal(handoff.branch, captured.summary);
+    const refusal = handoffBranchRefusal(handoff.branch, captured.summary, closing !== null);
     if (refusal) {
       gate.discard();
       return { kind: 'review-results', round: number, prompt: refusal };
