@@ -9,6 +9,7 @@ import {
   decideMerge,
   deliveryNextStep,
   mergedContentQuery,
+  mergedWithProof,
   environmentOutcomes,
   explicitCancelledCleanup,
   explicitPending,
@@ -839,16 +840,39 @@ test('a Base not Delivered yet, or without its merged head and merge commit, lea
 });
 
 test('the delivery next step explains the unconfirmed merge of a rewritten stacked head and says nobody must act', () => {
-  const base = deliveryNextStep('watching', 'merge-unconfirmed', ['BASE_NOT_DELIVERED']);
-  assert.match(base, /Base is not Delivered yet/);
-  assert.match(base, /reads it again on a later cycle and no action is needed/);
-  assert.doesNotMatch(base, /reaches the trunk/);
-  const comparison = deliveryNextStep('watching', 'merge-unconfirmed', ['PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED']);
-  assert.match(comparison, /could not be compared yet \(PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED\)/);
-  assert.match(comparison, /reads it again on a later cycle and no action is needed/);
-  assert.match(
+  assert.equal(
+    deliveryNextStep('watching', 'merge-unconfirmed', ['BASE_NOT_DELIVERED']),
+    'The own pull request is merged at a head the Factory did not publish, and its Base is not Delivered yet: the own content is proved ' +
+      'against the Base once it is Delivered. Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and ' +
+      'no action is needed.',
+  );
+  assert.equal(
+    deliveryNextStep('watching', 'merge-unconfirmed', ['PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED']),
+    'The own pull request is merged at a head the Factory did not publish, and the proof of its own content could not be compared yet ' +
+      '(PROOF_NOT_COMPARED:COMPARISON_FILES_CAPPED). Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and no action is needed.',
+  );
+  assert.equal(
     deliveryNextStep('watching', 'merge-unconfirmed', ['MERGE_TRUNK_UNCONFIRMED:TRUNK_COMPARE_READ_FAILED']),
-    /reaches the trunk/,
+    'The own pull request is merged, but no read proved yet that its merge commit reaches the trunk (a merge of the whole stack keeps ' +
+      'every pull request on the base it had): nothing is delivered and nothing is refused; the reach is read again on a later cycle.',
     'the trunk reach wait keeps its own explanation',
+  );
+});
+
+test('the confirmed merge of a proved head keeps the merge facts and carries the proof', () => {
+  const proof = {
+    base: 'w-base',
+    baseHead: proofBaseHead,
+    baseMerged: proofMergeCommit,
+    publishedHead: proofPublished,
+    mergedHead: proofMerged,
+  };
+  const decided = mergedWithProof(facts({ headSha: proofMerged }), proof);
+  assert.equal(decided.outcome, 'merged');
+  assert.deepEqual(decided.outcome === 'merged' && decided.proof, proof);
+  assert.deepEqual(
+    mergedWithProof(facts({ headSha: proofMerged, mergedAt: null }), proof),
+    { outcome: 'merge-unconfirmed', reasons: ['MERGE_EVIDENCE_INCOMPLETE'] },
+    'without the merge instant nothing is delivered',
   );
 });
