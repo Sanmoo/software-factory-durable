@@ -9,6 +9,7 @@ import type { ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src
 import type { HandoffEvent, Invocation } from '../../src/workers/index.js';
 import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, writtenContext, type Remote } from './doubles.js';
 import { untilHolds } from '../runner/budget.js';
+import { definitionDouble, type DefinitionDouble } from './definition-doubles.js';
 import { createHash } from 'node:crypto';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -92,6 +93,10 @@ type Options = {
   onBuilder?: () => void;
   /** What the Builder's host answers to the review context write (default: written). */
   context?: { status: 'failure'; code: string };
+  /** Held until the test lets the Builder hand off: the seam between its activation and the Reviewers it launches. */
+  holdHandoff?: Promise<void>;
+  /** The Factory definition of a repository this Control follows, over the doubles of this harness. */
+  definition?: (context: { execution: ReturnType<typeof doubles> }) => DefinitionDouble;
 };
 
 function doubles(world: Remote, control: () => Control, options: Options = {}) {
@@ -209,6 +214,7 @@ function doubles(world: Remote, control: () => Control, options: Options = {}) {
                 const event = pending;
                 pending = null;
                 if (!event) await done;
+                if (options.holdHandoff) await options.holdHandoff;
                 return event;
               },
             },
@@ -261,11 +267,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: Opt
   const remote: Remote = options.remote ?? { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(remote);
   const execution = doubles(remote, () => control!, options);
+  const definition = options.definition?.({ execution });
   const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: execution.ports,
+    ...(definition ? { definition: definition.port } : {}),
     access: {
       tracker: github.tracker,
       repository: github.repository,
@@ -287,7 +295,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: Opt
     await untilHolds('condition', async () => predicate(await work()), 5);
     return (await work())!;
   };
-  return { execution, work, until, time };
+  return { execution, work, until, time, definition };
 }
 const ended = (work: WorkView | undefined) => work?.execution?.slot.held === false || work?.execution?.state === 'held';
 
@@ -599,4 +607,43 @@ test('an Opinion of an attempt with resubmission requests leaves its history lin
   );
   const round = work.execution!.review!.rounds[0]!;
   assert.deepEqual([round.reviewers.spec.opinion!.resubmissions, round.conclusion], [[{ code: 'parse', messageSha256: 'a'.repeat(64) }], 'clean']);
+});
+
+test('a Reviewer launched after an applied definition runs the profile of the definition its Execution fixed', async t => {
+  let releaseHandoff!: () => void;
+  const holdHandoff = new Promise<void>(resolve => (releaseHandoff = resolve));
+  const first = 'a'.repeat(40);
+  const next = 'b'.repeat(40);
+  const h = await harness(t, {
+    holdHandoff,
+    definition: ({ execution }) =>
+      definitionDouble({
+        start: first,
+        compositions: {
+          [first]: { execution: execution.ports },
+          // The applied definition composes other Reviewer profiles: only the definition the Execution fixed can explain what it launches.
+          [next]: {
+            execution: {
+              ...execution.ports,
+              reviews: { reviewer: { modelBudget: 'reviewer-v1', imageSourceMaxBytes: 999 } } as never,
+            },
+          },
+        },
+      }),
+  });
+  await untilHolds('the Builder is activated', async () => h.execution.calls.some(call => call.kind === 'activate-builder'), 5);
+  assert.equal((await h.work())!.execution!.definitionCommit, first, 'the Execution fixed the definition in force');
+  // The Operator merges a definition whose Reviewers run another profile while the Builder is about to hand off.
+  h.definition!.merge(next);
+  h.time.advance();
+  await h.time.sleeping();
+  assert.equal(h.definition!.commit(), next, 'the applied definition is the one in force in the same controller');
+  releaseHandoff();
+  const work = await h.until(ended);
+  const reviewers = h.execution.invocations.filter(item => item.context.role !== 'builder');
+  assert.equal(reviewers.length, 2);
+  for (const reviewer of reviewers)
+    assert.equal(reviewer.imageSourceMaxBytes, 5242880, `${reviewer.context.role} ran the Reviewer profile the Execution fixed`);
+  assert.equal(work.execution!.definitionCommit, first, 'the Execution ended in the definition it fixed');
+  assert.equal(work.execution!.review!.rounds.length, 1, 'the round of that Execution concluded');
 });

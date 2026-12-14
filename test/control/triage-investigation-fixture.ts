@@ -12,6 +12,7 @@ import type {
   AccessDependencies,
   Control,
   AdapterExecutionPorts,
+  FactoryDefinitionPort,
   TicketSource,
   TriageClock,
   TriagePorts,
@@ -182,6 +183,8 @@ export async function triageWorld(
      * world would have used). A composed journey gives the production composition over the gh world or the Jira HTTP world here.
      */
     access?: (doubles: AccessDependencies) => AccessDependencies | Promise<AccessDependencies>;
+    /** The Factory definition of a repository this Control follows, over the Triage ports and the access of this world. */
+    definition?: (context: { ports: TriagePorts; access: AccessDependencies }) => FactoryDefinitionPort;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-triage-inv-'));
@@ -286,10 +289,12 @@ export async function triageWorld(
       sources: options.sources,
       trackers: { jira: jira.tracker },
     };
+    const definition = options.definition?.({ ports, access: doubles });
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
       access: options.access ? await options.access(doubles) : doubles,
+      ...(definition ? { definition } : {}),
       polling: { intervalSeconds: 60, clock: time.clock },
       triage: ports,
       triageDetails: createTriagerDetails(root),
