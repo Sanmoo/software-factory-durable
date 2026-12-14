@@ -533,6 +533,11 @@ test('a pile whose upper heads GitHub rewrote before their merges delivers every
     .map(call => (call.args as { selection: { branch: string; expectedTip: string } }).selection);
   assert.ok(selections.some(selection => selection.branch === middle.branch && selection.expectedTip === rewritten.middle));
   assert.ok(selections.some(selection => selection.branch === top.branch && selection.expectedTip === rewritten.top));
+  assert.deepEqual(
+    [(deliveredMiddle.previousExecutions?.length ?? 0) + (deliveredMiddle.execution ? 1 : 0), deliveredMiddle.questions.length],
+    [1, 0],
+    'the proof spends no Execution and opens no Question',
+  );
 });
 
 test('an upper pull request read before its Base is Delivered stays merge-unconfirmed and is delivered in a later cycle', async t => {
@@ -644,4 +649,33 @@ test('a Work cancelled by its Ticket closing after the refusal is delivered when
   assert.ok(events.indexOf('cancel-requested') < events.indexOf('delivery-confirmed'));
   assert.match(detailOf(work, 'delivery-confirmed') ?? '', /cancel-requested:/);
   assert.ok(work.history.some(item => item.event === 'delivery-content-proved' && item.detail.includes(top.head) && item.detail.includes(rewritten)));
+});
+
+test('a proof read that does not conclude leaves the merge unconfirmed with the code of the read and reads it again', async t => {
+  const h = await stackHarness(t, [
+    { number: 3, pr: 42, branch: 'factory/3-a', base: 'main', head: sha('1') },
+    { number: 4, pr: 43, branch: 'factory/4-b', base: 'factory/3-a', head: sha('2') },
+  ]);
+  const bottom = h.byNumber[3]!,
+    top = h.byNumber[4]!;
+  const rewritten = sha('4');
+  h.github.pulls[42] = mergedPull(bottom, bottom.head, sha('6'));
+  h.github.pulls[43] = openPull(top);
+  await h.desk().cycle();
+  assert.equal((await h.work(3)).result, 'delivered');
+  h.github.proof = () => 'unavailable';
+  h.github.pulls[43] = mergedPull(top, rewritten, sha('7'));
+  await h.desk().cycle();
+  let work = await h.work(4);
+  assert.equal(work.result, 'open');
+  assert.deepEqual(work.delivery?.observations.at(-1)?.outcome === 'merge-unconfirmed' && work.delivery.observations.at(-1)?.reasons, [
+    'PROOF_NOT_COMPARED:GITHUB_QUERY_FAILED',
+  ]);
+  assert.match(work.delivery!.nextStep, /could not be compared yet \(PROOF_NOT_COMPARED:GITHUB_QUERY_FAILED\)/);
+  assert.match(work.delivery!.nextStep, /reads it again on a later cycle and no action is needed/);
+  h.github.proof = query => samePatch(query);
+  await h.desk().cycle();
+  work = await h.work(4);
+  assert.equal(work.result, 'delivered');
+  assert.equal(work.delivery?.merge?.headSha, rewritten);
 });
