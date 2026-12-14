@@ -3269,6 +3269,8 @@ export type UsageView = {
   environmentBuilds?: (EnvironmentBuildsView & { adapter: string })[];
   /** Installation scope only. The Triages' tokens, never summed into `works` or `total`. */
   triage?: TriageUsageView;
+  /** Installation scope only. The cost of the Retros, apart from the cost of any Work (the Retrospector is no Work's role). */
+  retros?: RetroUsageView;
   limitations: string[];
 };
 /** One external/derived observation behind the view, with its instant, freshness and completeness (spec §12.1). */
@@ -4164,6 +4166,16 @@ export type TriageUsageView = {
   note: string;
 };
 // ---- The Retro: what the operator sees of the Retros the factory registered by command ----
+/** The cost of the installation's Retros: each one's measured (or unavailable) session cost, and their sum. */
+export type RetroUsageView = {
+  /** `none`: no Retro was registered; `partial`: some Retro's cost is not measurable; `unavailable`: none is. */
+  state: 'none' | 'measured' | 'partial' | 'unavailable';
+  /** The sum of the measured costs; null until something was measured. */
+  usd: number | null;
+  count: number;
+  items: { retro_id: string; repository: string; state: RetroSummaryView['state']; usd: number | null }[];
+  note: string;
+};
 /**
  * One Work a Retro handed to the Retrospector (a difficult Work), with the signals that made it so, what it spent and what the
  * Retrospector's result said of it: no state before the result is recorded.
