@@ -13,15 +13,32 @@ export const skillPackIdList = 'src/contracts/skill-pack.ts';
 
 type ManifestFile = { path: string; sha256: string };
 type Manifest = { id: string; version: string; guestDirectory: string; prompts: { name: string; path: string }[]; files: ManifestFile[] };
-type Base = { id: string; tree: string };
 export type SkillPackVersion = { id: string; changed: string[] };
 
 const manifestPath = `${skillPackSource}/manifest.json`;
 const conflictMarkers = /^(?:<{7}|={7}|>{7})(?: |$)/m;
 const idsList = /export const factorySkillPackIds = \[[\s\S]*?\] as const;/;
 
-const git = (root: string, args: string[], env: NodeJS.ProcessEnv = process.env): string =>
-  execFileSync('git', args, { cwd: root, encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+// Git always reads and writes the repository it is given: the variables an enclosing hook or shell exports (GIT_DIR, GIT_INDEX_FILE,
+// GIT_WORK_TREE, ...) would point it at another one, so only the variables a call sets on purpose survive.
+const redirected = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_INDEX_FILE',
+  'GIT_NAMESPACE',
+  'GIT_CEILING_DIRECTORIES',
+];
+const environment = (extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const env = { ...process.env, ...extra };
+  for (const name of redirected) if (!(name in extra)) delete env[name];
+  return env;
+};
+
+const git = (root: string, args: string[], extra: NodeJS.ProcessEnv = {}): string =>
+  execFileSync('git', args, { cwd: root, encoding: 'utf8', env: environment(extra), stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
 const versionNumber = (id: string): number => {
   const found = /^factory-skills-v(\d+)$/.exec(id);
@@ -31,8 +48,9 @@ const versionNumber = (id: string): number => {
 
 const manifestOf = (root: string): Manifest => JSON.parse(readFileSync(join(root, manifestPath), 'utf8')) as Manifest;
 
-// The base of the repository's own rule: origin/main first, main when the clone has no remote, both read through git like the versions test.
-const baseOf = (root: string): Base => {
+// The version the upstream branch published, read through git like the versions test does: origin/main first, main when the clone has
+// no remote.
+const upstreamOf = (root: string): Published => {
   const ref = ['origin/main', 'main'].find(candidate => {
     try {
       git(root, ['rev-parse', '--verify', '-q', `${candidate}:${skillPackSource}`]);
@@ -41,7 +59,7 @@ const baseOf = (root: string): Base => {
       return false;
     }
   });
-  if (!ref) throw new Error(`SKILL_PACK_BASE_MISSING: neither origin/main nor main carries ${skillPackSource}`);
+  if (!ref) throw new Error(`SKILL_PACK_UPSTREAM_MISSING: neither origin/main nor main carries ${skillPackSource}`);
   const manifest = JSON.parse(git(root, ['show', `${ref}:${manifestPath}`])) as { id: string };
   return { id: manifest.id, tree: git(root, ['rev-parse', `${ref}:${skillPackSource}`]) };
 };
@@ -49,10 +67,10 @@ const baseOf = (root: string): Base => {
 // The tree of the source as the working tree holds it, hashed by git through an index of its own: the repository's index is never touched.
 const sourceTree = (root: string): string => {
   const directory = mkdtempSync(join(tmpdir(), 'skill-pack-tree-'));
-  const env = { ...process.env, GIT_INDEX_FILE: join(directory, 'index') };
+  const index = { GIT_INDEX_FILE: join(directory, 'index') };
   try {
-    git(root, ['add', '--all', '--', skillPackSource], env);
-    return git(root, ['rev-parse', `${git(root, ['write-tree'], env)}:${skillPackSource}`], env);
+    git(root, ['add', '--all', '--', skillPackSource], index);
+    return git(root, ['rev-parse', `${git(root, ['write-tree'], index)}:${skillPackSource}`], index);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -97,11 +115,11 @@ const withHashes = (root: string, manifest: Manifest, rewritten: ReadonlyMap<str
   })),
 });
 
-// The source takes the next number after the highest one registered, with the base among them: a Work that chose an id main already
+// The source takes the next number after the highest one registered, with the upstream among them: a Work that chose an id main already
 // published gets the one after it, and the numbering never repeats.
-const renew = (root: string, manifest: Manifest, base: Base): SkillPackVersion => {
+const renew = (root: string, manifest: Manifest, upstream: Published): SkillPackVersion => {
   const published = publishedVersions(root);
-  const registered = published.some(version => version.id === base.id) ? published : [...published, { id: base.id, tree: base.tree }];
+  const registered = published.some(version => version.id === upstream.id) ? published : [...published, upstream];
   const id = `factory-skills-v${Math.max(...registered.map(version => versionNumber(version.id))) + 1}`;
   const guestDirectory = manifest.guestDirectory.replaceAll(manifest.id, id);
   const prompts = new Map(
@@ -130,10 +148,10 @@ const refreshHashes = (root: string, manifest: Manifest): SkillPackVersion => {
 export function writeSkillPackVersion(root: string): SkillPackVersion {
   const conflicts = conflicting(root);
   if (conflicts.length) throw new Error(`SKILL_PACK_CONFLICT: conflict markers in ${conflicts.join(', ')}`);
-  const base = baseOf(root);
+  const upstream = upstreamOf(root);
   const manifest = manifestOf(root);
-  if (sourceTree(root) === base.tree) return { id: manifest.id, changed: [] };
-  return versionNumber(manifest.id) <= versionNumber(base.id) ? renew(root, manifest, base) : refreshHashes(root, manifest);
+  if (sourceTree(root) === upstream.tree) return { id: manifest.id, changed: [] };
+  return versionNumber(manifest.id) <= versionNumber(upstream.id) ? renew(root, manifest, upstream) : refreshHashes(root, manifest);
 }
 
 if (import.meta.main) {
