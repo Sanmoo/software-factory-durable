@@ -41,10 +41,11 @@ test('the source changes only under a new id, and the id it replaces is publishe
     return t.skip('no main with the single source in this clone');
   }
   const current = git('rev-parse', `HEAD:${skillPackSource}`);
-  if ((await sourceId()) === main.id) assert.equal(current, main.tree, `${main.id} was edited: a change to the source needs a new id`);
+  if ((await sourceId()) === main.id)
+    assert.equal(current, main.tree, `${main.id} was edited: a change to the source needs a new id, which npm run skill-pack:version gives it`);
   else
     assert.ok(
       publishedVersions('.').some(version => version.id === main.id && version.tree === main.tree),
-      `${main.id} must be published as ${main.tree}`,
+      `${main.id} must be published as ${main.tree}: npm run skill-pack:version registers it`,
     );
 });
