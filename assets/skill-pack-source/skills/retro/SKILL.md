@@ -42,7 +42,7 @@ must be one that was handed to you, with the moment (a file, a command, a commen
 advice is not a Candidate: if you cannot name the moment, you have nothing to propose.
 
 - A **mechanical** error — a file in the wrong place, a command that a script would get right, a step nobody runs — asks for an
-  **automated check** (`automated-check`): a test, a lint rule, a gate the Factory runs.
+  **automated check** (`automated-check`): a test, a lint rule, a quality gate the Factory runs.
 - Only what is **judgement** becomes a rule in prose (`review-standard`, `agents-md`): the documented standards of the repository that
   the Standards reviewer reads, or the repository's `AGENTS.md` (`agents-md`; the repository's own, never a global one).
 - The categories are `navigation` (the agent could not find its way in the repository), `automated-check`, `review-standard`,

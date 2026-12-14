@@ -25,11 +25,12 @@ export type RetroWorkIndex = {
   opinions: readonly { round: number; role: string; conclusion: string; code: string | null }[];
   findings: readonly { round: number; role: string; summary: string }[];
   treatments: readonly { round: number; role: string; finding: string; outcome: string; justification: string | null }[];
-  validations: readonly { at: string; gate: string; outcome: string; code: string | null }[];
+  /** What its Builder declared of each gate of the repository on delivery, and the reason it gave for a failure or a gate not run. */
+  validations: readonly { at: string; gate: string; outcome: string; reason: string | null }[];
 };
 
 /** An absolute path of the Host, in a text a person wrote (a Reviewer's finding, a Correction's subject): never in the index. */
-const hostPath = /(?<![:\w/])\/(?:[\w.-]+\/)+[\w.-]*/g;
+const hostPath = /(?<![:\w/])\/(?:[\w.-]+\/?)+/g;
 
 /** The text without the absolute paths it may carry, so the index never names one: a URL and a relative path are kept as they are. */
 export const withoutHostPaths = (text: string) => text.replace(hostPath, '<path>');
@@ -89,7 +90,7 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
     ),
     ...section(
       'Validations',
-      facts.validations.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.code)}`),
+      facts.validations.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.reason)}`),
     ),
   ].join('\n');
 }

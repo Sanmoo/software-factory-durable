@@ -4,6 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorPorts, RetroSummaryView } from '../types.js';
+import { ticketLabel } from '../rules/admission.js';
+import { executionsOf } from '../rules/executions.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
 import { difficultWorkSignals } from '../rules/retro.js';
 import { retroWorkIndexText, type RetroWorkIndex } from '../rules/retro-index.js';
@@ -19,6 +21,7 @@ import {
   recordRetroResult,
   recordRetroUsage,
   startRetroAttempt,
+  workFactsOf,
   type RetroUsageRecord,
 } from './retro.js';
 import type { Session } from './store.js';
@@ -50,8 +53,6 @@ export const retroFailures = {
 /** What the clone of the Retro's repository is made from: the repository, the branch of its base and the identities of the fetch. */
 type CloneFacts = { repository: string; base: string; repositoryId: number; installationId: number };
 
-/** The executions of the Work, oldest first (the current one last). */
-const executionsOfWork = (work: WorkRecord) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 /** The moments one Execution gives the timeline: its reservation, its start and how it ended. */
 function executionMoments(execution: ExecutionView, current: boolean): { at: string; what: string }[] {
   const which = current ? 'current Execution' : 'earlier Execution';
@@ -83,41 +84,12 @@ const otherMoments = (work: WorkRecord) => [
 
 /** The moments of the Work's record, oldest first: what happened to it and when. */
 function timelineOf(work: WorkRecord): { at: string; what: string }[] {
-  const executions = executionsOfWork(work);
+  const executions = executionsOf(work);
   const current = work.execution;
   // A moment the record does not date (an older record, a partial one) is left out: the timeline never invents an instant.
   return [...otherMoments(work), ...executions.flatMap(execution => executionMoments(execution, execution === current)), ...correctionMoments(work)]
     .filter(moment => typeof moment.at === 'string' && moment.at.length > 0)
     .sort((left, right) => left.at.localeCompare(right.at));
-}
-
-/** The signals of the Work, as the Retro's own rule reads them from its record. */
-function signalFacts(work: WorkRecord, executions: readonly ExecutionView[], costUsd: number | null) {
-  const refusals = (gate: 'preservation' | 'description') =>
-    executions.reduce(
-      (total, execution) =>
-        total +
-        (gate === 'preservation'
-          ? (execution.preservationGate?.attempts.filter(attempt => attempt.outcome === 'refused').length ?? 0)
-          : (execution.publicationDescriptionGate?.attempts.length ?? 0) + (execution.inBootPublication?.descriptionGate?.attempts.length ?? 0)),
-      0,
-    );
-  return difficultWorkSignals({
-    work_id: work.work_id,
-    ticket: `${work.ticket.repository}#${work.ticket.number}`,
-    result: work.result,
-    details: true,
-    passed: false,
-    corrections: (work.corrections?.length ?? 0) + (work.correction ? 1 : 0),
-    losses: work.losses?.length ?? 0,
-    recoveries: executions.filter(execution => execution.interruption?.reason === 'OPERATIONAL_RECOVERY').length,
-    questions: work.questions.length,
-    budgetExhausted: work.costMeasurement != null,
-    preservationGateRefusals: refusals('preservation'),
-    descriptionGateRefusals: refusals('description'),
-    humanCommits: work.incorporationReports?.length ?? 0,
-    costUsd: costUsd ?? 0,
-  });
 }
 
 /** The review rounds of every Execution of the Work, oldest first. */
@@ -143,17 +115,27 @@ function reviewFacts(rounds: ReturnType<typeof roundsOfWork>) {
   };
 }
 
-/** The gate checks of the Work: every refusal and acceptance of its Preservation gate, and where its readiness stands. */
-function validationFacts(work: WorkRecord, executions: readonly ExecutionView[]) {
-  const gates = executions.flatMap(execution =>
-    (execution.preservationGate?.attempts ?? []).map(attempt => ({
-      at: attempt.at,
-      gate: 'preservation',
-      outcome: attempt.outcome,
-      code: attempt.code ?? null,
-    })),
+/**
+ * The Validations of the Work: the gates of the repository its Builder declared on delivery, with the result it declared of each and the
+ * reason it gave for a failure or a gate not run.
+ */
+function validationFacts(executions: readonly ExecutionView[]) {
+  return executions.flatMap(execution => {
+    const verification = execution.review?.verification;
+    if (verification) return verification.gates.map(gate => ({ at: verification.at, gate: gate.id, outcome: gate.outcome, reason: gate.reason }));
+    // A Work recorded before the end-of-Execution verification: the last capture of its Builder declared the same gates.
+    const captured = [...(execution.review?.rounds ?? [])].reverse().find(round => (round.declarations?.gates.length ?? 0) > 0);
+    const at = captured?.handoff.at;
+    if (at === undefined) return [];
+    return (captured?.declarations?.gates ?? []).map(gate => ({ at, gate: gate.id, outcome: gate.outcome, reason: gate.reason }));
+  });
+}
+
+/** The reasons of the Work's Corrections, the closed ones and the one under way, each at the moment its Correction opened. */
+function correctionReasons(work: WorkRecord) {
+  return [...(work.corrections ?? []), ...(work.correction ? [work.correction] : [])].flatMap(correction =>
+    (correction.reasons ?? []).map(reason => ({ at: correction.openedAt, code: reason.code, subject: reason.subject ?? null })),
   );
-  return [...gates, ...(work.readiness ? [{ at: work.readiness.since, gate: 'readiness', outcome: work.readiness.internal, code: null }] : [])];
 }
 
 /**
@@ -161,23 +143,23 @@ function validationFacts(work: WorkRecord, executions: readonly ExecutionView[])
  * requests, the human commits incorporated, the Opinions, the Findings, the Treatments, the Validations and the cost. Nothing of the Host.
  */
 export function retroIndexFacts(work: WorkRecord, costUsd: number | null): RetroWorkIndex {
-  const executions = executionsOfWork(work);
+  const executions = executionsOf(work);
   const rounds = roundsOfWork(executions);
   const review = reviewFacts(rounds);
+  // The signals say what made the Work difficult, read exactly as the rule that chose it reads them.
+  const facts = workFactsOf(work, { details: true, passed: false, costUsd: costUsd ?? 0 });
   return {
-    ticket: `${work.ticket.repository}#${work.ticket.number}`,
+    ticket: facts.ticket,
     repository: work.repository.repository,
     result: work.result,
     costUsd,
-    signals: signalFacts(work, executions, costUsd),
+    signals: difficultWorkSignals(facts),
     timeline: timelineOf(work),
-    corrections: (work.corrections ?? []).flatMap(correction =>
-      (correction.reasons ?? []).map(reason => ({ at: correction.openedAt, code: reason.code, subject: reason.subject ?? null })),
-    ),
+    corrections: correctionReasons(work),
     humanRepairs: (work.feedback?.requests ?? []).map(request => ({ at: request.recordedAt, what: `human repair request: ${request.code}` })),
     humanCommits: (work.incorporationReports ?? []).map(report => ({ at: report.recordedAt, commit: report.publishedTip, summary: report.body })),
     ...review,
-    validations: validationFacts(work, executions),
+    validations: validationFacts(executions),
   };
 }
 
@@ -275,7 +257,7 @@ export function createRetrospections(deps: {
       attempt,
       activation: retrospectorActivation({
         works: works.map((work, position) => ({
-          ticket: `${work.ticket.repository}#${work.ticket.number}`,
+          ticket: ticketLabel(work.ticket),
           signals: facts[position]!.signals,
           file: `${work.work_id}.md`,
         })),

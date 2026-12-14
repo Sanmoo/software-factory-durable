@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { until } from '../runner/budget.js';
+import { retroIndexFacts } from '../../src/control/durable/retro-investigation.js';
+import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import { call, firstPrompt, toolNames, toolResults } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
 import type { SeededWork } from './retro-fixture.js';
 
 // A Retro with a difficult Work launches the Retrospector in the Investigation Environment (in process) and its result is recorded by the
-// real session of the `retro` role. Nothing is published: this ticket records the result and completes the Retro.
+// real session of the `retro` role. Nothing is published: the result is recorded and the Retro completes.
 
 /** The delivered Work with a Correction: the difficult one every scenario hands over. */
 const difficult: SeededWork = { number: 1, patch: { result: 'delivered', corrections: [{ correctionId: 'c-1' } as never] } };
 /** The delivered Work without a signal: it is not difficult, and a Retro that completes passes it. */
 const easy: SeededWork = { number: 2, patch: { result: 'delivered' } };
 
-test('AC2/AC3/AC5/AC6: the Retrospector reads the index and the clone, registers one Candidate, and the CLI shows the completed Retro', async t => {
+test('the Retrospector reads the index and the clone, registers one Candidate, and the CLI shows the completed Retro', async t => {
   const w = await retroWorld(t, {
     works: [difficult, easy],
     // One act of the session: read the clone's history and the index with the shell, then register the result.
@@ -112,7 +114,7 @@ test('AC2/AC3/AC5/AC6: the Retrospector reads the index and the clone, registers
   );
 });
 
-test('AC7: a result outside the format fails the attempt with a code, and the Works of the Retro stay eligible', async t => {
+test('a result outside the format fails the attempt with a code, and the Works of the Retro stay eligible', async t => {
   let refusals = 0;
   let workId = '';
   const w = await retroWorld(t, {
@@ -148,7 +150,7 @@ test('AC7: a result outside the format fails the attempt with a code, and the Wo
   );
 });
 
-test('AC4: the result of the Retrospector comes through the completion tool only: a final message registers nothing', async t => {
+test('the result of the Retrospector comes through the completion tool only: a final message registers nothing', async t => {
   const w = await retroWorld(t, {
     works: [difficult],
     script: [() => 'Investigação concluída: nada a propor.'],
@@ -156,4 +158,104 @@ test('AC4: the result of the Retrospector comes through the completion tool only
   const registered = await w.runRetro();
   const failed = await w.settled(registered.retro_id, 'failed');
   assert.equal(failed.code, 'RETRO_RESULT_NOT_RECORDED');
+});
+
+test('the index of a Jira Work carries its key, every reason of its Corrections and the signal of a spent budget', async t => {
+  const rich: SeededWork = {
+    number: 3,
+    patch: {
+      result: 'delivered',
+      // A Work of the Jira source of the same repository: its Ticket is a key, never the fields of a GitHub issue.
+      ticket: { tracker: 'jira', siteId: 'site-1', issueId: 'issue-3', key: 'PAG-3', url: 'https://jira.invalid/browse/PAG-3' },
+      corrections: [
+        {
+          correctionId: 'c-1',
+          openedAt: '2026-01-02T00:00:00.000Z',
+          closedAt: '2026-01-03T00:00:00.000Z',
+          outcome: 'published',
+          reasons: [{ code: 'failed-check', subject: 'ci' }],
+        } as never,
+      ],
+      // The Correction under way gives the index its reasons as well, at the moment it opened.
+      correction: { correctionId: 'c-2', openedAt: '2026-01-04T00:00:00.000Z', reasons: [{ code: 'review-finding', subject: 'the page' }] } as never,
+      // The corrections budget gave out: a signal of its own, which the index must show.
+      budget: {
+        corrections: { limit: 1, granted: 0, consumed: 1, reserved: null },
+        recoveries: { limit: 2, granted: 0, consumed: 0, reserved: null },
+        continuations: { limit: 1, granted: 0, consumed: 0, reserved: null },
+      } as never,
+    },
+  };
+  const w = await retroWorld(t, {
+    works: [rich],
+    script: [
+      body => {
+        const index = /one file under (\S+):/.exec(firstPrompt(body))?.[1];
+        assert.ok(index, 'the activation names the index directory');
+        return call('bash', { command: `cat ${index}/*.md` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.match(seen, /^# Work PAG-3$/m, 'a Jira Work is named by its key, never by fields a GitHub Ticket has');
+        assert.match(seen, /- Signals: correction, budget-exhausted/);
+        assert.match(seen, /failed-check · ci/, 'a closed Correction gives its reasons');
+        assert.match(seen, /review-finding · the page/, 'the Correction under way gives its reasons too');
+        return call('concluir_retro', { works: [{ work_id: w.ids[0]!, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  const registered = await w.runRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.deepEqual(
+    retro.works.map(work => [work.ticket, work.signals]),
+    [['PAG-3', ['correction', 'budget-exhausted']]],
+    'the CLI names the Jira Work by its key, with the signals that made it difficult',
+  );
+});
+
+test('a Validação of the index is the gate the Builder declared on delivery, with the reason it gave', () => {
+  const record = (review: unknown) =>
+    ({
+      work_id: 'w-1',
+      ticket: { tracker: 'github', repository: 'acme/project', number: 7 },
+      repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+      result: 'delivered',
+      authorization: { observedAt: '2026-01-01T00:00:00.000Z' },
+      questions: [],
+      previousExecutions: [],
+      execution: { executionId: 'e-1', slot: { reservedAt: '2026-01-01T00:00:00.000Z' }, mode: 'ci', start: null, end: null, review },
+    }) as unknown as WorkRecord;
+  const verified = retroIndexFacts(
+    record({
+      rounds: [],
+      verification: {
+        at: '2026-01-05T00:00:00.000Z',
+        gates: [
+          { id: 'test:ci', outcome: 'passed', reason: null },
+          { id: 'typecheck', outcome: 'failed', reason: 'two type errors' },
+        ],
+      },
+    }),
+    2,
+  );
+  assert.deepEqual(verified.validations, [
+    { at: '2026-01-05T00:00:00.000Z', gate: 'test:ci', outcome: 'passed', reason: null },
+    { at: '2026-01-05T00:00:00.000Z', gate: 'typecheck', outcome: 'failed', reason: 'two type errors' },
+  ]);
+  // A Work recorded before the end-of-Execution verification: the same gates come from the last capture of its Builder.
+  const captured = retroIndexFacts(
+    record({
+      rounds: [
+        {
+          round: 1,
+          reviewers: {},
+          handoff: { at: '2026-01-04T00:00:00.000Z' },
+          declarations: { gates: [{ id: 'test:ci', outcome: 'not-run', reason: 'no time' }] },
+        },
+      ],
+      verification: null,
+    }),
+    null,
+  );
+  assert.deepEqual(captured.validations, [{ at: '2026-01-04T00:00:00.000Z', gate: 'test:ci', outcome: 'not-run', reason: 'no time' }]);
 });

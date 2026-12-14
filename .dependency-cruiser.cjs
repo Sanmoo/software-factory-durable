@@ -36,7 +36,7 @@ const compositions = {
   worker: ['contracts', 'workers', 'protocol', 'records'],
   // Spec #68 §6: the agent of a Triager attempt runs the Workers session with the shell of the Sandbox's Investigation Environment.
   triager: ['contracts', 'workers', 'sandbox', 'protocol', 'records'],
-  // Spec #952 ticket #955: the agent of a Retrospector attempt runs the same session machinery with the shell of the environment.
+  // The agent of a Retrospector attempt runs the Workers session with the shell of the Investigation Environment, and never the Control.
   retrospector: ['contracts', 'workers', 'sandbox', 'protocol', 'records'],
   // `factory web`: the Painel and the parser of its own config.yaml block, never the Sandbox the rest of the configuration names.
   dashboard: ['contracts', 'protocol', 'dashboard'],

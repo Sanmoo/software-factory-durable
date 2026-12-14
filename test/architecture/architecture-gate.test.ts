@@ -198,6 +198,23 @@ test('architecture gate enforces worker composition and CLI type-only access to 
     'src/entrypoints/worker.ts',
     'src/control/index.ts',
   );
+  // The agent of one Retrospector attempt runs the Workers session and the Sandbox shell, and never reaches the Control.
+  await rejects(
+    {
+      'src/control/index.ts': 'export const run = () => 1;',
+      'src/entrypoints/retrospector.ts': "export { run } from '../control/index.js';",
+    },
+    'composition:retrospector',
+    'src/entrypoints/retrospector.ts',
+    'src/control/index.ts',
+  );
+  const admitted = await analyze({
+    'src/workers/index.ts': 'export const runRetrospectorAgent = () => 1;',
+    'src/sandbox/index.ts': 'export const createInvestigationEnvironment = () => 1;',
+    'src/entrypoints/retrospector.ts':
+      "export { runRetrospectorAgent } from '../workers/index.js'; export { createInvestigationEnvironment } from '../sandbox/index.js';",
+  });
+  assert.deepEqual(admitted.violations, []);
   await rejects(
     {
       'src/control/index.ts': 'export const run = () => 1;',

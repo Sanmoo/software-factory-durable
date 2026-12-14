@@ -875,11 +875,6 @@ export class FactoryWorld {
     session.calendar += Math.max(0, Date.parse(instant) - (Date.now() + session.calendar)) + 1000;
   }
 
-  /**
-   * Lets the factory work, a polling cycle at a time, until `probe` sees what the step expects. Work the factory does between cycles (a
-   * boot, an agent's launch) is not tied to them, so the bound is a number of cycles, never a point where it looks idle. A stopped factory
-   * runs no cycle: `probe` looks once.
-   */
   /** The Retro the operator registered, once `holds` accepts it as the CLI shows it. */
   untilRetro(holds: (retro: RetroSummaryView) => boolean, missing = 'a CLI não mostra a Retro esperada'): Promise<RetroSummaryView> {
     return this.until(
@@ -891,6 +886,11 @@ export class FactoryWorld {
     );
   }
 
+  /**
+   * Lets the factory work, a polling cycle at a time, until `probe` sees what the step expects. Work the factory does between cycles (a
+   * boot, an agent's launch) is not tied to them, so the bound is a number of cycles, never a point where it looks idle. A stopped factory
+   * runs no cycle: `probe` looks once.
+   */
   async until<T>(missing: () => string, probe: () => Promise<T | undefined> | T | undefined): Promise<T> {
     if (this.stopped) {
       const value = await probe();
@@ -1203,7 +1203,7 @@ export class FactoryWorld {
     return (result.json as { retro: RetroSummaryView }).retro;
   }
 
-  /** `factory retro cancel <Ticket>`: the operator cancels the Ticket's Triage request. */
+  /** `factory triage cancel <Ticket>`: the operator cancels the Ticket's Triage request. */
   async operatorCancelsTriage(name?: string) {
     const { cli } = await this.factory();
     const result = await cli('triage', 'cancel', this.ticketReference(name));
