@@ -1,27 +1,10 @@
 import assert from 'node:assert/strict';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
-import type { OwnPullRequestFacts } from '../../src/code-repository/index.js';
-import type {
-  AccessDependencies,
-  AdapterExecutionPorts,
-  Control,
-  ControlInput,
-  ControlStatus,
-  FactoryDefinitionInForce,
-  FactoryDefinitionPort,
-  ListView,
-  ShowView,
-  WorkView,
-} from '../../src/control/types.js';
-import { initialize } from '../../src/control/durable/admission.js';
-import { openStore, type Session } from '../../src/control/durable/store.js';
-import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, remoteIssue, scope, writtenContext, type Remote } from './doubles.js';
-import { deliveryRepository, markDelivered, merged, ownFacts, seedPublishedWork } from './delivery-fixture.js';
-import { untilHolds } from '../runner/budget.js';
+import { works } from '../../src/control/durable/work-record.js';
+import { definitionHarness } from './definition-fixture.js';
+import { markDelivered, merged, seedPublishedWork } from './delivery-fixture.js';
+import { remoteIssue, scope, type Remote } from './doubles.js';
 
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite). Doubled: GitHub (tracker and code repository), the Sandbox
 // host, Workers and credentials, and the Factory definition in force, which the test applies through the port the production Host gives.
@@ -29,192 +12,7 @@ const removedCode = 'REPOSITORY_REMOVED_FROM_DEFINITION';
 const second = '2'.repeat(40);
 const third = '3'.repeat(40);
 
-function executionDoubles(world: Remote, options: { hang: () => Promise<void>; calls: string[] }): AdapterExecutionPorts {
-  const receipt = { workId: 'w', id: '99999999-2222-4333-8444-555555555555' };
-  return {
-    builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
-    sandboxes: [
-      {
-        adapter: 'sandbox',
-        capacity: 1,
-        configuration: lambdaConfiguration,
-        sandbox: {
-          ...lambdaSandbox(world),
-          async prepare(input) {
-            options.calls.push('prepare');
-            return {
-              status: 'success',
-              environment: `env-${'c'.repeat(64)}` as never,
-              seeds: [],
-              checkout: {
-                path: '/workspace/checkout',
-                repository: input.checkout.repository,
-                repositoryId: input.checkout.repositoryId,
-                base: 'main',
-                branch: input.checkout.branch,
-                baseCommit: 'a'.repeat(40),
-                origin: 'synthetic origin',
-                reused: false,
-                preparedAt: new Date().toISOString(),
-              },
-            };
-          },
-          async start() {
-            options.calls.push('start');
-            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-          },
-          async stop() {
-            options.calls.push('stop');
-            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' } as never;
-          },
-        },
-      },
-    ],
-    credentials: {
-      async issue(context) {
-        options.calls.push(`issue:${context.repository.installationId}`);
-        return {
-          delivery: { token: 'ghs_' + 'syntheticDefinitionRemoval0123456789' },
-          metadata: {
-            role: 'builder',
-            purpose: 'builder-start',
-            repository: 'acme/project',
-            repositoryId: 3,
-            installationId: context.repository.installationId,
-            permissions: { metadata: 'read', contents: 'read', issues: 'read' },
-            issuedAt: new Date().toISOString(),
-            expiresAt: new Date(Date.now() + 3600000).toISOString(),
-          },
-        };
-      },
-      async revoke() {
-        return { kind: 'not-attempted' as const, nextStep: 'synthetic' };
-      },
-    },
-    workers: {
-      async activate(invocation) {
-        options.calls.push('activate');
-        const started = options.hang().then(() => ({
-          receipt: { ...receipt, workId: invocation.context.workId },
-          invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
-          harness: 'pi' as const,
-        }));
-        const completed = started.then(() => ({ status: 'success' as const, receipt }));
-        return { worker: invocation.context.invocationId, started, completed, close() {} };
-      },
-      writeReviewContext: writtenContext,
-      async deliver(_worker, directive) {
-        options.calls.push(`deliver:${directive.kind}`);
-        return { status: directive.kind === 'credential' ? ('delivered' as const) : ('withdrawn' as const) };
-      },
-    },
-  };
-}
-
-/** One Factory definition as the operator applies it: the commit and the executable repositories it declares (in `repositories`). */
-type Applied = { commit: string; repositories: (typeof scope)[]; dependencyRepositories?: (typeof scope)[] };
-
-/** The Factory definition port the Control receives: the composition in force is replaced at the end of a polling cycle, as production does. */
-function definitionDoubles(context: { ports: AdapterExecutionPorts; access: AccessDependencies }) {
-  const composed = (applied: Applied): FactoryDefinitionInForce => ({
-    execution: context.ports,
-    access: {
-      ...context.access,
-      repositories: applied.repositories,
-      dependencyRepositories: applied.dependencyRepositories ?? [],
-      sources: applied.repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
-    },
-  });
-  let inForce: Applied = { commit: '1'.repeat(40), repositories: [scope] };
-  let pending: Applied | null = null;
-  // Every definition the test applied, and the commits an Execution holds: the composition of an older one stays while its Execution runs.
-  const known = new Map<string, Applied>([[inForce.commit, inForce]]);
-  const held = new Set<string>();
-  const port: FactoryDefinitionPort = {
-    commit: () => inForce.commit,
-    async apply() {
-      if (!pending) return null;
-      inForce = pending;
-      known.set(inForce.commit, inForce);
-      pending = null;
-      return { commit: inForce.commit, composed: composed(inForce) };
-    },
-    hold: commit => void held.add(commit),
-    release: commit => void held.delete(commit),
-    fixed: commit => {
-      const found = commit === inForce.commit || held.has(commit) ? known.get(commit) : undefined;
-      return found ? composed(found) : undefined;
-    },
-  };
-  return { port, apply: (applied: Applied) => void (pending = applied) };
-}
-
-async function harness(
-  t: { after(fn: () => Promise<void>): void },
-  input: { remote: Remote; hang?: () => Promise<void>; seed?: (session: Session) => Promise<void> },
-) {
-  const dir = await mkdtemp(join(tmpdir(), 'factory-definition-removal-'));
-  const github = githubDoubles(input.remote);
-  const deliveryState: { pull: OwnPullRequestFacts | 'unavailable'; branch: Record<string, string> } = { pull: ownFacts(), branch: {} };
-  const delivery = deliveryRepository(deliveryState);
-  const calls: string[] = [];
-  const execution = executionDoubles(input.remote, { hang: input.hang ?? (() => Promise.resolve()), calls });
-  const time = manualClock();
-  const access: AccessDependencies = {
-    tracker: github.tracker,
-    repository: {
-      ...github.repository,
-      readOwnMerge: delivery.repository.readOwnMerge!,
-      cleanupBranch: delivery.repository.cleanupBranch!,
-    },
-    repositories: [scope],
-    sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-  };
-  if (input.seed) {
-    const store = await openStore(join(dir, 'control.sqlite'));
-    await initialize(store.session);
-    await input.seed(store.session);
-    await store.close();
-  }
-  const definition = definitionDoubles({ ports: execution, access });
-  const control: Control = await openControl({
-    storagePath: join(dir, 'control.sqlite'),
-    runtimeInventory: 'empty',
-    execution,
-    access,
-    polling: { intervalSeconds: 60, clock: time.clock },
-    definition: definition.port,
-  });
-  const stop = new AbortController();
-  const running = time.watch(control.run(stop.signal));
-  t.after(async () => {
-    if (!stop.signal.aborted) stop.abort();
-    await running;
-    await rm(dir, { recursive: true, force: true });
-  });
-  await time.sleeping();
-  const works = async () => ((await control.inspect({ kind: 'list' })) as ListView).works as WorkView[];
-  const work = async (number = 3) => (await works()).find(item => item.ticket.number === number);
-  const shown = async (work_id: string) => (await control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
-  const status = async () => (await control.inspect({ kind: 'status' })) as ControlStatus;
-  const cycle = async () => {
-    time.advance();
-    await time.sleeping();
-  };
-  const until = (label: string, predicate: () => Promise<boolean> | boolean) =>
-    untilHolds(
-      label,
-      async () => {
-        if (await predicate()) return true;
-        if (time.isSleeping()) time.advance();
-        return false;
-      },
-      20,
-    );
-  const accept = (request: ControlInput) => control.accept(request);
-  return { control, github, delivery, pulls: deliveryState, calls, definition, time, works, work, shown, status, cycle, until, accept };
-}
-
+const harness = definitionHarness;
 test(
   'a repository the definition removes stops its open Work with the Operator Impediment, never interrupting the Execution it fixed',
   { timeout: 120000 },
@@ -395,4 +193,37 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
   );
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
   assert.equal(branchCalls(), 0, 'nothing of that repository is deleted');
+});
+
+test('a comment the Work still owes waits for the repository to come back: nothing of it is read or written meanwhile', { timeout: 120000 }, async t => {
+  const h = await harness(t, {
+    remote: { pulls: {}, issues: [remoteIssue(3)] },
+    // The factory starts with the repository already out of the definition; the Work still owes its Claim on the Ticket.
+    initial: [],
+    seed: async session => {
+      const work_id = await seedPublishedWork(session);
+      await session.commit(async tx => {
+        const work = (await tx.doc(works, work_id, null)).work!;
+        work.claim = {
+          claimId: 'claim-1',
+          body: 'The Software Factory took this Ticket and works on it while it has the label.',
+          recordedAt: '2026-12-14T09:00:00.000Z',
+          publication: { effectId: 'effect-1', state: 'intended', failures: 0, comment: null, code: null, updatedAt: '2026-12-14T09:00:00.000Z' },
+        };
+      }, BACKGROUND_CONTEXT);
+    },
+  });
+  await h.until('the Impediment of the removed repository', async () => Boolean((await h.work())?.impediments.some(item => item.code === removedCode)));
+  for (let pass = 0; pass < 2; pass += 1) await h.cycle();
+  const waiting = (await h.work())!;
+  assert.deepEqual(
+    [waiting.claim?.publication.state, h.github.calls.filter(call => call.method === 'findClaim' || call.method === 'postComment')],
+    ['intended', []],
+    'the Claim is neither read nor written on the removed repository',
+  );
+  // The repository comes back: the same cycle lifts the Impediment and the Claim goes out.
+  h.definition.apply({ commit: second, repositories: [scope] });
+  await h.cycle();
+  await h.until('the Claim published on the Ticket', async () => (await h.work())?.claim?.publication.state === 'published');
+  assert.equal(h.github.calls.filter(call => call.method === 'postComment').length > 0, true);
 });

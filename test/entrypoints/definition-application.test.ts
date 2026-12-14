@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   openControl,
-  type AdapterExecutionPorts,
   type ControlStatus,
   type FactoryDefinitionInForce,
   type FactoryDefinitionPort,
@@ -14,7 +13,8 @@ import {
   type WorkView,
 } from '../../src/control/index.js';
 import { liveFactoryDefinition } from '../../src/entrypoints/factory-definition.js';
-import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, remoteIssue, scope, writtenContext, type Remote } from '../control/doubles.js';
+import { executionDoubles } from '../control/definition-fixture.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 
 // A Factory definition applied at the end of a polling cycle becomes the definition in force with no
@@ -33,93 +33,6 @@ const access = (repositories: (typeof scope)[]) => ({
   sources: repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
 });
 
-function executionDoubles(world: Remote, options: { hangStart: Promise<void> }) {
-  const activations: { copyOutput: boolean | undefined; executionId: string }[] = [];
-  const issuances: { installationId: number | undefined; executionId: string }[] = [];
-  const ports: AdapterExecutionPorts = {
-    builder: { ...builderPolicies(true), modelBudget: 'builder-v1' },
-    sandboxes: [
-      {
-        adapter: 'sandbox',
-        capacity: 2,
-        configuration: lambdaConfiguration,
-        sandbox: {
-          ...lambdaSandbox(world),
-          async prepare(input) {
-            return {
-              status: 'success',
-              environment: `env-${'c'.repeat(64)}` as never,
-              seeds: [{ name: 'factory/skill-pack/factory-skills-v1', manifestSha256: 'f'.repeat(64), reused: false }],
-              checkout: {
-                path: '/workspace/checkout',
-                repository: input.checkout.repository,
-                repositoryId: input.checkout.repositoryId,
-                base: 'main',
-                branch: input.checkout.branch,
-                baseCommit: 'a'.repeat(40),
-                origin: 'synthetic origin',
-                reused: false,
-                preparedAt: new Date().toISOString(),
-              },
-            };
-          },
-          async start() {
-            return { status: 'success', boot: 'boot-11111111-2222-4333-8444-555555555555' as never };
-          },
-          async stop() {
-            return { status: 'success', cessationConfirmed: true, termination: 'unconfirmed', guestFinalization: 'observed' } as never;
-          },
-        },
-      },
-    ],
-    credentials: {
-      async issue(context) {
-        issuances.push({ installationId: context.repository.installationId, executionId: context.executionId });
-        return {
-          delivery: { token: 'ghs_' + 'syntheticBuilderGrant0123456789' },
-          metadata: {
-            role: 'builder' as const,
-            purpose: 'builder-start' as const,
-            repository: 'acme/project',
-            repositoryId: 3,
-            installationId: 2,
-            permissions: { metadata: 'read' as const, contents: 'read' as const, issues: 'read' as const },
-            issuedAt: new Date().toISOString(),
-            expiresAt: new Date(Date.now() + 3600000).toISOString(),
-          },
-        };
-      },
-      async revoke() {
-        return { kind: 'not-attempted' as const, nextStep: 'synthetic' };
-      },
-    },
-    workers: {
-      async activate(invocation) {
-        activations.push({ copyOutput: invocation.copyOutput, executionId: invocation.context.executionId });
-        const started = options.hangStart.then(() => ({
-          receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
-          invocation: { executionId: invocation.context.executionId, invocationId: invocation.context.invocationId },
-          harness: 'pi' as const,
-        }));
-        return {
-          worker: invocation.context.invocationId,
-          started,
-          completed: started.then(() => ({
-            status: 'success' as const,
-            receipt: { workId: invocation.context.workId, id: '99999999-2222-4333-8444-555555555555' },
-          })),
-          close() {},
-        };
-      },
-      writeReviewContext: writtenContext,
-      async deliver(_worker, directive) {
-        return { status: directive.kind === 'credential' ? ('delivered' as const) : ('withdrawn' as const) };
-      },
-    },
-  };
-  return { ports, activations, issuances };
-}
-
 type HarnessContext = { root: string; github: ReturnType<typeof githubDoubles>; execution: ReturnType<typeof executionDoubles> };
 
 async function harness(
@@ -130,7 +43,7 @@ async function harness(
   const dir = await mkdtemp(join(tmpdir(), 'factory-definition-'));
   const github = githubDoubles(remote);
   const storagePath = join(dir, 'control.sqlite');
-  const execution = executionDoubles(remote, { hangStart: input.hang ?? Promise.resolve() });
+  const execution = executionDoubles(remote, { capacity: 2, hang: () => input.hang ?? Promise.resolve() });
   const time = manualClock();
   const definition = input.definition?.({ root: dir, github, execution });
   const control = await openControl({
