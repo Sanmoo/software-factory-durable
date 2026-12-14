@@ -108,10 +108,12 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
   instalação): o texto do `factory.yaml` e o commit dele. O `factory status` e o Painel mostram o commit em `definition`.
 - Uma ponta inválida não impede a partida: a fábrica parte da cópia e escreve `FACTORY_DEFINITION_TIP_REFUSED` com o commit
   da ponta e os erros. O `doctor` (check `factory-definition`) e o Painel mostram o commit e os códigos de erro.
-- A validação da ponta inclui a composição: uma ponta que passa no schema e nas credenciais mas que a composição recusa (por
-  exemplo, um modelo que nenhuma Harness aceita para um papel) é recusada como uma inválida, com o commit e o motivo. A
-  composição de tudo o que a Definição da fábrica decide é uma função só da definição validada (os perfis de cada papel, as
-  fontes MCP, os escopos de repositório, as Ticket sources e o Triager).
+- Na partida e a cada ciclo de polling, a validação da ponta inclui a composição: uma ponta que passa no schema e nas
+  credenciais mas que a composição recusa (por exemplo, um modelo que nenhuma Harness aceita para um papel) é recusada como
+  uma inválida, com o commit e o motivo. A composição de tudo o que a Definição da fábrica decide é uma função só da
+  definição validada (os perfis de cada papel, as fontes MCP, os escopos de repositório, as Ticket sources e o Triager).
+  O `doctor`, o `factory definition validate` e o `factory upgrade` leem a definição só pelo schema e pelas credenciais
+  citadas: a composição decide na partida e no ciclo de polling.
 - Com o GitHub fora, a fábrica parte da cópia e escreve `FACTORY_DEFINITION_BRANCH_UNREAD` com o motivo.
 - Sem cópia, uma ponta inválida ou ilegível recusa a partida com `CONFIGURATION_INVALID`: os erros da ponta, com o commit,
   ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
@@ -137,8 +139,10 @@ uma ponta que a composição recusa: ela não é aplicada, a definição em vigo
 reinício acontece por causa dela.
 
 O `factory upgrade` confere a Factory definition contra a release nova (check `upgrade:definition`): a cópia aplicada e
-a ponta da branch, cada uma com o seu commit. A release nova aplica a ponta se ela for válida e, se não, parte da cópia;
-se nenhuma das duas vale para ela, o upgrade é recusado. Para mudar o schema do `factory.yaml`, faça o merge da definição
+a ponta da branch, cada uma com o seu commit, pelo schema da release nova e pelas credenciais que ela cita — a composição
+não entra nessa conferência. A release nova parte da ponta se ela passar nessa conferência e, se não, da cópia; se nenhuma
+das duas valer para ela, o upgrade é recusado. Uma ponta que só a composição recusa passa no upgrade e é recusada na
+partida da release nova, como qualquer ponta inválida, com a cópia continuando. Para mudar o schema do `factory.yaml`, faça o merge da definição
 nova antes do upgrade (confira-a com o `factory definition validate` da release nova): a release atual a recusa e mantém
 a cópia, e a release nova a aplica ao partir. O `upgrade rollback` confere o schema da cópia aplicada contra o que a
 release anterior declara (`rollback:definition`). O upgrade nunca escreve na Factory definition, na cópia nem na branch.

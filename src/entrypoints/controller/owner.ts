@@ -49,18 +49,19 @@ function reportInventory(
 }
 
 /**
- * How this Controller composes the Factory definition it validates: the one composition of everything the definition decides, over the
- * installation's configuration — or a refusal, which makes the definition invalid like an error of the schema. The composition module is
+ * How this Controller composes the Factory definition it validates, for the release it runs: the one composition of everything the
+ * definition decides, over the installation's configuration — or a refusal, which makes the definition invalid like an error of the schema.
+ * `access` creates the GitHub access of a definition (never a grant: the composition it reaches builds the ports). The composition module is
  * loaded when a definition is composed, so a start refused before that (storage, release) never loads it.
  */
-const composeFactoryDefinitionOf =
-  (root: string, release: Awaited<ReturnType<typeof inspectRelease>>, github: typeof createGitHubAccess) =>
+const compositionFactory =
+  (root: string, release: Awaited<ReturnType<typeof inspectRelease>>, access: typeof createGitHubAccess) =>
   async (effective: FactoryDefinitionEffective, triage: TriageAvailability) =>
     (await import('./composition.js')).composeFactoryDefinition({
       root,
       effective,
       triage,
-      github: github({ root, ...effective.githubApp }),
+      github: access({ root, ...effective.githubApp }),
       ...(release.release ? { release: release.release.release } : {}),
     });
 
@@ -172,11 +173,11 @@ async function own(root: string): Promise<number> {
   // Loaded once the start is allowed: the Factory definition of a repository is read at the tip of its branch, through GitHub.
   const { createGitHubAccess } = await import('../../platform/github/index.js');
   const { readFactoryDefinitionTip, withFactoryDefinition } = await import('./factory-definition-tip.js');
-  const composeDefinition = composeFactoryDefinitionOf(paths.root, release, createGitHubAccess);
+  const composition = compositionFactory(paths.root, release, createGitHubAccess);
   // The composition of the definition is part of its validation: a tip it refuses is refused as an invalid tip.
   const validated = await readConfiguration(paths.root, {
     factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: paths.root, ...app }), source),
-    composeFactoryDefinition: composeDefinition,
+    composeFactoryDefinition: composition,
   });
   if (!validated.configuration.valid) {
     console.error(
@@ -228,8 +229,8 @@ async function own(root: string): Promise<number> {
   // A new tip is read each cycle and composed before it is applied: the same composition its validation runs, over the installation's
   // configuration and the Triage the tip asks of this Host.
   // A valid reading is one over an installation's own configuration (an unreadable config.yaml has none).
-  const composeDefinitionInForce = definitionComposer(validated.installation!, createInvestigationHostProbe(), composeDefinition);
-  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composeDefinitionInForce);
+  const composerInForce = definitionComposer(validated.installation!, createInvestigationHostProbe(), composition);
+  const definition = report && watchFactoryDefinition(paths.root, report, () => readFactoryDefinitionTip(github, report), composerInForce);
   // Polling cadence comes only from the validated configuration (default 60 s); no reload or per-Work override.
   // Host inventory of own runtime resources, after the lock and before the storage opens (attributed, never ignored).
   // Repair-free reconciliation of host Git caches a dead owner left in preparation (proved quiescent + read-only verified, else kept blocked).
