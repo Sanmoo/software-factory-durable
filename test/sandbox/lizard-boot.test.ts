@@ -19,6 +19,7 @@ import { createRecords } from '../../src/records/index.js';
 import { lizardAccountFake, lizardPlan, settleLizardBuild } from './lizard-service-fake.js';
 import { lizardGuestFake } from './lizard-guest-fake.js';
 import { pinnedFactoryDirectory, testGuestAgentSource } from './lambda-guest-fake.js';
+import { rootfsPreparation } from '../../src/sandbox/lizard/chroot.js';
 
 // A whole boot under the Lizard adapter, over the in-memory Lizard account and the in-process guest reached by the hostname of the
 // published bridge port: the Sandbox restored from the snapshot, the rootfs prepared over the native exec, the agent started in the chroot,
@@ -52,7 +53,7 @@ const prepared = [
   ['mount', '--rbind', '/dev', `${rootfs}/dev`],
   ['mount', '-t', 'cgroup2', 'cgroup2', `${rootfs}/sys/fs/cgroup`],
   ['cp', '/etc/resolv.conf', `${rootfs}/etc/resolv.conf`],
-  ['/bin/sh', '-c', 'pkill -x dockerd; pkill -x sshd; exit 0'],
+  rootfsPreparation(rootfs).find(step => step.name === 'stop-vm-daemons')!.argv,
 ];
 
 /** What the account does AFTER Prepare: the native exec of the Work's own boot, never the verification boot of the snapshot. */

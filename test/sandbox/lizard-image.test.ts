@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { createSandbox, installationTagKey, workTagKey, type LizardSandboxRequest, type LizardService } from '../../src/sandbox/index.js';
 import { lizardAccountFake, lizardPlan, type FakeLizardAccount } from './lizard-service-fake.js';
 import { pinnedFactoryDirectory, testGuestAgent, testGuestAgentSource } from './lambda-guest-fake.js';
+import { rootfsPreparation } from '../../src/sandbox/lizard/chroot.js';
 
 // Prepare under the Lizard adapter, over the in-memory Lizard account: the snapshot of `.factory/` built once per key and verified by the
 // Environment contract in a Sandbox restored from it, its reuse, the wait for one being taken, its refusals and the Operator retry.
@@ -207,15 +208,16 @@ test('the Environment contract is verified once per key in a throwaway Sandbox r
   assert.equal(calls('createSandbox').length, 2, 'one verification per key');
   const verificationId = fake.account.sandboxes[1]!.id;
   const commands = argvOf(verificationId);
-  assert.deepEqual(commands.slice(0, 7), [
+  assert.deepEqual(commands.slice(0, 6), [
     ['mount', '--bind', rootfs, rootfs],
     ['mount', '-t', 'proc', 'proc', `${rootfs}/proc`],
     ['mount', '--rbind', '/sys', `${rootfs}/sys`],
     ['mount', '--rbind', '/dev', `${rootfs}/dev`],
     ['mount', '-t', 'cgroup2', 'cgroup2', `${rootfs}/sys/fs/cgroup`],
     ['cp', '/etc/resolv.conf', `${rootfs}/etc/resolv.conf`],
-    ['/bin/sh', '-c', 'pkill -x dockerd; pkill -x sshd; exit 0'],
   ]);
+  // The stop-vm-daemons step is the one of the adapter's preparation (`lizard-chroot.test.ts` proves what it stops and checks).
+  assert.deepEqual(commands[6], rootfsPreparation(rootfs).find(step => step.name === 'stop-vm-daemons')!.argv);
   const boot = commands[7]!;
   // The value alone is quoted, so the shell reads the payload as an assignment of the agent's environment; the agent starts detached and
   // the step watches that something of it stayed up before it answers.
