@@ -60,6 +60,7 @@ const stopsOfWork = (work: WorkRecord, own: ConversionQuestions) =>
     blockedRequest: work.execution?.blockedRequest,
     publication: blockedPublication(work),
     returning: work.queue.pending || Boolean(work.pendingRecovery),
+    ownPullRequest: Boolean(work.pullRequest),
     conversionNotApplied: Boolean(awaitingConversion(work, own)),
   });
 /** What the Work needs a decision on now. */

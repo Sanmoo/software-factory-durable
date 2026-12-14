@@ -46,7 +46,7 @@ import {
   type DiscoveryDecision,
 } from '../rules/publication.js';
 import { retryOrCancelStep } from '../rules/feedback.js';
-import { incompleteReviewOf } from '../rules/recovery.js';
+import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
@@ -185,7 +185,7 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
   const publication = work.publication;
   if (publication?.state !== 'not-publishable' || publication.pullRequest || work.result !== 'open') return;
-  const incomplete = incompleteReviewOf(work);
+  const incomplete = reviewIncompleteStepOf(work);
   work.impediments.push(
     impediment({
       code: notPublishableImpediment,
