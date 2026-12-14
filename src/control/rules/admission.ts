@@ -259,9 +259,9 @@ export function pollDelaySeconds(input: {
   return Math.max(backoff, input.waitSeconds ?? 0, interval);
 }
 
-/** Admission, dispatch and new Triage investigations hold under either pause: the Operator's or the application's. */
 /**
- * The installation is paused only by the Operator: an application of a Factory definition never pauses it, and a pause a former
- * release recorded for an application is discarded at the start (`recordRunStart`), never read as one.
+ * Admission, dispatch and new Triage investigations hold while the Operator has paused the installation. An application of a Factory
+ * definition never pauses it, and a pause a former release recorded for an application is discarded at the start (`recordRunStart`),
+ * never read as one.
  */
 export const installationPaused = (installation: { paused: boolean }) => installation.paused;

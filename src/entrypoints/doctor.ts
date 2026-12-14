@@ -31,7 +31,7 @@ function factoryDefinitionDiagnostics(report: FactoryDefinitionReport | undefine
           id: 'factory-definition',
           status: 'ok',
           message: `The factory runs the applied copy ${report.commit} of ${branch}, the last valid tip the controller read.`,
-          nextStep: 'None; the running controller applies a valid merge into the branch by draining and restarting.',
+          nextStep: 'None; the running controller applies a valid merge into the branch at the end of its next polling cycle, without pausing or restarting.',
         },
   ];
 }
