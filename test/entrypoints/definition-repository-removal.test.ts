@@ -4,6 +4,7 @@ import { repositoryRemovedImpediment, type WorkView } from '../../src/control/in
 import { definitionHarness, seedUnpublishedClaim, type DefinitionContext } from '../control/definition-fixture.js';
 import { definitionFlow, type DefinitionContent } from './definition-flow.js';
 import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
+import { remainingMs } from '../runner/budget.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite) and the production Factory definition port, whose branch read
@@ -29,7 +30,7 @@ const untilImpediment = (
 
 test(
   'a repository the definition removes stops its open Work with the Operator Impediment, never interrupting the Execution it fixed',
-  { timeout: 120000 },
+  { timeout: remainingMs() },
   async t => {
     let release!: () => void;
     const hang = new Promise<void>(resolve => (release = resolve));
@@ -95,7 +96,7 @@ test(
 
 test(
   'the repository coming back lifts the Impediment by itself, and the Discovery that follows recovers a merge made meanwhile',
-  { timeout: 120000 },
+  { timeout: remainingMs() },
   async t => {
     const h = await definitionHarness(t, {
       remote: { pulls: {}, issues: [remoteIssue(3)] },
@@ -144,7 +145,7 @@ test(
   },
 );
 
-test('a repository moved to dependencyRepositories counts as removed for its open Works', { timeout: 120000 }, async t => {
+test('a repository moved to dependencyRepositories counts as removed for its open Works', { timeout: remainingMs() }, async t => {
   const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3)] },
     seed: async session => {
@@ -163,7 +164,7 @@ test('a repository moved to dependencyRepositories counts as removed for its ope
   assert.deepEqual(h.github.calls.slice(reads), [], 'a dependency-only repository is read nowhere for the Work');
 });
 
-test('the Operator cancels the Work a removed repository stopped, and the Cleanup keeps the remote branch', { timeout: 120000 }, async t => {
+test('the Operator cancels the Work a removed repository stopped, and the Cleanup keeps the remote branch', { timeout: remainingMs() }, async t => {
   const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3), remoteIssue(7)] },
     seed: async session => {
@@ -212,7 +213,7 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
   assert.equal(branchCalls(), 0, 'nothing of that repository is deleted');
 });
 
-test('a comment the Work still owes waits for the repository to come back: nothing of it is read or written meanwhile', { timeout: 120000 }, async t => {
+test('a comment the Work still owes waits for the repository to come back: nothing of it is read or written meanwhile', { timeout: remainingMs() }, async t => {
   const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3)] },
     // The factory starts with the repository already out of the definition; the Work still owes its Claim on the Ticket.
