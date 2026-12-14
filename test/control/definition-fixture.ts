@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,6 @@ import type {
   Control,
   ControlInput,
   ControlStatus,
-  FactoryDefinitionInForce,
   FactoryDefinitionPort,
   ListView,
   ShowView,
@@ -17,54 +17,15 @@ import type {
 } from '../../src/control/types.js';
 import { initialize } from '../../src/control/durable/admission.js';
 import { openStore, type Session } from '../../src/control/durable/store.js';
-import { deliveryRepository, ownFacts } from './delivery-fixture.js';
-import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, scope, writtenContext, type Remote } from './doubles.js';
+import { works } from '../../src/control/durable/work-record.js';
+import { repositoryRemovedImpediment } from '../../src/control/rules/definition-removal.js';
+import { deliveryRepository, ownFacts } from '../control/delivery-fixture.js';
+import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, scope, writtenContext, type Remote } from '../control/doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // What the flows of the Factory definition share, and nothing that runs a root: the definition port the Control receives (a definition
 // applied at the end of a polling cycle), the Execution boundaries over doubled GitHub (Sandbox host, credentials, Workers) and a harness
 // that drives the owner cycle of a real Control with a manual clock.
-
-/** One Factory definition as the operator applies it: the commit and the executable repositories it declares. */
-export type Applied = { commit: string; repositories: (typeof scope)[]; dependencyRepositories?: (typeof scope)[] };
-
-/**
- * The Factory definition port the Control receives. `apply` turns the next definition the test publishes into the one in force, as the
- * production Host does at the end of a polling cycle; `fixed` answers for the definition in force and for the commits an Execution holds.
- */
-export function definitionDoubles(context: { ports: AdapterExecutionPorts; access: AccessDependencies; repositories: (typeof scope)[] }) {
-  const composed = (applied: Applied): FactoryDefinitionInForce => ({
-    execution: context.ports,
-    access: {
-      ...context.access,
-      repositories: applied.repositories,
-      dependencyRepositories: applied.dependencyRepositories ?? [],
-      sources: applied.repositories.map(item => ({ tracker: 'github' as const, repository: item.repository, discover: true })),
-    },
-  });
-  let inForce: Applied = { commit: '1'.repeat(40), repositories: context.repositories };
-  let pending: Applied | null = null;
-  // Every definition the test applied, and the commits an Execution holds: the composition of an older one stays while its Execution runs.
-  const known = new Map<string, Applied>([[inForce.commit, inForce]]);
-  const held = new Set<string>();
-  const port: FactoryDefinitionPort = {
-    commit: () => inForce.commit,
-    async apply() {
-      if (!pending) return null;
-      inForce = pending;
-      known.set(inForce.commit, inForce);
-      pending = null;
-      return { commit: inForce.commit, composed: composed(inForce) };
-    },
-    hold: commit => void held.add(commit),
-    release: commit => void held.delete(commit),
-    fixed: commit => {
-      const found = commit === inForce.commit || held.has(commit) ? known.get(commit) : undefined;
-      return found ? composed(found) : undefined;
-    },
-  };
-  return { port, apply: (applied: Applied) => void (pending = applied) };
-}
 
 /**
  * The Execution boundaries of a flow: one Sandbox adapter of `capacity` Slots over the doubled world, a credential issuance per activation
@@ -160,14 +121,37 @@ export function executionDoubles(world: Remote, options: { capacity?: number; ha
   return { ports, activations, issuances, calls };
 }
 
-/**
- * A real Control over a temporary storage, with the doubled GitHub (tracker, code repository and delivery reads), the Execution boundaries
- * and a manual polling clock the test advances one owner cycle at a time. `seed` writes a storage before the Control opens it.
- */
-/** What a definition port the test composes itself is given: the installation root, the doubled GitHub and the Execution boundaries. */
-export type DefinitionContext = { root: string; github: ReturnType<typeof githubDoubles>; execution: ReturnType<typeof executionDoubles> };
+/** A Claim the Work recorded and never published, as an unsettled intent left on it: the conversation seam still owes it on the Ticket. */
+export async function seedUnpublishedClaim(session: Session, work_id: string, body: string) {
+  await session.commit(async tx => {
+    const work = (await tx.doc(works, work_id, null)).work!;
+    work.claim = {
+      claimId: 'claim-unpublished',
+      body,
+      recordedAt: '2026-12-14T09:00:00.000Z',
+      publication: { effectId: 'effect-unpublished', state: 'intended', failures: 0, comment: null, code: null, updatedAt: '2026-12-14T09:00:00.000Z' },
+    };
+  }, BACKGROUND_CONTEXT);
+}
 
-export async function definitionHarness(
+/** The code of the Impediment of a Work whose repository left the definition in force, as the operator reads it. */
+export const removedRepositoryCode = repositoryRemovedImpediment;
+
+/** What a definition port the test composes itself is given: the installation root, the doubled GitHub, the Execution boundaries and the
+ * access the Control opens with (the base its composition builds on). */
+export type DefinitionContext = {
+  root: string;
+  github: ReturnType<typeof githubDoubles>;
+  execution: ReturnType<typeof executionDoubles>;
+  access: AccessDependencies;
+};
+
+/**
+ * A real Control over a temporary storage, with the doubled GitHub (tracker, code repository and delivery reads), the Execution boundaries,
+ * the Factory definition port the test composes and a manual polling clock the test advances one owner cycle at a time. `seed` writes a
+ * storage before the Control opens it.
+ */
+export async function definitionHarness<Handle = undefined>(
   t: { after(fn: () => Promise<void>): void },
   input: {
     remote: Remote;
@@ -177,8 +161,11 @@ export async function definitionHarness(
     seed?: (session: Session) => Promise<void>;
     /** The executable repositories the definition in force has at the start (absent: the doubled repository). */
     initial?: (typeof scope)[];
-    /** The definition port the Control opens with (absent: the doubled one the test publishes its definitions into). */
-    definition?: (context: DefinitionContext) => FactoryDefinitionPort | undefined;
+    /**
+     * The Factory definition port the Control opens with, and what the test keeps to drive it (the definition branch it published into),
+     * handed back as `definition`.
+     */
+    definition: (context: DefinitionContext) => { port: FactoryDefinitionPort; handle?: Handle };
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-definition-flow-'));
@@ -209,15 +196,14 @@ export async function definitionHarness(
     await input.seed(store.session);
     await store.close();
   }
-  const definition = definitionDoubles({ ports: execution.ports, access, repositories: initial });
-  const port = input.definition?.({ root: dir, github, execution }) ?? definition.port;
+  const composed = input.definition({ root: dir, github, execution, access });
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
     execution: execution.ports,
     access,
     polling: { intervalSeconds: 60, clock: time.clock },
-    ...(port ? { definition: port } : {}),
+    definition: composed.port,
   });
   const stop = new AbortController();
   const running = time.watch(control.run(stop.signal));
@@ -255,7 +241,7 @@ export async function definitionHarness(
     delivery,
     pulls: deliveryState,
     calls,
-    definition,
+    definition: composed.handle as Handle,
     time,
     works,
     work,

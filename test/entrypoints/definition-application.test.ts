@@ -62,8 +62,8 @@ ticketSources: []
     remote,
     capacity: 2,
     hang: () => hang,
-    definition: context =>
-      liveFactoryDefinition(
+    definition: context => ({
+      port: liveFactoryDefinition(
         context.root,
         {
           report: { repository: 'acme/factory-definition', branch: 'main', installationId: 7, commit: first },
@@ -72,6 +72,7 @@ ticketSources: []
         async () => ({ kind: 'read', commit: tip.commit, text: definitionText(tip.commit === first ? 'first-model' : 'second-model') }),
         async definition => ({ status: 'composed', composed: composition(context, definition.models.builder.model) }),
       ),
+    }),
   });
   await untilHolds(
     'the Execution of the first repository is dispatched',

@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { test } from 'node:test';
-import type { WorkView } from '../../src/control/types.js';
-import { works } from '../../src/control/durable/work-record.js';
-import { definitionHarness } from './definition-fixture.js';
-import { markDelivered, merged, seedPublishedWork } from './delivery-fixture.js';
-import { remoteIssue, scope, type Remote } from './doubles.js';
+import type { WorkView } from '../../src/control/index.js';
+import { definitionHarness, removedRepositoryCode, seedUnpublishedClaim, type DefinitionContext } from '../control/definition-fixture.js';
+import { definitionFlow, type DefinitionContent } from './definition-flow.js';
+import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
+import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite). Doubled: GitHub (tracker and code repository), the Sandbox
 // host, Workers and credentials, and the Factory definition in force, which the test applies through the port the production Host gives.
-const removedCode = 'REPOSITORY_REMOVED_FROM_DEFINITION';
-const second = '2'.repeat(40);
-const third = '3'.repeat(40);
+const removedCode = removedRepositoryCode;
+
+/**
+ * The definition branch of the flow: the production port over the installation root the harness creates, with the document the test last
+ * published composed into the Control's access.
+ */
+const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext) => {
+  const flow = definitionFlow({ root: context.root, ports: context.execution.ports, access: context.access, content: initial });
+  return { port: flow.port, handle: flow };
+};
+const appSource = { tracker: 'github' as const, repository: scope.repository, discover: true };
+const openDefinition = () => definitionOf({ repositories: [scope], sources: [appSource] });
 
 const impedimentIn = (work?: WorkView) => work?.impediments.find(item => item.code === removedCode);
 /** Waits until the Work of the removed repository carries the Impediment while the factory keeps cycling. */
@@ -28,7 +36,7 @@ test(
     const hang = new Promise<void>(resolve => (release = resolve));
     t.after(() => release());
     const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-    const h = await definitionHarness(t, { remote, hang: () => hang });
+    const h = await definitionHarness(t, { remote, hang: () => hang, definition: openDefinition() });
     await h.until('the Work of the repository is admitted and its Execution is dispatched', async () => {
       const state = (await h.work())?.execution?.state;
       return state === 'reserved' || state === 'started';
@@ -36,7 +44,7 @@ test(
     const work_id = (await h.work())!.work_id;
 
     // The operator merges a definition that no longer lists the repository: it is in force from the end of that cycle.
-    h.definition.apply({ commit: second, repositories: [] });
+    h.definition.publish({ repositories: [] });
     await h.cycle();
     await untilImpediment(h);
     const stopped = (await h.work())!;
@@ -95,11 +103,12 @@ test(
       seed: async session => {
         await seedPublishedWork(session);
       },
+      definition: openDefinition(),
     });
     await h.until('the own pull request of the Work is read', () => h.delivery.calls.length > 0);
     const work_id = (await h.work())!.work_id;
     // The operator merges a definition without the repository.
-    h.definition.apply({ commit: second, repositories: [] });
+    h.definition.publish({ repositories: [] });
     await h.cycle();
     await untilImpediment(h);
     const reads = h.delivery.calls.length;
@@ -118,7 +127,7 @@ test(
     );
 
     // The repository is back in the definition: the Impediment leaves and the Discovery that follows confirms the merge.
-    h.definition.apply({ commit: third, repositories: [scope] });
+    h.definition.publish({ repositories: [scope], sources: [{ tracker: 'github', repository: scope.repository, discover: true }] });
     await h.cycle();
     await h.until('the Work delivered', async () => (await h.work())?.result === 'delivered');
     const delivered = (await h.work())!;
@@ -142,9 +151,10 @@ test('a repository moved to dependencyRepositories counts as removed for its ope
     seed: async session => {
       await seedPublishedWork(session);
     },
+    definition: openDefinition(),
   });
   await h.until('the own pull request of the Work is read', () => h.delivery.calls.length > 0);
-  h.definition.apply({ commit: second, repositories: [], dependencyRepositories: [scope] });
+  h.definition.publish({ repositories: [], dependencyRepositories: [scope] });
   await h.cycle();
   await untilImpediment(h);
   const reads = h.github.calls.length;
@@ -161,10 +171,11 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
       await seedPublishedWork(session);
       await markDelivered(session, await seedPublishedWork(session, { number: 7, pr: 7 }), '2026-12-14T09:00:00.000Z');
     },
+    definition: openDefinition(),
   });
   const work_id = (await h.work(3))!.work_id;
   const delivered_id = (await h.work(7))!.work_id;
-  h.definition.apply({ commit: second, repositories: [] });
+  h.definition.publish({ repositories: [] });
   await h.cycle();
   await untilImpediment(h, 3);
   // `cancel` on the installation is the other exit of the Impediment: the Work is cancelled, and nothing else of it was.
@@ -207,17 +218,9 @@ test('a comment the Work still owes waits for the repository to come back: nothi
     remote: { pulls: {}, issues: [remoteIssue(3)] },
     // The factory starts with the repository already out of the definition; the Work still owes its Claim on the Ticket.
     initial: [],
+    definition: definitionOf({ repositories: [] }),
     seed: async session => {
-      const work_id = await seedPublishedWork(session);
-      await session.commit(async tx => {
-        const work = (await tx.doc(works, work_id, null)).work!;
-        work.claim = {
-          claimId: 'claim-1',
-          body: 'The Software Factory took this Ticket and works on it while it has the label.',
-          recordedAt: '2026-12-14T09:00:00.000Z',
-          publication: { effectId: 'effect-1', state: 'intended', failures: 0, comment: null, code: null, updatedAt: '2026-12-14T09:00:00.000Z' },
-        };
-      }, BACKGROUND_CONTEXT);
+      await seedUnpublishedClaim(session, await seedPublishedWork(session), 'The Software Factory took this Ticket and works on it while it has the label.');
     },
   });
   await untilImpediment(h);
@@ -229,7 +232,7 @@ test('a comment the Work still owes waits for the repository to come back: nothi
     'the Claim is neither read nor written on the removed repository',
   );
   // The repository comes back: the same cycle lifts the Impediment and the Claim goes out.
-  h.definition.apply({ commit: second, repositories: [scope] });
+  h.definition.publish({ repositories: [scope], sources: [{ tracker: 'github', repository: scope.repository, discover: true }] });
   await h.cycle();
   await h.until('the Claim published on the Ticket', async () => (await h.work())?.claim?.publication.state === 'published');
   assert.equal(h.github.calls.filter(call => call.method === 'postComment').length > 0, true);
