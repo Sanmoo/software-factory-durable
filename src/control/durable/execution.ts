@@ -1184,7 +1184,8 @@ export async function holdExecution(
       work.history.push({ at, event: 'scope-update-reoffered', origin: 'controller-dispatch', scopeUpdateId: update.scopeUpdateId, detail: code });
     }
     if (provenNonStart) releaseReservation(work, execution, at);
-    history(work, 'execution-held', executionId, code);
+    // The event keeps the code and, when the caller gave it, the detail (masked and bounded by the caller).
+    history(work, 'execution-held', executionId, (detail ? `${code}: ${detail}` : code).slice(0, 512));
   });
   return written.kind === 'advanced' ? ('held' as const) : ('stale' as const);
 }

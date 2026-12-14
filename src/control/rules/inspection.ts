@@ -321,6 +321,23 @@ function publishedPhase(work: Pick<Work, 'delivery' | 'readiness'>): ChainView['
     : { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: work.readiness.nextStep };
 }
 
+/**
+ * The phase of an open Work with no pending decision of its own: a Delivered Base unread, its queue, the human review or publication, and
+ * the held Execution still occupying its Slot (derived, never an Impediment) instead of idle.
+ */
+function waitingPhase(work: Work): ChainView['phase'] {
+  // A Delivered Base whose merge commit was not read yet: the Work waits for the read that brings it, publishing nothing over that branch.
+  const waiting = baseMergeWait(work);
+  if (waiting) return waiting;
+  if (work.queue.pending) return { code: work.queue.category === 'repair' ? 'queued-repair' : 'queued', waitingFor: 'slot-or-dependencies', nextStep: null };
+  const published = publishedPhase(work);
+  if (published) return published;
+  if (work.publication) return { code: 'publication-' + work.publication.state, waitingFor: null, nextStep: work.publication.nextStep };
+  const held = heldExecutionOf(work);
+  if (held) return { code: 'held', waitingFor: 'held:' + held.code, nextStep: held.nextStep };
+  return { code: 'idle', waitingFor: null, nextStep: null };
+}
+
 /** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
 export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
   // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
@@ -336,14 +353,7 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
       nextStep: `Answer with \`factory answer ${open.questionId} <text>\` or on the Ticket.`,
     };
   if (first) return { code: 'blocked', waitingFor: 'impediment:' + first.code, nextStep: first.nextStep };
-  // A Delivered Base whose merge commit was not read yet: the Work waits for the read that brings it, publishing nothing over that branch.
-  const waiting = baseMergeWait(work);
-  if (waiting) return waiting;
-  if (work.queue.pending) return { code: work.queue.category === 'repair' ? 'queued-repair' : 'queued', waitingFor: 'slot-or-dependencies', nextStep: null };
-  const published = publishedPhase(work);
-  if (published) return published;
-  if (work.publication) return { code: 'publication-' + work.publication.state, waitingFor: null, nextStep: work.publication.nextStep };
-  return { code: 'idle', waitingFor: null, nextStep: null };
+  return waitingPhase(work);
 }
 
 /** The correlated chain of one Work (spec §12.1): identities, Executions/reviews, stages and references, plus observation freshness. */

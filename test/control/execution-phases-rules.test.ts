@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   advance,
   durableChangeOf,
+  maskedFailureDetail,
   durablePairAccepted,
   durablePairAfter,
   durableWriteOf,
@@ -273,12 +274,39 @@ test('an end the preparation already recorded settles the Execution before any b
 
 test('an unexpected error holds the Execution from any phase, in the phase it happened in', () => {
   for (const phase of ['prepare', 'start', 'revalidate', 'credential', 'activate', 'started', 'review', 'swap', 'publish', 'completed', 'stop'] as const)
-    assert.deepEqual(advance(phase, { kind: 'failed', code: 'BOOM', provenNonStart: false }), { transition: 'fail', phase, action: 'hold' });
+    assert.deepEqual(advance(phase, { kind: 'failed', code: 'BOOM', provenNonStart: false, message: 'boom' }), {
+      transition: 'fail',
+      phase,
+      action: 'hold',
+    });
 });
 
 test('a failure is held under the name of the phase it happened in', () => {
   assert.equal(phaseCode('prepare', 'SANDBOX_REFUSED'), 'PREPARE_SANDBOX_REFUSED');
   assert.equal(phaseCode('activate', 'UNEXPECTED_FAILURE'), 'ACTIVATE_UNEXPECTED_FAILURE');
+});
+
+test('the failure detail masks every known credential format and leaves a text without a token intact', () => {
+  const body = 'aB3_'.repeat(12);
+  for (const issuer of ['ghp_', 'gho_', 'ghs_', 'github_pat_']) {
+    assert.equal(maskedFailureDetail(`boom: ${issuer}${body} (read failed)`), 'boom: *** (read failed)', issuer);
+    assert.equal(maskedFailureDetail(`${issuer}${body}`), '***', issuer);
+  }
+  assert.equal(maskedFailureDetail('boom: Authorization: Bearer abc.def-123 retry'), 'boom: Authorization: Bearer *** retry');
+  assert.equal(maskedFailureDetail('boom: Bearer  two-spaces'), 'boom: Bearer ***', 'any space after Bearer is consumed');
+  assert.equal(maskedFailureDetail('boom: Bearer'), 'boom: Bearer');
+  assert.equal(maskedFailureDetail('boom: Bearer '), 'boom: Bearer ');
+  assert.equal(maskedFailureDetail('boom: xBearer abc'), 'boom: xBearer abc', 'Bearer inside a word is not a credential');
+  assert.equal(maskedFailureDetail('boom: xghp_abcdef'), 'boom: xghp_abcdef', 'a token glued to a word is not a credential');
+  assert.equal(maskedFailureDetail('boom: ghp_abc ghs_def'), 'boom: *** ***', 'every occurrence is masked');
+  assert.equal(maskedFailureDetail('plain: nothing to hide'), 'plain: nothing to hide');
+});
+
+test('the failure detail is cut at 512 characters after the mask', () => {
+  assert.equal(maskedFailureDetail('x'.repeat(600)), 'x'.repeat(512));
+  assert.equal(maskedFailureDetail('x'.repeat(512)), 'x'.repeat(512));
+  const token = 'ghp_' + 'b'.repeat(100);
+  assert.equal(maskedFailureDetail('x'.repeat(500) + ' ' + token), 'x'.repeat(500) + ' ***', 'the token is masked before the cut');
 });
 
 test('the end declares the pair it accepts and the pair it leaves: only a started Execution ends', () => {

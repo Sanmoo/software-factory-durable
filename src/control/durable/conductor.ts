@@ -50,6 +50,7 @@ import { workingTicket } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
 import {
   advance,
+  maskedFailureDetail,
   phaseCode,
   type ExecutionInterruption,
   type ExecutionPhase,
@@ -399,8 +400,8 @@ type PhasePorts = Pick<
   watchEnvironment(): void;
   /** Whether the activity scope of the Execution was interrupted. */
   interrupted(): boolean;
-  /** Holds the Execution and withdraws its credentials. */
-  hold(code: string, nextStep: string, provenNonStart?: boolean): Promise<void>;
+  /** Holds the Execution and withdraws its credentials; `detail` is what the hold records and the history shows. */
+  hold(code: string, nextStep: string, provenNonStart?: boolean, detail?: string): Promise<void>;
   /** A preparation or a boot the Sandbox refused: held, then settled at once when nothing of it can still run. */
   sandboxRefused(phase: 'prepare' | 'start', refusal: SandboxRefusal): Promise<void>;
   questionRecorded(): void;
@@ -1343,18 +1344,39 @@ const stopBeforeActivation: PhaseEnding = async (state, ports) => {
   }
   ports.observe(ports.work.work_id, 'owner-stopped', [state.phase]);
 };
+/** What the hold of an unexpected failure tells the Operator to do, by whether it proved that no worker started. */
+const holdNextStep = (provenNonStart: boolean) =>
+  provenNonStart
+    ? 'No worker was launched; the reservation was released without consumption. The Slot stays occupied until the cessation of the boot ' +
+      'is confirmed, by this stop or by a controller restart. Never retried automatically.'
+    : 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).';
+/**
+ * The boot of a failure that proved no worker started is stopped right after it; confirmed cessation lets the ordinary reconciliation settle
+ * the hold at once (the Slot returns and the Work blocks with the hold's code). An unconfirmed cessation keeps the hold for the next boot.
+ */
+async function settleHeldBoot(state: ExecutionState, ports: PhasePorts, code: string) {
+  if (!state.boot) return;
+  const stop = await ports.bootClock.stop(ports.stopReasonOf(`${code}: no worker was launched`));
+  if (!stop?.cessationConfirmed) return;
+  const shown = await readWork(ports.session, ports.work.work_id);
+  if (shown?.execution?.executionId !== ports.execution.executionId || shown.execution.state !== 'held') return;
+  await ports
+    .reconcile(shown, 'unexpected-failure', {
+      result: 'confirmed',
+      basis: `unexpected-failure:${code}`.slice(0, 160),
+      environment: state.environment ?? null,
+      boot: state.boot ?? null,
+    })
+    .catch(() => {
+      /* the hold stands; the next controller boot reconciles it */
+    });
+}
 /** An unexpected error: held under the code of the phase it happened in, never retried automatically. */
 const holdFailure: PhaseEnding = async (state, ports, event) => {
   if (event.kind !== 'failed') return;
-  await ports
-    .hold(
-      phaseCode(state.phase, event.code),
-      event.provenNonStart
-        ? 'No worker was launched; the reservation was released without consumption. Never retried automatically.'
-        : 'Execution outcome is uncertain at this phase; never retried automatically. Operator recovery (ticket 26).',
-      event.provenNonStart,
-    )
-    .catch(() => {});
+  const code = phaseCode(state.phase, event.code);
+  await ports.hold(code, holdNextStep(event.provenNonStart), event.provenNonStart, maskedFailureDetail(event.message)).catch(() => {});
+  if (event.provenNonStart) await settleHeldBoot(state, ports, code);
 };
 /** The observation of an end the preparation named, else `otherwise`. */
 const observeEnd = (ports: PhasePorts, event: PhaseEvent, otherwise: string | null) => {
@@ -2760,7 +2782,12 @@ function conductorOf(deps: ConductorDependencies) {
       if (interrupted() && !ownerStop.signal.aborted) return { kind: 'interrupted', by: state.interruption };
       await questionUncertain().catch(() => {});
       if (ownerStop.signal.aborted) return { kind: 'owner-stop', activated: state.activated };
-      return { kind: 'failed', code: codeOf(error, 'UNEXPECTED_FAILURE'), provenNonStart: provenNonStartOf(error) };
+      return {
+        kind: 'failed',
+        code: codeOf(error, 'UNEXPECTED_FAILURE'),
+        provenNonStart: provenNonStartOf(error),
+        message: error instanceof Error ? error.message : String(error),
+      };
     };
     const run = async () => {
       try {

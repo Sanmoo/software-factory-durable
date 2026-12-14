@@ -343,17 +343,28 @@ test('failures hold explicitly with the Slot and are never retried; a held Slot 
   assert.ok(show.kind === 'work' && show.work.execution!.state === 'held');
 });
 
-test('AC5: a failed credential issuance holds before any activation (never widened, never retried)', async t => {
+test('AC5: a failed credential issuance stops the boot at once and blocks the Work with the issuance code, never widened or retried', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(t, remote, (control, world) => executionDoubles(control, world, { issue: 'throw' }));
   const { time } = await h.start();
   await time.sleeping();
-  await h.until(async () => (await h.byNumber())[3]?.execution?.state === 'held');
+  await h.until(async () => (await h.byNumber())[3]?.impediments.some(item => item.code === 'RECOVERY_BLOCKED') ?? false);
   assert.deepEqual(
     h.execution.calls.map(call => call.kind),
-    ['prepare', 'start', 'issue'],
+    ['prepare', 'start', 'issue', 'stop'],
+    'the boot is stopped after the failed issuance',
   );
-  assert.equal((await h.byNumber())[3]!.execution!.held!.code, 'CREDENTIAL_GITHUB_TOKEN_ISSUANCE_UNKNOWN');
+  const work = (await h.byNumber())[3]!;
+  assert.deepEqual(
+    [work.execution!.state, work.execution!.slot.held, work.execution!.held!.code],
+    ['released', false, 'CREDENTIAL_GITHUB_TOKEN_ISSUANCE_UNKNOWN'],
+  );
+  assert.ok(work.impediments[0]!.nextStep.includes('CREDENTIAL_GITHUB_TOKEN_ISSUANCE_UNKNOWN'), work.impediments[0]!.nextStep);
+  assert.equal(
+    h.execution.calls.some(call => call.kind === 'activate'),
+    false,
+    'no Builder was activated',
+  );
   // Review 5: the issuance intent was durable BEFORE the call, and its unknown outcome is recorded.
   assert.deepEqual(h.execution.snapshots.issue!.execution!.credentialIssuance, {
     requestedAt: h.execution.snapshots.issue!.execution!.credentialIssuance!.requestedAt,
@@ -365,7 +376,7 @@ test('AC5: a failed credential issuance holds before any activation (never widen
     risk: null,
     revocationAttemptedAt: null,
   });
-  const issuance = (await h.byNumber())[3]!.execution!.credentialIssuance!;
+  const issuance = work.execution!.credentialIssuance!;
   assert.deepEqual([issuance.outcome, issuance.code, issuance.metadata], ['unknown', 'GITHUB_TOKEN_ISSUANCE_UNKNOWN', null]);
 });
 
