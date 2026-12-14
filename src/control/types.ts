@@ -261,7 +261,7 @@ export type ControlInput =
   /** Ticket 61: re-evaluate ONE publication blocked only by unexpected ref changes: the next discovery pass re-reads the remote (complete
    * read) and re-applies the discovery rule to the persisted window with the current Control state. Never repeats or adopts anything. */
   | { request_id: string; operation: 'reevaluate-publication'; work_id: string; reason: string; origin: 'local-cli' }
-  /** The Retro of one repository, registered now by the operator's command (`factory retro run <owner/repo>`); never periodic yet. */
+  /** The Retro of one repository, entered now in the installation's queue by the operator's command (`factory retro run <owner/repo>`), which ignores the period. */
   | { request_id: string; operation: 'retro-run'; repository: string; origin: 'local-cli' };
 /** `answer`: `accepted` removed only that Question's impediment; `not-applied` (already answered, unknown, closed Work...) changed nothing. */
 export type ControlReceipt =
@@ -305,7 +305,7 @@ export type ControlReceipt =
       scopeUpdateId: string | null;
       appliesAt: 'next-activation' | null;
     }
-  /** The registered Retro: its identity, how it ended and the Works it chose, as `factory retro <id>` shows it afterwards. */
+  /** The queued Retro: its identity and state on arrival, as `factory retro <id>` shows it afterwards. */
   | {
       kind: 'durable';
       request_id: string;
@@ -2875,6 +2875,8 @@ export type ControlStatus = {
   jiraLinks?: JiraLinkStatus;
   /** The Triage section (absent while no Triage capacity is composed and no request exists). */
   triage?: TriageStatusView;
+  /** The Retro section of the served repositories (absent without the `retro` block). */
+  retro?: RetroStatusView;
   controller_run_id: string;
   /** The Operator's pause; an application of a Factory definition never pauses the installation by itself. */
   paused: boolean;
@@ -4226,6 +4228,11 @@ export type RetroWorkView = {
   reference: string | null;
 };
 /**
+ * One Retro's place in the installation's queue: `queued` waits for its turn, `investigating` is with the Retrospector, `completed` recorded
+ * its result (or settled no Work to investigate) and `failed` ended without a result, leaving every Work eligible.
+ */
+export type RetroState = 'queued' | 'investigating' | 'completed' | 'failed';
+/**
  * One Retro as `factory retros` and `factory retro <id>` show it: the repository, the state it is in, the code of its failure, the Works it
  * chose with their signals and, once recorded, the Candidates of the Retrospector's result in severity order. Never session content.
  */
@@ -4235,11 +4242,7 @@ export type RetroSummaryView = {
   registeredAt: string;
   /** Arrival order of the installation. */
   sequence: number;
-  /**
-   * `investigating`: the Retrospector was handed the Works and its result is not recorded yet; `completed`: the result is recorded (or no
-   * difficult Work was handed over); `failed`: it ended without a result, and every Work stays eligible.
-   */
-  state: 'investigating' | 'completed' | 'failed';
+  state: RetroState;
   /** Why it failed; null unless it failed. */
   code: string | null;
   works: RetroWorkView[];
@@ -4252,13 +4255,32 @@ export type RetroSummaryView = {
   rejectedCandidates: RetroCandidateRejection[];
   /** How many eligible Works passed. */
   passed: number;
-  /** When the Retrospector's attempt ended; null while it runs, and on a Retro that never launched one. */
+  /** When it left the queue and started: null while it is queued. */
+  startedAt: string | null;
+  /** When it ended; null while it is queued or the Retrospector runs. */
   endedAt: string | null;
   /** What the Retrospector's session cost, as the SDK estimates it: outside the cost of every Work. Null when not measured. */
   costUsd: number | null;
 };
 export type RetrosView = { kind: 'retros'; scope: 'installation'; retros: RetroSummaryView[]; nextStep: string };
 export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
+/** One repository's Retro schedule, as `status` shows it: its last Retro with the result and when the next one is due. */
+export type RetroRepositoryView = {
+  repository: string;
+  /** The latest Retro registered for the repository, with its state and, when failed, the code; null when it has none. */
+  last: {
+    retro_id: string;
+    state: RetroState;
+    code: string | null;
+    registeredAt: string;
+    startedAt: string | null;
+    endedAt: string | null;
+  } | null;
+  /** When the next Retro is due (the period after the start of the last), in ISO; null when no Retro started yet. */
+  nextDueAt: string | null;
+};
+/** The Retro section of `status`: one entry per served repository, in the configured order. */
+export type RetroStatusView = { repositories: RetroRepositoryView[] };
 /** The `retro` block of the Factory definition, as Control reads it (`factory.yaml` validated by the entry points). */
 export type RetroSettings = {
   everyDays: number;
