@@ -1227,7 +1227,7 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
 
 /**
  * Whether that merge commit reaches the trunk of the world: the same read the adapter takes (`compare` of the trunk with the merge commit),
- * answered from `graph` and the trunk's tip; unknown while the world holds no trunk tip or no path to it.
+ * answered from `graph` and the trunk's tip, or unread when the world stops answering it.
  */
 function trunkReachOf(remote: Remote, merged: boolean, baseRef: string, commit: string | null): OwnPullRequestFacts['trunkReach'] {
   if (!merged || baseRef === 'main') return null;

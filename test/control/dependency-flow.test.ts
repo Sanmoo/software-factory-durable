@@ -3140,7 +3140,7 @@ test('a whole stack merged at once delivers every Work of it, whatever order the
     ['6'.repeat(40), '7'.repeat(40), '8'.repeat(40)],
     'each Work records the merge commit of its own pull request',
   );
-  // GitHub closes the Tickets the pull requests close; the stack's commits are in the trunk and every base stays as the stack had it.
+  // GitHub closes the Tickets the pull requests close, and a Work above the stack then depends on a Delivered one.
   for (const issue of remote.issues) closeIssue(issue);
   remote.issues.push(remoteIssue(4, { blockedBy: [3] }));
   await until(h, works => works[4]?.dependencies.latest !== undefined, 'the dependent Work is evaluated');
