@@ -1064,6 +1064,12 @@ na resposta do PR mergeado. Quando o PR está mergeado e a resposta não traz o 
 (`GET /repos/{repo}/issues/{n}/events`, que a permissão de leitura da entrega já cobre) e grava o `commit_id` do último evento
 `merged`, registrando a origem junto ao commit (o PR, o evento `merged` ou não lido, com o motivo). Uma entrega em que o
 commit não pôde ser lido continua registrada como Entregue, com o motivo.
+**O merge da pilha inteira.** O GitHub leva os commits ao tronco e deixa cada PR na base que ele tinha, então a base
+sozinha não prova que o conteúdo chegou ao tronco. Para um PR empilhado mergeado cuja base é a branch da Base, a fábrica
+compara o tronco com o commit de merge (`compare`, leitura de conteúdo, na mesma leitura da entrega) e só o entrega
+quando o tronco alcança esse commit. Um merge que não chega ao tronco continua não sendo entrega, e uma comparação que
+não conclui não entrega nem recusa: o Work fica em `merge-unconfirmed`, sem Cancelamento pelo Ticket fechado e sem
+aparecer como Pronto para revisão humana, e a leitura seguinte decide.
 **Enquanto o commit de uma Base entregue não é conhecido**, a fábrica não pede publicação nem ativação contra a branch dessa
 Base: ela espera com o código `BASE_MERGE_COMMIT_UNREAD` no `status` do Trabalho empilhado, com o próximo passo, sem
 Pergunta, sem Aviso e sem `PUBLICATION_BLOCKED`, e lê de novo a entrega a cada passagem. A entrega é completada sob demanda,

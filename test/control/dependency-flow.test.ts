@@ -3161,3 +3161,35 @@ test('a whole stack merged at once delivers every Work of it, whatever order the
     [],
   );
 });
+
+test('a merge of the whole stack whose reach to the trunk cannot be read neither delivers nor cancels, and the Ticket closed holds nothing', async t => {
+  let shared: Remote | undefined;
+  const { h } = await publishedPair(t, {
+    top: 'published',
+    execution: remote => ((shared = remote), (remote.ownMerges = { mergedAt: {} }), executionDoubles(remote, []).ports),
+  });
+  const remote = shared!;
+  await joined(h, [2, 3]);
+  remote.trunkReachUnread = true;
+  assert.deepEqual(mergePullRequest(remote, 9, 'merge-async'), { status: 200 });
+  for (const issue of remote.issues) closeIssue(issue);
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const works = await h.byNumber();
+  assert.deepEqual(
+    [works[1]!.result, works[2]!.result, works[3]!.result],
+    ['delivered', 'open', 'open'],
+    'the bottom merge needs no reach; the others conclude nothing',
+  );
+  for (const number of [2, 3]) {
+    assert.equal(works[number]!.delivery!.observations.at(-1)!.outcome, 'merge-unconfirmed', `#${number} waits for its read`);
+    assert.deepEqual(works[number]!.delivery!.observations.at(-1)!.reasons, ['MERGE_TRUNK_UNCONFIRMED']);
+  }
+  assert.deepEqual(
+    works[2]!.impediments.map(item => item.code),
+    [],
+    'no cancellation and no impediment: the decision is still open',
+  );
+  const show = (await h.control().inspect({ kind: 'show', work_id: works[3]!.work_id })) as Extract<ShowView, { kind: 'work' }>;
+  assert.doesNotMatch(show.chain.phase.code, /awaiting-human/, 'a merged pull request is no human review');
+  assert.equal(show.chain.phase.waitingFor, 'delivery');
+});
