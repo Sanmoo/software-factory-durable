@@ -54,8 +54,8 @@ export type { EvidenceState, HistoryView, LogPageView } from './types.js';
 export { interpretBaseRules, evaluateChecks } from './rules/checks.js';
 export { githubOnly, ticketKey, ticketLabel } from './rules/admission.js';
 /**
- * The stable codes of the Impediments of a Work whose origin left the Factory definition in force — its repository, or the Ticket source it was
- * admitted from — as `status` and `show` report them.
+ * The stable codes of the Impediments of a Work the Factory definition in force no longer serves — by its repository, or by the Ticket source it
+ * was admitted from — as `status` and `show` report them.
  */
 export { repositoryRemovedImpediment, ticketSourceRemovedImpediment } from './rules/definition-removal.js';
 // Jira ticket 03: read-only evaluation of Jira candidates (no admission, comment or dispatch) and its pure rules.

@@ -374,8 +374,8 @@ function conversionAttempt(result: Awaited<ReturnType<AccessDependencies['reposi
 }
 
 /**
- * The Work's checks target, read now: none while the definition in force no longer serves the origin it was admitted from, because nothing of
- * that origin is read or written while its Impediment lasts.
+ * The Work's checks target, read now: none while the definition in force no longer serves the Work, because nothing of it is read or written
+ * while its Impediment lasts.
  */
 const targetNow = (work: WorkRecord, configured: ConfiguredRepository | undefined) => (definitionRemovalImpeded(work) ? null : checksTarget(work, configured));
 

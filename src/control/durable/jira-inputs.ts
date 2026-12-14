@@ -226,7 +226,7 @@ export function createJiraInputDesk(deps: {
       const idle: WorkRecord[] = [];
       for (const work of await deps.readWorks()) {
         if (deps.stopped()) return;
-        // An origin the definition in force took away is not read: its exit is the installation's, never a command on its Card.
+        // A Work the definition in force no longer serves is not read: its exit is the installation's, never a command on its Card.
         if (work.result !== 'open' || work.ticket.tracker !== 'jira' || definitionRemovalImpeded(work)) continue;
         if (!scope(work, await readQuestions(deps.session, work))) {
           idle.push(work);

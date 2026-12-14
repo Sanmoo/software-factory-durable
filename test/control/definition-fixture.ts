@@ -150,7 +150,7 @@ export const jiraTokenFile = 'credentials/jira-token';
 /** The Impediment of `code` on a Work, when it carries it. */
 export const impedimentIn = (work: WorkView | undefined, code: string) => work?.impediments.find(item => item.code === code);
 
-/** Waits, while the factory keeps cycling, until the Work carries the Impediment of `code`: the exit of an origin the definition took away. */
+/** Waits, while the factory keeps cycling, until the Work carries the Impediment of `code`: the exit of a Work the definition stopped serving. */
 export const untilImpediment = (
   h: { until(label: string, predicate: () => Promise<boolean> | boolean): Promise<void>; work(number?: number): Promise<WorkView | undefined> },
   code: string,

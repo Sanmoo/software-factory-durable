@@ -22,7 +22,7 @@ import {
   retiredResumeRequired,
   settleCancellation,
 } from '../rules/cycles.js';
-import { definitionRemovalChange, definitionRemovalChanged, definitionRemovalImpeded } from '../rules/definition-removal.js';
+import { definitionRemovalChange, definitionRemovalImpeded, type ServedByDefinition } from '../rules/definition-removal.js';
 import { decideMerge, mergeExpectation, ownPullRequestOf } from '../rules/delivery.js';
 import { noProgressCode } from '../rules/boot-rotation.js';
 import {
@@ -733,24 +733,24 @@ export async function recordAuthorization(
 }
 
 /**
- * The definition in force took the Work's origin away — its repository, or the Ticket source it was admitted from — or brought it back: ONE
- * durable commit records the Operator's Impediment (or lifts it), so every later pass of the owner reads it. Nothing else of the Work
- * changes: no cancellation and no command reaches it.
+ * The definition in force stopped serving the Work — its repository, or the Ticket source it was admitted from — or serves it again: ONE durable
+ * commit records the Operator's Impediment (or lifts it), so every later pass of the owner reads it. Nothing else of the Work changes: no
+ * cancellation and no command reaches it.
  */
 export async function recordDefinitionRemoval(
   session: Session,
   work_id: string,
-  served: { executableRepositories: readonly string[]; sources: AccessDependencies['sources'] },
+  servedBy: ServedByDefinition,
   at: string,
 ): Promise<'recorded' | 'unchanged' | 'stale'> {
-  const changeOf = (work: WorkRecord) => definitionRemovalChange(work, { ...served, at });
+  const changeOf = (work: WorkRecord) => definitionRemovalChange(work, { ...servedBy, at });
   return guardedChange(
     session,
     work_id,
-    work => definitionRemovalChanged(changeOf(work)),
+    work => changeOf(work) !== null,
     work => {
       const change = changeOf(work);
-      if (!definitionRemovalChanged(change)) return 'unchanged' as const;
+      if (!change) return 'unchanged' as const;
       removeImpediments(work, change.remove);
       for (const impediment of change.add) addImpediment(work, impediment);
       for (const event of change.events) history(work, event.event, 'controller-cycles', event.detail, at);
@@ -987,18 +987,17 @@ export function createCycleDesk(deps: {
   }
 
   /**
-   * The origins the definition in force serves, read now: an application replaces them in place, so the pass after it sees a removal. Every
-   * open Work of a repository that is no longer executable, or of a Ticket source it no longer lists, stops with the Operator's Impediment
-   * until it is back.
+   * What the definition in force serves, read now: an application replaces it in place, so the pass after it sees a removal. Every open Work of
+   * a repository that is no longer executable, or of a Ticket source it no longer lists, stops with the Operator's Impediment until it is back.
    */
-  async function settleRemovedOrigins(all: WorkRecord[]) {
-    const served = { executableRepositories: deps.access.repositories.map(scope => scope.repository), sources: deps.access.sources };
+  async function settleRemovalImpediments(all: WorkRecord[]) {
+    const servedBy: ServedByDefinition = { repositories: deps.access.repositories.map(scope => scope.repository), ticketSources: deps.access.sources };
     const at = new Date().toISOString();
     // Only a Work the definition in force actually changes costs a commit: the rule is re-read inside it, against the Work as it is then.
-    const changing = all.filter(work => definitionRemovalChanged(definitionRemovalChange(work, { ...served, at })));
+    const changing = all.filter(work => definitionRemovalChange(work, { ...servedBy, at }) !== null);
     for (const work of changing) {
       if (deps.stopped()) return;
-      await recordDefinitionRemoval(deps.session, work.work_id, served, at).catch(() => failed(work.work_id, 'definition-removal'));
+      await recordDefinitionRemoval(deps.session, work.work_id, servedBy, at).catch(() => failed(work.work_id, 'definition-removal'));
     }
   }
 
@@ -1013,9 +1012,9 @@ export function createCycleDesk(deps: {
       } catch {
         return;
       }
-      // First, so that the Impediment of an origin the definition in force took away (or its lift) is recorded before anything of this
-      // pass reads or writes that origin: a Work whose origin is out is touched by nothing else here.
-      await settleRemovedOrigins(all);
+      // First, so that the Impediment of a Work the definition in force stopped serving (or its lift) is recorded before anything of this pass
+      // reads or writes it: a Work whose repository or Ticket source is out is touched by nothing else here.
+      await settleRemovalImpediments(all);
       await labelExit.pass().catch(() => {});
       await liftRetiredResumes(all);
       const tracked = all

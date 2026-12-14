@@ -69,7 +69,7 @@ export function createDeliveryDesk(deps: {
 
   async function observeMerges(works: WorkRecord[]) {
     if (!deps.repository.readOwnMerge) return;
-    // An origin the definition in force took away is not read for its Work: what the merge became waits for the definition that brings it back.
+    // A Work the definition in force no longer serves is not read: what its merge became waits for the definition that serves it again.
     const candidates = mergeReads(
       works.filter(work => !definitionRemovalImpeded(work)),
       configured,

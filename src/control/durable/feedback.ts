@@ -439,7 +439,7 @@ export function createFeedbackDesk(deps: FeedbackDependencies & { readWorks(): P
       const read = new Set<string>();
       for (const work of await deps.readWorks()) {
         if (deps.stopped()) return;
-        // A Work whose origin left the definition in force is not read: nothing of its pull request changes while the Impediment lasts.
+        // A Work the definition in force no longer serves is not read: nothing of its pull request changes while the Impediment lasts.
         if (work.result !== 'open' || !work.pullRequest || definitionRemovalImpeded(work)) continue;
         const key = `${work.work_id}#${work.pullRequest.number}`;
         read.add(key);
