@@ -52,6 +52,21 @@ export const initialCleanup = (at: string): CleanupView => ({
 
 export type MergeRecord = { kind: 'delivered'; duringActivity: string | null } | { kind: 'observed'; outcome: MergeObservation['outcome'] } | { kind: 'stale' };
 
+/** The history of a confirmed delivery: the merge facts, and the proof when the merged head was not one the Factory had published. */
+function recordConfirmed(work: WorkRecord, decision: Extract<MergeDecision, { outcome: 'merged' }>, during: string | null) {
+  history(
+    work,
+    'delivery-confirmed',
+    `#${decision.merge.number}:${decision.merge.mergeCommitSha}${during ? `:during:${during}` : ''}${work.cancellation ? `:cancel-requested:${work.cancellation.request_id}` : ''}`,
+  );
+  if (decision.proof)
+    history(
+      work,
+      'delivery-content-proved',
+      `#${decision.merge.number}:${decision.proof.base}:${decision.proof.publishedHead}->${decision.proof.mergedHead}:${decision.proof.baseHead}->${decision.proof.baseMerged}`,
+    );
+}
+
 /**
  * Records one read of the own pull request. A confirmed merge (decided by `decideMerge` on the linked own identity) makes the Work
  * `delivered` in the SAME commit as: the merge facts, the Ticket's minimal memory (result + mergeConfirmed, consumed by own-dependency
@@ -104,11 +119,7 @@ export async function recordMergeObservation(
       // The cancellation (if any) stays recorded as history: delivery prevails without erasing it (spec §12.3).
       // Jira ticket 09: the Card's link (`delivered`) and delivery notice are intents of THIS commit; they never gate or undo the delivery.
       await intendJiraDelivery(tx, { work, url: input.own.url, base: input.own.base });
-      history(
-        work,
-        'delivery-confirmed',
-        `#${decision.merge.number}:${decision.merge.mergeCommitSha}${during ? `:during:${during}` : ''}${work.cancellation ? `:cancel-requested:${work.cancellation.request_id}` : ''}`,
-      );
+      recordConfirmed(work, decision, during);
     } else if (decision.outcome === 'closed-unmerged' && work.result === 'open') {
       // Closed without merge is NOT delivery and proves nothing about a running activity (not interrupted). The
       // cycle stays current with its counters; nothing is reopened or replaced automatically, and the PR open again resumes it.
@@ -133,7 +144,7 @@ export async function recordMergeObservation(
       await desireJiraLink(tx, { work, url: input.own.url, desired: 'closed-unmerged' });
     } else await resumeReopened(tx, index, work, reopenResume(work, decision.outcome), at);
     delivery.lastReadAt = at;
-    delivery.nextStep = deliveryNextStep(delivery.state, decision.outcome);
+    delivery.nextStep = deliveryNextStep(delivery.state, decision.outcome, reasons);
     work.delivery = delivery;
     return decision.outcome === 'merged'
       ? { kind: 'delivered' as const, duringActivity: delivery.merge!.duringActivity }

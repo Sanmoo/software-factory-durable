@@ -8,7 +8,11 @@ import { admitExecution, beginRenewal } from '../../src/control/durable/executio
 import { ownCycles } from '../../src/control/durable/admission.js';
 import { readWork, readWorks } from '../../src/control/durable/work-record.js';
 import { scope } from './doubles.js';
-import type { CodeRepository } from '../../src/code-repository/index.js';
+import type { CodeRepository, OwnPullRequestFacts, PatchProofQuery, PatchRead } from '../../src/code-repository/index.js';
+import { recordAuthorization } from '../../src/control/durable/cycles.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
+import { ownPullRequestOf } from '../../src/control/rules/delivery.js';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { deliveryRepository, environment, headSha, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
 
 // Ticket 17 storage-real flows: Pi Durable + SQLite, REAL Sandbox removal / evidence export / Records preservation on synthetic
@@ -387,4 +391,257 @@ test("one Work's failure never stops the cycle; a failing read of the Works neve
     throwing.view().failures.map(item => item.code),
     ['STORAGE_UNAVAILABLE'],
   );
+});
+
+// The merged head GitHub rewrote on the way (a Stacked Work's pile rebased before its pull requests merge): the proof of own content.
+const sha = (seed: string) => seed.repeat(40);
+type StackSpec = { number: number; pr: number; branch: string; base: string; head: string };
+const openPull = (work: StackSpec, head = work.head): OwnPullRequestFacts =>
+  ownFacts({
+    number: work.pr,
+    pullRequestId: 9000 + work.pr,
+    nodeId: `PR_own${work.pr}`,
+    url: `https://github.com/acme/project/pull/${work.pr}`,
+    headRef: work.branch,
+    headSha: head,
+  });
+const mergedPull = (work: StackSpec, head: string, commit: string): OwnPullRequestFacts =>
+  ownFacts({
+    number: work.pr,
+    pullRequestId: 9000 + work.pr,
+    nodeId: `PR_own${work.pr}`,
+    url: `https://github.com/acme/project/pull/${work.pr}`,
+    headRef: work.branch,
+    headSha: head,
+    state: 'closed',
+    merged: true,
+    mergedAt: '2026-11-14T12:00:00Z',
+    mergeCommitSha: commit,
+    mergeCommitOrigin: { from: 'pull-request' },
+    reported: { mergeCommitSha: 'value', merged: 'value' },
+  });
+
+/** The detail of one history event of the Work (null when it does not carry one). */
+const detailOf = (work: WorkRecord, event: string) => {
+  const found = work.history.find(item => item.event === event);
+  return found && 'detail' in found ? found.detail : null;
+};
+const samePatch = (query: PatchProofQuery, afterDigest = 'p'.repeat(64)): { before: PatchRead; after: PatchRead } => ({
+  before: { state: 'complete', from: query.before.from, to: query.before.to, mergeBase: query.before.from, behindBy: 0, patch: 'p'.repeat(64) },
+  after: { state: 'complete', from: query.after.from, to: query.after.to, mergeBase: query.after.from, behindBy: 0, patch: afterDigest },
+});
+
+/** A pile of Works (each stacked on the one before it), real storage and delivery desk, GitHub (pull requests, proof read, cleanup) doubled. */
+async function stackHarness(t: { after(fn: () => Promise<void> | void): void }, specs: StackSpec[]) {
+  const root = await sandboxRoot(t);
+  const { session } = await store(t, root);
+  const byNumber: Record<number, StackSpec & { work_id: string }> = {};
+  for (const [index, spec] of specs.entries()) {
+    const below = index > 0 ? specs[index - 1]! : undefined;
+    const baseWork = below ? byNumber[below.number]! : undefined;
+    const work_id = await seedPublishedWork(session, {
+      number: spec.number,
+      pr: spec.pr,
+      branch: spec.branch,
+      base: spec.base,
+      head: spec.head,
+      ...(baseWork ? { stack: { base: baseWork.work_id, ticket: `#${below!.number}`, basePullRequest: below!.pr, stack: 1 } } : {}),
+    });
+    byNumber[spec.number] = { ...spec, work_id };
+  }
+  const github = {
+    pulls: {} as Record<number, OwnPullRequestFacts | 'unavailable'>,
+    branch: {} as Record<string, string>,
+    proof: (query: PatchProofQuery): { before: PatchRead; after: PatchRead } | 'unavailable' => samePatch(query),
+  };
+  const repository = deliveryRepository(github);
+  const desk = () =>
+    createDeliveryDesk({
+      session,
+      repository: repository.repository,
+      repositories: () => [scope],
+      running: () => false,
+      interrupt: async () => {},
+      readWorks: () => readWorks(session),
+      stopped: () => false,
+    });
+  const work = async (number: number) => (await readWork(session, byNumber[number]!.work_id))!;
+  const proofReads = () => repository.calls.filter(call => call.method === 'readPatchProof').map(call => call.args);
+  return { session, byNumber, github, repository, desk, work, proofReads };
+}
+
+test('a pile whose upper heads GitHub rewrote before their merges delivers every Work, with the proof in the history and cleanup at the merged head', async t => {
+  const h = await stackHarness(t, [
+    { number: 3, pr: 42, branch: 'factory/3-a', base: 'main', head: sha('1') },
+    { number: 4, pr: 43, branch: 'factory/4-b', base: 'factory/3-a', head: sha('2') },
+    { number: 5, pr: 44, branch: 'factory/5-c', base: 'factory/4-b', head: sha('3') },
+  ]);
+  const bottom = h.byNumber[3]!,
+    middle = h.byNumber[4]!,
+    top = h.byNumber[5]!;
+  const rewritten = { middle: sha('4'), top: sha('5') };
+  const commits = { bottom: sha('6'), middle: sha('7'), top: sha('8') };
+  h.github.pulls[42] = openPull(bottom);
+  h.github.pulls[43] = openPull(middle);
+  h.github.pulls[44] = openPull(top);
+  await h.desk().cycle();
+  // The bottom pull request merges alone; GitHub rewrites the heads of the ones above it.
+  h.github.pulls[42] = mergedPull(bottom, bottom.head, commits.bottom);
+  h.github.pulls[43] = openPull(middle, rewritten.middle);
+  h.github.pulls[44] = openPull(top, rewritten.top);
+  await h.desk().cycle();
+  assert.deepEqual([(await h.work(3)).result, (await h.work(4)).result, (await h.work(5)).result], ['delivered', 'open', 'open']);
+  // The middle pull request merges at its rewritten head, over the bottom's merge commit.
+  h.github.branch[middle.branch] = rewritten.middle;
+  h.github.pulls[43] = mergedPull(middle, rewritten.middle, commits.middle);
+  await h.desk().cycle();
+  const deliveredMiddle = await h.work(4);
+  assert.equal(deliveredMiddle.result, 'delivered');
+  assert.deepEqual([deliveredMiddle.delivery?.merge?.headSha, deliveredMiddle.delivery?.merge?.mergeCommitSha], [rewritten.middle, commits.middle]);
+  assert.ok(
+    deliveredMiddle.history.some(
+      item =>
+        item.event === 'delivery-content-proved' &&
+        item.detail.includes(`${bottom.work_id}:${middle.head}->${rewritten.middle}`) &&
+        item.detail.includes(`${bottom.head}->${commits.bottom}`),
+    ),
+    'the history records the Base used and the published and merged heads',
+  );
+  // The top pull request merges at its rewritten head, over the middle's merged head.
+  h.github.branch[top.branch] = rewritten.top;
+  h.github.pulls[44] = mergedPull(top, rewritten.top, commits.top);
+  await h.desk().cycle();
+  const deliveredTop = await h.work(5);
+  assert.equal(deliveredTop.result, 'delivered');
+  assert.deepEqual([deliveredTop.delivery?.merge?.headSha, deliveredTop.delivery?.merge?.mergeCommitSha], [rewritten.top, commits.top]);
+  assert.ok(
+    deliveredTop.history.some(item => item.event === 'delivery-content-proved' && item.detail.includes(`${middle.work_id}:${top.head}->${rewritten.top}`)),
+  );
+  assert.deepEqual(
+    [3, 4, 5].map(number => h.byNumber[number]!),
+    [bottom, middle, top],
+  );
+  assert.equal((await h.work(3)).result, 'delivered');
+  assert.deepEqual(h.proofReads(), [
+    { before: { from: bottom.head, to: middle.head }, after: { from: commits.bottom, to: rewritten.middle } },
+    { before: { from: middle.head, to: top.head }, after: { from: rewritten.middle, to: rewritten.top } },
+  ]);
+  // Cleanup treated the merged head as the Work's head: each own branch was removed at exactly that tip.
+  assert.deepEqual(h.github.branch, {});
+  const selections = h.repository.calls
+    .filter(call => call.method === 'cleanupBranch')
+    .map(call => (call.args as { selection: { branch: string; expectedTip: string } }).selection);
+  assert.ok(selections.some(selection => selection.branch === middle.branch && selection.expectedTip === rewritten.middle));
+  assert.ok(selections.some(selection => selection.branch === top.branch && selection.expectedTip === rewritten.top));
+});
+
+test('an upper pull request read before its Base is Delivered stays merge-unconfirmed and is delivered in a later cycle', async t => {
+  const h = await stackHarness(t, [
+    { number: 3, pr: 42, branch: 'factory/3-a', base: 'main', head: sha('1') },
+    { number: 4, pr: 43, branch: 'factory/4-b', base: 'factory/3-a', head: sha('2') },
+  ]);
+  const bottom = h.byNumber[3]!,
+    top = h.byNumber[4]!;
+  const rewritten = sha('4'),
+    commit = sha('5');
+  h.github.pulls[42] = openPull(bottom);
+  h.github.pulls[43] = mergedPull(top, rewritten, commit);
+  await h.desk().cycle();
+  let work = await h.work(4);
+  assert.equal(work.result, 'open');
+  assert.deepEqual(work.delivery?.observations.at(-1)?.outcome === 'merge-unconfirmed' && work.delivery.observations.at(-1)?.reasons, ['BASE_NOT_DELIVERED']);
+  assert.match(work.delivery!.nextStep, /its Base is not Delivered yet/);
+  assert.match(work.delivery!.nextStep, /reads it again on a later cycle and no action is needed/);
+  assert.ok(work.history.some(item => item.event === 'delivery-observed' && item.detail === '#43:merge-unconfirmed:BASE_NOT_DELIVERED'));
+  assert.deepEqual(h.proofReads(), [], 'nothing is compared before the Base is Delivered');
+  // The Base merges: it is delivered in this cycle, while the top still reads the listing that predates the delivery.
+  h.github.pulls[42] = mergedPull(bottom, bottom.head, sha('6'));
+  await h.desk().cycle();
+  assert.equal((await h.work(3)).result, 'delivered');
+  assert.equal((await h.work(4)).result, 'open');
+  // The next cycle sees the Base Delivered and proves the content.
+  await h.desk().cycle();
+  work = await h.work(4);
+  assert.equal(work.result, 'delivered');
+  assert.equal(work.delivery?.merge?.headSha, rewritten);
+  assert.ok(work.history.some(item => item.event === 'delivery-content-proved' && item.detail.includes(bottom.work_id)));
+  assert.deepEqual(h.proofReads(), [{ before: { from: bottom.head, to: top.head }, after: { from: sha('6'), to: rewritten } }]);
+});
+
+test('a rewritten head the Factory did not publish, with a different patch, stays refused', async t => {
+  const h = await stackHarness(t, [
+    { number: 3, pr: 42, branch: 'factory/3-a', base: 'main', head: sha('1') },
+    { number: 4, pr: 43, branch: 'factory/4-b', base: 'factory/3-a', head: sha('2') },
+  ]);
+  const bottom = h.byNumber[3]!,
+    top = h.byNumber[4]!;
+  const rewritten = sha('4');
+  h.github.pulls[42] = mergedPull(bottom, bottom.head, sha('6'));
+  h.github.pulls[43] = openPull(top);
+  await h.desk().cycle();
+  assert.equal((await h.work(3)).result, 'delivered');
+  h.github.proof = query => samePatch(query, 'q'.repeat(64));
+  h.github.pulls[43] = mergedPull(top, rewritten, sha('7'));
+  await h.desk().cycle();
+  const work = await h.work(4);
+  assert.equal(work.result, 'open');
+  assert.deepEqual(work.delivery?.observations.at(-1)?.outcome === 'identity-mismatch' && work.delivery.observations.at(-1)?.reasons, ['HEAD_NOT_OWN_CONTENT']);
+  assert.ok(
+    work.history.some(item => item.event === 'delivery-observed' && 'detail' in item && item.detail.includes('#43:identity-mismatch:HEAD_NOT_OWN_CONTENT')),
+  );
+  assert.ok(!work.history.some(item => item.event === 'delivery-content-proved'));
+});
+
+test('a pull request off the stack with a rewritten head stays refused and never reads the proof', async t => {
+  const h = await stackHarness(t, [{ number: 3, pr: 42, branch: 'factory/3-a', base: 'main', head: sha('1') }]);
+  const work = h.byNumber[3]!;
+  h.github.pulls[42] = mergedPull(work, sha('2'), sha('3'));
+  await h.desk().cycle();
+  const seen = await h.work(3);
+  assert.equal(seen.result, 'open');
+  assert.deepEqual(seen.delivery?.observations.at(-1)?.outcome === 'identity-mismatch' && seen.delivery.observations.at(-1)?.reasons, ['HEAD_NOT_OWN_CONTENT']);
+  assert.deepEqual(h.proofReads(), [], 'the proof is only for a Stacked Work');
+});
+
+test('a Work cancelled by its Ticket closing after the refusal is delivered when the proof passes', async t => {
+  const h = await stackHarness(t, [
+    { number: 3, pr: 42, branch: 'factory/3-a', base: 'main', head: sha('1') },
+    { number: 4, pr: 43, branch: 'factory/4-b', base: 'factory/3-a', head: sha('2') },
+  ]);
+  const bottom = h.byNumber[3]!,
+    top = h.byNumber[4]!;
+  const rewritten = sha('4'),
+    commit = sha('5');
+  h.github.pulls[42] = mergedPull(bottom, bottom.head, sha('6'));
+  h.github.pulls[43] = openPull(top);
+  await h.desk().cycle();
+  assert.equal((await h.work(3)).result, 'delivered');
+  // The refusal the earlier release recorded, then the Ticket closes: two reads without authorization cancel the Work.
+  await h.session.commit(async tx => {
+    const record = (await tx.doc(works, top.work_id, null)).work!;
+    record.delivery = {
+      state: 'watching',
+      pullRequest: structuredClone(ownPullRequestOf(record)!),
+      observations: [{ at: '2026-11-14T10:03:51Z', observedAt: '2026-11-14T10:03:51Z', outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] }],
+      merge: null,
+      lastReadAt: '2026-11-14T10:03:51Z',
+      nextStep: 'The observed pull request is not the linked own pull request of this cycle: nothing is delivered. Operator must inspect it on GitHub.',
+    };
+  }, BACKGROUND_CONTEXT);
+  assert.equal(await recordAuthorization(h.session, top.work_id, { kind: 'withdrawn', codes: ['TICKET_NOT_OPEN'] }), 'recorded');
+  assert.equal(await recordAuthorization(h.session, top.work_id, { kind: 'withdrawn', codes: ['TICKET_NOT_OPEN'] }), 'cancelled');
+  assert.equal((await h.work(4)).result, 'cancelled');
+  // The pull request merges at the rewritten head and the proof passes: delivery prevails over the cancellation.
+  h.github.pulls[43] = mergedPull(top, rewritten, commit);
+  await h.desk().cycle();
+  const work = await h.work(4);
+  assert.equal(work.result, 'delivered');
+  assert.equal(work.delivery?.merge?.headSha, rewritten);
+  assert.equal(work.delivery?.merge?.mergeCommitSha, commit);
+  assert.ok(work.cancellation);
+  const events = work.history.map(item => item.event);
+  assert.ok(events.indexOf('authorization-withdrawn') < events.indexOf('delivery-confirmed'));
+  assert.ok(events.indexOf('cancel-requested') < events.indexOf('delivery-confirmed'));
+  assert.match(detailOf(work, 'delivery-confirmed') ?? '', /cancel-requested:/);
+  assert.ok(work.history.some(item => item.event === 'delivery-content-proved' && item.detail.includes(top.head) && item.detail.includes(rewritten)));
 });
