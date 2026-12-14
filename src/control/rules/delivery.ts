@@ -1,4 +1,5 @@
 import { lostMarkerPrefix } from '../../contracts/index.js';
+import type { PatchFacts } from './base-merge.js';
 import type {
   BranchCleanupResult,
   CleanupOutcome,
@@ -55,7 +56,112 @@ export const mergeExpectation = (work: {
 }) => ({ repositoryId: work.repository.repositoryId, branch: work.branch, base: work.repository.base, stackedOn: stackedOn(work) });
 
 export type MergeDecision =
-  { outcome: 'merged'; merge: MergeFacts } | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
+  | { outcome: 'merged'; merge: MergeFacts; proof?: ContentProof }
+  | { outcome: 'open' | 'closed-unmerged' | 'identity-mismatch' | 'merge-unconfirmed'; reasons: string[] };
+
+/** The publication facts the content proof reads: the head the Factory published, before any rebase adoption moved it. */
+type ProofPublication = { verified?: { head: string; basisHead?: string } | null } | null;
+type ContentProofWork = { stack?: { base: string } | null; publication?: ProofPublication };
+type ContentProofBase = {
+  work_id: string;
+  result: string;
+  stack?: { base: string } | null;
+  publication?: ProofPublication;
+  delivery?: { merge: { headSha: string; mergeCommitSha: string | null } | null } | null;
+};
+/** What the proof records: the Base it used, the head the Factory published, the merged head and the anchor below each side. */
+export type ContentProof = {
+  base: string;
+  baseHead: string;
+  baseMerged: string;
+  publishedHead: string;
+  mergedHead: string;
+};
+/** The two comparisons of the proof: the published head over the Base's published head, the merged head over the Base's merged side. */
+export type ContentProofQuery = { before: { from: string; to: string }; after: { from: string; to: string } };
+/**
+ * What the content proof decides about a merged head that is not among the own heads: own content with the proof, the refusal of today
+ * (`HEAD_NOT_OWN_CONTENT`), or why the merge stays unconfirmed (its Base not Delivered yet, or the comparison not concluded).
+ */
+export type MergedContentDecision =
+  { outcome: 'own-content'; proof: ContentProof } | { outcome: 'identity-mismatch'; reasons: string[] } | { outcome: 'merge-unconfirmed'; reasons: string[] };
+
+/** The head of the Work's published content, before any rebase adoption moved the head of the publication. */
+function proofHead(publication: ProofPublication | undefined): string | null {
+  if (!publication?.verified) return null;
+  return publication.verified.basisHead ?? publication.verified.head;
+}
+/** A Base Delivered with a merged head, a merge commit and the head it published; null otherwise. */
+function proofBaseOf(base: ContentProofBase | undefined) {
+  if (!base || base.result !== 'delivered') return null;
+  const merge = base.delivery?.merge;
+  const head = proofHead(base.publication);
+  if (!merge || !merge.headSha || !merge.mergeCommitSha || !head) return null;
+  return { base, headSha: merge.headSha, mergeCommit: merge.mergeCommitSha, head };
+}
+/**
+ * The anchors of the proof, `{ unconfirmed: true }` when its Base is not Delivered with merged head and merge commit, or null when the
+ * proof is not due (not a Stacked Work, or no published head to prove against: the decision of today stands).
+ */
+function proofAnchors(work: ContentProofWork, bases: readonly ContentProofBase[], mergedHead: string) {
+  const baseId = work.stack?.base;
+  const publishedHead = proofHead(work.publication);
+  if (!baseId || !publishedHead) return null;
+  const found = proofBaseOf(bases.find(item => item.work_id === baseId));
+  if (!found) return { unconfirmed: true as const };
+  // A Base that is the first of the pile entered the trunk before GitHub's rebase of the ones above: its merge commit sits under them.
+  const baseMerged = found.base.stack ? found.headSha : found.mergeCommit;
+  return {
+    unconfirmed: false as const,
+    base: baseId,
+    baseHead: found.head,
+    baseMerged,
+    publishedHead,
+    query: { before: { from: found.head, to: publishedHead }, after: { from: baseMerged, to: mergedHead } },
+  };
+}
+
+/**
+ * The comparisons the content proof reads for a merged head that is not an own head of a Stacked Work; null when no read is due (the
+ * Work is not stacked, or its Base is not Delivered with merged head and merge commit: today's decision or the wait stands).
+ */
+export function mergedContentQuery(work: ContentProofWork, bases: readonly ContentProofBase[], mergedHead: string): ContentProofQuery | null {
+  const anchors = proofAnchors(work, bases, mergedHead);
+  return anchors && !anchors.unconfirmed ? anchors.query : null;
+}
+
+/**
+ * Whether a merged head that is not among the own heads is the own content of the Work: only a Stacked Work whose Base is Delivered with
+ * merged head and merge commit uses the proof, comparing the patch identity of the own commits measured over the Base below each side
+ * (the head it published over before; the Base's merged head, or its merge commit when it is the first of the pile, after). Equal patches
+ * deliver with the proof; a different patch, or a merged head not on the Base anchor, stays `HEAD_NOT_OWN_CONTENT`; a Base not Delivered
+ * yet or a comparison that did not conclude leaves the merge unconfirmed, with the code of the read.
+ */
+export function decideMergedContent(
+  work: ContentProofWork,
+  bases: readonly ContentProofBase[],
+  mergedHead: string,
+  reads: { before: PatchFacts; after: PatchFacts },
+): MergedContentDecision {
+  const anchors = proofAnchors(work, bases, mergedHead);
+  if (!anchors) return { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
+  if (anchors.unconfirmed) return { outcome: 'merge-unconfirmed', reasons: ['BASE_NOT_DELIVERED'] };
+  if (reads.before.state === 'unknown') return { outcome: 'merge-unconfirmed', reasons: [`PROOF_NOT_COMPARED:${reads.before.code}`] };
+  if (reads.after.state === 'unknown') return { outcome: 'merge-unconfirmed', reasons: [`PROOF_NOT_COMPARED:${reads.after.code}`] };
+  if (reads.after.mergeBase !== anchors.baseMerged || reads.after.behindBy !== 0) return { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
+  if (reads.before.patch !== reads.after.patch) return { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] };
+  return {
+    outcome: 'own-content',
+    proof: { base: anchors.base, baseHead: anchors.baseHead, baseMerged: anchors.baseMerged, publishedHead: anchors.publishedHead, mergedHead },
+  };
+}
+
+/** The confirmed merge of a read whose merged head the content proof recognized as the own content of the Work. */
+export function mergedWithProof(facts: OwnPullRequestFacts, proof: ContentProof): MergeDecision {
+  return facts.mergedAt
+    ? { outcome: 'merged', merge: mergeFactsOf(facts, facts.mergedAt), proof }
+    : { outcome: 'merge-unconfirmed', reasons: ['MERGE_EVIDENCE_INCOMPLETE'] };
+}
 
 /**
  * A base Control recorded for the pull request — the one in the read, or the one in the identity it linked — as it stands: the trunk, or a
@@ -305,7 +411,7 @@ export const branchOutcome = (result: BranchCleanupResult): { outcome: CleanupOu
 });
 
 /** Separate, operator-facing explanations (spec §12.1): delivery never depends on cleanup. */
-export function deliveryNextStep(state: DeliveryView['state'], last: string | null): string {
+export function deliveryNextStep(state: DeliveryView['state'], last: string | null, reasons: readonly string[] = []): string {
   if (state === 'delivered')
     return 'Delivered: a human merged the own pull request and the Factory confirmed it. No new agent action follows; cleanup is reported separately.';
   if (last === 'closed-unmerged')
@@ -313,11 +419,24 @@ export function deliveryNextStep(state: DeliveryView['state'], last: string | nu
   if (last === 'identity-mismatch')
     return 'The observed pull request is not the linked own pull request of this cycle: nothing is delivered. Operator must inspect it on GitHub.';
   if (last === 'unavailable') return 'The own pull request could not be read: nothing is concluded; it is read again on a later cycle.';
-  if (last === 'merge-unconfirmed')
+  if (last === 'merge-unconfirmed') {
+    if (reasons.includes('BASE_NOT_DELIVERED'))
+      return (
+        'The own pull request is merged at a head the Factory did not publish, and its Base is not Delivered yet: the own content is proved ' +
+        'against the Base once it is Delivered. Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and ' +
+        'no action is needed.'
+      );
+    const notCompared = reasons.filter(code => code.startsWith('PROOF_NOT_COMPARED'));
+    if (notCompared.length)
+      return (
+        `The own pull request is merged at a head the Factory did not publish, and the proof of its own content could not be compared yet ` +
+        `(${notCompared.join(', ')}). Nothing is delivered and nothing is refused; the Factory reads it again on a later cycle and no action is needed.`
+      );
     return (
       'The own pull request is merged, but no read proved yet that its merge commit reaches the trunk (a merge of the whole stack keeps ' +
       'every pull request on the base it had): nothing is delivered and nothing is refused; the reach is read again on a later cycle.'
     );
+  }
   return 'Waiting for a human to merge the own pull request; the Factory never merges it. Ticket or pull request closure alone is not delivery.';
 }
 export function cleanupNextStep(view: Pick<CleanupView, 'state' | 'eligibility' | 'resources'>): string {
