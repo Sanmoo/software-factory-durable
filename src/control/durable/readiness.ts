@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { AccessDependencies, ChecksEvaluation, ControlInput, ControlReceipt, ReadinessEffect, ReadinessEvaluation, ReadinessView } from '../types.js';
+import type {
+  AccessDependencies,
+  ChecksEvaluation,
+  ConfiguredRepository,
+  ControlInput,
+  ControlReceipt,
+  ReadinessEffect,
+  ReadinessEvaluation,
+  ReadinessView,
+} from '../types.js';
 import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
 import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
@@ -8,6 +17,7 @@ import { evaluateWorkDependencies } from './polling.js';
 import type { TicketAccessOf } from './ticket-access.js';
 import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { linkRequest } from './admission.js';
 import { allOf, guardedChange, loadWork, openCurrentWork, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
@@ -363,6 +373,12 @@ function conversionAttempt(result: Awaited<ReturnType<AccessDependencies['reposi
   };
 }
 
+/**
+ * The Work's checks target, read now: none while the definition in force no longer serves the origin it was admitted from, because nothing of
+ * that origin is read or written while its Impediment lasts.
+ */
+const targetNow = (work: WorkRecord, configured: ConfiguredRepository | undefined) => (definitionRemovalImpeded(work) ? null : checksTarget(work, configured));
+
 /** The readiness pass, run by the owner loop AFTER the checks pass. Memory-only cadence (rebuilt after restart); the durable effect record decides. */
 export function createReadinessDesk(deps: ReadinessDeskOptions) {
   const clock = deps.clock ?? { monotonic: () => performance.now() };
@@ -376,7 +392,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
       for (const work of listing) {
         if (signal.aborted) return;
         const configured = deps.access.repositories.find(item => item.repository.toLowerCase() === work.repository.repository.toLowerCase());
-        const target = checksTarget(work, configured);
+        const target = targetNow(work, configured);
         if (!target || remote >= perPass) continue;
         if (!configured) continue;
         const now = clock.monotonic();

@@ -176,7 +176,14 @@ test('Cards of Works that never ran are read a bounded number per pass, least re
     },
   } as unknown as JiraOriginTracker;
   const idle = ['1', '2', '3', '4', '5'].map(
-    issueId => ({ work_id: `w-${issueId}`, result: 'open', questions: [], ticket: { tracker: 'jira', siteId: site.siteId, issueId } }) as unknown as WorkRecord,
+    issueId =>
+      ({
+        work_id: `w-${issueId}`,
+        result: 'open',
+        questions: [],
+        impediments: [],
+        ticket: { tracker: 'jira', siteId: site.siteId, issueId },
+      }) as unknown as WorkRecord,
   );
   const ran = { ...idle[0]!, work_id: 'w-ran', ticket: { ...idle[0]!.ticket, issueId: '9' }, execution: { executionId: 'e-1' } } as unknown as WorkRecord;
   const desk = createJiraInputDesk({ session: undefined as never, tracker, readWorks: async () => [ran, ...idle], stopped: () => false, idleReads: 2 });

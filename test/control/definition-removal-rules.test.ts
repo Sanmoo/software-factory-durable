@@ -1,79 +1,163 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { impedimentOwner } from '../../src/control/rules/impediment-owner.js';
-import { repositoryRemovalChange, repositoryRemovalImpeded, repositoryRemovedImpediment } from '../../src/control/rules/definition-removal.js';
-import type { WorkView } from '../../src/control/types.js';
+import {
+  definitionRemovalChange,
+  definitionRemovalChanged,
+  definitionRemovalImpeded,
+  repositoryRemovedImpediment,
+  ticketSourceRemovedImpediment,
+} from '../../src/control/rules/definition-removal.js';
+import type { TicketSource, WorkView } from '../../src/control/types.js';
 
-// Pure rule of a Work whose repository left the Factory definition in force: the Impediment the Operator resolves, its lift, and the next
-// step that names the two exits (the flows cover the Control's decisions on it).
+// Pure rule of a Work whose origin left the Factory definition in force — its repository, or the Ticket source it was admitted from: the
+// Impediment the Operator resolves, its lift, and the next step that names the two exits (the flows cover the Control's decisions on it).
 const at = '2026-12-14T10:00:00.000Z';
+const githubTicket = { tracker: 'github' as const, repository: 'acme/project', repositoryId: 3, issueId: 11, nodeId: 'n-11', number: 11, url: '' };
+const jiraTicket = { tracker: 'jira' as const, siteId: 'site-A', issueId: '81017', key: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' };
+const githubAuthorization = {
+  source: 'github-rest' as const,
+  basis: { repositoryConfigured: true as const, issueState: 'open' as const, label: { id: 1, name: 'ready-for-agent' } },
+  publication: { observedAt: at, completeness: 'complete' as const, associatedPullRequests: 0 as const, limitations: [] },
+  state: 'authorized' as const,
+  observedAt: at,
+  tracking: 'acme/project#11',
+};
+const jiraAuthorization = {
+  source: 'jira-rest' as const,
+  basis: {
+    sourceConfigured: true as const,
+    siteId: 'site-A',
+    projectId: '10010',
+    label: { name: 'factory-ready' },
+    route: { componentIds: ['10022'], repository: 'acme/project' },
+  },
+  state: 'authorized' as const,
+  observedAt: at,
+  tracking: 'PAG-42',
+};
 const work = (overrides: Partial<WorkView> = {}) =>
   ({
     work_id: 'w-1',
     result: 'open',
     repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    ticket: githubTicket,
+    authorization: githubAuthorization,
     impediments: [],
     ...overrides,
   }) as unknown as WorkView;
+const jiraWork = (overrides: Partial<WorkView> = {}) => work({ ticket: jiraTicket, authorization: jiraAuthorization, ...overrides });
 const otherImpediment = (code: string) => ({ code, scope: 'work' as const, owner: impedimentOwner(code), nextStep: '' });
+const githubSource = (repository = 'acme/project'): TicketSource => ({ tracker: 'github', repository, discover: true });
+const jiraSource = (projectId = '10010'): TicketSource => ({
+  tracker: 'jira',
+  siteId: 'site-A',
+  url: 'https://equipe.atlassian.net',
+  projectId,
+  label: 'factory-ready',
+  discover: true,
+  routes: [{ componentId: '10022', repository: 'acme/project' }],
+});
+const definition = (sources: TicketSource[], executableRepositories = ['acme/project']) => ({ executableRepositories, sources, at });
+const nothing = { add: [], remove: [], events: [] };
 
-test('the Impediment of a removed repository has a stable code, belongs to the Operator and names the two exits', () => {
-  const change = repositoryRemovalChange(work(), { executableRepositories: ['acme/other'], at });
-  assert.equal(change.kind, 'added');
-  const added = change.kind === 'added' ? change.impediment : null;
-  assert.equal(repositoryRemovedImpediment, 'REPOSITORY_REMOVED_FROM_DEFINITION');
-  assert.deepEqual([added!.code, added!.owner, added!.scope, added!.since], [repositoryRemovedImpediment, 'operator', 'work', at]);
-  assert.match(added!.nextStep, /acme\/project/);
-  assert.match(added!.nextStep, /`repositories`/);
-  assert.match(added!.nextStep, /`factory cancel w-1`/);
-  assert.match(added!.nextStep, /`dependencyRepositories`/, 'moving the repository there counts as removed');
+test('the Impediment of a removed Ticket source has a stable code, belongs to the Operator and names the two exits', () => {
+  const change = definitionRemovalChange(work(), definition([githubSource('acme/other')]));
+  assert.equal(ticketSourceRemovedImpediment, 'TICKET_SOURCE_REMOVED_FROM_DEFINITION');
+  const added = change.add[0]!;
+  assert.deepEqual([added.code, added.owner, added.scope, added.since], [ticketSourceRemovedImpediment, 'operator', 'work', at]);
+  assert.match(added.nextStep, /acme\/project/, 'the next step names the source the Work lost');
+  assert.match(added.nextStep, /`ticketSources`/, 'the exit is the definition that lists the sources');
+  assert.match(added.nextStep, /`factory cancel w-1`/, 'the other exit is the installation');
+  assert.deepEqual(change.remove, []);
+  assert.deepEqual(change.events, [{ event: 'ticket-source-removed', detail: 'acme/project' }]);
+  assert.equal(definitionRemovalChanged(change), true);
+  assert.equal(definitionRemovalChanged(nothing), false);
 });
 
-test('the Impediment stays while the removal lasts, and a repository that comes back lifts it', () => {
-  const removed = work({ impediments: [otherImpediment(repositoryRemovedImpediment)] });
-  assert.deepEqual(repositoryRemovalChange(removed, { executableRepositories: ['acme/other'], at }), { kind: 'none' });
-  assert.deepEqual(repositoryRemovalChange(removed, { executableRepositories: ['acme/project'], at }), {
-    kind: 'lifted',
-    remove: [repositoryRemovedImpediment],
-  });
-});
-
-test('every executable repository is matched whatever its case, as the definition names it', () => {
-  assert.deepEqual(repositoryRemovalChange(work(), { executableRepositories: ['ACME/Project'], at }), { kind: 'none' });
+test('a Jira Work loses its own source: the site and the project recorded at admission are what the definition must still serve', () => {
+  const gone = definitionRemovalChange(jiraWork(), definition([jiraSource('10099')]));
+  assert.deepEqual([gone.add.map(item => item.code), gone.events.map(item => item.event)], [[ticketSourceRemovedImpediment], ['ticket-source-removed']]);
+  assert.match(gone.add[0]!.nextStep, /10010/, 'the next step names the Jira project');
+  assert.match(gone.add[0]!.nextStep, /site-A/, 'the next step names the Jira site');
+  assert.deepEqual(definitionRemovalChange(jiraWork(), definition([jiraSource()])), nothing, 'the project it recorded is still served');
+  const githubOnly = definitionRemovalChange(jiraWork(), definition([githubSource()]));
   assert.deepEqual(
-    repositoryRemovalChange(work({ impediments: [otherImpediment(repositoryRemovedImpediment)] }), { executableRepositories: ['Acme/Project'], at }),
-    {
-      kind: 'lifted',
-      remove: [repositoryRemovedImpediment],
-    },
+    githubOnly.add.map(item => item.code),
+    [ticketSourceRemovedImpediment],
+    'a GitHub source never serves a Jira Card',
   );
 });
 
-test('lifting it leaves every other Impediment of the Work in place', () => {
-  const waiting = work({ impediments: [otherImpediment('QUESTION_PENDING'), otherImpediment(repositoryRemovedImpediment)] });
-  assert.deepEqual(repositoryRemovalChange(waiting, { executableRepositories: ['acme/project'], at }), {
-    kind: 'lifted',
-    remove: [repositoryRemovedImpediment],
-  });
-  const still = repositoryRemovalChange(waiting, { executableRepositories: ['acme/other'], at });
-  assert.equal(still.kind, 'none', 'a Work stopped by the Operator for another reason is not disturbed');
+test('a Jira Work admitted before its project was recorded is given no Impediment: nothing to compare, nothing invented', () => {
+  assert.deepEqual(definitionRemovalChange(jiraWork({ authorization: githubAuthorization }), definition([])), nothing);
 });
 
-test('the Impediment of a removed repository is the one condition the reads of that repository ask about', () => {
-  assert.equal(repositoryRemovalImpeded(work({ impediments: [otherImpediment(repositoryRemovedImpediment)] })), true);
-  assert.equal(repositoryRemovalImpeded(work()), false);
-  assert.equal(repositoryRemovalImpeded(work({ impediments: [otherImpediment('QUESTION_PENDING')] })), false, 'another Impediment is not that one');
+test('the Impediment stays while the removal lasts, and a source that comes back lifts it', () => {
+  const holds = work({ impediments: [otherImpediment(ticketSourceRemovedImpediment)] });
+  assert.deepEqual(definitionRemovalChange(holds, definition([githubSource('acme/other')])), nothing);
+  assert.deepEqual(definitionRemovalChange(holds, definition([githubSource()])), {
+    add: [],
+    remove: [ticketSourceRemovedImpediment],
+    events: [{ event: 'ticket-source-restored', detail: 'acme/project' }],
+  });
+});
+
+test('every Ticket source and every executable repository is matched whatever its case, as the definition names it', () => {
+  assert.deepEqual(definitionRemovalChange(work(), definition([githubSource('ACME/Project')])), nothing, 'a source, whatever its case');
+  const kept = definitionRemovalChange(work(), definition([githubSource('acme/other')], ['ACME/Project']));
+  assert.deepEqual([kept.remove, kept.events.map(item => item.event)], [[], ['ticket-source-removed']], 'the repository is still served, whatever its case');
+});
+
+test('a repository the definition still serves carries the source removal alone; a repository it took away carries its own', () => {
+  const both = definitionRemovalChange(work(), definition([], ['acme/other']));
+  assert.deepEqual(
+    both.add.map(item => item.code),
+    [repositoryRemovedImpediment],
+    'with the repository out the source has no cause of its own',
+  );
+  assert.deepEqual(
+    both.events.map(item => item.event),
+    ['repository-removed'],
+  );
+});
+
+test('the Impediment of a removed repository keeps its own code and next step, under `repositories`', () => {
+  const added = definitionRemovalChange(work(), definition([githubSource()], ['acme/other'])).add[0]!;
+  assert.equal(repositoryRemovedImpediment, 'REPOSITORY_REMOVED_FROM_DEFINITION');
+  assert.deepEqual([added.code, added.owner, added.scope, added.since], [repositoryRemovedImpediment, 'operator', 'work', at]);
+  assert.match(added.nextStep, /acme\/project/);
+  assert.match(added.nextStep, /`repositories`/);
+  assert.match(added.nextStep, /`factory cancel w-1`/);
+  assert.match(added.nextStep, /`dependencyRepositories`/, 'moving the repository there counts as removed');
+});
+
+test('lifting one cause leaves the other and every other Impediment of the Work in place', () => {
+  const waiting = work({
+    impediments: [otherImpediment('QUESTION_PENDING'), otherImpediment(ticketSourceRemovedImpediment), otherImpediment(repositoryRemovedImpediment)],
+  });
+  assert.deepEqual(definitionRemovalChange(waiting, definition([githubSource('acme/other')], ['acme/project'])), {
+    add: [],
+    remove: [repositoryRemovedImpediment],
+    events: [{ event: 'repository-restored', detail: 'acme/project' }],
+  });
+  const both = definitionRemovalChange(waiting, definition([githubSource('acme/other')], ['acme/other']));
+  assert.deepEqual([both.add.map(item => item.code), both.remove], [[], []], 'a Work stopped by the Operator for another reason is not disturbed');
+});
+
+test('the Impediment of a removal is the one condition the reads of that origin ask about', () => {
+  assert.equal(definitionRemovalImpeded(work({ impediments: [otherImpediment(ticketSourceRemovedImpediment)] })), true);
+  assert.equal(definitionRemovalImpeded(work({ impediments: [otherImpediment(repositoryRemovedImpediment)] })), true);
+  assert.equal(definitionRemovalImpeded(work()), false);
+  assert.equal(definitionRemovalImpeded(work({ impediments: [otherImpediment('QUESTION_PENDING')] })), false, 'another Impediment is not that one');
 });
 
 test('a Work that is no longer open neither receives nor keeps the Impediment', () => {
   for (const result of ['cancelled', 'delivered', 'closed-unmerged'] as const) {
-    assert.deepEqual(repositoryRemovalChange(work({ result }), { executableRepositories: ['acme/other'], at }), { kind: 'none' }, result);
+    assert.deepEqual(definitionRemovalChange(work({ result }), definition([])), nothing, result);
     assert.deepEqual(
-      repositoryRemovalChange(work({ result, impediments: [otherImpediment(repositoryRemovedImpediment)] }), {
-        executableRepositories: ['acme/other'],
-        at,
-      }),
-      { kind: 'lifted', remove: [repositoryRemovedImpediment] },
+      definitionRemovalChange(work({ result, impediments: [otherImpediment(ticketSourceRemovedImpediment)] }), definition([])),
+      { add: [], remove: [ticketSourceRemovedImpediment], events: [{ event: 'ticket-source-restored', detail: 'acme/project' }] },
       result,
     );
   }

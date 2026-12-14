@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { GitHubTicketRef, JiraTicketRef, TicketRef } from '../../issue-tracker/index.js';
 import type { StackSupportObservation } from '../../code-repository/index.js';
 import type { EnvironmentDeclarationObservation } from '../../contracts/index.js';
+import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { environmentImpedimentCodes, environmentNotEvaluated, environmentOutcome } from '../rules/environment.js';
 import type {
   ControlInput,
@@ -276,13 +277,20 @@ export async function admitTicket(
 /** Open Works of one repository with their own pull request published and no pending queue work, by admission sequence. */
 export async function publishedWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
   return (await readWorks(session)).filter(
-    work => work.repository.repositoryId === repositoryId && work.result === 'open' && !work.queue.pending && work.publication?.state === 'published',
+    work =>
+      work.repository.repositoryId === repositoryId &&
+      work.result === 'open' &&
+      !work.queue.pending &&
+      work.publication?.state === 'published' &&
+      !definitionRemovalImpeded(work),
   );
 }
 
 /** Open Works with pending queue work of one repository (by immutable id), FIFO by admission sequence. */
 export async function pendingWorks(session: Session, repositoryId: number): Promise<WorkRecord[]> {
-  return (await readWorks(session)).filter(work => work.repository.repositoryId === repositoryId && work.result === 'open' && work.queue.pending);
+  return (await readWorks(session)).filter(
+    work => work.repository.repositoryId === repositoryId && work.result === 'open' && work.queue.pending && !definitionRemovalImpeded(work),
+  );
 }
 
 /**
