@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { access, mkdir, writeFile } from 'node:fs/promises';
@@ -24,7 +25,12 @@ import {
   type FactoryDefinitionComposer,
   type FactoryDefinitionSource,
 } from '../../src/entrypoints/factory-definition.js';
-import { composeFactoryDefinition, composeProductionTriage, type ComposedFactoryDefinition } from '../../src/entrypoints/controller/composition.js';
+import {
+  composeFactoryDefinition,
+  composeProductionRetro,
+  composeProductionTriage,
+  type ComposedFactoryDefinition,
+} from '../../src/entrypoints/controller/composition.js';
 import { definitionComposer, type InstallationEffective } from '../../src/entrypoints/configuration.js';
 import { readFactoryDefinitionTip, withFactoryDefinition } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createJiraHttpTransport } from '../../src/issue-tracker/index.js';
@@ -45,7 +51,8 @@ import {
 import { migrated } from '../entrypoints/configuration-migration.fixture.js';
 import { inProcessOperator } from '../entrypoints/triage-cli-fixture.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
-import { investigationEnvironmentRoot, retroOccupantKind } from '../../src/sandbox/index.js';
+import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind } from '../../src/sandbox/index.js';
+import { createRepositoryFetchCredentials } from '../../src/platform/github/index.js';
 import { pinnedFactoryDirectory } from '../sandbox/lambda-guest-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
@@ -236,6 +243,8 @@ export class FactoryWorld {
   private slots = 2;
   /** The Retro the operator registered last (`factory retro <id>` without an identity reads it). */
   private lastRetro: string | undefined;
+  /** The local upstream the Retro's repository clone is fetched from, created once per world: `main` with one commit of history. */
+  private retroUpstreamPath: string | undefined;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
   private cardWithoutComponent = false;
   /** The scenario's Card is blocked by another Card of the project, not done. */
@@ -574,7 +583,7 @@ export class FactoryWorld {
         concurrency: this.slots,
         triage,
         retro,
-        retrospection: await this.retroPorts(sandboxed, agents),
+        retroInvestigation: await this.retroPorts(sandboxed, agents),
         ...(this.claudeCodeBuilder ? { builder: claudeCodeBuilder } : {}),
         ...(this.claudeCodeReviewers ? { reviewers: claudeCodeBuilder } : {}),
         repository: this.repository,
@@ -600,11 +609,27 @@ export class FactoryWorld {
   }
 
   /**
-   * The Retro's ports: the Retrospector is narrated and the Investigation Environment is the in-process one, whose agent is the
-   * narrated Retrospector's call. The clone of the repository at its base is a real directory of this world, so the activation names it.
+   * The Retro's ports from the production composition, with the Retrospector narrated and the Investigation Environment the in-process
+   * one, whose agent is the narrated Retrospector's call. The clone is the production one, fetched from a local upstream (the third
+   * party), and the cost reader is the production one; the world substitutes no mechanism of the Factory but the agent and the
+   * environment the testing strategy allows.
    */
-  private async retroPorts(sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world'>, agents: ReturnType<typeof narratedAgents>): Promise<RetroPorts> {
+  private async retroPorts(
+    sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>,
+    agents: ReturnType<typeof narratedAgents>,
+  ): Promise<RetroPorts> {
     const root = sandboxed.world.root;
+    const composed = await composeProductionRetro({
+      root,
+      release: 'release-under-test',
+      effective: {
+        retro,
+        models: { builder: effective.models.builder, retro: effective.models.builder },
+        repositories: effective.repositories,
+      },
+      github: sandboxed.github,
+    });
+    if (composed.status !== 'composed') throw new Error(`a Retro não foi composta: ${JSON.stringify(composed)}`);
     const environmentRoot = investigationEnvironmentRoot(retroOccupantKind, root);
     await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
     const environment = createInProcessInvestigationEnvironment({
@@ -612,22 +637,41 @@ export class FactoryWorld {
       root: environmentRoot,
       launch: agents.investigationLaunch,
     });
-    return {
-      environment,
-      limits: { ...retro.environment },
-      repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
-      retrospector: agents.retrospector,
-      // The clone of the repository at the tip of its base: a real directory of the Host, with the branch the configuration names.
-      clones: {
-        async create({ directory, name, base }) {
-          const path = join(directory, name);
-          await mkdir(path, { recursive: true, mode: 0o700 });
-          await writeFile(join(path, 'README.md'), '# acme/project\n', { mode: 0o600 });
-          return { status: 'success', path, commit: createHash('sha1').update(`${base}:${name}`).digest('hex') };
+    const upstream = await this.retroUpstream(root);
+    const clones = createInvestigationClones({
+      root,
+      fetch: createRepositoryFetchCredentials({ github: sandboxed.github, repositories: effective.repositories }),
+      remoteUrl: () => `file://${upstream}`,
+    });
+    return { ...composed.ports, environment, retrospector: agents.retrospector, clones };
+  }
+
+  /** The local upstream of the Retro's repository: `main` with one commit, so the clone has the branch and its history. */
+  private async retroUpstream(root: string): Promise<string> {
+    if (this.retroUpstreamPath) return this.retroUpstreamPath;
+    const upstream = join(root, 'retro-upstream');
+    await mkdir(upstream, { recursive: true, mode: 0o700 });
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: upstream,
+        encoding: 'utf8',
+        env: {
+          PATH: '/usr/bin:/bin',
+          HOME: upstream,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_AUTHOR_NAME: 'f',
+          GIT_AUTHOR_EMAIL: 'f@x',
+          GIT_COMMITTER_NAME: 'f',
+          GIT_COMMITTER_EMAIL: 'f@x',
         },
-      },
-      usage: async () => ({ state: 'unavailable', code: 'RETROSPECTOR_SESSION_ABSENT' }),
-    };
+      }).trim();
+    git('init', '-q', '-b', 'main');
+    await writeFile(join(upstream, 'README.md'), '# acme/project\n', { mode: 0o600 });
+    git('add', '.');
+    git('commit', '-q', '-m', 'initial');
+    this.retroUpstreamPath = upstream;
+    return upstream;
   }
 
   /**

@@ -1,5 +1,6 @@
-// What the Control injects into the first prompt of a Retrospector, as text. Pure: the caller passes what it prepared. Exactly four fields:
-// the Works with the file of their index, the clone the environment mounts, the destinations that are on and the time left.
+// What the Control injects into the first prompt of a Retrospector, as text. Pure: the caller passes what it prepared. Exactly five fields:
+// the Works with the file of their index, the clone the environment mounts, the destinations that are on, the room of investigated Works and
+// the time left.
 
 import { retroIndexListing } from './retro-index.js';
 
@@ -12,16 +13,19 @@ export type RetrospectorActivationText = {
   index: string;
   repository: string;
   outputs: string;
+  investigatedWorks: string;
   remainingInvestigationTime: string;
 };
 
-/** The four values the pack's `retro` template receives, from what the attempt prepared. */
+/** The five values the pack's `retro` template receives, from what the attempt prepared. */
 export function retrospectorActivation(input: {
   works: readonly RetroPromptWork[];
   clone: RetroPromptClone;
   /** The index directory as the commands of the attempt see it: the path the environment gave the mount of the Works. */
   indexDirectory: string;
   outputs: { repository: boolean; factory: boolean };
+  /** `retro.investigatedWorks`: the ceiling of Works whose sessions the agent may read. */
+  investigatedWorks: number;
   remainingMs: number;
 }): RetrospectorActivationText {
   const on = [input.outputs.repository ? '`repository`' : null, input.outputs.factory ? '`factory`' : null].filter((item): item is string => item !== null);
@@ -33,6 +37,7 @@ export function retrospectorActivation(input: {
     outputs: on.length
       ? `On: ${on.join(' and ')}. Produce Candidates only for ${on.length === 1 ? 'this destination' : 'these destinations'}; one of another destination is discarded.`
       : 'No destination is on: this Retro registers only the state of its Works, with no Candidate.',
+    investigatedWorks: `Up to ${input.investigatedWorks} Works may be investigated; a result that states more is refused.`,
     remainingInvestigationTime: `${Math.max(0, Math.floor(input.remainingMs / 60_000))} minutes`,
   };
 }

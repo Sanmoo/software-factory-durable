@@ -626,6 +626,7 @@ retro:
   everyDays: 7 # período, em dias inteiros: pelo menos 1 e menor que retentionDays
   repository: true # saída para o repositório atendido
   factory: true # saída para a fábrica
+  environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 } # limites do Ambiente de Investigação, como triager.environment
   investigatedWorks: 5 # teto de Works investigados por Retro
   tickets: 3 # teto de Tickets criados por Retro
   investigationMinutes: 60
@@ -636,16 +637,21 @@ retro:
   (`CONFIGURATION_INVALID` no caminho `retro`).
 - `models.retro` segue a forma dos outros papéis (`provider`, `model`, `thinkingLevel` e `harness`) e é obrigatório só quando
   o bloco existe: uma Definição que não tem o bloco continua válida sem ele (`CONFIGURATION_INVALID` no caminho
-  `models.retro` quando falta).
+  `models.retro` quando falta). Hoje o papel `retro` roda só no Harness Pi: `harness: claude-code` em `models.retro` é erro de
+  configuração (`HARNESS_ROLE_UNSUPPORTED`).
+- `retro.environment` tem a forma e os padrões de `triager.environment` (`memoryGiB`, `processes`, `commandSeconds`) e limita o
+  Ambiente de Investigação do Retrospector.
 - `everyDays` precisa ser pelo menos 1 e menor que o `retentionDays` do `config.yaml`. Com um período igual ou maior, a
   configuração é recusada com `RETRO_EVERY_DAYS_ABOVE_RETENTION` no caminho `retro.everyDays`, para a Retro nunca perder
   Works que a retenção já limpou.
-- O Retrospector ainda não existe nesta Release: com pelo menos um Work difícil, a Retro termina como falha, com o código
-  `RETROSPECTOR_UNAVAILABLE`, e nenhum Work passa; sem Work difícil, ela conclui sem investigação e os Works elegíveis
+- Com pelo menos um Work difícil, a Retro registra a investigação e lança o Retrospector no Ambiente de Investigação, com o
+  índice de cada Work entregue e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem credencial de tracker.
+  Um resultado bem formado conclui a Retro; um resultado fora do formato, ou o fim da sessão sem resultado, a termina como falha com
+  código e deixa os Works elegíveis para a Retro seguinte. Sem Work difícil, ela conclui sem investigação e os Works elegíveis
   passam, sem lançar agente.
-- `factory retro run <owner/repo>` registra uma Retro agora, `factory retros` lista as Retros e `factory retro <id>` mostra
-  o estado de uma. Os três mostram o repositório, o estado, o código da falha e os Works escolhidos com os sinais de cada um;
-  nenhum mostra conteúdo de sessão.
+- `factory retro run <owner/repo>` registra uma Retro agora, `factory retros` lista as Retros e `factory retro <id>` mostra o
+  estado de uma: o repositório, o estado, o código da falha, o custo da sessão, o estado de cada Work entregue e, de cada
+  Candidato, o título, o destino, a categoria e os Works citados. Nenhum mostra conteúdo de sessão.
 - Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label dos Tickets que a fábrica cria a
   partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria. Declarar o bloco
   não liga nada: os campos valem quando a publicação dos Candidatos entrar.

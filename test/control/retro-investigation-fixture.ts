@@ -208,7 +208,7 @@ export async function retroWorld(
     access: { tracker: github.tracker, repository: github.repository, repositories: [scope], sources: [githubSource] },
     polling: { intervalSeconds: 60, clock: polling.clock },
     retro: { settings: { ...retroSettings, ...options.settings }, repositories: ['acme/project'] },
-    retrospection: ports,
+    retroInvestigation: ports,
   });
   const stop = new AbortController();
   const running = polling.watch(control.run(stop.signal));

@@ -3,11 +3,14 @@ import type { InvestigationShell } from '../sandbox/index.js';
 import { budgetFor } from './oauth-qualification.js';
 
 /**
- * What a Retrospector session asks of the Control: the result it registers. A refusal is data for the session, which corrects the call.
- * There is no clone request (the clone of the repository is mounted before the session starts), no MCP and no `ask_user`.
+ * What a Retrospector session asks of the Control: the result it registers. A refusal is data for the session: nothing was recorded, and a
+ * terminal refusal (the result outside the format) ends the session and fails the attempt. There is no clone request (the clone of the
+ * repository is mounted before the session starts), no MCP and no `ask_user`.
  */
 export type RetrospectorHost = {
-  conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[] }>;
+  conclude(
+    result: Record<string, unknown>,
+  ): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal?: boolean }>;
 };
 
 /** The limits of ONE Retrospector session: the model budget fixed in the release for the `retro` role. */
@@ -108,8 +111,8 @@ function conclude(hooks: Hooks): ToolDefinition {
     executionMode: 'sequential',
     description:
       'Record the result of this Retro, once: `works` states every Work handed to this Retro and `candidates` lists the changes proposed, ' +
-      'in order of severity. An error means it was NOT recorded: correct what the error names and call it again. Once accepted nothing ' +
-      'else runs in this session, and ending without calling it records nothing.',
+      'in order of severity. A result outside the format is refused: nothing is recorded, this attempt fails and the Works stay eligible ' +
+      'for the next Retro. Once accepted nothing else runs in this session, and ending without calling it records nothing.',
     parameters: schema(
       {
         works: {
@@ -160,10 +163,15 @@ function conclude(hooks: Hooks): ToolDefinition {
     async execute(_id, args) {
       if (hooks.concluded()) throw new Error('RETRO_ALREADY_RECORDED: the result is recorded; nothing else runs.');
       const answer = await hooks.host.conclude(args as Record<string, unknown>);
-      if (answer.status === 'refused')
-        throw new Error(
-          `RETRO_RESULT_REFUSED: ${answer.errors.map(error => `${error.code}: ${error.message}`).join(' ')} Nothing was recorded; correct the result and call it again.`,
-        );
+      if (answer.status === 'refused') {
+        const detail = answer.errors.map(error => `${error.code}: ${error.message}`).join(' ');
+        if (answer.terminal) {
+          // The result is out of the format: the attempt fails, nothing was recorded and no correction is accepted.
+          hooks.onConcluded();
+          throw new Error(`RETRO_RESULT_INVALID: ${detail} Nothing was recorded; the Retro fails with a code and its Works stay eligible.`);
+        }
+        throw new Error(`RETRO_RESULT_REFUSED: ${detail} Nothing was recorded; correct the result and call it again.`);
+      }
       hooks.onConcluded();
       return text('Recorded the result of this Retro.', { recorded: true });
     },

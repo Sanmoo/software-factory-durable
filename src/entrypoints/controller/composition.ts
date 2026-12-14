@@ -480,7 +480,7 @@ export type ComposedFactoryDefinition = {
   /** The Triage of the installation; absent where Triage is off or the Host cannot serve it. */
   triage?: TriagePorts;
   /** The Retro of the installation; absent where the definition has no `retro` block. */
-  retrospection?: RetroPorts;
+  retroInvestigation?: RetroPorts;
   access: AccessDependencies;
 };
 /** What the composition reads of a validated Factory definition: the definition's blocks, over the installation's configuration they run on. */
@@ -778,7 +778,7 @@ export async function composeFactoryDefinition(
     composed: {
       execution: execution.ports,
       ...(triagePorts.status === 'composed' ? { triage: triagePorts.ports } : {}),
-      ...(retro.status === 'composed' ? { retrospection: retro.ports } : {}),
+      ...(retro.status === 'composed' ? { retroInvestigation: retro.ports } : {}),
       access,
     },
   };

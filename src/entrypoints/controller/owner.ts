@@ -95,7 +95,7 @@ const portsOf = (composed: ComposedFactoryDefinition) => ({
   access: composed.access,
   ...(composed.execution ? { execution: composed.execution } : {}),
   ...(composed.triage ? { triage: composed.triage } : {}),
-  ...(composed.retrospection ? { retrospection: composed.retrospection } : {}),
+  ...(composed.retroInvestigation ? { retroInvestigation: composed.retroInvestigation } : {}),
 });
 /** What the Operator reads of a tip that was not applied while the applied copy runs (without a copy, the refusal of the start says it). */
 function reportFactoryDefinitionTip(report: FactoryDefinitionReport | undefined) {

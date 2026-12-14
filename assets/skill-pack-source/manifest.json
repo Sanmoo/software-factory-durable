@@ -145,7 +145,7 @@
     },
     {
       "path": "prompts/retro.md",
-      "sha256": "f1a41dbfcdd3982bc37b5c34789cda4396cd6dde18844993c80243c6179550e9",
+      "sha256": "11ac7afba7294d9a188e700960c18da547226918ed65afd561de29adc621b30b",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -263,7 +263,7 @@
     },
     {
       "path": "skills/retro/SKILL.md",
-      "sha256": "e7d2a7f686a52a8546d1d1cc7e6fe78556d49a8e63744b2c75e13be4dc94a0f0",
+      "sha256": "ddc082b5511ea33ef17e843d2b454ddd97a7b7e0b6bdbd482241765c947aa764",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
