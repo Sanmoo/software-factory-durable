@@ -3960,7 +3960,13 @@ export type RetrospectorPorts = {
     };
   }): Promise<{
     completed: Promise<
-      | { status: 'completed' | 'interrupted'; concluded: boolean; transcript: string | null; closedBy: 'requests' | 'tools' | 'provider' | null; toolCalls?: Record<string, number> }
+      | {
+          status: 'completed' | 'interrupted';
+          concluded: boolean;
+          transcript: string | null;
+          closedBy: 'requests' | 'tools' | 'provider' | null;
+          toolCalls?: Record<string, number>;
+        }
       | { status: 'failure'; code: string }
     >;
     close(): Promise<void>;

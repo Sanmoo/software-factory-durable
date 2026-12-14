@@ -47,6 +47,9 @@ export const retroFailures = {
   stopped: 'CONTROLLER_STOPPED',
 } as const;
 
+/** What the clone of the Retro's repository is made from: the repository, the branch of its base and the identities of the fetch. */
+type CloneFacts = { repository: string; base: string; repositoryId: number; installationId: number };
+
 /** The executions of the Work, oldest first (the current one last). */
 const executionsOfWork = (work: WorkRecord) => [...work.previousExecutions, ...(work.execution ? [work.execution] : [])];
 /** The moments one Execution gives the timeline: its reservation, its start and how it ended. */
@@ -265,8 +268,8 @@ export function createRetrospections(deps: {
     attempt: string,
     works: readonly WorkRecord[],
     facts: readonly RetroWorkIndex[],
-    clone: { repository: string; base: string; commit: string },
-    paths: { index: string; clone: string },
+    clone: { repository: string; base: string },
+    mounted: { index: string; clone: string; commit: string },
   ) {
     return ports!.retrospector.activate({
       attempt,
@@ -276,8 +279,8 @@ export function createRetrospections(deps: {
           signals: facts[position]!.signals,
           file: `${work.work_id}.md`,
         })),
-        clone: { ...clone, path: paths.clone },
-        indexDirectory: paths.index,
+        clone: { repository: clone.repository, base: clone.base, path: mounted.clone, commit: mounted.commit },
+        indexDirectory: mounted.index,
         outputs: outputs(),
         remainingMs: minutes(),
       }),
@@ -293,13 +296,7 @@ export function createRetrospections(deps: {
   }
 
   /** The index of each handed Work and the clone of the repository, written in the attempt's own host directory and mounted read-only. */
-  async function mountInputs(
-    attempt: string,
-    opened: Opened,
-    works: readonly WorkRecord[],
-    facts: readonly RetroWorkIndex[],
-    clone: { repository: string; base: string; repositoryId: number; installationId: number },
-  ) {
+  async function mountInputs(attempt: string, opened: Opened, works: readonly WorkRecord[], facts: readonly RetroWorkIndex[], clone: CloneFacts) {
     const index = join(opened.mounts, retroMountNames.index);
     await mkdir(index, { recursive: true, mode: 0o700 });
     for (const [position, work] of works.entries()) await writeFile(join(index, `${work.work_id}.md`), retroWorkIndexText(facts[position]!), { mode: 0o600 });
@@ -317,6 +314,16 @@ export function createRetrospections(deps: {
     return { index: mountedIndex.path, clone: mountedClone.path, commit: cloned.commit };
   }
 
+  /** The environment of the attempt, opened with the agent its activation starts and given its two read-only inputs. */
+  async function openAttempt(attempt: string, works: readonly WorkRecord[], facts: readonly RetroWorkIndex[], clone: CloneFacts) {
+    const started = await ports!.retrospector.start({ attempt });
+    const intent: InvestigationIntent = await ports!.environment.plan(attempt);
+    const opened = await ports!.environment.open(intent, { limits: ports!.limits, agent: started.agent });
+    if (opened.status === 'failure') throw new Error(retroFailures.environment);
+    const mounted = await mountInputs(attempt, opened, works, facts, clone);
+    return { started, opened, mounted };
+  }
+
   /** The session itself: the environment with its inputs, the activation, and how the attempt ended. */
   async function investigate(retro_id: string, attempt: string, works: readonly WorkRecord[], facts: readonly RetroWorkIndex[]) {
     const portsNow = ports!;
@@ -331,19 +338,13 @@ export function createRetrospections(deps: {
     const stop = () => (opened ? portsNow.environment.stop(opened.record).catch(() => unconfirmed) : Promise.resolve(unconfirmed));
     const deadline = deadlineOf(minutes(), sleep, stop);
     try {
-      const started = await portsNow.retrospector.start({ attempt });
-      if (deps.stopped()) throw new Error(retroFailures.stopped);
-      const intent: InvestigationIntent = await portsNow.environment.plan(attempt);
-      const environment = await portsNow.environment.open(intent, { limits: portsNow.limits, agent: started.agent });
-      if (environment.status === 'failure') throw new Error(retroFailures.environment);
-      opened = environment;
-      // The inputs come first: the activation names the paths the environment gave them.
-      const mounted = await mountInputs(attempt, environment, works, facts, clone);
+      const attemptEnvironment = await openAttempt(attempt, works, facts, clone);
+      opened = attemptEnvironment.opened;
       if (deps.stopped()) throw new Error(retroFailures.stopped);
       if (deadline.due()) throw new Error(retroFailures.timeExhausted);
-      activation = await activateAttempt(retro_id, taken, attempt, works, facts, { ...clone, commit: mounted.commit }, mounted);
-      await recordRetroPack(session, retro_id, started.skillPack);
-      await recordRetroInvocation(session, retro_id, environment.record.invocation);
+      activation = await activateAttempt(retro_id, taken, attempt, works, facts, clone, attemptEnvironment.mounted);
+      await recordRetroPack(session, retro_id, attemptEnvironment.started.skillPack);
+      await recordRetroInvocation(session, retro_id, opened.record.invocation);
       const completion = await Promise.race([activation.completed, agentGone(opened.record)]);
       return { code: activationDone(completion, deadline.due()), result: taken.result };
     } finally {
