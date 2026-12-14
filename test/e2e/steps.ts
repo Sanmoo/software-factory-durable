@@ -1604,11 +1604,6 @@ Then('a CLI mostra a Definição da fábrica do merge na Execução do Ticket {s
     chain.some(execution => execution.definitionCommit === lastMerge(this)),
   );
 });
-Then('a CLI mostra a transição da Execução do Ticket {string} para a Definição da fábrica do merge', function (this: FactoryWorld, name: string) {
-  return statusShown(this, `a transição da Execução do Ticket "${name}"`, status =>
-    (status.definitionTransitions ?? []).some(item => item.commit === this.definitionCommits.at(-2)),
-  );
-});
 /** The transition `status` lists, by the Work and the commit each Execution still runs: the same in the text and in `--json`. */
 const transitionItems = (view: ControlStatus) =>
   (view.definitionTransitions ?? []).map(({ work_id, executionId, commit }) => ({ work_id, executionId, commit }));
@@ -1616,26 +1611,39 @@ const transitionItems = (view: ControlStatus) =>
 /** The Painel's line of the Executions still running under the Factory definition the installation replaced. */
 const previousDefinition = (page: string) => /<p class="note">([\s\S]*?Definição da fábrica anterior[\s\S]*?)<\/p>/.exec(page)?.[1];
 
+/**
+ * `status` in the text and in `--json`, once `holds` on the transition each one prints; the factory works until then. The text and `--json`
+ * print the same view, so a step fails when either of them leaves a transition out.
+ */
+async function transitionShown(
+  world: FactoryWorld,
+  missing: string,
+  holds: (transition: { items: ReturnType<typeof transitionItems>; text: string; previous: string }) => boolean,
+) {
+  const previous = world.definitionCommits.at(-2)!;
+  let last: unknown;
+  return world.until(
+    () => `${missing}: ${JSON.stringify(last)}`,
+    async () => {
+      const status = await world.status();
+      const printed = await world.statusText();
+      const items = transitionItems(status);
+      last = { json: items, text: transitionItems(printed.view), oldCommitInText: printed.text.includes(previous) };
+      const same = JSON.stringify(transitionItems(printed.view)) === JSON.stringify(items);
+      return same && holds({ items, text: printed.text, previous }) ? true : undefined;
+    },
+  );
+}
+
 Then('a CLI mostra a transição só na Execução do Ticket {string}, em texto e em --json', async function (this: FactoryWorld, name: string) {
   const previous = this.definitionCommits.at(-2)!;
   const [work] = await worksOf(this, name);
   if (!work?.execution) throw new Error(`a CLI não mostra a Execução do Ticket "${name}"`);
   const expected = [{ work_id: work.work_id, executionId: work.execution.executionId, commit: previous }];
-  let last: unknown;
-  return this.until(
-    () => `a CLI não mostra a transição só na Execução do Ticket "${name}": ${JSON.stringify(last)}`,
-    async () => {
-      const status = await this.status();
-      const text = await this.statusText();
-      const [json, printed] = [transitionItems(status), transitionItems(text.view)];
-      last = { json, printed, oldCommitInText: text.text.includes(previous) };
-      return json.length === expected.length &&
-        JSON.stringify(json) === JSON.stringify(expected) &&
-        JSON.stringify(printed) === JSON.stringify(expected) &&
-        text.text.includes(previous)
-        ? true
-        : undefined;
-    },
+  return transitionShown(
+    this,
+    `a CLI não mostra a transição só na Execução do Ticket "${name}"`,
+    ({ items, text }) => JSON.stringify(items) === JSON.stringify(expected) && text.includes(previous),
   );
 });
 Then('o Painel mostra a transição só na Execução do Ticket {string}', async function (this: FactoryWorld, name: string) {
@@ -1649,17 +1657,10 @@ Then('o Painel mostra a transição só na Execução do Ticket {string}', async
   });
 });
 Then('a CLI deixa de mostrar a transição da Execução do Ticket {string}', function (this: FactoryWorld, name: string) {
-  const previous = this.definitionCommits.at(-2)!;
-  let last: unknown;
-  return this.until(
-    () => `a CLI continua mostrando a transição da Execução do Ticket "${name}": ${JSON.stringify(last)}`,
-    async () => {
-      const status = await this.status();
-      const text = await this.statusText();
-      const [json, printed] = [transitionItems(status), transitionItems(text.view)];
-      last = { json, printed, oldCommitInText: text.text.includes(previous) };
-      return json.length === 0 && printed.length === 0 && !text.text.includes(previous) ? true : undefined;
-    },
+  return transitionShown(
+    this,
+    `a CLI continua mostrando a transição da Execução do Ticket "${name}"`,
+    ({ items, text, previous }) => items.length === 0 && !text.includes(previous),
   );
 });
 Then('o Painel deixa de mostrar a transição', function (this: FactoryWorld) {

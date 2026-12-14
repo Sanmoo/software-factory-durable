@@ -44,7 +44,11 @@ function previousDefinition(status: ControlStatus): Html | null {
       : `${transitions.length} Execuções continuam na Definição da fábrica anterior, cada uma no commit que fixou`;
   return html`<p class="note">
     ${lead}:
-    ${transitions.map((item, index) => html`${index ? ' · ' : ''}<a href="${workPath(item.work_id)}">${item.work_id}</a> <code>${item.commit}</code>`)}.
+    ${transitions.map(
+      (item, index) =>
+        html`${index ? ' · ' : ''}<a href="${workPath(item.work_id)}">${item.work_id}</a> <small>Execução ${item.executionId}</small>
+          <code>${item.commit}</code>`,
+    )}.
   </p>`;
 }
 
