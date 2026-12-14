@@ -859,7 +859,7 @@ export const retroOccupantKind = 'retro';
 export function retrospectorAgentStart(bootstrap: string): InvestigationAgent {
   return {
     executable: process.execPath,
-    argv: [fileURLToPath(new URL('../retrospector.js', import.meta.url)), bootstrap],
+    argv: [fileURLToPath(new URL('./retrospector.js', import.meta.url)), bootstrap],
     env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1' },
   };
 }

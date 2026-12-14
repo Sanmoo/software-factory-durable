@@ -1,5 +1,5 @@
-import { createInvestigationEnvironment, investigationEnvironmentRoot } from '../sandbox/index.js';
-import { runRetrospectorAgent } from '../workers/index.js';
+import { createInvestigationEnvironment, investigationEnvironmentRoot } from '../../sandbox/index.js';
+import { runRetrospectorAgent } from '../../workers/index.js';
 
 // The fixed agent of one Retrospector attempt. The Investigation Environment starts it as the main process of the attempt's unit, outside the
 // command confinement. Its only argument is the private bootstrap file the Control wrote for the attempt; the shell it hands to the session
