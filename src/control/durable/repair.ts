@@ -15,6 +15,7 @@ import {
   type TriggerOutcome,
 } from '../rules/repair.js';
 import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
+import { incompleteReviewOf } from '../rules/recovery.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, stackTrunkConflict, trunkConflictQuery, type BaseHead } from '../rules/stack-rebase.js';
 import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
@@ -41,11 +42,21 @@ const summary = (reasons: readonly RepairReason[]) =>
     .join(',')
     .slice(0, 200);
 
-/** A correction that closed `not-publishable` while GitHub still confirms the conflict blocks the Work with its next step. */
+/** A correction that closed `not-publishable` blocks the Work with its next step, whether or not GitHub confirms a conflict. */
 function blockUnpublishedRepair(work: WorkRecord, outcome: ClosedCorrection['outcome'], correctionId: string, now: string) {
-  if (outcome !== 'not-publishable' || work.checks?.latest.conflict !== 'conflict') return;
+  if (outcome !== 'not-publishable') return;
   if (work.impediments.some(item => item.code === notPublishableImpediment)) return;
-  work.impediments.push(unpublishedRepairImpediment({ workId: work.work_id, correctionId, reasons: work.publication?.reasons ?? [], since: now }));
+  work.impediments.push(
+    unpublishedRepairImpediment({
+      workId: work.work_id,
+      correctionId,
+      reasons: work.publication?.reasons ?? [],
+      since: now,
+      conflict: work.checks?.latest.conflict === 'conflict',
+      ownPullRequest: Boolean(work.publication?.pullRequest),
+      reviewIncomplete: incompleteReviewOf(work),
+    }),
+  );
 }
 
 /**

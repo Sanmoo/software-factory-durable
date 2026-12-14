@@ -225,6 +225,11 @@ export function executionDoubles(
     reviewerFindings?: ReviewFinding[];
     /** What every reviewer says it did not verify (default: nothing). */
     reviewerNotes?: ReviewerNote[];
+    /**
+     * Reviewers that end WITHOUT a complete opinion, declaring the limitation `REVIEWER_DECLARED_LIMITATION`, which is never retried by itself
+     * (default: none). The predicate sees each reviewer invocation, so a test can pick the rounds of one Execution.
+     */
+    reviewerIncomplete?: (review: { role: string; round: number; executionId: string }) => boolean;
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
@@ -383,6 +388,7 @@ export function executionDoubles(
           const review = invocation.review!;
           const findings = structuredClone(options.reviewerFindings ?? []);
           const notes = structuredClone(options.reviewerNotes ?? []);
+          const incomplete = options.reviewerIncomplete?.({ role, round: review.round, executionId: invocation.context.executionId }) ?? false;
           const opinion: ReviewOpinion = {
             version: 1,
             role: role as 'spec',
@@ -394,13 +400,18 @@ export function executionDoubles(
             model: { providerId: 'openai', modelId: 'gpt-6-luna' },
             profile: { id: 'p', modelBudget: 'reviewer-v1' },
             input: { handoffIndexSha256: review.handoffIndexSha256, required: [...review.required], missing: [...review.missing] },
-            conclusion: findings.length ? 'findings' : 'clean',
+            conclusion: incomplete ? 'incomplete' : findings.length ? 'findings' : 'clean',
             code: null,
             coverage: { scope: 'broad', justification: 'all', examined: [] },
             findings,
-            limitations: [],
+            limitations: incomplete ? [{ code: 'OTHER' as const, detail: 'the review context does not carry the design file the Ticket names' }] : [],
             ...(notes.length ? { notes } : {}),
-            hostChecks: { reads: 1, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
+            hostChecks: {
+              reads: 1,
+              failedReads: [],
+              requiredNotFullyRead: [],
+              downgraded: incomplete ? ['REVIEWER_DECLARED_LIMITATION'] : [],
+            },
             finalMessageSha256: null,
             recordedAt: new Date().toISOString(),
           };

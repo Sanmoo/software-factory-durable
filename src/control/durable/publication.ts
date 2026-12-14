@@ -46,7 +46,7 @@ import {
   type DiscoveryDecision,
 } from '../rules/publication.js';
 import { retryOrCancelStep } from '../rules/feedback.js';
-import { reviewIncompleteStep, unpublishedIncompleteReview } from '../rules/recovery.js';
+import { incompleteReviewOf } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { sameStop, stackStopImpediment, stackStopStep } from '../rules/stack-stops.js';
 import { retargetedOnly, type BaseMergeAdoption } from '../rules/base-merge.js';
@@ -185,7 +185,7 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
   work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
   const publication = work.publication;
   if (publication?.state !== 'not-publishable' || publication.pullRequest || work.result !== 'open') return;
-  const incomplete = reviewIncompleteOf(work);
+  const incomplete = incompleteReviewOf(work);
   work.impediments.push(
     impediment({
       code: notPublishableImpediment,
@@ -198,14 +198,6 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
     }),
   );
 }
-/** The incomplete reviewers of the not-publishable basis Execution's reviewed round, when its review ended REVIEW_INCOMPLETE; else null. */
-function reviewIncompleteOf(work: WorkRecord): string | null {
-  const basis = executions(work).find(item => item.executionId === work.publication?.basisExecutionId);
-  if (!unpublishedIncompleteReview(work.publication, basis?.executionId)) return null;
-  const reviewed = basis?.review?.rounds.find(item => item.round === basis.review?.verification?.reviewedRound);
-  return reviewed ? reviewIncompleteStep(work.work_id, reviewed.reviewers) : null;
-}
-
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 /** `reconcile`: the discovery/observation commits, also allowed on a cancelled or closed-unmerged Work (review MED: never a request/advance). */
 // Ticket 25: a cancelled Work's attempted publication is still reconciled (publicationStep gates what may happen to it).

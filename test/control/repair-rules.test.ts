@@ -548,11 +548,40 @@ test('review MED: reasons observed after the charge are DEFERRED (pending, uncha
 });
 
 test('a correction closed without anything publishable over a confirmed conflict blocks the Work with the repair, scope or cancel steps', () => {
-  const block = unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons: ['REVIEW_NOT_VERIFIED'], since: 't' });
+  const block = unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons: ['REVIEW_NOT_VERIFIED'], since: 't', conflict: true });
   assert.deepEqual([block.code, block.scope, block.since], ['PUBLICATION_NOT_PUBLISHABLE', 'work', 't']);
-  assert.match(block.nextStep, /Correction c1 ended without anything publishable \(REVIEW_NOT_VERIFIED\)/);
+  assert.match(
+    block.nextStep,
+    /Correction c1 ended without anything publishable \(REVIEW_NOT_VERIFIED\) and the pull request still has a confirmed merge conflict\./,
+  );
   for (const step of ['factory repair w1 --reason <text>', 'factory update-scope w1', 'factory cancel w1']) assert.ok(block.nextStep.includes(step), step);
   assert.match(unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons: [], since: 't' }).nextStep, /\(content not verified\)/);
+});
+
+test('a correction of a Work with its own PR closed without anything publishable and no confirmed conflict blocks it, naming the unverified head and the new review round', () => {
+  const incomplete =
+    'The review ended incomplete (REVIEW_INCOMPLETE): spec reviewer: REQUIRED_INPUT_NOT_FULLY_READ (/artifacts/review/r2/a.patch). ' +
+    'To review it again on the preserved work, `factory resume w1 --new-review-round --request-id <id>` (one operational recovery unit).';
+  const block = unpublishedRepairImpediment({
+    workId: 'w1',
+    correctionId: 'c1',
+    reasons: ['REVIEW_NOT_VERIFIED', 'VERIFICATION:REVIEW_INCOMPLETE'],
+    since: 't',
+    ownPullRequest: true,
+    reviewIncomplete: incomplete,
+  });
+  assert.deepEqual([block.code, block.owner], ['PUBLICATION_NOT_PUBLISHABLE', 'developer']);
+  assert.ok(
+    block.nextStep.startsWith(
+      'Correction c1 ended without anything publishable (REVIEW_NOT_VERIFIED, VERIFICATION:REVIEW_INCOMPLETE). ' +
+        'The head the pull request shows is content the Factory never verified: the work preserved on its branch was never published as verified. ' +
+        'The review ended incomplete (REVIEW_INCOMPLETE): spec reviewer: REQUIRED_INPUT_NOT_FULLY_READ (/artifacts/review/r2/a.patch). ',
+    ),
+    block.nextStep,
+  );
+  for (const step of ['factory resume w1 --new-review-round --request-id <id>', 'factory update-scope w1', 'factory cancel w1'])
+    assert.ok(block.nextStep.includes(step), step);
+  assert.ok(!block.nextStep.includes('merge conflict') && !block.nextStep.includes('factory repair w1'), block.nextStep);
 });
 
 type Evaluation = ReturnType<typeof evaluation>;
@@ -994,10 +1023,12 @@ test('the repair section states every reason, its evidence and the update strate
 });
 
 test('a correction closed without anything publishable lists its bounded reasons', () => {
-  const step = (reasons: string[]) => unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons, since: 't' }).nextStep;
+  const step = (reasons: string[], conflict = true) =>
+    unpublishedRepairImpediment({ workId: 'w1', correctionId: 'c1', reasons, since: 't', conflict }).nextStep;
   assert.ok(step(['A', 'B']).startsWith('Correction c1 ended without anything publishable (A, B) and the pull request'));
   const long = Array.from({ length: 40 }, (_, index) => `REASON_${index}`);
   assert.ok(step(long).startsWith(`Correction c1 ended without anything publishable (${long.join(', ').slice(0, 200)}) and the pull request`));
+  assert.ok(step(['A', 'B'], false).startsWith('Correction c1 ended without anything publishable (A, B). To try again'));
 });
 
 test('a repair records the latest commit someone else pushed as its human tip, and none when nobody else pushed', () => {
