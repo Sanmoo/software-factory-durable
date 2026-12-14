@@ -12,12 +12,11 @@ import type {
   WorkCorrection,
 } from '../types.js';
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
-import { notPublishableImpediment } from '../rules/dependencies.js';
-import { ownPullRequestOf } from '../rules/delivery.js';
 import { readSpacing } from '../rules/github-quota.js';
 import {
   commentCommand,
   feedbackLimits,
+  refusedOwnRepair,
   repairNextStep,
   repairPhase,
   repairReplyBody,
@@ -203,8 +202,7 @@ export async function acceptRepairRequest(
         questionWait,
         publication: work.publication?.state ?? null,
         anyExecution: Boolean(execution),
-        ownPullRequest: ownPullRequestOf(work) !== null,
-        notPublishableBlock: work.impediments.some(item => item.code === notPublishableImpediment),
+        refusedOwnRepair: refusedOwnRepair(work),
       });
       const unresolved = (work.feedback?.requests ?? [])
         .filter(item => item.code === 'EXPLICIT_REPAIR' && (item.state === 'pending' || item.state === 'in-correction'))

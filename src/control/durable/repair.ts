@@ -15,7 +15,7 @@ import {
   type RepairDecision,
   type TriggerOutcome,
 } from '../rules/repair.js';
-import { humanReasons, isHumanReason, undeliveredHuman } from '../rules/feedback.js';
+import { humanReasons, isHumanReason, refusedOwnRepair, undeliveredHuman } from '../rules/feedback.js';
 import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { readyForHumanReview } from '../rules/readiness.js';
@@ -68,12 +68,6 @@ function recoverUnpublishedBlock(work: WorkRecord, now: string, event: (name: 'r
   if (recovered && blockUnpublishedRepair(work, recovered.outcome, recovered.correctionId, now)) event('repair-block-recovered', recovered.correctionId);
 }
 
-/** The Work's own PR whose last publication was refused while its block stands. */
-function refusedOwnPullRequest(work: WorkRecord): boolean {
-  if (work.publication?.state !== 'not-publishable') return false;
-  if (ownPullRequestOf(work) === null) return false;
-  return work.impediments.some(item => item.code === notPublishableImpediment);
-}
 /** Whether a human request enters the correction now: anything on a published own PR, an explicit repair on its refused one. */
 function humanRequestEligible(item: { state: string; code: string }, published: boolean, refusedOwn: boolean): boolean {
   if (published) return true;
@@ -86,7 +80,7 @@ function humanRequestEligible(item: { state: string; code: string }, published: 
  */
 function humanReasonsFor(work: WorkRecord, head: string) {
   const published = work.publication?.state === 'published';
-  const refusedOwn = !published && refusedOwnPullRequest(work);
+  const refusedOwn = refusedOwnRepair(work);
   const eligible = (work.feedback?.requests ?? []).filter(item => humanRequestEligible(item, published, refusedOwn));
   return humanReasons(eligible, work.correction?.correctionId ?? null, head);
 }
@@ -350,8 +344,8 @@ export const recordRepairRevalidation = (session: Session, work_id: string, corr
   });
 
 /**
- * Whether the repair observation of a Work is due: a correction to follow, its own published pull request, human requests waiting, or
- * the delivery of the Base it is published over before that pull request exists.
+ * Whether the repair observation of a Work is due: a correction to follow, its own published pull request, human requests waiting, a
+ * `not-publishable` closure still owed its block, or the delivery of the Base it is published over before that pull request exists.
  */
 function repairDue(work: WorkRecord, listing: readonly WorkRecord[]): boolean {
   const pending = (work.feedback?.requests ?? []).some(item => item.state === 'pending') || Boolean(work.feedback?.waiting);

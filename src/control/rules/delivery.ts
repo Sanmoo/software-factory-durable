@@ -26,7 +26,7 @@ const positive = (value: unknown): value is number => typeof value === 'number' 
  * own branch/repository/base) and the heads the Factory itself linked (`linkedHeads` + the linked head). Re-validated at runtime: an absent
  * or incomplete link, or no known own head, is no identity, and then nothing can be delivered.
  */
-export function ownPullRequestOf(work: { publication?: PublicationView | null }): OwnPullRequestIdentity | null {
+export function ownPullRequestOf(work: { publication?: Pick<PublicationView, 'pullRequest' | 'linkedHeads'> | null }): OwnPullRequestIdentity | null {
   const publication = work.publication;
   const pull = publication?.pullRequest;
   if (
