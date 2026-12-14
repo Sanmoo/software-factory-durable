@@ -138,34 +138,44 @@ const readingErrors = (
   adapters: readonly { code: string; path: string; message?: string }[],
 ) => [...(parsed.valid ? [] : parsed.errors), ...(definition.valid ? [] : definition.errors), ...adapters];
 /** The installation's configuration as the Controller reads it: the schema's, with the adapters the Sandbox selected; undefined when the schema refuses it. */
-const installationEffective = (
+const installationConfiguration = (
   parsed: ReturnType<typeof parseInstallationConfiguration>,
   selection: ReturnType<typeof selectSandboxAdapters>,
 ): InstallationEffective | undefined => (parsed.valid ? { ...parsed.effective, sandboxes: selectedSandboxes(selection) } : undefined);
-/** The definition the composition reads: the installation's configuration under the definition's blocks. */
-const effectiveDefinition = (installation: InstallationEffective, definition: FactoryDefinition): FactoryDefinitionEffective => ({
+/** The definition the composition reads: the definition's blocks over the installation's configuration. */
+const definitionOver = (installation: InstallationEffective, definition: FactoryDefinition): FactoryDefinitionEffective => ({
   ...installation,
   ...definition,
 });
 /** Whether Triage is on for a definition: one of its Ticket sources carries a `triage` block and this Host serves the Investigation Environment. */
 const triageOfDefinition = (definition: { ticketSources: readonly { triage?: unknown }[] }, probe: InvestigationHostProbe): Promise<TriageAvailability> =>
   triageAvailability(definition.ticketSources.filter(source => source.triage).length, probe);
-/** How this Controller composes the Factory definition it validates: `composeFactoryDefinition` of the release it runs, over the definition's
- * blocks on the installation's configuration and the Triage it asks for; absent (a development checkout, `doctor`, `upgrade`), the definition
- * is validated alone. */
-export type FactoryDefinitionCompositionFactory<Composed> = (
-  definition: FactoryDefinitionEffective,
+/** How this Controller composes a definition over the installation's configuration, with the Triage it asks for: `composeFactoryDefinition` of
+ * the release it runs; absent (a development checkout, `doctor`, `upgrade`), the definition is validated alone. */
+export type ComposeEffectiveDefinition<Composed> = (
+  effective: FactoryDefinitionEffective,
   triage: TriageAvailability,
 ) => Promise<FactoryDefinitionComposition<Composed>>;
+/**
+ * What one reading of the Factory definition is given: how it reads the tip (without it, the applied copy alone), whether the copy is left as
+ * it is (`upgrade` never writes the definition), the composition this Controller has (absent, the definition is validated alone) and the Host
+ * probe the Triage of each definition asks.
+ */
+type DefinitionReading<Composed> = {
+  readTip: FactoryDefinitionTipReader | undefined;
+  readOnly: boolean | undefined;
+  compose: ComposeEffectiveDefinition<Composed> | undefined;
+  probe: InvestigationHostProbe;
+};
 /** The composer of the definitions read over `installation`: each one's blocks over it, with the Triage its Ticket sources ask of this Host. */
 export const definitionComposer =
   <Composed>(
     installation: InstallationEffective,
     probe: InvestigationHostProbe,
-    compose: FactoryDefinitionCompositionFactory<Composed>,
+    compose: ComposeEffectiveDefinition<Composed>,
   ): FactoryDefinitionComposer<Composed> =>
   async definition => {
-    const effective = effectiveDefinition(installation, definition);
+    const effective = definitionOver(installation, definition);
     return compose(effective, await triageOfDefinition(effective, probe));
   };
 
@@ -177,12 +187,7 @@ async function repositoryDefinitionOf<Composed>(
   root: string,
   source: FactoryDefinitionSource,
   installation: InstallationEffective,
-  tip: {
-    readTip: FactoryDefinitionTipReader | undefined;
-    readOnly: boolean | undefined;
-    compose: FactoryDefinitionCompositionFactory<Composed> | undefined;
-    probe: InvestigationHostProbe;
-  },
+  tip: DefinitionReading<Composed>,
 ) {
   const app = installation.githubApp;
   const { readTip, readOnly, compose, probe } = tip;
@@ -203,12 +208,7 @@ async function factoryDefinitionOf<Composed>(
   input: unknown,
   installation: ReturnType<typeof parseInstallationConfiguration>,
   effective: InstallationEffective | undefined,
-  tip: {
-    readTip: FactoryDefinitionTipReader | undefined;
-    readOnly: boolean | undefined;
-    compose: FactoryDefinitionCompositionFactory<Composed> | undefined;
-    probe: InvestigationHostProbe;
-  },
+  tip: DefinitionReading<Composed>,
 ): Promise<{
   definition: Awaited<ReturnType<typeof readFactoryDefinition>>;
   report?: FactoryDefinitionReport;
@@ -250,7 +250,7 @@ export async function readConfiguration<Composed = undefined>(
     triageHost?: InvestigationHostProbe;
     factoryDefinitionTip?: FactoryDefinitionTipReader | undefined;
     readOnly?: boolean;
-    composeFactoryDefinition?: FactoryDefinitionCompositionFactory<Composed> | undefined;
+    composeFactoryDefinition?: ComposeEffectiveDefinition<Composed> | undefined;
   } = {},
 ) {
   const composeSandbox = (adapter: SandboxAdapter) =>
@@ -277,7 +277,7 @@ export async function readConfiguration<Composed = undefined>(
   const parsed = parseInstallationConfiguration(input);
   // The adapters the Sandbox selects, read before the definition: the composition of a definition runs over them.
   const selection = selectSandboxAdapters(input);
-  const installation = installationEffective(parsed, selection);
+  const installation = installationConfiguration(parsed, selection);
   // The Host's Triage prerequisites, probed once and asked for each definition read here.
   const probe = triageHost ?? createInvestigationHostProbe();
   const {
@@ -304,7 +304,7 @@ export async function readConfiguration<Composed = undefined>(
       configuration: { valid: false as const, errors: readingErrors(parsed, definition, errors) },
     };
   }
-  const effective = effectiveDefinition(installation, definition.effective);
+  const effective = definitionOver(installation, definition.effective);
   // A `triage` block only turns on where the Host can run the Investigation Environment; the diagnostic says what is missing. The
   // composition of the definition in force already decided it when this Controller composes one.
   const triage = decided ?? (await triageOfDefinition(effective, probe));
