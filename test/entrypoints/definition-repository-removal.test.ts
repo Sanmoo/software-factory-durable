@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { repositoryRemovedImpediment } from '../../src/control/index.js';
-import { definitionHarness, seedUnpublishedClaim, untilImpediment, type DefinitionContext } from '../control/definition-fixture.js';
-import { definitionFlow, type DefinitionContent } from './definition-flow.js';
+import { definitionHarness, definitionOf, githubSource, seedUnpublishedClaim, untilImpediment } from '../control/definition-fixture.js';
 import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { remainingMs } from '../runner/budget.js';
@@ -10,16 +9,7 @@ import { remainingMs } from '../runner/budget.js';
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite) and the production Factory definition port, whose branch read
 // and composition the test supplies as the Host does. Doubled: GitHub (tracker and code repository), the Sandbox host, Workers and credentials.
 
-/**
- * The definition branch of the flow: the production port over the installation root the harness creates, with the document the test last
- * published composed into the Control's access.
- */
-const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext) => {
-  const flow = definitionFlow({ root: context.root, ports: context.execution.ports, access: context.access, content: initial });
-  return { port: flow.port, handle: flow };
-};
-const appSource = { tracker: 'github' as const, repository: scope.repository, discover: true };
-const openDefinition = () => definitionOf({ repositories: [scope], sources: [appSource] });
+const openDefinition = () => definitionOf({ repositories: [scope], sources: [githubSource] });
 
 test(
   'a repository the definition removes stops its open Work with the Operator Impediment, never interrupting the Execution it fixed',

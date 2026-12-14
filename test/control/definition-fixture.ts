@@ -22,6 +22,7 @@ import { works } from '../../src/control/durable/work-record.js';
 import { deliveryRepository, ownFacts } from '../control/delivery-fixture.js';
 import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, scope, writtenContext, type Remote } from '../control/doubles.js';
 import { jiraDoubles, site, type JiraRemote } from '../control/jira-doubles.js';
+import { definitionFlow, type DefinitionContent, type SourceContent } from '../entrypoints/definition-flow.js';
 import { untilHolds } from '../runner/budget.js';
 
 // What the flows of the Factory definition share, and nothing that runs a root: the definition port the Control receives (a definition
@@ -146,6 +147,18 @@ export type DefinitionContext = {
 
 /** The credential file a Jira source of these flows cites, written under the installation root as the document that cites it needs. */
 export const jiraTokenFile = 'credentials/jira-token';
+
+/** The GitHub Ticket source of the doubled repository, as a Factory definition declares it. */
+export const githubSource: Extract<SourceContent, { tracker: 'github' }> = { tracker: 'github', repository: scope.repository, discover: true };
+
+/**
+ * The definition branch of one flow: the production port over the installation root the harness creates, with the document the test last
+ * published composed into the Control's access.
+ */
+export const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext) => {
+  const flow = definitionFlow({ root: context.root, ports: context.execution.ports, access: context.access, content: initial });
+  return { port: flow.port, handle: flow };
+};
 
 /** The Impediment of `code` on a Work, when it carries it. */
 export const impedimentIn = (work: WorkView | undefined, code: string) => work?.impediments.find(item => item.code === code);
