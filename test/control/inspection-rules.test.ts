@@ -1095,6 +1095,15 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       [],
       { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: 'ready-step' },
     ],
+    // A merge of the own pull request whose delivery is not decided yet is no human review, ready evidence or not.
+    [
+      {
+        delivery: { state: 'watching', observations: [{ outcome: 'merge-unconfirmed' }], nextStep: 'reach-step' } as never,
+        readiness: { internal: 'ready', flag: { observed: 'ready' }, nextStep: 'ready-step' } as never,
+      },
+      [],
+      { code: 'awaiting-readiness', waitingFor: 'delivery', nextStep: 'reach-step' },
+    ],
     [watching('ready', 'draft'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],
     [watching('ready', 'unknown'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],
     [watching('not-ready'), [], { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: 'ready-step' }],

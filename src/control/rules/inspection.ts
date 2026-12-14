@@ -283,6 +283,23 @@ function baseMergeWait(work: Work): ChainView['phase'] | null {
   return unread ? { code: unread.code, waitingFor: 'base-merge-commit:' + unread.base, nextStep: unread.nextStep } : null;
 }
 
+/**
+ * The own pull request observed MERGED while its delivery is not decided (no read proved yet that its merge commit reaches the trunk): the
+ * Work waits for that decision, and a pull request that is already merged is no human review.
+ */
+const ownMergePending = (work: Pick<Work, 'delivery'>) =>
+  work.delivery?.state === 'watching' && work.delivery.observations?.at(-1)?.outcome === 'merge-unconfirmed';
+
+/** The phase of an open Work whose own pull request is published: a delivery decision still pending, or the human review; null otherwise. */
+function publishedPhase(work: Pick<Work, 'delivery' | 'readiness'>): ChainView['phase'] | null {
+  if (ownMergePending(work)) return { code: 'awaiting-readiness', waitingFor: 'delivery', nextStep: work.delivery!.nextStep };
+  if (work.delivery?.state !== 'watching' || !work.readiness) return null;
+  // The CLI, the Painel and the E2E terms read Pronto para revisão humana from this phase only.
+  return readyForHumanReview(work.readiness)
+    ? { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: work.readiness.nextStep }
+    : { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: work.readiness.nextStep };
+}
+
 /** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
 export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
   // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
@@ -302,12 +319,8 @@ export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase
   const waiting = baseMergeWait(work);
   if (waiting) return waiting;
   if (work.queue.pending) return { code: work.queue.category === 'repair' ? 'queued-repair' : 'queued', waitingFor: 'slot-or-dependencies', nextStep: null };
-  if (work.delivery?.state === 'watching' && work.readiness) {
-    // The CLI, the Painel and the E2E terms read Pronto para revisão humana from this phase only.
-    return readyForHumanReview(work.readiness)
-      ? { code: 'awaiting-human', waitingFor: 'human-review-and-merge', nextStep: work.readiness.nextStep }
-      : { code: 'awaiting-readiness', waitingFor: 'readiness', nextStep: work.readiness.nextStep };
-  }
+  const published = publishedPhase(work);
+  if (published) return published;
   if (work.publication) return { code: 'publication-' + work.publication.state, waitingFor: null, nextStep: work.publication.nextStep };
   return { code: 'idle', waitingFor: null, nextStep: null };
 }

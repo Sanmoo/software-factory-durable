@@ -1228,11 +1228,9 @@ function preservationOf(remote: Remote, preserve: string[] | undefined, branch: 
  * answered from `graph` and the trunk's tip; unknown while the world holds no trunk tip or no path to it.
  */
 function trunkReachOf(remote: Remote, merged: boolean, baseRef: string, commit: string | null): OwnPullRequestFacts['trunkReach'] {
-  const trunk = 'main';
-  if (!merged || baseRef === trunk) return null;
-  const tip = remote.refs?.[trunk];
-  if (!commit || !tip) return { state: 'unread', code: 'TRUNK_COMPARE_READ_FAILED:GITHUB_NOT_FOUND_OR_HIDDEN' };
-  return reachable(remote, commit, tip) ? { state: 'on-trunk' } : { state: 'not-on-trunk' };
+  if (!merged || baseRef === 'main') return null;
+  if (!commit) return { state: 'unread', code: 'MERGE_COMMIT_UNREAD' };
+  return reachable(remote, commit, trunkTip(remote)) ? { state: 'on-trunk' } : { state: 'not-on-trunk' };
 }
 
 /** the own pull request as the delivery read reports it, from `pullRequests` and `ownMerges`. */
@@ -1287,9 +1285,17 @@ export function unstack(remote: Remote, number: number) {
   stack.length = 0;
 }
 
+/** Tip of the trunk in the world: what `refs.main` or `main` declares, else the default tip of every branch. */
+const trunkTip = (remote: Remote) => (remote.refs?.main && remote.refs.main !== 'unknown' ? remote.refs.main : (remote.main ?? 'b'.repeat(40)));
+/** Commit `child` descends from `parent`, for the comparisons the world answers from its graph. */
+function descendsFrom(remote: Remote, child: string, parent: string) {
+  const graph = (remote.graph ??= {});
+  graph[child] = [...new Set([...(graph[child] ?? []), parent])];
+}
 /**
  * a person's merge of pull request `number` as GitHub answers it. A pull request of a native stack is merged only by
  * `merge-async` (the synchronous `merge` answers 403); merging it merges every pull request below it too, each into the trunk.
+ * As on GitHub, the commits reach the trunk and every pull request keeps the base it had, the ones above the bottom one included.
  */
 export function mergePullRequest(remote: Remote, number: number, endpoint: 'merge' | 'merge-async'): { status: number; message?: string } {
   const stack = remote.nativeStacks?.find(item => item.includes(number));
@@ -1299,12 +1305,17 @@ export function mergePullRequest(remote: Remote, number: number, endpoint: 'merg
   const headOf = (each: number) => (remote.pullRequests?.[each] as Extract<PullRequestObservation, { kind: 'observed' }> | undefined)?.pullRequest.headSha;
   if (merged.some((each, index) => index > 0 && headOf(each) !== headOf(merged[index - 1]!) && !reachable(remote, headOf(merged[index - 1]!)!, headOf(each)!)))
     return { status: 405, message: 'Stack needs to be rebased' };
+  const commits = merged.map((_, index) => String(index + 6).repeat(40));
   for (const [index, each] of merged.entries()) {
     const found = remote.pullRequests?.[each];
     if (found?.kind !== 'observed') continue;
-    found.pullRequest = { ...found.pullRequest, state: 'closed', merged: true, baseRef: 'main', mergeCommitSha: String(index + 6).repeat(40) };
+    found.pullRequest = { ...found.pullRequest, state: 'closed', merged: true, mergeCommitSha: commits[index]! };
     (remote.ownMerges ??= { mergedAt: {} }).mergedAt[each] = new Date().toISOString();
   }
+  // The merge commits land in the trunk on top of each other, in the order the stack was merged.
+  for (const [index, commit] of commits.entries()) if (index > 0) descendsFrom(remote, commit, commits[index - 1]!);
+  const last = commits.at(-1);
+  if (last) descendsFrom(remote, trunkTip(remote), last);
   return { status: 200 };
 }
 

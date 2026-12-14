@@ -3081,3 +3081,83 @@ test('a move that stops midway stops B with the state the stack was left in, and
   assert.deepEqual([moves(h).length, remote.nativeStacks, targets(remote, 11)], [1, [[7, 8], []], 'main'], 'not tried again');
   assert.deepEqual(works[6]!.stackStop ?? null, null, "D, taken off the stack by B's move, is not told a person did it");
 });
+
+test('a whole stack merged at once delivers every Work of it, whatever order their pull requests are read in', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    execution: remote => ((shared = remote), (remote.ownMerges = { mergedAt: {} }), executionDoubles(remote, []).ports),
+  });
+  const remote = shared!;
+  await joined(h, [2, 3]);
+  assert.deepEqual(remote.nativeStacks, [[7, 8, 9]], 'the three pull requests are one stack, bottom to top');
+  // The delivery desk reads the least recently read Work first: the top is decided before its Base ever is.
+  const lastRead = { 3: '2026-01-01T00:00:00.000Z', 2: '2026-02-01T00:00:00.000Z', 1: '2026-03-01T00:00:00.000Z' };
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    for (const [number, at] of Object.entries(lastRead)) {
+      const work = (await tx.doc(works, ids[Number(number)]!, null)).work!;
+      const pull = work.publication!.pullRequest!;
+      work.delivery = {
+        state: 'watching',
+        pullRequest: {
+          pullRequestId: pull.pullRequestId,
+          nodeId: pull.nodeId,
+          number: pull.number,
+          url: pull.url,
+          headRef: pull.headRef,
+          base: pull.base,
+          heads: [pull.headSha],
+        },
+        observations: [],
+        merge: null,
+        lastReadAt: at,
+        nextStep: '',
+      };
+    }
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  const before = h.github.calls.length;
+  assert.deepEqual(mergePullRequest(remote, 9, 'merge-async'), { status: 200 });
+  await (await h.start()).time.sleeping();
+  assert.deepEqual(
+    h.github.calls
+      .slice(before)
+      .filter(call => call.method === 'readOwnMerge')
+      .map(call => (call.args as { number: number }).number),
+    [9, 8, 7],
+    'the top of the stack is decided first, on its own pull request alone',
+  );
+  const delivered = await h.byNumber();
+  assert.deepEqual(
+    [delivered[3]!.result, delivered[2]!.result, delivered[1]!.result],
+    ['delivered', 'delivered', 'delivered'],
+    'every Work of the stack is Delivered, the top included, whatever order the reads reached them',
+  );
+  assert.deepEqual(
+    [1, 2, 3].map(number => delivered[number]!.delivery!.merge!.mergeCommitSha),
+    ['6'.repeat(40), '7'.repeat(40), '8'.repeat(40)],
+    'each Work records the merge commit of its own pull request',
+  );
+  // GitHub closes the Tickets the pull requests close; the stack's commits are in the trunk and every base stays as the stack had it.
+  for (const issue of remote.issues) closeIssue(issue);
+  remote.issues.push(remoteIssue(4, { blockedBy: [3] }));
+  await until(h, works => works[4]?.dependencies.latest !== undefined, 'the dependent Work is evaluated');
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const after = await h.byNumber();
+  assert.deepEqual(
+    [after[1]!.result, after[2]!.result, after[3]!.result],
+    ['delivered', 'delivered', 'delivered'],
+    'a closed Ticket never cancels a Work whose own pull request is merged',
+  );
+  assert.deepEqual(
+    [after[4]!.dependencies.latest?.conclusion, reasons(after[4]!)],
+    ['satisfied', []],
+    'the Dependency on the top of the delivered stack is satisfied',
+  );
+  assert.deepEqual(
+    after[4]!.impediments.map(item => item.code),
+    [],
+  );
+});
