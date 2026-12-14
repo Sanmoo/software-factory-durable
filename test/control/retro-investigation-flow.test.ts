@@ -91,7 +91,7 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
   assert.match(w.bodies[0]!, /Factory Retrospector policy\./);
 
   // The cost of the Retro is shown outside the cost of any Work.
-  // The cost of the attempt is recorded just after its result: the test waits for the measurement within the runner's own budget.
+  // The cost of the attempt is recorded before the Retro settles, and the test still waits for the measurement within the runner's budget.
   const usage = await until(
     () => 'the cost of the Retro to be measured',
     async () => {
