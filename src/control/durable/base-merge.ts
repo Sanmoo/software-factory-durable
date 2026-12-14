@@ -13,7 +13,7 @@ import {
   type DeliveredBaseUnread,
 } from '../rules/base-merge.js';
 import { configuredRepositoryOf, ownMergeTarget, readOwnMergeOf } from './own-merge.js';
-import { baseChangeImpediment } from './publication.js';
+import { baseChangeImpediment, publicationHistory } from './publication.js';
 import { recordMergeCommitCompleted } from './delivery.js';
 import { guardedChange, openCurrentWork, workExists, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
@@ -132,16 +132,6 @@ function liftBaseChange(work: WorkRecord, publication: PublicationView) {
   publication.baseChange = null;
   work.impediments = work.impediments.filter(item => item.code !== baseChangeImpediment);
 }
-/** The history of the adoption of GitHub's rebase after the merge of the Base. */
-const adoptionHistory = (work: WorkRecord, detail: string) =>
-  work.history.push({
-    at: new Date().toISOString(),
-    event: 'publication-base-merge-adopted',
-    origin: 'controller-publication',
-    executionId: null,
-    detail: detail.slice(0, 512),
-  });
-
 /**
  * GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's branch and head, while that pull
  * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round). Only
@@ -161,7 +151,7 @@ async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseM
     liftBaseChange(work, publication);
     publication.updatedAt = at;
     const { from, to } = adoption;
-    adoptionHistory(work, `#${pull.number}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
+    publicationHistory(work, 'publication-base-merge-adopted', null, `#${pull.number}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
     return 'adopted' as const;
   });
 }
