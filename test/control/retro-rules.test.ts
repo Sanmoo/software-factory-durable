@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  afterRetroAttempt,
   difficultWorkSignals,
   difficultWorks,
   difficultWorksCeiling,
+  holdsRetroCapacity,
+  retroAttemptsExhausted,
+  retroBalance,
+  retroCancelledByOperator,
   retroEligible,
   retroEnabled,
   retroOutputs,
   retroSettlement,
   retroSignals,
+  retroTimeExhausted,
   retroWorkPasses,
   type RetroWorkFacts,
 } from '../../src/control/rules/retro.js';
@@ -126,4 +132,51 @@ test('an investigated or addressed Work passes; a not-reached Work stays eligibl
   assert.equal(retroWorkPasses('investigated'), true);
   assert.equal(retroWorkPasses('addressed'), true);
   assert.equal(retroWorkPasses('not-reached'), false);
+});
+
+// ---- The limits of one Retro: attempts and investigation time ----
+const minute = 60_000;
+const budget = { investigationMs: 10 * minute, attempts: 2 };
+const ended = (spentMs: number, code = 'RETRO_RESULT_NOT_RECORDED') => ({
+  end: { at: '2026-01-01T00:00:00.000Z', code, spentMs, cessation: { cessationConfirmed: true } },
+});
+
+test('the Retro charges only the time of its attempts: the attempts left and the time left come from the durable records', () => {
+  assert.deepEqual(retroBalance(budget, []), { attemptsLeft: 2, remainingMs: 10 * minute });
+  assert.deepEqual(retroBalance(budget, [ended(4 * minute)]), { attemptsLeft: 1, remainingMs: 6 * minute });
+  assert.deepEqual(retroBalance(budget, [ended(4 * minute), ended(6 * minute)]), { attemptsLeft: 0, remainingMs: 0 });
+  assert.deepEqual(retroBalance(budget, [ended(12 * minute)]), { attemptsLeft: 1, remainingMs: 0 }, 'the time never goes below zero');
+});
+
+test('a transient failure gives way to another attempt while attempts and time are left; the axes that run out fail with their code', () => {
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute)]), { retry: true });
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute, 'RETRO_SESSION_FAILED')]), { retry: true }, 'a session failure is transient');
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute, 'RETRO_ATTEMPT_INTERRUPTED')]), { retry: true }, 'an interrupted attempt is transient');
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute), ended(minute)]), { retry: false, code: retroAttemptsExhausted });
+  assert.deepEqual(afterRetroAttempt({ ...budget, attempts: 1 }, [ended(minute)]), { retry: false, code: retroAttemptsExhausted });
+  assert.deepEqual(
+    afterRetroAttempt(budget, [ended(10 * minute)]),
+    { retry: false, code: retroTimeExhausted },
+    'no time left fails by the clock even with an attempt left',
+  );
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute, retroTimeExhausted)]), { retry: false, code: retroTimeExhausted });
+});
+
+test('a result refused by the validation and a profile the release refuses are not transient: the Retro fails with their code', () => {
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute, 'RETRO_RESULT_WORK_MISSING')]), { retry: false, code: 'RETRO_RESULT_WORK_MISSING' });
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute, 'RETRO_RESULT_REFERENCE_UNEXPECTED')]), {
+    retry: false,
+    code: 'RETRO_RESULT_REFERENCE_UNEXPECTED',
+  });
+  assert.deepEqual(afterRetroAttempt(budget, [ended(minute, 'WORKER_MODEL_MISMATCH')]), { retry: false, code: 'WORKER_MODEL_MISMATCH' });
+});
+
+test('an attempt holds the Retro capacity until its stop is confirmed; a confirmed stop or an attestation releases it', () => {
+  assert.equal(holdsRetroCapacity({ end: null }), true, 'an open attempt holds it');
+  assert.equal(holdsRetroCapacity({ end: { cessation: { cessationConfirmed: false } } }), true, 'an ended attempt whose stop is not confirmed keeps it');
+  assert.equal(holdsRetroCapacity({ end: { cessation: { cessationConfirmed: true } } }), false);
+});
+
+test('the operator cancellation code names the cancellation of the Retro', () => {
+  assert.equal(retroCancelledByOperator, 'CANCELLED_BY_OPERATOR');
 });

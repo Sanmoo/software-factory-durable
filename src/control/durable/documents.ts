@@ -136,3 +136,33 @@ export const readRequestRecord = (session: Session, request_id: string) => sessi
 export async function readRequest(session: Session, request_id: string): Promise<ControlReceipt | null> {
   return (await readRequestRecord(session, request_id))?.receipt ?? null;
 }
+
+const copyReceipt = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+/** The recorded result of a request identity: its receipt for the same content, a conflict for another, undefined when it is new. */
+export function recordedReceipt<R>(
+  accepted: { input?: unknown; receipt?: unknown },
+  input: ControlInput,
+): R | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' } | undefined {
+  if (!accepted.input) return undefined;
+  if (JSON.stringify(accepted.input) !== JSON.stringify(input)) return { kind: 'refused', code: 'REQUEST_ID_CONFLICT' };
+  return copyReceipt(accepted.receipt) as R;
+}
+/**
+ * Deduplicated acceptance of an operator command, in ONE commit: the same identity and content returns the recorded receipt, other
+ * content is `REQUEST_ID_CONFLICT`, and a new identity is decided on what the commit reads and recorded with its receipt.
+ */
+export async function acceptOnce<I extends ControlInput, R extends ControlReceipt>(
+  session: Session,
+  input: I,
+  decide: (tx: Tx) => Promise<R>,
+): Promise<R | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
+  return session.commit(async tx => {
+    const accepted = await requestIn(tx, input.request_id);
+    const known = recordedReceipt<R>(accepted, input);
+    if (known) return known;
+    const receipt = await decide(tx);
+    accepted.input = input;
+    accepted.receipt = receipt;
+    return copyReceipt(receipt);
+  }, BACKGROUND_CONTEXT);
+}
