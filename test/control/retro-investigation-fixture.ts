@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { openControl } from '../../src/control/index.js';
 import type { Control, RetroPorts, RetroSettings, RetroSummaryView } from '../../src/control/types.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
@@ -169,7 +170,7 @@ export async function retroWorld(
   const retrospector = createRetrospector({
     root,
     profile: options.profile?.(root) ?? profile,
-    skillPack: 'factory-skills-v29',
+    skillPack: factorySkillPackIds.at(-1)!,
     agent: bootstrap => ({ executable: process.execPath, argv: [bootstrap], env: { PATH: '/usr/bin:/bin' } }),
   });
   const clones = createInvestigationClones({
