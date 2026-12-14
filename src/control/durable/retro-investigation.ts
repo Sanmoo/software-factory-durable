@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
+import type { InvestigationIntent, InvestigationRecord } from '../../sandbox/index.js';
+import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
 import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorPorts, RetroSummaryView } from '../types.js';
 import { ticketLabel } from '../rules/admission.js';
 import { executionsOf } from '../rules/executions.js';
@@ -33,9 +34,6 @@ import type { Session } from './store.js';
 
 type Activation = Awaited<ReturnType<RetroPorts['retrospector']['activate']>>;
 type Opened = Extract<Awaited<ReturnType<RetroPorts['environment']['open']>>, { status: 'success' }>;
-const unconfirmed: InvestigationStop = { cessationConfirmed: false, code: 'INVESTIGATION_MANAGER_UNAVAILABLE' };
-/** How often a running attempt's environment is observed for an agent that ended without reporting (default). */
-const agentWatchMs = 2000;
 /** The names of the two read-only mounts of an attempt: the environment shows them as `/repos/<name>`. */
 export const retroMountNames = { index: 'index', clone: 'clone' } as const;
 
@@ -163,26 +161,6 @@ export function retroIndexFacts(work: WorkRecord, costUsd: number | null): Retro
   };
 }
 
-/** The time left of one investigation, and the stop it asks when it runs out. */
-function deadlineOf(remainingMs: number, sleep: (ms: number, signal: AbortSignal) => Promise<void>, stop: () => Promise<unknown>) {
-  const over = new AbortController();
-  let due = false;
-  const done = sleep(remainingMs, over.signal)
-    .then(async () => {
-      if (over.signal.aborted) return;
-      due = true;
-      await stop();
-    })
-    .catch(() => {});
-  return {
-    due: () => due,
-    async cancel() {
-      over.abort();
-      await done;
-    },
-  };
-}
-
 /** The code an exception carries when it is one of the Retro's own (never an exception text, a provider output or a path). */
 const ownCode = (error: unknown) => (error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : retroFailures.session);
 
@@ -193,8 +171,6 @@ export function createRetrospections(deps: {
   ports: RetroPorts | undefined;
   paused(): Promise<boolean>;
   stopped(): boolean;
-  /** What one Work spent, in dollars of the SDK's estimate: the tie-break of the Retro's order, never its charge. */
-  cost: (work: WorkRecord) => Promise<number>;
 }) {
   const { session, ports } = deps;
   /** Attempts whose session this process runs (memory only): an attempt of another process is never reattached. */
@@ -212,12 +188,13 @@ export function createRetrospections(deps: {
 
   /** An agent that ended without reporting: observed until the environment confirms the attempt ceased. */
   async function agentGone(record: InvestigationRecord | null): Promise<{ status: 'failure'; code: string }> {
-    for (;;) {
-      await sleep(ports?.agentWatchMs ?? agentWatchMs);
-      if (!record) return { status: 'failure', code: retroFailures.session };
-      const observed = await ports!.environment.observe(record).catch(() => unconfirmed);
-      if (observed.cessationConfirmed) return { status: 'failure', code: retroFailures.session };
-    }
+    return watchAgentGone({
+      record,
+      watchMs: ports?.agentWatchMs ?? agentWatchMs,
+      sleep: ms => sleep(ms),
+      observe: observed => ports!.environment.observe(observed),
+      code: retroFailures.session,
+    });
   }
 
   /** The refusal every completion after the Retro stopped being investigated answers with. */
@@ -317,8 +294,8 @@ export function createRetrospections(deps: {
     const taken: { result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } } = {};
     let activation: Awaited<ReturnType<RetrospectorPorts['activate']>> | undefined;
     let opened: Opened | undefined;
-    const stop = () => (opened ? portsNow.environment.stop(opened.record).catch(() => unconfirmed) : Promise.resolve(unconfirmed));
-    const deadline = deadlineOf(minutes(), sleep, stop);
+    const stop = () => (opened ? portsNow.environment.stop(opened.record).catch(() => unconfirmedStop) : Promise.resolve(unconfirmedStop));
+    const deadline = investigationDeadline(minutes(), sleep, stop);
     try {
       const attemptEnvironment = await openAttempt(attempt, works, facts, clone);
       opened = attemptEnvironment.opened;
@@ -333,7 +310,7 @@ export function createRetrospections(deps: {
       await deadline.cancel();
       await activation?.close().catch(() => {});
       if (opened) {
-        const cessation = await portsNow.environment.stop(opened.record).catch(() => unconfirmed);
+        const cessation = await portsNow.environment.stop(opened.record).catch(() => unconfirmedStop);
         if (cessation.cessationConfirmed) await portsNow.environment.close(opened.record).catch(() => {});
       }
     }
@@ -381,7 +358,8 @@ export function createRetrospections(deps: {
     if (retro.state !== 'investigating' || running.has(retro.retro_id)) return;
     const document = await readRetroDocument(session, retro.retro_id);
     if (!document?.attempt) return;
-    if (document.attempt.environment.invocation) await ports?.environment.stop(document.attempt.environment as InvestigationRecord).catch(() => unconfirmed);
+    if (document.attempt.environment.invocation)
+      await ports?.environment.stop(document.attempt.environment as InvestigationRecord).catch(() => unconfirmedStop);
     await failRetro(session, retro.retro_id, retroFailures.interrupted, stamp(nowMs()));
   }
 

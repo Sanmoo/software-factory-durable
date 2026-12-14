@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
+import type { InvestigationRecord } from '../../sandbox/index.js';
+import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
 import type { AccessDependencies, TriageAttempt, TriageClock, TriagePorts, TriageRequest } from '../types.js';
 import {
   afterAttemptWithoutVerdict,
@@ -54,9 +55,6 @@ type AttemptEnd = { code: string; transcript: string | null; toolCalls?: Record<
 const reportedBy = (completion: Awaited<Activation['completed']>): Omit<AttemptEnd, 'code'> =>
   'transcript' in completion ? { transcript: completion.transcript, toolCalls: completion.toolCalls ?? null } : { transcript: null };
 const cloneName = (repository: string) => repository.replace('/', '__');
-/** How often a running attempt's environment is observed for an agent that ended without reporting. */
-const agentWatchMs = 2000;
-const unconfirmed: InvestigationStop = { cessationConfirmed: false, code: 'INVESTIGATION_MANAGER_UNAVAILABLE' };
 const notInvestigating = {
   status: 'refused' as const,
   errors: [{ code: 'TRIAGE_REQUEST_NOT_INVESTIGATING', message: 'This Triage request is no longer being investigated; nothing was recorded. Stop here.' }],
@@ -91,7 +89,7 @@ export function createTriageInvestigations(deps: {
     end: AttemptEnd,
     spent: (started: TriageAttempt, endedAt: number) => number = (started, endedAt) => Math.max(0, endedAt - Date.parse(started.startedAt)),
   ) {
-    const cessation = await ports.environment.stop(record).catch(() => unconfirmed);
+    const cessation = await ports.environment.stop(record).catch(() => unconfirmedStop);
     if (cessation.cessationConfirmed) await ports.environment.close(record).catch(() => {});
     // Without a Verdict the request leaves `investigating` in the same commit: back to the queue with balance, else `failed`.
     const at = clock.now();
@@ -125,7 +123,7 @@ export function createTriageInvestigations(deps: {
 
   /** The stop of an ended attempt that was not confirmed is asked again; once confirmed its environment is removed and its unit is free. */
   async function confirmStop(triage_request_id: string, attempt: TriageAttempt) {
-    const cessation = await ports.environment.stop(attempt.environment).catch(() => unconfirmed);
+    const cessation = await ports.environment.stop(attempt.environment).catch(() => unconfirmedStop);
     if (cessation.cessationConfirmed) await ports.environment.close(attempt.environment).catch(() => {});
     else if (!attempt.end || attempt.end.cessation.cessationConfirmed || cessation.code === attempt.end.cessation.code) return;
     await recordTriageCessation(session, triage_request_id, attempt.attempt, cessation, stamp());
@@ -197,36 +195,16 @@ export function createTriageInvestigations(deps: {
    * while its completion never came. Observed until the attempt is no longer running here; without it such an attempt would never end.
    */
   async function agentGone(record: InvestigationRecord, fixed: TriagePorts): Promise<{ status: 'failure'; code: string }> {
-    for (;;) {
-      await delay(fixed.agentWatchMs ?? agentWatchMs, undefined, { ref: false });
-      const observed = await fixed.environment.observe(record).catch(() => unconfirmed);
-      if (observed.cessationConfirmed || !running.has(record.attempt)) return { status: 'failure', code: 'TRIAGER_AGENT_EXITED' };
-    }
+    return watchAgentGone({
+      record,
+      watchMs: fixed.agentWatchMs ?? agentWatchMs,
+      sleep: ms => delay(ms, undefined, { ref: false }),
+      observe: observed => fixed.environment.observe(observed),
+      running: () => running.has(record.attempt),
+      code: 'TRIAGER_AGENT_EXITED',
+    });
   }
 
-  /**
-   * The investigation clock of the request while one attempt of it runs: when the time left runs out the environment is stopped, which
-   * ends the session. `due` then tells why the attempt ended.
-   */
-  function investigationDeadline(remainingMs: number, stop: () => Promise<unknown>) {
-    const over = new AbortController();
-    let due = false;
-    const done = clock
-      .sleep(remainingMs, over.signal)
-      .then(async () => {
-        if (over.signal.aborted) return;
-        due = true;
-        await stop();
-      })
-      .catch(() => {});
-    return {
-      due: () => due,
-      async cancel() {
-        over.abort();
-        await done;
-      },
-    };
-  }
   type Deadline = ReturnType<typeof investigationDeadline>;
   /** Why a running attempt is being stopped from outside its session, if it is: the clock ran out, or the operator cancelled the request. */
   type Halt = { due(): boolean; code(): string };
@@ -261,7 +239,7 @@ export function createTriageInvestigations(deps: {
   /** Waits for the session of an open environment and tells how the attempt ended: the Verdict, the clock, or what the session reported. */
   async function sessionEnd(state: Running, record: InvestigationRecord, activation: Activation, deadline: Halt, fixed: TriagePorts) {
     // The clock ran out while the environment was starting: the stop asked then named no invocation, so it is asked again.
-    if (deadline.due()) await fixed.environment.stop(record).catch(() => unconfirmed);
+    if (deadline.due()) await fixed.environment.stop(record).catch(() => unconfirmedStop);
     const completion = await Promise.race([activation.completed, agentGone(record, fixed)]);
     const recorded = (await readTriageRequest(session, state.request.triage_request_id))?.verdict?.attempt === state.attempt;
     const timedOut = deadline.due() ? deadline.code() : attemptEndCode(completion);
@@ -279,8 +257,8 @@ export function createTriageInvestigations(deps: {
     // The attempt FIXES the Triager's profile (its model, its Harness and its MCP Profiles) of its start, and uses it to its
     // end; the Triage that follows uses the definition in force then. The snapshot never reaches the storage.
     const fixed: TriagePorts = { ...ports };
-    const stop = () => fixed.environment.stop(record).catch(() => unconfirmed);
-    const deadline = investigationDeadline(remainingMs, stop);
+    const stop = () => fixed.environment.stop(record).catch(() => unconfirmedStop);
+    const deadline = investigationDeadline(remainingMs, (ms, signal) => clock.sleep(ms, signal), stop);
     const halt = attemptHalt(state.attempt, deadline, stop);
     try {
       activation = await fixed.triager.activate({
@@ -396,7 +374,7 @@ export function createTriageInvestigations(deps: {
       const requests = await readTriageRequests(session);
       for (const request of requests)
         for (const attempt of request.attempts ?? [])
-          if (!attempt.end && running.has(attempt.attempt)) await ports.environment.stop(attempt.environment).catch(() => unconfirmed);
+          if (!attempt.end && running.has(attempt.attempt)) await ports.environment.stop(attempt.environment).catch(() => unconfirmedStop);
       await Promise.allSettled([...running.values()]);
     },
     /**

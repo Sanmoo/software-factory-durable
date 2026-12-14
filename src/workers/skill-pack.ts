@@ -22,7 +22,8 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * declares (passed/failed/not-run with the reason) trusted by the Factory, which never verifies that a gate ran, and the PR section that lists
  * the gates declared failed or not run; v27 = v26 plus the Nota do Builder, which the Builder records with `ticket_note` and the Factory
  * publishes on the Ticket when the Execution ends; v28 = v27 plus the rule of use of the Nota do Builder: only when the Ticket, a human
- * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution). */
+ * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution; v29 = v28
+ * plus the Retrospector's `retro` skill and activation prompt). */
 const pack = <T extends string>(id: T) =>
   Object.freeze({
     id,
@@ -174,18 +175,28 @@ export type TriagerActivation = Readonly<Record<(typeof triagerActivationFields)
 export const retrospectorActivationFields = ['index', 'repository', 'outputs', 'remainingInvestigationTime'] as const;
 export type RetrospectorActivation = Readonly<Record<(typeof retrospectorActivationFields)[number], string>>;
 
+/** The investigation roles whose first prompt carries their skill inline, and the pack entry (skill and template) each one reads. */
+const investigationActivationEntries = { triager: 'triage', retro: 'retro' } as const;
+
 /**
- * First prompt of a Retrospector from the pack's `retro` template: the injected values, plus the `retro` skill and its support documents
- * inline, because the shell of a Retrospector reaches no pack file. One pass over the template: an injected value is data and is never
- * expanded again.
+ * First prompt of one investigation role from the pack's template of that role: the injected values, plus its skill and, when the template
+ * asks for them, its support documents inline, because the shell of the session reaches no pack file. One pass over the template: an
+ * injected value is data and is never expanded again.
  */
-export async function retrospectorActivationPrompt(pack: LoadedSkillPack, activation: RetrospectorActivation): Promise<string> {
-  const { skills, prompts, files } = skillPackForRole(pack, 'retro');
-  const [skill, template] = [skills.find(entry => entry.name === 'retro'), prompts.find(entry => entry.name === 'retro')];
+async function investigationActivationPrompt(
+  pack: LoadedSkillPack,
+  role: keyof typeof investigationActivationEntries,
+  activation: Readonly<Record<string, string>>,
+): Promise<string> {
+  const entry = investigationActivationEntries[role];
+  const { skills, prompts, files } = skillPackForRole(pack, role);
+  const [skill, template] = [skills.find(item => item.name === entry), prompts.find(item => item.name === entry)];
   if (!skill || !template) throw new Error('WORKER_SKILL_PACK_ROLE_UNAVAILABLE');
   const text = async (path: string) => strip(await readFile(join(pack.directory, path), 'utf8')).trim();
-  const support = await Promise.all(files.filter(path => path !== skill.path && owns(skill, path)).map(text));
-  const values: Record<string, string> = { ...activation, skill: await text(skill.path), support: support.join('\n\n') };
+  const values: Record<string, string> = { ...activation, skill: await text(skill.path) };
+  // A template that never asks for the support documents pays no read for them.
+  if (template.content.includes('{{support}}'))
+    values.support = (await Promise.all(files.filter(path => path !== skill.path && owns(skill, path)).map(text))).join('\n\n');
   return template.content.replace(/\{\{([a-zA-Z]+)\}\}/g, (placeholder, name: string) => {
     const value = values[name];
     if (typeof value !== 'string') throw new Error(`WORKER_SKILL_PACK_PROMPT_INCOMPLETE: ${placeholder}`);
@@ -193,20 +204,10 @@ export async function retrospectorActivationPrompt(pack: LoadedSkillPack, activa
   });
 }
 
-/**
- * First prompt of a Triager from the pack's `triage` template: the injected values, plus the `triage` skill and its support documents inline,
- * because the shell of a Triager reaches no pack file. One pass over the template: an injected value is data and is never expanded again.
- */
-export async function triagerActivationPrompt(pack: LoadedSkillPack, activation: TriagerActivation): Promise<string> {
-  const { skills, prompts, files } = skillPackForRole(pack, 'triager');
-  const [skill, template] = [skills.find(entry => entry.name === 'triage'), prompts.find(entry => entry.name === 'triage')];
-  if (!skill || !template) throw new Error('WORKER_SKILL_PACK_ROLE_UNAVAILABLE');
-  const text = async (path: string) => strip(await readFile(join(pack.directory, path), 'utf8')).trim();
-  const support = await Promise.all(files.filter(path => path !== skill.path && owns(skill, path)).map(text));
-  const values: Record<string, string> = { ...activation, skill: await text(skill.path), support: support.join('\n\n') };
-  return template.content.replace(/\{\{([a-zA-Z]+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    if (typeof value !== 'string') throw new Error(`WORKER_SKILL_PACK_PROMPT_INCOMPLETE: ${placeholder}`);
-    return value;
-  });
-}
+/** First prompt of a Retrospector: the pack's `retro` skill and the values the Control prepared for this Retro. */
+export const retrospectorActivationPrompt = (pack: LoadedSkillPack, activation: RetrospectorActivation): Promise<string> =>
+  investigationActivationPrompt(pack, 'retro', activation);
+
+/** First prompt of a Triager: the pack's `triage` skill, its support document and the values the Control prepared for this request. */
+export const triagerActivationPrompt = (pack: LoadedSkillPack, activation: TriagerActivation): Promise<string> =>
+  investigationActivationPrompt(pack, 'triager', activation);

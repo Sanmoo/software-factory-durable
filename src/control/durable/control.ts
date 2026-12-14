@@ -760,7 +760,6 @@ export async function openControl(input: {
     ports: options.retrospection,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
-    cost: async work => (await workSpend(work, options.execution)).usd,
   });
   const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {

@@ -9,7 +9,6 @@ import { budgetFor } from './oauth-qualification.js';
 export type RetrospectorHost = {
   conclude(result: Record<string, unknown>): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[] }>;
 };
-export const retrospectorToolNames = ['bash', 'read', 'concluir_retro'] as const;
 
 /** The limits of ONE Retrospector session: the model budget fixed in the release for the `retro` role. */
 export function retrospectorAttemptLimits(prompt: string, signal: AbortSignal) {

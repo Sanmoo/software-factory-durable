@@ -186,10 +186,8 @@ export async function retroWorld(
   const details = createRetrospectorDetails(root);
   const clock = investigationClock();
   const ports: RetroPorts = {
-    release: 'release-under-test',
     environment,
     limits: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
-    investigationMinutes: retroSettings.investigationMinutes,
     clock: clock.clock,
     repositories: [{ repository: 'acme/project', base: 'main', installationId: 2 }],
     retrospector: { start: request => retrospector.start(request), activate: request => retrospector.activate(request) },

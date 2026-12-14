@@ -8,9 +8,6 @@ export type RetroPromptWork = { ticket: string; signals: readonly string[]; file
 /** The clone of the repository the attempt mounts read-only: where it is, the branch of its base and the commit at its tip. */
 export type RetroPromptClone = { path: string; repository: string; base: string; commit: string };
 
-/** Where the attempt mounts the index of its Works when the caller names no other path (the real environment's `confinedMount`). */
-export const retroIndexDirectory = '/repos/index';
-
 export type RetrospectorActivationText = {
   index: string;
   repository: string;

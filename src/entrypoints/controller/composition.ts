@@ -829,14 +829,12 @@ export async function composeProductionRetro(input: {
   return {
     status: 'composed',
     ports: {
-      release: input.release,
       environment: createInvestigationEnvironment({
         occupantKind: retroOccupantKind,
         root: investigationEnvironmentRoot(retroOccupantKind, root),
         factoryRoot: root,
       }),
       limits: { ...effective.retro.environment },
-      investigationMinutes: effective.retro.investigationMinutes,
       repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
       retrospector: {
         start: (request: Parameters<RetroPorts['retrospector']['start']>[0]) => retrospector.start(request),

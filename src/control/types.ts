@@ -3976,14 +3976,10 @@ export type RetrospectorPorts = {
 };
 /** What the Retro needs from its caller to investigate: the investigation environment, the session of the Retrospector and its inputs. */
 export type RetroPorts = {
-  /** The identity of the running release, recorded on the attempt it starts. */
-  release: string;
   /** The Investigation Environment of the Host (never `sandbox.adapter`), of the occupant kind `retro`. */
   environment: InvestigationEnvironmentPort;
   /** `retro.environment` of the configuration. */
   limits: InvestigationLimits;
-  /** `retro.investigationMinutes`: the investigation clock of one Retro. */
-  investigationMinutes: number;
   /** Calendar clock of the investigation time (default the system's); tests substitute it. `sleep` ends early on abort. */
   clock?: TriageClock;
   /** How often a running attempt's environment is observed for an agent that ended without reporting (default 2000 ms). */
