@@ -170,6 +170,29 @@ export async function skillPackContinues(id: SkillPackId): Promise<boolean> {
 export const triagerActivationFields = ['ticket', 'origin', 'candidateRepositories', 'openBlockers', 'builderReach', 'remainingInvestigationTime'] as const;
 export type TriagerActivation = Readonly<Record<(typeof triagerActivationFields)[number], string>>;
 
+/** What the Control injects into the first prompt of a Retrospector; everything else in that prompt is text of the pack. */
+export const retrospectorActivationFields = ['index', 'repository', 'outputs', 'remainingInvestigationTime'] as const;
+export type RetrospectorActivation = Readonly<Record<(typeof retrospectorActivationFields)[number], string>>;
+
+/**
+ * First prompt of a Retrospector from the pack's `retro` template: the injected values, plus the `retro` skill and its support documents
+ * inline, because the shell of a Retrospector reaches no pack file. One pass over the template: an injected value is data and is never
+ * expanded again.
+ */
+export async function retrospectorActivationPrompt(pack: LoadedSkillPack, activation: RetrospectorActivation): Promise<string> {
+  const { skills, prompts, files } = skillPackForRole(pack, 'retro');
+  const [skill, template] = [skills.find(entry => entry.name === 'retro'), prompts.find(entry => entry.name === 'retro')];
+  if (!skill || !template) throw new Error('WORKER_SKILL_PACK_ROLE_UNAVAILABLE');
+  const text = async (path: string) => strip(await readFile(join(pack.directory, path), 'utf8')).trim();
+  const support = await Promise.all(files.filter(path => path !== skill.path && owns(skill, path)).map(text));
+  const values: Record<string, string> = { ...activation, skill: await text(skill.path), support: support.join('\n\n') };
+  return template.content.replace(/\{\{([a-zA-Z]+)\}\}/g, (placeholder, name: string) => {
+    const value = values[name];
+    if (typeof value !== 'string') throw new Error(`WORKER_SKILL_PACK_PROMPT_INCOMPLETE: ${placeholder}`);
+    return value;
+  });
+}
+
 /**
  * First prompt of a Triager from the pack's `triage` template: the injected values, plus the `triage` skill and its support documents inline,
  * because the shell of a Triager reaches no pack file. One pass over the template: an injected value is data and is never expanded again.

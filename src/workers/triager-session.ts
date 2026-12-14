@@ -32,6 +32,12 @@ export type TriagerSessionOptions = {
   factoryRoot?: string;
   /** The servers and selections of the active MCP Profiles (none: the session has no MCP tool). */
   mcp?: McpSources | undefined;
+  /** The tools of the session, when it is not a Triager's (the Retrospector's): the same Host-facts machinery, another tool set. */
+  tools?: (hooks: Parameters<typeof triagerTools>[0], mcpTools: Parameters<typeof triagerTools>[1]) => ToolDefinition[];
+  /** The error that refuses every further model request once the session concluded (the role's own code). */
+  concludedError?: string;
+  /** The Host budget of the session, when the role has its own (`retro-v1`); the Triager's otherwise. */
+  limits?: (prompt: string, signal: AbortSignal) => QualificationLimits;
 };
 /**
  * `concluded`: the Control accepted a Verdict in this session. `closedBy`: which Host count or failure closed a session that did not end
@@ -210,7 +216,7 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
   // After the accepted Verdict the investigation is over: the request itself is refused, not merely aborted later.
   const stream = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = (...args: Parameters<typeof stream>) => {
-    if (state.concluded) throw new Error('TRIAGE_CONCLUDED');
+    if (state.concluded) throw new Error(options.concludedError ?? 'TRIAGE_CONCLUDED');
     return stream(...args);
   };
   qualification.check();
@@ -218,17 +224,17 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
   // The client of the active MCP Profiles lives in this process, configured by the attempt's bootstrap alone.
   const mcp = await openMcpTools(options.mcp, signal, text => containsSecret(text, secrets));
   secrets.push(...mcp.secrets);
-  const tools = triagerTools(
+  const tools = (options.tools ?? triagerTools)(
     {
       shell: options.shell,
       host: options.host,
-      withheld: text => containsSecret(text, secrets),
+      withheld: (text: string) => containsSecret(text, secrets),
       concluded: () => state.concluded,
       onConcluded() {
         state.concluded = true;
         setImmediate(() => state.abort());
       },
-      onCall: tool => void (toolCalls[tool] = (toolCalls[tool] ?? 0) + 1),
+      onCall: (tool: string) => void (toolCalls[tool] = (toolCalls[tool] ?? 0) + 1),
     },
     mcp.tools,
   );
@@ -266,8 +272,13 @@ async function converse(options: TriagerSessionOptions, runtime: ModelRuntime, s
  * request or tool call starts. Never continued: every attempt is a new session.
  */
 export async function runTriagerSession(options: TriagerSessionOptions): Promise<TriagerSessionResult> {
+  return runInvestigationSession(options);
+}
+
+/** One session of an investigation role: the Triager's, or the Retrospector's with its own tools and budget. */
+export async function runInvestigationSession(options: TriagerSessionOptions): Promise<TriagerSessionResult> {
   const { profile } = options;
-  const limits = triagerAttemptLimits(options.prompt, options.signal);
+  const limits = (options.limits ?? triagerAttemptLimits)(options.prompt, options.signal);
   const closed = new AbortController();
   const signal = AbortSignal.any([options.signal, closed.signal]);
   const secrets: string[] = 'apiKey' in profile ? [profile.apiKey] : [];

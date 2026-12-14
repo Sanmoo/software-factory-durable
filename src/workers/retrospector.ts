@@ -1,0 +1,173 @@
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { z } from 'zod';
+import { triageAttemptPattern } from '../contracts/index.js';
+import { connect, listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
+import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js';
+import { agentProfileDirectory, profileSessionsDirectory } from '../platform/host/index.js';
+import { loadSkillPack, retrospectorActivationPrompt, skillPacks, type RetrospectorActivation, type SkillPackId } from './skill-pack.js';
+import type { RetrospectorHost } from './retrospector-tools.js';
+import { runRetrospectorSession } from './retrospector-session.js';
+import type { ReviewerProfile } from './worker-start.js';
+
+export type { RetrospectorHost } from './retrospector-tools.js';
+export { retrospectorToolNames } from './retrospector-tools.js';
+
+// The Host side of one Retrospector attempt and the agent process it talks to. The agent runs inside the attempt's Investigation
+// Environment unit, outside the command confinement; the environment starts it, never the Control, so its bootstrap is a private file and
+// its ONE conclusion travels over a private socket of the attempt. Nothing secret is on a command line, and there is no MCP.
+
+const bootstrapSchema = z.object({
+  version: z.literal(1),
+  attempt: z.string().regex(triageAttemptPattern).max(64),
+  endpoint: z.string().min(1),
+  factoryRoot: z.string().min(1),
+  prompt: z.string().min(1),
+  profile: z.record(z.string(), z.unknown()),
+});
+const sessionResult = z.strictObject({
+  status: z.enum(['completed', 'interrupted']),
+  concluded: z.boolean(),
+  sessionFile: z.string().nullable(),
+  sessionTools: z.array(z.string()),
+  toolCalls: z.record(z.string().max(128), z.number().int().nonnegative()),
+  closedBy: z.enum(['requests', 'tools', 'provider']).nullable(),
+});
+const completionSchema = z.union([sessionResult, z.strictObject({ status: z.literal('failure'), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/) })]);
+
+/** How one attempt's session ended, as the agent reported it. `transcript`: the session file, relative to the installation root. */
+export type RetrospectorCompletion =
+  | {
+      status: 'completed' | 'interrupted';
+      concluded: boolean;
+      transcript: string | null;
+      sessionTools: string[];
+      toolCalls: Record<string, number>;
+      closedBy: 'requests' | 'tools' | 'provider' | null;
+    }
+  | { status: 'failure'; code: string };
+type ActivatedRetrospector = {
+  agent: InvestigationAgent;
+  /** The pack whose `retro` skill this attempt runs (operator metadata). */
+  skillPack: { id: string; version: string; manifestSha256: string };
+  completed: Promise<RetrospectorCompletion>;
+  /** Closes the attempt's endpoint. A session still running loses its channel and ends without a result. */
+  close(): Promise<void>;
+};
+export type RetrospectorConfiguration = {
+  /** Installation root; the attempts live under `<root>/retro/a/<attempt>` (private). */
+  root: string;
+  /** The `retro` role's profile. The Pi only: the configuration refuses Claude Code for this role until the Claude Code ticket. */
+  profile: ReviewerProfile;
+  skillPack: SkillPackId;
+  /** The agent start for a bootstrap file: the fixed Retrospector entrypoint in production. */
+  agent(bootstrap: string): InvestigationAgent;
+};
+
+const send = (channel: Channel, kind: string, payload: Envelope['payload'], reply_to: string | null = null) =>
+  channel.send({ protocol_version: protocolVersion, controller_run_id: null, message_id: randomUUID(), reply_to, kind, payload });
+const privateDirectory = async (path: string) => {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  await chmod(path, 0o700);
+};
+export const retrospectorAttemptDirectory = (root: string, attempt: string) => join(root, 'retro', 'a', attempt);
+
+/** Host facade of the Retrospector role: one `activate` per attempt, always a new session. It grants nothing: the Control validates the result. */
+export function createRetrospector(configuration: RetrospectorConfiguration) {
+  return {
+    async activate(request: { attempt: string; activation: RetrospectorActivation; host: RetrospectorHost }): Promise<ActivatedRetrospector> {
+      if (!triageAttemptPattern.test(request.attempt) || request.attempt.length > 64) throw new Error('RETROSPECTOR_ATTEMPT_INVALID');
+      const pack = await loadSkillPack(skillPacks[configuration.skillPack].directory, configuration.skillPack);
+      const prompt = await retrospectorActivationPrompt(pack, request.activation);
+      const directory = retrospectorAttemptDirectory(configuration.root, request.attempt);
+      const profile = agentProfileDirectory(directory);
+      for (const path of [join(configuration.root, 'retro'), join(configuration.root, 'retro', 'a'), directory, profileSessionsDirectory(profile)])
+        await privateDirectory(path);
+      const endpoint = join(directory, 't.sock');
+      let settle!: (completion: RetrospectorCompletion) => void;
+      const completed = new Promise<RetrospectorCompletion>(resolve => (settle = resolve));
+      const completionOf = (reported: z.infer<typeof completionSchema>): RetrospectorCompletion => {
+        if (reported.status === 'failure') return reported;
+        const { sessionFile, ...result } = reported;
+        return { ...result, transcript: sessionFile?.startsWith(`${directory}/`) ? relative(configuration.root, sessionFile) : null };
+      };
+      const answer = async (envelope: Envelope, channel: Channel) => {
+        if (envelope.kind === 'retrospector-conclude') {
+          await send(channel, 'retrospector-result', await request.host.conclude(envelope.payload), envelope.message_id);
+        } else if (envelope.kind === 'retrospector-completed') {
+          const parsed = completionSchema.safeParse(envelope.payload);
+          settle(completionOf(parsed.success ? parsed.data : { status: 'failure', code: 'RETROSPECTOR_COMPLETION_INVALID' }));
+          await send(channel, 'retrospector-result', {}, envelope.message_id);
+        } else throw new Error('RETROSPECTOR_FRAME_UNEXPECTED');
+      };
+      const server = await listen(
+        endpoint,
+        { message: (envelope, channel) => answer(envelope, channel), closed: () => settle({ status: 'failure', code: 'RETROSPECTOR_CHANNEL_CLOSED' }) },
+        { kind: 'worker-tool', binding: { attempt: request.attempt } },
+      );
+      const bootstrap = join(directory, 'bootstrap.json');
+      await writeFile(
+        bootstrap,
+        JSON.stringify({ version: 1, attempt: request.attempt, endpoint, factoryRoot: configuration.root, prompt, profile: { ...configuration.profile, directory: profile } }),
+        { mode: 0o600, flag: 'wx' },
+      );
+      return {
+        agent: configuration.agent(bootstrap),
+        skillPack: { id: pack.id, version: pack.version, manifestSha256: pack.manifestSha256 },
+        completed,
+        async close() {
+          await server.close().catch(() => {});
+          settle({ status: 'failure', code: 'RETROSPECTOR_CHANNEL_CLOSED' });
+        },
+      };
+    },
+  };
+}
+
+/** One request to the Control over the attempt's channel; the channel serves one call at a time (the session's tools are sequential). */
+function asker(channel: Channel) {
+  const replies = channel.messages[Symbol.asyncIterator]();
+  return async (kind: string, payload: Envelope['payload']) => {
+    const message_id = randomUUID();
+    await channel.send({ protocol_version: protocolVersion, controller_run_id: null, message_id, reply_to: null, kind, payload });
+    const reply = await replies.next();
+    if (reply.done || reply.value.kind !== 'retrospector-result' || reply.value.reply_to !== message_id) throw new Error('RETROSPECTOR_CHANNEL_CLOSED');
+    return reply.value.payload;
+  };
+}
+
+/**
+ * The agent of one attempt: reads its private bootstrap, runs ONE Retrospector session with the given shell and reports how it ended. The
+ * process inside the unit holds the shell (the port only gives it there), which is why it is an argument and not something built here.
+ */
+export async function runRetrospectorAgent(
+  bootstrapPath: string,
+  options: { shell(attempt: string, factoryRoot: string): Promise<InvestigationShell>; signal: AbortSignal },
+) {
+  const bootstrap = bootstrapSchema.parse(JSON.parse(await readFile(bootstrapPath, 'utf8')));
+  const channel = await connect(bootstrap.endpoint, { kind: 'worker-tool', binding: { attempt: bootstrap.attempt } });
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([options.signal, lifetime.signal]);
+  const ask = asker(channel);
+  const host: RetrospectorHost = {
+    conclude: async result => (await ask('retrospector-conclude', z.record(z.string(), z.json()).parse(result))) as Awaited<ReturnType<RetrospectorHost['conclude']>>,
+  };
+  try {
+    let completion: z.infer<typeof completionSchema>;
+    try {
+      const profile = bootstrap.profile as unknown as ReviewerProfile;
+      const shell = await options.shell(bootstrap.attempt, bootstrap.factoryRoot);
+      completion = await runRetrospectorSession({ prompt: bootstrap.prompt, shell, host, signal, profile, factoryRoot: bootstrap.factoryRoot });
+    } catch (error) {
+      // Allowlisted codes only: never an exception text, provider output or a path.
+      const named = error instanceof Error ? error.message : (error as { code?: unknown } | null)?.code;
+      const code = typeof named === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(named) ? named : 'RETROSPECTOR_SESSION_FAILED';
+      completion = { status: 'failure', code };
+    }
+    await ask('retrospector-completed', completion).catch(() => {});
+  } finally {
+    lifetime.abort();
+    channel.close();
+  }
+}
