@@ -145,7 +145,15 @@ function doubles(
           const tip = world.refs?.[input.branch];
           const remote =
             tip === undefined ? { state: 'absent' as const } : tip === 'unknown' ? { state: 'unavailable' as const } : { state: 'present' as const, sha: tip };
-          return { status: 'observed', head: guest.head, modified: guest.modified ?? 0, untracked: guest.untracked ?? 0, stashes: guest.stashes ?? 0, remote };
+          return {
+            status: 'observed',
+            head: guest.head,
+            branch: input.branch,
+            modified: guest.modified ?? 0,
+            untracked: guest.untracked ?? 0,
+            stashes: guest.stashes ?? 0,
+            remote,
+          };
         },
         async checkpoint(input: {
           branch: string;

@@ -3365,6 +3365,8 @@ export type ChainExecutionView = {
     round: number;
     attempt: number;
     kind: string;
+    /** The branch the round's capture read, or `HEAD destacado` when the checkout's HEAD was detached; null when it had no summary. */
+    branch: string | null;
     conclusion: string | null;
     reviewers: {
       role: 'standards' | 'spec';

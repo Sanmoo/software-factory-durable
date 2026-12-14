@@ -75,7 +75,15 @@ function journeyDoubles(executable: string) {
     // The guest is clean at `head`; it is preserved once the Builder pushed it to the Work branch.
     async preservationGate({ branch }) {
       const tip = await tipOf(branch);
-      return { status: 'observed', head, modified: 0, untracked: 0, stashes: 0, remote: tip ? { state: 'present', sha: tip } : { state: 'absent' } };
+      return {
+        status: 'observed',
+        head,
+        branch,
+        modified: 0,
+        untracked: 0,
+        stashes: 0,
+        remote: tip ? { state: 'present', sha: tip } : { state: 'absent' },
+      };
     },
     async prepare(input) {
       calls.push({ kind: 'prepare' });

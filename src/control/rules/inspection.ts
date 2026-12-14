@@ -1,6 +1,6 @@
 // Ticket 29 (spec §2.3 `inspect`, §11.3 history/logs, §12.1-12.2): pure presentation rules of the correlated inspection and consumption.
 // Nothing here is authority: the Work's dimensions stay the source; these rules only correlate, page and classify them, without I/O or clocks.
-import { harnessOf, type BootUsageReport, type Harness, type StartProfile } from '../../contracts/index.js';
+import { detachedHeadLabel, harnessOf, type BootUsageReport, type Harness, type StartProfile } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
@@ -249,6 +249,7 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
       round: round.round,
       attempt: round.attempt,
       kind: round.kind ?? 'review',
+      branch: round.handoff?.summary ? (round.handoff.summary.branch ?? detachedHeadLabel) : null,
       conclusion: round.conclusion,
       reviewers: (['standards', 'spec'] as const)
         .filter(role => round.reviewers?.[role])

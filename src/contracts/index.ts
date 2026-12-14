@@ -198,6 +198,10 @@ export const publicationMarkerPrefix = 'software-factory:work:';
 export const treatmentMarks = { fixed: 'corrigido', 'not-adopted': 'não adotado', missing: 'sem tratamento declarado' } as const;
 /** How a detail of a treatment item reads when its verification was recorded before that detail existed. */
 export const unknownTreatmentDetail = 'desconhecido';
+/** How the Operator reads a captured round with no branch: the checkout's HEAD is detached. */
+export const detachedHeadLabel = 'HEAD destacado';
+/** How the checkout's state is told for a Work branch: the branch it is on, or a detached HEAD by its commit. */
+export const branchStateLabel = (branch: string | null, head: string) => (branch === null ? `${detachedHeadLabel} em ${head}` : `branch '${branch}'`);
 /** The code of a protection of the branch `base` that GitHub does not offer on the owner's plan for the repository (a 403 asking to upgrade). */
 export const protectionUnavailableOnPlanCode = 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN';
 /** Reviewer roles bound by the Host (spec §5.6/§6.4); never chosen by a model. */
@@ -365,6 +369,8 @@ export type PreservationObservation =
   | {
       status: 'observed';
       head: string;
+      /** The branch the checkout is on, or null when HEAD is detached. */
+      branch: string | null;
       modified: number;
       untracked: number;
       stashes: number;

@@ -98,7 +98,15 @@ test('a loss is recorded once per Execution and boot, bounded, and its one line 
 
 test('NEGATIVE (V2-16): a marker ref holding the guest HEAD never satisfies the gate: only the Work BRANCH on origin does', async () => {
   // The guest's own `ls-remote` of the Work branch and Control's own read both show the older tip, although the marker ref holds HEAD.
-  const observation = { status: 'observed' as const, head: lost, modified: 0, untracked: 0, stashes: 0, remote: { state: 'present' as const, sha: published } };
+  const observation = {
+    status: 'observed' as const,
+    head: lost,
+    branch: 'factory/3-x',
+    modified: 0,
+    untracked: 0,
+    stashes: 0,
+    remote: { state: 'present' as const, sha: published },
+  };
   assert.deepEqual((await decide(observation, { state: 'present', sha: published })).outcome, 'refused');
   assert.equal(((await decide(observation, { state: 'present', sha: published })) as { code: string }).code, 'HEAD_NOT_PUBLISHED');
   // Even a guest that CLAIMS the branch is at HEAD is refused while Control's read of the branch does not confirm it.

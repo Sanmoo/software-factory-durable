@@ -145,7 +145,7 @@ test('an answer of the source that carries its own token is withheld from a Buil
 test('a Builder on Claude Code in review rounds that stops for a boot swap reports the MCP calls of its activation', { timeout: remainingMs() }, async t => {
   const source = await mcpSource(t, { token: sourceToken });
   const run = await session(t, source.url, [{ toolUses: [call('mcp__fonte__buscar_erros'), call('bash', { command: 'echo late' })] }], {
-    handoff: { baseCommit, rounds: { first: 1, max: 3 } },
+    handoff: { baseCommit, branch: 'factory/1-x', rounds: { first: 1, max: 3 } },
     swapOnCopy: true,
   });
   const result = await run.result;

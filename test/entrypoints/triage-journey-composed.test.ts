@@ -232,6 +232,7 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
       return {
         status: 'observed' as const,
         head: sha,
+        branch,
         modified: 0,
         untracked: 0,
         stashes: 0,

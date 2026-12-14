@@ -37,8 +37,8 @@ function reviews(execution: Execution): Html {
   return html`${execution.reviews.map(
     review =>
       html`<p>
-        Review rodada ${review.round} (${review.kind}, tentativa ${review.attempt}): ${review.conclusion ?? 'em curso'}
-        ${review.reviewers.map(reviewer => html` · ${reviewer.role} ${reviewer.state} ${reviewer.conclusion}`)}
+        Review rodada ${review.round} (${review.kind}, tentativa ${review.attempt})${review.branch === null ? null : html` · branch ${review.branch}`}:
+        ${review.conclusion ?? 'em curso'} ${review.reviewers.map(reviewer => html` · ${reviewer.role} ${reviewer.state} ${reviewer.conclusion}`)}
       </p>`,
   )}`;
 }
@@ -141,7 +141,7 @@ const placed = new Set([
   'chain.ticket.url',
   'chain.phase.code',
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
-  ...['round', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
+  ...['round', 'branch', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
   ...['id', 'outcome', 'reason'].map(path => `${executionPath}gates.*.${path}`),
   `${executionPath}treatments`,
   ...['questionId', 'state', 'publication.state', 'publication.comment.url', 'content.question'].map(path => `questions.*.${path}`),

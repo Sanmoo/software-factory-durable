@@ -150,6 +150,8 @@ const bootstrap = z.strictObject({
   handoff: z
     .strictObject({
       baseCommit: z.string().regex(/^[0-9a-f]{40}$/),
+      // The Work branch the checkout must be on when a capture is delivered for review.
+      branch: z.string().regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/),
       // Ticket 13: repeated capture rounds of this invocation (first round number, at most `max` captures including the closing one).
       rounds: z
         .strictObject({

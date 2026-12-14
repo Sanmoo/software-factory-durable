@@ -362,7 +362,10 @@ export function guestFake(host: FakeGuestHost) {
         }
       }
       const { modified, untracked, stashes } = guest.worktree;
-      return { exitCode: 0, stdout: `GATE head=${guest.repository.commit} modified=${modified} untracked=${untracked} stashes=${stashes} remote=${remote}\n` };
+      return {
+        exitCode: 0,
+        stdout: `GATE head=${guest.repository.commit} modified=${modified} untracked=${untracked} stashes=${stashes} remote=${remote} branch=${guest.repository.branch ?? ''}\n`,
+      };
     },
     // The fixed checkpoint program (`src/sandbox/lambda/checkpoint.ts`): the real one runs with the local bash and git in
     // `lambda-checkpoint.test.ts`; here only its contract is modelled. What the checkout holds uncommitted becomes ONE commit on top of HEAD that

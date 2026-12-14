@@ -56,11 +56,25 @@ test('the preservation program reports a published clean workspace: HEAD, nothin
   assert.deepEqual(await g.observe(), {
     status: 'observed',
     head: g.head(),
+    branch: 'factory/3-0123abcd',
     modified: 0,
     untracked: 0,
     stashes: 0,
     remote: { state: 'present', sha: g.head() },
   });
+});
+
+test('the preservation program reports the branch the checkout is on, or no branch for a detached HEAD', async t => {
+  const g = await guest(t);
+  const branchOf = async () => {
+    const observed = await g.observe();
+    return observed.status === 'observed' ? observed.branch : 'unavailable';
+  };
+  assert.equal(await branchOf(), 'factory/3-0123abcd');
+  g.git(g.checkout, 'checkout', '--quiet', '--detach', g.head());
+  assert.equal(await branchOf(), null);
+  g.git(g.checkout, 'checkout', '--quiet', '-b', 'factory/3-other');
+  assert.equal(await branchOf(), 'factory/3-other');
 });
 
 test('the preservation program tells modified, untracked and stashed work apart', async t => {

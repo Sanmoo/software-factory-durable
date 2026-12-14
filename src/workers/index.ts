@@ -690,6 +690,7 @@ export function createWorkers(configuration?: Configuration) {
           : {
               handoff: {
                 baseCommit: handoff.baseCommit,
+                branch: handoff.branch,
                 ...(handoff.rounds
                   ? {
                       rounds: {

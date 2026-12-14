@@ -1,4 +1,4 @@
-import type { CheckpointOutcome, PreservationObservation } from '../../contracts/index.js';
+import { branchStateLabel, type CheckpointOutcome, type PreservationObservation } from '../../contracts/index.js';
 import type { FactoryAppIdentity, OriginObservation, PreservationOccasion, PreservationView, PublicationView, SessionRef } from '../types.js';
 import type { OriginComparison } from './boot-notice.js';
 import { reconciliationInForce } from './reconciliation.js';
@@ -25,24 +25,55 @@ const originShown = (origin: OriginObservation | null) =>
   origin?.state === 'present' ? origin.sha : origin?.state === 'absent' ? 'branch absent' : origin?.code;
 /**
  * Preservation is concluded only when the guest's workspace is clean (untracked files that are not ignored included), it holds no
- * stash, and its HEAD is the tip of the Work branch as `ls-remote` answered it in the guest AND as Control's own read of `origin` shows
- * it. Dirty workspace, stash, unpublished commit, unavailable remote and a tip Control cannot confirm each refuse under their own reason;
- * the local state comes first because it is what the Builder corrects first. A null `origin` (not read) confirms nothing.
+ * stash, its checkout is on the Work branch, and its HEAD is the tip of the Work branch as `ls-remote` answered it in the guest AND as
+ * Control's own read of `origin` shows it. Dirty workspace, stash, an off-branch checkout, unpublished commit, unavailable remote and a
+ * tip Control cannot confirm each refuse under their own reason; the local state comes first because it is what the Builder corrects
+ * first. A null `origin` (not read) confirms nothing.
  */
-function gateDecision({ observation, origin }: { observation: PreservationObservation; origin: OriginObservation | null }): GateDecision {
-  const refused = (code: GateRefusalCode, detail: string): GateDecision => ({ outcome: 'refused', code, detail: detail.slice(0, 400) });
-  if (observation.status !== 'observed') return refused('GATE_OBSERVATION_UNAVAILABLE', `the guest workspace could not be observed (${observation.code})`);
+const refusedDecision = (code: GateRefusalCode, detail: string): GateDecision => ({ outcome: 'refused', code, detail: detail.slice(0, 400) });
+const refusedFrom = (refusal: GateRefusal): GateDecision => refusedDecision(refusal.code, refusal.detail);
+
+/** What the guest's own workspace refuses: dirty, stashed, or off the Work branch. */
+function localRefusal(observation: Extract<PreservationObservation, { status: 'observed' }>, branch: string): GateRefusal | null {
+  if (observation.modified > 0) return { code: 'WORKSPACE_MODIFIED', detail: `${observation.modified} tracked path(s) with uncommitted changes` };
+  if (observation.untracked > 0) return { code: 'WORKSPACE_UNTRACKED', detail: `${observation.untracked} untracked file(s) not ignored` };
+  if (observation.stashes > 0) return { code: 'STASH_PRESENT', detail: `${observation.stashes} stash entr(ies)` };
+  if (observation.branch !== branch)
+    return {
+      code: 'BRANCH_MISMATCH',
+      detail: `the checkout is not on the Work branch '${branch}': found ${branchStateLabel(observation.branch, observation.head)}`,
+    };
+  return null;
+}
+/** What the remote refuses: a HEAD that is not the Work branch tip the guest and Control both see. */
+function remoteRefusal(observation: Extract<PreservationObservation, { status: 'observed' }>, origin: OriginObservation | null): GateRefusal | null {
   const { head, remote } = observation;
-  if (observation.modified > 0) return refused('WORKSPACE_MODIFIED', `${observation.modified} tracked path(s) with uncommitted changes`);
-  if (observation.untracked > 0) return refused('WORKSPACE_UNTRACKED', `${observation.untracked} untracked file(s) not ignored`);
-  if (observation.stashes > 0) return refused('STASH_PRESENT', `${observation.stashes} stash entr(ies)`);
-  if (remote.state === 'unavailable') return refused('REMOTE_UNAVAILABLE', 'origin did not answer ls-remote from the guest');
-  if (remote.state === 'absent') return refused('HEAD_NOT_PUBLISHED', `HEAD ${head} is not published: the Work branch does not exist on origin`);
-  if (remote.sha !== head) return refused('HEAD_NOT_PUBLISHED', `HEAD ${head} is not the tip of the Work branch on origin (${remote.sha})`);
-  if (origin?.state !== 'present' || origin.sha !== head) {
-    return refused('REMOTE_UNCONFIRMED', `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (${originShown(origin)})`);
-  }
-  return { outcome: 'accepted', commit: head };
+  if (remote.state === 'unavailable') return { code: 'REMOTE_UNAVAILABLE', detail: 'origin did not answer ls-remote from the guest' };
+  if (remote.state === 'absent') return { code: 'HEAD_NOT_PUBLISHED', detail: `HEAD ${head} is not published: the Work branch does not exist on origin` };
+  if (remote.sha !== head) return { code: 'HEAD_NOT_PUBLISHED', detail: `HEAD ${head} is not the tip of the Work branch on origin (${remote.sha})` };
+  if (origin?.state !== 'present' || origin.sha !== head)
+    return {
+      code: 'REMOTE_UNCONFIRMED',
+      detail: `the Factory's own read of origin does not confirm HEAD ${head} as the Work branch tip (${originShown(origin)})`,
+    };
+  return null;
+}
+function gateDecision({
+  observation,
+  origin,
+  branch,
+}: {
+  observation: PreservationObservation;
+  origin: OriginObservation | null;
+  branch: string;
+}): GateDecision {
+  if (observation.status !== 'observed')
+    return refusedDecision('GATE_OBSERVATION_UNAVAILABLE', `the guest workspace could not be observed (${observation.code})`);
+  const local = localRefusal(observation, branch);
+  if (local) return refusedFrom(local);
+  const remote = remoteRefusal(observation, origin);
+  if (remote) return refusedFrom(remote);
+  return { outcome: 'accepted', commit: observation.head };
 }
 
 /**
@@ -146,10 +177,11 @@ const headOf = (observation: PreservationObservation) => (observation.status ===
  */
 const uncommittedRefusals: readonly GateRefusalCode[] = ['WORKSPACE_MODIFIED', 'WORKSPACE_UNTRACKED', 'STASH_PRESENT'];
 /**
- * The refusals the Factory's own checkpoint answers when no Builder session is left: the work nobody committed, and the commits of the
- * Builder nobody published (published by the same push, which makes no commit of the Factory when there is nothing left uncommitted).
+ * The refusals the Factory's own checkpoint answers when no Builder session is left: the work nobody committed, an off-branch checkout
+ * that may hold commits nobody published, and the commits of the Builder nobody published (published by the same push, which makes no
+ * commit of the Factory when there is nothing left uncommitted).
  */
-const checkpointRefusals: readonly GateRefusalCode[] = [...uncommittedRefusals, 'HEAD_NOT_PUBLISHED'];
+const checkpointRefusals: readonly GateRefusalCode[] = [...uncommittedRefusals, 'BRANCH_MISMATCH', 'HEAD_NOT_PUBLISHED'];
 /**
  * A commit known on origin, from which the checkpoint scans the commits of HEAD its push would publish: the tip Control read, else the tip
  * the guest saw there. Null when neither is known: the guest then scans what it knows on no remote.
@@ -213,7 +245,10 @@ function gateCorrectionPrompt(input: {
     `Factory preservation gate: ${occasionText[input.occasion]}. This environment keeps NO disk: whatever is not on the Work branch ${input.branch} on origin is lost.`,
     `The gate refused (refusal ${input.attempt} of ${gateRefusalLimit}; after ${gateRefusalLimit} in a row this environment is ended and what is not on origin is LOST): ${input.refusal.code}: ${input.refusal.detail}`,
     'Correct exactly that, in /workspace/checkout, and end your turn; the Factory checks again by itself. The gate accepts only: no uncommitted change, no untracked ' +
-      'file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
+      `file that is not ignored, no stash, the checkout on the Work branch ${input.branch}, and HEAD equal to the tip of the Work branch on origin.`,
+    ...(input.refusal.code === 'BRANCH_MISMATCH'
+      ? [`- Put the checkout on the Work branch '${input.branch}' (for example: git -C /workspace/checkout checkout ${input.branch}).`]
+      : []),
     '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
     `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
     ...leaseLines(input),
@@ -314,11 +349,11 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
   async function check(lease: GateLease | null = null, leasing = false): Promise<GateCheck> {
     const observation = await effects.observe();
     // gateDecision never accepts an origin it was not given: everything the guest itself reports as not preserved is refused here.
-    const unread = gateDecision({ observation, origin: null }) as Extract<GateDecision, { outcome: 'refused' }>;
+    const unread = gateDecision({ observation, origin: null, branch }) as Extract<GateDecision, { outcome: 'refused' }>;
     if (!originRefusals.includes(unread.code)) return { observation, decision: unread, origin: null };
     const compareFrom = lease?.human ? lease.sha : undefined;
     const { origin, comparison, activity } = await effects.readOrigin({ compareFrom, activity: leasing && capturesLease(unread, lease) });
-    const decision = leaseDivergence(gateDecision({ observation, origin }), origin, lease?.sha ?? null);
+    const decision = leaseDivergence(gateDecision({ observation, origin, branch }), origin, lease?.sha ?? null);
     return { observation, decision: humanTipCheck(decision, lease, comparison), origin, activity };
   }
   /** What tells whose an origin tip is: the facts the Work records now, with the push activity Control read. */

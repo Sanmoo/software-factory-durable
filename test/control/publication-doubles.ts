@@ -132,6 +132,8 @@ export type Script =
 /** v2 ticket 07: what the guest of the double holds, as the preservation program would report it (the remote tip is read from `Remote`). */
 export type GuestWorkspace = {
   head: string | null;
+  /** The branch the guest checkout is on; absent keeps it on the Work branch. */
+  branch?: string | null;
   modified: number;
   untracked: number;
   stashes: number;
@@ -262,6 +264,7 @@ export function executionDoubles(
     return {
       status: 'observed',
       head: guest.head,
+      branch: guest.branch === undefined ? input.branch : guest.branch,
       modified: guest.modified,
       untracked: guest.untracked,
       stashes: guest.stashes,

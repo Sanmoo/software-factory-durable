@@ -4,9 +4,9 @@ import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
 /**
  * v2 ticket 07 (V2-06, proof G1): the preservation gate's observation. ONE fixed program the host runs in the guest over the boot's
- * channel: the agent chooses neither the program nor its parameters. It reports what the guest's checkout holds (tracked changes,
- * untracked files that are not ignored, stash entries, HEAD) and the tip of the Work branch as `origin` answers `ls-remote` now; the
- * local tracking ref is never read. The remote is the URL the HOST names, not whatever the guest's `origin` points to.
+ * channel: the agent chooses neither the program nor its parameters. It reports what the guest's checkout holds (its branch or a detached
+ * HEAD, tracked changes, untracked files that are not ignored, stash entries, HEAD) and the tip of the Work branch as `origin` answers
+ * `ls-remote` now; the local tracking ref is never read. The remote is the URL the HOST names, not whatever the guest's `origin` points to.
  *
  * Guest-attested: Control confirms the tip with its own read of `origin` before anything counts as preserved. The Git credential reaches
  * `git ls-remote` through the process environment only (`FACTORY_GIT_TOKEN`, an in-memory helper on that one command line; V2-24).
@@ -25,6 +25,7 @@ export function preservationGateProgram({ remote, branch, token, directory = gue
       'set -u',
       `cd ${quote(directory)} || exit 3`,
       'head=$(git rev-parse --verify --quiet HEAD) || exit 3',
+      'branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)',
       // One line per path (odd names are quoted by porcelain v1); `??` are untracked files that are not ignored.
       'status=$(git status --porcelain=v1 --untracked-files=all) || exit 3',
       "modified=$(printf '%s\\n' \"$status\" | grep -c -v -e '^??' -e '^$')",
@@ -34,12 +35,13 @@ export function preservationGateProgram({ remote, branch, token, directory = gue
       `  tip=$(printf '%s\\n' "$listed" | awk -v ref=${quote(ref)} '$2 == ref { print $1; exit }')`,
       '  remote=${tip:-absent}',
       'else remote=unavailable; fi',
-      'printf \'GATE head=%s modified=%s untracked=%s stashes=%s remote=%s\\n\' "$head" "$modified" "$untracked" "$stashes" "$remote"',
+      'printf \'GATE head=%s modified=%s untracked=%s stashes=%s remote=%s branch=%s\\n\' "$head" "$modified" "$untracked" "$stashes" "$remote" "$branch"',
     ].join('\n'),
   };
 }
 
-const answer = /^GATE head=([0-9a-f]{40,64}) modified=([0-9]{1,9}) untracked=([0-9]{1,9}) stashes=([0-9]{1,9}) remote=([0-9a-f]{40,64}|absent|unavailable)$/m;
+const answer =
+  /^GATE head=([0-9a-f]{40,64}) modified=([0-9]{1,9}) untracked=([0-9]{1,9}) stashes=([0-9]{1,9}) remote=([0-9a-f]{40,64}|absent|unavailable) branch=([^\s]{0,512})$/m;
 /** The observation of the boot behind `channel`. Anything but the program's one answer line is no observation (never a guessed one). */
 export async function observeLambdaPreservation(channel: LambdaChannel, request: PreservationRequest): Promise<PreservationObservation> {
   const program = preservationGateProgram(request);
@@ -51,6 +53,7 @@ export async function observeLambdaPreservation(channel: LambdaChannel, request:
   return {
     status: 'observed',
     head: match[1]!,
+    branch: match[6] || null,
     modified: Number(match[2]),
     untracked: Number(match[3]),
     stashes: Number(match[4]),

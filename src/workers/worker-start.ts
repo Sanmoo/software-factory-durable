@@ -46,6 +46,8 @@ export type Invocation = {
   /** Builder only (ticket 12): the Host handoff tool and suspension for the Factory reviews, with the Execution's base commit. */
   handoff?: {
     baseCommit: string;
+    /** The Work branch the checkout must be on when a capture is delivered for review. */
+    branch: string;
     /** Ticket 13: repeated rounds (treatments, gates, closing capture); absent = the single ticket 12 round. */
     rounds?:
       { first: number; max: number; delivered?: readonly { round: number; standards: readonly string[]; spec: readonly string[] }[] | undefined } | undefined;
@@ -143,7 +145,11 @@ export async function startWorker(
       ...present('reviewerBudget', invocation.reviewerBudget),
       deadlineMs: invocation.deadlineMs ?? null,
       handoff: invocation.handoff
-        ? { baseCommit: invocation.handoff.baseCommit, ...(invocation.handoff.preserve ? { preserve: invocation.handoff.preserve } : {}) }
+        ? {
+            baseCommit: invocation.handoff.baseCommit,
+            branch: invocation.handoff.branch,
+            ...(invocation.handoff.preserve ? { preserve: invocation.handoff.preserve } : {}),
+          }
         : null,
       // Ticket 11 (spec §6.1): the session format and whether this activation continues a preserved session (identity/hash) or starts one.
       session: {
