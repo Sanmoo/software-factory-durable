@@ -22,6 +22,7 @@ import {
   retiredResumeRequired,
   settleCancellation,
 } from '../rules/cycles.js';
+import { repositoryRemovalChange, repositoryRemovedImpediment } from '../rules/definition-removal.js';
 import { decideMerge, mergeExpectation, ownPullRequestOf } from '../rules/delivery.js';
 import { noProgressCode } from '../rules/boot-rotation.js';
 import {
@@ -731,6 +732,31 @@ export async function recordAuthorization(
   });
 }
 
+/**
+ * The definition in force took the Work's repository away, or brought it back: ONE durable commit records the Operator's Impediment (or lifts
+ * it), so every later pass of the owner reads it. Nothing else of the Work changes: no cancellation and no command reaches it.
+ */
+export async function recordRepositoryRemoval(
+  session: Session,
+  work_id: string,
+  executableRepositories: readonly string[],
+  at: string,
+): Promise<'recorded' | 'unchanged' | 'stale'> {
+  return guardedChange(
+    session,
+    work_id,
+    work => work.result === 'open' || hasImpediment(work, repositoryRemovedImpediment),
+    work => {
+      const change = repositoryRemovalChange(work, { executableRepositories, at });
+      if (change.kind === 'none') return 'unchanged' as const;
+      if (change.kind === 'added') work.impediments = [...work.impediments, change.impediment];
+      else removeImpediments(work, change.remove);
+      history(work, change.kind === 'added' ? 'repository-removed' : 'repository-restored', 'controller-cycles', work.repository.repository, at);
+      return 'recorded' as const;
+    },
+  );
+}
+
 /** Commit right before the reopen request is sent: an intent WITHOUT it provably never reached GitHub. */
 async function beginReopen(session: Session, work_id: string, effectId: string): Promise<'sending' | 'stale'> {
   const unsent = (work: WorkRecord) => {
@@ -958,6 +984,25 @@ export function createCycleDesk(deps: {
     }
   }
 
+  /**
+   * The repositories the definition in force makes executable, read now: an application replaces them in place, so the pass after it sees
+   * the removal. Every open Work of a repository that is no longer one of them stops with the Operator's Impediment until it is back.
+   */
+  async function settleRemovedRepositories(all: WorkRecord[]) {
+    const executableRepositories = deps.access.repositories.map(scope => scope.repository);
+    const at = new Date().toISOString();
+    // Only a Work the definition in force actually changes costs a commit: the rule is re-read inside it, against the Work as it is then.
+    const changing = all.filter(
+      work =>
+        (work.result === 'open' || hasImpediment(work, repositoryRemovedImpediment)) &&
+        repositoryRemovalChange(work, { executableRepositories, at }).kind !== 'none',
+    );
+    for (const work of changing) {
+      if (deps.stopped()) return;
+      await recordRepositoryRemoval(deps.session, work.work_id, executableRepositories, at).catch(() => failed(work.work_id, 'definition-removal'));
+    }
+  }
+
   return {
     view: () => ({ failures: [...failures] }),
     /** Never throws: the question desk and the dispatcher run after it in the same owner cycle. */
@@ -971,6 +1016,7 @@ export function createCycleDesk(deps: {
         return;
       }
       await liftRetiredResumes(all);
+      await settleRemovedRepositories(all);
       const tracked = all
         .filter(work => inCycle(work) && configured(work.repository.repository))
         .sort((a, b) => (a.authorization.lastObservedAt ?? '').localeCompare(b.authorization.lastObservedAt ?? ''));

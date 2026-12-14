@@ -1,4 +1,5 @@
-import type { IssueTracker } from '../../issue-tracker/index.js';
+import type { GitHubTicketRef, IssueTracker } from '../../issue-tracker/index.js';
+import { repositoryRemovedImpediment } from '../rules/definition-removal.js';
 import type { WorkRecord } from './work-record.js';
 import { readQuestions, recordInputsCursor } from './questions.js';
 import { ingestComment } from './feedback.js';
@@ -6,6 +7,13 @@ import type { Session } from './store.js';
 
 /** Ticket 23: a Work that has run at least once (own PR, correction or Execution) may carry `/factory repair` on its Ticket. */
 const hasRun = (work: WorkRecord) => Boolean(work.pullRequest || work.correction || work.execution);
+
+/**
+ * The Works this pass reads: an open GitHub Work that already ran. A Work whose repository left the Factory definition in force is not read
+ * at all: its Ticket lives in that repository, and its exit is the installation's (`factory cancel`), never a command on the Ticket.
+ */
+const readable = (work: WorkRecord): work is WorkRecord & { ticket: GitHubTicketRef } =>
+  work.result === 'open' && work.ticket.tracker === 'github' && !work.impediments.some(item => item.code === repositoryRemovedImpediment);
 
 /** The comment-listing cursor the Work recorded, when it is one. */
 function inputsCursorOf(work: WorkRecord) {
@@ -26,7 +34,7 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
   async function ingestAnswers() {
     for (const work of await deps.readWorks()) {
       if (deps.stopped()) return;
-      if (work.result !== 'open' || work.ticket.tracker !== 'github') continue;
+      if (!readable(work)) continue;
       // Ticket 23: the Ticket also carries `/factory repair` once the Work has run at least once (answered, refused with its next step when
       // there is no own PR yet). A Work only admitted reads no comments (admission stays read-minimal); its later command is still eligible.
       const open = (await readQuestions(session, work)).some(question => question.state === 'open');

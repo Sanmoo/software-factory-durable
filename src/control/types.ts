@@ -2676,6 +2676,8 @@ export type CycleEvent =
   | 'reopen-confirmed'
   | 'reopen-not-applied'
   | 'cycle-created'
+  | 'repository-removed'
+  | 'repository-restored'
   | 'successor-created';
 /** Ticket 25: cancellation of a Work (spec §3.4 "Interromper/cancelar": request, prohibitions and stop intent; physical confirmation later). */
 export type CancellationView = {
