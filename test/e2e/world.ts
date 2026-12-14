@@ -608,10 +608,8 @@ export class FactoryWorld {
     await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
     const environment = createInProcessInvestigationEnvironment({ occupantKind: 'retro', root: environmentRoot, launch: agents.investigationLaunch });
     return {
-      release: 'release-under-test',
       environment,
       limits: { ...retro.environment },
-      investigationMinutes: retro.investigationMinutes,
       repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
       retrospector: agents.retrospector,
       // The clone of the repository at the tip of its base: a real directory of the Host, with the branch the configuration names.

@@ -943,7 +943,7 @@ export { activeMcpSources, type McpSources } from './mcp-selection.js';
 export { triagerActivationFields, type TriagerActivation } from './skill-pack.js';
 
 // The Retrospector role: the same Host facade of one attempt, on the Pi only, with the session of the `retro` skill.
-export { createRetrospector, runRetrospectorAgent, retrospectorAttemptDirectory, retrospectorToolNames } from './retrospector.js';
+export { createRetrospector, runRetrospectorAgent, retrospectorAttemptDirectory } from './retrospector.js';
 export { createRetrospectorDetails } from './retrospector-details.js';
 export type { RetrospectorCompletion, RetrospectorConfiguration, RetrospectorHost } from './retrospector.js';
 export { retrospectorActivationFields, type RetrospectorActivation } from './skill-pack.js';
