@@ -6,6 +6,7 @@ import { ticketLabel } from '../rules/admission.js';
 import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
 import { difficultWorkSignals, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
+import type { RetroWorkResult } from '../rules/retro-result.js';
 import type {
   BudgetCounter,
   Control,
@@ -19,22 +20,36 @@ import type {
   RetroWorkView,
   RetrosView,
 } from '../types.js';
+import type { InvestigationIntent } from '../../sandbox/index.js';
 import { requestIn } from './documents.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
 // The Retro as the factory records it: one document per Retro, the installation-wide index of them, and the reading of both. Every rule
-// about WHICH Works a Retro takes is in rules/retro.ts; here the facts of each Work are taken from its record and the settled Retro is
-// written in ONE commit, idempotent by the identity of the operator's request.
+// about WHICH Works a Retro takes is in rules/retro.ts; here the facts of each Work are taken from its record, the settled Retro is written
+// in ONE commit (idempotent by the identity of the operator's request), and the Retrospector's one attempt and its result are recorded on
+// top of it.
 
-/** One Retro as it is recorded and shown: the repository, how it ended, why, and the Works it handed over with their signals. */
+/** The Retrospector's one attempt of a Retro: the Control records the intent before the environment exists, then the invocation. */
+export type RetroAttempt = {
+  attempt: string;
+  startedAt: string;
+  environment: InvestigationIntent & { invocation?: string };
+  /** The pack the session runs, as the activation reported it (operator metadata). */
+  skillPack: { id: string; version: string; manifestSha256: string } | null;
+};
+/** What the session of the attempt cost, read from the file the Harness left: never reported by the agent. */
+export type RetroUsageRecord = { state: 'measured' | 'unavailable'; usd: number | null; code: string | null };
+
+/** One Retro as it is recorded: what the Operator reads, the attempt of its Retrospector and the cost of that session. */
+export type RetroDocument = { retro: RetroSummaryView | null; attempt?: RetroAttempt | null; usage?: RetroUsageRecord | null };
 export type RetroRecord = RetroSummaryView;
 
 /** The installation-wide index of the Retros: their arrival order and, per Work, the completed Retro that passed it. */
 export type RetroIndexRecord = { sequence: number; order: string[]; passed: Record<string, string> };
 
 /** One document per Retro, keyed by its identity. */
-export const retros = defineDocFamily<{ retro: RetroRecord | null }, null>({
+export const retros = defineDocFamily<RetroDocument, null>({
   kind: 'factory.retro',
   version: 1,
   scope: 'session',
@@ -52,16 +67,40 @@ export const retroIndex = defineDoc<RetroIndexRecord>({
   checkpointWhen: () => true,
 });
 
-/** Every recorded Retro, in arrival order. */
-export async function readRetros(session: Session): Promise<RetroRecord[]> {
+/** A Retro document as this release reads it: a field an older document did not record is its default, never a guess. */
+const normalized = (document: Readonly<RetroDocument> | null | undefined): RetroDocument | null =>
+  document?.retro
+    ? {
+        retro: {
+          ...document.retro,
+          candidates: document.retro.candidates ?? [],
+          endedAt: document.retro.endedAt ?? null,
+          costUsd: document.retro.costUsd ?? null,
+          works: document.retro.works.map(work => ({ ...work, state: work.state ?? null, reference: work.reference ?? null })),
+        },
+        attempt: document.attempt ?? null,
+        usage: document.usage ?? null,
+      }
+    : null;
+
+/** Every recorded Retro document, in arrival order. */
+export async function readRetroDocuments(session: Session): Promise<RetroDocument[]> {
   const index = await session.snapshot(retroIndex, BACKGROUND_CONTEXT);
-  const recorded: RetroRecord[] = [];
+  const recorded: RetroDocument[] = [];
   for (const retro_id of index?.order ?? []) {
-    const document = await session.snapshot(retros, retro_id, BACKGROUND_CONTEXT);
-    if (document?.retro) recorded.push(document.retro);
+    const document = normalized(await session.snapshot(retros, retro_id, BACKGROUND_CONTEXT));
+    if (document?.retro) recorded.push(document);
   }
   return recorded;
 }
+
+/** Every recorded Retro, in arrival order, as the Operator reads it. */
+export const readRetros = async (session: Session): Promise<RetroRecord[]> =>
+  (await readRetroDocuments(session)).map(document => document.retro!);
+
+/** One recorded Retro document, or nothing. */
+export const readRetroDocument = async (session: Session, retro_id: string): Promise<RetroDocument | undefined> =>
+  normalized(await session.snapshot(retros, retro_id, BACKGROUND_CONTEXT)) ?? undefined;
 
 /** The Works a completed Retro already passed, as the index records them. */
 export const passedWorks = async (session: Session): Promise<ReadonlySet<string>> =>
@@ -140,7 +179,8 @@ export type RetroAcceptDependencies = {
 
 /**
  * `factory retro run <owner/repo>`: the Works of the repository, the ones the Retro takes and what it settles, recorded in one commit with
- * the operator's request identity (a repeated identity answers what was recorded, never a second Retro).
+ * the operator's request identity (a repeated identity answers what was recorded, never a second Retro). With a difficult Work the Retro is
+ * `investigating`: the Retrospector is launched with those Works, and nothing passes before its result is recorded.
  */
 export async function acceptRetroRun(
   session: Session,
@@ -158,6 +198,8 @@ export async function acceptRetroRun(
     ticket: work.ticket,
     signals: difficultWorkSignals(work),
     costUsd: work.costUsd,
+    state: null,
+    reference: null,
   }));
   return session.commit(async tx => {
     const request = await requestIn(tx, command.request_id);
@@ -168,15 +210,19 @@ export async function acceptRetroRun(
     }
     const index = await tx.doc(retroIndex);
     const retro_id = randomUUID();
-    const record: RetroRecord = {
+    const registeredAt = deps.now();
+    const record: RetroSummaryView = {
       retro_id,
       repository: target.repository,
-      registeredAt: deps.now(),
+      registeredAt,
       sequence: index.sequence + 1,
       state: settlement.state,
-      code: settlement.code,
+      code: null,
       works: chosen,
+      candidates: [],
       passed: settlement.passing.length,
+      endedAt: settlement.state === 'completed' ? registeredAt : null,
+      costUsd: null,
     };
     (await tx.doc(retros, retro_id, null)).retro = record;
     index.sequence = record.sequence;
@@ -196,6 +242,89 @@ export async function acceptRetroRun(
     request.input = command;
     request.receipt = receipt;
     return receipt;
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The Retrospector's attempt as the Control records it BEFORE the environment starts, with the pack the activation reported. Only a Retro
+ * `investigating` without an attempt takes one: an attempt is never started twice for the same Retro.
+ */
+export async function startRetroAttempt(
+  session: Session,
+  retro_id: string,
+  attempt: Omit<RetroAttempt, 'skillPack'> & { skillPack: RetroAttempt['skillPack'] },
+): Promise<boolean> {
+  return session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro || document.retro.state !== 'investigating' || document.attempt) return false;
+    document.attempt = attempt;
+    return true;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The pack the session of the attempt runs, as the activation reported it (operator metadata; absent when the activation never came). */
+export async function recordRetroPack(session: Session, retro_id: string, skillPack: NonNullable<RetroAttempt['skillPack']>): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (document.attempt) document.attempt.skillPack = skillPack;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The invocation the environment gave the attempt, recorded once it is open (a start whose outcome was never recorded keeps none). */
+export async function recordRetroInvocation(session: Session, retro_id: string, invocation: string): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (document.attempt && !document.attempt.environment.invocation) document.attempt.environment = { ...document.attempt.environment, invocation };
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The Retrospector's result, recorded in ONE commit: the state of every handed Work and the Candidates in the order it gave them. Every
+ * Work the Retro handed over passes here; the rule by state arrives with the complete validation.
+ */
+export async function recordRetroResult(
+  session: Session,
+  retro_id: string,
+  result: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] },
+  at: string,
+): Promise<'recorded' | 'not-investigating'> {
+  return session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
+    const states = new Map(result.works.map(work => [work.work_id, work]));
+    document.retro.state = 'completed';
+    document.retro.code = null;
+    document.retro.endedAt = at;
+    document.retro.candidates = [...result.candidates];
+    document.retro.works = document.retro.works.map(work => {
+      const stated = states.get(work.work_id);
+      return { ...work, state: stated?.state ?? null, reference: stated?.reference ?? null };
+    });
+    const index = await tx.doc(retroIndex);
+    for (const work of document.retro.works) index.passed[work.work_id] = retro_id;
+    document.retro.passed += document.retro.works.length;
+    return 'recorded' as const;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** A Retro that ends without a result: the code says why, and every Work of it stays eligible (nothing passes). */
+export async function failRetro(session: Session, retro_id: string, code: string, at: string): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro || document.retro.state !== 'investigating') return;
+    document.retro.state = 'failed';
+    document.retro.code = code;
+    document.retro.endedAt = at;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** What the Retrospector's session cost, recorded once its file stopped growing (null: not measurable, never a zero). */
+export async function recordRetroUsage(session: Session, retro_id: string, usage: RetroUsageRecord): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro) return;
+    document.usage = usage;
+    document.retro.costUsd = usage.usd;
   }, BACKGROUND_CONTEXT);
 }
 

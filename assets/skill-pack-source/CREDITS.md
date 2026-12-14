@@ -9,4 +9,9 @@
 - `triage` (with `AGENT-BRIEF.md`) is a copy **adapted by the Software Factory** of the `triage` skill of the same package and
   version: the conversation with a maintainer, the tracker writes and the reproduction of bugs were removed, because the Factory Triager
   works alone, by reading, and only the Factory controller writes to the tracker.
-- `environment-diagnostics` and the three prompt templates are Factory-own.
+- `retro` is a copy **adapted by the Software Factory** of the `retro` skill of the same package and version (spec #952 ticket #955):
+  the step that calls `writing-for-agents` is gone (the Retrospector only proposes; the Builder of the Work writes the change), the
+  global `AGENTS.md` is only the repository's, `CODING_STANDARDS.md` is the documented standards the Standards reviewer reads, the
+  environment category is added, the tool economy and information access that depend on the Factory go with destination `factory`, and
+  "present it to the user" is registering the result with the completion tool.
+- `environment-diagnostics` and the four prompt templates are Factory-own.

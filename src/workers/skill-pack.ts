@@ -46,7 +46,7 @@ const relative = z
   .regex(/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/)
   .refine(path => !path.split('/').some(part => part === '..' || part === '.'));
 /** Roles a pack entry can belong to. A manifest published before the roles (v1 to v12) declares none: everything in it is the Builder's. */
-export const skillPackRoles = ['builder', 'triager'] as const;
+export const skillPackRoles = ['builder', 'triager', 'retro'] as const;
 export type SkillPackRole = (typeof skillPackRoles)[number];
 const entryRole = z.enum(skillPackRoles).default('builder');
 const entryName = z.string().regex(/^[a-z][a-z0-9-]*$/);

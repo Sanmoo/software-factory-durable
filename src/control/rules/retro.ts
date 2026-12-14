@@ -44,8 +44,6 @@ export type RetroWorkFacts = {
 
 /** The fixed ceiling of Works one Retro hands to the Retrospector. */
 export const difficultWorksCeiling = 20;
-/** Why a Retro ends as a failure while the Retrospector does not exist. */
-export const retrospectorUnavailable = 'RETROSPECTOR_UNAVAILABLE';
 
 /** The signals this Work carries, in the order the operator reads them; a Work without one is not difficult. */
 export function difficultWorkSignals(work: RetroWorkFacts): RetroSignal[] {
@@ -101,27 +99,25 @@ export function difficultWorks(works: readonly RetroWorkFacts[]): RetroWorkFacts
     .map(item => item.work);
 }
 
-/** What a Retro that ends now settles: the Works it hands over (or none) and the Works it passes. */
+/** What a Retro settles when it is registered: the Works it hands over (or none) and the Works it already passes. */
 export type RetroSettlement = {
-  state: 'completed' | 'failed';
-  /** The failure's code; null when the Retro completed. */
-  code: typeof retrospectorUnavailable | null;
+  /** `investigating`: the Retrospector is launched with the chosen Works; `completed`: nothing is investigated. */
+  state: 'investigating' | 'completed';
   chosen: RetroWorkFacts[];
-  /** The eligible Works that pass without investigation: only a Retro that chose nothing and completed passes any. */
+  /** The eligible Works that pass without investigation: only a Retro that chose nothing and completed registers any. */
   passing: string[];
 };
 
 /**
- * What a Retro settles over the Works of its repository. With a difficult Work it hands over the chosen ones (at most the ceiling) and fails on
- * the Retrospector that does not exist yet, so nothing passes and every Work stays eligible; without one no agent is launched, and the
- * eligible Works that are not difficult pass.
+ * What a Retro settles over the Works of its repository at its registration. With a difficult Work it hands the chosen ones (at most the
+ * ceiling) to the Retrospector and nothing passes before that investigation ends; without one no agent is launched, and the eligible Works
+ * that are not difficult pass at once.
  */
 export function retroSettlement(works: readonly RetroWorkFacts[]): RetroSettlement {
   const chosen = difficultWorks(works);
-  if (chosen.length) return { state: 'failed', code: retrospectorUnavailable, chosen, passing: [] };
+  if (chosen.length) return { state: 'investigating', chosen, passing: [] };
   return {
     state: 'completed',
-    code: null,
     chosen: [],
     passing: works.filter(work => retroEligible(work) && difficultWorkSignals(work).length === 0).map(work => work.work_id),
   };
