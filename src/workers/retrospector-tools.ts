@@ -1,6 +1,7 @@
 import type { ToolDefinition } from '#factory-pi';
 import type { InvestigationShell } from '../sandbox/index.js';
 import { budgetFor } from './oauth-qualification.js';
+import { resubmissionRequestText } from './resubmission.js';
 
 /**
  * What a Retrospector session asks of the Control: the result it registers, with the positions of the Candidates whose text it withheld
@@ -9,8 +10,11 @@ import { budgetFor } from './oauth-qualification.js';
  * There is no clone request (the clone of the repository is mounted before the session starts), no MCP and no `ask_user`.
  */
 export type RetrospectorConclusion = { result: Record<string, unknown>; withheldSecrets: number[] };
-export type RetrospectorConclusionAnswer = { status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal: boolean };
-export type RetrospectorHost = { conclude(conclusion: RetrospectorConclusion): Promise<RetrospectorConclusionAnswer> };
+export type RetrospectorHost = {
+  conclude(
+    conclusion: RetrospectorConclusion,
+  ): Promise<{ status: 'recorded' } | { status: 'refused'; errors: { code: string; message: string }[]; terminal: boolean }>;
+};
 
 /** The limits of ONE Retrospector session: the model budget fixed in the release for the `retro` role. */
 export function retrospectorAttemptLimits(prompt: string, signal: AbortSignal) {
@@ -115,29 +119,27 @@ function candidateTexts(value: unknown): string[] {
  * The result as the session hands it to the Control: a Candidate carrying a known secret is withheld (its content never leaves the session)
  * and named by its position, so the Factory rejects it alone with the reason and never shows the secret.
  */
-function withheldSecrets(result: Record<string, unknown>, withheld: (text: string) => boolean): RetrospectorConclusion {
+function withholding(result: Record<string, unknown>, withheld: (text: string) => boolean): RetrospectorConclusion {
   if (!Array.isArray(result.candidates)) return { result, withheldSecrets: [] };
-  const withheldSecrets: number[] = [];
+  const positions: number[] = [];
   const candidates = result.candidates.map((entry, position) => {
     if (!candidateTexts(entry).some(withheld)) return entry;
-    withheldSecrets.push(position);
+    positions.push(position);
     return null;
   });
-  return withheldSecrets.length ? { result: { ...result, candidates }, withheldSecrets } : { result, withheldSecrets };
+  return positions.length ? { result: { ...result, candidates }, withheldSecrets: positions } : { result, withheldSecrets: positions };
 }
 
-/**
- * The fixed resend request of a result the Factory refused, modelled on the Reviewers' Resubmission request: it names the error and asks for
- * only the whole result again, in the format the agent already has, without redoing the investigation or repeating the refused result.
- */
-export function retroResubmissionRequest(errors: readonly { code: string; message: string }[]): string {
+/** The fixed resend request of a refused result, with the same request the Reviewers get and the words of this role. */
+function retroResubmissionRequest(errors: readonly { code: string; message: string }[]): string {
+  const codes = errors.map(error => error.code).join(', ') || 'RETRO_RESULT_INVALID';
   const detail = errors.map(error => `${error.code}: ${error.message}`).join(' ');
-  return (
-    `Your result was not accepted by the Factory, and nothing was recorded (${errors.map(error => error.code).join(', ') || 'RETRO_RESULT_INVALID'}): ${detail} ` +
-    'Send ONLY the whole result again, calling `concluir_retro` with the corrected JSON: do not redo the investigation, do not read the inputs ' +
-    'again, and do not repeat, quote or repair the refused result. Your tools stay available if one detail is needed, and the investigation ' +
-    'you already did is what the new result states.'
-  );
+  return resubmissionRequestText(`Your result was not accepted by the Factory, and nothing was recorded (${codes}): ${detail}.`, {
+    result: 'result',
+    work: 'investigation',
+    again: 'calling `concluir_retro` with the corrected JSON',
+    refused: 'result',
+  });
 }
 
 function conclude(hooks: Hooks): ToolDefinition {
@@ -172,7 +174,7 @@ function conclude(hooks: Hooks): ToolDefinition {
     async execute(_id, args) {
       if (hooks.concluded()) throw new Error('RETRO_ALREADY_RECORDED: the result is recorded; nothing else runs.');
       const result = args !== null && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-      const answer = await hooks.host.conclude(withheldSecrets(result, hooks.withheld));
+      const answer = await hooks.host.conclude(withholding(result, hooks.withheld));
       if (answer.status === 'refused') {
         if (answer.terminal) {
           // The resend limit is spent: nothing was recorded, the session ends and the attempt fails with the code of the refusal.

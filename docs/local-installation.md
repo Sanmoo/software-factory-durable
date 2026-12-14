@@ -646,12 +646,18 @@ retro:
   Works que a retenção já limpou.
 - Com pelo menos um Work difícil, a Retro registra a investigação e lança o Retrospector no Ambiente de Investigação, com o
   índice de cada Work entregue e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem credencial de tracker.
-  Um resultado bem formado conclui a Retro; um resultado fora do formato, ou o fim da sessão sem resultado, a termina como falha com
-  código e deixa os Works elegíveis para a Retro seguinte. Sem Work difícil, ela conclui sem investigação e os Works elegíveis
-  passam, sem lançar agente.
+  A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue sem estado ou um estado para Work que não foi
+  entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed` cuja referência não é um commit do clone, ou
+  categoria fora da lista fixa e `audience` fora da regra do destino gera um Pedido de reenvio na mesma sessão, com o mesmo limite
+  de 2 dos Revisores. Esgotado o limite de reenvios, ou com o fim da sessão sem resultado, a Retro termina como falha com código e
+  os Works continuam elegíveis. Um Candidato inválido (evidência que cita um Work fora dos entregues, segredo conhecido, caracteres
+  de controle ou tamanho acima dos limites da Nota do Builder) cai sozinho e fica registrado com o motivo, sem mostrar o segredo.
+  Um Work `investigated` ou `addressed` passa e não volta na Retro seguinte; um `not-reached` continua elegível. Sem Work difícil,
+  ela conclui sem investigação e os Works elegíveis passam, sem lançar agente.
 - `factory retro run <owner/repo>` registra uma Retro agora, `factory retros` lista as Retros e `factory retro <id>` mostra o
-  estado de uma: o repositório, o estado, o código da falha, o custo da sessão, o estado de cada Work entregue e, de cada
-  Candidato, o título, o destino, a categoria e os Works citados. Nenhum mostra conteúdo de sessão.
+  estado de uma: o repositório, o estado, o código da falha, o custo da sessão, o estado de cada Work entregue, de cada Candidato o
+  título, o destino, a categoria e os Works citados, e cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum mostra
+  conteúdo de sessão.
 - Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label dos Tickets que a fábrica cria a
   partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria. Declarar o bloco
   não liga nada: os campos valem quando a publicação dos Candidatos entrar.

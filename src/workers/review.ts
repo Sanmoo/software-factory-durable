@@ -18,6 +18,7 @@ import {
 } from '../contracts/index.js';
 import type { createRecords } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
+import { resubmissionRequestText } from './resubmission.js';
 
 /** Host-trusted reviewer input (spec §6.4), from Control through the Host launch; never from the model. */
 /** Ticket 13: how the reviewer's session of a later round was obtained by the owner launcher (never chosen by the model). */
@@ -183,12 +184,12 @@ export function checkVerdict(finalText: string | null): VerdictCheck {
  * already has. It never repeats the refused text and never asks for the review to be redone.
  */
 export function resubmissionRequest(refusal: VerdictRefusal): string {
-  return (
-    `Your final message was not an Opinion in the required format (${refusal.code}): ${refusal.description}. ` +
-    'Send ONLY the whole Opinion again, as the JSON object of the format you were given: do not redo the review, do not read the inputs ' +
-    'again, and do not repeat, quote or repair the refused message. Your tools stay available if one detail is needed, and the review you ' +
-    'already did is what the new Opinion states.'
-  );
+  return resubmissionRequestText(`Your final message was not an Opinion in the required format (${refusal.code}): ${refusal.description}.`, {
+    result: 'Opinion',
+    work: 'review',
+    again: 'as the JSON object of the format you were given',
+    refused: 'message',
+  });
 }
 /** One Reviewer attempt's format handling: the resubmission requests it made, oldest first, and the one its next turn carries. */
 export type ReviewerAttempt = { requests: ReviewResubmission[]; pending: ReviewResubmission | undefined };
