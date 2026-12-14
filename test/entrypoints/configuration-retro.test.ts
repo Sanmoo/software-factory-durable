@@ -9,19 +9,23 @@ import { writeMigratedConfiguration } from './configuration.fixture.js';
 
 // The `retro` block and `models.retro`: the fields, their defaults and the refusals of the Factory definition over the text alone, and the
 // period against the retention of the Work details, which only config.yaml declares and only the composed read decides.
-const roles = (retroModel: boolean) => `  builder: {provider: example, model: builder-model}
+const roles = (
+  retroModel: boolean,
+  retroModelEntry: string = '{provider: example, model: retro-model}',
+) => `  builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
   triager: {provider: example, model: triager-model}
-${retroModel ? '  retro: {provider: example, model: retro-model}\n' : ''}`;
+${retroModel ? `  retro: ${retroModelEntry}\n` : ''}`;
 function definitionText({
   retroModel = false,
+  retroModelEntry = '{provider: example, model: retro-model}',
   retro,
   sources = '  - {tracker: github, repository: owner/project, discover: true}\n',
-}: { retroModel?: boolean; retro?: string; sources?: string } = {}): string {
+}: { retroModel?: boolean; retroModelEntry?: string; retro?: string; sources?: string } = {}): string {
   return `schemaVersion: 1
 models:
-${roles(retroModel)}ticketSources:
+${roles(retroModel, retroModelEntry ?? '{provider: example, model: retro-model}')}ticketSources:
 ${sources}repositories:
   - {repository: owner/project, base: main, installationId: 456, workflows: false}
 ${retro === undefined ? '' : `retro: ${retro}\n`}`;
@@ -49,6 +53,8 @@ test('the block alone takes every default, with the reasoning level of the Retro
   if (!result.valid) return;
   assert.deepEqual(result.effective.retro, {
     everyDays: 7,
+    // Ticket 955: the block carries the Investigation Environment limits, with the form and the defaults of `triager.environment`.
+    environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
     repository: true,
     factory: true,
     investigatedWorks: 5,
@@ -68,6 +74,7 @@ test('the block accepts its fields with their types and refuses a field it does 
   if (!declared.valid) return;
   assert.deepEqual(declared.effective.retro, {
     everyDays: 3,
+    environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
     repository: false,
     factory: false,
     investigatedWorks: 9,
@@ -80,6 +87,30 @@ test('the block accepts its fields with their types and refuses a field it does 
     assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 3}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a boolean`);
   for (const field of ['everyDays', 'investigatedWorks', 'tickets', 'investigationMinutes', 'attempts'])
     assert.deepEqual(errorsOf({ retroModel: true, retro: `{${field}: 1.5}` }), [['CONFIGURATION_INVALID', `retro.${field}`]], `${field} is a whole number`);
+  // The environment block takes the same fields and the same refusals as `triager.environment`.
+  const declaredEnvironment = definitionOf({ retroModel: true, retro: '{environment: {memoryGiB: 4, processes: 256, commandSeconds: 30}}' });
+  assert.equal(declaredEnvironment.valid, true, JSON.stringify(declaredEnvironment));
+  if (declaredEnvironment.valid) assert.deepEqual(declaredEnvironment.effective.retro?.environment, { memoryGiB: 4, processes: 256, commandSeconds: 30 });
+  for (const field of ['memoryGiB', 'processes', 'commandSeconds'])
+    assert.deepEqual(
+      errorsOf({ retroModel: true, retro: `{environment: {${field}: 0}}` }),
+      [['CONFIGURATION_INVALID', `retro.environment.${field}`]],
+      `retro.environment.${field} is positive`,
+    );
+});
+
+test('AC9: `harness: claude-code` in `models.retro` is a configuration error with the reason, and the Pi entry stays valid', () => {
+  const claudeCode = definitionOf({
+    retroModel: true,
+    retro: '{}',
+    retroModelEntry: '{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json}',
+  });
+  assert.equal(claudeCode.valid, false);
+  if (!claudeCode.valid) {
+    const error = claudeCode.errors.find(item => item.path === 'models.retro.harness');
+    assert.ok(error, JSON.stringify(claudeCode.errors));
+    assert.match(String(error.message), /Harness pi only/);
+  }
 });
 
 test('each Ticket source takes its own `retro` block, with the label default and, on Jira, the Card type it creates', () => {

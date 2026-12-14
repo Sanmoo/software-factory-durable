@@ -84,8 +84,8 @@ function shownRetro(view: RetroView): RetroSummaryView {
   return view.retro;
 }
 
-/** The keys a Retro view may carry: the repository, the state, the failure's code and the chosen Works with their signals. Never a session. */
-const retroKeys = ['code', 'passed', 'registeredAt', 'repository', 'retro_id', 'sequence', 'state', 'works'];
+/** The keys a Retro view carries: the repository, its state, the failure's code, the chosen Works, the Candidates and the cost. Never a session. */
+const retroKeys = ['candidates', 'code', 'costUsd', 'endedAt', 'passed', 'registeredAt', 'repository', 'retro_id', 'sequence', 'state', 'works'];
 
 test('`retro run` registers the Retro of an eligible repository and nothing is shown of any session', async t => {
   const w = await world(t, [delivered, questioned, cancelled, open, cleaned]);
@@ -93,7 +93,8 @@ test('`retro run` registers the Retro of an eligible repository and nothing is s
   assert.equal(code, 0, JSON.stringify(json));
   const receipt = json as { outcome: string; state: string; code: string | null; works: { ticket: string; signals: string[] }[]; retro_id: string };
   assert.equal(receipt.outcome, 'accepted');
-  assert.deepEqual([receipt.state, receipt.code], ['failed', 'RETROSPECTOR_UNAVAILABLE'], 'the Retrospector does not exist yet');
+  // The Retrospector exists: the Retro is registered `investigating`, with the Works it hands over, and nothing passes yet.
+  assert.deepEqual([receipt.state, receipt.code], ['investigating', null]);
   assert.deepEqual(
     receipt.works.map(work => [work.ticket, work.signals]),
     [
@@ -107,10 +108,12 @@ test('`retro run` registers the Retro of an eligible repository and nothing is s
   assert.equal(shown.code, 0);
   const retro = shownRetro(shown.json as RetroView);
   assert.deepEqual(Object.keys(retro).sort(), retroKeys, 'no session content, no log: the view is a Retro, not a transcript');
-  assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'failed', 'RETROSPECTOR_UNAVAILABLE']);
+  assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'investigating', null]);
+  assert.deepEqual([retro.candidates, retro.costUsd, retro.endedAt], [[], null, null], 'no result is recorded yet, and no cost is measured');
   assert.deepEqual(
     retro.works,
     receipt.works.map(work => ({ ...work, costUsd: 0 })),
+    'each handed Work is shown with its signals, and no state before the result',
   );
 
   const listed = await w.cli('retros');
@@ -118,7 +121,7 @@ test('`retro run` registers the Retro of an eligible repository and nothing is s
   const list = listed.json as RetrosView;
   assert.deepEqual(
     list.retros.map(item => [item.repository, item.state, item.code, item.works.length]),
-    [['acme/project', 'failed', 'RETROSPECTOR_UNAVAILABLE', 2]],
+    [['acme/project', 'investigating', null, 2]],
   );
 });
 
