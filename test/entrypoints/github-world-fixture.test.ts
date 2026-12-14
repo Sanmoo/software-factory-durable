@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { remainingMs } from '../runner/budget.js';
-import { githubWorld, issue, pull } from './github-world-fixture.js';
+import { closeWorld, githubWorld, issue, pull } from './github-world-fixture.js';
 
 const token = 'synthetic-installation-secret-1-r3';
 
@@ -60,6 +60,35 @@ test('gh writes racing the test updates of the world lose neither write', { time
     Array.from({ length: rounds }, (_, i) => `answer ${i}`).sort(),
   );
 });
+
+test(
+  'a world goes in the order it must: its processes stop before its directory, and the directory goes even when they do not stop cleanly',
+  { timeout: remainingMs() },
+  async () => {
+    const order: string[] = [];
+    await closeWorld(
+      async () => void order.push('processes stopped'),
+      async () => void order.push('directory removed'),
+    );
+    assert.deepEqual(order, ['processes stopped', 'directory removed'], 'the directory never goes under a process that still serves the world');
+    const failed: string[] = [];
+    await assert.rejects(
+      closeWorld(
+        async () => {
+          failed.push('processes stopped');
+          throw new Error('the processes of the world refused to stop');
+        },
+        async () => void failed.push('directory removed'),
+      ),
+      /refused to stop/,
+    );
+    assert.deepEqual(
+      failed,
+      ['processes stopped', 'directory removed'],
+      'the directory goes even when its processes did not stop, and the failure reaches the test',
+    );
+  },
+);
 
 test('a request reads its input from stdin and answers with the status and the exit code of gh', { timeout: remainingMs() }, async t => {
   const world = await githubWorld(t, { issues: [issue(1)], pulls: [] });

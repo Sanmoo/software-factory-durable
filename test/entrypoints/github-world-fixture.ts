@@ -265,7 +265,11 @@ export async function githubWorld(
   options: { inProcess?: boolean } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'factory-gh-world-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // The processes serving the world stop before its directory goes (closeWorld). The Controls whose access was composed over this root
+  // write into it — a draft directory under its `run/` per GitHub operation, requests through its socket — and the test stops them in a
+  // hook registered before this one, so the directory goes last, once its last writer has stopped.
+  let stopServing: () => Promise<void> | void = () => {};
+  t.after(() => closeWorld(stopServing, () => rm(root, { recursive: true, force: true })));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await mkdir(join(root, 'run'), { mode: 0o700 });
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -870,10 +874,10 @@ process.stdin.on('end', () => process.exit(0)).resume();
   );
   const serving = spawn(server, [], { stdio: ['pipe', 'pipe', 'inherit'] });
   const stopped = new Promise(resolve => serving.once('exit', resolve));
-  t.after(async () => {
+  stopServing = async () => {
     serving.stdin.end();
     await stopped;
-  });
+  };
   const [ready] = (await Promise.race([once(serving.stdout, 'data'), stopped.then(() => [])])) as Buffer[];
   if (!ready?.toString().startsWith('listening')) throw new Error('GH_WORLD_SERVER_UNAVAILABLE');
   const restore = installNativeAppFixture(executable, scenario);
@@ -885,6 +889,20 @@ process.stdin.on('end', () => process.exit(0)).resume();
 
 class WorldExit {
   constructor(readonly code: number) {}
+}
+
+/**
+ * A world's teardown, in the order it must run: the processes serving the world stop first, and its directory goes last, whatever became
+ * of them. An `after` hook that rejects ends the run of the hooks registered after it, and a child left alive holds the test process until
+ * the command's timeout: so a world whose directory cannot be removed still leaves no process behind, and its failure still reaches the
+ * test.
+ */
+export async function closeWorld(stop: () => Promise<void> | void, remove: () => Promise<void>): Promise<void> {
+  try {
+    await stop();
+  } finally {
+    await remove();
+  }
 }
 
 /** `gh`: the in-process port of the world, present only when the world answers inside the test process. */

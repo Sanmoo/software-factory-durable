@@ -152,6 +152,12 @@ const activations = (execution: ReturnType<typeof executionDoubles>) =>
 test('GitHub: a needs-triage issue is investigated, its Verdict published, and after a restart of the Control ONE Work is born by the discovery of the admission label, with nothing of the request beyond the published comment', async t => {
   const human = { id: 9, login: 'human', type: 'User' };
   const tip = 'b'.repeat(40);
+  /** Stops the Control of the Triage world this case starts; it does nothing until that world exists. */
+  let stopTriage = async () => {};
+  // `after` hooks run in the order they were added, so this one runs before every hook of the GitHub world below: the Control ends its
+  // execution `clean` while the world still serves it — the draft directories under its `run/`, its socket — on the case that passes and
+  // on the one an assertion fails. The Triage world's own hook stops a Control the case left running, and after this one it finds it stopped.
+  t.after(() => stopTriage());
   const world = await githubWorld(t, {
     issues: [
       issue(7, {
@@ -246,6 +252,7 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
     execution,
     access: () => composeProductionAccess({ root: world.root, github, effective }),
   });
+  stopTriage = () => w.stop();
   const state = async () => {
     let snapshot!: Parameters<Parameters<typeof world.update>[0]>[0];
     await world.update(current => void (snapshot = structuredClone(current)));
