@@ -42,7 +42,7 @@ export type RetroCandidateView = {
   works: { work_id: string; ticket: string; moment: string }[];
 };
 
-/** Why the result is not the Retro's result: the session corrects it and registers it again. */
+/** Why the result is outside the format: nothing is recorded, the attempt fails with its code and the Works stay eligible. */
 export type RetroResultError = { code: string; message: string };
 
 /** What the caller knows of the Retro when the result arrives. */
@@ -271,7 +271,7 @@ function candidatesOf(
 }
 
 /**
- * The result as the Factory accepts it, or the refusals the session corrects: every state of a handed Work, no more `investigated` Works
+ * The result as the Factory accepts it, or the refusals that fail the attempt: every state of a handed Work, no more `investigated` Works
  * than the ceiling, and Candidates with their destination, category, title, text and the Works they cite. A Candidate of a destination
  * that is off is discarded here, never refused and never recorded.
  */
