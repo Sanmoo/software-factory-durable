@@ -28,7 +28,7 @@ export function removedRepositoryNextStep(repository: string, workId: string) {
 /** The two exits of the Ticket source Impediment, and what it means meanwhile. */
 export function removedTicketSourceNextStep(source: string, workId: string) {
   return removalNextStep(
-    `\`${source}\` is not a Ticket source of the Factory definition in force, and the Work's repository is still one of its \`repositories\``,
+    `\`${source}\` is not one of the \`ticketSources\` of the Factory definition in force`,
     'Put the source back under `ticketSources` of the definition',
     workId,
   );

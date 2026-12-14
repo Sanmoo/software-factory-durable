@@ -80,6 +80,11 @@ test('a Jira Work loses its own source: the site and the project recorded at adm
   assert.deepEqual([gone.add.map(item => item.code), gone.events.map(item => item.event)], [[ticketSourceRemovedImpediment], ['ticket-source-removed']]);
   assert.match(gone.add[0]!.nextStep, /10010/, 'the next step names the Jira project');
   assert.match(gone.add[0]!.nextStep, /site-A/, 'the next step names the Jira site');
+  assert.doesNotMatch(
+    gone.add[0]!.nextStep,
+    /still one of its `repositories`/,
+    'the Impediment of the source never claims the repository is served: a Jira source leaves with the repository it routes to',
+  );
   assert.deepEqual(definitionRemovalChange(jiraWork(), definition([jiraSource()])), nothing, 'the project it recorded is still served');
   const githubOnly = definitionRemovalChange(jiraWork(), definition([githubSource()]));
   assert.deepEqual(
