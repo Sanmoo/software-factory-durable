@@ -491,9 +491,14 @@ export function narratedAgents(input: {
     if (carried && !retrospecting.includes(carried)) retrospecting.push(carried);
     return {
       async stop() {
-        if (!entry || !triaging.includes(entry)) return;
-        triaging.splice(triaging.indexOf(entry), 1);
-        entry.finish(triagerEnd('interrupted'));
+        if (entry && triaging.includes(entry)) {
+          triaging.splice(triaging.indexOf(entry), 1);
+          entry.finish(triagerEnd('interrupted'));
+        }
+        if (carried && retrospecting.includes(carried)) {
+          retrospecting.splice(retrospecting.indexOf(carried), 1);
+          carried.finish(triagerEnd('interrupted'));
+        }
       },
     };
   };

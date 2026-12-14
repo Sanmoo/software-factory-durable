@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { until } from '../runner/budget.js';
 import { retroIndexFacts } from '../../src/control/durable/retro-investigation.js';
+import { retroUsageView } from '../../src/control/durable/retro.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import { call, firstPrompt, toolNames, toolResults } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
@@ -68,10 +69,11 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
     [['repository', 'automated-check', 'Um check para o total do carrinho', ['acme/project#1']]],
     'the Candidate the Operator reads, with the Works it cites',
   );
-  // Every Work of a completed Retro passes: a second Retro has nothing left to hand over.
+  // Every Work of a completed Retro passes: the handed one and the repository's eligible non-difficult one, in this first completed Retro.
+  assert.equal(retro.passed, 2, 'the handed Work and the delivered Work without a signal both passed');
   const again = await w.runRetro();
-  assert.equal(again.state, 'completed', 'the Retro without a difficult Work completes without investigation');
-  assert.equal((await w.retro(again.retro_id))?.passed, 1, 'the delivered Work without a signal passed');
+  assert.equal(again.state, 'completed', 'nothing is left eligible: the Retro completes without investigation');
+  assert.equal((await w.retro(again.retro_id))?.passed, 0, 'no Work was left to pass');
 
   // The first prompt: the pack's skill, the data as untrusted, the works, the clone and the outputs that are on.
   const prompt = firstPrompt(w.bodies[0]!);
@@ -84,6 +86,7 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
   // The clone is named where the environment gave it, at the branch of the base and at one commit of its history.
   assert.match(prompt, /is cloned at \/\S+ \(read-only, with its history\), on the branch `main`, at commit [0-9a-f]{40}\./);
   assert.match(prompt, /On: `repository` and `factory`/);
+  assert.match(prompt, /Up to 5 Works may be investigated/);
   assert.match(prompt, /Remaining investigation time\n\n60 minutes/);
   assert.doesNotMatch(prompt, /read_ticket|ask_user|mcp__/, 'the session has no MCP and no ask_user');
   // The session's tools: the shell, read and the result. Nothing else.
@@ -106,7 +109,30 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
     [registered.retro_id, again.retro_id],
   );
   assert.equal(usage.retros?.items[0]?.usd, retro.costUsd, 'the Retro view and `usage` read the same measured cost');
-  assert.ok((usage.retros?.usd ?? 0) >= 0);
+  assert.equal(usage.retros?.usd, retro.costUsd, 'the sum of the Retros is what was measured');
+  assert.equal(usage.retros?.items[1]?.usd, null, 'the Retro that investigated nothing has no cost');
+  const none = retroUsageView([]);
+  assert.deepEqual([none.state, none.usd], ['none', null], 'no Retro to measure names no cost');
+  const unmeasured = retroUsageView([
+    {
+      retro: {
+        retro_id: 'r-1',
+        repository: 'acme/project',
+        registeredAt: '2026-01-01T00:00:00.000Z',
+        sequence: 1,
+        state: 'failed',
+        code: 'RETRO_SESSION_FAILED',
+        works: [],
+        candidates: [],
+        passed: 0,
+        endedAt: '2026-01-01T00:01:00.000Z',
+        costUsd: null,
+      },
+      attempt: null,
+      usage: null,
+    },
+  ]);
+  assert.deepEqual([unmeasured.state, unmeasured.usd], ['unavailable', null], 'nothing measured names no cost, never a zero');
   assert.deepEqual(
     usage.works.map(work => work.total.cost?.usd ?? 0),
     usage.works.map(() => 0),
@@ -115,27 +141,21 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
 });
 
 test('a result outside the format fails the attempt with a code, and the Works of the Retro stay eligible', async t => {
-  let refusals = 0;
   let workId = '';
   const w = await retroWorld(t, {
     works: [difficult],
     script: [
-      // A Work stated as not reached WITH a reference: the Factory refuses the whole result, and says why.
+      // A Work stated as not reached WITH a reference: the Factory refuses the whole result and nothing is recorded.
       () => call('concluir_retro', { works: [{ work_id: workId, state: 'not-reached', reference: 'cafe' }], candidates: [] }),
-      body => {
-        const seen = toolResults(body).join('\n');
-        assert.match(seen, /RETRO_RESULT_REFERENCE_UNEXPECTED/, 'the refusal reached the session: it is data, and nothing was recorded');
-        refusals += 1;
-        // The session ends without a result: nothing else is recorded.
-        return 'I could not finish the investigation.';
-      },
+      // A corrected call would not be accepted: the attempt already failed and no further model request is made.
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] }),
     ],
   });
   workId = w.ids[0]!;
   const registered = await w.runRetro();
   const failed = await w.settled(registered.retro_id, 'failed');
-  assert.equal(refusals, 1);
-  assert.equal(failed.code, 'RETRO_RESULT_NOT_RECORDED', 'the end of the session without a result is the failure');
+  assert.equal(failed.code, 'RETRO_RESULT_REFERENCE_UNEXPECTED', 'the invalid result fails the attempt with the validation code');
+  assert.equal(w.bodies.length, 1, 'no further model request after the invalid result: one attempt only');
   assert.deepEqual(failed.candidates, []);
   assert.deepEqual(
     failed.works.map(work => [work.ticket, work.state]),

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   composeFactoryDefinition,
   composeProductionExecution,
+  composeProductionRetro,
   composeProductionTriage,
   latestContinuationPack,
   productionSkillPack,
@@ -384,6 +385,44 @@ test('the composition of a Factory definition is ONE function of it: the ports C
     refused.errors.map(error => [error.code, error.path]),
     [['WORKER_PROFILE_UNSUPPORTED', 'models.spec']],
   );
+
+  // A definition with the retro block composes the Retrospector ports over the same definition, and refuses its unsupported model.
+  const retro = {
+    everyDays: 7,
+    environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
+    repository: true,
+    factory: true,
+    investigatedWorks: 5,
+    tickets: 3,
+    investigationMinutes: 60,
+    attempts: 2,
+  };
+  const withRetro = { ...factoryDefinition, retro, models: { ...factoryDefinition.models, retro: model } };
+  const composedRetro = await composeFactoryDefinition({
+    root: '/installation',
+    effective: withRetro,
+    triage: { status: 'off' },
+    github,
+    release: 'release-under-test',
+  });
+  assert.equal(composedRetro.status, 'composed', JSON.stringify(composedRetro));
+  if (composedRetro.status !== 'composed') return;
+  assert.deepEqual(composedRetro.composed.retroInvestigation?.limits, retro.environment);
+  assert.deepEqual(composedRetro.composed.retroInvestigation?.repositories, [{ repository: 'owner/repo', base: 'main', installationId: 456 }]);
+  const retroRefused = await composeFactoryDefinition({
+    root: '/installation',
+    effective: { ...withRetro, models: { ...withRetro.models, retro: { provider: 'openai', model: 'other-model' } } },
+    triage: { status: 'off' },
+    github,
+    release: 'release-under-test',
+  });
+  assert.equal(retroRefused.status, 'refused', JSON.stringify(retroRefused));
+  if (retroRefused.status !== 'refused') return;
+  assert.deepEqual([retroRefused.code, retroRefused.roles], ['WORKER_PROFILE_UNSUPPORTED', ['retro']]);
+  assert.deepEqual(
+    retroRefused.errors.map(error => [error.code, error.path]),
+    [['WORKER_PROFILE_UNSUPPORTED', 'models.retro']],
+  );
 });
 
 test('a Triager on the Pi that is not the release profile refuses the Triage composition, and a role on Claude Code without its credential file is never put on the Pi', async () => {
@@ -406,6 +445,74 @@ test('a Triager on the Pi that is not the release profile refuses the Triage com
     composeProductionExecution({ root: '/installation', effective: { ...effective, models: { ...effective.models, builder } }, github }),
     /HARNESS_CREDENTIAL_FILE/,
   );
+});
+
+test('the Retro composition is off without the retro block, hands the Retrospector the release profile and the retro.environment limits, and refuses a model the role cannot run on', async t => {
+  const off = await composeProductionRetro({
+    root: '/installation',
+    release: 'release-under-test',
+    effective: { models: { builder: model }, repositories: [repository] },
+    github,
+  });
+  assert.deepEqual(off, { status: 'off' });
+  const root = await mkdtemp(join(tmpdir(), 'fc-retro-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const retro = {
+    everyDays: 7,
+    environment: { memoryGiB: 3, processes: 256, commandSeconds: 90 },
+    repository: true,
+    factory: true,
+    investigatedWorks: 4,
+    tickets: 2,
+    investigationMinutes: 30,
+    attempts: 1,
+  };
+  const composed = await composeProductionRetro({
+    root,
+    release: 'release-under-test',
+    effective: { retro, models: { builder: model, retro: model }, repositories: [repository] },
+    github,
+  });
+  assert.equal(composed.status, 'composed', JSON.stringify(composed));
+  if (composed.status !== 'composed') return;
+  assert.deepEqual(composed.ports.limits, retro.environment);
+  assert.deepEqual(composed.ports.repositories, [{ repository: 'owner/repo', base: 'main', installationId: 456 }]);
+  const started = await composed.ports.retrospector.start({ attempt: 'composition-1' });
+  assert.deepEqual(started.skillPack.id, await productionSkillPack());
+  assert.deepEqual(started.agent.env, { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1' });
+  assert.equal(started.agent.executable, process.execPath);
+  assert.ok(started.agent.argv[0]?.endsWith('/entrypoints/retrospector.js'), started.agent.argv[0]);
+  const activated = await composed.ports.retrospector.activate({
+    attempt: 'composition-1',
+    activation: {
+      index: 'One index per handed Work: w-1.md (owner/repo#7).',
+      repository: 'owner/repo is cloned at /mounts/clone (read-only, with its history), on the branch `main`, at commit ' + 'a'.repeat(40) + '.',
+      outputs: 'On: `repository` and `factory`.',
+      investigatedWorks: 'Up to 4 Works may be investigated; a result that states more is refused.',
+      remainingInvestigationTime: '30 minutes',
+    },
+    host: { conclude: async () => ({ status: 'recorded' }) },
+  });
+  const bootstrap = JSON.parse(await readFile(started.agent.argv.at(-1)!, 'utf8')) as { profile: Record<string, unknown>; prompt: string };
+  assert.deepEqual(
+    [bootstrap.profile.harness, bootstrap.profile.modelId, bootstrap.profile.systemPrompt],
+    ['pi', productionProfile.model.modelId, productionProfile.prompts.retro],
+  );
+  assert.match(bootstrap.prompt, /Start the Factory `retro` skill now/);
+  assert.match(bootstrap.prompt, /Up to 4 Works may be investigated/);
+  await activated.close();
+  for (const retroModel of [
+    { provider: 'openai', model: 'other-model' },
+    { provider: 'anthropic', model: 'claude-retro', harness: 'claude-code' as const, credentialFile: 'credentials/claude-code.json' },
+  ]) {
+    const refused = await composeProductionRetro({
+      root,
+      release: 'release-under-test',
+      effective: { retro, models: { builder: model, retro: retroModel }, repositories: [repository] },
+      github,
+    });
+    assert.deepEqual(refused, { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['retro'] });
+  }
 });
 
 test('v2 ticket 06: the Lambda adapter is composed with its boot duration and its profile never reaches Control; an invalid profile refuses the whole composition', async () => {

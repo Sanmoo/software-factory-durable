@@ -46,7 +46,15 @@ export const retroFailures = {
   clone: 'RETRO_CLONE_UNAVAILABLE',
   session: 'RETRO_SESSION_FAILED',
   stopped: 'CONTROLLER_STOPPED',
+  invalidResult: 'RETRO_RESULT_INVALID',
 } as const;
+
+/** What the session of the attempt hands over before its session ends: the result it registered, or why it did not. */
+type Taken = {
+  result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] };
+  /** The code of the validation that refused the result outside the format: the attempt fails with it, and nothing is recorded. */
+  invalid?: string;
+};
 
 /** What the clone of the Retro's repository is made from: the repository, the branch of its base and the identities of the fetch. */
 type CloneFacts = { repository: string; base: string; repositoryId: number; installationId: number };
@@ -165,7 +173,7 @@ export function retroIndexFacts(work: WorkRecord, costUsd: number | null): Retro
 const ownCode = (error: unknown) => (error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : retroFailures.session);
 
 /** One hand of the investigation: the Retro's attempts of this installation, one at a time, never reattached. */
-export function createRetrospections(deps: {
+export function createRetroInvestigations(deps: {
   session: Session;
   options: RetroOptions | undefined;
   ports: RetroPorts | undefined;
@@ -175,6 +183,8 @@ export function createRetrospections(deps: {
   const { session, ports } = deps;
   /** Attempts whose session this process runs (memory only): an attempt of another process is never reattached. */
   const running = new Map<string, Promise<void>>();
+  /** The environment each attempt running here opened, so a controller stop ends their sessions instead of waiting them out. */
+  const openAttempts = new Map<string, InvestigationRecord>();
   // A sleep that never ends early has a signal of its own, so the two clocks take the same argument.
   const forever = new AbortController();
   const sleep = (ms: number, signal: AbortSignal = forever.signal) =>
@@ -186,13 +196,14 @@ export function createRetrospections(deps: {
   const outputs = () => ({ repository: settings?.repository ?? true, factory: settings?.factory ?? true });
   const minutes = () => (settings?.investigationMinutes ?? 60) * 60_000;
 
-  /** An agent that ended without reporting: observed until the environment confirms the attempt ceased. */
-  async function agentGone(record: InvestigationRecord | null): Promise<{ status: 'failure'; code: string }> {
+  /** An agent that ended without reporting: observed until the environment confirms the attempt ceased or its attempt left this process. */
+  async function agentGone(record: InvestigationRecord | null, retro_id: string): Promise<{ status: 'failure'; code: string }> {
     return watchAgentGone({
       record,
       watchMs: ports?.agentWatchMs ?? agentWatchMs,
       sleep: ms => sleep(ms),
       observe: observed => ports!.environment.observe(observed),
+      running: () => running.has(retro_id),
       code: retroFailures.session,
     });
   }
@@ -223,7 +234,7 @@ export function createRetrospections(deps: {
   /** The activation of the attempt: the prompt from the Works and the two paths the environment gave the mounts. */
   async function activateAttempt(
     retro_id: string,
-    taken: { result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } },
+    taken: Taken,
     attempt: string,
     works: readonly WorkRecord[],
     facts: readonly RetroWorkIndex[],
@@ -241,12 +252,18 @@ export function createRetrospections(deps: {
         clone: { repository: clone.repository, base: clone.base, path: mounted.clone, commit: mounted.commit },
         indexDirectory: mounted.index,
         outputs: outputs(),
+        investigatedWorks,
         remainingMs: minutes(),
       }),
       host: {
         conclude: async (result: Record<string, unknown>) => {
+          if (taken.invalid !== undefined) return { status: 'refused' as const, errors: notInvestigating.errors, terminal: true };
           const answer = await accept(retro_id, result);
-          if (answer.status === 'refused') return { status: 'refused' as const, errors: answer.errors };
+          if (answer.status === 'refused') {
+            // Outside the format: the whole result is refused, nothing is recorded, and this attempt fails with the code of the refusal.
+            if (answer.errors.some(error => error.code !== 'RETRO_NOT_INVESTIGATING')) taken.invalid = answer.errors[0]?.code ?? retroFailures.invalidResult;
+            return { status: 'refused' as const, errors: answer.errors, terminal: true };
+          }
           taken.result = answer.result;
           return { status: 'recorded' as const };
         },
@@ -291,7 +308,7 @@ export function createRetrospections(deps: {
     const repositoryId = works[0]?.repository.repositoryId;
     if (!configured || repositoryId === undefined) throw new Error(retroFailures.clone);
     const clone = { repository: configured.repository, base: configured.base, repositoryId, installationId: configured.installationId };
-    const taken: { result?: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } } = {};
+    const taken: Taken = {};
     let activation: Awaited<ReturnType<RetrospectorPorts['activate']>> | undefined;
     let opened: Opened | undefined;
     const stop = () => (opened ? portsNow.environment.stop(opened.record).catch(() => unconfirmedStop) : Promise.resolve(unconfirmedStop));
@@ -299,19 +316,21 @@ export function createRetrospections(deps: {
     try {
       const attemptEnvironment = await openAttempt(attempt, works, facts, clone);
       opened = attemptEnvironment.opened;
+      openAttempts.set(retro_id, opened.record);
       if (deps.stopped()) throw new Error(retroFailures.stopped);
       if (deadline.due()) throw new Error(retroFailures.timeExhausted);
       activation = await activateAttempt(retro_id, taken, attempt, works, facts, clone, attemptEnvironment.mounted);
       await recordRetroPack(session, retro_id, attemptEnvironment.started.skillPack);
       await recordRetroInvocation(session, retro_id, opened.record.invocation);
-      const completion = await Promise.race([activation.completed, agentGone(opened.record)]);
-      return { code: activationDone(completion, deadline.due()), result: taken.result };
+      const completion = await Promise.race([activation.completed, agentGone(opened.record, retro_id)]);
+      return { code: activationDone(completion, deadline.due()), result: taken.result, invalid: taken.invalid };
     } finally {
       await deadline.cancel();
       await activation?.close().catch(() => {});
       if (opened) {
         const cessation = await portsNow.environment.stop(opened.record).catch(() => unconfirmedStop);
         if (cessation.cessationConfirmed) await portsNow.environment.close(opened.record).catch(() => {});
+        openAttempts.delete(retro_id);
       }
     }
   }
@@ -330,30 +349,41 @@ export function createRetrospections(deps: {
     return { state: 'measured', usd: usage.entries.reduce((total, entry) => total + (entry.cost ?? 0), 0), code: null };
   }
 
+  /** The Works the Retro handed over and their index facts, with what each cost at registration. */
+  async function attemptInputs(retro_id: string) {
+    const record = (await readRetroDocument(session, retro_id))!.retro!;
+    const works = (await readWorks(session)).filter(work => record.works.some(chosen => chosen.work_id === work.work_id));
+    const costs = new Map(record.works.map(chosen => [chosen.work_id, chosen.costUsd] as const));
+    const facts = works.map(work => retroIndexFacts(work, costs.get(work.work_id) ?? null));
+    return { works, facts };
+  }
+
+  /** The completion commit of the attempt: the result it took, or the failure with its code while the Retro is investigating. */
+  async function settleAttempt(retro_id: string, taken: Taken['result'], code: string | null) {
+    if (taken) {
+      await recordRetroResult(session, retro_id, taken, stamp(nowMs()));
+      return;
+    }
+    if ((await readRetroDocument(session, retro_id))?.retro?.state === 'investigating')
+      await failRetro(session, retro_id, code ?? retroFailures.session, stamp(nowMs()));
+  }
+
   /** The whole attempt: settled with its code (or none) and its cost, whatever threw. */
   async function attemptOf(retro_id: string, attempt: string) {
     let code: string | null = null;
-    let taken: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] } | undefined;
+    let taken: Taken['result'];
     try {
-      const record = (await readRetroDocument(session, retro_id))!.retro!;
-      const works = (await readWorks(session)).filter(work => record.works.some(chosen => chosen.work_id === work.work_id));
-      const costs = new Map(record.works.map(chosen => [chosen.work_id, chosen.costUsd] as const));
-      const facts = works.map(work => retroIndexFacts(work, costs.get(work.work_id) ?? null));
+      const { works, facts } = await attemptInputs(retro_id);
       if (deps.stopped()) throw new Error(retroFailures.stopped);
       const outcome = await investigate(retro_id, attempt, works, facts);
-      // The completion commit of the attempt: the result it took, or the code it fails with. One commit, after its session ended.
-      if (outcome.result) {
-        taken = outcome.result;
-        code = null;
-      } else code = outcome.code ?? retroFailures.noResult;
+      taken = outcome.result;
+      if (!taken) code = outcome.invalid ?? outcome.code ?? retroFailures.noResult;
     } catch (error) {
       code = ownCode(error);
     }
     // The cost is recorded before the Retro settles: once the Operator sees it completed or failed, its cost is already there.
     await recordRetroUsage(session, retro_id, await usageOf(attempt));
-    if (taken) await recordRetroResult(session, retro_id, taken, stamp(nowMs()));
-    else if ((await readRetroDocument(session, retro_id))?.retro?.state === 'investigating')
-      await failRetro(session, retro_id, code ?? retroFailures.session, stamp(nowMs()));
+    await settleAttempt(retro_id, taken, code);
   }
 
   /** An attempt of an earlier process: its unit is asked to stop, and the Retro fails spent (there is one attempt only). */
@@ -403,6 +433,7 @@ export function createRetrospections(deps: {
     },
     /** Controller stop: every attempt running here has its environment stopped, so its session ends and the Retro is settled. */
     async stop() {
+      if (ports) for (const record of openAttempts.values()) await ports.environment.stop(record).catch(() => unconfirmedStop);
       await Promise.allSettled([...running.values()]);
     },
     /** Resolves when no attempt of this process is running (tests and the stop wait on it). */

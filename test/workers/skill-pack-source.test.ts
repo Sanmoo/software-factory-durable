@@ -3,7 +3,15 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
-import { loadSkillPack, skillPackContinues, skillPacks, triagerActivationFields, triagerActivationPrompt } from '../../src/workers/skill-pack.js';
+import {
+  loadSkillPack,
+  retrospectorActivationFields,
+  retrospectorActivationPrompt,
+  skillPackContinues,
+  skillPacks,
+  triagerActivationFields,
+  triagerActivationPrompt,
+} from '../../src/workers/skill-pack.js';
 
 // The rules of the pack the source holds, the one a new Work gets. A published version is its git tree and never changes
 // (skill-pack-versions.test.ts), so its texts need no test of their own: a change to a skill edits the rules here, and a rule that
@@ -72,6 +80,7 @@ test('the Retrospector triages before reading, checks before registering and rec
     '**Check before registering.**',
     '**Register one result.**',
     'the completion tool (`concluir_retro`) once',
+    'A result outside the format fails the attempt',
     'ending without calling it registers nothing',
     'asks for an **automated check** (`automated-check`)',
     'Only what is **judgement** becomes a rule in prose',
@@ -96,8 +105,10 @@ test('the Retrospector triages before reading, checks before registering and rec
     '{{index}}',
     '{{repository}}',
     '{{outputs}}',
+    '{{investigatedWorks}}',
     '{{remainingInvestigationTime}}',
     'Call `concluir_retro` once with the result',
+    'a result outside the format fails this Retro with a code',
   ]);
 });
 
@@ -485,6 +496,28 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
   ]);
   assert.ok(!skill.includes('such a source instead of quoting it'), 'a restricted source leaves no summary in the Verdict');
   assert.ok(!skill.includes('or when in doubt, transcribe'), 'doubt is no reason to transcribe a source in reach');
+});
+
+test('the Retrospector activation prompt is a template of the pack that takes only what the Control injects', async () => {
+  const pack = await loadSkillPack(directory, current);
+  const template = pack.prompts.find(prompt => prompt.name === 'retro')!.content;
+  assert.deepEqual(
+    [...new Set(template.match(/\{\{[a-zA-Z]+\}\}/g))].sort(),
+    [...retrospectorActivationFields, 'skill'].map(name => `{{${name}}}`).sort(),
+    'every placeholder is a Control injection or the skill of the pack',
+  );
+  const prompt = await retrospectorActivationPrompt(pack, {
+    index: 'INDEX-VALUE with a literal {{skill}} that stays data',
+    repository: 'REPOSITORY-VALUE',
+    outputs: 'OUTPUTS-VALUE',
+    investigatedWorks: 'ROOM-VALUE',
+    remainingInvestigationTime: 'TIME-VALUE',
+  });
+  for (const value of ['INDEX-VALUE', 'REPOSITORY-VALUE', 'OUTPUTS-VALUE', 'ROOM-VALUE', 'TIME-VALUE'])
+    assert.equal(prompt.split(value).length, 2, `${value} appears exactly once`);
+  assert.ok(prompt.includes('INDEX-VALUE with a literal {{skill}} that stays data'), 'injected text is never expanded again');
+  assert.match(prompt, /Start the Factory `retro` skill now/);
+  assert.doesNotMatch(prompt, /^---\nname: retro/m, 'without the skill frontmatter');
 });
 
 test('the Triager activation prompt is a template of the pack that takes only what the Control injects', async () => {

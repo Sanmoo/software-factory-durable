@@ -371,7 +371,7 @@ export async function runComposedControl(
     /** The `retro` block of the Factory definition: off by default. */
     retro?: RetroSettings;
     /** What investigates a Retro: absent, a registered Retro stays `investigating` and nothing is launched. */
-    retrospection?: RetroPorts;
+    retroInvestigation?: RetroPorts;
     /** The `models.builder` entry; the release's Pi profile by default. */
     builder?: { provider: string; model: string; harness?: 'pi' | 'claude-code'; credentialFile?: string };
     /** The `models.standards` and `models.spec` entry; the release's Pi profile by default. */
@@ -432,7 +432,7 @@ export async function runComposedControl(
     polling: { intervalSeconds: 60, clock: time.clock },
     ...(input.triage ? { triage: input.triage } : {}),
     ...(input.retro ? { retro: { settings: input.retro, repositories: [repository.repository] } } : {}),
-    ...(input.retrospection ? { retrospection: input.retrospection } : {}),
+    ...(input.retroInvestigation ? { retroInvestigation: input.retroInvestigation } : {}),
     ...(input.definition ? { definition: input.definition } : {}),
   });
   const stop = new AbortController();

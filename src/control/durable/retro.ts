@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ticketLabel } from '../rules/admission.js';
 import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
-import { difficultWorkSignals, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
+import { difficultWorkSignals, retroEligible, retroSettlement, type RetroWorkFacts } from '../rules/retro.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
 import type {
   BudgetCounter,
@@ -285,7 +285,8 @@ export async function recordRetroInvocation(session: Session, retro_id: string, 
 
 /**
  * The Retrospector's result, recorded in ONE commit: the state of every handed Work and the Candidates in the order it gave them. Every
- * Work the Retro handed over passes here; the rule by state arrives with the complete validation.
+ * Work the Retro handed over passes here; the rule by state arrives with the complete validation. The repository's eligible Works that are
+ * not difficult pass in the first completed Retro after their closure, so they pass here too.
  */
 export async function recordRetroResult(
   session: Session,
@@ -293,6 +294,19 @@ export async function recordRetroResult(
   result: { works: readonly RetroWorkResult[]; candidates: RetroSummaryView['candidates'] },
   at: string,
 ): Promise<'recorded' | 'not-investigating'> {
+  // Read before the one commit: the repository's eligible Works that are not difficult, under the Works already passed.
+  const open = await readRetroDocument(session, retro_id);
+  const repository = open?.retro?.repository.toLowerCase();
+  const passed = await passedWorks(session);
+  const nonDifficult = repository
+    ? (await readWorks(session))
+        .filter(work => work.repository.repository.toLowerCase() === repository)
+        .filter(work => {
+          const facts = workFactsOf(work, { details: detailsExist(work), passed: passed.has(work.work_id), costUsd: 0 });
+          return retroEligible(facts) && difficultWorkSignals(facts).length === 0;
+        })
+        .map(work => work.work_id)
+    : [];
   return session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
     if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
@@ -308,6 +322,12 @@ export async function recordRetroResult(
     const index = await tx.doc(retroIndex);
     for (const work of document.retro.works) index.passed[work.work_id] = retro_id;
     document.retro.passed += document.retro.works.length;
+    // A non-difficult Work that another Retro passed while this one ran is left to that Retro.
+    for (const work_id of nonDifficult) {
+      if (work_id in index.passed) continue;
+      index.passed[work_id] = retro_id;
+      document.retro.passed += 1;
+    }
     return 'recorded' as const;
   }, BACKGROUND_CONTEXT);
 }
@@ -378,7 +398,7 @@ export function retroUsageView(documents: readonly RetroDocument[]) {
           : measured.length
             ? ('partial' as const)
             : ('unavailable' as const),
-    usd: measured.reduce((total, item) => total + (item.usd ?? 0), 0),
+    usd: measured.length ? measured.reduce((total, item) => total + (item.usd ?? 0), 0) : null,
     count: items.length,
     items,
     note: 'The Retrospector is not a role of any Work: its cost is read from the session of each attempt, never summed into a Work.',

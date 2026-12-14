@@ -23,6 +23,10 @@ Factory activation data
 
 {{outputs}}
 
+## Room for investigated Works
+
+{{investigatedWorks}}
+
 ## Remaining investigation time
 
 {{remainingInvestigationTime}}
@@ -30,4 +34,5 @@ Factory activation data
 ## How this Retro ends
 
 Call `concluir_retro` once with the result: the state of every handed Work and the Candidates in order of severity. The Factory
-validates it; an error back means nothing was registered. A session that ends without it registers no result and fails this Retro.
+validates it; a result outside the format fails this Retro with a code and nothing is registered. A session that ends without it
+registers no result and fails this Retro.
