@@ -1,17 +1,19 @@
 import type { GitHubScope } from '../../contracts/index.js';
-import type { AccessDependencies, MergeCommitCompletion } from '../types.js';
+import type { AccessDependencies, MergeCommitCompletion, PublicationView } from '../types.js';
 import {
   baseMergeCandidate,
   baseMergeCommitUnreadStep,
   baseMergeQuery,
   baseMergeReasons,
+  retargetedOnly,
   sameBaseMergeCommitUnread,
   unreadBaseMerges,
+  type BaseMergeAdoption,
   type BaseMergeFacts,
   type DeliveredBaseUnread,
 } from '../rules/base-merge.js';
 import { configuredRepositoryOf, ownMergeTarget, readOwnMergeOf } from './own-merge.js';
-import { adoptBaseMerge } from './publication.js';
+import { baseChangeImpediment } from './publication.js';
 import { recordMergeCommitCompleted } from './delivery.js';
 import { guardedChange, openCurrentWork, workExists, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
@@ -114,5 +116,52 @@ export async function recordBaseMergeWait(
       nextStep: baseMergeCommitUnreadStep(unread.work_id, unread.branch),
     };
     return 'waiting';
+  });
+}
+
+/** The verified content moves to the adopted head; the head the Reviewers verified is kept. */
+function moveVerified(publication: PublicationView, adoption: BaseMergeAdoption) {
+  const verified = publication.verified;
+  if (verified?.head === adoption.from.head && !retargetedOnly(adoption))
+    publication.verified = { ...verified, head: adoption.to.head, basisHead: verified.basisHead ?? adoption.from.head };
+}
+/** A base change the discovery recorded is lifted: the next discovery re-reads with the trunk as the base. */
+function liftBaseChange(work: WorkRecord, publication: PublicationView) {
+  if (publication.state !== 'base-changed') return;
+  publication.state = 'awaiting-discovery';
+  publication.baseChange = null;
+  work.impediments = work.impediments.filter(item => item.code !== baseChangeImpediment);
+}
+/** The history of the adoption of GitHub's rebase after the merge of the Base. */
+const adoptionHistory = (work: WorkRecord, detail: string) =>
+  work.history.push({
+    at: new Date().toISOString(),
+    event: 'publication-base-merge-adopted',
+    origin: 'controller-publication',
+    executionId: null,
+    detail: detail.slice(0, 512),
+  });
+
+/**
+ * GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's branch and head, while that pull
+ * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round). Only
+ * retargeted, the pull request keeps its head on the trunk, and the Repair onto the trunk follows.
+ */
+async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption): Promise<'adopted' | 'stale'> {
+  return guardedChange(session, work_id, openCurrentWork, work => {
+    const publication = work.publication;
+    const pull = publication?.pullRequest;
+    if (!publication || pull?.headSha !== adoption.from.head || publication.base !== adoption.from.branch) return 'stale' as const;
+    const at = new Date().toISOString();
+    publication.base = adoption.to.branch;
+    publication.pullRequest = { ...pull, base: adoption.to.branch, headSha: adoption.to.head };
+    publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), adoption.to.head])].slice(-20);
+    moveVerified(publication, adoption);
+    publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
+    liftBaseChange(work, publication);
+    publication.updatedAt = at;
+    const { from, to } = adoption;
+    adoptionHistory(work, `#${pull.number}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
+    return 'adopted' as const;
   });
 }
