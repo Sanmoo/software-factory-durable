@@ -426,10 +426,15 @@ test('a Triage under investigation keeps the Triager profile of its start, and t
   assert.equal((await requests())[0]!.state, 'publishing', 'the Triage under investigation ended with its Verdict');
   assert.deepEqual(startedByB, [], 'and it still never reached the applied profile');
   // The Triage that follows starts in the definition in force: the applied Triager profile runs it.
-  for (let poll = 0; poll < 20 && startedByB.length === 0; poll += 1) {
-    await w.poll();
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
+  await untilHolds(
+    'the next Triage to start in the definition in force',
+    async () => {
+      if (startedByB.length > 0) return true;
+      await w.poll();
+      return startedByB.length > 0;
+    },
+    20,
+  );
   assert.equal(startedByB.length >= 1, true, 'the next Triage starts in the definition in force');
   assert.notEqual(startedByB[0], attempt, 'the next Triage runs the profile of its own start, not the one before');
 });
