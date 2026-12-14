@@ -1,12 +1,12 @@
 import type { EnvironmentRef } from '../prepare.js';
 import type { BootLaunch, BootMachine, BootMachineView, BootRecord } from '../boot/life.js';
-import { bootLabelKey } from '../boot/records.js';
+import { bootDiagnosisLimits, bootLabelKey } from '../boot/records.js';
 import { bootDeleteSlackSeconds, bootWaits, type BootClock } from '../boot/cessation.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { ingressHost, type GuestIngress } from '../lambda/ssh-transport.js';
 import { guestSshPort, type IngressToken } from '../lambda/transport.js';
 import { readApiKey } from '../api-key-file.js';
-import { bootRootfs, lizardBootLog, lizardBootLogLimit } from './chroot.js';
+import { bootRootfs, lizardBootLog } from './chroot.js';
 import { describeFailure } from './failure.js';
 import { lizardEndedStates, readLizardWorkImage, type LizardWorkImage } from './image.js';
 import type { LizardProfile } from './profile.js';
@@ -90,7 +90,7 @@ export const lizardMachine =
       async diagnose() {
         const lizard = await service();
         if (!lizard) return null;
-        const read = await lizard.run(sandboxId, ['head', '-c', String(lizardBootLogLimit), lizardBootLog]);
+        const read = await lizard.run(sandboxId, ['head', '-c', String(bootDiagnosisLimits.bootLog), lizardBootLog]);
         if (!read.ok || read.value.exitCode !== 0) return null;
         return read.value.stdout ? { bootLog: read.value.stdout } : null;
       },

@@ -28,6 +28,8 @@ export type GuestTarget = { endpoint: string; port: number; token: string; user:
  * command line and never in a guest file (V2-24).
  */
 export type GuestExecRequest = { program: string; script: string; environment?: Readonly<Record<string, string>>; stdin?: Uint8Array };
+/** How much text of a refusal the host keeps: the one line an Operator reads and the most a boot record may carry of it. */
+export const refusalDetailLimit = 300;
 export type GuestRefusal = {
   /** The connection was never established, so nothing ran. */
   status: 'refused';

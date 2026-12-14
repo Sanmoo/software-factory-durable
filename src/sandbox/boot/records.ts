@@ -1,11 +1,18 @@
 import { z } from 'zod';
 import type { SandboxAdapter } from '../configuration.js';
+import { refusalDetailLimit } from '../lambda/transport.js';
 import { daytonaBootRecordFields } from '../daytona/record.js';
 import { lambdaBootRecordFields } from '../lambda/record.js';
 import { lizardBootRecordFields } from '../lizard/record.js';
 
 /** The adapters whose boots the boot life serves; each keeps its records under `<root>/<adapter>/works`. */
 export type BootAdapter = SandboxAdapter;
+
+/**
+ * How much a boot's diagnosis may carry: the beginning of the agent's boot log, and the ingress' own text. The schema and everyone who
+ * writes or reads a diagnosis take their bound from here, so a producer can never fill a record that its own reader would refuse.
+ */
+export const bootDiagnosisLimits = Object.freeze({ bootLog: 2048, ingressDetail: refusalDetailLimit });
 
 const instant = z.string().min(1);
 /**
@@ -74,8 +81,10 @@ export const bootRecordFields = {
   diagnosis: z
     .strictObject({
       at: instant,
-      ingress: z.strictObject({ status: z.number().int().min(100).max(599).optional(), detail: z.string().max(300).optional() }).optional(),
-      bootLog: z.string().max(2048).optional(),
+      ingress: z
+        .strictObject({ status: z.number().int().min(100).max(599).optional(), detail: z.string().max(bootDiagnosisLimits.ingressDetail).optional() })
+        .optional(),
+      bootLog: z.string().max(bootDiagnosisLimits.bootLog).optional(),
     })
     .optional(),
   /** v2 ticket 08 (decision 3D): the `spec/`/`instructions/` versions the host re-sent into this boot at its start, their source boot and the boots whose versions were lost. */
