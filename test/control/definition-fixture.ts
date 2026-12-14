@@ -147,6 +147,16 @@ export type DefinitionContext = {
 /** The credential file a Jira source of these flows cites, written under the installation root as the document that cites it needs. */
 export const jiraTokenFile = 'credentials/jira-token';
 
+/** The Impediment of `code` on a Work, when it carries it. */
+export const impedimentIn = (work: WorkView | undefined, code: string) => work?.impediments.find(item => item.code === code);
+
+/** Waits, while the factory keeps cycling, until the Work carries the Impediment of `code`: the exit of an origin the definition took away. */
+export const untilImpediment = (
+  h: { until(label: string, predicate: () => Promise<boolean> | boolean): Promise<void>; work(number?: number): Promise<WorkView | undefined> },
+  code: string,
+  number?: number,
+) => h.until(`the Impediment ${code}`, async () => Boolean(impedimentIn(await h.work(number), code)));
+
 /**
  * A real Control over a temporary storage, with the doubled GitHub (tracker, code repository and delivery reads), the Execution boundaries,
  * the Factory definition port the test composes and a manual polling clock the test advances one owner cycle at a time. `seed` writes a

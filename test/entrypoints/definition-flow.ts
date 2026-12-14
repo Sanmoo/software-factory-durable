@@ -7,6 +7,7 @@ import type {
   FactoryDefinitionPort,
   TicketSource,
 } from '../../src/control/index.js';
+import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { liveFactoryDefinition, type FactoryDefinitionComposer } from '../../src/entrypoints/factory-definition.js';
 
 // The definition branch of a repository as the flows drive it: the PRODUCTION port with its tip reader and its composer supplied here, never a
@@ -22,22 +23,12 @@ const definitionModels = {
 };
 
 /**
- * A Jira Ticket source as the definition declares it: the site and the project, the credential file the document cites and the routes that
- * send each component to an executable repository.
+ * A Ticket source as a Factory definition declares it: the GitHub one, or the Jira one with the site, the project, the routes and the
+ * credential file its document cites. It reaches the branch as the document reads it, so a field of the schema is written once.
  */
-export type JiraSourceContent = {
-  tracker: 'jira';
-  discover: boolean;
-  siteId: string;
-  url: string;
-  email: string;
-  tokenFile: string;
-  projectId: string;
-  label: string;
-  routes: readonly { componentId: string; repository: string }[];
-};
-/** A Ticket source as the definition declares it. */
-export type SourceContent = { tracker: 'github'; repository: string; discover: boolean } | JiraSourceContent;
+export type SourceContent = TicketSourceConfiguration;
+/** The Jira Ticket source of these flows. */
+export type JiraSourceContent = Extract<SourceContent, { tracker: 'jira' }>;
 
 /** What one Factory definition declares: the executable repositories, the dependency-only ones and the Ticket sources. */
 export type DefinitionContent = {
@@ -51,7 +42,7 @@ export function definitionFlow(context: { root: string; ports: AdapterExecutionP
   publish: (content: DefinitionContent) => void;
 } {
   const commitOf = (sequence: number) => String(sequence).repeat(40);
-  /** What the Control gets of a Ticket source: the shape it reads, without the credential file the document cites. */
+  /** What the Control gets of a declared Ticket source: the shape it reads, without the credential file the document cites. */
   const ticketSource = (source: SourceContent): TicketSource =>
     source.tracker === 'github'
       ? { tracker: 'github', repository: source.repository, discover: source.discover }
@@ -63,6 +54,7 @@ export function definitionFlow(context: { root: string; ports: AdapterExecutionP
           label: source.label,
           discover: source.discover,
           routes: source.routes.map(route => ({ componentId: route.componentId, repository: route.repository })),
+          linkTypes: source.linkTypes.map(item => ({ id: item.id, blocks: item.blocks })),
         };
   const composition = (content: DefinitionContent): FactoryDefinitionInForce => ({
     execution: context.ports,
@@ -79,21 +71,7 @@ export function definitionFlow(context: { root: string; ports: AdapterExecutionP
       models: definitionModels,
       repositories: content.repositories.map(({ repository, base, installationId, workflows }) => ({ repository, base, installationId, workflows })),
       dependencyRepositories: (content.dependencyRepositories ?? []).map(({ repository, installationId }) => ({ repository, installationId })),
-      ticketSources: (content.sources ?? []).map(source =>
-        source.tracker === 'github'
-          ? { tracker: 'github', repository: source.repository, discover: source.discover }
-          : {
-              tracker: 'jira',
-              discover: source.discover,
-              siteId: source.siteId,
-              url: source.url,
-              email: source.email,
-              tokenFile: source.tokenFile,
-              projectId: source.projectId,
-              label: source.label,
-              routes: source.routes.map(route => ({ componentId: route.componentId, repository: route.repository })),
-            },
-      ),
+      ticketSources: [...(content.sources ?? [])],
     });
   let tip = { commit: commitOf(1), content: context.content };
   let sequence = 1;
@@ -102,21 +80,7 @@ export function definitionFlow(context: { root: string; ports: AdapterExecutionP
     composed: composition({
       repositories: definition.repositories,
       dependencyRepositories: definition.dependencyRepositories.map(entry => ({ ...entry, workflows: false })),
-      sources: definition.ticketSources.map(source =>
-        source.tracker === 'github'
-          ? { tracker: 'github', repository: source.repository, discover: source.discover }
-          : {
-              tracker: 'jira',
-              discover: source.discover,
-              siteId: source.siteId,
-              url: source.url,
-              email: source.email,
-              tokenFile: source.tokenFile,
-              projectId: source.projectId,
-              label: source.label,
-              routes: source.routes.map(route => ({ componentId: route.componentId, repository: route.repository })),
-            },
-      ),
+      sources: definition.ticketSources,
     }),
   });
   const port = liveFactoryDefinition(

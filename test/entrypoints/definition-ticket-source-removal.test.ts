@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ticketSourceRemovedImpediment, type WorkView } from '../../src/control/index.js';
-import { definitionHarness, jiraTokenFile, type DefinitionContext } from '../control/definition-fixture.js';
+import { ticketSourceRemovedImpediment } from '../../src/control/index.js';
+import { definitionHarness, impedimentIn, jiraTokenFile, untilImpediment, type DefinitionContext } from '../control/definition-fixture.js';
 import { definitionFlow, type DefinitionContent, type JiraSourceContent } from './definition-flow.js';
 import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { card, jiraSource, site } from '../control/jira-doubles.js';
+import { remainingMs } from '../runner/budget.js';
 
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite) and the production Factory definition port, whose branch read
 // and composition the test supplies as the Host does. Doubled: GitHub (tracker and code repository), Jira, the Sandbox host, Workers and
@@ -18,16 +19,9 @@ const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext
 const githubSource = { tracker: 'github' as const, repository: scope.repository, discover: true };
 const withTheSource = () => definitionOf({ repositories: [scope], sources: [githubSource] });
 
-/** Waits until the Work carries the Impediment of the removed Ticket source while the factory keeps cycling. */
-const untilImpediment = (
-  h: { until(label: string, predicate: () => Promise<boolean> | boolean): Promise<void>; work(number?: number): Promise<WorkView | undefined> },
-  number?: number,
-) => h.until('the Impediment of the removed Ticket source', async () => Boolean(impedimentIn(await h.work(number))));
-const impedimentIn = (work?: WorkView) => work?.impediments.find(item => item.code === ticketSourceRemovedImpediment);
-
 test(
   'a Ticket source the definition removes stops its open Work with the Operator Impediment, never interrupting the Execution it fixed',
-  { timeout: 120000 },
+  { timeout: remainingMs() },
   async t => {
     let release!: () => void;
     const hang = new Promise<void>(resolve => (release = resolve));
@@ -43,9 +37,9 @@ test(
     // The operator merges a definition that keeps the repository and no longer lists the source: it is in force from the end of that cycle.
     h.definition.publish({ repositories: [scope], sources: [] });
     await h.cycle();
-    await untilImpediment(h);
+    await untilImpediment(h, ticketSourceRemovedImpediment);
     const stopped = (await h.work())!;
-    const impediment = impedimentIn(stopped)!;
+    const impediment = impedimentIn(stopped, ticketSourceRemovedImpediment)!;
     assert.deepEqual(
       [impediment.owner, stopped.result, ['reserved', 'started'].includes(stopped.execution!.state)],
       ['operator', 'open', true],
@@ -102,7 +96,7 @@ test(
 
 test(
   'the Ticket source coming back lifts the Impediment by itself, and the Discovery that follows recovers a merge made meanwhile',
-  { timeout: 120000 },
+  { timeout: remainingMs() },
   async t => {
     const h = await definitionHarness(t, {
       remote: { pulls: {}, issues: [remoteIssue(3)] },
@@ -116,7 +110,7 @@ test(
     // The operator merges a definition that keeps the repository and drops the source.
     h.definition.publish({ repositories: [scope], sources: [] });
     await h.cycle();
-    await untilImpediment(h);
+    await untilImpediment(h, ticketSourceRemovedImpediment);
     const reads = h.delivery.calls.length;
     // A merge happens in the interval: the Factory neither reads it nor finishes the Work while the source is out.
     h.pulls.pull = merged();
@@ -153,7 +147,7 @@ test(
   },
 );
 
-test('the Operator cancels the Work a removed Ticket source stopped, and the Work is the one cancelled', { timeout: 120000 }, async t => {
+test('the Operator cancels the Work a removed Ticket source stopped, and the Work is the one cancelled', { timeout: remainingMs() }, async t => {
   const h = await definitionHarness(t, {
     remote: { pulls: {}, issues: [remoteIssue(3), remoteIssue(7)] },
     seed: async session => {
@@ -165,7 +159,7 @@ test('the Operator cancels the Work a removed Ticket source stopped, and the Wor
   const work_id = (await h.work(3))!.work_id;
   h.definition.publish({ repositories: [scope], sources: [] });
   await h.cycle();
-  await untilImpediment(h, 3);
+  await untilImpediment(h, ticketSourceRemovedImpediment, 3);
   // `cancel` on the installation is the other exit of the Impediment.
   const cancelled = await h.accept({ request_id: 'cancel-1', operation: 'cancel', work_id, origin: 'local-cli' });
   assert.equal((cancelled as { outcome: string }).outcome, 'accepted');
@@ -181,7 +175,7 @@ test('the Operator cancels the Work a removed Ticket source stopped, and the Wor
 
 test(
   'a Jira Work loses the Card source of its site and project: the Impediment is the same, and the source coming back lifts it',
-  { timeout: 120000 },
+  { timeout: remainingMs() },
   async t => {
     let release!: () => void;
     const hang = new Promise<void>(resolve => (release = resolve));
@@ -196,6 +190,7 @@ test(
       projectId: '10010',
       label: 'factory-ready',
       routes: [{ componentId: '10022', repository: scope.repository }],
+      linkTypes: [],
     };
     const h = await definitionHarness(t, {
       remote: { pulls: {}, issues: [] },
@@ -214,9 +209,9 @@ test(
     // The definition keeps the destination repository and no longer lists the Jira source.
     h.definition.publish({ repositories: [scope], sources: [] });
     await h.cycle();
-    await h.until('the Impediment of the removed Jira source', async () => Boolean(impedimentIn(await jiraWork())));
+    await h.until('the Impediment of the removed Jira source', async () => Boolean(impedimentIn(await jiraWork(), ticketSourceRemovedImpediment)));
     const stopped = (await jiraWork())!;
-    const impediment = impedimentIn(stopped)!;
+    const impediment = impedimentIn(stopped, ticketSourceRemovedImpediment)!;
     assert.deepEqual([impediment.owner, stopped.result], ['operator', 'open'], 'the Work is not cancelled');
     assert.match(impediment.nextStep, /`ticketSources`/);
     assert.match(impediment.nextStep, /10010/, 'the next step names the Jira project it lost');
@@ -235,7 +230,7 @@ test(
     // The source comes back: the Impediment leaves by itself and the Work goes on.
     h.definition.publish({ repositories: [scope], sources: [jiraContent] });
     await h.cycle();
-    await h.until('the Impediment lifted', async () => !impedimentIn(await jiraWork()));
+    await h.until('the Impediment lifted', async () => !impedimentIn(await jiraWork(), ticketSourceRemovedImpediment));
     const resumed = (await jiraWork())!;
     assert.deepEqual([resumed.work_id, resumed.result], [work_id, 'open']);
     assert.ok(
