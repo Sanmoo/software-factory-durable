@@ -146,6 +146,34 @@ export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, req
 /** The format of the session each Harness preserves: the Pi's JSONL v3, read by its header; the Claude Code's own, opaque to the Factory. */
 export const sessionFormats = { pi: 'pi-session-jsonl-v3', 'claude-code': 'claude-code-native' } as const;
 export type SessionFormat = (typeof sessionFormats)[Harness];
+/** The name of a preserved session copy under the Work's Records `sessions/` directory: `<execution>` or `<execution>--rv-<16 hex>`, without `.jsonl`. */
+export const preservedSessionCopyName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--rv-[0-9a-f]{16})?$/;
+/** One preserved session copy the Work's retention recorded, as the Retro asks for it. */
+export type RetroSessionCopy = {
+  name: string;
+  role: 'builder' | 'reviewer';
+  sha256: string;
+  state: 'preserved' | 'lost' | 'failed';
+  code: string | null;
+  /** Whether the Work kept the usage record only a Claude Code worker writes beside the session. */
+  usage: boolean;
+};
+/** One Execution of a handed Work, as the sessions it left are looked up. */
+export type RetroSessionExecution = {
+  executionId: string;
+  /** The boot's runtime tree holding the Execution's sessions (host-only), or null when none was recorded. */
+  boot: string | null;
+  /** The Builder session the Execution returned, with the ref, hash and format its record names. */
+  builder: { ref: string; sha256: string; format: SessionFormat } | null;
+  /** The copies its retention recorded, in the order it recorded them. */
+  copies: readonly RetroSessionCopy[];
+};
+/** What the Retro hands to the session reader: the Work id and its Executions, oldest first. */
+export type RetroSessionsRequest = { workId: string; executions: readonly RetroSessionExecution[] };
+/** One session of a handed Work, read confined in the format its Harness wrote, or the code that kept it out. */
+export type RetroSessionRead =
+  | { state: 'read'; role: 'builder' | 'reviewer'; executionId: string; format: SessionFormat; name: string; data: Uint8Array }
+  | { state: 'unavailable'; role: 'builder' | 'reviewer'; executionId: string; format: SessionFormat | null; name: string; code: string };
 /**
  * The runtime profile of a Claude Code session: the version of the binary the release's pinned Agent SDK brings (its `claudeCodeVersion`).
  * A test keeps it equal to the installed package.

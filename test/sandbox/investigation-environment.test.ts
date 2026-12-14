@@ -1,7 +1,7 @@
 // Layer R: the real mechanisms of the Investigation Environment, one scenario each. Real bubblewrap
 // inside a real transient unit of the user manager. Without bubblewrap these tests FAIL; they never skip. A host without the user
 // manager does not run them (`requires` in test/tiers.json).
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -9,88 +9,20 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import {
-  createInvestigationEnvironment,
-  investigationEnvironmentRoot,
-  triageOccupantKind,
-  type InvestigationCommandResult,
-  type InvestigationLimits,
-  type InvestigationOccupantKind,
-  type InvestigationRecord,
-} from '../../src/sandbox/index.js';
-import { until, untilHolds } from '../runner/budget.js';
+import type { InvestigationRecord } from '../../src/sandbox/index.js';
+import { untilHolds } from '../runner/budget.js';
+import { completed, credential, openAttempt } from './investigation-attempt.fixture.js';
 
 const run = promisify(execFile);
-const fixture = fileURLToPath(new URL('./investigation-agent-fixture.js', import.meta.url));
-const credential = `canary-${randomBytes(8).toString('hex')}`;
-const cleanups: (() => Promise<unknown>)[] = [];
-after(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-});
-
-/**
- * One real attempt: a Factory root (shared when two occupants of one installation are opened), the port of its occupant over that
- * occupant's own directory, and the fixture agent running inside the attempt's unit.
- */
-async function openAttempt(limits: InvestigationLimits, options: { occupantKind?: InvestigationOccupantKind; reference?: string; factoryRoot?: string } = {}) {
-  const occupantKind = options.occupantKind ?? triageOccupantKind;
-  const factoryRoot = options.factoryRoot ?? (await mkdtemp(join(tmpdir(), 'fie-')));
-  const root = investigationEnvironmentRoot(occupantKind, factoryRoot);
-  const port = createInvestigationEnvironment({ occupantKind, root, factoryRoot });
-  const attempt = options.reference ?? `t${randomBytes(6).toString('hex')}-1`;
-  const socket = join(factoryRoot, `agent-${occupantKind}-${attempt}.sock`);
-  const intent = await port.plan(attempt);
-  const opened = await port.open(intent, {
-    limits,
-    agent: {
-      executable: process.execPath,
-      argv: [fixture, root, factoryRoot, occupantKind, attempt, socket],
-      env: { GH_TOKEN: credential, FACTORY_MCP_TOKEN: credential },
-    },
-  });
-  cleanups.push(async () => {
-    await port.stop(intent);
-    // Only the Factory root this attempt created itself goes; a shared one belongs to whoever opened it.
-    if (!options.factoryRoot) await rm(factoryRoot, { recursive: true, force: true });
-  });
-  assert.equal(opened.status, 'success', JSON.stringify(opened));
-  assert.ok(opened.status === 'success');
-  const exec = (command: string, cwd?: string) =>
-    until(`the agent of ${attempt} answering ${command}`, async () => {
-      try {
-        return await new Promise<InvestigationCommandResult>((resolve, reject) => {
-          let answer = '';
-          const connection = connect(socket);
-          connection.setEncoding('utf8');
-          connection.on('error', reject);
-          connection.on('data', chunk => (answer += chunk));
-          connection.on('end', () => resolve(JSON.parse(answer) as InvestigationCommandResult));
-          connection.on('connect', () => connection.write(`${JSON.stringify({ command, cwd })}\n`));
-        });
-      } catch (error) {
-        // Only the agent not listening yet is retried; a command is never sent twice.
-        if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED')) return undefined;
-        throw error;
-      }
-    });
-  return { port, factoryRoot, root, attempt, socket, intent, record: opened.record, mounts: opened.mounts, exec };
-}
-
-const completed = (result: InvestigationCommandResult) => {
-  assert.equal(result.status, 'completed', JSON.stringify(result));
-  assert.ok(result.status === 'completed');
-  return result;
-};
 const cgroupProcesses = async (record: InvestigationRecord) => {
   const uid = process.getuid?.();
   const procs = await readFile(`/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/${record.unit}/cgroup.procs`, 'utf8');
   return procs.trim().split('\n').filter(Boolean).length;
 };
 
-test('a command inside the confinement has no network, no write outside the temporary space, no /home, no Factory root and no credential variable', async () => {
-  const environment = await openAttempt({ memoryGiB: 2, processes: 512, commandSeconds: 120 });
+test('a command inside the confinement has no network, no write outside the temporary space, no /home, no Factory root and no credential variable', async t => {
+  const environment = await openAttempt(t, { memoryGiB: 2, processes: 512, commandSeconds: 120 });
   const { exec } = environment;
 
   // Network: the same command reaches a server on the Host from the Host, and nothing from inside.
@@ -100,7 +32,7 @@ test('a command inside the confinement has no network, no write outside the temp
     connection.end();
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  cleanups.push(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const dial = `exec 3<>/dev/tcp/127.0.0.1/${(server.address() as AddressInfo).port}`;
   await run('/usr/bin/bash', ['-c', dial]);
   await untilHolds('the Host server seeing the control connection', () => connections === 1);
@@ -160,9 +92,9 @@ test('a command inside the confinement has no network, no write outside the temp
   assert.deepEqual(await readdir(environment.root), []);
 });
 
-test('a command past its time is killed and its error returned without ending the environment; large output is truncated with a notice', async () => {
+test('a command past its time is killed and its error returned without ending the environment; large output is truncated with a notice', async t => {
   // The injected deadline: 1 s instead of the 120 s of the installation default.
-  const environment = await openAttempt({ memoryGiB: 2, processes: 512, commandSeconds: 1, outputBytes: 1000 });
+  const environment = await openAttempt(t, { memoryGiB: 2, processes: 512, commandSeconds: 1, outputBytes: 1000 });
   const { exec } = environment;
   assert.equal(completed(await exec('echo ready')).output, 'ready\n');
 
@@ -180,8 +112,8 @@ test('a command past its time is killed and its error returned without ending th
   assert.equal(completed(await exec('echo small')).notice, undefined);
 });
 
-test('the stop of an attempt is confirmed by the inactive unit of the same invocation with an empty cgroup', async () => {
-  const environment = await openAttempt({ memoryGiB: 2, processes: 512, commandSeconds: 120 });
+test('the stop of an attempt is confirmed by the inactive unit of the same invocation with an empty cgroup', async t => {
+  const environment = await openAttempt(t, { memoryGiB: 2, processes: 512, commandSeconds: 120 });
   const { port, record, exec } = environment;
   assert.match(record.invocation ?? '', /^[0-9a-f]{32}$/);
   assert.equal(record.unit, `factory-triage-${environment.attempt}.service`);
@@ -206,14 +138,14 @@ test('the stop of an attempt is confirmed by the inactive unit of the same invoc
   assert.deepEqual(await readdir(environment.root), []);
 });
 
-test('an attempt of another occupant mounts a Host directory that is not a clone read-only, keeps only its own loopback, and neither occupant reaches the other', async () => {
+test('an attempt of another occupant mounts a Host directory that is not a clone read-only, keeps only its own loopback, and neither occupant reaches the other', async t => {
   // One installation root and one reference: the type names the unit and the attempt's directory, so nothing collides.
   const factoryRoot = await mkdtemp(join(tmpdir(), 'fie-two-'));
-  cleanups.push(() => rm(factoryRoot, { recursive: true, force: true }));
+  t.after(() => rm(factoryRoot, { recursive: true, force: true }));
   const reference = `t${randomBytes(6).toString('hex')}-1`;
   const limits = { memoryGiB: 2, processes: 512, commandSeconds: 120 };
-  const triage = await openAttempt(limits, { factoryRoot, reference });
-  const retrospection = await openAttempt(limits, { occupantKind: 'retrospection', factoryRoot, reference });
+  const triage = await openAttempt(t, limits, { factoryRoot, reference });
+  const retrospection = await openAttempt(t, limits, { occupantKind: 'retrospection', factoryRoot, reference });
   assert.equal(triage.record.unit, `factory-triage-${reference}.service`);
   assert.equal(retrospection.record.unit, `factory-retrospection-${reference}.service`);
   assert.deepEqual([await readdir(triage.root), await readdir(retrospection.root)], [[reference], [reference]]);

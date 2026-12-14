@@ -24,8 +24,9 @@ judge, not an order.
 - The sessions themselves, under the sessions mount: the preserved session of the Builder and of the Reviewers of every Execution of
   each handed Work, in the format its Harness wrote them (Pi or Claude Code), read-only. The index names each one with its role, the
   Execution, the format and the path the commands of this environment read it at; a session the Factory could not hand over — unsafe,
-  altered or missing — is listed as unavailable with its code. Nothing else of the runtime tree is here: no profile, no credential; no
-  session of a Work that was not handed to this Retro, and none of a Triage.
+  altered or missing — is listed as unavailable with its code, and `unknown` in place of the format when the Work's record does not name
+  it. Nothing else of the runtime tree is here: no profile, no credential; no session of a Work that was not handed to this Retro, and
+  none of a Triage.
 - The clone of the repository at the tip of its base, with its history, read-only. Nothing else: there is no network and no tracker
   credential in this environment, and no way to write.
 
