@@ -13,7 +13,9 @@ const source = 'assets/skill-pack-source';
 const manifestPath = `${source}/manifest.json`;
 const versionsPath = 'assets/skill-pack-versions.json';
 const idsPath = 'src/contracts/skill-pack.ts';
-// A commit identity of the test's own, so no ambient configuration decides what the repository holds.
+// A commit identity of the test's own, so no ambient configuration decides what the repository holds. The GIT_ variables of an enclosing
+// hook or shell (GIT_DIR, GIT_INDEX_FILE, ...) are dropped: the fixture never reaches another repository, the shared checkout above all.
+const ambient = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
 const identity = {
   GIT_AUTHOR_NAME: 'f',
   GIT_AUTHOR_EMAIL: 'f@x',
@@ -58,7 +60,7 @@ const publishedOf = (repo: Repo) => (JSON.parse(repo.read(versionsPath)) as { pu
 function repository() {
   const dir = mkdtempSync(join(tmpdir(), 'skill-pack-version-'));
   const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ...identity }, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...ambient, ...identity }, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);

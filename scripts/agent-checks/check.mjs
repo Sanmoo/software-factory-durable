@@ -32,10 +32,13 @@ const add = (code, path, target) => findings.push(target === undefined ? { code,
 // The engineering harness's Guides (docs/guides/, docs/adr/, GLOSSARY.md, AGENTS.md): links, paths and commands are checked.
 const guide = path => path === 'AGENTS.md' || path === 'GLOSSARY.md' || path.startsWith('docs/guides/') || path.startsWith('docs/adr/');
 const active = path => guide(path) || path.startsWith('docs/agents/') || path.startsWith('.scratch/software-factory-v2/');
-// A command is a check tool followed by an argument; a Guide names only the Entry Points, the full Entry Point's modes and the one
-// command a reader runs by hand to write a version of the skill pack (docs/adr/0005-skill-packs-built-from-git.md).
+// A command is a check tool followed by an argument; a Guide names only the Entry Points, the full Entry Point's modes and the hand-run
+// commands it needs to name.
 const tools = new Set(['npm', 'npx', 'node', 'tsc', 'eslint', 'depcruise', 'prettier', 'gitleaks', 'stryker', 'cucumber-js', 'scripts/test-runner/run']);
-const entryPoints = new Set(['npm run test:fast', 'npm run test:ci', 'npm run test:full', 'npm run skill-pack:version']);
+const entryPoints = new Set(['npm run test:fast', 'npm run test:ci', 'npm run test:full']);
+// The commands a reader runs by hand, never an Entry Point: the ADR says how a version of the skill pack is written, and nothing runs it
+// for a change (docs/adr/0005-skill-packs-built-from-git.md).
+const handRun = new Set(['npm run skill-pack:version']);
 function commandsIn(text) {
   const spans = [...text.matchAll(/`([^`\n]+)`/g)].map(match => match[1]);
   let fence = null;
@@ -198,7 +201,7 @@ try {
       };
       if (!(await exists(fromRoot)) && !(await exists(fromFile))) add('MISSING_PATH', path, target);
     }
-    for (const command of commandsIn(text)) if (!entryPoints.has(command)) add('NON_ENTRY_POINT_COMMAND', path, command);
+    for (const command of commandsIn(text)) if (!entryPoints.has(command) && !handRun.has(command)) add('NON_ENTRY_POINT_COMMAND', path, command);
   }
 } catch {
   add('REPOSITORY_UNAVAILABLE', '.');
