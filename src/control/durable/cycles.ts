@@ -751,7 +751,8 @@ export async function recordDefinitionRemoval(
     work => {
       const change = changeOf(work);
       if (!definitionRemovalChanged(change)) return 'unchanged' as const;
-      work.impediments = [...work.impediments.filter(item => !change.remove.includes(item.code)), ...change.add];
+      removeImpediments(work, change.remove);
+      for (const impediment of change.add) addImpediment(work, impediment);
       for (const event of change.events) history(work, event.event, 'controller-cycles', event.detail, at);
       return 'recorded' as const;
     },

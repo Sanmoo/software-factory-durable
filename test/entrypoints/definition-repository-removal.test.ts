@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { repositoryRemovedImpediment, type WorkView } from '../../src/control/index.js';
-import { definitionHarness, seedUnpublishedClaim, type DefinitionContext } from '../control/definition-fixture.js';
+import { repositoryRemovedImpediment } from '../../src/control/index.js';
+import { definitionHarness, seedUnpublishedClaim, untilImpediment, type DefinitionContext } from '../control/definition-fixture.js';
 import { definitionFlow, type DefinitionContent } from './definition-flow.js';
 import { markDelivered, merged, seedPublishedWork } from '../control/delivery-fixture.js';
-import { remainingMs } from '../runner/budget.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
+import { remainingMs } from '../runner/budget.js';
 
 // Flow level: the real Control (its cycle desk, dispatcher, Pi Durable and SQLite) and the production Factory definition port, whose branch read
 // and composition the test supplies as the Host does. Doubled: GitHub (tracker and code repository), the Sandbox host, Workers and credentials.
@@ -20,13 +20,6 @@ const definitionOf = (initial: DefinitionContent) => (context: DefinitionContext
 };
 const appSource = { tracker: 'github' as const, repository: scope.repository, discover: true };
 const openDefinition = () => definitionOf({ repositories: [scope], sources: [appSource] });
-
-const impedimentIn = (work?: WorkView) => work?.impediments.find(item => item.code === repositoryRemovedImpediment);
-/** Waits until the Work of the removed repository carries the Impediment while the factory keeps cycling. */
-const untilImpediment = (
-  h: { until(label: string, predicate: () => Promise<boolean> | boolean): Promise<void>; work(number?: number): Promise<WorkView | undefined> },
-  number?: number,
-) => h.until('the Impediment of the removed repository', async () => Boolean(impedimentIn(await h.work(number))));
 
 test(
   'a repository the definition removes stops its open Work with the Operator Impediment, never interrupting the Execution it fixed',
@@ -46,7 +39,7 @@ test(
     // The operator merges a definition that no longer lists the repository: it is in force from the end of that cycle.
     h.definition.publish({ repositories: [] });
     await h.cycle();
-    await untilImpediment(h);
+    await untilImpediment(h, repositoryRemovedImpediment);
     const stopped = (await h.work())!;
     const impediment = stopped.impediments.find(item => item.code === repositoryRemovedImpediment)!;
     assert.deepEqual([impediment.owner, stopped.result, ['reserved', 'started'].includes(stopped.execution!.state)], ['operator', 'open', true]);
@@ -110,7 +103,7 @@ test(
     // The operator merges a definition without the repository.
     h.definition.publish({ repositories: [] });
     await h.cycle();
-    await untilImpediment(h);
+    await untilImpediment(h, repositoryRemovedImpediment);
     const reads = h.delivery.calls.length;
     const calls = h.github.calls.length;
     // A merge happens in the interval: the Factory neither reads it nor finishes the Work while the repository is out.
@@ -156,7 +149,7 @@ test('a repository moved to dependencyRepositories counts as removed for its ope
   await h.until('the own pull request of the Work is read', () => h.delivery.calls.length > 0);
   h.definition.publish({ repositories: [], dependencyRepositories: [scope] });
   await h.cycle();
-  await untilImpediment(h);
+  await untilImpediment(h, repositoryRemovedImpediment);
   const reads = h.github.calls.length;
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
   const work = (await h.work())!;
@@ -177,7 +170,7 @@ test('the Operator cancels the Work a removed repository stopped, and the Cleanu
   const delivered_id = (await h.work(7))!.work_id;
   h.definition.publish({ repositories: [] });
   await h.cycle();
-  await untilImpediment(h, 3);
+  await untilImpediment(h, repositoryRemovedImpediment, 3);
   // `cancel` on the installation is the other exit of the Impediment: the Work is cancelled, and nothing else of it was.
   const cancelled = await h.accept({ request_id: 'cancel-1', operation: 'cancel', work_id, origin: 'local-cli' });
   assert.equal((cancelled as { outcome: string }).outcome, 'accepted');
@@ -223,7 +216,7 @@ test('a comment the Work still owes waits for the repository to come back: nothi
       await seedUnpublishedClaim(session, await seedPublishedWork(session), 'The Software Factory took this Ticket and works on it while it has the label.');
     },
   });
-  await untilImpediment(h);
+  await untilImpediment(h, repositoryRemovedImpediment);
   for (let pass = 0; pass < 2; pass += 1) await h.cycle();
   const waiting = (await h.work())!;
   assert.deepEqual(
