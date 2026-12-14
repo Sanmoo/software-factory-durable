@@ -92,6 +92,9 @@ async function harness(
     session,
     access,
     ports: doubles.ports,
+    // The caller resolves the composition each Execution runs; this harness runs every Execution in its composed ports.
+    portsFor: () => doubles.ports,
+    accessFor: () => access,
     readWorks: async () => [(await readWork(session, work_id))!],
     paused: async () => facts.paused,
     clock: mono.clock,

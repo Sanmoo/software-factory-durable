@@ -6,7 +6,15 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
-import { openControl, type ListView, type FactoryDefinitionPort, type PollingClock, type TriagePorts, type WorkView } from '../../src/control/index.js';
+import {
+  openControl,
+  type AdapterExecutionPorts,
+  type ListView,
+  type FactoryDefinitionPort,
+  type PollingClock,
+  type TriagePorts,
+  type WorkView,
+} from '../../src/control/index.js';
 import {
   composeProductionAccess,
   composeProductionExecution,
@@ -401,15 +409,19 @@ export async function runComposedControl(
   const dir = input.storage ?? (await mkdtemp(join(tmpdir(), 'factory-lambda-')));
   const time = manualClock();
   const session = { jumpCalendar: false, calendar: 0 };
+  // What Control is opened with, returned as it is: a world whose Factory definition applies another one hands these very objects to its
+  // definition port, so the application replaces the definition in force with the world's own composition.
+  const execution: AdapterExecutionPorts = {
+    ...ports,
+    calendar: { now: () => Date.now() + session.calendar },
+    ...(input.executionClock ? { clock: input.executionClock } : {}),
+  };
+  const access = composeProductionAccess({ github, effective: configured, ...(input.sources?.jira ? { jira: { transport: input.sources.jira } } : {}) });
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: inventory,
-    execution: {
-      ...ports,
-      calendar: { now: () => Date.now() + session.calendar },
-      ...(input.executionClock ? { clock: input.executionClock } : {}),
-    },
-    access: composeProductionAccess({ github, effective: configured, ...(input.sources?.jira ? { jira: { transport: input.sources.jira } } : {}) }),
+    execution,
+    access,
     polling: { intervalSeconds: 60, clock: time.clock },
     ...(input.triage ? { triage: input.triage } : {}),
     ...(input.definition ? { definition: input.definition } : {}),
@@ -441,7 +453,7 @@ export async function runComposedControl(
       },
       10,
     );
-  return { ports, control, running, stop, time, session, work, settle, storage: dir };
+  return { ports, execution, access, triage: input.triage, control, running, stop, time, session, work, settle, storage: dir };
 }
 
 /** All the Executions of a Work, the previous ones first. */

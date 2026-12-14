@@ -3,7 +3,17 @@ import { once } from 'node:events';
 import { access, mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { Control, ControlStatus, ListView, QuestionView, RefusedTicketView, ShowView, TriageDetailView, TriagePorts } from '../../src/control/index.js';
+import type {
+  Control,
+  ControlStatus,
+  FactoryDefinitionInForce,
+  ListView,
+  QuestionView,
+  RefusedTicketView,
+  ShowView,
+  TriageDetailView,
+  TriagePorts,
+} from '../../src/control/index.js';
 import { serveDashboard } from '../../src/dashboard/index.js';
 import {
   liveFactoryDefinition,
@@ -513,7 +523,10 @@ export class FactoryWorld {
     });
     const triage = await this.triagePorts(sandboxed, agents);
     const under = sandboxed.composition(agents.launcher);
-    const definition = await this.definitionRepository(sandboxed, 'lambda' in under ? under.lambda : undefined);
+    // The composition of the world's definition: filled with the world's own composed objects once the controller is composed, and what
+    // the definition port gives Control when a tip is applied. A definition of this world decides only whether this Release composes it.
+    const composition: FactoryDefinitionInForce = {};
+    const definition = await this.definitionRepository(sandboxed, 'lambda' in under ? under.lambda : undefined, composition);
     /**
      * A controller over the production composition: on a new storage, or on the storage of a stopped one. With the Factory definition in
      * its repository, its start applies the tip of the branch, as `factory run` does, and its `status` names the commit.
@@ -538,6 +551,11 @@ export class FactoryWorld {
         executionClock: this.executionClock.clock,
         ...(this.inventoryAtStart ? { inventory: true } : {}),
         ...(watch ? { definition: watch } : {}),
+      });
+      Object.assign(composition, {
+        execution: run.execution,
+        access: run.access,
+        ...(run.triage ? { triage: run.triage } : {}),
       });
       return { ...run, control: withFactoryDefinition(run.control, watch) };
     };
@@ -588,6 +606,7 @@ export class FactoryWorld {
   private async definitionRepository(
     sandboxed: Pick<Awaited<ReturnType<typeof lambdaWorld>>, 'world' | 'github'>,
     lambda: Parameters<typeof composeFactoryDefinition>[0]['lambda'],
+    composition: FactoryDefinitionInForce,
   ) {
     if (this.definitionCommits.length === 0) return undefined;
     const [first] = this.definitionCommits;
@@ -612,16 +631,16 @@ export class FactoryWorld {
         ...(lambda ? { lambda } : {}),
       }),
     );
-    // The definitions of the world are all composed the same way (its own agents, its own Triage): the composition of a tip decides only
-    // whether this release COMPOSES it, which is what a refused tip reports. An application replaces nothing in the running control.
-    const applied: FactoryDefinitionComposer<Record<string, never>> = async definition => {
+    // Every definition of this world is composed over its own agents and its own Triage: the composition of a tip decides only whether this
+    // Release COMPOSES it (what a refused tip reports), and the port gives Control the world's composition, which is what runs.
+    const applied: FactoryDefinitionComposer<FactoryDefinitionInForce> = async definition => {
       const result = await compose(definition);
-      return result.status === 'composed' ? { status: 'composed', composed: {} } : result;
+      return result.status === 'composed' ? { status: 'composed', composed: composition } : result;
     };
     return async () =>
       liveFactoryDefinition(
         root,
-        (({ report }) => ({ report: { ...report, commit: report.commit! }, composed: {} }))(
+        (({ report }) => ({ report: { ...report, commit: report.commit! }, composed: composition }))(
           await repositoryFactoryDefinition(root, definitionSource, readTip, false, applied),
         ),
         readTip,

@@ -357,11 +357,12 @@ export type ConductorDependencies = {
   ports: AdapterExecutionPorts;
   /**
    * The composition the Execution FIXED at its dispatch: an Execution runs, to its end, the models, the Harness, the timeouts, the budgets,
-   * the MCP Profiles and the repository access it fixed, even when a newer definition was applied meanwhile. Absent: `ports`.
+   * the MCP Profiles and the repository access it fixed, even when a newer definition was applied meanwhile. The caller resolves what an
+   * Execution without a fixed definition runs (the definition in force), so no other layer repeats that rule.
    */
-  portsFor?(execution: ExecutionView): AdapterExecutionPorts;
-  /** The repository access of the definition the Execution fixed; absent: `access`. */
-  accessFor?(execution: ExecutionView): AccessDependencies;
+  portsFor(execution: ExecutionView): AdapterExecutionPorts;
+  /** The repository access of the definition the Execution fixed, as resolved by the same caller. */
+  accessFor(execution: ExecutionView): AccessDependencies;
   readWorks(): Promise<WorkRecord[]>;
   paused(): Promise<boolean>;
   questionRecorded?(): void;
@@ -1581,9 +1582,9 @@ function conductorOf(deps: ConductorDependencies) {
   function execute(work: WorkRecord, execution: ExecutionView, pass: string) {
     const { executionId } = execution;
     // The composition this Execution fixed at its dispatch: a later application never reaches it.
-    const fixation = () => deps.portsFor?.(execution) ?? deps.ports;
+    const fixation = () => deps.portsFor(execution);
     // The repository access of the definition it fixed: its scope, its installation and its credentials are the ones of the dispatch.
-    const access = () => deps.accessFor?.(execution) ?? deps.access;
+    const access = () => deps.accessFor(execution);
     // Every Sandbox operation of this Execution goes to the adapter it was admitted on.
     const ports = onAdapter(fixation(), execution.adapter);
     const configured = access().repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase())!;
