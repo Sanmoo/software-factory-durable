@@ -312,6 +312,17 @@ export async function startQueuedRetro(session: Session, retro_id: string, deps:
   }, BACKGROUND_CONTEXT);
 }
 
+/** The Retros of one repository, in arrival order: the one reading the schedule and the status share. */
+const retrosOf = (records: readonly RetroRecord[], repository: string) =>
+  records.filter(record => record.repository.toLowerCase() === repository.toLowerCase()).sort((a, b) => a.sequence - b.sequence);
+
+/** The start (ms) of the last Retro of the repository that started, or null when none did: the instant its period counts from. */
+const lastStartedAtOf = (records: readonly RetroRecord[]): number | null =>
+  records
+    .flatMap(record => (record.startedAt === null ? [] : [Date.parse(record.startedAt)]))
+    .filter(Number.isFinite)
+    .reduce<number | null>((latest, at) => (latest === null || at > latest ? at : latest), null);
+
 /** What the schedule reads of one repository: the start of its last Retro, whether one is pending, whether an eligible Work exists. */
 export type RetroRepositoryFacts = { lastStartedAt: number | null; pending: boolean; hasEligibleWork: boolean };
 
@@ -322,15 +333,14 @@ export function scheduleFactsOf(
   works: readonly WorkRecord[],
   passed: ReadonlySet<string>,
 ): RetroRepositoryFacts {
-  const ofRepository = records.filter(record => record.repository.toLowerCase() === repository.toLowerCase());
-  const starts = ofRepository.flatMap(record => (record.startedAt === null ? [] : [Date.parse(record.startedAt)])).filter(Number.isFinite);
+  const ofRepository = retrosOf(records, repository);
   const hasEligibleWork = works.some(
     work =>
       work.repository.repository.toLowerCase() === repository.toLowerCase() &&
       retroEligible(workFactsOf(work, { details: detailsExist(work), passed: passed.has(work.work_id), costUsd: 0 })),
   );
   return {
-    lastStartedAt: starts.length ? Math.max(...starts) : null,
+    lastStartedAt: lastStartedAtOf(ofRepository),
     pending: ofRepository.some(record => record.state === 'queued' || record.state === 'investigating'),
     hasEligibleWork,
   };
@@ -483,10 +493,9 @@ export function retroDesk(deps: { session: Session } & RetroAcceptDependencies) 
 export function retroStatusView(records: readonly RetroRecord[], options: RetroOptions): RetroStatusView {
   return {
     repositories: options.repositories.map(repository => {
-      const ofRepository = records.filter(record => record.repository.toLowerCase() === repository.toLowerCase()).sort((a, b) => a.sequence - b.sequence);
+      const ofRepository = retrosOf(records, repository);
       const last = ofRepository.at(-1) ?? null;
-      const starts = ofRepository.flatMap(record => (record.startedAt === null ? [] : [Date.parse(record.startedAt)])).filter(Number.isFinite);
-      const nextDue = retroNextDueAt(options.settings.everyDays, starts.length ? Math.max(...starts) : null);
+      const nextDue = retroNextDueAt(options.settings.everyDays, lastStartedAtOf(ofRepository));
       return {
         repository,
         last: last
