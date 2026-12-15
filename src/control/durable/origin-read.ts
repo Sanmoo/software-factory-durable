@@ -25,11 +25,12 @@ export async function readOriginOf(
   const configured = access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
   if (!configured) return { kind: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
   try {
-    // Jira ticket 04: a Work of another origin has no GitHub issue number: branch-only correlation (refs only, no issue timeline).
+    // Only the tips, the comparison and the activity; no pull request listing nor timeline, so their failure cannot block it.
     const read = await access.repository.findPublication({
       repo: configured,
-      issueNumbers: work.ticket.tracker === 'github' ? [work.ticket.number] : [],
+      issueNumbers: [],
       knownBranches: [branch, baseBranch],
+      association: false,
       ...(compareFrom ? { compareFrom } : {}),
       activity: activity === true,
     });

@@ -190,8 +190,9 @@ export interface GitHubSession {
   /** Complete listing of every Link page, or a failure; never a partial array. Query parameters other than paging are preserved.
    * `maxPages` (default 100): more pages than that is INCOMPLETE_GITHUB_QUERY, never a truncated result.
    * `items` (ticket 15): pages are objects `{ total_count, <items>: [...] }` (e.g. check-runs); a total_count that changes between pages or
-   * differs from the collected count is INCOMPLETE_GITHUB_QUERY. */
-  list(endpoint: string, options?: { maxPages?: number; items?: string }): Promise<unknown[]>;
+   * differs from the collected count is INCOMPLETE_GITHUB_QUERY.
+   * `perPage` (1..100, default 100): the page size asked for, smaller when 100 items of the endpoint may pass the 2 MiB a `gh` answer may have. */
+  list(endpoint: string, options?: { maxPages?: number; items?: string; perPage?: number }): Promise<unknown[]>;
 }
 /** Read outcome for controller polling: an observation or a typed failure, never a fabricated empty result. */
 export type GitHubRead<T> =
@@ -319,6 +320,13 @@ export class CredentialIssuanceError extends Error {
   ) {
     super(code);
   }
+}
+
+/** The `per_page` a listing asks for: the caller's size (1..100), 100 by default; any other is INVALID_ENDPOINT. */
+function pageSizeOf(options?: { perPage?: number }): string {
+  const size = options?.perPage ?? 100;
+  if (!Number.isInteger(size) || size < 1 || size > 100) throw new AccessFailure('INVALID_ENDPOINT');
+  return String(size);
 }
 
 const unknownIssuanceStep =
@@ -543,6 +551,17 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           env,
         },
         (error, stdout) => {
+          // GitHub answered, but more than the process may print: repeating the same read gives the same answer, never a transport wait.
+          if (error && 'code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            reject(
+              new AccessFailure(
+                'GITHUB_RESPONSE_TOO_LARGE',
+                undefined,
+                'GitHub answered, but the response passed the 2 MiB limit of a gh answer; the network is not at fault. Repeating the same read gives the same result: the read must ask for less (a smaller page).',
+              ),
+            );
+            return;
+          }
           if (error && (!stdout || !('code' in error) || typeof error.code !== 'number')) {
             reject(new AccessFailure('GITHUB_TRANSPORT_UNAVAILABLE'));
             return;
@@ -740,7 +759,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         const seen = new Set<string>();
         const first = new URL(endpoint, 'https://api.github.com');
         if (first.searchParams.has('page') || first.searchParams.has('per_page')) throw new AccessFailure('INVALID_ENDPOINT');
-        first.searchParams.set('per_page', '100');
+        first.searchParams.set('per_page', pageSizeOf(listOptions));
         first.searchParams.set('page', '1');
         let page: string | undefined = first.pathname + first.search;
         const key = listOptions?.items;

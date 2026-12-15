@@ -96,6 +96,9 @@ export type PublicationCorrelation = {
    * a head recorded for its publication, the trunk at an adopted merge of the Base, the Base's branch that merge deleted. Their activity is
    * never read and never counted, so an explained ref uses up no reading of the pass. */
   refsExplained?: readonly ExplainedRef[];
+  /** `false`: the known branches, comparison and activity only (the origin read of an Execution); no pull request listing, no timeline,
+   * so no issue association and no branch candidates. */
+  association?: false;
 };
 /** Review HIGH: push activity of a branch as GitHub reports it (who moved it from which tip to which). */
 export type BranchActivity =
@@ -249,6 +252,30 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         nextStep: `Issue timeline unavailable; associated pull requests are unknown. ${timeline.nextStep}`,
       };
     return associationOf(repo.repository, issueNumber, timeline.value, pulls, repositoryId, knownBranches);
+  }
+  /** Every pull request of the repository, from a complete listing. Without association, `null`: no listing, the read only establishes the
+   * repository identity, under the grant the branch reads use. */
+  function pullListing(repo: GitHubScope, associating: boolean) {
+    return options.github.read(repo, associating ? 'repository-read' : 'publication-read', async session => {
+      if (!associating) return null;
+      // 30 per page: 100 pull requests of a busy repository pass the 2 MiB of a gh answer.
+      // shortcut: at most 100 pages (3000 pull requests), then INCOMPLETE_GITHUB_QUERY; upgrade by associating without the full-history listing.
+      const parsed = z.array(pullSchema).safeParse(await session.list(`/repos/${repo.repository}/pulls?state=all`, { perPage: 30 }));
+      if (!parsed.success) throw new InvalidGitHubObservation();
+      const unique = new Map<number, Pull>();
+      for (const pull of parsed.data) {
+        if (pull.html_url.toLowerCase() !== `https://github.com/${repo.repository}/pull/${pull.number}`.toLowerCase()) throw new InvalidGitHubObservation();
+        unique.set(pull.number, pull);
+      }
+      return [...unique.values()];
+    });
+  }
+  /** The association of each issue and, for a branch-only correlation, the pull requests of each known branch; none without a listing. */
+  async function associations(repo: GitHubScope, correlation: PublicationCorrelation, numbers: number[], pulls: Pull[] | null, repositoryId: number) {
+    const issues: Record<string, IssuePublication> = {};
+    if (!pulls) return { issues };
+    for (const issueNumber of numbers) issues[String(issueNumber)] = await associate(repo, issueNumber, pulls, repositoryId, correlation.knownBranches);
+    return { issues, ...(numbers.length ? {} : { branchCandidates: branchCandidatesOf(correlation.knownBranches, pulls, repositoryId) }) };
   }
   /** Every branch and tag tip (bounded: more than 10 pages per kind is unknown, never a truncated snapshot). */
   async function refsListing(repo: GitHubScope): Promise<RefsListing> {
@@ -466,16 +493,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
       const numbers = [...new Set(correlation.issueNumbers)];
       // Jira ticket 04: a branch-only correlation (no issue number: a Jira Work's refs) reads the listing and the known branches, never a timeline.
       if (!validCorrelation(numbers, correlation.knownBranches)) throw new Error('INVALID_PUBLICATION_CORRELATION');
-      const pulls = await options.github.read(repo, 'repository-read', async session => {
-        const parsed = z.array(pullSchema).safeParse(await session.list(`/repos/${repo.repository}/pulls?state=all`));
-        if (!parsed.success) throw new InvalidGitHubObservation();
-        const unique = new Map<number, Pull>();
-        for (const pull of parsed.data) {
-          if (pull.html_url.toLowerCase() !== `https://github.com/${repo.repository}/pull/${pull.number}`.toLowerCase()) throw new InvalidGitHubObservation();
-          unique.set(pull.number, pull);
-        }
-        return [...unique.values()];
-      });
+      const pulls = await pullListing(repo, correlation.association !== false);
       if (!pulls.ok)
         return {
           kind: 'unavailable',
@@ -487,12 +505,9 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
           ...(pulls.waitSeconds !== undefined ? { waitSeconds: pulls.waitSeconds } : {}),
           nextStep: pulls.nextStep,
         };
-      const issues: Record<string, IssuePublication> = {};
-      for (const issueNumber of numbers)
-        issues[String(issueNumber)] = await associate(repo, issueNumber, pulls.value, pulls.repositoryId, correlation.knownBranches);
+      const associated = await associations(repo, correlation, numbers, pulls.value, pulls.repositoryId);
       const branches: Record<string, BranchRef> = {};
       for (const branch of [...new Set(correlation.knownBranches)]) branches[branch] = await branchRef(repo, branch, pulls.repositoryId);
-      const branchCandidates = numbers.length ? undefined : branchCandidatesOf(correlation.knownBranches, pulls.value, pulls.repositoryId);
       const refs = correlation.refs ? await refsListing(repo) : undefined;
       const first = correlation.knownBranches[0] !== undefined ? branches[correlation.knownBranches[0]] : undefined;
       const compared = comparedTips(correlation.compareFrom, first);
@@ -505,9 +520,8 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         observedAt: pulls.observedAt,
         repository: repo.repository,
         repositoryId: pulls.repositoryId,
-        issues,
+        ...associated,
         branches,
-        ...(branchCandidates ? { branchCandidates } : {}),
         ...(refs ? { refs } : {}),
         ...(baseProtection ? { baseProtection } : {}),
         ...(comparison ? { comparison } : {}),
