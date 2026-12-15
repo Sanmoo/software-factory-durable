@@ -8,7 +8,7 @@ import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 
 // The schedule and the queue of the Retros, over the real Control, SQLite and calendar: which Retro is due, when the next one runs, the
 // serialization across repositories, the pause, the retention before the read and the status per repository. The Retrospector is scripted
-// at the model provider boundary; a turn that awaits a gate lets the test observe the Retro between its start and its result.
+// at the model provider boundary; a turn that waits for the test to open it lets the test observe the Retro between its start and its result.
 const delivered = (number: number, patch: Record<string, unknown> = {}): SeededWork => ({ number, patch: { result: 'delivered', ...patch } as never });
 const difficult = (number: number, repository?: string): SeededWork => ({
   ...delivered(number, { corrections: [{ correctionId: `c-${number}` } as never] }),
@@ -16,8 +16,8 @@ const difficult = (number: number, repository?: string): SeededWork => ({
 });
 const instant = (ms: number) => new Date(ms).toISOString();
 const zero = Date.UTC(2026, 0, 1);
-/** A scripted conclusion of a Retro that waits for the test's gate, so the queue can be observed with the Retro under way. */
-function gated(workId: () => string) {
+/** A scripted conclusion of a Retro that waits for the test to open it, so the queue can be observed with the Retro under way. */
+function waitingTurn(workId: () => string) {
   let open!: () => void;
   const opened = new Promise<void>(resolve => (open = resolve));
   const turn = (async () => {
@@ -118,8 +118,8 @@ test('a failed Retro leaves its Works eligible, and after a long stop one Retro 
 test('two due repositories run their Retros one after the other, and a command Retro waits in the queue', async t => {
   let workA = '';
   let workB = '';
-  const first = gated(() => workA);
-  const second = gated(() => workB);
+  const first = waitingTurn(() => workA);
+  const second = waitingTurn(() => workB);
   const w = await retroWorld(t, {
     works: [difficult(1), difficult(2, 'acme/other')],
     repositories: ['acme/project', 'acme/other'],
