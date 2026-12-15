@@ -424,7 +424,7 @@ test('the Builder Bash tool refuses a recaptured lease or a ref API write withou
   assert.deepEqual(sent, []);
 });
 
-// #1050: a command over the limit is refused before the Host sends it, as an error of this call only; the session goes on.
+// A command over the limit is refused before the Host sends it, as an error of this call only; the session goes on.
 test('a Bash command over the length limit is refused without reaching the guest or the session; the next call runs', async t => {
   const commands: string[] = [];
   const f = await nativeOwner(context, {
