@@ -250,7 +250,7 @@ test('findPublication reports closing-reference, native timeline and known-branc
       pull(17),
     ],
   });
-  const observed = await world.repository.findPublication({ repo: worldScope, issueNumbers: [1], knownBranches: ['factory/work-x'] });
+  const observed = await world.repository.findPublication({ repo: worldScope, issueNumbers: [1], knownBranches: ['factory/work-x', 'factory/work-x'] });
   const result = issueOf(observed, 1);
   assert.equal(result?.completeness, 'complete');
   if (result?.completeness !== 'complete') return;
@@ -280,7 +280,7 @@ test('findPublication reports closing-reference, native timeline and known-branc
     draft: false,
     body: 'Closes https://github.com/acme/project/issues/1',
   });
-  // Only the Ticket's pull requests are read: the known branch's by `head=`, each one the timeline links by number, never the history.
+  // Only the Ticket's pull requests are read: each distinct known branch's by `head=`, each one the timeline links by number, never the history.
   assert.deepEqual(
     (await world.trace())
       .filter(entry => entry.credential === 'installation' && entry.endpoint.includes('/pulls'))

@@ -126,7 +126,7 @@ export type PublicationObservation =
       repositoryId: number;
       issues: Record<string, IssuePublication>;
       limitations: string[];
-      /** Jira ticket 08: only for a branch-only correlation (no issue number), every pull request of the `head=` read whose head is a
+      /** Only for a branch-only correlation (no issue number), every pull request of the `head=` read whose head is a
        * known branch of THIS repository (forks excluded), per branch. Ownership is still Control's decision (marker, App author, base). */
       branchCandidates?: Record<string, PullRequestCandidate[]>;
       /** One entry per known branch (empty when none was given, e.g. admission). */
@@ -526,7 +526,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
     async findPublication(correlation) {
       const { repo } = correlation;
       const numbers = [...new Set(correlation.issueNumbers)];
-      // Jira ticket 04: a branch-only correlation (no issue number: a Jira Work's refs) reads the known branches' pull requests, never a timeline.
+      // A branch-only correlation (no issue number: a Jira Work's refs) reads the known branches' pull requests, never a timeline.
       if (!validCorrelation(numbers, correlation.knownBranches)) throw new Error('INVALID_PUBLICATION_CORRELATION');
       const pulls = await knownBranchPulls(repo, correlation.knownBranches, correlation.association !== false);
       if (!pulls.ok)

@@ -294,7 +294,8 @@ export function createPoller(deps: {
   };
 
   // Transient/unexpected failures of per-candidate reads count as a failed cycle for backoff, like a failed listing.
-  // A linked pull request whose read failed counts too, as the failed listing it replaces did.
+  // shortcut: a linked pull request whose read failed counts whatever the failure (a 404 too), as the adapter keeps one code for it;
+  // upgrade when a permanent failure of that read is seen backing the polling off.
   const transient = new Set([
     'POLLING_QUERY_FAILED',
     'GITHUB_TRANSPORT_UNAVAILABLE',
