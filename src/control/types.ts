@@ -455,9 +455,10 @@ export type RecoveryRecord = {
   /**
    * `review-retry-limit`: the live cessation of an Execution held REVIEWER_RETRY_LIMIT, so it never stays held waiting for the operator.
    * `start-refused`: a preparation or boot the Sandbox refused, settled live with its confirmed cessation. `unexpected-failure`: an
-   * unexpected error that proved no worker started, settled live with the confirmed cessation of its boot.
+   * unexpected error that proved no worker started, settled live with the confirmed cessation of its boot. `planned-swap`: a swap held
+   * because the cessation of its old boot was not confirmed, settled live once a later check confirmed it.
    */
-  trigger: 'boot' | 'administrative-stop' | 'review-retry-limit' | 'start-refused' | 'unexpected-failure';
+  trigger: 'boot' | 'administrative-stop' | 'review-retry-limit' | 'start-refused' | 'unexpected-failure' | 'planned-swap';
   /** Old evidence incorporated explicitly: the phase/hold/end found, and whose origin measured the Execution. */
   found: { state: ExecutionView['state']; phase: ExecutionView['dispatch']['phase']; held: string | null; end: string | null; origin: string | null };
   cessation: { result: 'confirmed' | 'unconfirmed'; basis: string; environment: string | null; boot: string | null };

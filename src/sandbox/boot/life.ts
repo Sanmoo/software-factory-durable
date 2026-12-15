@@ -52,7 +52,7 @@ export type BootMachineView = {
 /** The machine of one recorded boot, as its adapter reaches it. */
 export type BootMachine = {
   read(): Promise<{ ok: true; value: BootMachineView } | { ok: false; detail?: string }>;
-  /** Only ASKS the end (idempotent); cessation is what a later `read` says. */
+  /** Only ASKS the end (idempotent; rejects when the service did not accept it); cessation is what a later `read` says. */
   end(): Promise<void>;
   ingressToken: IngressToken;
   /**
@@ -197,12 +197,18 @@ export function serviceSeconds(startedAt: string | undefined, terminatedAt: stri
   return Number.isFinite(milliseconds) && milliseconds >= 0 ? milliseconds / 1000 : null;
 }
 /**
- * Asks the end of a machine and confirms it ONLY when a later read says it no longer exists. Not seen within the wait: NOT confirmed.
+ * Asks the end of a machine and confirms it ONLY when a later read says it no longer exists. Not seen within the wait: NOT confirmed. An end
+ * the service refused is asked again at each read of the wait.
  */
 async function endAndConfirm(machine: BootMachine, clock: BootClock, ask = true): Promise<{ confirmed: true; view: BootMachineView } | { confirmed: false }> {
-  if (ask) await machine.end();
+  let asked = !ask;
   const deadline = clock.now() + bootWaits.cessationSeconds * 1000;
   for (;;) {
+    if (!asked)
+      asked = await machine.end().then(
+        () => true,
+        () => false,
+      );
     const read = await machine.read();
     if (read.ok && read.value.condition === 'ended') return { confirmed: true, view: read.value };
     if (clock.now() >= deadline) return { confirmed: false };
@@ -684,7 +690,8 @@ export async function stopBoot(
       }),
       artifacts,
     };
-  } else
+  } else if (!record.evidence.collected.some(item => item.label === 'stop'))
+    // Nothing collected at a stop (a stop asked again after one that collected keeps the evidence as that stop left it).
     record = {
       ...record,
       artifacts: record.artifacts ?? { status: 'lost', at: iso(clock), code: 'CHANNEL_UNAVAILABLE' },

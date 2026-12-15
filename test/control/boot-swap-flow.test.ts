@@ -38,6 +38,7 @@ async function harness(
     timeoutSeconds?: number;
     /** How many starts of a swap's new boot the service refuses for quota first. */ swapQuotaRefusals?: number;
     reviewerHold?: Promise<void>;
+    /** How many stops of a swapped boot end without its cessation confirmed first. */ unconfirmedSwapStops?: number;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-swap-'));
@@ -63,6 +64,14 @@ async function harness(
       return { status: 'failure', code: 'SERVICE_CAPACITY_REFUSED', detail: 'capacity: ServiceQuotaExceededException: allocated memory quota exceeded' };
     }
     return start(input);
+  };
+  let unconfirmedStops = options.unconfirmedSwapStops ?? 0;
+  const stopBoot = execution.sandbox.stop;
+  execution.sandbox.stop = async input => {
+    if (input.reason !== 'planned-swap' || unconfirmedStops <= 0) return stopBoot(input);
+    unconfirmedStops -= 1;
+    execution.calls.push({ kind: 'stop', detail: input.reason });
+    return { status: 'indeterminate', code: 'CESSATION_NOT_CONFIRMED', cessationConfirmed: false };
   };
   const time = manualClock();
   // The persisted recovery wait runs on the calendar: jumped, never slept.
@@ -588,4 +597,91 @@ test("final review, should-fix 5 (decision 5): the service refusing the swap's n
   work = (await h.work())!;
   assert.deepEqual([work.execution!.executionId, work.previousExecutions.length, await h.recoveries(), h.of('start').length], [before.executionId, 0, 0, 2]);
   assert.deepEqual(h.activations()[2]!.continuation, { session: sessionRef(2) }, 'the session that received the swap notice continues in the new boot');
+});
+
+/** The Work as `list` shows it. */
+const listed = async (h: Awaited<ReturnType<typeof harness>>) => ((await h.control.inspect({ kind: 'list' })) as ListView).works[0]!;
+/** The swap of the first boot held for its unconfirmed cessation, with the boot clock of the Execution waiting for the next recheck. */
+async function heldSwap(h: Awaited<ReturnType<typeof harness>>) {
+  await h.working(1);
+  h.mono.advance(margin);
+  await h.settle('swap held', value => value?.execution?.state === 'held' && h.of('stop').length === 1 && h.mono.sleepers() > 0);
+  const work = (await h.work())!;
+  const execution = work.execution!;
+  assert.deepEqual([execution.held?.code, execution.slot.held, work.impediments, h.of('start').length], ['BOOT_SWAP_CESSATION_UNCONFIRMED', true, [], 1]);
+  const { phase } = await listed(h);
+  assert.deepEqual(phase, { code: 'held', waitingFor: 'held:BOOT_SWAP_CESSATION_UNCONFIRMED', nextStep: execution.held!.nextStep });
+  assert.doesNotMatch(phase.nextStep!, /ticket/);
+  // The end of the swap keeps what the stop answered.
+  assert.ok(
+    work.history.some(
+      item => item.event === 'boot-swap-ended' && item.detail === `${execution.dispatch.boot}:held:BOOT_SWAP_CESSATION_UNCONFIRMED:CESSATION_NOT_CONFIRMED`,
+    ),
+  );
+  return execution;
+}
+
+test('a cessation of the swapped boot confirmed only by a later check settles the hold: the Slot returns, no Impediment, and a substitute resumes from origin through the queue', async t => {
+  const h = await harness(
+    t,
+    guest => [
+      { kind: 'work', head: main, dirty: 1, yields: 'directive' },
+      { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
+      { kind: 'hang', head: wip },
+    ],
+    { unconfirmedSwapStops: 2 },
+  );
+  const held = await heldSwap(h);
+  // The first recheck, 15 s later, still does not confirm it: nothing starts.
+  h.mono.advance(15_000);
+  await h.settle('first recheck', value => h.of('stop').length === 2 && value?.execution?.state === 'held' && h.mono.sleepers() > 0);
+  assert.equal(h.of('start').length, 1);
+  // The second one, 30 s after it, confirms it.
+  h.mono.advance(30_000);
+  await h.settle('substitute started', value => value?.execution?.executionId !== held.executionId && value?.execution?.state === 'started');
+  const work = (await h.work())!;
+  const ended = work.previousExecutions.find(item => item.executionId === held.executionId)!;
+  assert.deepEqual(
+    [ended.end?.outcome, ended.end?.code, ended.end?.cessation, ended.slot.held],
+    ['failure', 'BOOT_SWAP_CESSATION_UNCONFIRMED', 'confirmed', false],
+  );
+  assert.deepEqual(
+    ended.recovery?.map(item => [item.trigger, item.cessation.basis, item.decision]),
+    [['planned-swap', 'planned-swap-ceased-late', 'operational-recovery']],
+  );
+  assert.ok(work.history.some(item => item.event === 'slot-released' && 'executionId' in item && item.executionId === held.executionId));
+  assert.deepEqual([work.impediments, await h.recoveries()], [[], 1]);
+  // Never two boots of the Work at once: the substitute's boot starts only after the stop that confirmed the cessation.
+  assert.deepEqual(h.kinds().slice(-6), ['stop', 'stop', 'stop', 'prepare', 'start', 'activate']);
+  assert.deepEqual(h.of('start')[1], { repository: 'acme/project', installationId: scope.installationId, commit: wip, branch: work.branch! });
+});
+
+test('a cessation of the swapped boot never confirmed is checked until the service deadline of the boot; the hold and its Slot stay, shown as held', async t => {
+  const h = await harness(
+    t,
+    guest => [
+      { kind: 'work', head: main, dirty: 1, yields: 'directive' },
+      { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
+    ],
+    { unconfirmedSwapStops: Number.POSITIVE_INFINITY },
+  );
+  const held = await heldSwap(h);
+  // The swap came at 3000 s of a 3600 s boot; the service deletes it at 3900 s: rechecks at 3015, 3045, 3105, 3225, 3525, 3825 and 3900 s.
+  for (let n = 2; n <= 8; n += 1) {
+    h.mono.advance(h.mono.nextDue() - h.mono.now());
+    await h.settle(`recheck ${n}`, () => h.of('stop').length === n && (n === 8 || h.mono.sleepers() > 0));
+  }
+  assert.equal(h.mono.now(), 3900_000);
+  h.mono.advance(3600_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.of('stop').length, 8, 'nothing is checked past the deadline');
+  const work = (await h.work())!;
+  assert.deepEqual(
+    [work.execution?.executionId, work.execution?.state, work.execution?.slot.held, work.impediments, h.of('start').length],
+    [held.executionId, 'held', true, [], 1],
+  );
+  const { phase } = await listed(h);
+  assert.deepEqual(phase, { code: 'held', waitingFor: 'held:BOOT_SWAP_CESSATION_UNCONFIRMED', nextStep: held.held!.nextStep });
+  const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
+  assert.deepEqual('chain' in shown && shown.chain.phase, phase);
 });

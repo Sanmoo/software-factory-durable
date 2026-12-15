@@ -4,6 +4,7 @@ import {
   bootLoopDecision,
   bootRotation,
   bootSchedule,
+  cessationRecheckWait,
   noProgressCode,
   type BootClockEffects,
   type OriginRead,
@@ -391,6 +392,9 @@ function swapOver(over: ReturnType<typeof rotationOver>, world: SwapWorld = {}) 
       state.nextSteps.push(nextStep);
       log.push(`hold ${code} ${detail ?? ''}`.trim());
     },
+    settleHeld: async basis => {
+      log.push(`settle held ${basis}`);
+    },
     stopTimeout: () => log.push('stop timeout'),
     recordEnd: async (code, session) => log.push(`end ${code} ${(session as unknown as { ref: string } | null)?.ref ?? 'none'}`),
     withdraw: async () => {
@@ -698,22 +702,72 @@ test('the swap is abandoned when the swap record or the continuation went stale:
   }
 });
 
-test('the end of the boot without confirmed cessation holds the Execution: no ledger and no new boot', async () => {
-  const over = rotationOver({ stops: [{ status: 'indeterminate', code: 'STOP_TIMEOUT', cessationConfirmed: false }] });
+test('the rechecks of an unconfirmed cessation wait longer each time and stop at the service deadline of the boot, its maximum duration plus the delete slack', () => {
+  const schedule = bootSchedule({ maxSeconds: 100, rotationMarginSeconds: 20 });
+  // The deadline is 100 s + 300 s after the start of the boot.
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 9].map(attempt => cessationRecheckWait(attempt, 0, schedule)),
+    [15000, 30000, 60000, 120000, 300000, 300000],
+  );
+  // A wait that would cross the deadline ends at it; at or past the deadline nothing is checked any more.
+  assert.equal(cessationRecheckWait(4, 225000, schedule), 175000);
+  assert.equal(cessationRecheckWait(0, 399999, schedule), 1);
+  assert.equal(cessationRecheckWait(0, 400000, schedule), null);
+  assert.equal(cessationRecheckWait(0, 500000, schedule), null);
+});
+
+const unconfirmed = (code: string) => ({ status: 'indeterminate' as const, code, cessationConfirmed: false as const });
+const heldNextStep =
+  'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
+  '(never two boots of one Work at once). The Factory checks the cessation again until the service deadline of that boot; once it is ' +
+  'confirmed, the Execution ends, the Slot returns and a substitute resumes the work from origin through the queue. Past that deadline ' +
+  'the Slot stays occupied until the next controller boot reconciles the hold.';
+
+test('the end of the boot without confirmed cessation holds the Execution and checks it again until a later stop confirms it: the hold settles, no ledger and no new boot', async () => {
+  const over = rotationOver({ stops: [unconfirmed('CESSATION_NOT_CONFIRMED'), unconfirmed('CESSATION_NOT_CONFIRMED'), new Error('down')] });
   const { fx } = swapOver(over);
   assert.deepEqual(await over.rotation.swap(yielded, fx), { kind: 'return' });
-  assert.deepEqual(over.log.slice(-5), [
+  assert.deepEqual(over.log.slice(over.log.indexOf('stop boot-1 planned-swap') - 2), [
     'channel report',
     'renew',
     'stop boot-1 planned-swap',
-    'end swap held BOOT_SWAP_CESSATION_UNCONFIRMED',
+    // The swap's end keeps what the stop answered.
+    'end swap held BOOT_SWAP_CESSATION_UNCONFIRMED:CESSATION_NOT_CONFIRMED',
     'hold BOOT_SWAP_CESSATION_UNCONFIRMED',
+    // Held: the Execution timeout no longer runs, and each recheck asks the end again, without the Builder's grant.
+    'stop timeout',
+    'stop boot-1 planned-swap',
+    'observe boot-swap-cessation-recheck CESSATION_NOT_CONFIRMED',
+    'stop boot-1 planned-swap',
+    'observe boot-swap-cessation-recheck STOP_UNAVAILABLE',
+    'stop boot-1 planned-swap',
+    'observe boot-swap-cessation-recheck confirmed',
+    'settle held planned-swap-ceased-late',
   ]);
-  assert.deepEqual(over.state.nextSteps, [
-    'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
-      '(never two boots of one Work at once). The Slot is kept; the next controller boot reconciles it (ticket 26).',
-  ]);
+  assert.deepEqual(over.state.waits, [15000, 30000, 60000]);
+  assert.deepEqual(over.state.nextSteps, [heldNextStep]);
+  assert.ok(!over.log.some(line => line.startsWith('ledger') || line.startsWith('start ')), 'no ledger entry and no new boot');
+  assert.equal(over.rotation.ceased, true);
+});
+
+test('a cessation never confirmed is checked until the service deadline of the boot and the hold stays; an interruption ends the checks at once', async () => {
+  const never = Array.from({ length: 12 }, () => unconfirmed('CESSATION_NOT_CONFIRMED'));
+  const over = rotationOver({ stops: [...never] });
+  assert.deepEqual(await over.rotation.swap(yielded, swapOver(over).fx), { kind: 'return' });
+  // From the start of the boot (0) to its deadline (400 s): the last wait ends at the deadline, and nothing is checked after it.
+  assert.deepEqual(over.state.waits, [15000, 30000, 60000, 120000, 175000]);
+  assert.equal(over.state.now, 400000);
+  assert.equal(over.log.filter(line => line === 'stop boot-1 planned-swap').length, 6);
+  assert.ok(!over.log.some(line => line.startsWith('settle held')));
   assert.equal(over.rotation.ceased, false);
+  // The owner stop or the interruption of the Execution: the hold stays for the next controller boot.
+  const stopped = rotationOver({ stops: [...never], wakes: ['hold'] });
+  const swapped = stopped.rotation.swap(yielded, swapOver(stopped).fx);
+  while (!stopped.state.waits.length) await flush();
+  stopped.scope.abort();
+  assert.deepEqual(await swapped, { kind: 'return' });
+  assert.equal(stopped.log.filter(line => line === 'stop boot-1 planned-swap').length, 1);
+  assert.ok(!stopped.log.some(line => line.startsWith('settle held')));
 });
 
 test('the end of the boot with confirmed cessation that the ledger blocks ends the Execution without a boot', async () => {

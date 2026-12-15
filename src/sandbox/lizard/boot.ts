@@ -80,8 +80,12 @@ export const lizardMachine =
         const { state, startedAt } = read.value;
         return { ok: true, value: { condition: conditions[state] ?? 'transition', state, ...(startedAt ? { startedAt } : {}) } };
       },
+      // A delete Lizard did not accept is the caller's to ask again; one of a Sandbox already gone is done.
       async end() {
-        await (await service())?.deleteSandbox(sandboxId);
+        const lizard = await service();
+        if (!lizard) throw new Error('LIZARD_API_KEY_UNREADABLE');
+        const deleted = await lizard.deleteSandbox(sandboxId);
+        if (!deleted.ok && deleted.failure.kind !== 'not-found') throw new Error(`LIZARD_DELETE_FAILED: ${describe(deleted.failure)}`);
       },
       /**
        * The agent's own boot log, which it writes on the VM outside the rootfs: the only place that says whether it came up at all, and one

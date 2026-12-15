@@ -44,6 +44,23 @@ export function bootSchedule(bootDuration: BootDuration): BootSchedule {
 }
 
 /**
+ * How far past its maximum duration the service deletes the machine of a boot on its own (the Sandbox's `bootDeleteSlackSeconds`, which
+ * Control does not import): the deadline of the rechecks of an unconfirmed cessation.
+ */
+const bootDeleteSlackMs = 300_000;
+/** The waits between the rechecks of an unconfirmed cessation of a swapped boot: 15 s, 30 s, 60 s, 120 s, then 300 s repeated. */
+const cessationRecheckWaitsMs = [15_000, 30_000, 60_000, 120_000, 300_000] as const;
+/**
+ * The wait before recheck `attempt` (from 0) of the cessation of a boot started `sinceBootMs` ago, bounded by the service deadline of that
+ * boot (its maximum duration plus the delete slack); null at or past the deadline, when nothing is checked any more.
+ */
+export function cessationRecheckWait(attempt: number, sinceBootMs: number, schedule: BootSchedule): number | null {
+  const left = schedule.endAtMs + bootDeleteSlackMs - sinceBootMs;
+  if (left <= 0) return null;
+  return Math.min(left, cessationRecheckWaitsMs[Math.min(attempt, cessationRecheckWaitsMs.length - 1)]!);
+}
+
+/**
  * V2-13: the swap notice, delivered as its own activation of the SAME Builder session before the boot ends. It asks only for the work
  * in progress on `origin`; the preservation gate decides afterwards, and only then is the boot replaced.
  */
@@ -225,6 +242,8 @@ export type SwapEffects = {
   /** Ends the watch of the environment of the boot being replaced. */
   unwatch(): void;
   hold(code: string, nextStep: string, detail?: string): Promise<unknown>;
+  /** The hold of an unconfirmed cessation that a later check confirmed, settled at once by the ordinary reconciliation under `basis`. */
+  settleHeld(basis: string): Promise<unknown>;
   /** The Execution ends without a boot: its timeout clock stops, its end is recorded, its credentials withdrawn and its Slot released. */
   stopTimeout(): void;
   recordEnd(code: string, session: SessionRef | null): Promise<unknown>;
@@ -403,18 +422,44 @@ export function bootRotation(input: {
       notifier.close();
     }
   }
-  /** Cessation confirmed BEFORE anything else starts: never two boots of one Work at the same time. */
+  /**
+   * Cessation confirmed BEFORE anything else starts: never two boots of one Work at the same time. Unconfirmed, the Execution is held and
+   * the end of the old boot is asked again until the service deadline of that boot; a later confirmation settles the hold (the Execution
+   * ends and a substitute resumes the work from `origin` through the queue). Nothing here ever starts a boot.
+   */
   async function cease(fx: SwapEffects): Promise<boolean> {
     fx.unwatch();
+    const own = effects.own();
     const stopped = await fx.renewWhile(stop('planned-swap'));
     if (stopped?.cessationConfirmed) return (ceased = true);
-    await quietly(effects.endSwap({ status: 'held', code: 'BOOT_SWAP_CESSATION_UNCONFIRMED' }));
+    const code = 'BOOT_SWAP_CESSATION_UNCONFIRMED';
+    await quietly(effects.endSwap({ status: 'held', code: `${code}:${stopped?.code ?? 'STOP_UNAVAILABLE'}` }));
     await fx.hold(
-      'BOOT_SWAP_CESSATION_UNCONFIRMED',
+      code,
       'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
-        '(never two boots of one Work at once). The Slot is kept; the next controller boot reconciles it (ticket 26).',
+        '(never two boots of one Work at once). The Factory checks the cessation again until the service deadline of that boot; once it is ' +
+        'confirmed, the Execution ends, the Slot returns and a substitute resumes the work from origin through the queue. Past that deadline ' +
+        'the Slot stays occupied until the next controller boot reconciles the hold.',
     );
+    // A held Execution does not time out; its hold is settled here or by the next controller boot.
+    fx.stopTimeout();
+    if (own && (await ceasedLater(own))) {
+      ceased = true;
+      await quietly(fx.settleHeld('planned-swap-ceased-late'));
+    }
     return false;
+  }
+  /** Asks the end of the held boot again, at growing waits, until a stop confirms its cessation or the service deadline of the boot passes. */
+  async function ceasedLater(own: OwnBoot): Promise<boolean> {
+    for (let attempt = 0; ; attempt += 1) {
+      const wait = cessationRecheckWait(attempt, effects.monotonic() - mono, schedule);
+      if (wait === null) return false;
+      await effects.sleep(wait, scope).catch(() => {});
+      if (scope.aborted) return false;
+      const again = await effects.stop({ ...own, reason: 'planned-swap' }).catch(() => null);
+      effects.observe('boot-swap-cessation-recheck', [again?.cessationConfirmed ? 'confirmed' : (again?.code ?? 'STOP_UNAVAILABLE')]);
+      if (again?.cessationConfirmed) return true;
+    }
   }
   /** The Execution ends here instead of continuing: its old boot ceased, so the Slot is released at once. */
   async function endWithoutBoot(fx: SwapEffects, session: SessionRef | null, status: 'blocked' | 'failed', code: string, detail = code) {
