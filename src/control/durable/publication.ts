@@ -76,8 +76,8 @@ function recordBaseChange(
   const absent = decision.fromAbsent ? { fromAbsent: true as const } : {};
   publication.baseChange = { from: decision.from, to: decision.to, observedAt, pullRequest: decision.pullRequest.number, ...absent };
   publication.nextStep = baseChangeStep(work.work_id, decision);
-  const told = work.impediments.find(item => item.code === baseChangeImpediment);
-  if (told) told.nextStep = publication.nextStep;
+  const existing = work.impediments.find(item => item.code === baseChangeImpediment);
+  if (existing) existing.nextStep = publication.nextStep;
   else work.impediments.push(impediment({ code: baseChangeImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
 }
 /** The next step of that block: restoring the base while its branch exists, never once it is gone from the repository. */
