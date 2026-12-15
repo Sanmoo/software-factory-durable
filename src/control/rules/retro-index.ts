@@ -4,6 +4,8 @@
 // reaches the text.
 
 import { sessionFormats, type RetroSessionCopy, type RetroSessionExecution, type RetroSessionsRequest, type SessionFormat } from '../../contracts/index.js';
+import type { ExecutionView } from '../types.js';
+import { executionsOf } from './executions.js';
 
 /** One session the attempt receives, as the index points to it: role, Execution, format and, when it was handed over, the path the
  * commands see; otherwise the code that kept it out. `format` is null when neither the record nor the file named it (an unavailable copy
@@ -16,13 +18,6 @@ export type RetroIndexSession = {
   code: string | null;
 };
 
-/** The part of one Execution the sessions of a Work are read from: its identity, its boot and the Builder session it returned. */
-export type RetroSessionExecutionView = {
-  executionId: string;
-  invocationId?: string | null;
-  dispatch?: { boot: string | null } | null;
-  end: { session?: { ref: string; sha256: string; format?: SessionFormat | undefined } | null } | null;
-};
 /** One preserved session copy as the Work's retention records it. */
 type PreservedSession = {
   id: string;
@@ -36,8 +31,8 @@ type PreservedSession = {
 /** What the sessions of one Work are read from: its id, its Executions and the preserved copies its retention records. */
 export type RetroSessionWork = {
   work_id: string;
-  previousExecutions: readonly RetroSessionExecutionView[];
-  execution: RetroSessionExecutionView | null;
+  previousExecutions: readonly ExecutionView[];
+  execution: ExecutionView | null;
   retention?: { sessions: readonly PreservedSession[] } | null;
 };
 
@@ -74,14 +69,8 @@ export type RetroWorkIndex = {
 const knownFormat = (format: unknown): SessionFormat =>
   typeof format === 'string' && (Object.values(sessionFormats) as string[]).includes(format) ? (format as SessionFormat) : sessionFormats.pi;
 
-/** The Work's Executions, oldest first. */
-const sessionsExecutions = (work: RetroSessionWork) => [
-  ...work.previousExecutions,
-  ...(work.execution && !work.previousExecutions.some(item => item.executionId === work.execution!.executionId) ? [work.execution] : []),
-];
-
 /** The Builder session the Execution returned, with the ref, hash and format its record names. */
-const builderOf = (execution: RetroSessionExecutionView): RetroSessionExecution['builder'] => {
+const builderOf = (execution: ExecutionView): RetroSessionExecution['builder'] => {
   const session = execution.end?.session;
   return session ? { ref: session.ref, sha256: session.sha256, format: knownFormat(session.format) } : null;
 };
@@ -105,7 +94,7 @@ const copiesOf = (executionId: string, sessions: readonly PreservedSession[]): R
  * resolves the format a copy does not name and applies the confined read.
  */
 export function retroSessionRequest(work: RetroSessionWork): RetroSessionsRequest {
-  const executions = sessionsExecutions(work);
+  const executions = executionsOf(work);
   const known = new Set(executions.map(execution => execution.executionId));
   const sessions = work.retention?.sessions ?? [];
   const orphans = [...new Set(sessions.map(session => session.executionId).filter(executionId => !known.has(executionId)))];
@@ -193,16 +182,5 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
       facts.gates.map(check => `${check.at} ${check.gate} · ${check.outcome}${optional(check.reason)}`),
     ),
     ...section('Sessions', (facts.sessions ?? []).map(sessionLine)),
-  ].join('\n');
-}
-
-/** The activation's list of the Works and where their index is, as the Retrospector reads it. */
-export function retroIndexListing(facts: readonly { ticket: string; file: string; signals: readonly string[] }[], directory: string): string {
-  if (!facts.length) return `No Work was handed to this Retro.\n`;
-  return [
-    `The index of each handed Work is one file under ${directory}:`,
-    '',
-    ...facts.map(work => `- ${work.ticket}: ${directory}/${work.file} (signals: ${work.signals.join(', ') || 'none'})`),
-    '',
   ].join('\n');
 }
